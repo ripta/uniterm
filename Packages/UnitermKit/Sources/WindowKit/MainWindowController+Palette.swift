@@ -273,7 +273,7 @@ extension MainWindowController {
     paneArea.focus(pane)
   }
 
-  private func postTabGone(for title: String) {
+  func postTabGone(for title: String) {
     statusCenter.post(
       level: .warning,
       text: "\u{201C}\(title)\u{201D} has closed.")

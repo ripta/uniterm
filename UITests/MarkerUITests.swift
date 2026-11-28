@@ -435,4 +435,73 @@ final class MarkerUITests: UnitermUITestCase {
 
     keepElementScreenshot(pane, named: "Run-end marker in a tab bar, slashed gears")
   }
+
+  /// Catches a tab menu that a marked tab lacks, or one that offers Rebuild Tab with no heading. A
+  /// right-click on the marked tab in the bar opens the menu with the marker's meaning as a heading
+  /// and Rebuild Tab under it. Choosing it runs the action, which the fixture shows by dropping the
+  /// marker.
+  func testARightClickOnAMarkedTabOffersRebuildTabUnderTheMarkersMeaning() throws {
+    let (app, pane) = try openMarkedFixture(tabs: 2)
+    let marker = element("tab-1-marker-runEnded", in: pane)
+
+    XCTAssertTrue(marker.appears(timeout: 10))
+
+    element("tab-1", in: pane).rightClick()
+
+    let rebuild = app.menuItems["Rebuild Tab"]
+
+    XCTAssertTrue(rebuild.appears(timeout: 5), "the marked tab's menu never opened")
+    XCTAssertTrue(
+      app.menuItems["A finished run's code may still run in this tab"].exists,
+      "the section has no heading")
+    XCTAssertTrue(app.menuItems["Close Other Tabs"].isEnabled)
+
+    keepElementScreenshot(pane, named: "A marked tab's menu with the marker's heading")
+
+    rebuild.click()
+
+    XCTAssertTrue(marker.disappears(timeout: 10), "Rebuild Tab left the marker")
+  }
+
+  /// Catches a left-click on a marker that opens a menu. It opens none, and the menu a right-click
+  /// opens on the marker belongs to the tab.
+  func testALeftClickOnAMarkerOpensNothingAndARightClickOpensTheTabsMenu() throws {
+    let (app, pane) = try openMarkedFixture(tabs: 2)
+    let marker = element("tab-1-marker-runEnded", in: pane)
+
+    XCTAssertTrue(marker.appears(timeout: 10))
+
+    marker.click()
+
+    XCTAssertFalse(app.menuItems["Rebuild Tab"].waitForExistence(timeout: 1), "a click opened it")
+
+    marker.rightClick()
+
+    XCTAssertTrue(app.menuItems["Rebuild Tab"].appears(timeout: 5))
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// Catches a one-tab pane with no way to its tab's menu. A right-click on the pane-level marker
+  /// opens the menu, with Close Other Tabs and Close Tabs to the Right disabled, and a left-click
+  /// on it opens nothing.
+  func testARightClickOnAPaneLevelMarkerOpensTheOneTabsMenu() throws {
+    let (app, pane) = try openMarkedFixture(tabs: 1)
+    let marker = element("pane-marker-runEnded-1", in: pane)
+
+    XCTAssertTrue(marker.appears(timeout: 10))
+
+    marker.click()
+
+    XCTAssertFalse(app.menuItems["Rebuild Tab"].waitForExistence(timeout: 1), "a click opened it")
+
+    marker.rightClick()
+
+    XCTAssertTrue(app.menuItems["Rebuild Tab"].appears(timeout: 5))
+    XCTAssertTrue(app.menuItems["Close Tab"].isEnabled)
+    XCTAssertFalse(app.menuItems["Close Other Tabs"].isEnabled)
+    XCTAssertFalse(app.menuItems["Close Tabs to the Right"].isEnabled)
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
 }

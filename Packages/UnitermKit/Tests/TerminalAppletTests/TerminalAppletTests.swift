@@ -926,8 +926,8 @@ final class TerminalAppletTests: XCTestCase {
   }
 
   /// Catches a second Cmd-W that stacks on an open tab question, and a decline that closes the pane
-  /// once the tab count drops to one while the question is open. The second request is declined, and
-  /// so is the answer, so neither the tab nor the pane goes.
+  /// once the tab count drops to one while the question is open. The second request is refused and
+  /// says so. The answer is declined, so neither the tab nor the pane goes.
   func testADeclinedQuestionKeepsTheTabEvenWhenTheCountDropsToOne() async {
     let (applet, engine, host, _) = makeApplet()
     applet.openTab()
@@ -940,8 +940,9 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertNotNil(host.pendingAnswer)
 
     let second = await applet.closeCurrentTab()
-    XCTAssertEqual(second, .declined)
+    XCTAssertEqual(second, .questionPending)
     XCTAssertEqual(host.confirmations.count, 1)
+    XCTAssertEqual(host.posts.map(\.text), [AppletTabClosing.questionPendingNotice])
 
     engine.sessions[0].onEvent?(.exited)
     XCTAssertEqual(applet.tabCount, 1)
@@ -952,6 +953,163 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertEqual(answer, .declined)
     XCTAssertEqual(applet.tabCount, 1)
     XCTAssertFalse(host.exited)
+  }
+
+  /// Opens tabs until there are `count`, each titled by its index, and returns their IDs.
+  private func openTabs(_ applet: TerminalApplet, _ engine: FakeEngine, count: Int)
+    -> [AppletTabID]
+  {
+    while applet.tabCount < count { applet.openTab() }
+
+    for (index, session) in engine.sessions.enumerated() {
+      session.onEvent?(.titleChanged("tab \(index)"))
+    }
+
+    return applet.publishedTabs.all.map(\.id)
+  }
+
+  /// Catches a set close that asks once per tab, or one that hides a tab's reason. Two of four tabs
+  /// run something. One question names both by title, and declining it closes no tab at all.
+  func testASetCloseAsksOneQuestionListingEachTabsReason() async {
+    let (applet, engine, host, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 4)
+    engine.sessions[1].isRunningSomething = true
+    engine.sessions[3].isRunningSomething = true
+    host.answer = false
+
+    let declined = await applet.closeTabs(ids: [ids[1], ids[2], ids[3]])
+
+    XCTAssertEqual(declined, .declined)
+    XCTAssertEqual(applet.tabCount, 4)
+    XCTAssertEqual(host.confirmations.count, 1)
+
+    let detail = host.confirmations.first?.detail ?? ""
+
+    XCTAssertEqual(host.confirmations.first?.title, "Close 3 tabs?")
+    XCTAssertTrue(detail.contains("\u{201C}tab 1\u{201D} is running something"), detail)
+    XCTAssertTrue(detail.contains("\u{201C}tab 3\u{201D} is running something"), detail)
+    XCTAssertFalse(detail.contains("tab 2"), detail)
+    XCTAssertTrue(engine.sessions.allSatisfy { !$0.closed })
+
+    host.answer = true
+
+    let accepted = await applet.closeTabs(ids: [ids[1], ids[2], ids[3]])
+
+    XCTAssertEqual(accepted, .closed)
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[0]])
+    XCTAssertEqual(host.confirmations.count, 2)
+  }
+
+  /// Catches a set of idle tabs that asks, and a set that holds every tab. An idle set closes at
+  /// once. A set that holds every tab is the pane's to close, so nothing closes and nothing asks.
+  func testAnIdleSetClosesAtOnceAndAFullSetIsAPaneClose() async {
+    let (applet, engine, host, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 3)
+
+    let everything = await applet.closeTabs(ids: ids)
+
+    XCTAssertEqual(everything, .nothingToClose)
+    XCTAssertEqual(applet.tabCount, 3)
+
+    let idle = await applet.closeTabs(ids: [ids[0], ids[2]])
+
+    XCTAssertEqual(idle, .closed)
+    XCTAssertTrue(host.confirmations.isEmpty)
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[1]])
+  }
+
+  /// Catches a set close that names a closed tab. IDs the applet no longer has are skipped, and a
+  /// set of only such IDs closes nothing and is not a pane close.
+  func testAGoneTabInTheSetIsSkipped() async {
+    let (applet, engine, _, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 3)
+
+    let gone = await applet.closeTabs(ids: [.make()])
+
+    XCTAssertEqual(gone, .declined)
+
+    let mixed = await applet.closeTabs(ids: [.make(), ids[0]])
+
+    XCTAssertEqual(mixed, .closed)
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[1], ids[2]])
+  }
+
+  /// Catches a close from a background tab's menu that leaves a different tab selected than the
+  /// close button does. The button closes a tab and keeps the selection on the tab that was
+  /// selected, and Close Tab by ID does the same for a background tab.
+  func testClosingABackgroundTabKeepsTheSelectedTab() async {
+    let (applet, engine, _, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 4)
+
+    applet.selectTab(at: 2)
+
+    let result = await applet.closeTabs(ids: [ids[0]])
+
+    XCTAssertEqual(result, .closed)
+    XCTAssertEqual(applet.publishedTabs.selected, ids[2])
+
+    let right = await applet.closeTabs(ids: [ids[3]])
+
+    XCTAssertEqual(right, .closed)
+    XCTAssertEqual(applet.publishedTabs.selected, ids[2])
+  }
+
+  /// Catches a set that takes the selected tab without a successor. Close Other Tabs from a
+  /// background tab leaves the menu's tab selected, the one tab left. Close Tabs to the Right with
+  /// the selection to the right of the menu's tab leaves the menu's tab selected too.
+  func testASelectedTabInTheSetHandsTheSelectionToASurvivor() async {
+    let (applet, engine, _, _) = makeApplet()
+    var ids = openTabs(applet, engine, count: 4)
+
+    let others = await applet.closeTabs(ids: [ids[0], ids[2], ids[3]])
+
+    XCTAssertEqual(others, .closed)
+    XCTAssertEqual(applet.publishedTabs.selected, ids[1])
+    XCTAssertEqual(applet.publishedTabs.all.map(\.id), [ids[1]])
+
+    ids = openTabs(applet, engine, count: 4)
+    applet.selectTab(at: 3)
+
+    let right = await applet.closeTabs(ids: [ids[2], ids[3]])
+
+    XCTAssertEqual(right, .closed)
+    XCTAssertEqual(applet.publishedTabs.selected, ids[1])
+  }
+
+  /// Catches a set close that records closed tabs in an order a reopen cannot undo. The tabs close
+  /// from the right, so reopening the newest first puts each back at its own place.
+  func testASetCloseReopensInPlace() async {
+    let (applet, engine, host, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 4)
+
+    _ = await applet.closeTabs(ids: [ids[1], ids[2], ids[3]])
+
+    XCTAssertEqual(applet.closedTabStamps.count, 3)
+    XCTAssertTrue(host.confirmations.isEmpty)
+
+    for stamp in applet.closedTabStamps {
+      _ = applet.reopenTab(stamp: stamp)
+    }
+
+    XCTAssertEqual(applet.tabCount, 4)
+    XCTAssertEqual(
+      applet.publishedTabs.all.dropFirst().map(\.title), ["Terminal", "Terminal", "Terminal"])
+  }
+
+  /// Catches a bar whose right-click never reaches the host. The applet forwards the bar's request
+  /// to its host with the tab's ID, and hands back the host's menu.
+  func testTheBarsMenuRequestReachesTheHostByTabID() throws {
+    let (applet, engine, host, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 2)
+    let menu = NSMenu()
+
+    host.tabMenus[ids[1]] = menu
+
+    let bar = try tabBar(of: applet)
+
+    XCTAssertTrue(bar.onMenu?(ids[1]) === menu)
+    XCTAssertNil(bar.onMenu?(ids[0]))
+    XCTAssertEqual(host.menuRequests, [ids[1], ids[0]])
   }
 
   /// Catches an agreed question that closes a tab which became the only one. There is no tab to

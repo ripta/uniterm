@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-11
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -875,7 +875,7 @@ Starts after UTERM-005 M8.
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-11-28; see Decision Log.
 
 - A held `WKFrameInfo` still targets its frame later, including a cross-origin frame, or the result is recorded and
   run-script goes main frame only
@@ -961,6 +961,10 @@ Amended 2026-11-27; see Decision Log.
 - A tab that is not rebuilt shows the marker, and its tab menu offers "Rebuild Tab". A same-document navigation does
   not clear it, and
   going back to a cached scripted page shows it again
+- "Rebuild Tab", chosen from the tab's menu or from the palette on a tab that holds unsent input, asks the existing
+  unsent-input question first. Declining it rebuilds nothing and keeps the marker. A tab with no unsent input rebuilds
+  at once. The call that performs a marker's action returns at once, per ADR-08, so the question never holds the
+  menu or the palette
 - A pop-up opened by a scripted document during the run is rebuilt or marked like the others
 - A relaunch and an undo run none of the controller's injected scripts
 
@@ -1269,6 +1273,10 @@ Amended 2026-11-27; see Decision Log.
   - M1: it said "A controller holding only browser read and browser navigation at version 1", "join format 2 as
     UTERM-004 M6 builds it. An unknown version of them refuses the whole descriptor at load", and "Browser script with
     browser read at version 1 still runs run-script". M2's list-frames check said "browser read at its widened edition".
+- 2026-11-28: Amended M3. The check that "Rebuild Tab" asks the existing unsent-input question moved here from
+  UTERM-042 M2, whose menu and palette command now call `performMarkerAction` and nothing more. A test applet
+  cannot hold unsent input, and the rebuild is this milestone's to implement. M3's marker note about the rebuild
+  going through the question had no matching check. It has one now. (autonomous)
 
 ## References
 

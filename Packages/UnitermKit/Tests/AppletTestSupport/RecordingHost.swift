@@ -1,3 +1,4 @@
+import AppKit
 import AppletKit
 import Foundation
 import StatusKit
@@ -71,6 +72,16 @@ public final class RecordingHost: AppletHost {
   public func appletDidChange(_ applet: any Applet) { changes += 1 }
 
   public func appletTabsDidChange(_ applet: any Applet) { tabChanges += 1 }
+
+  /// The menus the host hands out, by tab. A tab with none gets no menu, and every request is
+  /// recorded.
+  public var tabMenus: [AppletTabID: NSMenu] = [:]
+  public private(set) var menuRequests: [AppletTabID] = []
+
+  public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? {
+    menuRequests.append(tab)
+    return tabMenus[tab]
+  }
 
   /// The permissions asked for, and the answer each gets.
   public var permissions: [AppletPermissionRequest] = []

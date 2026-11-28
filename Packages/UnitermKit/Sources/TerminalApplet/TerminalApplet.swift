@@ -319,8 +319,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
     tabBar.onClose = { [weak self] index in
       guard let self, self.tabs.indices.contains(index) else { return }
 
-      let tab = self.tabs[index]
-      Task { @MainActor [weak self] in _ = await self?.closeTab(tab) }
+      let id = self.tabs[index].id
+      Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
+    }
+    tabBar.onMenu = { [weak self] id in
+      guard let self else { return nil }
+
+      return self.host?.applet(self, menuForTab: id)
     }
 
     refreshTabs()
@@ -624,48 +629,74 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
     await closeTab(at: selectedIndex)
   }
 
+  public func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
+    await closeTabs(tabs.filter { ids.contains($0.id) })
+  }
+
   /// Closes a tab. It asks first when the tab is running something. A tab at an idle prompt closes
   /// at once. The last tab never closes here, since that is a pane close.
   ///
   /// A close that waits for an answer holds the applet's one question. A second request meanwhile
-  /// is declined and does nothing. When the user agrees and the tab has since become the only one,
-  /// there is no tab left to close, and the host's pane close asks again.
+  /// is refused and says so. When the user agrees and the tabs left are the only ones, there is
+  /// no tab left to close, and the host's pane close asks again.
   func closeTab(at index: Int) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
     guard tabs.indices.contains(index) else { return .declined }
 
-    return await closeTab(tabs[index])
+    return await closeTabs([tabs[index]])
   }
 
-  /// Closes `tab` wherever it sits when the close runs. A caller that hops before closing resolves
-  /// the tab first, since the tabs may shift before the hop lands.
-  private func closeTab(_ tab: Tab) async -> TabCloseResult {
+  /// Closes `targets` wherever they sit when the close runs, with one question for the set. A
+  /// caller that hops before closing resolves the tabs first, since they may shift before the hop
+  /// lands. The tabs go from the right, so each records the index a reopen puts it back at.
+  private func closeTabs(_ targets: [Tab]) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
-    guard tabs.contains(where: { $0 === tab }), !closingTab else { return .declined }
+    let live = targets.filter { target in tabs.contains { $0 === target } }
 
-    if tab.isRunningSomething {
+    guard !live.isEmpty else { return .declined }
+
+    guard live.count < tabs.count else { return .nothingToClose }
+
+    guard !closingTab else {
+      alerts.deliver(.info, AppletTabClosing.questionPendingNotice, from: self, to: host)
+      return .questionPending
+    }
+
+    let reasons = live.compactMap(closeReason(for:))
+
+    if let confirmation = AppletTabClosing.confirmation(for: reasons, closing: live.count) {
       guard let host else { return .declined }
 
       closingTab = true
       defer { closingTab = false }
 
-      let confirmation = AppletConfirmation(
-        title: "Close this tab?",
-        detail: "\u{201C}\(label(of: tab))\u{201D} is running something. Closing the tab ends it.",
-        confirmTitle: "Close Tab", cancelTitle: "Cancel")
-
       guard await host.applet(self, confirm: confirmation) else { return .declined }
     }
 
-    guard let current = tabs.firstIndex(where: { $0 === tab }) else { return .closed }
+    let remaining = live.filter { target in tabs.contains { $0 === target } }
 
-    guard tabs.count > 1 else { return .nothingToClose }
+    guard tabs.count > 1, remaining.count < tabs.count else { return .nothingToClose }
 
-    recordClosed(tab, at: current)
-    removeTab(at: current)
+    let indexes = AppletTabClosing.closingIndexes(
+      of: remaining.map(\.id), among: tabs, id: \.id)
+
+    for index in indexes {
+      recordClosed(tabs[index], at: index)
+      removeTab(at: index)
+    }
+
     return .closed
+  }
+
+  private func closeReason(for tab: Tab) -> AppletTabCloseReason? {
+    guard tab.isRunningSomething else { return nil }
+
+    return AppletTabCloseReason(
+      tab: tab.id,
+      sentence:
+        "\u{201C}\(label(of: tab))\u{201D} is running something. Closing the tab ends it.")
   }
 
   /// Keeps a closed tab for reopening. The stamp, the index, and the scrollback are taken now, after

@@ -1,12 +1,31 @@
 import AppKit
 import Theme
 
+/// How a context menu reaches the screen. A menu opened by a click pops up at the click. One opened
+/// by VoiceOver, with no event, pops up under the view.
+@MainActor
+public enum AppletContextMenu {
+  public static func present(_ menu: NSMenu, event: NSEvent?, from view: NSView) {
+    if let event {
+      NSMenu.popUpContextMenu(menu, with: event, for: view)
+    } else {
+      menu.popUp(positioning: nil, at: anchor(under: view), in: view)
+    }
+  }
+
+  /// Where a menu with no click hangs from: the view's leading bottom corner, whichever way the
+  /// view's y axis runs.
+  static func anchor(under view: NSView) -> NSPoint {
+    NSPoint(x: view.bounds.minX, y: view.isFlipped ? view.bounds.maxY : view.bounds.minY)
+  }
+}
+
 /// One tab in the bar: a title, its markers, and a control that closes it.
 @MainActor
 final class AppletTabItem: NSView {
   private let label = NSTextField(labelWithString: "")
   private let closeButton = NSButton()
-  private var markerViews: [AppletMarkerView] = []
+  private(set) var markerViews: [AppletMarkerView] = []
   private var palette: ThemePalette = .latte
 
   /// The markers the tab shows between its title and its close button, in kind order. They sit in
@@ -38,7 +57,27 @@ final class AppletTabItem: NSView {
   var onSelect: (() -> Void)?
   var onClose: (() -> Void)?
 
+  /// Builds the tab's menu as it opens. Opening it never selects the tab.
+  var onMenu: (() -> NSMenu?)?
+
+  var present: (NSMenu, NSEvent?, NSView) -> Void = { menu, event, view in
+    AppletContextMenu.present(menu, event: event, from: view)
+  }
+
   override var mouseDownCanMoveWindow: Bool { false }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    onMenu?()
+  }
+
+  /// Opens the tab's menu, at the event or under the tab. False when the host offers none.
+  @discardableResult
+  func showMenu(_ event: NSEvent?) -> Bool {
+    guard let menu = onMenu?() else { return false }
+
+    present(menu, event, self)
+    return true
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -99,6 +138,7 @@ final class AppletTabItem: NSView {
 
     while markerViews.count < markers.count {
       let view = AppletMarkerView(markers[markerViews.count], palette: palette)
+      view.onContextMenu = { [weak self] event in self?.showMenu(event) ?? false }
       addSubview(view)
       markerViews.append(view)
     }
@@ -111,7 +151,19 @@ final class AppletTabItem: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control), showMenu(event) { return }
+
     onSelect?()
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    guard !showMenu(event) else { return }
+
+    super.rightMouseDown(with: event)
+  }
+
+  override func accessibilityPerformShowMenu() -> Bool {
+    showMenu(nil)
   }
 
   var markerFrames: [NSRect] { markerViews.map(\.frame) }
@@ -182,6 +234,15 @@ public final class AppletTabBar: NSView {
   public var onSelect: ((Int) -> Void)?
   public var onClose: ((Int) -> Void)?
   public var onNew: (() -> Void)?
+
+  /// Builds the menu of the tab with this ID as the user opens it. The applet forwards it to its
+  /// host. The ID names the tab even when it is not selected.
+  public var onMenu: ((AppletTabID) -> NSMenu?)?
+
+  /// How a menu reaches the screen. A test replaces it, since a pop-up menu runs its own loop.
+  public var presenter: (NSMenu, NSEvent?, NSView) -> Void = { menu, event, view in
+    AppletContextMenu.present(menu, event: event, from: view)
+  }
 
   /// How far in from the trailing edge the host's control badge reaches. The tabs and the new-tab
   /// button stay clear of it, and the bar's background still runs under it.
@@ -262,6 +323,14 @@ public final class AppletTabBar: NSView {
       item.isSelected = index == selected
       item.onSelect = { [weak self] in self?.onSelect?(index) }
       item.onClose = { [weak self] in self?.onClose?(index) }
+
+      let id = tabs[index].id
+      item.onMenu = { [weak self] in self?.onMenu?(id) }
+      item.present = { [weak self] menu, event, view in
+        guard let self else { return }
+
+        presenter(menu, event, view)
+      }
     }
 
     if selected != selectedIndex || tabs.count != shownCount {
@@ -295,6 +364,8 @@ public final class AppletTabBar: NSView {
   public var viewport: NSRect { scrollView.frame }
 
   var frameOfNewButton: NSRect { newButton.frame }
+
+  func tabItem(at index: Int) -> AppletTabItem { items[index] }
 
   func markerFrames(inTab index: Int) -> [NSRect] {
     items[index].markerFrames

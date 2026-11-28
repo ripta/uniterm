@@ -7,6 +7,9 @@ import Theme
   /// in the app publishes that kind yet. The fixture holds one tab, which carries the marker and
   /// shows it at the pane level, or two tabs under a tab bar, the second of which carries it.
   ///
+  /// "Rebuild Tab" on the marked tab drops its marker, so a UI test sees the action run. Nothing is
+  /// rebuilt.
+  ///
   /// The payload's `tabs` is 1 or 2. It takes no commands, so no controller can mark it. It takes
   /// the keyboard itself, so a stray key never lands on the bar's close button and closes a tab.
   @MainActor
@@ -18,7 +21,7 @@ import Theme
     public let segments: [AppletSegment] = []
     public let isRunningSomething = false
     public weak var host: (any AppletHost)?
-    public let publishedTabs: AppletTabList
+    public private(set) var publishedTabs: AppletTabList
     public let title = "Marked fixture"
 
     private let bar = AppletTabBar()
@@ -42,6 +45,12 @@ import Theme
       container.bar = bar
       bar.update(tabs: publishedTabs.all, selected: 0, canOpenTab: false)
       container.addSubview(bar)
+
+      bar.onMenu = { [weak self] id in
+        guard let self else { return nil }
+
+        return self.host?.applet(self, menuForTab: id)
+      }
     }
 
     public convenience init(restoring description: AppletDescription) throws {
@@ -69,6 +78,27 @@ import Theme
     public func describe() -> AppletDescription {
       AppletDescription(
         type: Self.typeID, version: 1, payload: .object(["tabs": .number(Double(tabCount))]))
+    }
+
+    public func performMarkerAction(
+      _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID
+    ) -> Bool {
+      guard action == .rebuildTab, kind == .runEnded,
+        let marked = publishedTabs.all.first(where: { $0.id == tab }),
+        marked.markers[.runEnded]?.actions.contains(action) == true
+      else { return false }
+
+      var tabs = publishedTabs.all
+
+      for index in tabs.indices where tabs[index].id == tab {
+        tabs[index].markers.remove(.runEnded)
+      }
+
+      publishedTabs = AppletTabList(
+        first: tabs[0], rest: Array(tabs.dropFirst()), selected: publishedTabs.selected)
+      bar.update(tabs: publishedTabs.all, selected: 0, canOpenTab: false)
+      host?.appletTabsDidChange(self)
+      return true
     }
 
     public func apply(_ palette: ThemePalette) {

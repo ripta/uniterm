@@ -115,6 +115,11 @@ public final class QuestionsApplet: Applet {
   private func wire() {
     content.tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
     content.tabBar.onClose = { [weak self] index in self?.closeTab(at: index) }
+    content.tabBar.onMenu = { [weak self] id in
+      guard let self else { return nil }
+
+      return self.host?.applet(self, menuForTab: id)
+    }
   }
 
   // MARK: Forms
@@ -355,6 +360,24 @@ public final class QuestionsApplet: Applet {
     return .closed
   }
 
+  /// Closes the forms with these IDs, as the user does. A form asks nothing, so nothing waits. The
+  /// forms go from the right, and each is dismissed to the program that asked. A set that holds
+  /// every form is a pane close, which the host owns.
+  public func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
+    guard !closed, book.entries.count > 1 else { return .nothingToClose }
+
+    let wanted = Set(ids)
+    let live = book.entries.indices.filter { wanted.contains(book.entries[$0].id) }
+
+    guard !live.isEmpty else { return .declined }
+
+    guard live.count < book.entries.count else { return .nothingToClose }
+
+    for index in live.reversed() { closeTab(at: index) }
+
+    return .closed
+  }
+
   /// Removes a tab, hands the selection on, and closes the pane when none is left.
   private func removeAndSettle(_ id: AppletTabID) {
     let hadFocus = hasFocus
@@ -414,6 +437,7 @@ public final class QuestionsApplet: Applet {
     tabs = [:]
     content.tabBar.onSelect = nil
     content.tabBar.onClose = nil
+    content.tabBar.onMenu = nil
   }
 
   public func focus() {

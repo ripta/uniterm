@@ -582,6 +582,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         runExecDriver(pane)
       }
     }
+    paneArea.paneView(for: pane)?.tabMenu = { [weak self] in
+      guard let self, let applet = paneArea.applet(for: pane),
+        let tab = applet.publishedTabs.paneLevelTab
+      else { return nil }
+
+      return tabMenu(for: pane, tab: tab.id)
+    }
     paneArea.paneView(for: pane)?.execStatus = execStatus(of: pane)
     drawPaneMarkers(of: applet, in: pane)
   }

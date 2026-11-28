@@ -145,6 +145,11 @@ public final class AppletMarkerView: NSView {
   /// outside a tab swallows its click instead.
   public var forwardsClicks = true
 
+  /// Opens the menu of the tab the marker stands for. A right-click, a Control-click, and
+  /// VoiceOver's show-menu action call it. The marker has no menu of its own, so a marker with none
+  /// set passes a right-click on.
+  public var onContextMenu: ((NSEvent?) -> Bool)?
+
   override public var isFlipped: Bool { true }
 
   override public var mouseDownCanMoveWindow: Bool { false }
@@ -187,9 +192,21 @@ public final class AppletMarkerView: NSView {
   }
 
   override public func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control), onContextMenu?(event) == true { return }
+
     guard forwardsClicks else { return }
 
     super.mouseDown(with: event)
+  }
+
+  override public func rightMouseDown(with event: NSEvent) {
+    if onContextMenu?(event) == true { return }
+
+    super.rightMouseDown(with: event)
+  }
+
+  override public func accessibilityPerformShowMenu() -> Bool {
+    onContextMenu?(nil) ?? false
   }
 
   override public func draw(_ dirtyRect: NSRect) {

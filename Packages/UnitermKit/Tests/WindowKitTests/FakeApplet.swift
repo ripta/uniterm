@@ -154,6 +154,29 @@ class FakeApplet: Applet {
     return .closed
   }
 
+  /// Every set the host asked the applet to close by ID, oldest first.
+  var closeTabsRequests: [[AppletTabID]] = []
+
+  func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
+    closeTabsRequests.append(ids)
+
+    if let tabCloseOverride { return tabCloseOverride }
+
+    let doomed = Set(ids).intersection(tabIDs)
+
+    guard !doomed.isEmpty else { return .declined }
+
+    guard doomed.count < tabCount else { return .nothingToClose }
+
+    tabsClosed += doomed.count
+
+    let kept = tabIDs.indices.filter { !doomed.contains(tabIDs[$0]) }
+    tabTitles = tabTitles.enumerated().filter { kept.contains($0.offset) }.map(\.element)
+    tabIDs = kept.map { tabIDs[$0] }
+    selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+    return .closed
+  }
+
   struct ClosedTab: Equatable {
     let stamp: UInt64
     let title: String
@@ -206,12 +229,19 @@ class FakeApplet: Applet {
   /// Every marker action the host asked the fake to perform, oldest first.
   var performedMarkerActions: [AppletMarkerAction] = []
 
+  /// The tab each marker action was aimed at, oldest first.
+  var performedMarkerTabs: [AppletTabID] = []
+
+  /// What the fake answers a marker action. False says the tab no longer offers it.
+  var performsMarkerActions = false
+
   func performMarkerAction(
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID
   ) -> Bool {
     performedMarkerActions.append(action)
+    performedMarkerTabs.append(tab)
 
-    return false
+    return performsMarkerActions
   }
 
   /// Every badge reach the host reported, oldest first.

@@ -448,6 +448,51 @@ final class BrowserUnsentInputTests: XCTestCase {
       harness.host.recording.confirmations.count, asked, "it asked with nothing to lose")
   }
 
+  /// Catches a set close that asks once per tab, or one that hides a tab's text. Two tabs hold
+  /// input and a third holds none. One question names both tabs, declining it closes none of the
+  /// three, and a yes closes the set.
+  func testASetCloseAsksOnceAndListsEveryTabWithInput() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    await page(harness, "/form", "Form")
+    await type("changed", in: harness, focusing: byID("a"))
+    await harness.host.until("the first tab is marked") { harness.tab.hasUnsentInput }
+
+    harness.applet.openTab()
+    await page(harness, "/odd-title", "Draft notes here")
+    await type("changed", in: harness, focusing: byID("a"))
+    await harness.host.until("the second tab is marked") { harness.tab.hasUnsentInput }
+
+    harness.applet.openTab()
+
+    let ids = harness.applet.publishedTabs.all.map(\.id)
+
+    harness.host.recording.answer = false
+
+    let everything = await harness.applet.closeTabs(ids: ids)
+
+    XCTAssertEqual(everything, .nothingToClose, "a set of every tab is a pane close")
+
+    let partial = await harness.applet.closeTabs(ids: [ids[0], ids[1]])
+
+    XCTAssertEqual(partial, .declined)
+    XCTAssertEqual(harness.applet.tabCount, 3)
+    XCTAssertEqual(harness.host.recording.confirmations.count, 1)
+
+    let detail = try XCTUnwrap(harness.host.recording.confirmations.first).detail
+
+    XCTAssertTrue(detail.contains("Form"), detail)
+    XCTAssertTrue(detail.contains("Draft notes here"), detail)
+
+    harness.host.recording.answer = true
+
+    let accepted = await harness.applet.closeTabs(ids: [ids[0], ids[1]])
+
+    XCTAssertEqual(accepted, .closed)
+    XCTAssertEqual(harness.applet.publishedTabs.all.map(\.id), [ids[2]])
+  }
+
   /// Catches a question that cannot be answered yes. A yes closes the tab, and the input goes
   /// with it.
   func testAYesClosesTheTabWithInput() async throws {

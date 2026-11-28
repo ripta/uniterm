@@ -152,6 +152,36 @@ enum PaneControlAction: Equatable {
   case adopt(GroupOwner)
 }
 
+/// The view under a pane's markers. It takes the clicks the markers do not, so the gaps between
+/// them behave as the markers do. It is not an accessibility element, since each marker is one.
+@MainActor
+final class PaneMarkerCluster: NSView {
+  var onMenu: ((NSEvent?) -> Bool)?
+
+  override var isFlipped: Bool { true }
+
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  init() {
+    super.init(frame: .zero)
+
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) { _ = onMenu?(event) }
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    _ = onMenu?(event)
+  }
+}
+
 /// Hosts one applet's view inside a pane. A gutter around the applet holds the focus marker.
 @MainActor
 final class PaneFrameView: NSView {
@@ -187,6 +217,29 @@ final class PaneFrameView: NSView {
   }
 
   private var markerViews: [AppletMarkerView] = []
+
+  /// A transparent view under the pane's markers and across their gaps. A right-click or
+  /// Control-click anywhere on it opens the tab's menu, and a left-click on it goes nowhere, so
+  /// none of them reaches the applet beneath.
+  private let markerCluster = PaneMarkerCluster()
+
+  /// Builds the menu of the pane's one tab as it opens. Nil when the window offers none.
+  var tabMenu: (() -> NSMenu?)?
+
+  /// How a menu reaches the screen. A test replaces it, since a pop-up menu runs its own loop.
+  var presentMenu: (NSMenu, NSEvent?, NSView) -> Void = { menu, event, view in
+    AppletContextMenu.present(menu, event: event, from: view)
+  }
+
+  /// Opens the tab menu at the event, or under the cluster when VoiceOver asks. False when the
+  /// window has no menu to offer.
+  @discardableResult
+  func showTabMenu(_ event: NSEvent?) -> Bool {
+    guard !markerViews.isEmpty, let menu = tabMenu?() else { return false }
+
+    presentMenu(menu, event, markerCluster)
+    return true
+  }
 
   var askingMark: PaneAskingMark? {
     didSet {
@@ -262,6 +315,10 @@ final class PaneFrameView: NSView {
     controlBadge.setAccessibilityLabel("Pane control")
     controlBadge.isHidden = true
     addSubview(controlBadge)
+
+    markerCluster.isHidden = true
+    markerCluster.onMenu = { [weak self] event in self?.showTabMenu(event) ?? false }
+    addSubview(markerCluster)
 
     askingBadge.image = NSImage(
       systemSymbolName: "questionmark.bubble.fill", accessibilityDescription: "Asking")
@@ -424,6 +481,12 @@ final class PaneFrameView: NSView {
       edge = view.frame.minX - gap
     }
 
+    markerCluster.isHidden = markerViews.isEmpty
+
+    if let first = markerViews.first {
+      markerCluster.frame = markerViews.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+    }
+
     var asking = corner
 
     if !controlBadge.isHidden || !markerViews.isEmpty { asking.origin.x = edge - Self.badgeSize }
@@ -440,6 +503,7 @@ final class PaneFrameView: NSView {
       let view = AppletMarkerView(paneMarkers[markerViews.count], palette: palette)
 
       view.forwardsClicks = false
+      view.onContextMenu = { [weak self] event in self?.showTabMenu(event) ?? false }
       view.wantsLayer = true
       view.layer?.cornerRadius = 4
       addSubview(view)

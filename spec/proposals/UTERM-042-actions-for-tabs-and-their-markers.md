@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-21
-**Updated:** 2026-11-26
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -241,11 +241,12 @@ one, and keeping them out of this menu.
 
 Decision: the tab's menu holds the actions of each marker kind the tab carries, in a section headed by that marker's
 meaning, from UTERM-041's kind table. A marker has no menu of its own, per "Where the menu opens". So "Rebuild Tab" is
-in the tab's menu, and it is a palette command for the target pane's selected tab. (autonomous) Amended 2026-11-21 at
-the review gate; see Decision Log.
+in the tab's menu, and it is a palette command for the target pane's selected tab. (autonomous) Amended 2026-11-28;
+see Decision Log.
 
 - The palette command is available when the selected tab publishes a marker that offers it. It runs through the same
-  `Applet` call UTERM-041 added, and through UTERM-019's unsent-input question.
+  `Applet` call UTERM-041 added. The call performs the marker action. The applet's own rebuild, and the unsent-input
+  question it asks, are UTERM-019 M3's.
 - The menu builds from host state and the tabs' published markers, and an applet action returns at once, per ADR-08.
 
 Rationale: one menu holds everything a tab offers, and the keyboard reaches "Rebuild Tab" only as a palette command.
@@ -263,8 +264,10 @@ Decision: the menu holds Close Tab, Close Other Tabs, and Close Tabs to the Righ
 One new `Applet` call closes a set of tabs by ID. It asks one question for the whole set when any of them would ask
 on its own close, such as a running command, edited input, or a download. The question lists each such tab's reason,
 as a pane close lists `runningLabels`. A declined question closes
-none of them. When the set holds a map tab with unsaved edits, the question offers Save, Don't Save, and Cancel, and
-lists every such tab, per UTERM-062 "The map's unsaved edits across tabs". Amended 2026-11-26; see Decision Log. Applets add no items of their own. (autonomous)
+none of them. The question's reasons are per tab and generic, so a tab's unsaved work joins them without a change to
+the call. When the set holds a map tab with unsaved edits, the question offers Save, Don't Save, and Cancel, and
+lists every such tab. UTERM-062 builds that question and its tab, per "The map's unsaved edits across tabs". Amended
+2026-11-28; see Decision Log. Applets add no items of their own. (autonomous)
 
 - Each tab's close button already closes its own tab and asks first, inside the applet. The new call exposes that to
   the host by ID.
@@ -427,7 +430,7 @@ Builds only on control code that exists today.
 
 ### M2: The tab menu, marker actions, and closing tabs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Builds on UTERM-041 M1, which rewrites the shared tab bar and publishes markers. UTERM-019 M3 builds on this
 milestone, so the run-end marker never ships without a way to rebuild its tab.
@@ -446,14 +449,45 @@ milestone, so the run-end marker never ships without a way to rebuild its tab.
   tab has closed
 - Building the menu never waits on an applet or a script
 - A tab carrying the run-end marker offers "Rebuild Tab" in its menu, and the palette's "Rebuild Tab" is available only
-  when the selected tab offers it. Both go through UTERM-019's unsent-input question. A test-published run-end marker
-  covers this until UTERM-019 M3 publishes the real one
+  when the selected tab offers it. Both call the applet's marker action and nothing else. A test-published run-end
+  marker covers this until UTERM-019 M3 publishes the real one. The rebuild and its unsent-input question are UTERM-019
+  M3's. Amended 2026-11-28; see Decision Log.
 - A left-click on any marker, the run-end marker included, selects the tab and opens no menu. A right-click or
   Control-click on a marker in a tab item opens the tab's menu
 - A right-click or Control-click anywhere on a one-tab pane's marker cluster, gaps included, opens the tab's menu, with
   Close Other Tabs and Close Tabs to the Right disabled. A left-click there opens nothing and does not reach the applet.
   VO-Shift-M on a pane-level marker opens the menu
 - Close Tab in a one-tab pane's menu does what Close Tab or Pane does, and asks the same way
+
+**As built:**
+
+- A tab's menu is built by the host from its own state and the pane's published tabs. Each applet's tab bar asks its
+  host through a new `AppletHost` call that takes the tab's ID. The pane-level marker cluster asks the window for the
+  pane's one tab. The menu holds a section for each marker with actions, headed by the marker's meaning, then Close
+  Tab, Close Other Tabs, and Close Tabs to the Right.
+- `Applet.closeTabs(ids:)` closes a set by ID and asks one question. The terminal, the browser, and the Questions pane
+  implement it, and the bar's close button goes through it too, so a close from the button, the menu, and the palette
+  share one path. The question's reasons are a per-tab sentence, so unsaved work joins them later. The tabs close from
+  the right, so reopening the newest first puts each back in its place. A set that holds every tab answers
+  `nothingToClose`, and only Close Tab lets the host close the pane then.
+- A close declined for an open question is its own `TabCloseResult`, and the applet posts the notice itself, so the
+  menu, Cmd-W, and the close button all tell the user.
+- The bulk closes read their set when the item is chosen, not when the menu opens. See the Decision Log entry of
+  2026-11-28.
+- The one-tab pane's right-click and Control-click work across a transparent view under the markers that spans their
+  gaps. A Control-click on a tab or marker opens the menu and never selects.
+- "Rebuild Tab" is a palette command on the selected tab, available when its marker offers the action. The fixture
+  applet drops its marker on the action, so a UI test sees it run. The unsent-input question moved to UTERM-019 M3, and
+  the map tab's Save question stays UTERM-062's. See the Decision Log entry of 2026-11-28.
+- The new package tests cover the bar, the window's menu, the pane cluster, and each applet's set close. The new UI
+  tests are `TabsUITests/testARightClickOnABackgroundTabOpensItsMenuAndCloseOtherTabsKeepsIt`,
+  `MarkerUITests/testARightClickOnAMarkedTabOffersRebuildTabUnderTheMarkersMeaning`,
+  `MarkerUITests/testALeftClickOnAMarkerOpensNothingAndARightClickOpensTheTabsMenu`,
+  `MarkerUITests/testARightClickOnAPaneLevelMarkerOpensTheOneTabsMenu`, and
+  `CommandPaletteUITests/testTheTabClosesAreCommandsOnTheSelectedTab`. They are new and unrun.
+- Left to the user: hearing each menu item spoken by VoiceOver, and opening the menu with VO-Shift-M on a background
+  tab. The tab, the pane-level markers, and the menu items carry labels and the show-menu action, but only a person can
+  hear them.
 
 ### M3: Controllers in the menu
 
@@ -560,6 +594,24 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - 2026-11-28: M1 built. Amended two M1 checks that asked for a failing test first. The owner-end bug's nested variant
   cannot be built, since a pane belongs to one group's members, so its test passes without a fix. The revoked
   controller bug was fixed on 2026-11-22, so its test pins the fix. Both said "A failing test shows ... first".
+- 2026-11-28: M2 built. Moved the check that "Rebuild Tab" goes through UTERM-019's unsent-input question to UTERM-019
+  M3, and narrowed M2's check to the menu item and the palette command calling the applet's marker action. The check
+  said "Both go through UTERM-019's unsent-input question". A test applet holds no unsent input, and the rebuild itself
+  is UTERM-019 M3's. UTERM-019 M3 now carries the check. (autonomous)
+- 2026-11-28: Amended "Which general tab actions": the sentence said the set close's question offers Save, Don't
+  Save, and Cancel for a map tab with unsaved edits, as if this proposal built it. UTERM-062 M5 builds the map tab and
+  already carries that check. This proposal's call takes per-tab reasons, so that question joins without a change to the
+  call. (autonomous)
+- 2026-11-28: Best guesses while building M2. The bulk closes read their set when the item is chosen, so a tab that
+  opened while the menu was up counts as one of "others", and a tab that closed is skipped. A "question already up"
+  refusal is its own `TabCloseResult`, and the applet posts the notice, so every route tells the user. A set
+  question's title counts the tabs closing and its detail lists each reason, up to eight and then a count. The
+  palette's tab commands carry no key and no menu item. (autonomous)
+- 2026-11-28: Amended "How marker-kind actions join the menu". Its first bullet said the palette command runs through
+  UTERM-019's unsent-input question, though this proposal's call only performs the marker action. The question is
+  UTERM-019 M3's. The earlier 2026-11-21 marker is replaced by this one. (autonomous)
+- 2026-11-28: ADR candidate (cuts across the system): the host owns every tab and marker menu, built from published
+  tabs and marker actions, and applets add no items of their own. Undecided. Found in UTERM-042 M2.
 
 ## References
 

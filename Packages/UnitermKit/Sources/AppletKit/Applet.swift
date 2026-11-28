@@ -129,6 +129,11 @@ public protocol AppletHost: AnyObject {
   /// The user clicked a path in the pane, and the pane checked that the path is the file it
   /// showed. The host routes it as an open from this pane, beside the pane.
   func applet(_ applet: any Applet, open file: URL)
+
+  /// The menu for one of the applet's tabs, built now from the host's state and the applet's
+  /// published tabs. Nil when the host has nothing to offer. The applet's tab bar asks as the user
+  /// opens the menu, so the call never waits on an applet or a script.
+  func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu?
 }
 
 extension AppletHost {
@@ -141,6 +146,9 @@ extension AppletHost {
   public func applet(_ applet: any Applet, open file: URL) {
     self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
   }
+
+  /// A host with no tab actions offers no menu.
+  public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
 
   /// A host that has no way to ask denies, so a permission is never granted by omission.
   public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
@@ -184,8 +192,12 @@ public enum TabCloseResult: Sendable, Equatable {
   /// The tab closed.
   case closed
 
-  /// The user was asked and said no, or a close of the same tab is already waiting for an answer.
+  /// The user was asked and said no, or the tab to close is gone.
   case declined
+
+  /// The applet already has a question up, so it asked nothing and closed nothing. The applet tells
+  /// the user so, with `AppletTabClosing.questionPendingNotice`.
+  case questionPending
 
   /// The applet has no tab to close. Closing the last tab is a pane close, which the host owns.
   case nothingToClose
@@ -273,6 +285,16 @@ public protocol Applet: AnyObject {
   /// the host close the pane. An applet without tabs always answers that it has none.
   func closeCurrentTab() async -> TabCloseResult
 
+  /// Closes the tabs with these IDs, whether or not they are selected. It asks one question for the
+  /// whole set when any of them would ask on its own close, and a declined question closes none of
+  /// them. IDs the applet no longer has are skipped. The answer is `nothingToClose` when the set
+  /// holds every tab the applet has, since closing the last tab is a pane close, which the host
+  /// owns. An applet without tabs always answers that.
+  ///
+  /// The selection after a close follows the close button: a selected tab that closes hands it to
+  /// the nearest tab that stays, preferring the one after it.
+  func closeTabs(ids: [AppletTabID]) async -> TabCloseResult
+
   /// The stamps of the closed tabs the applet can reopen, newest first. The applet keeps the list.
   /// The host keeps no copy. An applet without tabs reports none.
   var closedTabStamps: [UInt64] { get }
@@ -326,6 +348,8 @@ extension Applet {
   ) -> Bool { false }
 
   public func closeCurrentTab() async -> TabCloseResult { .nothingToClose }
+
+  public func closeTabs(ids: [AppletTabID]) async -> TabCloseResult { .nothingToClose }
 
   public var closedTabStamps: [UInt64] { [] }
 

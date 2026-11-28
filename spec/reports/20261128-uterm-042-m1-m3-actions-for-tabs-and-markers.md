@@ -72,3 +72,67 @@ The row depends on UTERM-041 M2, which is DONE. Its base is "Move UTERM-023 M1's
 ### Left to the user
 
 - A visual check of the subtitled per-controller items on a real controller's badge.
+
+## UTERM-042 M2
+
+### What was built
+
+- Right-click or Control-click on a tab, on a marker inside a tab, or on a pane-level marker opens the tab's menu. The
+  click selects nothing. The host builds the menu from published tabs and host state through a new
+  `AppletHost.applet(_:menuForTab:)` call, and never waits.
+- Close Tab, Close Other Tabs, and Close Tabs to the Right go through one new applet call, `closeTabs(ids:)`, in the
+  terminal, browser, and Questions applets. It asks one question that lists each tab's reason. A decline closes none.
+  Tabs close from the right, so newest-first reopen restores their places. A set holding every tab answers
+  `nothingToClose`, so only Close Tab closes the pane.
+- "A question is already up" is its own close result, and every route posts its notice.
+- Close Other Tabs, Close Tabs to the Right, and Rebuild Tab are palette commands on the selected tab, with no key.
+- Rebuild Tab calls `performMarkerAction` from the menu and the palette.
+- A left-click on a marker opens nothing. At the pane level, a transparent cluster view spans the markers and their
+  gaps.
+- Every item has an identifier and an explicit accessibility label, and answers `accessibilityPerformShowMenu`.
+- Every menu item is disabled while a sheet holds the window.
+
+### Amendments
+
+- M2's check that Rebuild Tab goes through UTERM-019's unsent-input question moved to UTERM-019 M3, which builds that
+  question. The "How marker-kind actions join the menu" bullet and the map-tab Save sentence in "Which general tab
+  actions" were amended to match. UTERM-062 M5 already carries the map check. No user-decided text was reworded.
+- ADR candidate recorded as Undecided in UTERM-042's Decision Log: the host owns every tab and marker menu, and applets
+  add no items of their own. It cuts across every applet, and nothing outside this proposal states it. The
+  adr-impact agent also named the one-call multi-tab close and the shared marker click route. Neither passed the bar,
+  since each shapes only this proposal's contract.
+
+### Implementer best guesses
+
+- The bulk-close sets are read when the item is chosen, not when the menu opens. If wrong, they would be captured at
+  menu build.
+- The applet, not the host, posts the "question already up" notice, so every route has one owner.
+- The set question reads "Close N tabs?" and lists up to eight reasons, then "N more tabs would lose work too."
+- The three palette commands get no File menu item.
+- UTERM-062 will need a three-button question for the map tab's Save, since `AppletConfirmation` has two buttons.
+
+### Review
+
+- Reviewer: no CONFIRMED defects.
+  - Fixed: a decision bullet still named UTERM-019's question.
+  - PLAUSIBLE, confirmed and fixed: the VoiceOver menu anchored at the top of the unflipped tab item. It now hangs
+    from the bottom edge, with a test.
+  - PLAUSIBLE, confirmed and fixed: the cluster's 2pt halo swallowed left-clicks on applet pixels outside the markers.
+    The inset is gone, with a test. That test was not run against the inset first.
+  - Fixed: menu items ran while a sheet held the window. They are now disabled then, with a test.
+- adr-impact: consistent with ADR-04, ADR-05, ADR-08, ADR-11, and ADR-17. ADVISORY: whether a deferred `closeTabs`
+  reply counts under ADR-11 was not traced. Its reply names the close's outcome, so no failure follows an effect.
+
+### Checks
+
+- `make fmt-check lint check`, `make build`, and UI `build-for-testing`: pass.
+- Package classes in AppletKitTests, WindowKitTests, TerminalAppletTests, BrowserAppletTests, and QuestionsAppletTests:
+  pass, before and after the review fixes.
+- `make test-app-select UI_TESTS='TabsUITests MarkerUITests CommandPaletteUITests'`: 32 tests, 0 failures, before the
+  review fixes. `TabsUITests MarkerUITests` after them: pass.
+- `caffeinate -dimsu make test-package`: 3543 tests, 10 skipped, 0 failures, in 305 s.
+
+### Left to the user
+
+- VoiceOver speaks each menu item, and VO-Shift-M opens the menu on a background tab and on a pane-level marker.
+- Control-click in the real app opens the menu. Both AppKit delivery paths are handled and covered by package tests.

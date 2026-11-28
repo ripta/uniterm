@@ -559,6 +559,36 @@ final class QuestionsAppletTests: XCTestCase {
     XCTAssertFalse(host.exited)
   }
 
+  /// Catches a set close that leaves a form open or tells its asker nothing. Each form of the set
+  /// is dismissed, the form outside it stays, and a set of every form is the host's pane close.
+  func testASetCloseDismissesEachFormInItAndNeverAsks() async throws {
+    let (applet, host) = makeApplet()
+    var outcomes: [String: FormOutcome] = [:]
+
+    for key in ["a", "b", "c"] {
+      _ = applet.open(simple, for: requester(key)) { outcomes[key] = $0 }
+    }
+
+    let ids = applet.publishedTabs.all.map(\.id)
+
+    let everything = await applet.closeTabs(ids: ids)
+
+    XCTAssertEqual(everything, .nothingToClose)
+    XCTAssertEqual(outcomes, [:])
+
+    let result = await applet.closeTabs(ids: [ids[0], ids[2]])
+
+    XCTAssertEqual(result, .closed)
+    XCTAssertEqual(outcomes, ["a": .dismissed, "c": .dismissed])
+    XCTAssertEqual(applet.requesterKeys, ["b"])
+    XCTAssertEqual(host.confirmations.count, 0)
+    XCTAssertFalse(host.exited)
+
+    let gone = await applet.closeTabs(ids: [.make()])
+
+    XCTAssertEqual(gone, .nothingToClose, "one form left is a pane close")
+  }
+
   /// Catches a last tab that closes without closing the pane, and one that closes the pane from
   /// the applet when the host's own close should. Cmd-W on the last tab is the host's, and the
   /// close button on the last tab exits the applet. Both dismiss the form.
