@@ -35,6 +35,12 @@ Rules:
 - When code and proposal disagree, do not pick one silently. Report it as a candidate bug.
 - If an item is obsolete or provably done, write no check for it, and report it with file and line evidence.
 - Split items into separate checks when they could pass or fail independently.
+- A person checks only what needs eyes, ears, real hardware, or a real account. When an item's result is file
+  contents, process state, or an exit status, write no hand check for it. Report it as an item for an automated test,
+  with the test you would write.
+- No step asks a person to act within a time limit or to race the app. A helper script does any timed part, in one
+  command, and prints what the person needs to see.
+- Keep the setup to one terminal tab where you can. A helper script that plants state does it in one step.
 - Expected results are things a person can see or hear, stated so that two testers would agree. Attach each one to
   the step after which the tester sees it, per the contract. Testers tick them as they go, because later steps often
   clear the evidence away.

@@ -131,5 +131,9 @@ Commit the proposal edits by path. Never commit the results file or the bundle.
 - The browser's website data store is the real one unless a check passes `--env UNITERM_BROWSER_STORE=memory`.
 - `launch: real` checks are for Finder, Dock, and Spotlight launches. Launch Services picks whichever uniterm.app it
   registered, so other copies must be quit.
+- A check that asked a tester to crash the app three times inside its restore window could not be run by hand. Nor
+  could checks that read file and process state across three terminal tabs. A hand check covers only what needs a
+  person. Timed parts go in a helper script, and state results go in automated tests. See the rules in
+  `assets/BRIEF.md`.
 - Writers sometimes tune a check to current code where the proposal says otherwise. When code and proposal disagree,
   that is a candidate bug, not a guide detail.
