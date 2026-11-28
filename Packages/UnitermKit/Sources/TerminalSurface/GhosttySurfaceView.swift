@@ -271,7 +271,26 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     }
 
     ghostty_surface_free(surface)
+    FrameCaptureLedger.shared.failAll(owner: ObjectIdentifier(self))
     Unmanaged.passUnretained(self).release()
+  }
+
+  func captureFrame(
+    completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void
+  ) {
+    guard let surface else {
+      DispatchQueue.main.async { MainActor.assumeIsolated { completion(.failure(.failed)) } }
+      return
+    }
+
+    let token = FrameCaptureLedger.shared.register(
+      owner: ObjectIdentifier(self), completion: completion)
+
+    if !ghostty_surface_capture_frame(
+      surface, ghosttyFrameCallback, UnsafeMutableRawPointer(bitPattern: token))
+    {
+      FrameCaptureLedger.shared.finish(token: token, result: .failure(.failed))
+    }
   }
 
   private func bindingAction(_ action: String) -> Bool {

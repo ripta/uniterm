@@ -198,3 +198,76 @@ history". M5 is not in this run.
 - Screenshots of a map with real tiles and pins in the real app. Check that pins are not visibly double-drawn, and
   whether a selected pin's callout appears.
 - A map taken offline gives the `tiles-unavailable` notice.
+
+## UTERM-054 M4
+
+### What was built
+
+- Ghostty patch `004-capture-frame.patch` adds `ghostty_surface_capture_frame`. It queues a render-thread message that
+  updates cells under the state mutex, draws a frame, and lends the IOSurface pixels and color space to a callback
+  while it holds the draw mutex. A hidden surface rebuilds its swap chain for the draw. The patch also fixes the
+  pinned IOSurface wrapper's lock and unlock, which did not compile once called. It builds offline on the pin.
+- `TerminalSession.captureFrame` exposes it inside TerminalSurface only, per ADR-01. A full queue, a closed session,
+  or a frame over 50M pixels fails the capture by reason. The default for other sessions completes on a later turn.
+- The terminal and the REPL adopt `PaneCapturing`. An unselected tab, a background pane, and a minimized pane capture
+  as fresh frames, never a stale one. The tab is the frame. The pane adds the tab bar and link preview.
+- Terminal tab owners come through `CallerOwning`. They end with the grant, the tab, and a new control generation, and
+  `adoptFirstTab` records them. `TabOpening.openTab(startingIn:for:)` carries the caller.
+- A new AppletKit protocol, `TabScoping`, holds the tab scope: owned tabs plus the source tab. A REPL counts as one tab.
+  A new twelfth reason, `outside-tab-scope`, refuses a program's capture outside it. The host gained
+  `sourceTab(ofSessionRoot:in:)`.
+- This leaves UTERM-069 M1 a caller with an optional source tab, and an applet-owned scope predicate.
+
+### Amendments
+
+- "How the terminal captures" now says the patch lends its pixels to a callback under the draw mutex, instead of
+  drawing into a caller's buffer.
+- The ScriptWire halves of four M4 checks moved to M5. They are tested now at the applet with a fixture program
+  caller. M5 now says the browser must adopt `TabScoping` for its refusal to hold.
+- M4's tearing check says the draw lock is structural and untested. The render thread runs the capture and the draw
+  one after the other, so no test can force them to overlap.
+
+### Implementer best guesses
+
+- A new reason, `outside-tab-scope`, since no existing name fits a scope refusal.
+- The terminal captures states it can render fresh instead of refusing them. A pane capture of an unselected tab is
+  still refused.
+- A pane of two or more tabs needs every tab-bar title in the program's scope, checked again when the frame lands.
+
+### Review
+
+- Coordinator's full package run: FAILED. `testAnOSC7ForAnotherHostReportsItsHostAndKeepsTheDirectory` reported the
+  local host name, and the process then ended. The suite had passed on the base commit.
+  - Root cause: the new `TerminalFrameCaptureTests` started the process's first terminal engine without the
+    integration tests' `SHELL` and `ZDOTDIR` isolation. The engine keeps the environment it saw then, so later shells
+    read the developer's own dotfiles.
+  - Proof that the patch was not the cause: the suite passed with 004 and the Swift capture code in place and the test
+    file removed. It also passed with 004 removed. It failed only with the test file present and running first.
+  - Fixed: the new test class now sets the same isolation. This is another instance of the hidden process-wide state
+    that draft UTERM-074 removes.
+  - The env test's silent exit under `make test-package-select` alone is the open bug
+    `20261127-terminal-test-exits-silently-under-make-select`, which predates this run.
+- Reviewer: every M4 check is met.
+  - CONFIRMED: the tearing test could not fail on its regression. It was renamed, and the claim moved to As built.
+  - CONFIRMED, fixed: real sleeps in the new tests, and needlessly widened applet members.
+  - PLAUSIBLE, fixed: a tab opened while a program's pane capture waited could leak its title. The scope is checked
+    again on arrival. The new test was not run against the old code.
+  - PLAUSIBLE, fixed: the frame was tagged Display P3 without reading the surface. The patch now passes the
+    surface's color space, and a test checks a non-primary color.
+  - PLAUSIBLE, fixed: up to 400 MB copied under the draw mutex. The cap is now 50M pixels, checked before any copy.
+  - CONFIRMED, fixed: the protocol default completed synchronously against its doc.
+- adr-impact: consistent with ADR-01, 02, 08, 13, 14, 15, and 17, and with CLAUDE.md's rule against hidden state
+  between terminals. A general rule on local libghostty patches did not pass the ADR bar.
+
+### Checks
+
+- `make fmt-check lint check`, including `check-ghosttykit-imports`: pass.
+- `GHOSTTY_OFFLINE=1 make ghostty` through `cg_run`: pass, before and after the patch change.
+- `make build` and UI `build-for-testing`: pass.
+- Touched classes plus all of `TerminalSurfaceTests`: 429 tests, 4 skipped, 0 failures, after the fixes.
+- `caffeinate -dimsu make test-package`: 3663 tests, 10 skipped, 0 failures, in 342 s, after the fixes.
+
+### Left to the user
+
+- A screenshot of the terminal and the REPL in the real app, with the user's own colors and fonts.
+- A minimized window's capture.

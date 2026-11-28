@@ -514,6 +514,27 @@ final class WindowScriptingTests: XCTestCase {
 
   // MARK: Opening tabs
 
+  /// Catches a program's tab that the applet cannot tell from the user's. The tab a script opens
+  /// carries the script's grant into the applet, so a terminal can record its owner. Without it a
+  /// controller could not capture its own tab.
+  func testAProgramsOpenTabCarriesItsGrantToTheApplet() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+
+    _ = try await fixture.openTab(pane: pane, directory: nil)
+
+    XCTAssertEqual(
+      applet.openedTabCallers,
+      [AppletCaller(grant: "connection \(fixture.caller.connection)")])
+  }
+
   /// Catches a tab opened in the wrong place or with the wrong directory, and a reference that does
   /// not name the new tab. The reference's tab number must resolve to the tab the applet made.
   func testOpenTabStartsInTheNamedDirectoryAndReturnsTheNewTab() async throws {

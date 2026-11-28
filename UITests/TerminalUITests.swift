@@ -26,6 +26,34 @@ final class TerminalUITests: UnitermUITestCase {
       }, "TERM or the bundled terminfo is wrong. Screen: \(terminal.value as? String ?? "")")
   }
 
+  /// Proves the real NSMenu wiring of the screenshot commands for a terminal: the File menu holds
+  /// all four, each enabled. A terminal captures through libghostty, so the menu would show them
+  /// disabled if the pane did not adopt the capability. It does not prove a capture, which the
+  /// package tests do. The test clicks none of them, so no capture runs and the clipboard is
+  /// untouched.
+  func testTheFileMenuOffersTheScreenshotCommandsForATerminal() {
+    let app = launchApp()
+    let terminal = waitForTerminal(in: app)
+    let titles = [
+      "Copy Screenshot", "Save Screenshot As\u{2026}", "Copy Pane Screenshot",
+      "Save Pane Screenshot As\u{2026}",
+    ]
+
+    app.menuBars.menuBarItems["File"].click()
+
+    for title in titles {
+      let item = app.menuBars.menuItems[title]
+
+      XCTAssertTrue(item.appears(timeout: 5), "File has no \(title)")
+      XCTAssertTrue(item.isEnabled, "\(title) is disabled for the terminal")
+    }
+
+    XCTAssertFalse(app.menuBars.menuItems["Copy Full Page Screenshot"].exists)
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(terminal.exists)
+  }
+
   /// Catches a window resize that never reaches the shell. The grid changes, and `stty size` in
   /// the shell reports a different size afterwards.
   func testShellSeesTheWindowSize() {

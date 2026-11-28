@@ -121,10 +121,10 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
   private let engine: any TerminalEngine
   private let services: ReplServices
   private let home: String
-  private let tabID = AppletTabID.make()
+  let tabID = AppletTabID.make()
   private var history: ReplHistory
   private var phase = Phase.idle
-  private var session: (any TerminalSession)?
+  private(set) var session: (any TerminalSession)?
   private var channel: ScriptReplChannel?
   private var processIdentity: (pid: pid_t, started: Int)?
   private var evaluating = false

@@ -172,13 +172,14 @@ already does. Candidates:
   exact font rendering, so it is not a screenshot of what the user sees.
 - The terminal and REPL do not adopt the capability. Leaves undone: the most common pane gets no screenshot.
 
-Decision: a local libghostty patch adds a capture call that draws the surface's current frame into a caller's buffer on
-the renderer's terms. It runs the cell update under the renderer's state mutex before it draws, so a terminal whose
-output changed while hidden captures its current cells. It holds the draw mutex while drawing, so no swap-chain reuse
-can tear it. It completes on the render thread through a callback, so the main thread never waits on the GPU. The patch
-sits beside the others in `ThirdParty/ghostty-patches/`, and the call stays inside the terminal surface module behind a
-protocol addition, per ADR-01. M4 opens by building the patch on the pinned build and checking that it produces the frame.
-(autonomous)
+Decision: a local libghostty patch adds a capture call that draws the surface's current frame on the renderer's terms
+and lends its pixels to a callback, which copies them. It runs the cell update under the renderer's state mutex before it
+draws, so a terminal whose output changed while hidden captures its current cells. It holds the draw mutex while drawing
+and while the callback runs, so no swap-chain reuse can tear it. It completes on the render thread through the callback,
+so the main thread never waits on the GPU. The patch sits beside the others in `ThirdParty/ghostty-patches/`, and the call
+stays inside the terminal surface module behind a protocol addition, per ADR-01. M4 opens by building the patch on the
+pinned build and checking that it produces the frame. M4 built it and the check passed. Amended 2026-11-28; see Decision
+Log. (autonomous)
 
 - Offering the patch upstream is a separate act that publishes code. It needs the user's go-ahead, and the design does
   not count on the upkeep ending. ADR-01's context notes that Ghostty steers outside embedders to libghostty-vt.
@@ -664,8 +665,8 @@ Amended 2026-11-28; see Decision Log.
 - The commands are four uniterm-owned pane commands in File, section 1, beside the applets' Save As. Each is available
   when the pane's applet adopts the capability, and the palette shows the rest disabled. They have no default key.
 - Nine reason names were published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
-  `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`, and M3 an eleventh,
-  `tiles-unavailable`. The image, text, data, and
+  `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`, M3 an eleventh,
+  `tiles-unavailable`, and M4 a twelfth, `outside-tab-scope`. The image, text, data, and
   questions applets prove only a showing pane's selected tab. A hidden or minimized pane, and a tab that is not
   selected, return a reason. No applet reads a frame it kept.
 - The save uses the shared `AtomicFile.FileReplacement`, which the map viewer's Save As now calls too. It keeps the
@@ -795,21 +796,28 @@ Amended 2026-11-28; see Decision Log.
 
 ### M4: Terminal and REPL
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-11-28; see Decision Log.
 
 - The capture patch builds on the pinned libghostty and draws the surface's current frame. If it cannot, the result is
   recorded in the Decision Log and the route goes back to the user before any other route is built
 - The capture call returns before the frame completes, and the frame arrives through the render-thread callback
-- A capture taken while the terminal redraws shows no tearing
+- A capture taken while the terminal redraws shows no tearing. The test proves that a frame is built from one whole
+  redraw. The draw lock that keeps a later draw off the frame being read is structural, and no test forces a concurrent
+  draw, since the render thread runs the message and the draw one after the other
 - A capture of a hidden or minimized terminal returns a current frame or a structured error
 - A terminal capture matches what is on screen, including colors and a terminal-drawn image, and a test catches a blank
   capture
 - No libghostty type appears outside the terminal surface module
 - The REPL captures through the same route
-- The terminal records each tab's owner, and a script's capture of a sibling user tab is refused
+- The terminal records each tab's owner, and a script's capture of a sibling user tab is refused. M4 proves this through
+  the applet's capture with a fixture program caller. M5 proves it through ScriptWire
 - A script's capture of its source tab works after the user switches tabs, and a root whose tab closed or whose session
-  was replaced maps to no tab
-- A controller captures the first tab of a terminal pane its layout opened
+  was replaced maps to no tab. M4 proves the capture through the applet with a fixture caller, and the root's mapping
+  through the host
+- A controller captures the first tab of a terminal pane its layout opened. M4 proves it through the applet's adoption of
+  that tab, which the host calls on the layout path. M5 proves the capture through ScriptWire
 - A pane of any owning applet that a program opens with open-pane starts with its first tab owned by that program,
   through the shared open-pane path, which closes `20261122-script-open-pane-leaves-first-tab-unowned`
 - A tab a program opens in a terminal through the generic tab open is owned by that program, since the host carries
@@ -817,11 +825,63 @@ Amended 2026-11-28; see Decision Log.
 - The source tab comes from the tab the terminal's session start reports, kept beside the session root
 - A change of the terminal pane's control ends the tab ownership it recorded, and a later capture of those tabs is
   refused
-- A user capture and a program capture of one terminal at the same time each return their own frame
+- A user capture and a program capture of one terminal at the same time each return their own frame. M4 proves this
+  through the applet's capture with a fixture program caller. The host's per-pane rule for a program's capture is M5's
+
+**As built:**
+
+- The patch is `004-capture-frame.patch`. A new call, `ghostty_surface_capture_frame`, queues a message to the render
+  thread and returns. The render thread brings the cells up to date under the state mutex, draws a synchronous frame into
+  the swap chain, and calls back with the frame's IOSurface pixels while it still holds the draw mutex. The callback
+  copies them and returns. A hidden surface has no swap chain, so one is rebuilt for the draw and released again. A
+  surface with no size reports `empty`. The callback also receives the color space the surface is tagged with, which the
+  copy uses for the image, and a surface with no tag fails the capture. The call returns false when the queue is full, and then no callback comes. The
+  build applies it on the pinned source, offline.
+- The session protocol gained `captureFrame`, with a default that reports `unsupported`, so a fake session needs no change.
+  The libghostty session keeps its pending captures in a ledger keyed by a token that rides through the C callback, so no
+  Swift object crosses the boundary. A session that closes fails what is still pending after libghostty has freed the
+  surface. The copy builds an image from the BGRA bytes in the surface's own color space, checked by a test with a color that
+  shifts between sRGB and Display P3. It refuses a frame past 50 million pixels, the view capture's cap, which is about
+  200 MB and is checked before any byte is copied. The copy runs while the render thread holds its draw lock.
+- A test with a real session proves the frame: a red screen, blue cells, and a Kitty graphics image of green each show in
+  the area the grid says, at the view's size in pixels. The tearing test alternates two full screens as fast as the child
+  can and reads sixty frames, each of one color down its right side. It proves that each frame is one whole redraw. It
+  cannot fail on the draw lock, since no draw overlaps the copy, so the lock is structural and untested. The hidden test turns the screen blue after the view is hidden and the renderer told it is occluded, and the
+  frame is blue and holds no red. Two captures at once each get a complete frame, and a capture pending when the session
+  closes completes once.
+- The terminal proves every state the decision on unselected and hidden panes names. An unselected tab, a pane in a
+  background window, and a minimized window each ask the session for a fresh frame, since the draw does not depend on the
+  view being on screen. A test cannot minimize a window, so the applet tests prove only that the states are not refused.
+  The pane target of an unselected tab is refused as `unselected-tab`, since the tab bar and chrome would belong to
+  another tab.
+- The tab is the selected session's frame alone. The pane is the view capture of the whole applet with the frame placed
+  over the terminal's area and the link preview drawn again above it. A tab that waits for its command, or has no
+  session, captures what the pane shows. The shared helper that places a frame over a view is in AppletKit, and the REPL
+  uses it too.
+- The REPL's tab and pane are one image: the terminal, with the strip under it when the helper has ended or is suspended.
+  It records no owner and counts as one tab for every caller.
+- Tab owners follow the browser's pattern. The terminal adopts `CallerOwning`, so the host's layout path and the shared
+  open-pane path give a program the first tab. The generic tab open now takes the caller, and the script open-tab call
+  passes the connection's grant. An owner ends with its grant, its tab, and a new generation of the pane's control.
+- The tab-scope rule is a small AppletKit protocol that the applet owns, `TabScoping`: the tabs the caller owns plus its
+  source tab. The capture applies it before it draws, to every tab whose content or title the image shows. A pane of two or
+  more tabs shows every title, so all of them must be in scope. The pane check runs again when the frame lands, against
+  the tabs then, since a tab that opens meanwhile shows its title in the bar. A refusal is the twelfth published reason,
+  `outside-tab-scope`, pinned in the reason-names test. The caller's source tab is optional, so an external program has
+  none and reaches only the tabs it opened. The host gained a lookup of a session root's tab in its pane, which maps a
+  root that never started, a root of another pane, an ended session, and a tab closed with no report to no tab.
+- `20261122-script-open-pane-leaves-first-tab-unowned` was fixed before this milestone. The terminal now takes part in that
+  path through its adoption.
+- UI test: `TerminalUITests/testTheFileMenuOffersTheScreenshotCommandsForATerminal` checks the four File menu items in the
+  real app. A screenshot of a terminal in the real app, with the user's own colors and fonts, is left to the user. So is
+  a minimized window, which no test can make.
+- The project has no `test-cost` target, so no test cost was measured.
 
 ### M5: Scripts and controllers
 
 **Status:** NOT STARTED
+
+Amended 2026-11-28; see Decision Log.
 
 Waits for UTERM-019 M3, which builds handles and read-result, and for the byte type that UTERM-019's "Result encoding"
 adds.
@@ -829,8 +889,11 @@ adds.
 - A user's cancel, a time-out, or a revocation of a program's pending capture fails its pending reply or frees its
   handle with a structured error, under ADR-11
 - A capture without the capture grant returns a structured error that names the power
-- A capture whose image would show a tab outside the program's tab scope, including a title in the tab bar, is refused.
-  A script's capture of its own source tab works
+- A capture whose image would show a tab outside the program's tab scope, including a title in the tab bar, is refused
+  with `outside-tab-scope`, for a terminal's tabs and for the browser's. A script's capture of its own source tab works,
+  and a controller's capture of the first tab of a terminal pane its layout opened works. The call takes the source tab
+  from the host's lookup of the session root, which maps an external program to none. The browser adopts `TabScoping`
+  for this refusal to hold, since M5 asks the applet and never switches on a type. Amended 2026-11-28; see Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
 - A script without read access to the map's file captures the map without the file's pins and without their pin list
@@ -1102,6 +1165,46 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     helper, and a marker that fails to draw fails the capture.
   - The tab is the map alone, with the place search and the failed-file box left out. The pane holds both.
   - Amended M1's As built: the published reasons number eleven.
+- 2026-11-28: M4 built (autonomous, work-queue best guesses).
+  - Amended "How the terminal captures". It said the call "draws the surface's current frame into a caller's buffer". The
+    patch draws into the renderer's own swap-chain target, and lends the pixels to the callback while it holds the draw
+    mutex, so no second buffer or copy happens under the renderer's control, and the caller copies. The draw mutex now
+    covers the callback too, which is what keeps a later frame from reusing the target while it is read. A caller that
+    copies slowly would hold the renderer, so the session copies and returns.
+  - M4's check on the patch passed on the pinned build, so the route stays. The patch also fixes the pinned
+    `IOSurface` wrapper, whose `lock` and `unlock` ignored a result and did not compile once something called them.
+  - The terminal proves an unselected tab, a pane in a background window, and a minimized window, since its draw does not
+    depend on the view being on screen. This agrees with "What an unselected tab or a hidden pane captures", which lets an
+    applet capture a state its milestone proved. A source tab therefore captures after the user switches tabs.
+  - A pane capture of an unselected tab is refused as `unselected-tab`, since the pane's chrome belongs to the selected
+    tab.
+  - A new reason, `outside-tab-scope`, is the twelfth published name. No existing name says that the image would show a tab
+    the caller does not own. `unsupported-content` would blame the pane, and a refusal that names the scope lets a program
+    switch on it. M5's scope check uses it. (autonomous)
+  - Amended M4's checks on a script's capture of a sibling tab, its source tab, a layout's first tab, and a program and a
+    user capture at once. Each needed program capture through ScriptWire, which is M5. M4 proves each through the applet's
+    capture with a fixture program caller, as M2 did, and through the host where the host owns the piece. M5's scope check
+    names the reason and the first-tab case, so the ScriptWire half is held there.
+  - The generic tab open takes the caller, so the terminal records a program's tab. The requirement is
+    `openTab(startingIn:for:)`, and the old one-argument call stays as an extension for the user's own open. The browser
+    ignores the caller, since a program opens its tabs through the browser's own command.
+  - The tab-scope rule lives in a small protocol the applet adopts, so M5 and the exec drivers ask the applet and never
+    switch on a type. The caller's source tab is optional. An external program has none, and its scope is the tabs it
+    opened. A REPL counts as one tab for every caller.
+  - The unselected-tab frame, the hidden frame, and the scope check hold for the terminal and the REPL. The map, image,
+    text, data, and questions applets keep refusing every state their own milestones did not prove.
+  - The tearing check could not fail on the draw lock, since the render thread runs the capture message and the draw one
+    after the other. The test was renamed to what it proves, that a frame is one whole redraw. The lock is structural and
+    untested, and M4's check says so.
+  - M5's scope check needs the browser to adopt `TabScoping`, which it does not yet. Without it the browser's tabs would have
+    no applet-owned scope for M5 to ask. M5's text says so. (autonomous)
+  - The surface's color space is read from the surface and passed to the callback, instead of assumed to be Display P3. The
+    pinned build tags it Display P3 today, and a later change would then carry through. The frame cap fell from 100 to 50
+    million pixels, the view capture's cap.
+  - The terminal's capture tests now set the process environment the integration tests set, before they start their engine.
+    libghostty keeps the environment it saw at its first engine, so a test class that ran first, without the integration
+    tests' `ZDOTDIR` and `SHELL`, made a later shell read the developer's dotfiles, whose host name differed in case. That
+    failed `testAnOSC7ForAnotherHostReportsItsHostAndKeepsTheDirectory` in the full suite. The patch was not the cause.
 
 ## References
 

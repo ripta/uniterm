@@ -636,9 +636,10 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
   /// A browser tab has no directory, so one named by a caller is refused before this runs.
   public var tabsStartInDirectory: Bool { false }
 
-  /// Opens a blank tab as `openTab()` does. The directory is not used.
+  /// Opens a blank tab as `openTab()` does. The directory is not used. The caller is not recorded,
+  /// since a program opens a browser tab through the browser's own command, which names the owner.
   @discardableResult
-  public func openTab(startingIn directory: String?) -> AppletTabID? {
+  public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
     guard !closed else { return nil }
 
     let opened = BrowserTab(

@@ -15,8 +15,11 @@ public protocol TabOpening: Applet {
   /// Opens a tab after the selected one and selects it. The directory is where the tab starts. Nil
   /// leaves the choice to the applet, which uses the directory the selected tab reports. Returns
   /// the new tab's ID, or nil when the tab did not open.
+  ///
+  /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners
+  /// records it as the new tab's owner.
   @discardableResult
-  func openTab(startingIn directory: String?) -> AppletTabID?
+  func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID?
 
   /// Why a program may not open a tab through the generic tab open, or nil when it may. This is
   /// not the user's New Tab, which never consults it. An applet whose tabs need a power of their
@@ -26,6 +29,12 @@ public protocol TabOpening: Applet {
 
 extension TabOpening {
   public var programOpenRefusal: String? { nil }
+
+  /// The user's own tab open, which has no caller.
+  @discardableResult
+  public func openTab(startingIn directory: String?) -> AppletTabID? {
+    openTab(startingIn: directory, for: nil)
+  }
 }
 
 /// An applet that keeps state for the controller that made it, such as the tabs a controller

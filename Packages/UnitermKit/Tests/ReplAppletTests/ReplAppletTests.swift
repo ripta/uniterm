@@ -58,6 +58,17 @@ final class ReplFakeSession: TerminalSession {
 
   func scrollbackText() -> String? { nil }
 
+  /// What `captureFrame` gives, and how many times it was asked.
+  var frameResult: Result<TerminalFrame, TerminalFrameFailure> = .failure(.empty)
+  var frameRequests = 0
+
+  func captureFrame(
+    completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void
+  ) {
+    frameRequests += 1
+    completion(frameResult)
+  }
+
   func close() { closed = true }
 }
 
@@ -275,6 +286,111 @@ final class ReplAppletTests: XCTestCase {
     }
 
     return condition()
+  }
+
+  // MARK: Capture
+
+  private func hostInWindow(_ applet: ReplApplet) {
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
+      backing: .buffered, defer: false)
+
+    window.isReleasedWhenClosed = false
+    window.contentView = applet.view
+    addTeardownBlock { window.close() }
+    applet.view.layoutSubtreeIfNeeded()
+  }
+
+  private func solidFrame(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> TerminalFrame {
+    let context = CGContext(
+      data: nil, width: 80, height: 40, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+
+    context.setFillColor(
+      red: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 80, height: 40))
+
+    return TerminalFrame(image: context.makeImage()!)
+  }
+
+  /// Catches a REPL that draws its terminal blank, or one whose tab and pane differ. The REPL has
+  /// one tab that is the whole pane. Both targets ask the session for its frame and put it where the
+  /// terminal sits, over the pane's view.
+  func testTheReplCapturesItsTerminalAsOneImageForTabAndPane() throws {
+    let applet = makeApplet()
+    let session = try XCTUnwrap(engine.sessions.first)
+
+    hostInWindow(applet)
+    session.frameResult = .success(solidFrame(255, 0, 0))
+
+    let tab = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .tab, scale: 2))).get()
+    let pane = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .pane, scale: 2))).get()
+
+    XCTAssertEqual(session.frameRequests, 2)
+    XCTAssertEqual(tab.image.width, 800)
+    XCTAssertEqual(tab.image.height, 600)
+    XCTAssertEqual(
+      CapturePixels(tab.image).differences(from: CapturePixels(pane.image)), 0,
+      "the tab and the pane are one image")
+    XCTAssertTrue(CapturePixels(pane.image).isNear(400, 300, [255, 0, 0], tolerance: 3))
+  }
+
+  /// Catches a REPL that refuses its own pane to a program, or accepts a tab it does not have. It
+  /// counts as one tab for every caller, with or without a source tab, and a tab ID that is not its
+  /// own has no content.
+  func testTheReplIsOneTabForEveryCaller() throws {
+    let applet = makeApplet()
+    let session = try XCTUnwrap(engine.sessions.first)
+
+    hostInWindow(applet)
+    session.frameResult = .success(solidFrame(255, 0, 0))
+
+    let tab = applet.publishedTabs.first.id
+    let external = CaptureCaller(identity: AppletCaller(grant: "connection 9"))
+    let inside = CaptureCaller(identity: AppletCaller(grant: "connection 9"), sourceTab: tab)
+
+    XCTAssertEqual(applet.tabScope(of: external), [tab])
+    XCTAssertEqual(applet.tabScope(of: .user), [tab])
+
+    for caller in [external, inside] {
+      XCTAssertNotNil(
+        try captureNow(applet, CaptureRequest(target: .pane, caller: caller, scale: 2))?.get())
+    }
+
+    let foreign = CaptureRequest(target: .tab, tab: .make(), scale: 2)
+
+    XCTAssertEqual(captureNow(applet, foreign)?.errorValue?.reason, .noContent)
+  }
+
+  /// Catches a failure that the REPL reports as a blank image, and a capture that asks libghostty
+  /// for a frame it has no session to draw. A session with no size is `no-content`. A REPL with no
+  /// helper shows its message, and the capture shows it too.
+  func testTheReplReportsAFrameFailureAndCapturesTheMessageWithNoHelper() throws {
+    let applet = makeApplet()
+    let session = try XCTUnwrap(engine.sessions.first)
+
+    hostInWindow(applet)
+    session.frameResult = .failure(.empty)
+
+    XCTAssertEqual(
+      captureNow(applet, CaptureRequest(target: .tab, scale: 2))?.errorValue?.reason, .noContent)
+
+    let ended = ReplApplet(
+      engine: engine,
+      services: ReplServices(helper: { nil }, openChannel: { _ in .refused(.scriptingOff) }),
+      home: "/synthetic/home")
+
+    applets.append(ended)
+    ended.start(origin: .user)
+    hostInWindow(ended)
+
+    let before = session.frameRequests
+    let image = try XCTUnwrap(captureNow(ended, CaptureRequest(target: .pane, scale: 2))).get()
+
+    XCTAssertEqual(image.image.width, 800)
+    XCTAssertEqual(engine.sessions.count, 1, "no session started for the ended pane")
+    XCTAssertEqual(session.frameRequests, before)
   }
 
   // MARK: Suspension

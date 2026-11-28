@@ -139,6 +139,37 @@ public enum ViewCapture {
     return .success(image)
   }
 
+  /// Draws `view`, then `content` over `contentView`'s place, then each shown overlay above it. It is
+  /// the route for a view that holds a surface it cannot draw itself, such as a terminal's Metal
+  /// layer: the view capture leaves that area empty, `content` fills it, and an overlay that sits
+  /// over the surface is drawn again so the surface does not cover it.
+  public static func image(
+    of view: NSView, laying content: CGImage, over contentView: NSView,
+    above overlays: [NSView] = [],
+    scale: CGFloat
+  ) -> Result<CGImage, CaptureFailure> {
+    let base: CGImage
+
+    switch image(of: view, scale: scale) {
+    case .success(let image): base = image
+    case .failure(let failure): return .failure(failure)
+    }
+
+    func place(_ subview: NSView) -> NSRect { view.convert(subview.bounds, from: subview) }
+
+    var layers = [
+      Layer(image: base, frame: view.bounds), Layer(image: content, frame: place(contentView)),
+    ]
+
+    for overlay in overlays where !overlay.isHidden {
+      if case .success(let drawn) = image(of: overlay, scale: scale) {
+        layers.append(Layer(image: drawn, frame: place(overlay)))
+      }
+    }
+
+    return composite(layers, region: view.bounds, parentIsFlipped: view.isFlipped, scale: scale)
+  }
+
   /// Lays out the view's whole tree from its root. A view's size can come from constraints that
   /// its ancestors own, so laying out the view alone leaves it at zero.
   private static func layOut(_ view: NSView) {

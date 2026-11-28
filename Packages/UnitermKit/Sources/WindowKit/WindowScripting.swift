@@ -252,7 +252,11 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.badArgument("the pane's tabs have no directory")
     }
 
-    guard let tab = opener.openTab(startingIn: directory ?? applet.currentDirectory) else {
+    let owner = AppletCaller(grant: GroupOwner(connection: caller.connection).description)
+
+    guard
+      let tab = opener.openTab(startingIn: directory ?? applet.currentDirectory, for: owner)
+    else {
       throw ScriptCallError.refused("the tab did not open")
     }
 

@@ -29,7 +29,8 @@ public enum CaptureViewState: Sendable, Equatable {
 }
 
 /// Who asks for a capture. A user's command has no grant. A program's call names its grant and the
-/// tab it acts for.
+/// tab it acts for. A program that runs in no tab of the applet, such as an external one, has no
+/// source tab, and its tab scope is then only the tabs it opened.
 public struct CaptureCaller: Sendable, Equatable {
   public let identity: AppletCaller?
 
@@ -129,6 +130,10 @@ public enum CaptureReason: String, Sendable, CaseIterable {
 
   /// The map's tiles failed to load, so the image would show a map with its base missing.
   case tilesUnavailable = "tiles-unavailable"
+
+  /// The image would show a tab outside the caller's tab scope: the tabs it opened plus the tab it
+  /// acts for.
+  case outsideTabScope = "outside-tab-scope"
 }
 
 public struct CaptureFailure: Error, Sendable, Equatable {
@@ -152,6 +157,7 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .cancelled: return "it was cancelled."
     case .pageBlocked: return "the page is waiting for an answer to its dialog."
     case .tilesUnavailable: return "the map could not load its tiles."
+    case .outsideTabScope: return "the image would show a tab the caller does not own."
     }
   }
 }
@@ -195,5 +201,24 @@ extension CaptureRequest {
     case .minimized: return CaptureFailure(.windowMinimized)
     case .hidden: return CaptureFailure(.paneHidden)
     }
+  }
+}
+
+/// An applet that knows who owns its tabs, and so which of them a program's capture may show. The
+/// applet owns the rule, since only it knows its tabs' owners. A capture applies it before it draws.
+@MainActor
+public protocol TabScoping: Applet {
+  /// The tabs a program may capture: the tabs it owns, plus the tab it acts for. An applet that
+  /// counts as one tab, such as the REPL, answers that tab for every caller.
+  func tabScope(of caller: CaptureCaller) -> Set<AppletTabID>
+}
+
+extension CaptureRequest {
+  /// The refusal for a program's request that would show a tab outside `scope`, or nil. `shown` is
+  /// every tab the image holds the content or the title of. A user's request has no scope.
+  public func scopeRefusal(shown: [AppletTabID], scope: Set<AppletTabID>) -> CaptureFailure? {
+    guard caller.identity != nil else { return nil }
+
+    return shown.allSatisfy(scope.contains) ? nil : CaptureFailure(.outsideTabScope)
   }
 }

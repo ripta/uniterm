@@ -1,0 +1,301 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+index cfe6413..b91c078 100644
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -520,6 +520,25 @@ typedef struct {
+   ghostty_surface_context_e context;
+ } ghostty_surface_config_s;
+ 
++typedef enum {
++  GHOSTTY_CAPTURE_OK,
++  GHOSTTY_CAPTURE_EMPTY,
++  GHOSTTY_CAPTURE_FAILED,
++  GHOSTTY_CAPTURE_UNSUPPORTED,
++} ghostty_capture_status_e;
++
++// Runs on the render thread. The pixels are BGRA, valid only until it
++// returns, and null unless the status is GHOSTTY_CAPTURE_OK. The last
++// argument is the CFPropertyListRef of the color space the pixels are
++// tagged with, also valid only until it returns, or null when untagged.
++typedef void (*ghostty_surface_capture_cb)(void*,
++                                           ghostty_capture_status_e,
++                                           const uint8_t*,
++                                           size_t,
++                                           size_t,
++                                           size_t,
++                                           const void*);
++
+ typedef struct {
+   uint16_t columns;
+   uint16_t rows;
+@@ -1198,6 +1217,9 @@ GHOSTTY_API bool ghostty_surface_needs_confirm_quit(ghostty_surface_t);
+ GHOSTTY_API bool ghostty_surface_process_exited(ghostty_surface_t);
+ GHOSTTY_API void ghostty_surface_refresh(ghostty_surface_t);
+ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
++GHOSTTY_API bool ghostty_surface_capture_frame(ghostty_surface_t,
++                                               ghostty_surface_capture_cb,
++                                               void*);
+ GHOSTTY_API void ghostty_surface_set_content_scale(ghostty_surface_t, double, double);
+ GHOSTTY_API void ghostty_surface_set_focus(ghostty_surface_t, bool);
+ GHOSTTY_API void ghostty_surface_set_occlusion(ghostty_surface_t, bool);
+diff --git i/pkg/macos/iosurface/iosurface.zig w/pkg/macos/iosurface/iosurface.zig
+index e5dea83..420f67a 100644
+--- i/pkg/macos/iosurface/iosurface.zig
++++ w/pkg/macos/iosurface/iosurface.zig
+@@ -83,15 +83,24 @@ pub const IOSurface = opaque {
+         );
+     }
+ 
++    /// The color space the surface is tagged with, as the property list `setColorSpace` stored,
++    /// or null when it has none. The caller releases it.
++    pub inline fn copyColorSpace(self: *IOSurface) ?*anyopaque {
++        return @ptrCast(@constCast(c.IOSurfaceCopyValue(
++            @ptrCast(self),
++            c.kIOSurfaceColorSpace,
++        )));
++    }
++
+     pub inline fn lock(self: *IOSurface) void {
+-        c.IOSurfaceLock(
++        _ = c.IOSurfaceLock(
+             @ptrCast(self),
+             0,
+             null,
+         );
+     }
+     pub inline fn unlock(self: *IOSurface) void {
+-        c.IOSurfaceUnlock(
++        _ = c.IOSurfaceUnlock(
+             @ptrCast(self),
+             0,
+             null,
+diff --git i/src/Surface.zig w/src/Surface.zig
+index 5c5504c..85610b4 100644
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -928,6 +928,22 @@ pub fn draw(self: *Surface) !void {
+     try self.renderer.drawFrame(true);
+ }
+ 
++/// Ask the render thread for one frame of pixels. Returns false when the
++/// request could not be queued, and then the callback never runs. When it
++/// returns true the callback runs once on the render thread, unless the
++/// surface is freed first.
++pub fn captureFrame(self: *Surface, capture: rendererpkg.Message.Capture) bool {
++    if (self.renderer_thread.mailbox.push(global.io(), .{
++        .capture = capture,
++    }, .{ .instant = {} }) == 0) return false;
++
++    self.renderer_thread.wakeup.notify() catch |err| {
++        log.warn("failed to wake up renderer for capture err={}", .{err});
++    };
++
++    return true;
++}
++
+ /// Activate the inspector. This will begin collecting inspection data.
+ /// This will not affect the GUI. The GUI must use performAction to
+ /// show/hide the inspector UI.
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+index 697f0a7..308c40b 100644
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -1991,6 +1991,20 @@ pub const CAPI = struct {
+         surface.draw();
+     }
+ 
++    /// Ask the render thread to draw the surface's current frame and pass
++    /// its pixels to the callback. Returns false when the request could not
++    /// be queued, and then the callback never runs.
++    export fn ghostty_surface_capture_frame(
++        surface: *Surface,
++        callback: renderer.Message.Capture.Callback,
++        userdata: ?*anyopaque,
++    ) bool {
++        return surface.core_surface.captureFrame(.{
++            .callback = callback,
++            .userdata = userdata,
++        });
++    }
++
+     /// Update the size of a surface. This will trigger resize notifications
+     /// to the pty and the renderer.
+     export fn ghostty_surface_set_size(surface: *Surface, w: u32, h: u32) void {
+diff --git i/src/renderer/Metal.zig w/src/renderer/Metal.zig
+index 581b0ce..46bfbdf 100644
+--- i/src/renderer/Metal.zig
++++ w/src/renderer/Metal.zig
+@@ -242,6 +242,38 @@ pub inline fn present(self: *Metal, target: Target, sync: bool) !void {
+     }
+ }
+ 
++/// Hand a finished target's pixels to a capture callback. The target's
++/// frame must have completed, and the caller holds the draw mutex.
++pub fn readTarget(
++    self: *const Metal,
++    target: Target,
++    capture: rendererpkg.Message.Capture,
++) void {
++    _ = self;
++
++    const surface = target.surface;
++    surface.lock();
++    defer surface.unlock();
++
++    const base = surface.getBaseAddress() orelse {
++        capture.callback(capture.userdata, .failed, null, 0, 0, 0, null);
++        return;
++    };
++
++    const colorspace = surface.copyColorSpace();
++    defer if (colorspace) |space| macos.foundation.CFRelease(space);
++
++    capture.callback(
++        capture.userdata,
++        .ok,
++        base,
++        surface.getWidth(),
++        surface.getHeight(),
++        surface.getBytesPerRow(),
++        colorspace,
++    );
++}
++
+ /// Returns the options to use when constructing buffers.
+ pub inline fn bufferOptions(self: Metal) bufferpkg.Options {
+     return .{
+diff --git i/src/renderer/Thread.zig w/src/renderer/Thread.zig
+index 19d43f5..90e4276 100644
+--- i/src/renderer/Thread.zig
++++ w/src/renderer/Thread.zig
+@@ -439,6 +439,21 @@ fn drainMailbox(self: *Thread) !void {
+                     try self.renderer.setMacOSDisplayID(v, &self.draw_now);
+                 }
+             },
++
++            .capture => |capture| capture: {
++                // renderCallback skips this while the surface is occluded,
++                // so a hidden terminal's cells are stale until now.
++                self.renderer.updateFrame(
++                    self.state,
++                    self.flags.cursor_blink_visible,
++                ) catch |err| {
++                    log.warn("error updating frame for capture err={}", .{err});
++                    capture.callback(capture.userdata, .failed, null, 0, 0, 0, null);
++                    break :capture;
++                };
++
++                self.renderer.captureFrame(capture);
++            },
+         }
+     }
+ }
+diff --git i/src/renderer/generic.zig w/src/renderer/generic.zig
+index df70aa3..9bd18a1 100644
+--- i/src/renderer/generic.zig
++++ w/src/renderer/generic.zig
+@@ -2042,6 +2042,48 @@ pub fn Renderer(comptime GraphicsAPI: type) type {
+             return false;
+         }
+ 
++        /// Draw the current frame synchronously into the swap chain and
++        /// hand its pixels to the capture callback.
++        ///
++        /// Must be called on the render thread, after `updateFrame`. The
++        /// draw mutex is held from the draw until the callback returns, so
++        /// no later frame can reuse the target while it is read. A surface
++        /// that is occluded has no swap chain, so one is rebuilt for the
++        /// draw and released again before the mutex is.
++        pub fn captureFrame(self: *Self, capture: renderer.Message.Capture) void {
++            if (comptime !@hasDecl(GraphicsAPI, "readTarget")) {
++                capture.callback(capture.userdata, .unsupported, null, 0, 0, 0, null);
++                return;
++            }
++
++            self.draw_mutex.lockUncancelable(global.io());
++            defer self.draw_mutex.unlock(global.io());
++
++            // A sync draw always draws, so only these two cases skip it.
++            const surface_size = self.api.surfaceSize() catch {
++                capture.callback(capture.userdata, .failed, null, 0, 0, 0, null);
++                return;
++            };
++            if (surface_size.width == 0 or surface_size.height == 0 or
++                !self.display_realized)
++            {
++                capture.callback(capture.userdata, .empty, null, 0, 0, 0, null);
++                return;
++            }
++
++            defer if (!self.visible) self.releaseGpuResources();
++
++            _ = self.drawFrameLocked(true) catch |err| {
++                log.warn("error drawing frame for capture err={}", .{err});
++                capture.callback(capture.userdata, .failed, null, 0, 0, 0, null);
++                return;
++            };
++
++            const swap_chain = &self.swap_chain.?;
++            const frame = &swap_chain.frames[swap_chain.frame_index];
++            self.api.readTarget(frame.target, capture);
++        }
++
+         // Callback from the graphics API when a frame is completed.
+         pub fn frameCompleted(
+             self: *Self,
+diff --git i/src/renderer/message.zig w/src/renderer/message.zig
+index 16d3b32..9a1da18 100644
+--- i/src/renderer/message.zig
++++ w/src/renderer/message.zig
+@@ -73,6 +73,51 @@ pub const Message = union(enum) {
+     /// the renderer. On GTK, this can be caused by failing to import a DMABUF.
+     presentation_health: renderer.Health,
+ 
++    /// Bring the cells up to date, draw the current frame, and hand its
++    /// pixels to a callback on the render thread. Works while the surface
++    /// is occluded, since the swap chain is rebuilt for the draw and
++    /// released again afterwards.
++    capture: Capture,
++
++    /// A request for one frame of pixels.
++    pub const Capture = struct {
++        /// Runs on the render thread with the draw mutex held, so it must
++        /// copy the pixels and return. The pixels are valid only until it
++        /// returns, and are null unless the status is `ok`. Rows are BGRA,
++        /// `bytes_per_row` apart. The color space is the property list the
++        /// target is tagged with, as a CFPropertyListRef that is also valid
++        /// only until the callback returns. It is null when the target has
++        /// none.
++        callback: Callback,
++
++        userdata: ?*anyopaque,
++
++        pub const Callback = *const fn (
++            userdata: ?*anyopaque,
++            status: CaptureStatus,
++            pixels: ?[*]const u8,
++            width: usize,
++            height: usize,
++            bytes_per_row: usize,
++            colorspace: ?*const anyopaque,
++        ) callconv(.c) void;
++    };
++
++    /// Mirrors ghostty_capture_status_e in ghostty.h.
++    pub const CaptureStatus = enum(c_int) {
++        /// The pixels are valid.
++        ok,
++
++        /// The surface has no size or no display, so there is nothing to draw.
++        empty,
++
++        /// The draw failed.
++        failed,
++
++        /// The graphics API cannot read a frame back.
++        unsupported,
++    };
++
+     pub const SearchMatches = struct {
+         arena: ArenaAllocator,
+         matches: []const terminal.highlight.Flattened,
