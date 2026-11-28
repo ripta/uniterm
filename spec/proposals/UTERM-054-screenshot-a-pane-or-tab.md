@@ -2,21 +2,22 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
 - UTERM-004, for the control framework a program's capture is granted under
 - UTERM-005, for the browser's tabs and web views
-- UTERM-019, for the browser's full-page snapshot, the handle and chunked result reads, and the per-result byte cap
+- UTERM-019, for the handle and chunked result reads and the per-result byte cap
 
 ## Impacts
 
-- UTERM-019 — "Full-page snapshot" and M4. The user's full-page capture uses the same route and the same clamp on pixel
-  area. Whichever proposal builds it first owns the code, and the other reuses it.
+- UTERM-019 — "Full-page snapshot" and M4. This proposal's M2 builds the full-page route and the clamp on pixel area.
+  UTERM-019 builds no snapshot command and reuses neither. Amended 2026-11-28; see Decision Log.
 - UTERM-019 — the browser capture permission, the snapshot command, and the rule that next-events is the only command
   that waits. UTERM-019 is amended before its M1 ships so one pane capture power covers every applet and the snapshot
-  takes this proposal's held reply. See "How a program's capture power relates to browser capture".
+  takes this proposal's held reply. See "How a program's capture power relates to browser capture". Whichever proposal
+  ships first adds the power's name to the descriptor. Amended 2026-11-28; see Decision Log.
 - UTERM-055 — "Where a program's capture command lives" and "What an unselected tab or a hidden pane captures". Exec
   drivers reach this proposal's host capture, its reason kinds, and its tab scope through UTERM-055's exec frames, which land in
   place at exec protocol version 0 under UTERM-063. Amended 2026-11-27; see Decision Log.
@@ -88,13 +89,13 @@ Rationale: the user chose both. Copy serves pasting into a chat or a document. S
 ### The browser captures the viewport, and offers a full page
 
 Decision: the browser's tab and pane screenshots capture the visible viewport through `WKWebView.takeSnapshot`. A
-separate full-page command captures the whole document, through UTERM-019's "Full-page snapshot" route: `takeSnapshot`
-with a rect covering the content size, or rasterized `createPDF` output when WebKit leaves the off-screen part blank. The
-pixel area is clamped before rendering, as UTERM-019 settles. The full-page command exists only for the browser, and
-captures the tab's content without chrome.
+separate full-page command captures the whole document, through a route M2 builds: `takeSnapshot` with a rect covering
+the content size, or rasterized `createPDF` output when WebKit leaves the off-screen part blank. The pixel area is
+clamped before rendering. The full-page command exists only for the browser, and captures the tab's content without
+chrome. Amended 2026-11-28; see Decision Log.
 
 Rationale: the user chose this. The plain command matches every other applet. A full-length page is the one capture the
-macOS tool cannot take. Reusing UTERM-019's route keeps one full-page implementation and one clamp.
+macOS tool cannot take. Building the route once keeps one full-page implementation and one clamp.
 
 ### Capture never blocks the main thread
 
@@ -211,11 +212,12 @@ Every candidate names the power's bound under ADR-14 P15.
 
 Decision: one pane capture power covers every applet. UTERM-019 is amended in place before its M1 ships, so browser
 capture never exists as a separate kind. The amendment moves the browser snapshot under this power and this proposal's
-reply shape, and changes UTERM-019's rule that next-events is the only command that waits. `:browser/snapshot` leaves UTERM-019's
-capability set, since the host capture takes both the viewport and the full page. PDF output and find in page stay
-browser commands under the pane capture power. Amended 2026-11-22; see Decision Log. If UTERM-019 M1 ships first, browser capture is widened to every
-applet by moving the kind's edition. An approval made at the earlier edition then covers nothing of it, and the user is
-asked again, under ADR-14 P10.
+reply shape, and changes UTERM-019's rule that next-events is the only command that waits. `:browser/snapshot` leaves
+UTERM-019's capability set, since the host capture takes both the viewport and the full page. PDF output and find in
+page stay browser commands under the pane capture power. UTERM-019 M1 has not shipped, so no browser capture kind
+exists and no approval needs an edition move. The power's review text names PDF output and find in page from its first
+edition, even when it ships before UTERM-019 M4 adds them, so an approval never gains a meaning it did not consent to,
+under ADR-14 P10. Amended 2026-11-28; see Decision Log.
 (autonomous)
 
 - The power's bound under ADR-14 P15 is its targets, settled in "Which panes a program may capture", plus the result
@@ -347,8 +349,9 @@ and the terminal may have no current frame. Candidates:
   owners, that select switches the tab the user is looking at.
 - Make the tab show itself before the capture. One call then silently does two operations, a select and a capture.
 
-UTERM-019 M4 requires a snapshot of an unselected tab to work or return a structured error.
-The answer here must agree with it. A stale frame that reports success is a risk under every candidate.
+UTERM-019 M4 requires PDF output of an unselected tab to work or return a structured error, and builds no snapshot. The
+answer here should agree with it. A stale frame that reports success is a risk under every candidate. Amended
+2026-11-28; see Decision Log.
 
 Decision: an applet captures a target state only when its milestone proved that state. Every other state returns a
 structured error that names the reason: an unselected tab, a pane in a background window, or a minimized window's pane.
@@ -584,15 +587,15 @@ None.
   Mitigation: programs switch on them, so they are append-only, and a test pins every existing name. A renamed reason
   is a new name beside the old one.
 - **A huge page or pane exhausts memory** — likelihood: low, impact: high.
-  Mitigation: the pixel area is clamped before rendering, as UTERM-019 settles, and results are capped per result and per
-  run.
+  Mitigation: the pixel area is clamped before rendering, by the clamp M2 builds, and results are capped per result and
+  per run. Amended 2026-11-28; see Decision Log.
 - **The capture power becomes a published name** — likelihood: high, impact: low.
   Mitigation: the power carries an internal edition, as UTERM-063 gives every power. See "Version skew".
 - **Copy Screenshot replaces what the clipboard held** — likelihood: medium, impact: low.
   Accepted: Copy Screenshot is an explicit user command, as every Copy is. Programs never copy a capture.
 - **The browser and program milestones rest on UTERM-019, which has built nothing** — likelihood: high, impact: medium.
-  Mitigation: the full-page route, the clamp, handles, and the byte type are all UTERM-019's. M2 builds the full-page
-  route and its clamp if UTERM-019 M4 has not, and UTERM-019 reuses them. M5 waits for UTERM-019 M3 and its byte type.
+  Mitigation: the handles and the byte type are UTERM-019's. M2 builds the full-page route and its clamp, and UTERM-019
+  builds neither. M5 waits for UTERM-019 M3 and its byte type. Amended 2026-11-28; see Decision Log.
 - **The program decisions rest on ADR-15, which is proposed** — likelihood: medium, impact: medium.
   Mitigation: a capture's authority stays under ADR-14, which is accepted. Only the rule that a program's capture behaves
   as the user's rests on ADR-15. If ADR-15 changes, that decision is revisited before M5.
@@ -641,10 +644,15 @@ None.
 
 **Status:** NOT STARTED
 
+Amended 2026-11-28; see Decision Log.
+
 - A tab and a pane screenshot capture the viewport through `takeSnapshot`, and the pane's tab bar and toolbar appear in
   the pane capture only
-- The full-page command captures the whole document through UTERM-019's route, and a page past the clamp gets a clamped
+- The full-page command captures the whole document through the route this milestone builds, and a page past the clamp gets a clamped
   image or a structured error. The check names whether the clamp crops, scales, or refuses
+- The full-page route renders known off-screen content, including fixed, transformed, and canvas layers, on the oldest
+  supported macOS. If it does not, the result is recorded and full-page images come from rasterized PDF output
+- A page with a huge content size cannot force a bitmap past the clamp on pixel area
 - A user capture and a program capture of one browser pane at the same time each return their own image
 - A clamped image tells the user it was cut or scaled, and never reports a plain success. The check runs at 2x, where a
   page reaches the clamp at half the length
@@ -716,7 +724,8 @@ adds.
 - A program's capture of a pane outside its allowed targets is refused
 - Pane close and run end free a completed capture result that was never read, under ADR-11
 - A program's reply says when its image was clamped
-- The descriptor format gains the capture kind, and its review text names what a capture of the source pane reveals
+- The descriptor format gains the capture kind, unless UTERM-019 M1 added it. Its review text names what a capture of
+  the source pane reveals, and the browser's PDF output and find in page
 - A script's capture of its own questions tab works or returns a named refusal
 - A refusal before the capture starts shows nothing to the user
 - A program's running capture shows the pending state and can be cancelled
@@ -725,7 +734,7 @@ adds.
 
 ### M6: Amend UTERM-019
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
 
@@ -739,6 +748,23 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   drivers' browser snapshot moves to UTERM-055
 - If UTERM-019 M4 shipped `:browser/snapshot` first, the removal follows UTERM-019's rule that a dropped feature leaves
   the capability set
+
+**As built:**
+
+- UTERM-019 now names one pane capture power for every applet, and its text has no browser capture kind. Its
+  "Permissions", "Widened browser read and browser navigation", "Commands that wait", "Capability names and the
+  unavailable error", "Permission descriptor format", "Who builds the permission descriptor rules", "Large results",
+  and "Full-page snapshot" were rewritten in place. So were two risks, M1, M3, M4, and the UTERM-004 Impacts line. It
+  gained a UTERM-054 Impacts line.
+- The two decisions marked `**Decided by:** user, 2026-11-27` changed only their capture parts, because the user kept
+  this amendment on 2026-11-22.
+- UTERM-019 M1 and M4 have not shipped, so the two conditional checks about either shipping first did not apply.
+  Nothing was widened by an edition.
+- The held reply is worded as a host ScriptWire call, not an applet `mayWait` command.
+- UTERM-019 M4's snapshot, full-page, and clamp checks moved to M2 here, which gained two checks for them.
+- The power's descriptor name is `pane-capture`, added by UTERM-019 M1 unless M5 here adds it first. Neither proposal
+  named it before.
+- The divergences are in UTERM-019's Decision Log entry of 2026-11-28.
 
 ## Decision Log
 
@@ -866,6 +892,28 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   read-only, and remembers no trust until the user upgrades". It now says the older app grants nothing from the entry
   it cannot read, keeps it byte for byte, and counts it, and every other approval keeps working, per UTERM-067. The
   risk on remembered trust said the same and is reworded, with its impact lowered from medium to low.
+- 2026-11-28: M6 amended UTERM-019 in place, as the user kept on 2026-11-22. See UTERM-019's Decision Log entry of the
+  same date for each passage's prior wording. Amended M2: UTERM-019 M4's checks that a full-page snapshot renders
+  fixed, transformed, and canvas layers, and that a huge page cannot force a bitmap past the clamp, moved here. M2
+  built the route and clamp, and had neither check. (autonomous)
+- 2026-11-28: Amended for UTERM-019's M6 amendment, which moved the full-page route's ownership here. (autonomous)
+  - Dependencies said UTERM-019 supplies "the browser's full-page snapshot". It now lists the handles and byte cap only.
+  - The Impacts line on "Full-page snapshot" said "The user's full-page capture uses the same route and the same clamp
+    on pixel area. Whichever proposal builds it first owns the code, and the other reuses it." M2 builds both.
+  - The Impacts line on the browser capture permission gained that whichever proposal ships first adds the power's name.
+  - "The browser captures the viewport, and offers a full page" said the route was UTERM-019's "Full-page snapshot"
+    route and the clamp was "as UTERM-019 settles". The user's choice of the full-page command is unchanged. Only the
+    owner of the route changed.
+  - "What an unselected tab or a hidden pane captures" said "UTERM-019 M4 requires a snapshot of an unselected tab to
+    work or return a structured error". It requires that of PDF output.
+  - The huge-page risk said the clamp was "as UTERM-019 settles". The UTERM-019 dependency risk said M2 builds the route
+    "if UTERM-019 M4 has not, and UTERM-019 reuses them". It is now unconditional. M2's check said "through UTERM-019's
+    route".
+  - "How a program's capture power relates to browser capture" said "If UTERM-019 M1 ships first, browser capture is
+    widened to every applet by moving the kind's edition. An approval made at the earlier edition then covers nothing
+    of it". UTERM-019 no longer creates a browser capture kind, so this is moot. The decision text says instead that the
+    power's review text names PDF output and find in page from its first edition. M5's descriptor check says the same.
+    This answers ADR-14 P10 for a power that ships before UTERM-019 M4.
 
 ## References
 

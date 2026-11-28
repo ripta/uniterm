@@ -21,9 +21,10 @@
   Browser read and browser navigation gain a widened meaning, per "Widened browser read and browser navigation".
   UTERM-063 replaces the descriptor's permission versions: a descriptor names each kind alone, and each kind has an
   internal edition. See "Permission descriptor format". Amended 2026-11-27; see Decision Log.
-- UTERM-004 — "Permission scopes and approval flow" and "Verified artifact and run binding": four new permission kinds
-  join the descriptor's permission set. UTERM-063 sets the descriptor format to 0, names each permission by kind alone,
-  and gives each kind an internal edition, per "Permission descriptor format". Amended 2026-11-27; see Decision Log.
+- UTERM-004 — "Permission scopes and approval flow" and "Verified artifact and run binding": three new permission kinds
+  join the descriptor's permission set, and so does the pane capture power from UTERM-054. UTERM-063 sets the descriptor
+  format to 0, names each permission by kind alone, and gives each kind an internal edition, per "Permission descriptor
+  format". Amended 2026-11-28; see Decision Log.
 - UTERM-003 — "The API is one Janet module": a second built-in module, `uniterm/browser`, joins `uniterm`, per
   "Helper names". A byte-string value reaches Janet, and the change lands in place while ScriptWire is at 0, after UTERM-063 M2, per
   "Result encoding". Amended 2026-11-27; see Decision Log.
@@ -36,6 +37,12 @@
 - UTERM-055 — "The frames' fields" names the exec keys of a read-result chunk, `data` and `offset`, which "Result
   encoding" leaves unnamed. M3 checks them. "How the app bounds browser reads in flight": M3 builds the read hold
   UTERM-055 settles for captures, and UTERM-055 M1 routes capture reads through it.
+- UTERM-054 — "Permissions", "Widened browser read and browser navigation", "Commands that wait", "Capability names and
+  the unavailable error", "Large results", "Full-page snapshot", and M4. One pane capture power covers every applet, so
+  this proposal has no browser capture kind. The viewport and full-page snapshot are UTERM-054's host capture, and
+  `:browser/snapshot` is not a capability here. PDF output and find in page stay browser commands under that power.
+  Whichever proposal ships first adds the power's name to the descriptor, and the other reuses it. Amended 2026-11-28;
+  see Decision Log.
 - The follow-up inspector-bridge proposal reuses "Capabilities" and "Page events", and adds private-API capabilities
   to the same set. Its Risks entry ties capability names to `uniterm/api-version`. Under "Capability names and the
   unavailable error" they are append-only instead, and a failure after an effect is that proposal's to define.
@@ -71,16 +78,18 @@ boundary matters more, not less.
 
 ### Permissions
 
-Decision: four new typed permissions, separate from M8's browser navigation and browser read and from each other.
+Decision: three new typed permissions, separate from M8's browser navigation and browser read and from each other. A
+fourth power, pane capture, is UTERM-054's. Amended 2026-11-28; see Decision Log.
 
 - Browser script covers running JavaScript, injecting scripts, answering page dialogs, and the dialog opened and
   script finished events.
 - Browser input covers synthesized mouse, key, and scroll events.
 - Browser cookies covers reading and writing cookies, per "Cookies".
-- Browser capture covers snapshots, PDF output, and find in page.
+- Pane capture covers PDF output and find in page in the browser, beside every applet's capture, per UTERM-054. This
+  proposal adds no browser capture kind. A snapshot is that proposal's host capture.
 - Navigation and frame events fall under browser read, since they carry URLs. User agent, zoom, and print-media
   emulation fall under browser navigation. A controller approved for either before it grew is asked again. See "Widened
-  browser read and browser navigation". Amended 2026-11-27; see Decision Log.
+  browser read and browser navigation".
 - Each permission's approval review states its meaning. Browser script says a script can read and change anything the
   page shows, signed in as the user. Browser cookies says it returns session cookies, including HttpOnly ones.
 - An approval stored before these permissions existed cannot cover them, per ADR-09.
@@ -247,8 +256,8 @@ reload, back, forward, and select. ADR-09 says a change in permission meaning ca
 approval stored under M8's meaning must not cover the new commands. Raised by the review's ADR check.
 
 Decision: browser read and browser navigation each grow. A controller approved before they grew is asked again
-before it can use the new parts. An approval made before covers only UTERM-005 M8's commands. Find in page moves to
-browser capture. Dialog and script events go under browser script. Amended 2026-11-27; see Decision Log.
+before it can use the new parts. An approval made before covers only UTERM-005 M8's commands. Find in page moves to the
+pane capture power. Dialog and script events go under browser script. Amended 2026-11-28; see Decision Log.
 
 **Decided by:** user, 2026-11-27
 
@@ -256,7 +265,7 @@ browser capture. Dialog and script events go under browser script. Amended 2026-
   and failed, server redirect, content process terminated, and frame appeared. Browser script also unlocks frame
   appeared and list-frames, per "Frames".
 - Browser navigation also covers user agent, zoom, and print-media emulation.
-- Browser capture covers find in page, beside snapshots and PDF output.
+- The pane capture power covers find in page and PDF output, beside every applet's capture, per UTERM-054.
 - Browser script covers the dialog opened and script finished events, per "Commands that wait".
 - Each permission means what the running build says it means, per "Permission descriptor format".
 - Each build's review text describes only what that build grants.
@@ -279,10 +288,13 @@ main thread. On the script side, a `uniterm` call blocks the Janet VM until its 
 `confirm()` from a run-script stops the promise, and the same script cannot answer the dialog while it waits. Raised by
 the review.
 
-Decision: next-events is the only command that waits, through a deferred reply in the applet contract. Every command
-whose WebKit call finishes later returns a handle at once, and its result is read under that handle. (autonomous)
-Amended 2026-11-15; see Decision Log.
+Decision: next-events is the only applet command that waits, through a deferred reply in the applet contract. Every
+command whose WebKit call finishes later returns a handle at once, and its result is read under that handle.
+(autonomous) Amended 2026-11-28; see Decision Log.
 
+- UTERM-054's capture holds its reply until the PNG is ready, under ADR-11, and returns a result handle. It is a second
+  wait. It is a host ScriptWire call and not an applet command, so it has no `mayWait` marker and takes no slot in the
+  applet contract's pending replies.
 - The applet contract has a pending reply that the applet completes later. UTERM-007 M5 built it for the text viewer's
   wait command, and this proposal's M2 reuses it for next-events. A schema entry marks a command that may wait with
   `mayWait`, and dispatch fails a pending reply from any other command. Before a pending reply completes, the
@@ -291,7 +303,7 @@ Amended 2026-11-15; see Decision Log.
 - Run-script replies at once with a handle. The result goes into a slot for that handle, outside the event buffer, so
   no burst of events can push it out. A script finished event naming the handle enters the buffer. A read-result
   command returns the value or the page's error, in chunks per "Large results". Each tab caps its outstanding runs.
-- Snapshot, PDF output, find in page, and cookie reads and writes follow the same pattern, per "Large results".
+- PDF output, find in page, and cookie reads and writes follow the same pattern, per "Large results".
 - A dialog that opens while a script runs is the next event the script sees. The script answers it, and the promise
   can then settle.
 - Each event kind is gated by the permission whose power it reveals, per "Widened browser read and browser
@@ -322,11 +334,12 @@ capability returns a new applet code, `unsupported-capability`, carried on the e
   symbols would arrive as strings and fail every membership test.
 - Names are namespaced by applet type and named for a feature, never for a permission. This proposal's names are
   `:browser/events`, `:browser/run-script`, `:browser/inject-script`, `:browser/frames`, `:browser/dialogs`,
-  `:browser/snapshot`, `:browser/pdf`, `:browser/find`, `:browser/page-settings`, `:browser/cookie-store`,
+  `:browser/pdf`, `:browser/find`, `:browser/page-settings`, `:browser/cookie-store`,
   `:browser/pointer-input`, and `:browser/key-input`.
 - A name never changes meaning. A dropped feature leaves the set. A rename adds one name and drops the other. None of
   this bumps the browser command schema, which stays at 0.0. Together with UTERM-020, the set stays within 64 names, the
-  most fields a script record holds.
+  most fields a script record holds. The set has no snapshot name, since UTERM-054's host capture takes both the
+  viewport and the full page. Amended 2026-11-28; see Decision Log.
 - `unsupported-capability` comes back only for a capability missing from the set, and only when nothing ran. A listed
   capability that cannot run now returns `failed`, which also means nothing ran. A failure after an effect is
   UTERM-020's to define.
@@ -356,12 +369,13 @@ navigation and browser read, or browser permissions as one kind with typed scope
 
 Decision: a descriptor lists each permission by name, with no version number. uniterm records with each approval what
 the permission allowed at the time, as an internal edition. When a permission grows, an older approval stops covering
-it, and the user is asked again. Amended 2026-11-27; see Decision Log.
+it, and the user is asked again. Amended 2026-11-28; see Decision Log.
 
 **Decided by:** user, 2026-11-27
 
-- The descriptor format is 0, per UTERM-063. This proposal adds browser script, browser input, browser cookies, and
-  browser capture as new permission names, and grows browser navigation and browser read.
+- The descriptor format is 0, per UTERM-063. This proposal adds browser script, browser input, and browser cookies as
+  new permission names, and grows browser navigation and browser read. UTERM-054 adds the pane capture power, which
+  this proposal's PDF output and find in page use.
 - An unknown permission name refuses the whole descriptor at load. So does a permission that names a version. The same
   name listed twice is refused.
 - Approvals record each permission's name, edition, and scopes. A request at the approved edition needs no new review.
@@ -436,10 +450,11 @@ How a result larger than one message reaches the script. ScriptWire caps every m
 frame at 1 MiB. A viewport snapshot or a PDF is usually larger. Raised by the review.
 
 Decision: chunked reads under a handle. Every command whose WebKit call finishes later replies at once with a handle,
-as run-script does. (autonomous)
+as run-script does. (autonomous) Amended 2026-11-28; see Decision Log.
 
-- Snapshot, PDF output, find in page, cookie reads, and cookie writes each reply with a handle. WebKit reports each of
-  them through a completion handler.
+- PDF output, find in page, cookie reads, and cookie writes each reply with a handle. WebKit reports each of them
+  through a completion handler. A snapshot is UTERM-054's host capture, with its own held reply and result handle, and
+  is not read here.
 - A completion event names the handle and carries the result's byte size. Each command's permission gates its event.
   Next-events needs at least one permission that gates an event kind.
 - A read-result command takes a handle and an offset, and returns a chunk. A chunk's encoding fits one reply.
@@ -551,15 +566,17 @@ Original question:
 Whether a snapshot can cover the whole page. Candidates: `takeSnapshot` with a large rect, scroll-and-stitch, or PDF
 only.
 
-Decision: a full-page snapshot uses `takeSnapshot` with a rect covering the content size. M4's first check proves it.
-If WebKit leaves the off-screen part blank, a full-page image comes from rasterizing `createPDF` output instead.
-(autonomous)
+Decision: a full-page snapshot uses `takeSnapshot` with a rect covering the content size. UTERM-054 M2 proves it. If
+WebKit leaves the off-screen part blank, a full-page image comes from rasterizing `createPDF` output instead.
+(autonomous) Amended 2026-11-28; see Decision Log.
 
+- The route is UTERM-054's. Its host capture takes the full page for the user, scripts, and controllers. UTERM-054 M2
+  builds the route and its clamp, since this proposal's M4 builds no snapshot command.
 - The content size is read in the isolated controller world.
 - A page that scrolls an inner container gets its viewport, and lazy content off-screen shows as placeholders. The
   command's documentation says so.
 - Pixel area is clamped before rendering, so a page cannot force a huge bitmap past the per-result byte cap.
-- Scroll-and-stitch is not used. It changes the page under the capture permission and needs the input power.
+- Scroll-and-stitch is not used. It changes the page under the pane capture power and needs the input power.
 
 Rationale: both routes produce a full-page image without moving the page. Scroll-and-stitch fires scroll events,
 triggers lazy loading, and repeats sticky headers. Leaving full-page images to PDF would give image callers only the
@@ -654,13 +671,14 @@ descriptor refuses any kind it does not know, so M8 must change it somehow. Rais
 
 Decision: the descriptor's rules live in their owner, UTERM-004 "Verified artifact and run binding". UTERM-063 sets the
 format to 0 and has each permission named by kind alone. UTERM-005 M8 adds browser navigation and browser read by name.
-This proposal's M1 adds the four new names. (addition) Amended 2026-11-27; see Decision Log.
+This proposal's M1 adds the three new names. (addition) Amended 2026-11-28; see Decision Log.
 
 - UTERM-004 holds the name table, the refusal rules, and the edition each approval records. UTERM-063 M1 built them.
 - UTERM-005 M8 adds browser navigation and browser read to the table by name. Its checks require that a descriptor
   naming only those two kinds loads.
-- This proposal's M1 adds browser script, browser input, browser cookies, and browser capture by name, and moves the
-  editions of browser navigation and browser read.
+- This proposal's M1 adds browser script, browser input, and browser cookies by name, and moves the editions of browser
+  navigation and browser read. It also adds the pane capture power by name, as `pane-capture`, unless UTERM-054 M5 has
+  added it first. Whichever ships first owns the code, and the other reuses it.
 
 Rationale: M8 must change the descriptor, since it refuses any kind it does not know. Pointing accepted M8 at this
 draft's text would let shipped builds read a descriptor no accepted document defines. Writing the rules into UTERM-004,
@@ -787,11 +805,12 @@ None.
   public WebKit API cannot block a page's clipboard write. Accepted: browser input's review text names these powers,
   and browser input is its own permission.
 - **Unselected tabs may not render or take input** — likelihood: medium, impact: medium. Only the selected tab's web
-  view is in the window, so a snapshot can come out blank and input can be lost. Mitigation: the M4 and M6 checks
-  require each command to work there or return a structured error. Amended 2026-11-27; see Decision Log.
+  view is in the window, so a PDF can come out blank and input can be lost. Mitigation: the M4 and M6 checks require
+  each command to work there or return a structured error, and UTERM-054 settles the capture's own states. Amended
+  2026-11-28; see Decision Log.
 - **WebKit may not target a held frame, or paint off-screen content** — likelihood: medium, impact: medium.
-  Mitigation: M3's and M4's first checks prove each one. A failure falls back to the main frame, or to rasterized PDF
-  output, and is recorded.
+  Mitigation: M3's first check and UTERM-054 M2's first check prove each one. A failure falls back to the main frame,
+  or to rasterized PDF output, and is recorded. Amended 2026-11-28; see Decision Log.
 - **More scripted tabs keep a marker instead of a rebuild** — likelihood: high, impact: low. Unsent input and
   post-result pages are spared from either source, so a form the controller submitted keeps its scripted page behind
   the marker. Accepted by the user on 2026-11-21. The tab's menu offers a rebuild. The earlier risk of unreliable input
@@ -817,7 +836,7 @@ None.
 
 **Status:** NOT STARTED
 
-Starts after UTERM-005 M8.
+Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
 - A capabilities command returns every capability in this proposal, each reported as available
 - The reply comes from startup state, and a test shows it never waits on WebKit
@@ -827,12 +846,14 @@ Starts after UTERM-005 M8.
 - A listed capability that cannot run now returns `failed`, never `unsupported-capability`
 - The shipped helpers read `:bad-argument` from the capabilities command as an empty set
 - The capabilities command needs no browser permission and takes no arguments
-- Browser script, browser input, browser cookies, and browser capture are typed permissions with review text
+- Browser script, browser input, and browser cookies are typed permissions with review text. The pane capture power
+  joins the descriptor by name with its review text, unless UTERM-054 M5 added it first, and PDF output and find in page
+  need it. Its review text names them from its first edition, so an approval never gains PDF or find later
 - A controller holding only browser read and browser navigation as they were before this proposal grew them gets a
   structured error from every command in this proposal except capabilities
 - An approval stored before these permissions existed covers none of them
-- This proposal's four permission names join the descriptor by name alone. A permission that names a version refuses the
-  whole descriptor at load
+- This proposal's three permission names and the pane capture name join the descriptor by name alone. A permission that
+  names a version refuses the whole descriptor at load
 - Browser read and browser navigation grow, and an approval made before that asks the user again before it covers the
   new parts
 - Each command is gated on its own permission alone. Browser script with only the older browser read still runs
@@ -889,7 +910,7 @@ Amended 2026-11-28; see Decision Log.
 - A report forged by controller code cannot change another frame's ID or token, or push events past the caps
 - A page-world run-script on a frame whose origin changed, or whose origin is opaque, returns a structured error. Its
   origin read uses a value page script cannot override
-- Snapshot, PDF, find, and cookie handles count toward the per-tab handle cap
+- PDF, find, and cookie handles count toward the per-tab handle cap
 - Serializing a script's result happens off the main thread
 - A result whose UTF-8 text crosses a chunk boundary inside a multi-byte character arrives whole
 - `{a: null}`, a key such as `"foo bar"`, NaN, the infinities, and a Date each arrive in the stated mapping, in Janet
@@ -972,18 +993,19 @@ Amended 2026-11-28; see Decision Log.
 
 **Status:** NOT STARTED
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-11-28; see Decision Log.
 
-- A snapshot returns a handle, and its image of the tab's viewport is read in chunks. PDF output does the same for a
-  document
-- A full-page snapshot renders known off-screen content, including fixed, transformed, and canvas layers, on the
-  oldest supported macOS. If it does not, the result is recorded and full-page images come from rasterized PDF output
-- A page with a huge content size cannot force a bitmap past the clamp on pixel area
+Builds no snapshot command. A viewport or full-page snapshot is UTERM-054's host capture, and UTERM-054 M2 builds the
+full-page route and its clamp.
+
+- PDF output returns a handle, and its document is read in chunks
+- PDF output and find in page need the pane capture power, and a controller without it gets a structured error that
+  names the power
 - Retained result bytes are capped per result and per run, and a result over its cap is refused
 - User agent, zoom, and print-media emulation apply to the tab and are never saved in the layout
 - At run end or revocation, user agent, zoom, and print media reset before any run-end rebuild
-- A snapshot of an unselected tab either works or returns a structured error
-- Image and PDF encoding happens off the main thread
+- PDF output of an unselected tab either works or returns a structured error
+- PDF encoding happens off the main thread
 - Find in page returns a handle, and its match result arrives under it. The check records whether find moves the scroll
   position or shows a highlight
 
@@ -1277,6 +1299,38 @@ Amended 2026-11-27; see Decision Log.
   UTERM-042 M2, whose menu and palette command now call `performMarkerAction` and nothing more. A test applet
   cannot hold unsent input, and the rebuild is this milestone's to implement. M3's marker note about the rebuild
   going through the question had no matching check. It has one now. (autonomous)
+- 2026-11-28: From UTERM-054, which the user accepted. The user kept its amendment of this proposal on 2026-11-22, so
+  this entry carries it out. One pane capture power covers every applet, and this proposal has no browser capture kind.
+  The edit to the two decisions marked `**Decided by:** user, 2026-11-27` changes only their capture parts.
+  Their version and edition content is as the 2026-11-27 entries left it. (autonomous)
+  - Amended "Permissions". It said "four new typed permissions", and "Browser capture covers snapshots, PDF output, and
+    find in page." It now says three, and that the pane capture power covers PDF output and find in page, per UTERM-054.
+  - Amended "Widened browser read and browser navigation". It said "Find in page moves to browser capture", and
+    "Browser capture covers find in page, beside snapshots and PDF output." It now names the pane capture power.
+    The user decided this one on 2026-11-27, and the user kept UTERM-054's amendment on 2026-11-22.
+  - Amended "Commands that wait". It said "next-events is the only command that waits", and "Snapshot, PDF output, find
+    in page, and cookie reads and writes follow the same pattern". Next-events is the only applet command that waits.
+    UTERM-054's capture is a host ScriptWire call with a held reply, and it is a second wait.
+    The snapshot left the list.
+  - Amended "Capability names and the unavailable error". Its names included `:browser/snapshot`. It is gone, since the
+    host capture takes the viewport and the full page. The skew bullet keeps its 2026-11-27 marker.
+  - Amended "Permission descriptor format". It said "This proposal adds browser script, browser input, browser cookies,
+    and browser capture as new permission names". It now adds three, and UTERM-054 adds the pane capture power. The
+    user decided this one on 2026-11-27, and the user kept UTERM-054's amendment on 2026-11-22.
+  - Amended "Who builds the permission descriptor rules". It said M1 adds "the four new names", including browser
+    capture. M1 adds three, and adds `pane-capture` unless UTERM-054 M5 added it first.
+  - Amended "Large results". It listed snapshot among the commands that reply with a handle. A snapshot is UTERM-054's
+    host capture, with its own handle.
+  - Amended "Full-page snapshot". It said M4's first check proves the route. UTERM-054 M2 builds and proves it, and
+    this proposal reuses nothing it builds. Its scroll-and-stitch line said "the capture permission".
+  - Amended the UTERM-004 Impacts line, which said "four new permission kinds". Added the UTERM-054 Impacts line.
+  - Amended the risks on unselected tabs and on off-screen paint. They named snapshots and M4's first check.
+  - Amended M1, M3, and M4. M1 said "browser capture" was a typed permission, and the descriptor took "four" names. M3
+    counted snapshot handles toward the per-tab cap. M4 had a snapshot check, a full-page render check, a clamp check, a
+    snapshot-of-an-unselected-tab check, and "Image and PDF encoding". The snapshot, full-page, and clamp checks
+    moved to UTERM-054 M2. M4 keeps PDF output and find in page, and checks that they need the pane capture power.
+  - PDF output, find in page, and cookie results keep their own browser read-result, since they are applet results
+    read under a per-tab handle. Exec drivers' browser snapshot moves to UTERM-055.
 
 ## References
 
