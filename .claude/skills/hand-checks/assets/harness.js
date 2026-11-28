@@ -17,6 +17,17 @@ window.addEventListener("load", function () {
     var sel = document.getElementById("failed-step"); sel.value = "2"; sel.dispatchEvent(new Event("change"));
     var n = document.getElementById("notes"); n.value = "Popup opened anyway"; n.dispatchEvent(new Event("input"));
     var cb = document.querySelector(".expected input"); cb.checked = true; cb.dispatchEvent(new Event("change"));
+    var cbBox = cb.getBoundingClientRect();
+    log("checkboxSize", [Math.round(cbBox.width), Math.round(cbBox.height)]);
+    var tickButtons = document.querySelectorAll(".tick-all button");
+    if (tickButtons.length) {
+      tickButtons[0].click();
+      log("tickAllSeen", JSON.parse(localStorage.getItem("uhc-results-v1")).results[ID].seen);
+      log("tickAllBoxes", Array.from(document.querySelectorAll(".expected input")).every(function (b) { return b.checked; }));
+      tickButtons[1].click();
+      log("untickAllSeen", JSON.parse(localStorage.getItem("uhc-results-v1")).results[ID].seen);
+      cb = document.querySelector(".expected input"); cb.checked = true; cb.dispatchEvent(new Event("change"));
+    }
     var st = JSON.parse(localStorage.getItem("uhc-results-v1"));
     var r = st.results[ID];
     log("verdict", r.verdict); log("failedStep", r.failedStep); log("seen0", r.seen[0]); log("stampCommit", r.stamp && r.stamp.commit);

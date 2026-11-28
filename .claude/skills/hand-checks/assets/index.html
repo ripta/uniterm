@@ -29,6 +29,7 @@
   button, select, input, textarea { font: inherit; color: inherit; }
   button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
   button:hover { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
   button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 1px; }
   select, input[type=text], textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
@@ -74,8 +75,14 @@
   .meta { font-size: 13px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   ol, ul { padding-left: 22px; margin: 0; }
   li { margin: 4px 0; }
-  .expected label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; }
-  .expected input { margin-top: 4px; }
+  .expected label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; cursor: pointer; }
+  /* The global min-width: 0 lets a flex row squeeze a checkbox beside long text down to a dot. */
+  .expected input { flex: none; width: 16px; height: 16px; margin: 4px 0 0; cursor: pointer; }
+  .tick-all { display: flex; gap: 8px; margin-bottom: 4px; }
+  .tick-all button { font-size: 12px; padding: 2px 9px; min-height: 26px; }
+  .launch-stamp { font-size: 13px; margin-top: 6px; }
+  .launch-stamp.waiting { color: var(--muted); }
+  .launch-stamp.ok { color: var(--pass); }
   .notes-box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
   .launch { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .launch code { flex: 1; overflow-x: auto; white-space: nowrap; padding: 6px 8px; }
@@ -130,7 +137,6 @@
     <div id="banner" class="banner" hidden></div>
     <div class="toolbar">
       <span class="stamp" id="stamp"></span>
-      <button type="button" id="reload" title="Reload to pick up a new build stamp. Your results are kept.">Reload stamp</button>
       <button type="button" id="summary">Summary</button>
       <button type="button" id="import">Import results</button>
       <button type="button" id="export">Export results</button>
@@ -363,8 +369,62 @@
     var text;
     if (s) text = "Build for this check: " + stampText(s);
     else if (stamps.length) text = "No launch of this check stamped yet. Latest build: " + stampText(stamps[stamps.length - 1]);
-    else text = "No build stamped yet. Launch with scripts/launch.sh, then reload the stamp.";
+    else text = "No build stamped yet. Launch a check with scripts/launch.sh.";
     document.getElementById("stamp").textContent = text;
+
+    var inline = document.getElementById("launch-stamp");
+    if (inline) {
+      inline.className = "launch-stamp " + (s ? "ok" : "waiting");
+      inline.textContent = s ? "Launched: " + stampText(s) + "." : "Waiting for a launch of this check. The page picks it up on its own.";
+    }
+
+    var note = document.getElementById("stamp-note");
+    var r = currentId ? resultOf(currentId) : null;
+    if (note) {
+      if (r && r.stamp) note.textContent = "Recorded against " + stampText(r.stamp) + ".";
+      else if (byId[currentId] && byId[currentId].launch !== "none") note.textContent = "No build stamp for this check yet. Launch it with the command above.";
+      else note.textContent = "";
+    }
+    renderWarnings();
+  }
+
+  // launch.sh appends to stamp.js while this page is open. Browsers refuse fetch() on file:// pages, but they
+  // still run a script tag, so the page reloads stamp.js into a fresh list and swaps it in when it grew.
+  var stampPoll = null;
+  function pollStamps() {
+    if (stampPoll || document.hidden) return;
+    var before = window.UHC_STAMPS;
+    window.UHC_STAMPS = [];
+    var tag = document.createElement("script");
+    var finish = function (ok) {
+      var fresh = ok ? window.UHC_STAMPS : [];
+      window.UHC_STAMPS = before;
+      tag.remove();
+      stampPoll = null;
+      if (fresh.length > stamps.length) {
+        stamps = fresh;
+        window.UHC_STAMPS = fresh;
+        adoptStamps();
+        renderStamp();
+      }
+    };
+    tag.onload = function () { finish(true); };
+    tag.onerror = function () { finish(false); };
+    tag.src = "stamp.js?t=" + Date.now();
+    stampPoll = tag;
+    document.head.appendChild(tag);
+  }
+
+  // A result recorded before its check's first launch gets that launch's stamp when it arrives. A result that
+  // already has a stamp keeps it until the tester changes the result.
+  function adoptStamps() {
+    var changed = false;
+    Object.keys(state.results).forEach(function (id) {
+      var r = state.results[id];
+      var s = latestStamp(id);
+      if (r && !r.stamp && s) { r.stamp = s; changed = true; }
+    });
+    if (changed) save();
   }
 
   function section(title, node) {
@@ -433,6 +493,7 @@
       launch.appendChild(el("code", { text: cmd }));
       launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
       setup.appendChild(launch);
+      setup.appendChild(el("div", { id: "launch-stamp", class: "launch-stamp waiting", role: "status" }));
       setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. It builds, stamps the build, and starts the app." }));
     }
     box.appendChild(section("Setup", setup));
@@ -441,15 +502,43 @@
 
     var r = resultOf(id);
     var expected = el("div", { class: "expected" });
+    var boxes = [];
+    var tickRow = el("div", { class: "tick-all" });
+    var tickAll = el("button", { type: "button" }, "Tick all");
+    var untickAll = el("button", { type: "button" }, "Untick all");
+    var syncTickButtons = function () {
+      tickAll.disabled = boxes.every(function (b) { return b.checked; });
+      untickAll.disabled = boxes.every(function (b) { return !b.checked; });
+    };
+    var setAll = function (value) {
+      var res = ensureResult(id);
+      boxes.forEach(function (b, i) { b.checked = value; res.seen[i] = value; });
+      touch(id);
+      syncTickButtons();
+      renderWarnings();
+    };
+    tickAll.addEventListener("click", function () { setAll(true); });
+    untickAll.addEventListener("click", function () { setAll(false); });
+    tickRow.appendChild(tickAll);
+    tickRow.appendChild(untickAll);
+    if (c.expected.length > 1) expected.appendChild(tickRow);
+
     c.expected.forEach(function (t, i) {
       var label = el("label");
       var cb = el("input", { type: "checkbox" });
       cb.checked = !!(r && r.seen && r.seen[i]);
-      cb.addEventListener("change", function () { ensureResult(id).seen[i] = cb.checked; touch(id); });
+      cb.addEventListener("change", function () {
+        ensureResult(id).seen[i] = cb.checked;
+        touch(id);
+        syncTickButtons();
+        renderWarnings();
+      });
+      boxes.push(cb);
       label.appendChild(cb);
       label.appendChild(el("span", {}, inline(t)));
       expected.appendChild(label);
     });
+    syncTickButtons();
     box.appendChild(section("Expected: tick what you saw", expected));
 
     if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup)));
@@ -468,6 +557,7 @@
     box.appendChild(nav);
 
     view.appendChild(box);
+    renderStamp();
     view.parentNode.scrollTop = 0;
   }
 
@@ -548,9 +638,9 @@
     drop.addEventListener("drop", function (e) { e.preventDefault(); drop.classList.remove("over"); addShots(id, e.dataTransfer.files); });
     panel.appendChild(drop);
 
-    var stampNote = el("div", { class: "hint" });
+    var stampNote = el("div", { class: "hint", id: "stamp-note" });
     if (r && r.stamp) stampNote.textContent = "Recorded against " + stampText(r.stamp) + ".";
-    else if (c.launch !== "none") stampNote.textContent = "No build stamp for this check yet. Launch it with the command above, then press Reload stamp.";
+    else if (c.launch !== "none") stampNote.textContent = "No build stamp for this check yet. Launch it with the command above.";
     panel.appendChild(stampNote);
 
     setTimeout(renderWarnings, 0);
@@ -740,7 +830,9 @@
     if (currentId && list.indexOf(byId[currentId]) < 0) { currentId = null; }
     if (currentId) show(currentId); else if (list.length) show(list[0].id); else { renderList(); emptyView(); }
   });
-  document.getElementById("reload").addEventListener("click", function () { location.reload(); });
+  setInterval(pollStamps, 2000);
+  document.addEventListener("visibilitychange", pollStamps);
+  window.addEventListener("focus", pollStamps);
   document.getElementById("export").addEventListener("click", exportResults);
   document.getElementById("summary").addEventListener("click", showSummary);
   document.getElementById("import").addEventListener("click", function () { document.getElementById("import-file").click(); });

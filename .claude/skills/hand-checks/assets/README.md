@@ -25,8 +25,9 @@ guide, `<bundle>` stands for the folder this README is in. The page fills in the
 
    It builds with `make build`, records which commit you built, and starts uniterm in the foreground. The terminal
    you ran it from shows the app's log, and quitting uniterm ends the script.
-3. Press **Reload stamp** in the page. The toolbar then shows the commit you built. Each verdict records it.
-4. Follow the steps. Tick each expected result you saw.
+3. Within a few seconds, the page shows the commit you built under the launch command. You do not need to reload
+   it. Each verdict records that commit.
+4. Follow the steps. Tick each expected result you saw. **Tick all** ticks every one at once.
 5. Pick a verdict and write a note.
 
 ### What the launch does to your data
