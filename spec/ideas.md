@@ -547,3 +547,17 @@ Still open: freeze or discard, and what triggers it, such as deselection, an idl
 which tabs are exempt, such as one playing media, one with a download in flight, one holding unsent form input, one
 waiting on a dialog, or one a controller is driving. Hidden panes in a background uniterm tab or window need the same
 answer.
+
+## Program panes: run every waiting program at once
+
+A relaunch or a reopen brings each program-mode pane back waiting, with its command and a Run button
+(`TerminalRunPrompt.swift`). A layout with several of them takes one click per pane. A hand check on 2026-11-28 asked
+for one action that runs them all.
+
+The implementation is not solved. A Run All button inside one pane's prompt would act on other panes. The prompt
+belongs to its applet, and an applet reaches only its own tabs. The host has no call that lets one applet act on
+another pane. A window-level command, in a menu and the palette, fits the existing ownership better. A prompt could
+still show a button that runs that command.
+
+Still open: whether the action covers one window or every window, and whether it reaches background tabs of the
+terminal applet. Also open: the order the programs start in, and what happens when one fails to start.
