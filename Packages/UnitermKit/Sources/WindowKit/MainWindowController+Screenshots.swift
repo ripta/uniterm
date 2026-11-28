@@ -71,12 +71,12 @@ extension MainWindowController {
       statusCenter.post(
         level: .warning, text: "No screenshot of \u{201C}\(name)\u{201D}: \(failure.message)")
 
-    case .png(let data):
+    case .png(let data, let isClamped):
       switch action {
       case .copy:
         service.deliverCopy(data, sequence: sequence) { [weak self] in
-          self?.statusCenter.post(
-            level: .info, text: "Copied a screenshot of \u{201C}\(name)\u{201D}.")
+          self?.postScreenshotDone(
+            "Copied a screenshot of \u{201C}\(name)\u{201D}.", isClamped: isClamped)
         }
 
       case .save:
@@ -86,18 +86,33 @@ extension MainWindowController {
           guard let self else { return }
 
           if let url = await service.save(data, request: saveRequest, over: window) {
-            statusCenter.post(
-              level: .info, text: "Saved a screenshot as \u{201C}\(url.lastPathComponent)\u{201D}.")
+            postScreenshotDone(
+              "Saved a screenshot as \u{201C}\(url.lastPathComponent)\u{201D}.",
+              isClamped: isClamped)
           }
         }
       }
     }
   }
 
-  /// The title a capture is named by: the selected tab's for a tab capture, and the pane's for a
-  /// pane capture.
+  /// Says a screenshot is done. An image that was cut to fit the size limit says so, as a warning,
+  /// so a cut page never reads as a plain success.
+  private func postScreenshotDone(_ text: String, isClamped: Bool) {
+    guard isClamped else {
+      statusCenter.post(level: .info, text: text)
+      return
+    }
+
+    let cut =
+      "The page was too large to capture whole, so the image stops where the limit was reached."
+
+    statusCenter.post(level: .warning, text: "\(text) \(cut)")
+  }
+
+  /// The title a capture is named by: the selected tab's for a tab or full page capture, and the
+  /// pane's for a pane capture.
   private func screenshotName(of applet: any Applet, target: CaptureTarget) -> String {
-    guard target == .tab else { return applet.title }
+    guard target != .pane else { return applet.title }
 
     let tabs = applet.publishedTabs
 

@@ -44,7 +44,7 @@ public enum SystemScreenshotPanel {
 
 /// How a capture ended, after the PNG is encoded.
 enum ScreenshotOutcome {
-  case png(Data)
+  case png(Data, isClamped: Bool)
   case failed(CaptureFailure)
 }
 
@@ -207,7 +207,8 @@ public final class ScreenshotService {
 
         self?.end(
           key, sequence: sequence,
-          with: data.map(ScreenshotOutcome.png) ?? .failed(CaptureFailure(.renderFailed)))
+          with: data.map { .png($0, isClamped: capture.isClamped) }
+            ?? .failed(CaptureFailure(.renderFailed)))
       }
     }
   }

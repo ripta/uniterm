@@ -133,6 +133,8 @@ enum StandardCommands {
       screenshot(.saveScreenshot, "Save Screenshot As\u{2026}", .tab, .save),
       screenshot(.copyPaneScreenshot, "Copy Pane Screenshot", .pane, .copy),
       screenshot(.savePaneScreenshot, "Save Pane Screenshot As\u{2026}", .pane, .save),
+      screenshot(.copyFullPageScreenshot, "Copy Full Page Screenshot", .fullPage, .copy),
+      screenshot(.saveFullPageScreenshot, "Save Full Page Screenshot As\u{2026}", .fullPage, .save),
       focus(.focusNextPane, "Focus Next Pane", KeyChord("]"), .next, 2),
       focus(.focusPreviousPane, "Focus Previous Pane", KeyChord("["), .previous, 2),
       focus(.focusPaneLeft, "Focus Pane Left", arrow(NSLeftArrowFunctionKey), .toward(.left), 3),
@@ -166,13 +168,15 @@ enum StandardCommands {
 
   /// A screenshot command has a fixed title and no default key. It is available whenever the
   /// pane's applet can capture, whatever its tab count or chrome, so a remap by title stays
-  /// valid.
+  /// valid. The full page pair is available only where the applet takes a full page.
   private static func screenshot(
     _ id: CommandID, _ title: String, _ target: CaptureTarget, _ action: ScreenshotAction
   ) -> Command {
     Command(
       id, title, scope: .pane, menu: MenuPlacement(.file, section: 1),
-      isAvailable: { $0.actionsEnabled && $0.paneCaptures },
+      isAvailable: {
+        $0.actionsEnabled && (target == .fullPage ? $0.paneCapturesFullPage : $0.paneCaptures)
+      },
       run: { context in
         guard let pane = context.pane else { return }
 

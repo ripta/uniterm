@@ -123,7 +123,7 @@ final class ScreenshotNamingTests: XCTestCase {
   func testEveryPublishedReasonNameIsPinned() {
     let pinned = [
       "unselected-tab", "pane-hidden", "window-minimized", "no-content", "too-large",
-      "render-failed", "unsupported-content", "timed-out", "cancelled",
+      "render-failed", "unsupported-content", "timed-out", "cancelled", "page-blocked",
     ]
 
     XCTAssertEqual(CaptureReason.allCases.map(\.rawValue), pinned)

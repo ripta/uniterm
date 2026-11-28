@@ -9,6 +9,10 @@ public enum CaptureTarget: Sendable, Equatable {
   /// The whole applet view, with the applet's own chrome. The host's gutter, focus border,
   /// badges, and exec strip are siblings of the applet view, so neither target holds them.
   case pane
+
+  /// The whole document of a page, past what the viewport shows. Only an applet whose content
+  /// scrolls as one page offers it, and says so through `capturesFullPage`.
+  case fullPage
 }
 
 /// Where the pane is on screen when the capture starts, as the host sees it. An applet captures
@@ -74,9 +78,14 @@ public struct CapturedImage: @unchecked Sendable {
   /// size.
   public let scale: CGFloat
 
-  public init(image: CGImage, scale: CGFloat) {
+  /// True when the image holds less than the target's content, because the content passed the pixel
+  /// limit. The host tells the user, so a cut image never passes for a plain success.
+  public let isClamped: Bool
+
+  public init(image: CGImage, scale: CGFloat, isClamped: Bool = false) {
     self.image = image
     self.scale = scale
+    self.isClamped = isClamped
   }
 }
 
@@ -113,6 +122,10 @@ public enum CaptureReason: String, Sendable, CaseIterable {
 
   /// The user cancelled the pending capture.
   case cancelled = "cancelled"
+
+  /// The page waits for the answer to one of its own dialogs. WebKit's snapshot of a page in that
+  /// state does not finish until the dialog is answered.
+  case pageBlocked = "page-blocked"
 }
 
 public struct CaptureFailure: Error, Sendable, Equatable {
@@ -134,6 +147,7 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .unsupportedContent: return "the pane's content cannot be captured yet."
     case .timedOut: return "it did not finish in time."
     case .cancelled: return "it was cancelled."
+    case .pageBlocked: return "the page is waiting for an answer to its dialog."
     }
   }
 }
@@ -152,13 +166,24 @@ public typealias CaptureResult = Result<CapturedImage, CaptureFailure>
 /// surface, is captured by a route the applet proved.
 @MainActor
 public protocol PaneCapturing: Applet {
+  /// True when the applet takes the `fullPage` target. It decides whether the host offers the two
+  /// full page commands for the pane.
+  var capturesFullPage: Bool { get }
+
   func capture(_ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void)
+}
+
+extension PaneCapturing {
+  public var capturesFullPage: Bool { false }
 }
 
 extension CaptureRequest {
   /// The refusal for a request the applet's tabs and the pane's state rule out, or nil when the
-  /// applet may go on. An applet whose check proved only a showing pane calls it first.
-  public func refusal(selectedTab: AppletTabID) -> CaptureFailure? {
+  /// applet may go on. An applet whose check proved only a showing pane calls it first. A full page
+  /// request that the applet does not take is refused as unsupported content.
+  public func refusal(selectedTab: AppletTabID, takesFullPage: Bool = false) -> CaptureFailure? {
+    if target == .fullPage, !takesFullPage { return CaptureFailure(.unsupportedContent) }
+
     if let tab, tab != selectedTab { return CaptureFailure(.unselectedTab) }
 
     switch state {

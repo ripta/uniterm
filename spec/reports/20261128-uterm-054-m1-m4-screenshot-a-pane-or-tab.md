@@ -86,3 +86,63 @@ history". M5 is not in this run.
 
 - A screenshot of each adopting applet in the real app: image, text (plain and PDF), data, and Questions.
 - A minimized window's capture. Only the refusal path is tested.
+
+## UTERM-054 M2
+
+### What was built
+
+- The browser captures its viewport through `WKWebView.takeSnapshot`, for the tab or the whole pane. The error page is
+  drawn before WebKit starts and composited over the snapshot when it lands.
+- Copy Full Page Screenshot and Save Full Page Screenshot As… are offered only for an applet that takes a full page,
+  which is the browser alone. They sit in File section 1, with no default key.
+- The full page is a PDF of the content-size rect, rasterized on a detached task. A spike on macOS 26 showed
+  `takeSnapshot` leaves everything past the viewport blank. The PDF draws fixed, transformed, canvas, and off-screen
+  layers correctly.
+- The clamp crops to the top left at 50M pixels of area or a 16,384 px side, and the image carries `isClamped`. A
+  clamped capture posts a warning. A size that is not a number returns `render-failed`.
+- A page held in its own dialog returns a new tenth reason, `page-blocked`. A spike showed the snapshot never
+  completes while `alert()` is up.
+- A tab that has loaded nothing returns `no-content`. Markdown takes the viewport through the same route.
+
+### Amendments
+
+- The decision "The browser captures the viewport, and offers a full page" names the PDF route instead of
+  `takeSnapshot` first.
+- M2's checks for the PDF route, the dialog, the program overlap, and macOS 26 were amended. A `no-content` check was
+  added. M1's As built was updated for Markdown and the tenth reason.
+- UTERM-019's "Full-page snapshot" now names the PDF route and the `uniterm.capture` content world.
+- A new risk says how the in-app PDF parse is contained: the PDF comes from WebKit, its size is checked against the
+  clamp before any bitmap exists, and the rasterize runs detached.
+
+### Implementer best guesses
+
+- The clamp crops instead of scaling or refusing.
+- A page dialog is refused at once with `page-blocked`, instead of timing out.
+- A full page while the error page shows returns the tab capture.
+- The program-and-user overlap is tested at the applet with a fixture program caller. The host's per-pane rule is M5.
+
+### Review
+
+- Reviewer:
+  - PLAUSIBLE, confirmed and fixed: a fresh tab whose first load failed returned `no-content` for every target,
+    instead of its error page. The new test failed first on the old guard.
+  - PLAUSIBLE, not confirmed: scrolled pages are captured from the top. The new test passed on the first run, so no
+    code changed. The test still pins it.
+  - Fixed: the page frame is read before WebKit starts. The viewport area check uses the backing scale.
+  - Fixed: three tests that proved nothing were retired, a huge-page test gained a pixel check, five comments were
+    corrected, and a self-contradicting As built sentence was reworded.
+  - Fixed: UTERM-019's full-page decision still named the disproven route.
+- adr-impact: consistent with ADR-04, 07, 08, 11, and 13. Its one ADR-07 point became the new PDF risk.
+
+### Checks
+
+- `make fmt-check lint check`, `make build`, and UI `build-for-testing`: pass.
+- Touched package classes: 381 tests before the review, and the 26 in six touched classes after it, all passing.
+- `make test-app-select UI_TESTS=BrowserUITests`: pass, before the review fixes.
+- Test cost: the new classes take about 4 s together.
+- `caffeinate -dimsu make test-package`: 3631 tests, 10 skipped, 0 failures, in 325 s.
+
+### Left to the user
+
+- A viewport and a full-page screenshot of a long real page in the real app.
+- What a clamped Copy shows in the status bar.

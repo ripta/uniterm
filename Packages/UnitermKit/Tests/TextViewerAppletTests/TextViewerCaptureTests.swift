@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import BrowserApplet
 import DocumentTestSupport
 import PDFKit
 import XCTest
@@ -11,6 +12,8 @@ import XCTest
 /// Each check reads pixels, since a view that draws elsewhere would still return an image.
 @MainActor
 final class TextViewerCaptureTests: XCTestCase {
+  private var windows: [NSWindow] = []
+
   private func opened(_ name: String, _ data: Data, scratch: Scratch) async throws
     -> TextViewerApplet
   {
@@ -105,16 +108,88 @@ final class TextViewerCaptureTests: XCTestCase {
     XCTAssertEqual(tab.image.width, Int(applet.content.documentArea.bounds.width * 2))
   }
 
-  /// Catches Markdown, which renders in a web view, saving a blank success. It returns a named
-  /// reason until the browser's snapshot route takes it.
-  func testMarkdownIsRefusedWithANamedReason() throws {
+  private func openMarkdown(_ text: String, scratch: Scratch, window: Bool = true) async throws
+    -> TextViewerApplet
+  {
+    let applet = Harness.applet(startDirectory: scratch.url.path)
+    let file = try scratch.write("README.md", Data(text.utf8))
+
+    if window {
+      let host = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 480, height: 360), styleMask: [.titled],
+        backing: .buffered, defer: false)
+
+      host.contentView = applet.content
+      windows.append(host)
+    }
+
+    applet.view.frame = NSRect(x: 0, y: 0, width: 480, height: 360)
+    try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    addTeardownBlock { @MainActor in applet.close() }
+
+    let rendered = await Harness.eventually { applet.content.markdownView?.isRendered == true }
+
+    XCTAssertTrue(rendered)
+    applet.view.layoutSubtreeIfNeeded()
+
+    return applet
+  }
+
+  /// How many pixels differ from the top left one, which is the page's background. A blank capture
+  /// has none, and a page of text has many.
+  private func inked(_ pixels: CapturePixels) -> Int {
+    let background = pixels.pixel(2, 2)
+    var count = 0
+
+    for y in stride(from: 0, to: pixels.height, by: 2) {
+      for x in stride(from: 0, to: pixels.width, by: 2) where pixels.pixel(x, y) != background {
+        count += 1
+      }
+    }
+
+    return count
+  }
+
+  /// Catches Markdown saved as a blank page, which a view capture of the web view gives. The
+  /// capture takes the browser's viewport snapshot of the page, so the heading and text are in it.
+  /// The tab capture is the document area, and the pane capture is the whole view.
+  func testAMarkdownCaptureShowsTheRenderedPage() async throws {
+    let scratch = try Scratch(self)
+    let applet = try await openMarkdown(
+      "# A heading\n\nSome body text that the page draws.\n", scratch: scratch)
+
+    XCTAssertEqual(applet.content.body, .markdown)
+
+    let tab = try await captureAsync(applet, CaptureRequest(target: .tab, scale: 2)).get()
+    let pane = try await captureAsync(applet, CaptureRequest(target: .pane, scale: 2)).get()
+
+    XCTAssertEqual(tab.image.width, Int(applet.content.documentArea.bounds.width * 2))
+    XCTAssertEqual(tab.image.height, Int(applet.content.documentArea.bounds.height * 2))
+    XCTAssertEqual(pane.image.width, Int(applet.content.bounds.width * 2))
+    XCTAssertGreaterThan(inked(CapturePixels(tab.image)), 200, "the page is blank")
+    XCTAssertGreaterThan(inked(CapturePixels(pane.image)), 200, "the page is blank")
+  }
+
+  /// Catches a Markdown pane that has not rendered saved as a white page. It returns a named
+  /// reason instead. A full page request is refused, since only the browser takes one.
+  func testAMarkdownPaneThatHasNotRenderedIsRefusedAndTakesNoFullPage() throws {
     let applet = Harness.applet()
     applet.view.frame = NSRect(x: 0, y: 0, width: 480, height: 360)
     applet.content.show(.markdown)
 
-    let result = captureNow(applet, CaptureRequest(target: .tab, scale: 2))
+    XCTAssertEqual(
+      captureNow(applet, CaptureRequest(target: .tab, scale: 2))?.errorValue?.reason, .noContent)
+    XCTAssertEqual(
+      captureNow(applet, CaptureRequest(target: .fullPage, scale: 2))?.errorValue?.reason,
+      .unsupportedContent)
+  }
 
-    XCTAssertEqual(result?.errorValue?.reason, .unsupportedContent)
+  private func captureAsync(_ applet: TextViewerApplet, _ request: CaptureRequest) async
+    -> CaptureResult
+  {
+    await withCheckedContinuation { continuation in
+      applet.capture(request) { continuation.resume(returning: $0) }
+    }
   }
 
   /// Catches a pane that shows a message and saves nothing. The empty viewer's message captures.

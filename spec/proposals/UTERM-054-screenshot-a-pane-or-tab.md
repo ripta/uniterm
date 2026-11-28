@@ -90,10 +90,10 @@ Rationale: the user chose both. Copy serves pasting into a chat or a document. S
 ### The browser captures the viewport, and offers a full page
 
 Decision: the browser's tab and pane screenshots capture the visible viewport through `WKWebView.takeSnapshot`. A
-separate full-page command captures the whole document, through a route M2 builds: `takeSnapshot` with a rect covering
-the content size, or rasterized `createPDF` output when WebKit leaves the off-screen part blank. The pixel area is
-clamped before rendering. The full-page command exists only for the browser, and captures the tab's content without
-chrome. Amended 2026-11-28; see Decision Log.
+separate full-page command captures the whole document, through a route M2 built: rasterized `createPDF` output of a rect
+covering the content size, since `takeSnapshot` leaves everything past the viewport blank. The pixel area is clamped
+before rendering, by cropping to the top left. The full-page command exists only for the browser, and captures the
+tab's content without chrome. Amended 2026-11-28; see Decision Log.
 
 Rationale: the user chose this. The plain command matches every other applet. A full-length page is the one capture the
 macOS tool cannot take. Building the route once keeps one full-page implementation and one clamp.
@@ -588,7 +588,7 @@ None.
   Mitigation: programs switch on them, so they are append-only, and a test pins every existing name. A renamed reason
   is a new name beside the old one.
 - **A huge page or pane exhausts memory** — likelihood: low, impact: high.
-  Mitigation: the pixel area is clamped before rendering, by the clamp M2 builds, and results are capped per result and
+  Mitigation: the pixel area is clamped before rendering, by the clamp M2 built, and results are capped per result and
   per run. Amended 2026-11-28; see Decision Log.
 - **The capture power becomes a published name** — likelihood: high, impact: low.
   Mitigation: the power carries an internal edition, as UTERM-063 gives every power. See "Version skew".
@@ -600,6 +600,9 @@ None.
 - **The program decisions rest on ADR-15, which is proposed** — likelihood: medium, impact: medium.
   Mitigation: a capture's authority stays under ADR-14, which is accepted. Only the rule that a program's capture behaves
   as the user's rests on ADR-15. If ADR-15 changes, that decision is revisited before M5.
+- **Parsing the WebKit-made PDF in the app is a parser in the host's process** — likelihood: low, impact: medium.
+  Mitigation: the PDF comes from WebKit for a rect the clamp already cut, not from a user file. The size is checked
+  against the clamp before any bitmap exists, and the rasterize runs on a detached task.
 - **A stale frame reports success** — likelihood: medium, impact: medium.
   Mitigation: an occluded or minimized web view or terminal can hold its last frame. Each applet's milestone checks a
   capture of a hidden or minimized pane, and "What an unselected tab or a hidden pane captures" settles the behavior.
@@ -659,10 +662,10 @@ Amended 2026-11-28; see Decision Log.
   pane and the reason. A cancel posts nothing.
 - The commands are four uniterm-owned pane commands in File, section 1, beside the applets' Save As. Each is available
   when the pane's applet adopts the capability, and the palette shows the rest disabled. They have no default key.
-- Nine reason names are published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
-  `unsupported-content`, `timed-out`, and `cancelled`. The image, text, data, and questions applets prove only a showing
-  pane's selected tab. A hidden or minimized pane, and a tab that is not selected, return a reason. No
-  applet reads a frame it kept.
+- Nine reason names were published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
+  `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`. The image, text, data, and
+  questions applets prove only a showing pane's selected tab. A hidden or minimized pane, and a tab that is not
+  selected, return a reason. No applet reads a frame it kept.
 - The save uses the shared `AtomicFile.FileReplacement`, which the map viewer's Save As now calls too. It keeps the
   replaced file's permissions. Two writes to one new path both succeed, and the later swap remains. Its temporary name
   is a short fixed prefix and a UUID. The map viewer's earlier write built it from the target's name and failed on a
@@ -680,7 +683,7 @@ Amended 2026-11-28; see Decision Log.
   - Text viewer: the tab is the document area without the find bar and the sidebar. Plain, RTF, and Word text render
     through the view hierarchy. PDFKit leaves its pages blank under `cacheDisplay`, as a test shows, so each visible page is
     drawn over the view from the page. A selection or find highlight is the view's overlay and the page covers it.
-    Markdown returns `unsupported-content` until M2 gives it the browser's route.
+    Markdown captures through the browser's viewport route. Amended 2026-11-28; see Decision Log.
   - Data viewer: the tab is the table, or the area under the header while a message shows. The pane adds the file row,
     the filter, the find strip, and the sheet picker.
   - Questions: the tab is the selected form with its typed answers. The pane adds the tab bar.
@@ -692,25 +695,61 @@ Amended 2026-11-28; see Decision Log.
 
 ### M2: Browser
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-11-28; see Decision Log.
 
 - A tab and a pane screenshot capture the viewport through `takeSnapshot`, and the pane's tab bar and toolbar appear in
   the pane capture only
-- The full-page command captures the whole document through the route this milestone builds, and a page past the clamp gets a clamped
-  image or a structured error. The check names whether the clamp crops, scales, or refuses
-- The full-page route renders known off-screen content, including fixed, transformed, and canvas layers, on the oldest
-  supported macOS. If it does not, the result is recorded and full-page images come from rasterized PDF output
+- The full-page command captures the whole document through the route this milestone builds, and a page past the clamp
+  gets a clamped image or a structured error. The check names whether the clamp crops, scales, or refuses
+- The full-page route renders known off-screen content, including fixed, transformed, and canvas layers, on macOS 26.
+  `takeSnapshot` does not, so full-page images come from rasterized PDF output
 - A page with a huge content size cannot force a bitmap past the clamp on pixel area
-- A user capture and a program capture of one browser pane at the same time each return their own image
+- A user capture and a program capture of one browser pane at the same time each return their own image. M2 proves this
+  through the applet's capture with a fixture program caller. The host's per-pane rule for a program's capture is M5's
 - A clamped image tells the user it was cut or scaled, and never reports a plain success. The check runs at 2x, where a
   page reaches the clamp at half the length
-- A capture while the error page or a page dialog shows gives the image the screen shows
+- A capture while the error page shows gives the image the screen shows. A capture while a page dialog waits returns the
+  structured reason `page-blocked`, since WebKit's snapshot of that page does not finish until the dialog is answered
+- A tab that has loaded nothing returns the structured reason `no-content` for every target
 - A WebKit snapshot that never completes ends at the time bound, and a later capture of the pane works
 - A capture of a hidden or minimized browser pane returns a current frame or a structured error
 - The text viewer's Markdown, which renders in a web view, captures through the same route
 - The user takes a viewport and a full-page screenshot of a long page in the real app and confirms both
+
+**As built:**
+
+- The route lives in `WebPageCapture` in the browser module, and the Markdown viewer calls the same type. The viewport
+  comes from `takeSnapshot`. Each WebKit step is a closure, so a test stands in for a snapshot that never completes. See
+  the Decision Log.
+- The full-page route reads the content size in a named content world, asks WebKit for a PDF of that rect, and
+  rasterizes the PDF on a detached task, so the main thread never draws a large page. A spike on macOS 26 showed
+  `takeSnapshot` with a rect past the viewport returns the visible part and leaves the rest blank. The PDF route drew the
+  fixed square once at the top, the transformed square, the canvas, and the last section, each where the page puts it.
+- The clamp crops to the top left and never scales or refuses. The limits are the view capture's 50 million pixels and a
+  side limit of 16 384 pixels, which stops a very wide page from passing the area limit as a one pixel sliver. A page
+  that cannot hold one row is refused with `too-large`. A size the page reports that is not a number is refused with
+  `render-failed`. The image carries an `isClamped` flag, and the window posts a warning, not an info message, when it is
+  set. At 2x a 600 by 3000 point page reaches a 2 million pixel limit at 1666 pixels, and at 1x it fits whole.
+- The tab capture is the web view's area with the error page drawn over it. The pane capture is the whole view, with the
+  toolbar and tab bar from the view capture and the page from the snapshot. The error page and the views are drawn
+  before WebKit starts, and composited over the snapshot when it lands, so one image never mixes two moments. A
+  full-page request while the error page shows returns the tab capture, since the document is not what the screen shows.
+- WebKit's snapshot of a page that waits on its own dialog never completes until the dialog is answered, which a spike
+  showed. The capture returns `page-blocked` at once instead of running out the time bound. This is a tenth published
+  reason name, appended to the pinned list.
+- WebKit fails a snapshot of a tab that has loaded nothing, so every target returns `no-content` for a tab whose web view
+  has no URL.
+- Markdown draws the snapshot of its web view over the view capture of the document area, or of the whole pane when the
+  target is the pane. It returns `no-content` until the page has rendered, and it takes no full page. A full-page request
+  to any applet but the browser returns `unsupported-content`, through the shared refusal.
+- The window offers Copy Full Page Screenshot and Save Full Page Screenshot As… in File, section 1, only for an applet
+  that says it takes a full page. Neither has a default key.
+- The one check that crosses into M5 is the program's side: M2 proves that two overlapping captures of one pane, one with
+  a fixture program caller, each return their own image. The per-pane refusal rule belongs to M5.
+- UI test: `BrowserUITests/testTheFileMenuOffersFullPageScreenshotsForABrowserOnly` checks the menu in the real app. The
+  check that the user takes a viewport and a full-page screenshot of a long page in the real app is left to the user.
 
 ### M3: Map viewer
 
@@ -992,6 +1031,34 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   - The commands sit in File, section 1. The palette shows a pane's missing commands disabled.
   - Two checks stay with the user: a screenshot of each applet in the real app, and a minimized window, which no test
     can make.
+
+- 2026-11-28: M2 built (autonomous, work-queue best guesses).
+  - Amended "The browser captures the viewport, and offers a full page" and M2's checks on the route. They said the route
+    is `takeSnapshot` with a rect over the content size, with rasterized `createPDF` output as the fallback "when WebKit
+    leaves the off-screen part blank". A spike on macOS 26 showed `takeSnapshot` leaves it blank, so the route is the
+    PDF, and the fallback clause is gone. The PDF drew fixed, transformed, and canvas layers where the page puts them.
+    UTERM-019's "Full-page snapshot" and its off-screen paint risk carried the old wording, and were amended in place.
+    See UTERM-019's Decision Log entry of the same date.
+  - The clamp crops to the top left. The milestone left crop, scale, or refuse open. A scaled image of a long page is too
+    small to read, and a refusal loses the top of the page, which is what a reader wants. A side limit of 16 384 pixels
+    joins the area limit, so a very wide page cannot pass the area limit as a one pixel sliver.
+  - A clamped image posts a warning, not an info message. Its text says the page was too large to capture whole.
+  - Amended M2's check on the error page and a page dialog. It said both give "the image the screen shows". WebKit's
+    snapshot of a page that waits on its own dialog does not finish until the dialog is answered, so the capture returns
+    the new reason `page-blocked` at once. The reason is the tenth published name. The error page is native and captures
+    as the screen shows it. (autonomous, addition)
+  - Added a check: a tab that has loaded nothing returns `no-content` for every target, since WebKit fails a snapshot of
+    one. A tab whose first load failed shows the error page and is not refused, which a test found and fixed.
+    (autonomous, addition)
+  - Amended M2's check on a user capture and a program capture at once. It would need program capture, which is M5. M2
+    proves two overlapping captures through the applet, one with a fixture program caller. M5 already holds the check that
+    a program's pending capture never refuses the user's.
+  - Amended M2's check on the oldest supported macOS. uniterm supports macOS 26 only, so the check names macOS 26.
+  - Full page while the error page shows returns the tab capture. A full-page image with an overlay pinned to its top
+    would match neither the document nor the screen.
+  - The Markdown viewer takes the viewport, never the full page. The decision says the full page exists only for the
+    browser. A Markdown pane that has not rendered returns `no-content`.
+  - Amended M1's As built: Markdown no longer returns `unsupported-content`, and the published reasons number ten.
 
 ## References
 

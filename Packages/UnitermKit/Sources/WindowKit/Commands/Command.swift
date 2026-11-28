@@ -54,6 +54,8 @@ extension CommandID {
   public static let saveScreenshot: CommandID = "uniterm.save-screenshot"
   public static let copyPaneScreenshot: CommandID = "uniterm.copy-pane-screenshot"
   public static let savePaneScreenshot: CommandID = "uniterm.save-pane-screenshot"
+  public static let copyFullPageScreenshot: CommandID = "uniterm.copy-full-page-screenshot"
+  public static let saveFullPageScreenshot: CommandID = "uniterm.save-full-page-screenshot"
   public static let toggleMessageHistory: CommandID = "uniterm.toggle-message-history"
   public static let focusMessageHistory: CommandID = "uniterm.focus-message-history"
   public static let dismissMessage: CommandID = "uniterm.dismiss-message"
@@ -127,6 +129,13 @@ struct CommandContext {
     guard let controller, let pane else { return false }
 
     return controller.capturingApplet(in: pane) != nil
+  }
+
+  /// True when the target pane's applet can capture a full page, so it has the full page commands.
+  var paneCapturesFullPage: Bool {
+    guard let controller, let pane else { return false }
+
+    return controller.capturingApplet(in: pane)?.capturesFullPage == true
   }
 
   /// The applet of this type in the target pane, nil when the pane holds another kind.

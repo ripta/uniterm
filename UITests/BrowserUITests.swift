@@ -116,6 +116,29 @@ final class BrowserUITests: UnitermUITestCase {
     XCTAssertFalse(browser(in: window).appears(timeout: 3))
   }
 
+  /// Proves the real NSMenu wiring of the full page commands: a browser pane's File menu holds
+  /// the full page pair and the common screenshot items, each enabled. It does not prove a
+  /// capture, which the package tests do. The test clicks none of them, so no capture runs and
+  /// the clipboard is untouched.
+  func testTheFileMenuOffersFullPageScreenshotsForABrowserOnly() throws {
+    let app = launchApp()
+    let window = openBrowser(in: app)
+    let fullPage = ["Copy Full Page Screenshot", "Save Full Page Screenshot As\u{2026}"]
+    let common = ["Copy Screenshot", "Save Screenshot As\u{2026}", "Copy Pane Screenshot"]
+
+    app.menuBars.menuBarItems["File"].click()
+
+    for title in fullPage + common {
+      let item = app.menuBars.menuItems[title]
+
+      XCTAssertTrue(item.appears(timeout: 5), "File has no \(title)")
+      XCTAssertTrue(item.isEnabled, "\(title) is disabled for the browser")
+    }
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(browser(in: window).exists)
+  }
+
   /// Catches a tab bar that shows for one tab, and tab keys that do not reach the browser through
   /// the menu. A new pane has no bar. Cmd-T adds a tab and selects it. Ctrl-Shift-Tab and Ctrl-Tab
   /// step through the tabs, Cmd-1 and Cmd-2 pick one, and Cmd-9 picks the last.

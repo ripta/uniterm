@@ -11,8 +11,11 @@ import PDFKit
 /// over it from the page itself. A selection or a find highlight is the view's overlay, and the
 /// pages cover it.
 ///
-/// A Markdown document renders in a web view, which `cacheDisplay` leaves blank. That capture
-/// returns `unsupportedContent` until the browser's snapshot route captures it.
+/// A Markdown document renders in a web view, which `cacheDisplay` leaves blank. That capture takes
+/// the browser's viewport snapshot of the page and draws it over the view capture of the rest, so
+/// the find bar and the sidebar of a pane capture stay. The page is the viewport, as the user sees
+/// it. A document that has not rendered yet has nothing to show, and is refused instead of saved as
+/// a white page. The full page is the browser's alone.
 extension TextViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
@@ -22,12 +25,12 @@ extension TextViewerApplet: PaneCapturing {
       return
     }
 
+    let source: NSView = request.target == .tab ? content.documentArea : content
+
     if content.body == .markdown {
-      completion(.failure(CaptureFailure(.unsupportedContent)))
+      captureMarkdown(request, source: source, completion: completion)
       return
     }
-
-    let source: NSView = request.target == .tab ? content.documentArea : content
 
     var rendered = ViewCapture.image(of: source, scale: request.scale)
 
@@ -37,6 +40,49 @@ extension TextViewerApplet: PaneCapturing {
     }
 
     completion(rendered.map { CapturedImage(image: $0, scale: request.scale) })
+  }
+}
+
+extension TextViewerApplet {
+  fileprivate func captureMarkdown(
+    _ request: CaptureRequest, source: NSView,
+    completion: @escaping @MainActor (CaptureResult) -> Void
+  ) {
+    guard let markdown = content.markdownView, markdown.isRendered else {
+      completion(.failure(CaptureFailure(.noContent)))
+      return
+    }
+
+    let base: CGImage
+
+    switch ViewCapture.image(of: source, scale: request.scale) {
+    case .success(let image): base = image
+    case .failure(let failure):
+      completion(.failure(failure))
+      return
+    }
+
+    let web = markdown.webView
+    let frame = source.convert(web.bounds, from: web)
+
+    webCapture.viewport(of: web, scale: request.scale) { result in
+      switch result {
+      case .failure(let failure):
+        completion(.failure(failure))
+
+      case .success(let page):
+        let layers = [
+          ViewCapture.Layer(image: base, frame: source.bounds),
+          ViewCapture.Layer(image: page, frame: frame),
+        ]
+
+        completion(
+          ViewCapture.composite(
+            layers, region: source.bounds, parentIsFlipped: source.isFlipped,
+            scale: request.scale
+          ).map { CapturedImage(image: $0, scale: request.scale) })
+      }
+    }
   }
 }
 

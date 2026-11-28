@@ -8,7 +8,7 @@ import AppKit
 @MainActor
 public enum ViewCapture {
   /// The most pixels one capture may hold. A bitmap past it is refused before it is made.
-  public static let maximumPixels = 50_000_000
+  public nonisolated static let maximumPixels = 50_000_000
 
   /// Draws `rect` of `view`, in the view's own coordinates, at `scale` pixels per point. A nil rect
   /// draws the whole view.
@@ -79,6 +79,60 @@ public enum ViewCapture {
 
     layOut(view)
     layer.render(in: context)
+
+    guard let image = context.makeImage() else { return .failure(CaptureFailure(.renderFailed)) }
+
+    return .success(image)
+  }
+
+  /// One drawn part of a composite, placed by its frame in the parent view's coordinates.
+  public struct Layer: @unchecked Sendable {
+    public let image: CGImage
+    public let frame: NSRect
+
+    public init(image: CGImage, frame: NSRect) {
+      self.image = image
+      self.frame = frame
+    }
+  }
+
+  /// Draws `layers` in order, later ones on top, into one image of `region`. The region and every
+  /// frame are in the parent's coordinates. A layer is drawn at the size its frame gives, so an
+  /// image at another density is resampled. It is the route for a view that mixes kinds, such as a
+  /// toolbar over a web view: the toolbar is a view capture, the page is a snapshot, and an overlay
+  /// drawn above the page goes last.
+  public static func composite(
+    _ layers: [Layer], region: NSRect, parentIsFlipped: Bool, scale: CGFloat
+  ) -> Result<CGImage, CaptureFailure> {
+    guard !region.isEmpty, region.width.isFinite, region.height.isFinite, scale > 0 else {
+      return .failure(CaptureFailure(.noContent))
+    }
+
+    let width = Int((region.width * scale).rounded(.up))
+    let height = Int((region.height * scale).rounded(.up))
+
+    guard width > 0, height > 0 else { return .failure(CaptureFailure(.noContent)) }
+
+    guard width <= maximumPixels / height else { return .failure(CaptureFailure(.tooLarge)) }
+
+    guard
+      let context = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return .failure(CaptureFailure(.renderFailed)) }
+
+    context.interpolationQuality = .high
+
+    for layer in layers {
+      let bottom = parentIsFlipped ? region.maxY - layer.frame.maxY : layer.frame.minY - region.minY
+
+      context.draw(
+        layer.image,
+        in: CGRect(
+          x: (layer.frame.minX - region.minX) * scale, y: bottom * scale,
+          width: layer.frame.width * scale, height: layer.frame.height * scale))
+    }
 
     guard let image = context.makeImage() else { return .failure(CaptureFailure(.renderFailed)) }
 
