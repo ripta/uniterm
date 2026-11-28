@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Builds checks.js, each check's GUIDE.md, and CHECKS.md from checks/*/check.json.
 
+A check with "kind": "review" is a screenshot review. A UI test took its screenshots, and
+tools/collect-reviews.py copied them to reviews/<id>/. This script lists which ones exist.
+
 Run it from anywhere: python3 tools/build.py. It exits nonzero and lists every problem when a check
 does not meet the contract, and writes nothing in that case.
 """
@@ -16,7 +19,12 @@ REQUIRED = [
     "id", "proposal", "proposalTitle", "milestone", "milestoneTitle", "title", "source",
     "status", "goal", "needs", "launch", "setup", "steps", "expected",
 ]
-LISTS = ["needs", "setup", "steps", "cleanup", "fixtures"]
+REVIEW_REQUIRED = [
+    "id", "proposal", "proposalTitle", "milestone", "milestoneTitle", "title", "source", "goal",
+    "screenshots",
+]
+LISTS = ["needs", "setup", "steps", "cleanup", "fixtures", "look"]
+SHOT_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 STATUSES = {"no-record", "partial"}
 LAUNCHES = {"isolated", "isolated-persistent", "real", "none"}
 NEEDS = {
@@ -44,9 +52,65 @@ def milestone_number(text):
     return int(match.group(1)) if match else 0
 
 
-def validate(path, check):
+def validate_review(path, check):
     problems = []
     where = path.relative_to(BUNDLE)
+
+    for key in REVIEW_REQUIRED:
+        if key not in check:
+            problems.append(f"{where}: missing '{key}'")
+
+    if "look" in check and not (
+        isinstance(check["look"], list) and all(isinstance(x, str) for x in check["look"])
+    ):
+        problems.append(f"{where}: 'look' must be a list of strings")
+
+    shots = check.get("screenshots", [])
+    if not (isinstance(shots, list) and shots):
+        problems.append(f"{where}: 'screenshots' must be a non-empty list")
+        shots = []
+
+    names = []
+    for i, shot in enumerate(shots, 1):
+        if not (isinstance(shot, dict) and set(shot) == {"name", "caption"}):
+            problems.append(f"{where}: screenshot {i} must be {{\"name\", \"caption\"}}")
+            continue
+        if not SHOT_NAME.match(str(shot["name"])):
+            problems.append(f"{where}: screenshot name '{shot['name']}' must be lowercase letters, digits, and dashes")
+        names.append(shot["name"])
+
+    for duplicate in sorted({n for n in names if names.count(n) > 1}):
+        problems.append(f"{where}: screenshot name '{duplicate}' appears twice")
+
+    if check.get("id") != path.parent.name:
+        problems.append(f"{where}: id '{check.get('id')}' does not match its folder")
+
+    return problems
+
+
+def with_screenshots(check):
+    """Adds each screenshot's path and whether it was collected, and the collection's stamp."""
+    folder = BUNDLE / "reviews" / check["id"]
+    manifest = folder / "manifest.json"
+    collected = json.loads(manifest.read_text()) if manifest.exists() else None
+
+    shots = []
+    for shot in check["screenshots"]:
+        file = f"reviews/{check['id']}/{shot['name']}.png"
+        shots.append({**shot, "file": file, "exists": (BUNDLE / file).exists()})
+
+    return {**check, "screenshots": shots, "collected": collected}
+
+
+def validate(path, check):
+    if check.get("kind") == "review":
+        return validate_review(path, check)
+
+    problems = []
+    where = path.relative_to(BUNDLE)
+
+    if check.get("kind", "check") != "check":
+        problems.append(f"{where}: kind '{check.get('kind')}' is not 'check' or 'review'")
 
     for key in REQUIRED:
         if key not in check:
@@ -122,7 +186,45 @@ def steps_with_checks(check):
     return "\n".join(lines)
 
 
+def review_guide(check):
+    parts = [
+        f"# {check['title']}",
+        "",
+        f"{check['proposal']} {check['milestone']}: {check['milestoneTitle']}. A screenshot review.",
+        "",
+        f"Check id: `{check['id']}`. Source: {check['source']}.",
+        "",
+        "## What to look at",
+        "",
+        check["goal"],
+    ]
+
+    if check.get("look"):
+        parts += ["", "## The design intends", "", "\n".join(f"- {x}" for x in check["look"])]
+
+    if check.get("notes"):
+        parts += ["", "## Notes", "", check["notes"]]
+
+    parts += ["", "## Screenshots", ""]
+    for shot in check["screenshots"]:
+        mark = "" if shot["exists"] else " (not collected yet)"
+        parts.append(f"- [{shot['caption']}](../../{shot['file']}){mark}")
+
+    parts += [
+        "",
+        "## Verdict",
+        "",
+        "Record it in the runner, `index.html`: Looks good, or Needs changes with a comment.",
+        "",
+    ]
+
+    return "\n".join(parts)
+
+
 def guide(check):
+    if check.get("kind") == "review":
+        return review_guide(check)
+
     needs = check["needs"]
     needs_text = ", ".join(NEED_LABELS[n] for n in needs) if needs else "nothing beyond a Mac"
     status = (
@@ -189,7 +291,8 @@ def index(checks):
 
         lines.append(
             f"- {check['milestone']}: [{check['title']}](checks/{check['id']}/GUIDE.md)"
-            + (" (partly checked)" if check["status"] == "partial" else "")
+            + (" (screenshot review)" if check.get("kind") == "review" else "")
+            + (" (partly checked)" if check.get("status") == "partial" else "")
         )
 
         next_index = checks.index(check) + 1
@@ -224,7 +327,7 @@ def main():
         return 1
 
     ordered = sorted(
-        (c for _, c in checks),
+        (with_screenshots(c) if c.get("kind") == "review" else c for _, c in checks),
         key=lambda c: (c["proposal"], milestone_number(c["milestone"]), c["id"]),
     )
 
@@ -237,7 +340,11 @@ def main():
     )
     (BUNDLE / "CHECKS.md").write_text(index(ordered))
 
-    print(f"Built {len(ordered)} checks.")
+    reviews = [c for c in ordered if c.get("kind") == "review"]
+    missing = sum(1 for c in reviews for s in c["screenshots"] if not s["exists"])
+    print(f"Built {len(ordered)} checks, {len(reviews)} of them screenshot reviews.")
+    if missing:
+        print(f"{missing} review screenshots are not collected yet. Run tools/collect-reviews.py.")
     return 0
 
 

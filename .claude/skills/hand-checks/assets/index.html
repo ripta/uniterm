@@ -113,6 +113,12 @@
   .shot button { position: absolute; top: 4px; right: 4px; padding: 0 6px; font-size: 12px; }
   .drop { border: 1.5px dashed var(--line); border-radius: 8px; padding: 10px; font-size: 13px; color: var(--muted); text-align: center; }
   .drop.over { border-color: var(--accent); color: var(--accent); }
+  .verdicts.review { grid-template-columns: repeat(2, 1fr); }
+  .review-shots { display: grid; gap: 22px; }
+  .review-shots figure { margin: 0; }
+  .review-shots img { max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; display: block; }
+  .review-shots figcaption { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .review-shots .missing { border: 1.5px dashed var(--line); border-radius: 8px; padding: 24px; color: var(--muted); font-size: 13px; }
   .nav { display: flex; justify-content: space-between; margin-top: 20px; }
 
   .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg);
@@ -167,7 +173,14 @@
     { key: "fail", label: "Fail", help: "It is broken. Say which step and what happened." },
     { key: "blocked", label: "Couldn't run", help: "Missing hardware, setup failed, or the check did not apply." }
   ];
-  var SEVERITY = { fail: 4, changes: 3, blocked: 2, pass: 1 };
+  // A review shows screenshots a UI test took, and asks only whether they look right.
+  var REVIEW_VERDICTS = [
+    { key: "up", label: "Looks good", help: "It looks the way it should." },
+    { key: "down", label: "Needs changes", help: "Something looks wrong. Say what, and in which screenshot." }
+  ];
+  var SEVERITY = { fail: 4, changes: 3, down: 3, blocked: 2, pass: 1, up: 1 };
+  // The color a verdict takes in the list, the chips, and the progress bar.
+  var TONE = { pass: "pass", changes: "changes", fail: "fail", blocked: "blocked", up: "pass", down: "changes" };
   var NEED_LABELS = {
     "network": "network", "second-display": "second display", "physical-mouse": "mouse with back/forward",
     "trackpad": "trackpad", "voiceover": "VoiceOver", "ssh-host": "ssh host", "docker": "Docker",
@@ -319,14 +332,19 @@
     return { done: done, total: list.length, worst: worst };
   }
 
+  function isReview(c) { return c && c.kind === "review"; }
+
+  function verdictsFor(c) { return isReview(c) ? REVIEW_VERDICTS : VERDICTS; }
+
   function verdictLabel(key) {
-    for (var i = 0; i < VERDICTS.length; i++) if (VERDICTS[i].key === key) return VERDICTS[i].label;
+    var all = VERDICTS.concat(REVIEW_VERDICTS);
+    for (var i = 0; i < all.length; i++) if (all[i].key === key) return all[i].label;
     return "Not yet";
   }
 
   function rollupChip(r) {
-    if (r.done === r.total && r.worst) return '<span class="chip ' + r.worst + '">' + esc(verdictLabel(r.worst)) + "</span>";
-    var tint = r.worst && SEVERITY[r.worst] >= 3 ? r.worst : "open";
+    if (r.done === r.total && r.worst) return '<span class="chip ' + TONE[r.worst] + '">' + esc(verdictLabel(r.worst)) + "</span>";
+    var tint = r.worst && SEVERITY[r.worst] >= 3 ? TONE[r.worst] : "open";
     return '<span class="chip ' + tint + '">' + r.done + " of " + r.total + "</span>";
   }
 
@@ -369,7 +387,7 @@
           var item = el("button", {
             type: "button", class: "item", "aria-current": String(c.id === currentId),
             onclick: function () { show(c.id); }
-          }, '<span class="dot ' + (r && r.verdict ? r.verdict : "") + '" aria-label="' +
+          }, '<span class="dot ' + (r && r.verdict ? TONE[r.verdict] : "") + '" aria-label="' +
              esc(verdictLabel(r && r.verdict)) + '"></span><span>' + esc(c.title) + "</span>");
           box.appendChild(item);
         });
@@ -378,17 +396,19 @@
     });
 
     var all = rollup(list);
-    var counts = { pass: 0, changes: 0, fail: 0, blocked: 0 };
+    var counts = { pass: 0, changes: 0, fail: 0, blocked: 0, up: 0, down: 0 };
     list.forEach(function (c) { var r = resultOf(c.id); if (r && r.verdict) counts[r.verdict]++; });
-    document.getElementById("progress").textContent =
-      all.done + " of " + all.total + " recorded: " + counts.pass + " pass, " + counts.changes + " with changes, " +
-      counts.fail + " fail, " + counts.blocked + " couldn't run";
+    var parts = [counts.pass + " pass", counts.changes + " with changes", counts.fail + " fail", counts.blocked + " couldn't run"];
+    if (list.some(isReview)) parts.push(counts.up + " look good", counts.down + " need changes");
+    document.getElementById("progress").textContent = all.done + " of " + all.total + " recorded: " + parts.join(", ");
+    var tones = { pass: 0, changes: 0, fail: 0, blocked: 0 };
+    Object.keys(counts).forEach(function (k) { tones[TONE[k]] += counts[k]; });
     var bar = document.getElementById("bar");
     bar.innerHTML = "";
     ["pass", "changes", "fail", "blocked"].forEach(function (k) {
-      if (!counts[k] || !all.total) return;
+      if (!tones[k] || !all.total) return;
       var seg = el("span");
-      seg.style.width = (100 * counts[k] / all.total) + "%";
+      seg.style.width = (100 * tones[k] / all.total) + "%";
       seg.style.background = "var(--" + k + ")";
       bar.appendChild(seg);
     });
@@ -412,6 +432,7 @@
     var r = currentId ? resultOf(currentId) : null;
     if (note) {
       if (r && r.stamp) note.textContent = "Recorded against " + stampText(r.stamp) + ".";
+      else if (isReview(byId[currentId])) note.textContent = "";
       else if (byId[currentId] && byId[currentId].launch !== "none") note.textContent = "No build stamp for this check yet. Launch it with the command above.";
       else note.textContent = "";
     }
@@ -478,7 +499,7 @@
   function ensureResult(id) {
     var c = byId[id];
     if (!state.results[id]) {
-      state.results[id] = { verdict: null, notes: "", failedStep: null, seen: c.expected.map(function () { return false; }),
+      state.results[id] = { verdict: null, notes: "", failedStep: null, seen: (c.expected || []).map(function () { return false; }),
                             screenshots: [], stamp: null, updated: null };
     }
     return state.results[id];
@@ -487,7 +508,7 @@
   function touch(id) {
     var r = ensureResult(id);
     r.updated = new Date().toISOString();
-    var s = latestStamp(id);
+    var s = isReview(byId[id]) ? byId[id].collected : latestStamp(id);
     if (s) r.stamp = s;
     save();
   }
@@ -514,6 +535,17 @@
       (c.status === "partial" ? ' <span class="chip changes">partly checked before</span>' : "");
     box.appendChild(meta);
     box.appendChild(el("h2", { text: c.title }));
+
+    if (isReview(c)) {
+      reviewBody(c, box);
+      box.appendChild(verdictPanel(c));
+      box.appendChild(navRow(c));
+      view.appendChild(box);
+      renderStamp();
+      main.scrollTop = keepMain;
+      if (keepWindow !== null) window.scrollTo(0, keepWindow);
+      return;
+    }
 
     var needs = el("div", { class: "meta" });
     needs.innerHTML = "<span>Needs:</span>" + (c.needs.length
@@ -607,7 +639,15 @@
     if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup, true)));
 
     box.appendChild(verdictPanel(c));
+    box.appendChild(navRow(c));
 
+    view.appendChild(box);
+    renderStamp();
+    main.scrollTop = keepMain;
+    if (keepWindow !== null) window.scrollTo(0, keepWindow);
+  }
+
+  function navRow(c) {
     var nav = el("div", { class: "nav" });
     var list = visibleChecks();
     var at = list.indexOf(c);
@@ -617,12 +657,34 @@
     next.disabled = at < 0 || at >= list.length - 1;
     nav.appendChild(prev);
     nav.appendChild(next);
-    box.appendChild(nav);
+    return nav;
+  }
 
-    view.appendChild(box);
-    renderStamp();
-    main.scrollTop = keepMain;
-    if (keepWindow !== null) window.scrollTo(0, keepWindow);
+  // A review has no steps. A UI test drove the app and kept these screenshots. The reader only judges them.
+  function reviewBody(c, box) {
+    var meta = el("div", { class: "meta" });
+    meta.innerHTML = '<span class="chip need">screenshot review</span>' +
+      (c.collected ? "<span>Taken by " + esc(c.collected.test || "a UI test") + " on " + esc(stampText(c.collected)) + "</span>"
+                   : "<span>No screenshots collected yet</span>");
+    box.appendChild(meta);
+    box.appendChild(section("What to look at", el("p", {}, inline(c.goal))));
+    if (c.look && c.look.length) box.appendChild(section("The design intends", listNode("ul", c.look)));
+    if (c.notes) box.appendChild(section("Notes", el("div", { class: "notes-box" }, inline(c.notes))));
+
+    var shots = el("div", { class: "review-shots" });
+    c.screenshots.forEach(function (s) {
+      var figure = el("figure");
+      if (s.exists) {
+        var link = el("a", { href: s.file, target: "_blank", rel: "noreferrer", title: "Open full size" });
+        link.appendChild(el("img", { src: s.file, alt: s.caption, loading: "lazy" }));
+        figure.appendChild(link);
+      } else {
+        figure.appendChild(el("div", { class: "missing", text: "Not collected yet: " + s.file }));
+      }
+      figure.appendChild(el("figcaption", {}, inline(s.caption)));
+      shots.appendChild(figure);
+    });
+    box.appendChild(section("Screenshots", shots));
   }
 
   function verdictPanel(c) {
@@ -631,8 +693,8 @@
     var panel = el("section", { class: "verdict", "aria-label": "Verdict" });
     panel.appendChild(el("strong", { text: "Your verdict" }));
 
-    var buttons = el("div", { class: "verdicts", role: "group", "aria-label": "Verdict" });
-    VERDICTS.forEach(function (v) {
+    var buttons = el("div", { class: "verdicts" + (isReview(c) ? " review" : ""), role: "group", "aria-label": "Verdict" });
+    verdictsFor(c).forEach(function (v) {
       var b = el("button", { type: "button", class: v.key, title: v.help, "aria-pressed": String(!!(r && r.verdict === v.key)) }, esc(v.label));
       b.addEventListener("click", function () {
         var res = ensureResult(id);
@@ -642,7 +704,7 @@
         show(id);
         var area = document.getElementById("notes");
         var again = document.querySelector(".verdicts button." + v.key);
-        if (res.verdict && res.verdict !== "pass" && area) area.focus({ preventScroll: true });
+        if (res.verdict && SEVERITY[res.verdict] > 1 && area) area.focus({ preventScroll: true });
         else if (again) again.focus({ preventScroll: true });
       });
       buttons.appendChild(b);
@@ -669,7 +731,9 @@
       pass: "Anything worth noting, optional.",
       changes: "What would you change, and why?",
       fail: "What happened, and what did you expect instead?",
-      blocked: "What stopped you: missing hardware, a setup error, or something else?"
+      blocked: "What stopped you: missing hardware, a setup error, or something else?",
+      up: "Anything worth noting, optional.",
+      down: "What looks wrong, and in which screenshot?"
     };
     var notes = el("textarea", { id: "notes", placeholder: prompts[verdict] || "Notes, optional until you pick a verdict." });
     notes.value = (r && r.notes) || "";
@@ -678,6 +742,13 @@
 
     var warnings = el("div", { class: "warn", id: "verdict-warn" });
     panel.appendChild(warnings);
+
+    var stampNote = el("div", { class: "hint", id: "stamp-note" });
+    if (isReview(c)) {
+      panel.appendChild(stampNote);
+      setTimeout(renderWarnings, 0);
+      return panel;
+    }
 
     var shots = el("div", { class: "shots" });
     ((r && r.screenshots) || []).forEach(function (s, i) {
@@ -702,7 +773,6 @@
     drop.addEventListener("drop", function (e) { e.preventDefault(); drop.classList.remove("over"); addShots(id, e.dataTransfer.files); });
     panel.appendChild(drop);
 
-    var stampNote = el("div", { class: "hint", id: "stamp-note" });
     if (r && r.stamp) stampNote.textContent = "Recorded against " + stampText(r.stamp) + ".";
     else if (c.launch !== "none") stampNote.textContent = "No build stamp for this check yet. Launch it with the command above.";
     panel.appendChild(stampNote);
@@ -717,9 +787,9 @@
     var r = resultOf(currentId);
     var c = byId[currentId];
     var lines = [];
-    if (r && r.verdict && r.verdict !== "pass" && !r.notes.trim()) lines.push("Add a note so the reader knows what to change or fix.");
+    if (r && r.verdict && SEVERITY[r.verdict] > 1 && !r.notes.trim()) lines.push("Add a note so the reader knows what to change or fix.");
     if (r && r.verdict === "pass" && r.seen && r.seen.some(function (x) { return !x; })) lines.push("Some expected results are not ticked. Tick them, or say in a note why they did not apply.");
-    if (r && r.verdict && !r.stamp && c.launch !== "none") lines.push("This verdict has no build stamp.");
+    if (r && r.verdict && !r.stamp && !isReview(c) && c.launch !== "none") lines.push("This verdict has no build stamp.");
     box.textContent = lines.join(" ");
   }
 
@@ -794,8 +864,8 @@
         var r = resultOf(c.id);
         return {
           id: c.id, proposal: c.proposal, milestone: c.milestone, title: c.title,
-          verdict: r.verdict, failedStep: r.failedStep, notes: r.notes,
-          expected: c.expected.map(function (t, i) {
+          kind: c.kind || "check", verdict: r.verdict, failedStep: r.failedStep, notes: r.notes,
+          expected: (c.expected || []).map(function (t, i) {
             return { text: expectedText(t), step: expectedStep(t), seen: !!(r.seen && r.seen[i]) };
           }),
           stamp: r.stamp, updated: r.updated, screenshots: r.screenshots
@@ -832,7 +902,7 @@
         if (local && local.updated && x.updated && local.updated >= x.updated) { kept++; return; }
         state.results[x.id] = {
           verdict: x.verdict || null, notes: x.notes || "", failedStep: x.failedStep || null,
-          seen: c.expected.map(function (t, i) { return !!(x.expected && x.expected[i] && x.expected[i].seen); }),
+          seen: (c.expected || []).map(function (t, i) { return !!(x.expected && x.expected[i] && x.expected[i].seen); }),
           screenshots: x.screenshots || [], stamp: x.stamp || null, updated: x.updated || new Date().toISOString()
         };
         taken++;

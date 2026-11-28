@@ -214,6 +214,16 @@ class UnitermUITestCase: XCTestCase {
 
   // MARK: Waiting
 
+  /// Keeps a screenshot of uniterm's own element for a person to judge. The hand-check bundle's
+  /// `collect-reviews.py` finds it by name, so `check` is a screenshot review's check id and `name`
+  /// is one of the screenshot names that review lists. The test makes no judgment of the look.
+  func keepForReview(_ element: XCUIElement, check: String, name: String) {
+    let attachment = XCTAttachment(screenshot: element.screenshot())
+    attachment.name = "review--\(check)--\(name)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
+
   /// The nth main window in the order opened, counting from 1. The first is `main-window`. A
   /// number is never reused, so a window opened after a close takes the next one.
   func mainWindow(_ number: Int = 1, in app: XCUIApplication) -> XCUIElement {
