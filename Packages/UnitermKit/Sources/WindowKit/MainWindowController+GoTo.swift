@@ -168,10 +168,8 @@ extension MainWindowController {
       let tab = applet.publishedTabs.all.first(where: { $0.id == target.tab })
     else { return nil }
 
-    let title = PaletteText.neutralized(tab.title)
-
     return GoToTargetInfo(
-      window: window, title: title.isEmpty ? "Untitled" : title,
+      window: window, title: PaletteText.tabTitle(tab.title),
       typeName: window.appletTypes.first { $0.typeID == applet.typeID }?.displayName,
       details: PaletteText.neutralized(tab.details.joined(separator: " ")))
   }

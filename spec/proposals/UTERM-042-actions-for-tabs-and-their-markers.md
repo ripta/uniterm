@@ -136,12 +136,11 @@ does an action do when its target closes while the menu is open? A controller gr
 pane's newest session, per UTERM-041 "How an explicit grant picks its tab", so go-to lands on that tab.
 
 Decision: go-to resolves its target first. Then it selects the tab. When the target is in another window, it then
-raises that window. Then it focuses the pane. Amended 2026-11-28; see Decision Log. "Go to controlling tab" has one
-item per controller of the tab, except one that runs in the tab itself, which has nowhere to go. Amended 2026-11-28;
-see Decision Log. "Go to
-controlled tabs" is a submenu with one item per tab the controller can act on, across windows. It leaves out the tab
-the menu was opened on. Each target is held by window, pane, and tab ID, never by index. When a target is gone at the
-time it is chosen, nothing changes, and a notice in the menu's window says the tab has closed. (autonomous)
+raises that window. Then it focuses the pane. "Go to controlling tab" has one item per controller of the tab, except
+one that runs in the tab itself, which has nowhere to go. "Go to controlled tabs" is a submenu with one item per tab the controller can act on, across
+windows. It leaves out the tab the menu was opened on. Each target is held by window, pane, and tab ID, never by index.
+When a target is gone at the time it is chosen, nothing changes, and a notice in the menu's window says the tab has
+closed. (autonomous) Amended 2026-11-28; see Decision Log.
 
 - Each submenu item names its target as "How a go-to target is told apart" settles. Amended 2026-11-21; see Decision
   Log.
@@ -306,9 +305,10 @@ a right-click on the pane-level markers, no pane-level entry, and a right-click 
 
 Decision: a right-click or Control-click anywhere on the pane-level marker cluster opens the one tab's menu, the same
 menu a tab item opens. In a pane with a tab bar, it opens the selected tab's menu, and a driver's chip items attach to
-that tab. Amended 2026-11-28; see Decision Log. Close Other Tabs and Close Tabs to the Right show disabled there. The pane-level marker elements
-support the standard show-menu action for VoiceOver. A left-click on a pane-level marker does nothing, as on any
-marker. (autonomous)
+that tab. Amended 2026-11-26 and 2026-11-28; see Decision Log. In a one-tab pane, Close Other Tabs and Close Tabs to
+the Right show disabled. In a pane with a tab bar, the menu is the selected tab's, and those two items are enabled by
+the tab count and the tab's index. The pane-level marker elements support the standard show-menu action for
+VoiceOver. A left-click on a pane-level marker does nothing, as on any marker. (autonomous)
 
 - Close Tab there does what Close Tab or Pane does. When the applet has no tab to close, it closes the pane and asks
   the same way.
@@ -320,7 +320,7 @@ marker. (autonomous)
 Rationale: the pane-level markers stand in for the tab, so the same gesture opens the same menu. Drivers attach only
 to the image and map viewers. A driver's chip always shows at the pane level, beside the badge, as UTERM-041 settles,
 also once UTERM-062 gives those panes a tab bar. Without this entry its go-to items would have no mouse path where the
-chip shows. Amended 2026-11-26; see Decision Log. Folding the tab's items into the badge's menu
+chip shows. Folding the tab's items into the badge's menu
 would repeat each revoke item in one menu, and the items would move when a second tab opens. A badge that opened two
 menus by mouse button would give one control two meanings. A one-tab pane with no marker loses only Close Tab, which
 Cmd-W already does. Converged in 1 pass.
@@ -429,7 +429,8 @@ Builds only on control code that exists today.
 - Every place that named a driver, including suspension lines and permission subjects, now reads "<program> (driver
   N)". The File menu's title is the registry title, so the one rename covers it.
 - The badge's per-controller items show even for a single controller, beside Revoke All Controllers. UI tests for the
-  badge items and the palette entries are new and unrun. See the Decision Log entry of 2026-11-28.
+  badge items and the palette entries are new. `PaneControlUITests` and `CommandPaletteUITests` have since run, and
+  all 16 tests passed.
 
 ### M2: The tab menu, marker actions, and closing tabs
 
@@ -466,8 +467,9 @@ milestone, so the run-end marker never ships without a way to rebuild its tab.
 
 - A tab's menu is built by the host from its own state and the pane's published tabs. Each applet's tab bar asks its
   host through a new `AppletHost` call that takes the tab's ID. The pane-level marker cluster asks the window for the
-  pane's one tab. The menu holds a section for each marker with actions, headed by the marker's meaning, then Close
-  Tab, Close Other Tabs, and Close Tabs to the Right.
+  pane's one tab in a pane with no bar. M3 makes it the selected tab in a pane with a bar. The menu holds a section for
+  each marker with actions, headed by the marker's meaning, then Close Tab, Close Other Tabs, and Close Tabs to the
+  Right.
 - `Applet.closeTabs(ids:)` closes a set by ID and asks one question. The terminal, the browser, and the Questions pane
   implement it, and the bar's close button goes through it too, so a close from the button, the menu, and the palette
   share one path. The question's reasons are a per-tab sentence, so unsaved work joins them later. The tabs close from
@@ -622,6 +624,7 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - 2026-11-28: M1 built. Amended two M1 checks that asked for a failing test first. The owner-end bug's nested variant
   cannot be built, since a pane belongs to one group's members, so its test passes without a fix. The revoked
   controller bug was fixed on 2026-11-22, so its test pins the fix. Both said "A failing test shows ... first".
+  (autonomous)
 - 2026-11-28: M2 built. Moved the check that "Rebuild Tab" goes through UTERM-019's unsent-input question to UTERM-019
   M3, and narrowed M2's check to the menu item and the palette command calling the applet's marker action. The check
   said "Both go through UTERM-019's unsent-input question". A test applet holds no unsent input, and the rebuild itself
@@ -640,7 +643,6 @@ Builds on M2 and on UTERM-041 M2, for the chip.
   UTERM-019 M3's. The earlier 2026-11-21 marker is replaced by this one. (autonomous)
 - 2026-11-28: ADR candidate (cuts across the system): the host owns every tab and marker menu, built from published
   tabs and marker actions, and applets add no items of their own. Undecided. Found in UTERM-042 M2.
-
 - 2026-11-28: Amended "Going to a tab across windows" and the M3 check on go-to. Both said go-to resolves, raises the
   window, focuses the pane, then selects the tab. The code resolves, selects the tab, raises the window, then focuses
   the pane. Selecting first lets a refused selection change nothing, and it never raises a window first. (autonomous)

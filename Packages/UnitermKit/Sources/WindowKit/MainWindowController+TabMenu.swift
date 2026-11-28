@@ -44,8 +44,7 @@ extension MainWindowController {
 
     let tabs = applet.publishedTabs.all
     let published = tabs[index]
-    let neutral = PaletteText.neutralized(published.title)
-    let title = neutral.isEmpty ? "Untitled" : neutral
+    let title = PaletteText.tabTitle(published.title)
 
     let menu = NSMenu()
     menu.autoenablesItems = false
@@ -316,11 +315,9 @@ extension MainWindowController {
   private func chooseOnSelectedTab(_ pane: NodeID?, _ action: TabMenuChoice.Action) {
     guard let pane, let selected = selectedTab(of: pane) else { return }
 
-    let neutral = PaletteText.neutralized(selected.tab.title)
-
     perform(
       TabMenuChoice(
-        pane: pane, tab: selected.tab.id, title: neutral.isEmpty ? "Untitled" : neutral,
+        pane: pane, tab: selected.tab.id, title: PaletteText.tabTitle(selected.tab.title),
         action: action))
   }
 }

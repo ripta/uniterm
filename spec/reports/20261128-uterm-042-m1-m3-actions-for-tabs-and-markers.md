@@ -193,3 +193,32 @@ The row depends on UTERM-041 M2, which is DONE. Its base is "Move UTERM-023 M1's
 ### Left to the user
 
 - VoiceOver reads the controller sections and the submenu, and they look right on screen.
+
+## Row review
+
+- Reviewer, over the row's range: no code defects. One owner-keyed source feeds the badge, the chip, the tab menu, and
+  the palette. Every driver name goes through one function. Every M1-M3 check holds at HEAD.
+- Fixed, proposal text: an untagged run Decision Log entry, two decisions that each carried two Amended markers, a
+  sentence on disabled bulk closes that read wrong after M3, M2 and M1 As built lines that M3 made untrue, and a stray
+  blank line in the Decision Log.
+- Fixed, code: the "neutralized title, else Untitled" computation was repeated three times. It is now
+  `PaletteText.tabTitle(_:)`.
+- adr-impact, over the range: no conflicts. Consistent with ADR-02, 04, 05, 08, 11, 12, 14, 16, and 17.
+
+### Row checks
+
+- `caffeinate -dimsu make test-app`: 231 tests, 0 failures, in 1172 s.
+- After the row fixes: `make fmt-check lint check` pass, and `TabMenuTests`, `ControllerTabMenuTests`, and
+  `ControllingChipTests` pass.
+- Crash folder: one `xctest` report at 01:24, from `TabMenuTests.testTheSetIsReadWhenTheItemIsChosen` indexing out of
+  range. It came while the M2 implementer was still working, and every later run passes that test. DocumentDecoderHelper
+  and ImageDecoderHelper aborts recur once per package suite. They began before this run, at 2026-11-27 23:10, so this
+  row did not cause them. They were not traced further.
+
+## Found along the way
+
+- `20261121-owner-end-withdraws-other-owners-launches` cannot happen. A pane is a member of exactly one group, so its
+  innermost owner is always the one whose end releases it. The M1 reviewer confirmed the trace. The bug file is still
+  open for `/bug-triage` to close.
+- The driver chip in a pane with a tab bar opened nothing. Fixed in M3, "Go between a controller's tab and the tabs it
+  controls from the menu".

@@ -12,6 +12,13 @@ enum PaletteText {
   /// Longest text a row shows or the matcher reads, in unicode scalars.
   static let maximumLength = 120
 
+  /// A tab's title as a menu or a row shows it: neutralized, or "Untitled" when nothing is left.
+  static func tabTitle(_ title: String) -> String {
+    let neutral = neutralized(title)
+
+    return neutral.isEmpty ? "Untitled" : neutral
+  }
+
   static func neutralized(_ text: String) -> String {
     var scalars: [Unicode.Scalar] = []
 
