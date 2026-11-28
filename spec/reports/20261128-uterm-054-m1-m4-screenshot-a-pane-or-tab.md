@@ -146,3 +146,55 @@ history". M5 is not in this run.
 
 - A viewport and a full-page screenshot of a long real page in the real app.
 - What a clamped Copy shows in the status bar.
+
+## UTERM-054 M3
+
+### What was built
+
+- A probe on macOS 26 showed that the AppKit view capture of `MKMapView` renders its tiles, matching `layer.render`
+  pixel for pixel. It leaves out annotation views. So the map captures through the view route, and each visible live
+  marker view is composited once at its converted point. `MKMapSnapshotter` was not built.
+- The tab is the map view alone. The pane is the whole view, including the pin list.
+- The place search and the failed-file box are already in the base image. Only the part of each that a marker sits
+  under is redrawn, so a marker never covers them.
+- A map whose tiles failed to load returns a new eleventh reason, `tiles-unavailable`, until the next load finishes.
+- A marker or overlay that fails to draw fails the capture with its reason.
+
+### Amendments
+
+- "How the map viewer captures" and M3's second check now say "a map whose tiles failed to load", instead of a
+  snapshot that cannot get its tiles. M1's As built counts eleven reasons.
+
+### Implementer best guesses
+
+- A new reason, `tiles-unavailable`, instead of reusing `no-content` or `render-failed`, which mean other things.
+- The error fires only on a reported tile failure. A map still loading captures what the screen shows.
+
+### Review
+
+- Reviewer: no blocking plan gap.
+  - PLAUSIBLE, fixed: two tests kept the real map delegate, so offline tile failures could fail them. Every capture
+    test now uses a controlled delegate, so no test needs the network.
+  - PLAUSIBLE, fixed: pin assertions read real tile colors. The tests now blank the base map and count exactly the
+    marker's pixels.
+  - PLAUSIBLE, traced: chrome was drawn twice. In a shown window, markers never appear in the base image, so they
+    composite once. The chrome is in the base image, so only the overlapped part is redrawn. The new test failed
+    without the redraw pass, with 956 accent pixels showing through.
+  - Fixed: a marker that failed to draw was dropped from a "successful" image. It now fails the capture.
+  - Fixed: a weak test was retired. A test now drives the real `mapViewDidFailLoadingMap` path. A history comment was
+    trimmed.
+- adr-impact: consistent with ADR-07, ADR-08, and ADR-13. No candidates.
+
+### Checks
+
+- `make fmt-check lint check`, `make build`, and UI `build-for-testing`: pass.
+- Touched package classes: 185 tests before the review and 171 after it, all passing. `MapCaptureTests` runs 6 tests
+  in about 8 s.
+- `make test-app-select UI_TESTS=MapViewerUITests`: pass, before the review fixes.
+- `caffeinate -dimsu make test-package`: 3637 tests, 10 skipped, 0 failures, in 333 s.
+
+### Left to the user
+
+- Screenshots of a map with real tiles and pins in the real app. Check that pins are not visibly double-drawn, and
+  whether a selected pin's callout appears.
+- A map taken offline gives the `tiles-unavailable` notice.

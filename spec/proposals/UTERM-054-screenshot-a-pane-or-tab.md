@@ -404,8 +404,9 @@ The pin list is plain AppKit and captures through the helper either way.
 Decision: M3 opens by checking the AppKit view-capture helper on the map view, on macOS 26. If it renders the tiles,
 the map captures through it. If not, the map captures through `MKMapSnapshotter` with the view's region, camera, size,
 and configuration. Either way, the pins come from the live marker views, drawn over the image at their converted points
-with the AppKit helper, so no second pin renderer exists. A snapshot that cannot get its tiles, such as offline with none
-cached, returns a structured error. The pin list captures through the helper. (autonomous)
+with the AppKit helper, so no second pin renderer exists. A map whose tiles failed to load returns a structured error.
+The pin list captures through the helper. M3 ran the check: the helper renders the tiles, so the snapshotter route is
+not built. Amended 2026-11-28; see Decision Log. (autonomous)
 
 Rationale: the view capture is exact, current, and works offline when it renders the tiles. The snapshotter is the
 route when it does not. Reusing the live marker views keeps a later marker style change in every screenshot. uniterm
@@ -663,7 +664,8 @@ Amended 2026-11-28; see Decision Log.
 - The commands are four uniterm-owned pane commands in File, section 1, beside the applets' Save As. Each is available
   when the pane's applet adopts the capability, and the palette shows the rest disabled. They have no default key.
 - Nine reason names were published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
-  `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`. The image, text, data, and
+  `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`, and M3 an eleventh,
+  `tiles-unavailable`. The image, text, data, and
   questions applets prove only a showing pane's selected tab. A hidden or minimized pane, and a tab that is not
   selected, return a reason. No applet reads a frame it kept.
 - The save uses the shared `AtomicFile.FileReplacement`, which the map viewer's Save As now calls too. It keeps the
@@ -753,14 +755,43 @@ Amended 2026-11-28; see Decision Log.
 
 ### M3: Map viewer
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-11-28; see Decision Log.
 
 - The view-capture check on the map view is recorded, and the route it picks shows the tiles and pins as the screen
   does
-- The pins in a capture come from the live marker views, and an offline snapshot with no tiles returns a structured
+- The pins in a capture come from the live marker views, and a map whose tiles failed to load returns a structured
   error
 - The pin list appears in the pane capture
 - A capture of a hidden or minimized map pane returns a current frame or a structured error
+
+**As built:**
+
+- The check ran on macOS 26 with tiles loading. `cacheDisplay` on the map view drew MapKit's own content, and the image
+  matched a render of the view's layer tree pixel for pixel, with the tile colors in it. So the route is the AppKit
+  view capture. `MKMapSnapshotter` is not used, and the capture fetches no tile of its own. Tests use a map overlay as
+  MapKit's drawing, so none needs the network.
+- The same check showed that the map's drawing leaves out its annotation views. A second check in a window that was
+  ordered front and displayed showed the same, so no marker is in the base image and none is drawn twice. The capture
+  draws each visible live marker view over the map image at its converted point, through the same view capture. A
+  marker that is hidden or has no alpha is left out, and a marker that fails to draw fails the capture with that
+  reason.
+- The place search and the failed-file box are ordinary subviews, so the pane's base image holds them. They are drawn
+  again only over the part a marker sits under, so a marker never covers them and nothing else is drawn twice.
+- The tab is the map alone. The pane is the whole view, which adds the pin list, the place search, and the box that
+  explains a failed file.
+- A map whose tiles failed to load returns the reason `tiles-unavailable`, the eleventh published name. It is pinned in
+  the reason-names test. The failure clears with the next successful load, as the status bar's warning does. A map
+  still loading captures what the screen shows.
+- A hidden or minimized pane, an unselected tab, and a full page request are refused through the shared refusal. The
+  map keeps no frame.
+- Tests: `MapCaptureTests` reads pixels. Every test that captures swaps in a controlled delegate, so no tile outcome
+  from the network reaches the applet. A solid overlay blanks the base map in the pin tests, so only a marker view can
+  put the accent in the image. The tests cover MapKit's drawing in both targets, a marker at its place in both, a
+  marker under the failed-file box, the pin list in the pane and not the tab, the refused states, and MapKit's own
+  failed-load delegate call with a fake error. No UI test was added, since a tile check needs the network.
+- The check that the user takes a screenshot of the map and its pins in the real app, with tiles, is left to the user.
 
 ### M4: Terminal and REPL
 
@@ -1059,6 +1090,18 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   - The Markdown viewer takes the viewport, never the full page. The decision says the full page exists only for the
     browser. A Markdown pane that has not rendered returns `no-content`.
   - Amended M1's As built: Markdown no longer returns `unsupported-content`, and the published reasons number ten.
+- 2026-11-28: M3 built (autonomous, work-queue best guesses).
+  - Amended "How the map viewer captures" and M3's second check. They said "a snapshot that cannot get its tiles, such as
+    offline with none cached, returns a structured error". The check showed `cacheDisplay` renders the map, so no
+    snapshot is taken and nothing fetches tiles. The error now applies to a map whose tiles failed to load, which the
+    applet already tracks for its status bar warning. A map that is only loading captures what the screen shows.
+  - A new reason, `tiles-unavailable`, is the eleventh published name. `no-content` would have told the user "the pane has
+    nothing to show yet" about a map with pins, and `render-failed` names a bitmap fault. (autonomous)
+  - The decision said the pins are drawn "from the live marker views" over the image. The check showed they must be,
+    since the map's drawing leaves its annotation views out, shown or not. They are drawn through the view capture
+    helper, and a marker that fails to draw fails the capture.
+  - The tab is the map alone, with the place search and the failed-file box left out. The pane holds both.
+  - Amended M1's As built: the published reasons number eleven.
 
 ## References
 

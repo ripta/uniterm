@@ -126,6 +126,9 @@ public enum CaptureReason: String, Sendable, CaseIterable {
   /// The page waits for the answer to one of its own dialogs. WebKit's snapshot of a page in that
   /// state does not finish until the dialog is answered.
   case pageBlocked = "page-blocked"
+
+  /// The map's tiles failed to load, so the image would show a map with its base missing.
+  case tilesUnavailable = "tiles-unavailable"
 }
 
 public struct CaptureFailure: Error, Sendable, Equatable {
@@ -148,6 +151,7 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .timedOut: return "it did not finish in time."
     case .cancelled: return "it was cancelled."
     case .pageBlocked: return "the page is waiting for an answer to its dialog."
+    case .tilesUnavailable: return "the map could not load its tiles."
     }
   }
 }

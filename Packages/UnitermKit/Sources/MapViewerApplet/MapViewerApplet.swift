@@ -89,7 +89,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// load or a clear ends it.
   private var fileFailure: String?
   private var resolvedNotice: String?
-  private var tileFailure: String?
+  private(set) var tileFailure: String?
 
   /// The file's bytes as the user has edited them. Nil before any file or pin.
   private(set) var document: Data?
