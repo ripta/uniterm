@@ -142,7 +142,52 @@ extension MainWindowController {
       candidates.append(PaletteCandidate(entry: entry, recencyRank: nil, order: candidates.count))
     }
 
+    candidates.append(contentsOf: goToCandidates(target: target, startingAt: candidates.count))
+
     return candidates
+  }
+
+  /// The go-to entries for the target pane's selected tab.
+  ///
+  /// One entry takes the user to the tab each controller behind the authority marker runs in.
+  ///
+  /// One entry for each tab a controller behind the chip can act on takes the user there. A tab in
+  /// this window gets one too, since the plain tab entries do not say which tabs a controller
+  /// reaches.
+  ///
+  /// Every title names its controller, so typing the name finds them. The detail names the
+  /// target's window and applet type.
+  private func goToCandidates(target: NodeID, startingAt start: Int) -> [PaletteCandidate] {
+    guard let applet = paneArea.applet(for: target) else { return [] }
+
+    let origin = PaletteTabKey(pane: target, tab: applet.publishedTabs.selected)
+
+    var links: [(link: GoToLink, owner: GroupOwner)] = []
+
+    for owner in authorityOwners(of: origin.tab, in: origin.pane) {
+      if let link = controllingLink(of: owner, from: origin) { links.append((link, owner)) }
+    }
+
+    for owner in chipOwners(of: origin.tab, in: origin.pane) {
+      for link in controlledLinks(of: owner, from: origin) { links.append((link, owner)) }
+    }
+
+    return links.enumerated().compactMap { index, item in
+      guard let info = targetInfo(item.link.target), let window = windowLabel(of: info.window)
+      else { return nil }
+
+      let name = PaletteText.neutralized(controllerName(item.owner))
+      let title =
+        item.link.direction == .controlling
+        ? "Go to \(name)\u{2019}s Tab" : "Go to \(info.title) for \(name)"
+
+      let entry = PaletteEntry(
+        id: .goTo(item.link), kind: .command, title: title,
+        symbolName: PaletteEntry.commandSymbol,
+        detail: "\(window) \u{00B7} \(info.subtitle)", isEnabled: true)
+
+      return PaletteCandidate(entry: entry, recencyRank: nil, order: start + index)
+    }
   }
 
   /// Moves the focused pane's selected tab to the front of the recent tabs.
@@ -250,6 +295,19 @@ extension MainWindowController {
 
       hideCommandPalette(restoringFocus: true)
       revokeController(owner: owner, of: pane)
+
+    case .goTo(let link):
+      guard goToStands(link) else {
+        updateCommandPaletteInPlace()
+        return postGoToControllerGone()
+      }
+
+      let went = go(to: link.target) { hideCommandPalette(restoringFocus: false) }
+
+      if !went {
+        updateCommandPaletteInPlace()
+        postTabGone(for: link.title)
+      }
 
     // The palette view acts on its own filter rows, and a notice does nothing.
     case .filterKeyword, .filter, .notice:

@@ -10,6 +10,12 @@ struct TabMenuChoice {
     case closeOtherTabs
     case closeTabsToTheRight
     case marker(AppletMarkerAction, kind: AppletMarkerKind)
+
+    /// Ends one controller's authority, by owner. A controller that ended since the menu was built
+    /// is found gone when the item is chosen.
+    case revoke(GroupOwner)
+
+    case goTo(GoToLink)
   }
 
   let pane: NodeID
@@ -23,9 +29,14 @@ struct TabMenuChoice {
 // MARK: Tab menu
 
 extension MainWindowController {
-  /// The menu of one tab, built now from the published tabs and nothing that waits. It holds a
-  /// section for each marker the tab carries that offers actions, headed by the marker's meaning,
-  /// then Close Tab, Close Other Tabs, and Close Tabs to the Right. Nil when the tab is gone.
+  /// The menu of one tab, built now from the published tabs and host state, and nothing that waits.
+  ///
+  /// A section for the controllers behind the tab's authority marker comes first. It comes from the
+  /// published marker's owners that the window still grants. A section for the controllers behind
+  /// its chip follows, built from host state. Each is headed by its marker's meaning.
+  ///
+  /// A section for each marker that offers actions comes next. Close Tab, Close Other Tabs, and
+  /// Close Tabs to the Right come last. Nil when the tab is gone.
   func tabMenu(for pane: NodeID, tab: AppletTabID) -> NSMenu? {
     guard let applet = paneArea.applet(for: pane),
       let index = applet.publishedTabs.all.firstIndex(where: { $0.id == tab })
@@ -41,9 +52,10 @@ extension MainWindowController {
 
     let actionsEnabled = paneActionsEnabled
 
+    @discardableResult
     func add(
       _ text: String, _ action: TabMenuChoice.Action, identifier: String, enabled: Bool = true
-    ) {
+    ) -> NSMenuItem {
       let item = NSMenuItem(title: text, action: #selector(runTabMenuAction(_:)), keyEquivalent: "")
       item.target = self
       item.isEnabled = enabled && actionsEnabled
@@ -51,14 +63,87 @@ extension MainWindowController {
       item.setAccessibilityIdentifier(identifier)
       item.setAccessibilityLabel(text)
       menu.addItem(item)
+
+      return item
+    }
+
+    var revokable = Set<GroupOwner>()
+
+    func addRevoke(_ owner: GroupOwner, identifier: String) {
+      guard revokable.insert(owner).inserted else { return }
+
+      let item = add(
+        "Revoke \(controllerName(owner))", .revoke(owner), identifier: identifier)
+
+      item.subtitle = revocationReach(of: owner, from: pane)
+    }
+
+    func addControlledTabs(of owner: GroupOwner, from origin: PaletteTabKey, index: Int) {
+      let name = PaletteText.neutralized(controllerName(owner))
+      let links = controlledLinks(of: owner, from: origin)
+
+      let item = NSMenuItem(
+        title: "Go to Tabs \(name) Controls", action: nil, keyEquivalent: "")
+
+      item.setAccessibilityIdentifier("tab-menu-go-to-controlled-\(index)")
+      item.isEnabled = !links.isEmpty && actionsEnabled
+
+      if links.isEmpty {
+        item.subtitle = "It can act on no other tab."
+      } else {
+        item.submenu = controlledTabsMenu(links, pane: pane, tab: tab, title: title, index: index)
+      }
+
+      menu.addItem(item)
     }
 
     var sections = 0
 
-    for marker in published.markers.ordered where !marker.actions.isEmpty {
-      let header = NSMenuItem.sectionHeader(title: marker.kind.meaning)
-      header.setAccessibilityIdentifier("tab-menu-heading-\(marker.kind.rawValue)")
+    func heading(_ kind: AppletMarkerKind, section: String) {
+      let header = NSMenuItem.sectionHeader(title: kind.meaning)
+      header.setAccessibilityIdentifier("tab-menu-heading-\(kind.rawValue)-\(section)")
       menu.addItem(header)
+    }
+
+    let origin = PaletteTabKey(pane: pane, tab: tab)
+
+    let granted = authorityOwners(of: tab, in: pane)
+
+    if !granted.isEmpty {
+      heading(.authority, section: "controllers")
+
+      for (index, owner) in granted.enumerated() {
+        if let link = controllingLink(of: owner, from: origin) {
+          let name = PaletteText.neutralized(controllerName(owner))
+          let item = add(
+            "Go to \(name)\u{2019}s Tab", .goTo(link), identifier: "tab-menu-go-to-tab-\(index)")
+
+          item.subtitle = targetInfo(link.target).flatMap { info in
+            windowLabel(of: info.window).map { "\($0) \u{00B7} \(info.subtitle)" }
+          }
+        }
+
+        addRevoke(owner, identifier: "tab-menu-revoke-authority-\(index)")
+      }
+
+      sections += 1
+    }
+
+    let controlling = chipOwners(of: tab, in: pane)
+
+    if !controlling.isEmpty {
+      heading(.chip, section: "controllers")
+
+      for (index, owner) in controlling.enumerated() {
+        addControlledTabs(of: owner, from: origin, index: index)
+        addRevoke(owner, identifier: "tab-menu-revoke-chip-\(index)")
+      }
+
+      sections += 1
+    }
+
+    for marker in published.markers.ordered where !marker.actions.isEmpty {
+      heading(marker.kind, section: "actions")
 
       for action in marker.actions {
         add(
@@ -82,6 +167,49 @@ extension MainWindowController {
     return menu
   }
 
+  /// The submenu of the tabs a controller can act on. Each window has a header, this one first and
+  /// the rest numbered in the Window menu's order. An item is the tab's title, neutralized, and
+  /// its applet type and details sit under it.
+  private func controlledTabsMenu(
+    _ links: [GoToLink], pane: NodeID, tab: AppletTabID, title: String, index: Int
+  ) -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+
+    var number = 0
+
+    for window in [self] + windowsInMenuOrder.filter({ $0 !== self }) {
+      let here = links.compactMap { link in targetInfo(link.target).map { (link, $0) } }
+        .filter { $0.0.target.window == window.scriptWindowID }
+
+      guard !here.isEmpty else { continue }
+
+      guard let label = windowLabel(of: window) else { continue }
+
+      let header = NSMenuItem.sectionHeader(title: label)
+      header.setAccessibilityIdentifier("tab-menu-controlled-window-\(index)-\(number)")
+      menu.addItem(header)
+
+      for (link, info) in here {
+        let item = NSMenuItem(
+          title: info.title, action: #selector(runTabMenuAction(_:)), keyEquivalent: "")
+
+        item.target = self
+        item.isEnabled = paneActionsEnabled
+        item.subtitle = info.subtitle
+        item.representedObject = TabMenuChoice(
+          pane: pane, tab: tab, title: title, action: .goTo(link))
+        item.setAccessibilityIdentifier("tab-menu-controlled-\(index)-\(number)")
+        item.setAccessibilityLabel(info.title)
+        menu.addItem(item)
+
+        number += 1
+      }
+    }
+
+    return menu
+  }
+
   @objc func runTabMenuAction(_ item: NSMenuItem) {
     guard let choice = item.representedObject as? TabMenuChoice else { return }
 
@@ -92,6 +220,17 @@ extension MainWindowController {
   /// closed meanwhile changes nothing and posts a notice. The sets of the two bulk closes are read
   /// now too, so they name the tabs the pane has at this moment.
   func perform(_ choice: TabMenuChoice) {
+    switch choice.action {
+    case .revoke(let owner):
+      return revokeController(owner: owner, of: choice.pane)
+
+    case .goTo(let link):
+      return perform(link)
+
+    default:
+      break
+    }
+
     guard let applet = paneArea.applet(for: choice.pane),
       let index = applet.publishedTabs.all.firstIndex(where: { $0.id == choice.tab })
     else { return postTabGone(for: choice.title) }
@@ -114,6 +253,9 @@ extension MainWindowController {
           level: .warning,
           text: "\u{201C}\(choice.title)\u{201D} cannot do \(action.title) now.")
       }
+
+    case .revoke, .goTo:
+      break
     }
   }
 

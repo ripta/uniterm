@@ -59,6 +59,10 @@ class FakeApplet: Applet {
 
   var selectedTabIndex = 0
 
+  /// The grant each tab belongs to, as a browser's tabs do. While any is set, a tab carries the
+  /// authority marker of its own grant instead of the one-tab marker.
+  var tabOwners: [AppletTabID: AppletCaller] = [:]
+
   /// The first tab shows the applet's title, and the rest show their own or a numbered name.
   var publishedTabs: AppletTabList {
     let tabs = tabIDs.enumerated().map { index, id in
@@ -67,6 +71,14 @@ class FakeApplet: Applet {
         ? tabTitles[index] : (index == 0 ? self.title : "\(self.title) \(index + 1)")
       var tab = authority.applyingChip(
         to: AppletTab(id: id, title: title, details: tabDetails[index] ?? []))
+
+      if !tabOwners.isEmpty {
+        if let marker = authority.marker(forTabOwnedBy: tabOwners[id]) {
+          tab.markers.insert(marker)
+        }
+
+        return tab
+      }
 
       guard tabIDs.count == 1 else { return tab }
 

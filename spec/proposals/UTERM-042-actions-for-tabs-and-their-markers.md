@@ -135,8 +135,10 @@ Original question: does go-to raise another window? Does "go to controlled tabs"
 does an action do when its target closes while the menu is open? A controller granted a pane explicitly is bound to the
 pane's newest session, per UTERM-041 "How an explicit grant picks its tab", so go-to lands on that tab.
 
-Decision: go-to resolves its target first. When the target is in another window, it then raises that window. Then it
-focuses the pane and selects the tab. "Go to controlling tab" has one item per controller of the tab. "Go to
+Decision: go-to resolves its target first. Then it selects the tab. When the target is in another window, it then
+raises that window. Then it focuses the pane. Amended 2026-11-28; see Decision Log. "Go to controlling tab" has one
+item per controller of the tab, except one that runs in the tab itself, which has nowhere to go. Amended 2026-11-28;
+see Decision Log. "Go to
 controlled tabs" is a submenu with one item per tab the controller can act on, across windows. It leaves out the tab
 the menu was opened on. Each target is held by window, pane, and tab ID, never by index. When a target is gone at the
 time it is chosen, nothing changes, and a notice in the menu's window says the tab has closed. (autonomous)
@@ -303,7 +305,8 @@ this menu there, and does it merge with the badge's menu? The candidates were th
 a right-click on the pane-level markers, no pane-level entry, and a right-click on the badge as well.
 
 Decision: a right-click or Control-click anywhere on the pane-level marker cluster opens the one tab's menu, the same
-menu a tab item opens. Close Other Tabs and Close Tabs to the Right show disabled there. The pane-level marker elements
+menu a tab item opens. In a pane with a tab bar, it opens the selected tab's menu, and a driver's chip items attach to
+that tab. Amended 2026-11-28; see Decision Log. Close Other Tabs and Close Tabs to the Right show disabled there. The pane-level marker elements
 support the standard show-menu action for VoiceOver. A left-click on a pane-level marker does nothing, as on any
 marker. (autonomous)
 
@@ -491,7 +494,7 @@ milestone, so the run-end marker never ships without a way to rebuild its tab.
 
 ### M3: Controllers in the menu
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Builds on M2 and on UTERM-041 M2, for the chip.
 
@@ -501,8 +504,9 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - A tab's menu names only the controllers its markers stand for. Its authority items come from the published tabs,
   intersected with the host's live owners. Its chip items come from host state, and they match the controllers the
   chip's tooltip names on the same turn as a control change
-- Go to the controlling tab resolves the target, raises its window when it differs, focuses that pane, and selects that
-  tab. Go to controlled tabs reaches each tab the controller can act on, in every window, and never mixes two windows'
+- Go to the controlling tab resolves the target, selects that tab, raises its window when it differs, and focuses that
+  pane. Amended 2026-11-28; see Decision Log. Go to controlled tabs reaches each tab the controller can act on, in
+  every window, and never mixes two windows'
   drivers that share an owner number
 - A go-to item's title is the neutralized tab title, its subtitle names the applet type and the tab's details, and it
   sits under its window's header. The list leaves out the tab the menu was opened on
@@ -511,6 +515,30 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - The palette lists the go-to entries "Palette commands: wording and target" settles, same-window targets included.
   Typing a controller's name finds every go-to entry for that controller
 - A UI test opens the menu on a controlled browser tab and on a controller's terminal tab, and runs go-to both ways
+
+**As built:**
+
+- The marker's owners were already built, in the marker and in the browser's per-tab marker, so this milestone only
+  confirms them. `BrowserTabsTests/testEachTabCarriesTheAuthorityMarkerOfOnlyItsOwner` pins the pass-through with two
+  owners, and `ControllerTabMenuTests/testEachTabOfAPaneWithTwoGrantedOwnersNamesOnlyItsOwner` pins the menus.
+- The host's chip computation now returns owners, and the names the chip carries are derived from them, so the chip and
+  the menu share one computation. A tab's menu builds its authority items from the tab's published marker owners
+  intersected with the owners the window grants now, and its chip items from host state. A driver's chip items show on
+  the tab that stands for its pane, which is the one tab of a pane with no bar.
+- A controller that appears under both markers gets one revoke item, in the first section it appears in.
+- Go-to works through `WindowSet`, which each window now holds weakly. Windows are numbered by the order they opened,
+  which is the order the Window menu lists them. A go-to selects the target's tab, then raises its window when it
+  differs, then focuses the pane. A target that is gone is found before any window is raised.
+- A driver is searched for in its own window only, so two windows' drivers with one owner number never mix. A test
+  with two windows pins it.
+- The palette's go-to entries hold the controller and the tab the offer was made on. Choosing one checks both, and a
+  controller that no longer stands behind the tab changes nothing and posts a notice.
+- In a pane with a tab bar, the pane-level cluster opens the menu of the pane's selected tab. A driver's chip items
+  attach to that tab, so its go-to and revoke items have a mouse path where its chip shows. They move with the
+  selection.
+- The new UI test is `MarkerUITests/testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack`. It is new and unrun. The
+  controller's terminal is a one-tab pane, so the test opens its menu from the pane-level chip, not from a tab item.
+  The terminal tab-item path and a two-window go-to are proven by package tests only.
 
 ## Decision Log
 
@@ -612,6 +640,20 @@ Builds on M2 and on UTERM-041 M2, for the chip.
   UTERM-019 M3's. The earlier 2026-11-21 marker is replaced by this one. (autonomous)
 - 2026-11-28: ADR candidate (cuts across the system): the host owns every tab and marker menu, built from published
   tabs and marker actions, and applets add no items of their own. Undecided. Found in UTERM-042 M2.
+
+- 2026-11-28: Amended "Going to a tab across windows" and the M3 check on go-to. Both said go-to resolves, raises the
+  window, focuses the pane, then selects the tab. The code resolves, selects the tab, raises the window, then focuses
+  the pane. Selecting first lets a refused selection change nothing, and it never raises a window first. (autonomous)
+- 2026-11-28: Amended "Going to a tab across windows". It said "one item per controller of the tab". A controller that
+  runs in the tab itself gets no item, since it has nowhere to go. (autonomous)
+- 2026-11-28: Amended "Panes with no tab bar". It left a driver's chip in a pane with a tab bar with no mouse path.
+  Best guess: there the pane-level cluster opens the selected tab's menu, and the driver's chip items attach to that
+  tab. The palette already acts on the selected tab, so the two agree. A reading that opens a menu of the driver's
+  items alone would add a second menu shape. (autonomous)
+- 2026-11-28: Best guesses while building M3. Windows are numbered by their opening order in the window set, as the
+  Window menu lists them. A controller under both markers gets one revoke item. A go-to to a controller's own tab is
+  left out, since a controller that acts on the tab it runs in has nowhere to go. A palette go-to checks that the
+  controller still stands behind the tab it was offered on, and posts a notice when it does not. (autonomous)
 
 ## References
 

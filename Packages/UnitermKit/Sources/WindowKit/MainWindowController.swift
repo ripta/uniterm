@@ -81,6 +81,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// window. Without one, no connection acts for any pane.
   weak var controllerAuthority: (any ControllerAuthority)?
 
+  /// The set of windows this one belongs to. A go-to reaches the other windows through it, and
+  /// numbers them in the Window menu's order. A window outside a set sees only itself.
+  weak var windowSet: WindowSet?
+
+  /// Brings another window forward for a go-to. The set gives it the real one, and a test replaces
+  /// it to see when the raise happens.
+  var raiseWindow: (MainWindowController) -> Void = { _ in }
+
   /// Each pane's exec driver declaration and where it stands, keyed by pane.
   var execAttachments: [NodeID: ExecAttachment] = [:]
 
@@ -583,11 +591,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       }
     }
     paneArea.paneView(for: pane)?.tabMenu = { [weak self] in
-      guard let self, let applet = paneArea.applet(for: pane),
-        let tab = applet.publishedTabs.paneLevelTab
-      else { return nil }
+      guard let self, let tab = paneStandInTab(of: pane) else { return nil }
 
-      return tabMenu(for: pane, tab: tab.id)
+      return tabMenu(for: pane, tab: tab)
     }
     paneArea.paneView(for: pane)?.execStatus = execStatus(of: pane)
     drawPaneMarkers(of: applet, in: pane)

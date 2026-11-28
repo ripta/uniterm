@@ -136,3 +136,60 @@ The row depends on UTERM-041 M2, which is DONE. Its base is "Move UTERM-023 M1's
 
 - VoiceOver speaks each menu item, and VO-Shift-M opens the menu on a background tab and on a pane-level marker.
 - Control-click in the real app opens the menu. Both AppKit delivery paths are handled and covered by package tests.
+
+## UTERM-042 M3
+
+### What was built
+
+- The tab menu gains controller sections. Authority items come from the tab's published marker owners, intersected with
+  the owners the window grants now. Chip items come from host state. Both share one owner-keyed computation with the
+  chip.
+- "Go to <name>'s Tab" goes from a controlled tab to the controller's tab. The "Go to Tabs <name> Controls" submenu
+  goes the other way, under "This Window" and "Window N" headers. Palette entries cover both directions.
+- A go-to resolves its target by window, pane, and tab ID. It selects the tab, raises the window when it differs, and
+  then focuses the pane. A gone target or an ended controller changes nothing and posts a notice.
+- Drivers are searched in their own window only, since a driver's number is unique only there.
+- In a pane with a tab bar, the pane-level chip opens the selected tab's menu. The driver's items ride on that tab.
+
+### Amendments
+
+- "Going to a tab across windows" and M3's go-to check now give the order resolve, select, raise, focus. It was
+  resolve, raise, focus, select. The new order never raises a window for a gone target.
+- "One item per controller of the tab" now excludes a controller that runs in the tab itself.
+- "Panes with no tab bar" now says a bar pane's chip opens the selected tab's menu. This is a work-queue best guess.
+
+### Implementer best guesses
+
+- "Window N" is the window's place in the opening order, taken as the Window menu's order. If wrong, only the label
+  changes.
+- A controller under both the authority and the chip markers gets one revoke item, in the first section it appears in.
+- A driver's go-to target is its pane's selected tab when the menu is built.
+- The controlled-tab list uses only tabs with an authority marker. Terminal tabs carry none, so they are never listed.
+- A bar pane's chip opens the selected tab's menu, from the reviewer's confirmed gap and the settled "Panes with no tab
+  bar" text.
+
+### Review
+
+- Reviewer:
+  - Fixed: the go-to order and the own-tab omission narrowed settled text without an amendment. Both were amended.
+  - CONFIRMED, built: a driver's chip in a pane with a tab bar opened nothing, against the settled text. The test was
+    not run against the old code first. The old closure returned nil for a bar pane.
+  - Refuted by trace: a driver's chip could post "already ended" for an adopted group. Drivers are never adoption
+    candidates, and a driver group's source is its attachment pane.
+  - Fixed: no test proved a go-to never raises a window before it resolves. A recorded raise seam now proves the order.
+  - Fixed: a stale doc comment, a dense doc block, duplicate heading identifiers, a "Window 1" fallback, and empty
+    window headers.
+- adr-impact: consistent with ADR-02, ADR-04, ADR-08, ADR-12, ADR-14, ADR-16, and ADR-17. No candidates. The M2
+  candidate still stands.
+
+### Checks
+
+- `make fmt-check lint check`, `make build`, and UI `build-for-testing`: pass.
+- Touched package classes: 185 tests before the review, 201 after it, all passing.
+- `make test-app-select UI_TESTS='MarkerUITests PaneControlUITests'`: 12 tests, 0 failures, before the review fixes.
+  The new `testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack` passed in 13.5 s.
+- `caffeinate -dimsu make test-package`: 3558 tests, 10 skipped, 0 failures, in 304 s.
+
+### Left to the user
+
+- VoiceOver reads the controller sections and the submenu, and they look right on screen.

@@ -141,6 +141,13 @@ extension MainWindowController {
   /// enter it. An applet that takes neither commands nor sent content gets no owners. A driver's
   /// own pane gets none for the driver, since it commands the pane through its attached channel.
   private func grantedOwners(for pane: NodeID, applet placed: (any Applet)?) -> Set<AppletCaller> {
+    Set(grantedOwnerSet(for: pane, applet: placed).map { AppletCaller(grant: $0.description) })
+  }
+
+  /// The owners `grantedOwners` names, as the window knows them. The tab menu resolves a marker's
+  /// published grants against this set, so a grant that ended since the applet was told never
+  /// shows in a menu.
+  func grantedOwnerSet(for pane: NodeID, applet placed: (any Applet)? = nil) -> Set<GroupOwner> {
     guard control(of: pane).access == .remoteControlled,
       let applet = placed ?? paneArea.applet(for: pane), Self.takesCommandsOrContent(applet)
     else { return [] }
@@ -167,7 +174,7 @@ extension MainWindowController {
       }
     }
 
-    return Set(owners.map { AppletCaller(grant: $0.description) })
+    return owners
   }
 
   /// True when the owner holds a group in this window.
@@ -180,9 +187,15 @@ extension MainWindowController {
   /// checks its commands pass: its own pane is remote-controlled, or it owns a group. The tab is
   /// the one its session root runs in.
   func controllingTabs(in pane: NodeID) -> [AppletTabID: [String]] {
+    controllingOwners(in: pane).mapValues { $0.map(controllerName) }
+  }
+
+  /// The controllers behind `controllingTabs(in:)`, by owner, in the order it names them. The chip
+  /// and the tab menu's chip items both come from this one computation, so they never disagree.
+  func controllingOwners(in pane: NodeID) -> [AppletTabID: [GroupOwner]] {
     guard let controllerAuthority else { return [:] }
 
-    var names: [AppletTabID: [String]] = [:]
+    var owners: [AppletTabID: [GroupOwner]] = [:]
 
     for id in controllerAuthority.controllers(actingFrom: scriptWindowID, pane: pane).sorted() {
       guard let root = controllerAuthority.controllerSessionRoot(id),
@@ -193,20 +206,25 @@ extension MainWindowController {
 
       guard control(of: pane).access == .remoteControlled || ownsGroup(owner) else { continue }
 
-      names[tab, default: []].append(controllerName(owner))
+      owners[tab, default: []].append(owner)
     }
 
-    return names
+    return owners
   }
 
   /// The names of the exec driver attached to the pane, while it is attached, not revoked, and
   /// owns a group.
   func driverNames(for pane: NodeID) -> [String] {
+    driverOwner(for: pane).map { [controllerName($0)] } ?? []
+  }
+
+  /// The exec driver attached to the pane, while it is attached, not revoked, and owns a group.
+  func driverOwner(for pane: NodeID) -> GroupOwner? {
     guard let attachment = execAttachments[pane], let owner = attachment.owner,
       !attachment.revoked, ownsGroup(owner)
-    else { return [] }
+    else { return nil }
 
-    return [controllerName(owner)]
+    return owner
   }
 
   /// True when the applet accepts a controller's command or content for its tab. It handles
@@ -442,7 +460,7 @@ extension MainWindowController {
   /// keeps the channel the user attached. Elsewhere, as for a connection, its grant ends in every
   /// window. A driver always has an attachment while it owns a group or a grant, so the type-less
   /// wording is only a guard.
-  private func revocationReach(of owner: GroupOwner, from pane: NodeID) -> String {
+  func revocationReach(of owner: GroupOwner, from pane: NodeID) -> String {
     guard owner.kind == .driver else { return "Its grant ends in every window." }
 
     let attachment = execAttachments.first { $0.value.owner == owner }

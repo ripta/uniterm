@@ -504,4 +504,117 @@ final class MarkerUITests: UnitermUITestCase {
 
     app.typeKey(.escape, modifierFlags: [])
   }
+
+  /// Catches a go-to that cannot be reached from either end of a controller's relationship. A
+  /// controller runs in the first terminal and seeds a browser pane with two tabs. The user selects
+  /// the first browser tab, then right-clicks the chip on the terminal's pane. Its submenu lists
+  /// the browser's tabs, and choosing the second selects it and focuses the browser. The user then
+  /// right-clicks the first browser tab and chooses the go-to to the controller's tab, which
+  /// focuses the terminal again. A live controller must stay connected, as in the other tests here.
+  func testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let server = scratch + "-goto.server.pl"
+    let portFile = scratch + "-goto.port"
+    let template = scratch + "-goto.template"
+
+    try write(Self.server, to: server)
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Goto Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read})
+
+      (import uniterm)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          {:window (me :window) :pane (me :pane)}
+          {:split :row
+           :children [{:pane (me :pane)}
+                      {:open :browser :control :remote-controlled
+                       :url "http://127.0.0.1:__PORT__/seeded"}]}))
+
+      (def [_ browser] (layout :panes))
+      (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:__PORT__/second"})
+
+      (print (browser :pane))
+      (flush)
+      (os/sleep 180)
+      """, to: template)
+
+    addTeardownBlock {
+      for path in [server, portFile, template] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    try startController(
+      janet: "",
+      named: "goto",
+      before: """
+        /usr/bin/perl "\(server)" "\(portFile)" "__REQUESTS__" &
+        waited=0
+        while [ ! -s "\(portFile)" ] && [ $waited -lt 100 ]; do
+          waited=$((waited + 1))
+          sleep 0.1
+        done
+        sed "s/__PORT__/$(cat "\(portFile)")/g" "\(template)" > "\(scratch)-goto.janet"
+        """, in: app)
+
+    let pane = try openedPane(in: window)
+    let browser = window.groups["pane-\(pane)"]
+    let terminal = window.groups["pane-1"]
+
+    XCTAssertTrue(
+      element("tab-1-marker-authority", in: browser).appears(timeout: 40),
+      "the controller's browser tabs were never marked")
+
+    element("tab-0", in: browser).click()
+
+    XCTAssertEqual(element("tab-0", in: browser).value as? String, "selected")
+
+    let chip = element("pane-marker-chip-1", in: terminal)
+
+    XCTAssertTrue(chip.appears(timeout: 20), "the controller's terminal shows no chip")
+
+    chip.rightClick()
+
+    let controlled = app.menuItems.matching(
+      NSPredicate(format: "title BEGINSWITH 'Go to Tabs Synthetic Goto Controller'")
+    ).firstMatch
+
+    XCTAssertTrue(controlled.appears(timeout: 5), "the chip's menu has no go-to for its tabs")
+
+    controlled.hover()
+
+    let second = app.menuItems["Second"]
+
+    XCTAssertTrue(second.appears(timeout: 5), "the submenu does not list the browser's tabs")
+
+    second.click()
+
+    XCTAssertEqual(element("tab-1", in: browser).value as? String, "selected")
+    XCTAssertEqual(browser.value as? String, "focused", "the go-to left the browser unfocused")
+
+    element("tab-0", in: browser).rightClick()
+
+    let controlling = app.menuItems.matching(
+      NSPredicate(format: "title BEGINSWITH 'Go to Synthetic Goto Controller'")
+    ).firstMatch
+
+    XCTAssertTrue(controlling.appears(timeout: 5), "the browser tab's menu has no go-to")
+
+    controlling.click()
+
+    XCTAssertEqual(terminal.value as? String, "focused", "the go-to did not reach the terminal")
+  }
 }

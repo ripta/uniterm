@@ -124,6 +124,39 @@ final class BrowserTabsTests: XCTestCase {
     XCTAssertEqual(TabBarProbe.offset(of: bar), away)
   }
 
+  /// Catches a pane with two granted owners that marks every tab for both, or marks a tab for an
+  /// owner the host did not name. Each tab the host's owners opened carries the marker of its own
+  /// grant, passed through as given, and a tab the user opened carries none.
+  func testEachTabCarriesTheAuthorityMarkerOfOnlyItsOwner() async throws {
+    let harness = try await harness()
+    defer { harness.stop() }
+
+    let applet = harness.applet
+
+    applet.openTab()
+    applet.openTab()
+
+    let tabs = applet.publishedTabs.all.map(\.id)
+    let first = AppletCaller(grant: "connection 1")
+    let second = AppletCaller(grant: "driver 2")
+
+    applet.tabOwners = [tabs[0]: first, tabs[1]: second]
+    applet.authorityDidChange(PaneAuthority(owners: [first, second]))
+
+    let markers = applet.publishedTabs.all.map { $0.markers[.authority]?.owners }
+
+    XCTAssertEqual(markers.count, 3)
+    XCTAssertEqual(markers[0], [first])
+    XCTAssertEqual(markers[1], [second])
+    XCTAssertNil(markers[2])
+
+    applet.authorityDidChange(PaneAuthority(owners: [second]))
+
+    XCTAssertEqual(
+      applet.publishedTabs.all.map { $0.markers[.authority]?.owners }, [nil, [second], nil],
+      "a grant the host dropped stayed on its tab")
+  }
+
   /// Catches a tab bar that shows for one tab, or that leaves a gap above the toolbar while hidden.
   /// The bar appears with the second tab, takes its height, and gives it back when the second tab
   /// closes.

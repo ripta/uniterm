@@ -15,7 +15,7 @@ M7, and UTERM-045 M4 are held for this run.
 | Row | Milestone | Run status |
 |-----|-----------|------------|
 | UTERM-023 M1 | M1 | DONE |
-| UTERM-042 M1-M3 | M1, M2, M3 | M1 DONE, M2 DONE, M3 IN PROGRESS |
+| UTERM-042 M1-M3 | M1, M2, M3 | M1, M2, M3 DONE; row review next |
 | UTERM-054 M6 | M6 | QUEUED |
 | UTERM-054 M1-M4 | M1, M2, M3, M4 | QUEUED |
 | UTERM-018 M1-M2 | M1, M2 | QUEUED |
