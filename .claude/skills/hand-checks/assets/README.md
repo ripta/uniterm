@@ -23,11 +23,14 @@ guide, `<bundle>` stands for the folder this README is in. The page fills in the
    /path/to/bundle/scripts/launch.sh <check-id>
    ```
 
-   It builds with `make build`, records which commit you built, and starts uniterm in the foreground. The terminal
-   you ran it from shows the app's log, and quitting uniterm ends the script.
-3. Within a few seconds, the page shows the commit you built under the launch command. You do not need to reload
+   The first launch builds with `make build` and keeps a copy of the app under `.build/hand-checks/_app/`. Every
+   later launch reuses that copy, so moving to the next check takes seconds. Pass `--build` when you want to test
+   newer code. The script starts uniterm in the foreground. The terminal you ran it from shows the app's log, and
+   quitting uniterm ends the script.
+3. Within a few seconds, the page shows the commit of the build under the launch command. You do not need to reload
    it. Each verdict records that commit.
-4. Follow the steps. Tick each expected result you saw. **Tick all** ticks every one at once.
+4. Follow the steps. Tick each result under a step as soon as you see it, because a later step can clear it away.
+   **Tick all** ticks every one at once. The copy button beside a command copies it exactly.
 5. Pick a verdict and write a note.
 
 ### What the launch does to your data
@@ -43,7 +46,7 @@ signed in until you remove its data.
 Options:
 
 - `--fresh` wipes the check's state folder first.
-- `--no-build` skips the build, for a quick relaunch.
+- `--build` builds again from your checkout's current code, and every later launch uses that build.
 - `--env KEY=VALUE` passes a setting through to the app. A guide says when you need it.
 
 ## Verdicts

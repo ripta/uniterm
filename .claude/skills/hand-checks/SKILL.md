@@ -119,6 +119,12 @@ Commit the proposal edits by path. Never commit the results file or the bundle.
 ## Pitfalls seen before
 
 - Only a Debug build honors the `UNITERM_` isolation variables. `launch.sh` always builds Debug.
+- `launch.sh` runs every check from its own copy at `.build/hand-checks/_app/uniterm.app`. A helper or step that
+  names `.build/DerivedData/...` points at whatever the last `make build` made, not the app under test.
+- Testers' ticks are stored by each expected item's place in its check. Regenerating a bundle must keep the order
+  and wording of a carried-over check's `expected` items, or saved ticks land on the wrong items.
+- Overwrite a bundle testers already use in place, and never overwrite its `stamp.js`. Some browsers keep a
+  file page's saved results per path, so a bundle at a new path can start empty there.
 - uniterm scrubs `UNITERM_` and `GHOSTTY_` variables from what its shells inherit. Helpers use the `UHC_` names.
 - Never start the app with `&` from a script. A background job starts with SIGINT ignored, and the app's terminals
   inherit it, so Ctrl-C stops working.

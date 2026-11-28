@@ -78,6 +78,15 @@
   .expected label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; cursor: pointer; }
   /* The global min-width: 0 lets a flex row squeeze a checkbox beside long text down to a dot. */
   .expected input { flex: none; width: 16px; height: 16px; margin: 4px 0 0; cursor: pointer; }
+  .steps > li { margin: 10px 0; }
+  .step-checks { margin: 6px 0 2px; padding: 4px 10px 4px 12px; border-left: 3px solid var(--accent);
+                 background: var(--panel); border-radius: 0 6px 6px 0; }
+  .step-checks .check-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .copy { display: inline-flex; align-items: center; justify-content: center; vertical-align: -4px;
+          width: 26px; height: 22px; padding: 0; margin-left: 3px; border-radius: 5px; color: var(--muted); }
+  .copy:hover { color: var(--ink); }
+  .copy.done { color: var(--pass); border-color: var(--pass); }
+  .copy svg { width: 14px; height: 14px; display: block; }
   .tick-all { display: flex; gap: 8px; margin-bottom: 4px; }
   .tick-all button { font-size: 12px; padding: 2px 9px; min-height: 26px; }
   .launch-stamp { font-size: 13px; margin-top: 6px; }
@@ -217,13 +226,30 @@
     });
   }
 
+  var COPY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">' +
+    '<rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v6A1.5 1.5 0 0 0 4 10.5h.5"/></svg>';
+  var DONE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">' +
+    '<path d="M3 8.5l3.2 3L13 4.5"/></svg>';
+
+  // A code span is something to copy when the words before it tell the tester to run, type, or enter it.
+  var COPY_LEAD = /(?:^|[\s(])(run|type|enter|paste|with|then|or)\s*$/i;
+
+  function copyButton(text) {
+    return '<button type="button" class="copy" data-copy="' + esc(text) + '" aria-label="Copy ' + esc(text) + '" title="Copy">' +
+      COPY_ICON + "</button>";
+  }
+
   // The guides use a small markdown subset: `code`, **bold**, and [text](http...) links.
   // `<bundle>` in a guide names this folder. The page knows where it is, so it shows the real path.
-  function inline(s) {
+  // With `copyable`, each command gets a copy button, so a tester never retypes or half-selects one.
+  function inline(s, copyable) {
     var parts = String(s).split("<bundle>").join(shellQuote(bundleDir())).split(/(`[^`]*`)/);
-    return parts.map(function (part) {
+    return parts.map(function (part, i) {
       if (part.length > 1 && part[0] === "`" && part[part.length - 1] === "`") {
-        return "<code>" + esc(part.slice(1, -1)) + "</code>";
+        var text = part.slice(1, -1);
+        var code = "<code>" + esc(text) + "</code>";
+        var lead = (parts[i - 1] || "").replace(/\*\*/g, "");
+        return copyable && text.trim() && COPY_LEAD.test(lead) ? code + copyButton(text) : code;
       }
       var out = esc(part);
       out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -434,11 +460,16 @@
     return frag;
   }
 
-  function listNode(tag, items) {
+  function listNode(tag, items, copyable) {
     var node = el(tag);
-    items.forEach(function (t) { node.appendChild(el("li", {}, inline(t))); });
+    items.forEach(function (t) { node.appendChild(el("li", {}, inline(t, copyable))); });
     return node;
   }
+
+  // An expected item is a string, checked once every step is done, or {text, step}, checked right under that
+  // step. Ticks are stored by the item's place in `expected`, so attaching an item to a step keeps old ticks.
+  function expectedText(e) { return typeof e === "string" ? e : e.text; }
+  function expectedStep(e) { return typeof e === "string" ? null : (e.step || null); }
 
   function ensureResult(id) {
     var c = byId[id];
@@ -457,7 +488,13 @@
     save();
   }
 
+  // Re-rendering the check on screen, as a verdict click or a screenshot does, keeps the reader's place.
+  // Only moving to another check starts at the top.
   function show(id) {
+    var main = document.querySelector("main");
+    var same = id === currentId;
+    var keepMain = same ? main.scrollTop : 0;
+    var keepWindow = same ? window.scrollY : null;
     currentId = id;
     if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
     renderList();
@@ -486,7 +523,7 @@
     if (c.notes) box.appendChild(section("Notes", el("div", { class: "notes-box" }, inline(c.notes))));
 
     var setup = el("div");
-    if (c.setup.length) setup.appendChild(listNode("ol", c.setup)); else setup.appendChild(el("p", { text: "None." }));
+    if (c.setup.length) setup.appendChild(listNode("ol", c.setup, true)); else setup.appendChild(el("p", { text: "None." }));
     if (c.launch !== "none") {
       var cmd = launchCommand(c.id);
       var launch = el("div", { class: "launch" });
@@ -494,14 +531,11 @@
       launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
       setup.appendChild(launch);
       setup.appendChild(el("div", { id: "launch-stamp", class: "launch-stamp waiting", role: "status" }));
-      setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. It builds, stamps the build, and starts the app." }));
+      setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. The first launch builds. Later launches reuse that build until you pass --build." }));
     }
     box.appendChild(section("Setup", setup));
 
-    box.appendChild(section("Steps", listNode("ol", c.steps)));
-
     var r = resultOf(id);
-    var expected = el("div", { class: "expected" });
     var boxes = [];
     var tickRow = el("div", { class: "tick-all" });
     var tickAll = el("button", { type: "button" }, "Tick all");
@@ -521,9 +555,8 @@
     untickAll.addEventListener("click", function () { setAll(false); });
     tickRow.appendChild(tickAll);
     tickRow.appendChild(untickAll);
-    if (c.expected.length > 1) expected.appendChild(tickRow);
 
-    c.expected.forEach(function (t, i) {
+    var checkbox = function (t, i) {
       var label = el("label");
       var cb = el("input", { type: "checkbox" });
       cb.checked = !!(r && r.seen && r.seen[i]);
@@ -533,15 +566,36 @@
         syncTickButtons();
         renderWarnings();
       });
-      boxes.push(cb);
+      boxes[i] = cb;
       label.appendChild(cb);
-      label.appendChild(el("span", {}, inline(t)));
-      expected.appendChild(label);
-    });
-    syncTickButtons();
-    box.appendChild(section("Expected: tick what you saw", expected));
+      label.appendChild(el("span", {}, inline(expectedText(t))));
+      return label;
+    };
 
-    if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup)));
+    var steps = el("div");
+    if (c.expected.length > 1) steps.appendChild(tickRow);
+    var stepList = el("ol", { class: "steps" });
+    c.steps.forEach(function (s, n) {
+      var li = el("li", {}, inline(s, true));
+      var here = el("div", { class: "expected step-checks" });
+      here.appendChild(el("div", { class: "check-label", text: "Check now" }));
+      c.expected.forEach(function (t, i) {
+        if (expectedStep(t) === n + 1) here.appendChild(checkbox(t, i));
+      });
+      if (here.childNodes.length > 1) li.appendChild(here);
+      stepList.appendChild(li);
+    });
+    steps.appendChild(stepList);
+    box.appendChild(section("Steps: tick each result as you see it", steps));
+
+    var atEnd = el("div", { class: "expected" });
+    c.expected.forEach(function (t, i) {
+      if (!expectedStep(t)) atEnd.appendChild(checkbox(t, i));
+    });
+    if (atEnd.childNodes.length) box.appendChild(section("Once every step is done", atEnd));
+    syncTickButtons();
+
+    if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup, true)));
 
     box.appendChild(verdictPanel(c));
 
@@ -558,7 +612,8 @@
 
     view.appendChild(box);
     renderStamp();
-    view.parentNode.scrollTop = 0;
+    main.scrollTop = keepMain;
+    if (keepWindow !== null) window.scrollTo(0, keepWindow);
   }
 
   function verdictPanel(c) {
@@ -576,10 +631,10 @@
         if (res.verdict !== "fail") res.failedStep = null;
         touch(id);
         show(id);
-        if (res.verdict && res.verdict !== "pass") {
-          var area = document.getElementById("notes");
-          if (area) area.focus();
-        }
+        var area = document.getElementById("notes");
+        var again = document.querySelector(".verdicts button." + v.key);
+        if (res.verdict && res.verdict !== "pass" && area) area.focus({ preventScroll: true });
+        else if (again) again.focus({ preventScroll: true });
       });
       buttons.appendChild(b);
     });
@@ -703,6 +758,15 @@
     } else { fallbackCopy(text); done(); }
   }
 
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest && e.target.closest("button.copy");
+    if (!button) return;
+    copy(button.getAttribute("data-copy"), "Copied.");
+    button.classList.add("done");
+    button.innerHTML = DONE_ICON;
+    setTimeout(function () { button.classList.remove("done"); button.innerHTML = COPY_ICON; }, 1500);
+  });
+
   function fallbackCopy(text) {
     var area = el("textarea");
     area.value = text;
@@ -722,7 +786,9 @@
         return {
           id: c.id, proposal: c.proposal, milestone: c.milestone, title: c.title,
           verdict: r.verdict, failedStep: r.failedStep, notes: r.notes,
-          expected: c.expected.map(function (t, i) { return { text: t, seen: !!(r.seen && r.seen[i]) }; }),
+          expected: c.expected.map(function (t, i) {
+            return { text: expectedText(t), step: expectedStep(t), seen: !!(r.seen && r.seen[i]) };
+          }),
           stamp: r.stamp, updated: r.updated, screenshots: r.screenshots
         };
       });

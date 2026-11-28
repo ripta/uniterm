@@ -1,5 +1,7 @@
-// Drives the runner like a tester: a fail verdict with a step, a note, and a tick, then export, a clear, an
-// import, and the summary. Load the page with #<check-id> of a check whose launch is not "none".
+// Drives the runner like a tester: a verdict that must keep the scroll position, a copy button, a fail verdict
+// with a step, a note, and a tick, then export, a clear, an import, and the summary. Load the page with
+// #<check-id> of a check whose launch is not "none", whose steps run commands, and whose expected results sit
+// under its steps. Run Chrome with a window short enough that the page scrolls.
 window.addEventListener("load", function () {
   var ID = location.hash.slice(1);
   var check = (window.UHC_CHECKS || []).filter(function (c) { return c.id === ID; })[0];
@@ -13,6 +15,27 @@ window.addEventListener("load", function () {
     var t = document.getElementById("tester"); t.value = "Test Person"; t.dispatchEvent(new Event("input"));
     log("title", document.querySelector(".content h2").textContent);
     log("stamp", document.getElementById("stamp").textContent);
+
+    var main = document.querySelector("main");
+    main.scrollTop = 300;
+    var before = main.scrollTop;
+    document.querySelector(".verdicts button.changes").click();
+    log("scrollKeptOnVerdict", before > 0 && main.scrollTop === before);
+    log("focusOnVerdict", document.activeElement && document.activeElement.id);
+    document.querySelector(".verdicts button.pass").click();
+    log("scrollKeptOnPass", main.scrollTop === before);
+    log("focusOnPass", document.activeElement && document.activeElement.className);
+
+    var stepped = check.expected.filter(function (e) { return typeof e !== "string"; }).length;
+    log("checksUnderSteps", [document.querySelectorAll(".steps .step-checks input").length, stepped]);
+    log("checksAtEnd", document.querySelectorAll(".expected:not(.step-checks) input").length);
+    var copies = document.querySelectorAll(".content button.copy");
+    log("copyButtons", Array.from(copies).map(function (b) { return b.getAttribute("data-copy"); }));
+    if (copies.length) {
+      copies[0].click();
+      log("copyDone", copies[0].classList.contains("done"));
+    }
+
     var fail = document.querySelector(".verdicts button.fail"); fail.click();
     var sel = document.getElementById("failed-step"); sel.value = "2"; sel.dispatchEvent(new Event("change"));
     var n = document.getElementById("notes"); n.value = "Popup opened anyway"; n.dispatchEvent(new Event("input"));
