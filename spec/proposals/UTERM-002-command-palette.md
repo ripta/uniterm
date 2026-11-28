@@ -515,6 +515,12 @@ Residuals: the placeholder is not refreshed when a remap changes while the windo
 next activated or the window is next key. A palette docked on the status bar's edge puts the history over the pane area
 and under the palette's results, which is untested for overlap. The UI tests cover the top and bottom edges, the live
 Settings switch, a remap, and a status bar click. A split pane under the overlay is not covered.
+- On 2026-11-28 user02 ran the hand checks `uterm-002-m3-results-over-history-bottom` and
+  `uterm-002-m3-results-over-history-top` on "Give every command in a hand check a copy button, and drop the duplicate
+  launch box", with 23 uncommitted files, and both passed.
+- On 2026-11-28 user02 could not run the hand check `uterm-002-m3-split-under-overlay`. Its steps needed the window's
+  dimensions, which a tester cannot read. What it proves is pane sizes, divider movement, and where clicks and typing
+  land, so it moves to a UI test.
 
 ## Decision Log
 

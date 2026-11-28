@@ -1116,6 +1116,10 @@ Superseded in part by UTERM-036; see Decision Log.
   fuzz corpus.
 - Debug builds take the policy folder from the environment, so the UI tests never touch the developer's policy file.
   A UI test drives the review sheet and Controllers & Permissions.
+- On 2026-11-28 user02 could not complete the hand checks `uterm-004-m6-denied-keychain-read-fails` and
+  `uterm-004-m6-rebuilt-command-keychain-prompt`. The bundle's probe script declared `:pane-control` with a `:version`,
+  which the signer now refuses, so `sign` ended with exit status 66 before any Keychain prompt. The fault was in the
+  bundle's fixture, not in uniterm. Both checks stay outstanding.
 
 ## Decision Log
 

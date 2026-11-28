@@ -655,6 +655,13 @@ None.
   fetched over real TLS, and a `blob:` page made by an `https` page, are also unproven, since the fixture has no trusted
   HTTPS. The fully secure case is pinned only as far as the string-loaded page goes. The `about:blank` guard in the
   tab is pinned by the table and by a navigation to `about:blank`. No trust override exists, even for tests.
+- On 2026-11-28 user02 ran the hand check `uterm-005-m2-secure-page-no-warning` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
+- On 2026-11-28 user02 ran the hand check `uterm-005-m2-mixed-content-warning` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files. No triangle showed on `very.badssl.com`,
+  `mixed-script.badssl.com`, or `mixed.badssl.com`. WebKit upgraded or blocked every insecure subresource, so each page
+  stayed secure. By the check's own terms that is a check that could not run, and the observer on WebKit's
+  secure-content flag stays unproven.
 
 ### M3: Tabs
 
@@ -726,6 +733,9 @@ None.
   `goForward` set the intent unconditionally, so a controller that called them would ask. See M8. The row built no
   intent-free path. It also built nothing that loads a controller's background tab, since `loadIfNeverLoaded` loads
   only the selected tab, and no hook that asks before a download, since the pane's `downloads.adopt` has none.
+- On 2026-11-28 user02 ran the hand checks `uterm-005-m3-mouse-history-buttons` and
+  `uterm-005-m3-trackpad-swipe-history` on "Give every command in a hand check a copy button, and drop the duplicate
+  launch box", with 23 uncommitted files, and both passed.
 
 ### M4: Address bar input
 
@@ -807,6 +817,11 @@ None.
 - One UI test is built and not run: the Settings row with a replaced engine. The UI test for a refused address's mark was
   retired after the row. `BrowserAddressTests` owns that contract, in the field's label, its red text, and its clearing
   on edit.
+- On 2026-11-28 user02 ran the hand check `uterm-005-m4-clicked-app-link-asks` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files. The click raised a question rather than a
+  refusal, which is what the check proves. Its expected wording was stale: UTERM-018 moved the hand-off question to the
+  window's router, which now asks "Open this link in Maps?" with "No pane in this window opens it." The check moves
+  to a UI test, since a UI test's click goes through the window server.
 
 ### M5: Website data, restore, and reopen
 
