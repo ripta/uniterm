@@ -461,13 +461,19 @@ None.
 
 **As built:**
 
-- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:)` is its entry point. It answers
-  with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane carries the
-  origin as checked after the last wait. Delivery is the caller's. No caller uses it yet, so Finder and File > Open keep
-  the old placement until M3, which waits on UTERM-062.
+- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point. It
+  answers with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane
+  carries the origin as checked after the last wait. Delivery is the caller's. The window's link delivery calls it, from
+  M2. Finder and File > Open keep the old placement, and M3 and later still wait on UTERM-062. Amended 2026-11-28; see
+  Decision Log.
 - The caller is the user or a program. A user whose origin is gone starts at the focused pane of the window that was
   key last. A program whose pane is gone is refused by name before any path is looked at, and never takes the user's
   focus, as ADR-16 P3 requires. A program's open also never hands a link to macOS.
+- A program's open never walks. `OpenWalk.programDestination` takes only the pane the program names, and only when its
+  applet is the winning type. A file also needs an applet that takes a file as its source. Otherwise a URL open is
+  refused by name, and a file open asks for a new pane beside the program's pane, which is placement and not a walk. A
+  program's open never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the
+  user's walk alone. Amended 2026-11-28; see Decision Log.
 - `MainWindowController.userCandidates(appletTypeID:in:)` holds the controller-owned-group filter, so the walk and
   UTERM-061's palette share it.
 - The pane model's `nearestOrder(from:)` and `nearest(from:among:)` hold the metric and the tie rule once. They return
@@ -506,7 +512,7 @@ None.
   It is named apart from the file call, since two overloads of one name made a file click in an async task pick the
   link call. A host with no router refuses with a message. `PaneStatusHost` binds it to its pane, so an applet cannot
   claim another origin.
-- The window routes the link as the user's, from the clicked pane. A pane route goes to the pane's applet through the
+- The window routes the link as the request's caller, the user's for a click, from the clicked pane. A pane route goes to the pane's applet through the
   new `URLTabOpening` contract in the applet kit, and the pane takes focus. A hand-off to macOS and a cancel answer as
   such. A `newPane` route cannot come from a link, so it is refused with a message.
 - `BrowserApplet.openLink(_:)` opens a tab after the selected one, selects it, loads it, and takes the keyboard only
@@ -772,6 +778,12 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   the pane closed, opens nothing, and questions on one window ask in turn. A controller's or layout seed's address for
   another app is refused, since a program's open never hands off to macOS under "Scripts and controllers". (work-queue
   best guess)
+- 2026-11-28: M1-M2 row review. M1's As built said a program's open runs the walk over panes outside controller-owned
+  groups, so it could land in a pane the user made. That broke ADR-14 and the "Scripts and controllers" decision, which
+  says a program's open never walks. The route now sends a program's open only to the pane it names, when that pane can
+  take it, and refuses it by name otherwise. A program's file open with no capable named pane still asks for a new pane
+  beside it, as placement. The M1 As built bullets on the entry point and the caller were corrected, and the M2 bullet
+  on the window's routing now says the caller is the request's. (autonomous)
 
 ## References
 

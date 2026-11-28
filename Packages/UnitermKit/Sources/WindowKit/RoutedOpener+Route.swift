@@ -40,6 +40,9 @@ extension RoutedOpener {
   /// sends the open to the focused pane of the window that was key last. A program names its
   /// pane and never borrows the user's focus, so a program whose pane is gone is refused before
   /// any path is looked at. A program also never hands a link to macOS.
+  ///
+  /// A program's open never walks. It lands in the pane it names when that pane can take it, and
+  /// is refused otherwise, so it never reaches a pane the user made by position.
   public func route(
     _ target: URL, from anchor: RouteAnchor?, caller: OpenCaller = .user,
     lifetime: LinkLifetime? = nil
@@ -96,7 +99,8 @@ extension RoutedOpener {
     }
 
     if let origin,
-      let pane = OpenWalk.destination(appletTypeID: typeID, kind: .file, from: origin)
+      let pane = OpenWalk.destination(
+        appletTypeID: typeID, kind: .file, from: origin, caller: caller)
     {
       return .pane(RouteAnchor(controller: origin.controller, pane: pane))
     }
@@ -117,7 +121,8 @@ extension RoutedOpener {
 
     if let typeID = SchemeRouter.appletTypeID(forScheme: scheme, in: declarations),
       let origin,
-      let pane = OpenWalk.destination(appletTypeID: typeID, kind: .url, from: origin)
+      let pane = OpenWalk.destination(
+        appletTypeID: typeID, kind: .url, from: origin, caller: caller)
     {
       return .pane(RouteAnchor(controller: origin.controller, pane: pane))
     }

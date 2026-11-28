@@ -62,4 +62,28 @@ enum OpenWalk {
       kind == .url || controller.paneArea.applet(for: pane) is any SourceReplacing
     }
   }
+
+  /// The pane a program's open lands in. A program never walks, so the only candidate is the pane
+  /// it names. That pane takes the open when its applet is the winning type, and a file also needs
+  /// an applet that takes a file as its source. A pane the user made is never reached by position.
+  static func programDestination(
+    appletTypeID: String, kind: OpenWalkKind, from origin: RouteAnchor
+  ) -> NodeID? {
+    let applet = origin.controller.paneArea.applet(for: origin.pane)
+
+    guard applet?.typeID == appletTypeID else { return nil }
+    guard kind == .url || applet is any SourceReplacing else { return nil }
+
+    return origin.pane
+  }
+
+  /// The destination for either caller. The user's open walks outward. A program's open does not.
+  static func destination(
+    appletTypeID: String, kind: OpenWalkKind, from origin: RouteAnchor, caller: OpenCaller
+  ) -> NodeID? {
+    switch caller {
+    case .user: return destination(appletTypeID: appletTypeID, kind: kind, from: origin)
+    case .program: return programDestination(appletTypeID: appletTypeID, kind: kind, from: origin)
+    }
+  }
 }

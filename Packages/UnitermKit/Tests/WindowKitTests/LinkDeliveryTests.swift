@@ -324,4 +324,87 @@ final class LinkDeliveryTests: XCTestCase {
     XCTAssertEqual(outcomes, [.opened, .cancelled])
     XCTAssertEqual(fixture.handoff.opened, [web])
   }
+
+  /// Posts the window's own copy of one refused link and returns what the window's bar holds
+  /// afterward. A message that took a turn on the bar is on `display`. The restore notices never do.
+  private func assertPosted(
+    _ text: String, in controller: MainWindowController, since before: Int,
+    file: StaticString = #filePath, line: UInt = #line
+  ) {
+    let center = controller.statusCenter
+    let added = Array(center.history.dropFirst(before))
+
+    XCTAssertEqual(added.map(\.text), [text], file: file, line: line)
+    XCTAssertEqual(added.map(\.level), [.warning], file: file, line: line)
+    XCTAssertEqual(added.map(\.source), [.uniterm], file: file, line: line)
+    XCTAssertEqual(center.display?.message.text, text, file: file, line: line)
+  }
+
+  /// Catches a refused link that tells the user nothing. A scheme no app opens is refused from a
+  /// pane click, and the window's bar takes one normal warning that names the scheme.
+  func testALinkNoAppOpensPostsOneWarningOnTheBar() async throws {
+    let controller = try fixture.window()
+    let before = controller.statusCenter.history.count
+    let target = try XCTUnwrap(URL(string: "ssh://host.example"))
+
+    fixture.handoff.app = nil
+
+    let outcome = try await click(target, in: controller, from: controller.focusedPane)
+
+    XCTAssertEqual(outcome, .refused)
+    assertPosted("No app opens ssh links.", in: controller, since: before)
+  }
+
+  /// Catches a hand-off that fails after the user said yes, in silence.
+  func testAHandOffThatFailsPostsOneWarningOnTheBar() async throws {
+    let controller = try fixture.window()
+    let before = controller.statusCenter.history.count
+
+    fixture.handoff.succeeds = false
+
+    let outcome = try await click(web, in: controller, from: controller.focusedPane)
+
+    XCTAssertEqual(outcome, .refused)
+    assertPosted("Fixture Browser could not open the link.", in: controller, since: before)
+  }
+
+  /// Catches a file address that opens nothing and says nothing. The router answers with a new
+  /// pane, which a link never takes, so the window says it did not open the address.
+  func testAFileLinkThatWantsANewPanePostsOneWarningOnTheBar() async throws {
+    let controller = try fixture.window()
+    let before = controller.statusCenter.history.count
+    let file = try fixture.textFile("a.txt")
+
+    let outcome = try await click(file, in: controller, from: controller.focusedPane)
+
+    XCTAssertEqual(outcome, .refused)
+    assertPosted("uniterm did not open \(file.absoluteString).", in: controller, since: before)
+  }
+
+  /// Catches a chosen pane that cannot take the link, such as one that closed or changed applet
+  /// since the walk, and refuses without a word.
+  func testAPaneThatCannotTakeTheLinkPostsOneWarningOnTheBar() async throws {
+    fixture.box.browserTakesNoLinks = true
+
+    let controller = try fixture.window(first: "browser")
+    let before = controller.statusCenter.history.count
+
+    let outcome = try await click(web, in: controller, from: controller.focusedPane)
+
+    XCTAssertEqual(outcome, .refused)
+    assertPosted("No pane could take the link.", in: controller, since: before)
+  }
+
+  /// Catches a window with no router that refuses without saying why.
+  func testAWindowWithNoRouterPostsOneWarningOnTheBar() async throws {
+    let controller = try fixture.window()
+    let before = controller.statusCenter.history.count
+
+    fixture.windows.routedOpener = nil
+
+    let outcome = try await click(web, in: controller, from: controller.focusedPane)
+
+    XCTAssertEqual(outcome, .refused)
+    assertPosted("uniterm cannot open links from this pane.", in: controller, since: before)
+  }
 }

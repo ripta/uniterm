@@ -28,6 +28,9 @@ final class RecordingHandoff: SystemHandoff {
 @MainActor
 final class WalkBox {
   var type = "origin"
+
+  /// Makes a `browser` pane that cannot take a link, so delivery to it fails.
+  var browserTakesNoLinks = false
   var asked: [CloseConfirmation] = []
   var answer = true
   var chooserAnswer: String?
@@ -94,7 +97,8 @@ final class WalkFixture {
     let box = box
 
     let makeApplet: AppletFactory = { _, _ in
-      let applet = box.type == "browser" ? LinkFakeApplet() : FakeApplet()
+      let takesLinks = box.type == "browser" && !box.browserTakesNoLinks
+      let applet = takesLinks ? LinkFakeApplet() : FakeApplet()
       applet.typeID = box.type
       return applet
     }
@@ -581,5 +585,33 @@ final class OpenWalkTests: XCTestCase {
       link, from: anchor(browser, browser.focusedPane), caller: .program)
 
     XCTAssertEqual(fixture.landed(ok)?.pane, browser.focusedPane)
+  }
+
+  /// Catches a program's open that walks to a pane the user made. The program's own pane is not a
+  /// browser, and a user's browser sits right beside it. The open is refused by name, and the
+  /// browser is not reached. The user's open from the same pane still walks to that browser.
+  func testAProgramsOpenNeverWalksToAUsersPane() async throws {
+    let controller = try fixture.window(first: "origin")
+    let origin = controller.focusedPane
+    let users = try fixture.add("browser", to: controller, from: origin)
+
+    let program = await fixture.opener.route(
+      link, from: anchor(controller, origin), caller: .program)
+
+    guard case .refused(let message) = program else { return XCTFail("got \(program)") }
+
+    XCTAssertEqual(message, "No pane opens https links.")
+    XCTAssertEqual(fixture.box.asked.count, 0)
+    XCTAssertEqual(fixture.handoff.opened, [])
+
+    let user = await fixture.opener.route(link, from: anchor(controller, origin))
+
+    XCTAssertEqual(fixture.landed(user)?.pane, users)
+
+    let other = try fixture.add("browser", to: controller, from: users)
+    let named = await fixture.opener.route(link, from: anchor(controller, users), caller: .program)
+
+    XCTAssertEqual(fixture.landed(named)?.pane, users)
+    XCTAssertNotEqual(fixture.landed(named)?.pane, other)
   }
 }

@@ -128,3 +128,31 @@ run.
 
 - A web link in a PDF or Markdown with a browser beside it opens a tab there. With no browser, it asks first.
 - A Cmd-click in a browser pane opens a selected tab in that pane.
+
+## Row review
+
+- Reviewer, over the row's range: no correctness or security defect. UTERM-061 and UTERM-064 can build on the shared
+  rule.
+  - CONFIRMED, fixed: no test proved that a router-refused link from a pane click posts a normal message turn on the
+    window's bar. New `LinkDeliveryTests` cover all five window-posted link messages. Each checks the history entry,
+    the warning level, and that the message is shown, not only marked unseen.
+  - Fixed: M1's As built still said nothing calls `route`. M2's said every link is routed as the user's. Both now match
+    the code.
+  - Noted for UTERM-064: `userCandidates` filters controller-owned groups, and the script path filters by authority.
+    UTERM-064 must choose one on purpose.
+- adr-impact, over the range: PLAUSIBLE ADR-14 conflict, fixed. A program caller still ran the walk, so its open could
+  land in a pane the user made. UTERM-018's "Scripts and controllers" says a program's open never walks. A program's
+  open now goes only to its own anchor pane, or is refused by name, with no hand-off. The new test failed with the walk
+  restored. A program's file open with no capable pane still opens a new pane beside its own. That follows the user's
+  2026-11-22 exception that a script open may make a pane.
+
+### Row checks
+
+- `caffeinate -dimsu make test-app`: 234 tests, 2 failures, both in `LaunchServicesOpenUITests`. The UTERM-054 row
+  review hit the same failures. They reproduced in filtered reruns, even after the first hand-check instance exited.
+  - Root cause: a test-harness bug, found along the way. The tests sent their open to the first running app with the
+    bundle ID `dev.uniterm.app`. The user's hand-check build, `.build/hand-checks/_app/uniterm.app`, was running too, so
+    the event reached that app. The app under test logged no open event. The product path was unchanged.
+  - Fixed in its own commit, "Send the Launch Services UI tests' open to the app under test". The tests now pick the
+    instance launched from the test build's own bundle. Both pass with the hand-check instance still running.
+- After the row fixes: `caffeinate -dimsu make test-package` passes 3726 tests, 10 skipped, 0 failures, in 352 s.
