@@ -722,4 +722,460 @@ final class ImageViewerUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(segment(1, in: window), timeout: 10) { $0.hasSuffix("%") })
     attachScreenshot("image viewer, driven by a script", of: window)
   }
+
+  // MARK: Actual Size, pixel for pixel
+
+  /// The fine-detail chart: black and white only, so the display's color matching cannot move a
+  /// level far from 0 or 255. The top left quarter is a one-pixel checkerboard, the top right
+  /// one-pixel vertical lines, the bottom left one-pixel horizontal lines, and the bottom right a
+  /// checkerboard again. A white 24-pixel square has its top left corner at the center pixel.
+  ///
+  /// Nowhere else does a white 3 by 3 block occur: a checkerboard has no two whites side by side,
+  /// vertical lines have none in a row, and horizontal lines have none in a column.
+  private static func detailLevel(x: Int, y: Int, size: Int) -> UInt8 {
+    let center = size / 2
+
+    if (center..<center + 24).contains(x), (center..<center + 24).contains(y) { return 255 }
+
+    let white: Bool
+
+    switch (x < center, y < center) {
+    case (true, true), (false, false): white = (x + y) % 2 == 0
+    case (false, true): white = x % 2 == 0
+    case (true, false): white = y % 2 == 0
+    }
+
+    return white ? 255 : 0
+  }
+
+  private func writeDetailChart(_ name: String, size: Int, dpi: Double, in folder: URL) throws
+    -> URL
+  {
+    var bytes = [UInt8](repeating: 255, count: size * size * 4)
+
+    for y in 0..<size {
+      for x in 0..<size {
+        let level = Self.detailLevel(x: x, y: y, size: size)
+        let at = (y * size + x) * 4
+
+        bytes[at] = level
+        bytes[at + 1] = level
+        bytes[at + 2] = level
+      }
+    }
+
+    let picture = CGImage(
+      width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+      provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil,
+      shouldInterpolate: false, intent: .defaultIntent)!
+
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(
+      data, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(
+      destination, picture,
+      [kCGImagePropertyDPIWidth: dpi, kCGImagePropertyDPIHeight: dpi] as CFDictionary)
+    CGImageDestinationFinalize(destination)
+
+    let file = folder.appendingPathComponent(name)
+    try (data as Data).write(to: file)
+
+    return file
+  }
+
+  /// The levels of a screenshot, one byte a device pixel, from its red channel in sRGB.
+  private func levels(of screenshot: XCUIScreenshot) throws -> (
+    bytes: [UInt8], width: Int, height: Int
+  ) {
+    let image = try XCTUnwrap(
+      screenshot.image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+    let context = try XCTUnwrap(
+      CGContext(
+        data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8,
+        bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+
+    context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+
+    let red = stride(from: 0, to: pixels.count, by: 4).map { pixels[$0] }
+
+    return (red, image.width, image.height)
+  }
+
+  /// How far a screenshot of the pane is from the chart drawn one to one, or why it cannot be
+  /// compared. The marker square fixes where the chart sits. Every pixel within 256 device pixels
+  /// of it must then be the chart's own level: below 64 for black and above 191 for white. A
+  /// resampled draw turns the one-pixel patterns gray, and a draw at another scale breaks them.
+  private func detailMismatch(of pane: XCUIElement, size: Int) throws -> String? {
+    let (shot, width, height) = try levels(of: pane.screenshot())
+
+    func white(_ x: Int, _ y: Int) -> Bool { shot[y * width + x] > 191 }
+
+    var marker: (x: Int, y: Int)?
+
+    search: for y in 0..<(height - 2) {
+      for x in 0..<(width - 2) where white(x, y) {
+        if (0..<3).allSatisfy({ dy in (0..<3).allSatisfy { dx in white(x + dx, y + dy) } }) {
+          marker = (x, y)
+          break search
+        }
+      }
+    }
+
+    guard let marker else { return "no marker square in the pane" }
+
+    let center = size / 2
+    let reach = 256
+    let margin = 4
+    var wrong = 0
+    var gray = 0
+    var first: String?
+
+    for y in max(margin, marker.y - reach)..<min(height - margin, marker.y + reach) {
+      for x in max(margin, marker.x - reach)..<min(width - margin, marker.x + reach) {
+        let level = shot[y * width + x]
+        let expected = Self.detailLevel(
+          x: x - marker.x + center, y: y - marker.y + center, size: size)
+
+        if level >= 64, level <= 191 { gray += 1 }
+
+        if (level > 127) != (expected > 127) {
+          wrong += 1
+          if first == nil { first = "(\(x), \(y)) is \(level), the chart has \(expected)" }
+        }
+      }
+    }
+
+    guard wrong > 0 || gray > 0 else { return nil }
+
+    return "\(wrong) pixels differ from the chart and \(gray) are gray. First: \(first ?? "none")"
+  }
+
+  /// Catches Actual Size drawing an image other than one image pixel to one device pixel: a
+  /// blurred or resampled draw, a draw at the wrong scale, or a half-pixel offset that smears
+  /// every line. The chart's resolution is 72 dots per inch times the screen's backing scale, so
+  /// Actual Size means one image pixel per device pixel on this screen. A screenshot of the pane
+  /// at 100% must then match the chart pixel for pixel around its marker. Tiles replace a softer
+  /// first draw as they decode, so the comparison waits for them.
+  func testActualSizeDrawsOneImagePixelToOneDevicePixel() throws {
+    let backing = try XCTUnwrap(NSScreen.screens.first?.backingScaleFactor)
+    let size = 2400
+    let file = try writeDetailChart(
+      "detail.png", size: size, dpi: 72 * Double(backing), in: try makeFolder())
+
+    try plantViewer(path: file.path, kind: "file", current: "detail.png")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(waitFor(segment(0, in: window), timeout: 20) { $0.contains("\u{00D7}") })
+
+    let pane = viewer(in: window)
+    let measured =
+      CGFloat(
+        try XCTUnwrap(
+          pane.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        )
+        .width) / pane.frame.width
+
+    XCTAssertEqual(
+      measured, backing, accuracy: 0.01,
+      "the window is on a screen of another scale than the chart was made for")
+
+    // A click near a corner keeps the pointer off the region the comparison reads.
+    pane.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.05)).click()
+    app.typeKey("0", modifierFlags: .command)
+    XCTAssertTrue(waitFor(segment(1, in: window), timeout: 10) { $0 == "100%" })
+
+    var mismatch: String? = "never compared"
+
+    _ = pollUntil(timeout: 20) {
+      do {
+        mismatch = try detailMismatch(of: pane, size: size)
+      } catch {
+        mismatch = "the screenshot could not be read: \(error)"
+      }
+
+      return mismatch == nil
+    }
+
+    XCTAssertNil(mismatch, "Actual Size is not one image pixel to one device pixel")
+    attachScreenshot("image viewer, actual size detail", of: pane)
+  }
+
+  // MARK: A pane a script drives
+
+  /// One slide: a numbered title, and small text at the center that is readable only once the
+  /// slide shows at actual size.
+  private func writeSlide(_ number: Int, in folder: URL) throws {
+    let width = 1600
+    let height = 1000
+    let context = CGContext(
+      data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let tints: [(CGFloat, CGFloat, CGFloat)] = [(0.85, 0.9, 1), (0.85, 1, 0.85), (1, 0.9, 0.8)]
+    let tint = tints[(number - 1) % tints.count]
+
+    context.setFillColor(red: tint.0, green: tint.1, blue: tint.2, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+
+    func draw(_ text: String, size: CGFloat, at point: CGPoint) {
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(
+          string: text,
+          attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName(
+              "Helvetica-Bold" as CFString, size, nil),
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(
+              gray: 0.1, alpha: 1),
+          ]))
+      let bounds = CTLineGetImageBounds(line, context)
+
+      context.textPosition = CGPoint(x: point.x - bounds.width / 2, y: point.y)
+      CTLineDraw(line, context)
+    }
+
+    draw("SLIDE \(number)", size: 200, at: CGPoint(x: width / 2, y: 650))
+    draw("center detail \(number)", size: 14, at: CGPoint(x: width / 2, y: 480))
+
+    let data = NSMutableData()
+    let destination = CGImageDestinationCreateWithData(
+      data, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+    CGImageDestinationFinalize(destination)
+
+    try (data as Data).write(to: folder.appendingPathComponent("\(number).png"))
+  }
+
+  /// Whether any status bar segment reads `text`.
+  private func anySegment(in window: XCUIElement, reads text: String) -> Bool {
+    window.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH 'status-applet-'"))
+      .allElementsBoundByIndex.contains { ($0.value as? String) == text }
+  }
+
+  /// Catches a scripted step that answers without changing the pane, a reply that disagrees with
+  /// it, and a script-driven pane that stops answering the keyboard once the script ends.
+  ///
+  /// A script drives an image pane one command at a time, and the test keeps a screenshot after
+  /// each command lands, for a person to judge that each one shows on screen. The script pauses
+  /// after each reply, and the test takes its screenshot once the reply is in the output file. The
+  /// replies are checked here: each step names its index and the count, and a step past the end
+  /// stays on the last slide. After the script ends, the pane still takes the arrow keys, the zoom
+  /// keys, and a scroll by hand, and the terminal still takes typing.
+  func testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand() throws {
+    let check = "uterm-006-m4-script-driven-pane"
+    let command = try bundledCommand()
+    let folder = try makeFolder()
+
+    for number in 1...3 { try writeSlide(number, in: folder) }
+
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    enableRemoteControl(pane: 1, in: app)
+
+    let script = scratch + "-drive.janet"
+    let shell = scratch + "-drive.sh"
+    let errors = scratch + "-drive.err"
+    let status = scratch + "-drive.status"
+    let output = status + ".out"
+
+    let steps: [(label: String, shot: String, name: String, arguments: String)] = [
+      ("show the slides folder", "show", "show", #"{:path "\#(folder.path)"}"#),
+      ("next image", "next-1", "next", "{}"),
+      ("next image", "next-2", "next", "{}"),
+      ("next image at the end", "next-at-end", "next", "{}"),
+      ("zoom to actual size", "zoom-actual", "zoom", #"{:to "actual"}"#),
+      ("zoom to twice actual size", "zoom-twice", "zoom", "{:scale 2}"),
+      ("zoom to fit", "zoom-fit", "zoom", #"{:to "fit"}"#),
+      ("first image", "first", "first", "{}"),
+      ("last image", "last", "last", "{}"),
+      ("previous image", "previous", "previous", "{}"),
+    ]
+
+    let calls = steps.enumerated().map { index, step in
+      #"(step \#(index) "\#(step.label)" :\#(step.name) \#(step.arguments))"#
+    }
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Image Driver"}
+        {:kind :pane-control}
+        {:kind :path-read :directories ["\(folder.path)"]})
+
+      (import uniterm)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          {:window (me :window) :pane (me :pane)}
+          {:split :row
+           :children [{:pane (me :pane)}
+                      {:open :image-viewer :control :remote-controlled :weight 2}]}))
+
+      (def [_ viewer] (layout :panes))
+
+      (defn send [name arguments]
+        (def [ok result] (protect (uniterm/send-command viewer :image-viewer [0 0] name arguments)))
+
+        (unless ok
+          (error (if (struct? result)
+                   (string name " failed: " (get result :kind) ": " (get result :message))
+                   (string name " failed: " result))))
+
+        result)
+
+      (defn step [number label name arguments]
+        (def handle (send name arguments))
+        (def reply (send :wait {:handle (handle :handle) :timeout-ms 20000}))
+
+        (defn field [key] (let [value (get reply key)] (if (nil? value) "-" value)))
+
+        (print "step " number " " (field :state) " " (field :index) " " (field :count))
+        (flush)
+        (os/sleep 3))
+
+      \(calls.joined(separator: "\n"))
+      (print "done")
+      (flush)
+      """, to: script)
+
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run --socket "\(testSocket)" "\(script)" > "\(output)" 2> "\(errors)"
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      printf '\\033[H\\033[2J\\033[3J'
+      echo "exit=$code" > "\(status)"
+      """, to: shell)
+
+    defer {
+      for path in [script, shell, errors, status, output] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no image viewer pane")
+
+    func replyLine(_ number: Int) -> String? {
+      let text = (try? String(contentsOfFile: output, encoding: .utf8)) ?? ""
+
+      return text.split(separator: "\n").first { $0.hasPrefix("step \(number) ") }.map(String.init)
+    }
+
+    var replies: [String] = []
+
+    for (number, step) in steps.enumerated() {
+      var line: String?
+
+      guard
+        pollUntil(
+          timeout: 40,
+          {
+            line = replyLine(number)
+            return line != nil
+          }), let line
+      else {
+        XCTFail(
+          "no reply for \(step.label). \((try? String(contentsOfFile: errors, encoding: .utf8)) ?? "")"
+        )
+        break
+      }
+
+      replies.append(line)
+
+      // The reply settles when the pane does, and drawing follows within a frame or two.
+      Thread.sleep(forTimeInterval: 0.5)
+      XCTAssertTrue(waitForForeground(app, activating: true), "uniterm was not frontmost")
+
+      if number == 0 {
+        XCTAssertGreaterThanOrEqual(
+          window.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-control-'"))
+            .count, 2, "the image pane shows no control badge while the script runs")
+      }
+
+      keepForReview(
+        window, check: check, name: "\(String(format: "%02d", number + 1))-\(step.shot)")
+    }
+
+    let result = try XCTUnwrap(waitForFile(status), "the shell never finished the script")
+    let errorText = (try? String(contentsOfFile: errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errorText)
+    XCTAssertFalse(errorText.contains("failed"), errorText)
+
+    // A zoom answers with its own fields and no index, which the script prints as a dash.
+    XCTAssertEqual(
+      replies,
+      [
+        "step 0 shown 0 3", "step 1 shown 1 3", "step 2 shown 2 3", "step 3 shown 2 3",
+        "step 4 done - -", "step 5 done - -", "step 6 done - -",
+        "step 7 shown 0 3", "step 8 shown 2 3", "step 9 shown 1 3",
+      ])
+
+    viewer(in: window).click()
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { anySegment(in: window, reads: "3 of 3") },
+      "Right Arrow did not step to the third slide after the script ended")
+    keepForReview(window, check: check, name: "11-by-hand-right-arrow")
+
+    app.typeKey("0", modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { anySegment(in: window, reads: "100%") },
+      "Cmd-0 did not show actual size after the script ended")
+
+    let pane = viewer(in: window)
+    var before = pane.screenshot().pngRepresentation
+
+    // Tiles sharpen after a zoom, so wait for two captures in a row to agree before scrolling.
+    _ = pollUntil(timeout: 10) {
+      let next = pane.screenshot().pngRepresentation
+      defer { before = next }
+      return next == before
+    }
+
+    sendWheel(deltaY: 100, at: pane, in: window)
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { pane.screenshot().pngRepresentation != before },
+      "a scroll by hand did not move the zoomed slide")
+    keepForReview(window, check: check, name: "12-by-hand-actual-size-scrolled")
+
+    app.typeKey("9", modifierFlags: .command)
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { !anySegment(in: window, reads: "100%") },
+      "Cmd-9 did not fit the slide again")
+    keepForReview(window, check: check, name: "13-by-hand-fit")
+
+    terminal.click()
+
+    let focused = NSPredicate(format: "hasKeyboardFocus == true")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { focused.evaluate(with: terminal) },
+      "a click on the terminal did not give it the keyboard. \(focusReport(app))")
+
+    // The shell's answer, 42, appears nowhere in the typed line, so only the shell can match.
+    app.typeText("echo \"STILL:$((6*7)):\"\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 10) { $0.contains("STILL:42:") },
+      "the terminal did not take typing after the script ended. \(focusReport(app)) "
+        + "The terminal shows: \(String(describing: terminal.value))")
+  }
 }

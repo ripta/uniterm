@@ -763,4 +763,323 @@ final class TextViewerUITests: UnitermUITestCase {
       focused.evaluate(with: terminal), "the keyboard did not stay in the terminal")
     attachScreenshot("text viewer, notes sent by a script", of: window, in: app)
   }
+
+  // MARK: Real RTF and Word files
+
+  private func textValue(in window: XCUIElement) -> String {
+    (window.descendants(matching: .any)["text-viewer-text"].value as? String) ?? ""
+  }
+
+  /// Opens a real heading document and checks the pane against what the system reader in this
+  /// process makes of the same bytes: every line in order, one placeholder for each picture, and
+  /// the headings in the sidebar with their levels, or Show Contents off when there are none.
+  ///
+  /// On the macOS this was written on, the system RTF and Word readers return no picture and no
+  /// heading level for these files, nor for any other file tried. Then the test proves the
+  /// known-limit result: the text arrives whole, no message shows, and no contents are invented
+  /// from the large bold heading lines. Once a macOS reader returns them, the same test proves
+  /// that uniterm carries them to the screen.
+  private func checkRealHeadingDocument(
+    _ name: String, data: Data, type: NSAttributedString.DocumentType
+  ) throws {
+    let file = try makeFolder().appendingPathComponent(name)
+    try data.write(to: file)
+    let reading = try TextViewerRealDocuments.systemReading(of: data, as: type)
+
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no text viewer pane")
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 30) { $0.hasSuffix(" characters") },
+      "the \(name) never showed. The sandboxed helper may not have started.")
+
+    let shown = textValue(in: window)
+    var cursor = shown.startIndex
+
+    for paragraph in TextViewerRealDocuments.headingDocument where paragraph.level != nil {
+      guard let found = shown.range(of: paragraph.text, range: cursor..<shown.endIndex) else {
+        XCTFail("\(name): \"\(paragraph.text)\" is missing or out of order")
+        break
+      }
+
+      cursor = found.upperBound
+    }
+
+    XCTAssertEqual(
+      shown.filter { $0 == "\u{FFFC}" }.count, reading.pictures,
+      "\(name): the pane shows a different number of pictures than the system reader returned")
+    XCTAssertFalse(
+      window.descendants(matching: .any)["text-viewer-message"].exists,
+      "\(name): the pane shows a message over the document")
+
+    let toggle = menuItem("Show Contents", under: "View", in: app)
+
+    guard !reading.headings.isEmpty else {
+      XCTAssertFalse(
+        toggle.isEnabled, "\(name): the reader gave no heading levels, yet Show Contents is on")
+      app.typeKey(.escape, modifierFlags: [])
+
+      return
+    }
+
+    XCTAssertTrue(
+      toggle.isEnabled, "\(name): the reader gave heading levels, yet Show Contents is off")
+    toggle.click()
+
+    let table = window.tables["text-viewer-contents"]
+    var entries: [XCUIElement] = []
+
+    for (index, heading) in reading.headings.enumerated() {
+      let entry = table.staticTexts[heading.title]
+
+      XCTAssertTrue(entry.appears(timeout: 10), "\(name): no sidebar entry \"\(heading.title)\"")
+      entries.append(entry)
+
+      if index > 0 {
+        XCTAssertGreaterThan(
+          entry.frame.minY, entries[index - 1].frame.minY, "\(name): the entries are out of order")
+      }
+    }
+
+    for (index, heading) in reading.headings.enumerated() where index > 0 {
+      let previous = reading.headings[index - 1]
+
+      guard previous.level != heading.level else { continue }
+
+      XCTAssertEqual(
+        heading.level > previous.level, entries[index].frame.minX > entries[index - 1].frame.minX,
+        "\(name): \"\(heading.title)\" is not shown at its level")
+    }
+
+    let text = window.descendants(matching: .any)["text-viewer-text"]
+    let top = text.frame.minY
+
+    entries[entries.count - 1].click()
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { text.frame.minY < top - 50 },
+      "\(name): choosing the last heading did not scroll down")
+
+    let low = text.frame.minY
+
+    if entries.count > 1 {
+      entries[entries.count - 2].click()
+      XCTAssertTrue(
+        pollUntil(timeout: 5) { text.frame.minY > low + 50 },
+        "\(name): choosing an earlier heading did not scroll back up")
+    }
+
+    menuItem("Show Contents", under: "View", in: app).click()
+    XCTAssertTrue(
+      waitUntilGone(table, timeout: 5), "\(name): Show Contents did not hide the sidebar")
+  }
+
+  /// Catches a real RTF file whose text, picture, or headings go missing or come out wrong on
+  /// the way through the sandboxed helper. The file is RTF written as text, with `\outlinelevel`
+  /// headings and a `\pngblip` picture. The expected picture count and headings come from the
+  /// system reader in the test process.
+  func testARealRTFShowsThePictureAndHeadingsTheSystemReaderFinds() throws {
+    try checkRealHeadingDocument(
+      "picture-headings.rtf", data: TextViewerRealDocuments.headingRTF(), type: .rtf)
+  }
+
+  /// Catches a real Word file whose text, picture, or headings go missing or come out wrong on
+  /// the way through the sandboxed helper. The file is a zip of Office Open XML parts, with Word's
+  /// `Heading1` and `Heading2` styles and an inline drawing. The expected picture count and
+  /// headings come from the system reader in the test process.
+  func testARealWordFileShowsThePictureAndHeadingsTheSystemReaderFinds() throws {
+    try checkRealHeadingDocument(
+      "picture-headings.docx", data: TextViewerRealDocuments.headingDOCX(), type: .officeOpenXML)
+  }
+
+  // MARK: Find in a real RTF file
+
+  /// Nine numbered lines with known match counts under the viewer's case- and diacritic-blind
+  /// matching, where a match may sit inside a longer word. Counted by hand: `lantern` 5, on lines
+  /// 1, 2, 3, 4, and 9; `harbor` 3, on lines 5, 6, and 8; `cafe` 3, once on line 6 as `café` and
+  /// twice on line 7.
+  private static let findSample = [
+    "Find sample",
+    "1. The lantern hung by the door.",
+    "2. A second Lantern swung in the wind.",
+    "3. LANTERN OIL was kept in the shed.",
+    "4. Two lanterns lit the path.",
+    "5. The harbor was quiet at dawn.",
+    "6. We met at the caf\u{e9} near the harbor.",
+    "7. The CAFE opened late, and the Cafe closed early.",
+    "8. A boat left the harbor at noon.",
+    "9. The last lantern went out.",
+  ]
+
+  private func openFindSample(lines: [String], points: Int) throws -> (XCUIApplication, XCUIElement)
+  {
+    let file = try makeFolder().appendingPathComponent("find-sample.rtf")
+    try TextViewerRealDocuments.linesRTF(lines, points: points).write(to: file)
+
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no text viewer pane")
+    XCTAssertTrue(waitFor(segment(0, in: window), timeout: 20) { $0.hasSuffix(" characters") })
+
+    return (app, window)
+  }
+
+  private func findMenuItem(_ title: String, in app: XCUIApplication) -> XCUIElement {
+    let bar = app.menuBars
+    bar.menuBarItems["Edit"].click()
+
+    let find = bar.menuItems["Find"]
+    XCTAssertTrue(waitUntilHittable(find), "no Edit > Find on screen. \(focusReport(app))")
+    find.click()
+
+    return bar.menuItems[title]
+  }
+
+  /// Catches a find bar that does not drive the RTF engine the way it drives the others: a count
+  /// that is off, a step that skips or does not wrap, menu items or chevrons that do not step, and
+  /// matching that minds case or accents. The counts come from the fixture's lines, counted by
+  /// hand. Matches are numbered in document order, so `n of 5` names the line the current match
+  /// is on.
+  ///
+  /// The match highlights are temporary layout attributes, which accessibility does not expose,
+  /// so their colors and their removal on Escape are not checked here.
+  func testFindStepsWrapsAndIgnoresCaseAndAccentsInARealRTF() throws {
+    let (app, window) = try openFindSample(lines: Self.findSample, points: 13)
+    let count = findCount(in: window)
+    let field = findField(in: window)
+
+    window.descendants(matching: .any)["text-viewer-text"].click()
+    app.typeKey("f", modifierFlags: .command)
+
+    XCTAssertTrue(field.appears(timeout: 5), "Cmd-F opened no find bar")
+    XCTAssertEqual(field.placeholderValue, "Find in document")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) {
+        NSPredicate(format: "hasKeyboardFocus == true").evaluate(with: field)
+      },
+      "Cmd-F left the keyboard outside the find field")
+
+    app.typeText("lantern")
+    XCTAssertTrue(
+      waitFor(count, timeout: 20) { $0 == "1 of 5" }, "lantern: \(String(describing: count.value))")
+
+    for expected in ["2 of 5", "3 of 5", "4 of 5", "5 of 5", "1 of 5"] {
+      app.typeKey("g", modifierFlags: .command)
+      XCTAssertTrue(
+        waitFor(count, timeout: 5) { $0 == expected },
+        "Cmd-G: wanted \(expected), got \(String(describing: count.value))")
+    }
+
+    app.typeKey("g", modifierFlags: [.command, .shift])
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "5 of 5" }, "Cmd-Shift-G did not wrap back")
+
+    findMenuItem("Find Next", in: app).click()
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "1 of 5" }, "Edit > Find > Find Next")
+
+    findMenuItem("Find Previous", in: app).click()
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "5 of 5" }, "Edit > Find > Find Previous")
+
+    let next = window.buttons["text-viewer-find-next"]
+    let previous = window.buttons["text-viewer-find-previous"]
+
+    next.click()
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "1 of 5" }, "the down chevron")
+
+    previous.click()
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "5 of 5" }, "the up chevron")
+
+    field.click()
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("cafe")
+    XCTAssertTrue(
+      waitFor(count, timeout: 20) { $0 == "1 of 3" },
+      "cafe matched other than café, CAFE, and Cafe: \(String(describing: count.value))")
+
+    app.typeKey("a", modifierFlags: .command)
+    app.typeText("zebra")
+    XCTAssertTrue(waitFor(count, timeout: 20) { $0 == "No matches" })
+    XCTAssertFalse(next.isEnabled, "the down chevron is on with no matches")
+    XCTAssertFalse(previous.isEnabled, "the up chevron is on with no matches")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(field, timeout: 5), "Escape left the find bar")
+  }
+
+  /// Catches Use Selection for Find in an RTF that ignores which occurrence is selected, takes
+  /// more than the selection's first line, or moves the keyboard into the find field.
+  ///
+  /// XCUITest cannot find a word in a text view, so every line starts with its target word, in
+  /// one 30-point font with no spacing between lines. A line's place then follows from the font's
+  /// line height and the text view's inset, measured in this process. `Harbor` starts three lines.
+  /// Selecting the second makes `2 of 3` current, which a pane that always starts at the first
+  /// match would show as `1 of 3`.
+  func testUseSelectionForFindInARealRTFMakesTheSelectedMatchCurrent() throws {
+    let lines = [
+      "Harbor lights were low tonight.",
+      "Harbor boats came home late.",
+      "Harbor fog rolled in at dawn.",
+      "Lantern one hung by the door.",
+      "Lantern two swung in the wind.",
+    ]
+    let points: CGFloat = 30
+    let font = try XCTUnwrap(NSFont(name: "Helvetica", size: points))
+    let lineHeight = NSLayoutManager().defaultLineHeight(for: font)
+    let (app, window) = try openFindSample(lines: lines, points: Int(points))
+    let text = window.descendants(matching: .any)["text-viewer-text"]
+    let field = findField(in: window)
+    let count = findCount(in: window)
+    let focused = NSPredicate(format: "hasKeyboardFocus == true")
+
+    // The text view's inset is 24 by 20 points, and a line fragment pads 5 points on each side.
+    func point(line: Int, x: CGFloat) -> XCUICoordinate {
+      text.coordinate(withNormalizedOffset: .zero).withOffset(
+        CGVector(dx: 29 + x, dy: 20 + (CGFloat(line) + 0.5) * lineHeight))
+    }
+
+    // A first click focuses the pane, so the double-click lands whole in the text.
+    point(line: 2, x: 30).click()
+    point(line: 1, x: 30).doubleClick()
+    app.typeKey("e", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(field, timeout: 10) { $0 == "Harbor" },
+      "Cmd-E put \(String(describing: field.value)) in the field")
+    XCTAssertTrue(
+      waitFor(count, timeout: 20) { $0 == "2 of 3" },
+      "the selected Harbor is not current: \(String(describing: count.value))")
+    XCTAssertFalse(focused.evaluate(with: field), "Cmd-E moved the keyboard into the find field")
+    XCTAssertTrue(focused.evaluate(with: text), "Cmd-E took the keyboard out of the document")
+
+    app.typeKey("g", modifierFlags: .command)
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "3 of 3" })
+
+    app.typeKey("g", modifierFlags: .command)
+    XCTAssertTrue(waitFor(count, timeout: 5) { $0 == "1 of 3" }, "Cmd-G did not wrap")
+
+    point(line: 4, x: 30).doubleClick()
+    findMenuItem("Use Selection for Find", in: app).click()
+
+    XCTAssertTrue(waitFor(field, timeout: 10) { $0 == "Lantern" })
+    XCTAssertTrue(
+      waitFor(count, timeout: 20) { $0 == "2 of 2" },
+      "Edit > Find > Use Selection for Find: \(String(describing: count.value))")
+
+    let lastWidth = (lines[4] as NSString).size(withAttributes: [.font: font]).width
+
+    point(line: 3, x: 0).click()
+    XCUIElement.perform(withKeyModifiers: .shift) {
+      point(line: 4, x: lastWidth + 20).click()
+    }
+    app.typeKey("e", modifierFlags: .command)
+
+    XCTAssertTrue(
+      waitFor(field, timeout: 10) { $0 == lines[3] },
+      "a two-line selection put \(String(describing: field.value)) in the field")
+    XCTAssertTrue(waitFor(count, timeout: 20) { $0 == "1 of 1" })
+  }
 }

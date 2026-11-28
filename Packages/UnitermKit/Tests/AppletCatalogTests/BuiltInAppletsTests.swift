@@ -210,6 +210,35 @@ final class BuiltInAppletsTests: XCTestCase {
         type: "public.json"))
   }
 
+  /// Catches a PDF, an RTF, or a Markdown file that routes anywhere but the text viewer, or a router
+  /// that cannot type one of them from a real file. Markdown is the case to watch: the system may
+  /// type `.md` dynamically, and only the extension's registered types reach the text viewer's
+  /// claim. The files stay in their own folder.
+  func testDocumentFilesRouteToTheTextViewer() throws {
+    let folder = try makeFolder()
+    defer { try? FileManager.default.removeItem(at: folder) }
+
+    let router = FileRouter(declarations: BuiltInApplets.declarations)
+
+    let documents: [(name: String, bytes: String)] = [
+      ("a.pdf", "%PDF-1.4\n%%EOF\n"), ("a.rtf", #"{\rtf1\ansi hello}"#), ("a.md", "# Notes\n"),
+    ]
+
+    for document in documents {
+      let file = folder.appendingPathComponent(document.name)
+      try Data(document.bytes.utf8).write(to: file)
+
+      guard case .open(let routed, let applet, let start, _) = router.decide(file) else {
+        XCTFail("\(document.name) did not route: \(router.decide(file))")
+        continue
+      }
+
+      XCTAssertEqual(routed, file, document.name)
+      XCTAssertEqual(applet, "text-viewer", document.name)
+      XCTAssertEqual(start, folder.path, document.name)
+    }
+  }
+
   /// Catches two equal claims, an undeclared type, or a `public.directory` declaration in the
   /// shipped catalog.
   func testTheCatalogPassesTheAuditAgainstTheSystem() {
