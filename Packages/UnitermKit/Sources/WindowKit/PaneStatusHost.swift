@@ -87,4 +87,10 @@ final class PaneStatusHost: AppletHost {
   func applet(_ applet: any Applet, open file: URL) {
     window?.applet(applet, in: pane, open: file)
   }
+
+  func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome {
+    guard let window else { return .refused }
+
+    return await window.applet(applet, in: pane, openLink: request)
+  }
 }

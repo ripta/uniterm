@@ -309,85 +309,82 @@ final class BrowserAddressTests: XCTestCase {
 
   // MARK: Handoff to other apps
 
-  /// Catches a typed `mailto:` that asks, or does not open. It opens the mail app at once, with no
-  /// question, and leaves the bar clean.
-  func testATypedMailtoOpensTheMailAppWithoutAsking() async throws {
-    let opener = FakeOpener()
-    let harness = try await offerHarness(services: .testing(opener: opener))
+  /// Catches a typed `mailto:` that the browser answers itself, or that leaves the bar marked. The
+  /// pane hands it to its window, asks nothing of its own, and leaves the bar clean.
+  func testATypedMailtoGoesToTheWindowAndLeavesTheBarClean() async throws {
+    let harness = try await offerHarness()
     defer { harness.stop() }
 
     harness.applet.submit(address: "mailto:a@example.com")
 
-    XCTAssertEqual(opener.opened, [try XCTUnwrap(URL(string: "mailto:a@example.com"))])
+    await harness.host.until("the window is asked") {
+      !harness.host.recording.openedLinks.isEmpty && !harness.tab.isAskingToOpenApp
+    }
+
+    XCTAssertEqual(
+      harness.host.recording.openedLinks, [try XCTUnwrap(URL(string: "mailto:a@example.com"))])
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
     XCTAssertTrue(harness.posts.isEmpty)
     XCTAssertFalse(harness.applet.content.addressIsInvalid)
   }
 
-  /// Catches a typed address for another app that opens without the user's yes, a question that
-  /// does not name the app and the address, and an answer of no that opens anyway.
-  func testATypedAddressForAnotherAppAsksFirstAndOpensOnlyOnYes() async throws {
-    let opener = FakeOpener()
-    let harness = try await offerHarness(services: .testing(opener: opener))
+  /// Catches a typed address for another app that the pane asks about itself. The window owns the
+  /// question and the open, so the pane raises none and hands over the address as typed.
+  func testATypedAddressForAnotherAppGoesToTheWindowWhichAsks() async throws {
+    let harness = try await offerHarness()
     defer { harness.stop() }
 
-    harness.host.recording.answer = false
     harness.applet.submit(address: "ssh://host.example")
 
-    await harness.host.until("the question is asked") {
-      harness.host.recording.confirmations.count == 1 && !harness.tab.isAskingToOpenApp
+    await harness.host.until("the window is asked") {
+      !harness.host.recording.openedLinks.isEmpty && !harness.tab.isAskingToOpenApp
     }
 
-    let question = try XCTUnwrap(harness.host.recording.confirmations.first)
-
-    XCTAssertEqual(question.title, "Open Terminal?")
-    XCTAssertTrue(question.detail.contains("ssh://host.example"))
-    XCTAssertTrue(opener.opened.isEmpty, "a no opened the app")
-
-    harness.host.recording.answer = true
-    harness.applet.submit(address: "ssh://host.example")
-
-    await harness.host.until("the app opens") { !opener.opened.isEmpty }
-
-    XCTAssertEqual(opener.opened, [try XCTUnwrap(URL(string: "ssh://host.example"))])
+    XCTAssertEqual(
+      harness.host.recording.openedLinks, [try XCTUnwrap(URL(string: "ssh://host.example"))])
+    XCTAssertTrue(harness.host.recording.confirmations.isEmpty, "the pane asked as well")
   }
 
-  /// Catches a typed address no app handles loading, leaving the page, staying quiet, or leaving
-  /// the bar unmarked. One warning says why, the page stays, and no question is asked.
-  func testATypedSchemeNoAppHandlesLoadsNothingAndMarksTheBar() async throws {
-    let opener = FakeOpener()
-    let harness = try await offerHarness(services: .testing(opener: opener))
+  /// Catches a typed address the window refuses that leaves the bar clean, loads, or leaves the page.
+  /// The window posts the reason itself, the pane marks the bar, and the page stays.
+  func testATypedAddressTheWindowRefusesMarksTheBarAndKeepsThePage() async throws {
+    let harness = try await offerHarness()
     defer { harness.stop() }
 
     await harness.load("/", expecting: "Offer")
 
     let shown = harness.tab.webView.url
 
+    harness.host.recording.linkOutcome = .refused
     harness.host.recording.forgetSent()
     harness.applet.submit(address: "nosuchapp://x")
 
-    XCTAssertEqual(harness.posts.count, 1)
-    XCTAssertEqual(harness.posts.first?.level, .warning)
-    XCTAssertTrue(harness.posts.first?.text.contains("No app handles nosuchapp:") ?? false)
-    XCTAssertTrue(harness.applet.content.addressIsInvalid)
-    XCTAssertTrue(opener.opened.isEmpty)
+    await harness.host.until("the bar is marked") {
+      harness.applet.content.addressIsInvalid && !harness.tab.isAskingToOpenApp
+    }
+
+    XCTAssertEqual(
+      harness.host.recording.openedLinks, [try XCTUnwrap(URL(string: "nosuchapp://x"))])
+    XCTAssertTrue(harness.posts.isEmpty, "the window posts the reason, not the pane")
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
     XCTAssertEqual(harness.tab.webView.url, shown)
   }
 
-  /// Catches a failed open that goes unreported, and one that clears the user's text.
-  func testAnOpenThatFailsPostsAWarning() async throws {
-    let opener = FakeOpener()
-    opener.succeeds = false
-
-    let harness = try await offerHarness(services: .testing(opener: opener))
+  /// Catches a cancelled question that marks the bar as a refusal. A no is the user's own answer,
+  /// so the bar stays as it was.
+  func testATypedAddressTheUserCancelsLeavesTheBarClean() async throws {
+    let harness = try await offerHarness()
     defer { harness.stop() }
 
-    harness.applet.submit(address: "mailto:a@example.com")
+    harness.host.recording.linkOutcome = .cancelled
+    harness.applet.submit(address: "ssh://host.example")
 
-    XCTAssertEqual(harness.posts.count, 1)
-    XCTAssertTrue(harness.posts.first?.text.contains("Could not open") ?? false)
-    XCTAssertTrue(harness.applet.content.addressIsInvalid)
+    await harness.host.until("the window answers") {
+      !harness.host.recording.openedLinks.isEmpty && !harness.tab.isAskingToOpenApp
+    }
+
+    XCTAssertFalse(harness.applet.content.addressIsInvalid)
+    XCTAssertTrue(harness.posts.isEmpty)
   }
 
   private nonisolated static func linkPage() -> FixtureServer.Handler {
@@ -413,11 +410,9 @@ final class BrowserAddressTests: XCTestCase {
       with: try XCTUnwrap(NSEvent(cgEvent: cgEvent)))
   }
 
-  private func linkHarness(
-    opener: FakeOpener, clock: ClockBox
-  ) async throws -> BrowserHarness {
+  private func linkHarness(clock: ClockBox) async throws -> BrowserHarness {
     let harness = try await offerHarness(
-      services: .testing(opener: opener, clock: { clock.now }), handler: Self.linkPage())
+      services: .testing(clock: { clock.now }), handler: Self.linkPage())
 
     await harness.load("/", expecting: "Links")
     harness.host.recording.forgetSent()
@@ -425,78 +420,54 @@ final class BrowserAddressTests: XCTestCase {
     return harness
   }
 
-  /// Catches a followed link for another app that opens without a yes, a question that does not
-  /// name both, and a no that opens. The click is a real mouse-up through the view's handler. The
-  /// page stays where it was, and no load starts.
-  func testAClickedLinkForAnotherAppAsksAndOpensOnlyOnYes() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+  /// Catches a followed link for another app that the pane opens or asks about itself, and one that
+  /// moves the page. The click is a real mouse-up through the view's handler. The window gets the
+  /// address once per click, the page stays where it was, and no load starts.
+  func testAClickedLinkForAnotherAppGoesToTheWindowOncePerClick() async throws {
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
     let shown = harness.tab.webView.url
+    let ssh = try XCTUnwrap(URL(string: "ssh://host.example/x"))
 
-    harness.host.recording.answer = false
-    try mouseUp(in: harness.tab)
-    await harness.run("document.getElementById('ssh').click()")
-    await harness.host.until("the question is asked and answered") {
-      harness.host.recording.confirmations.count == 1 && !harness.tab.isAskingToOpenApp
+    for count in 1...2 {
+      try mouseUp(in: harness.tab)
+      await harness.run("document.getElementById('ssh').click()")
+      await harness.host.until("the window is asked") {
+        harness.host.recording.openedLinks.count == count && !harness.tab.isAskingToOpenApp
+      }
     }
 
-    let question = try XCTUnwrap(harness.host.recording.confirmations.first)
-
-    XCTAssertEqual(question.title, "Open Terminal?")
-    XCTAssertTrue(question.detail.contains("ssh://host.example/x"))
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertEqual(harness.host.recording.openedLinks, [ssh, ssh])
+    XCTAssertTrue(harness.host.recording.confirmations.isEmpty, "the pane asked as well")
     XCTAssertEqual(harness.tab.webView.url, shown)
     XCTAssertEqual(harness.applet.title, "Links")
-
-    harness.host.recording.answer = true
-    try mouseUp(in: harness.tab)
-    await harness.run("document.getElementById('ssh').click()")
-    await harness.host.until("the app opens") { !opener.opened.isEmpty }
-
-    XCTAssertEqual(opener.opened, [try XCTUnwrap(URL(string: "ssh://host.example/x"))])
-    XCTAssertEqual(harness.tab.webView.url, shown)
   }
 
-  /// Catches a clicked `mailto:` link that asks, which the proposal says it does not.
-  func testAClickedMailtoLinkOpensTheMailAppWithoutAsking() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+  /// Catches a clicked `mailto:` link that the pane holds back. It reaches the window like any
+  /// other, and the window opens it without asking.
+  func testAClickedMailtoLinkGoesToTheWindow() async throws {
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
     try mouseUp(in: harness.tab)
     await harness.run("document.getElementById('mail').click()")
-    await harness.host.until("the mail app opens") { !opener.opened.isEmpty }
+    await harness.host.until("the window is asked") {
+      !harness.host.recording.openedLinks.isEmpty
+    }
 
+    XCTAssertEqual(
+      harness.host.recording.openedLinks, [try XCTUnwrap(URL(string: "mailto:a@example.com"))])
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
     XCTAssertTrue(harness.posts.isEmpty)
   }
 
-  /// Catches a click on a link for a scheme no app handles that asks or opens. One warning says
-  /// why.
-  func testAClickedLinkNoAppHandlesWarnsAndAsksNothing() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
-    defer { harness.stop() }
-
-    try mouseUp(in: harness.tab)
-    await harness.run("document.getElementById('none').click()")
-    await harness.host.until("the warning posts") { !harness.posts.isEmpty }
-
-    XCTAssertEqual(harness.posts.count, 1)
-    XCTAssertTrue(harness.posts.first?.text.contains("No app handles nosuchapp:") ?? false)
-    XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
-    XCTAssertTrue(opener.opened.isEmpty)
-  }
-
   /// Catches a page that opens an app with no click. WebKit reports a script's `a.click()` as a
   /// followed link, so only a real mouse-up makes one the user's. A scripted click on `mailto:`
-  /// and on another app's scheme opens nothing and asks nothing. Repeating it stays refused with
-  /// one warning each time and never builds a question, so a page cannot loop one.
-  func testAScriptedClickNeverOpensAnAppAndNeverAsks() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+  /// and on another app's scheme reaches no window and asks nothing. Repeating it stays refused
+  /// with one warning each time, so a page cannot loop one.
+  func testAScriptedClickNeverReachesTheWindow() async throws {
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
     for _ in 0..<2 {
@@ -511,38 +482,36 @@ final class BrowserAddressTests: XCTestCase {
     XCTAssertEqual(harness.posts.count, 4)
     XCTAssertTrue(harness.posts.allSatisfy { $0.level == .warning })
     XCTAssertTrue(harness.posts.allSatisfy { $0.text.contains("Did not open") })
-    XCTAssertTrue(opener.opened.isEmpty, "a script opened an app")
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty, "a script reached the window")
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty, "a script raised a question")
     XCTAssertFalse(harness.tab.isAskingToOpenApp)
   }
 
   /// Catches a click that can be spent twice. One mouse-up covers the first link decision. A
-  /// script's click right after it is refused, and a second real click is needed to ask again.
+  /// script's click right after it is refused, and a second real click is needed to reach the
+  /// window again.
   func testAClickIsSpentByTheFirstDecision() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
-    harness.host.recording.answer = false
     try mouseUp(in: harness.tab)
     await harness.run("document.getElementById('ssh').click()")
-    await harness.host.until("the question is answered") {
-      harness.host.recording.confirmations.count == 1 && !harness.tab.isAskingToOpenApp
+    await harness.host.until("the window answers") {
+      harness.host.recording.openedLinks.count == 1 && !harness.tab.isAskingToOpenApp
     }
 
     await harness.run("document.getElementById('ssh').click()")
     await harness.host.until("the second click is refused") { !harness.posts.isEmpty }
 
-    XCTAssertEqual(harness.host.recording.confirmations.count, 1)
+    XCTAssertEqual(harness.host.recording.openedLinks.count, 1)
     XCTAssertTrue(harness.posts.first?.text.contains("not one") ?? false)
   }
 
   /// Catches a click that stays good for a page to use later. A mouse-up older than the bound
   /// gives a script's click no help. The clock is the test's, so the bound is exact.
   func testAClickExpiresAfterTheBound() async throws {
-    let opener = FakeOpener()
     let clock = ClockBox()
-    let harness = try await linkHarness(opener: opener, clock: clock)
+    let harness = try await linkHarness(clock: clock)
     defer { harness.stop() }
 
     try mouseUp(in: harness.tab)
@@ -550,25 +519,23 @@ final class BrowserAddressTests: XCTestCase {
     await harness.run("document.getElementById('ssh').click()")
     await harness.host.until("the stale click is refused") { !harness.posts.isEmpty }
 
-    XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty)
   }
 
-  /// Catches two questions open in one tab, `mailto:` slipping past the guard, and a question that
-  /// blocks the pane. A real click on a second link while one question waits gets a warning and
-  /// no second question, and a real click on `mailto:` is refused too. The first question still
+  /// Catches two hand-offs open in one tab, `mailto:` slipping past the guard, and a wait that
+  /// blocks the pane. While the window settles one link, a real click on a second link gets a
+  /// warning and never reaches the window, and a real click on `mailto:` is refused too. The first
   /// answers, and the tab keeps working: a script runs while it waits.
-  func testATabAsksOneHandoffQuestionAtATimeAndMailtoWaitsToo() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+  func testATabHandsOffOneLinkAtATimeAndMailtoWaitsToo() async throws {
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
-    harness.host.recording.holdsQuestions = true
+    harness.host.recording.holdsLinks = true
 
     try mouseUp(in: harness.tab)
     await harness.run("document.getElementById('ssh').click()")
-    await harness.host.until("the question waits") {
-      harness.host.recording.confirmations.count == 1
+    await harness.host.until("the window is asked") {
+      harness.host.recording.openedLinks.count == 1
     }
 
     for id in ["ssh", "mail"] {
@@ -581,24 +548,20 @@ final class BrowserAddressTests: XCTestCase {
       XCTAssertTrue(harness.posts.last?.text.contains("already waiting") ?? false, id)
     }
 
-    XCTAssertEqual(harness.host.recording.confirmations.count, 1)
-    XCTAssertTrue(opener.opened.isEmpty, "mailto opened past a waiting question")
+    XCTAssertEqual(harness.host.recording.openedLinks.count, 1, "a second link reached the window")
 
     let alive = await harness.run("1 + 1") as? Int
 
-    XCTAssertEqual(alive, 2, "the page stopped responding while the question waited")
+    XCTAssertEqual(alive, 2, "the page stopped responding while the window waited")
 
-    harness.host.recording.pendingAnswer?.resume(returning: true)
-    await harness.host.until("the app opens") { !opener.opened.isEmpty }
-
-    XCTAssertEqual(opener.opened, [try XCTUnwrap(URL(string: "ssh://host.example/x"))])
+    harness.host.recording.pendingLink?.resume(returning: .opened)
+    await harness.host.until("the wait ends") { !harness.tab.isAskingToOpenApp }
   }
 
-  /// Catches a background tab opening an app or raising a question, even with a real click. The
-  /// tab is named in the warning, and nothing is asked or opened, `mailto:` included.
-  func testABackgroundTabNeverOpensOrAsksAboutAnApp() async throws {
-    let opener = FakeOpener()
-    let harness = try await linkHarness(opener: opener, clock: ClockBox())
+  /// Catches a background tab reaching the window or raising a question, even with a real click.
+  /// The tab is named in the warning, and nothing is handed over, `mailto:` included.
+  func testABackgroundTabNeverHandsOffOrAsksAboutAnApp() async throws {
+    let harness = try await linkHarness(clock: ClockBox())
     defer { harness.stop() }
 
     let background = harness.tab
@@ -618,7 +581,7 @@ final class BrowserAddressTests: XCTestCase {
     }
 
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty)
   }
 
   // MARK: Error page lifetime

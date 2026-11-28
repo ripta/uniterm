@@ -33,13 +33,13 @@ final class MarkdownAppletTests: XCTestCase {
   }
 
   private func open(
-    _ text: String, named name: String = "README.md", opener: RecordingOpener = RecordingOpener(),
+    _ text: String, named name: String = "README.md", recording: RecordingHost? = nil,
     limits: TextViewerLimits = .standard, watching: WatchPolicy = Harness.silentWatch,
     in scratch: Scratch
   ) async throws -> TextViewerApplet {
     let file = try scratch.write(name, Data(text.utf8))
     let applet = Harness.applet(
-      startDirectory: scratch.url.path, settings: Harness.settings(limits: limits), opener: opener,
+      startDirectory: scratch.url.path, settings: Harness.settings(limits: limits), host: recording,
       watching: watching)
 
     host(applet)
@@ -101,17 +101,17 @@ final class MarkdownAppletTests: XCTestCase {
   }
 
   /// Catches a link the policy would refuse that opens anyway, and a safe one that does not. A
-  /// click on an http link reaches the opener. An ftp link keeps no href, so nothing opens.
-  func testOnlySafeLinksOpenInTheDefaultBrowser() async throws {
+  /// click on an http link reaches the host. An ftp link keeps no href, so nothing opens.
+  func testOnlySafeLinksReachTheHost() async throws {
     let scratch = try Scratch(self)
-    let opener = RecordingOpener()
+    let host = RecordingHost()
     let applet = try await open(
       "[web](https://example.com/a) [ftp](ftp://example.com/b) [mail](mailto:a@example.com)",
-      opener: opener, in: scratch)
+      recording: host, in: scratch)
 
     let done = await rendered(applet)
     XCTAssertTrue(done)
-    XCTAssertEqual(opener.opened, [], "nothing opens without a click")
+    XCTAssertEqual(host.openedLinks, [], "nothing opens without a click")
 
     let view = try XCTUnwrap(applet.content.markdownView)
 
@@ -120,11 +120,11 @@ final class MarkdownAppletTests: XCTestCase {
         "document.querySelector(selector).click(); return 1", ["selector": selector])
     }
 
-    let opened = await Harness.eventually { opener.opened.count == 2 }
+    let opened = await Harness.eventually { host.openedLinks.count == 2 }
 
     XCTAssertTrue(opened)
     XCTAssertEqual(
-      opener.opened.map(\.absoluteString), ["https://example.com/a", "mailto:a@example.com"])
+      host.openedLinks.map(\.absoluteString), ["https://example.com/a", "mailto:a@example.com"])
   }
 
   /// Catches a description that holds Markdown contents or loses the position. A save taken after the

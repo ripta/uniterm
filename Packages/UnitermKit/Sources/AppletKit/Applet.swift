@@ -130,6 +130,13 @@ public protocol AppletHost: AnyObject {
   /// showed. The host routes it as an open from this pane, beside the pane.
   func applet(_ applet: any Applet, open file: URL)
 
+  /// The pane has a web or mail link to open, and it already checked that its own rules let the
+  /// link open. The host walks outward from this pane to the nearest pane that can open it. For the
+  /// user it hands the link to the system when none can and the user agrees. A program's open never
+  /// does. The answer arrives once the open is settled, which can include a question the user
+  /// answers. The request's lifetime ends the question when the pane's reason for asking is gone.
+  func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome
+
   /// The menu for one of the applet's tabs, built now from the host's state and the applet's
   /// published tabs. Nil when the host has nothing to offer. The applet's tab bar asks as the user
   /// opens the menu, so the call never waits on an applet or a script.
@@ -145,6 +152,13 @@ extension AppletHost {
   /// A host that has no way to open files says so, so a click never fails silently.
   public func applet(_ applet: any Applet, open file: URL) {
     self.applet(applet, post: .warning, text: "uniterm cannot open files from this pane.")
+  }
+
+  /// A host that has no way to open links says so, so a click never fails silently.
+  public func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome {
+    self.applet(applet, post: .warning, text: "uniterm cannot open links from this pane.")
+
+    return .refused
   }
 
   /// A host with no tab actions offers no menu.

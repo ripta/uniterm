@@ -24,6 +24,14 @@ final class EventHost: AppletHost {
     return recording.applet(applet, send: delivery, level: level, text: text)
   }
 
+  func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome {
+    Task { @MainActor [events] in events.continuation.yield() }
+
+    defer { events.continuation.yield() }
+
+    return await recording.applet(applet, openLink: request)
+  }
+
   func appletDidExit(_ applet: any Applet) { recording.appletDidExit(applet) }
 
   func appletDidChange(_ applet: any Applet) {
@@ -91,32 +99,6 @@ final class EventHost: AppletHost {
   }
 }
 
-/// An opener that launches nothing. It says which apps would handle which schemes, and records what
-/// the browser asked it to open.
-@MainActor
-final class FakeOpener: URLOpening {
-  /// The app name for each scheme this fake pretends a user has an app for.
-  var apps: [String: String]
-
-  /// What `open` should answer.
-  var succeeds = true
-
-  private(set) var opened: [URL] = []
-
-  init(apps: [String: String] = ["mailto": "Mail", "ssh": "Terminal"]) {
-    self.apps = apps
-  }
-
-  func applicationName(toOpen url: URL) -> String? {
-    url.scheme.flatMap { apps[$0.lowercased()] }
-  }
-
-  func open(_ url: URL) -> Bool {
-    opened.append(url)
-    return succeeds
-  }
-}
-
 /// A reveal that shows nothing in Finder. It records what the browser asked it to show.
 @MainActor
 final class FakeRevealer: FileRevealing {
@@ -128,14 +110,13 @@ final class FakeRevealer: FileRevealing {
 }
 
 extension BrowserServices {
-  /// Services for a test: an engine the test can change, a list in memory, an opener that
-  /// launches nothing, a reveal that opens no Finder window, and a Downloads folder under the
+  /// Services for a test: an engine the test can change, a list in memory, a reveal that opens no Finder window, and a Downloads folder under the
   /// temporary directory. No test writes to the user's Downloads. The folder is made when a
   /// download needs it, and the harness removes it.
   @MainActor
   static func testing(
     engine: @escaping @MainActor () -> SearchEngine = { .duckDuckGo },
-    hsts: HSTSStore = HSTSStore(), opener: FakeOpener = FakeOpener(),
+    hsts: HSTSStore = HSTSStore(),
     downloads: URL = FileManager.default.temporaryDirectory.appending(
       path: "uniterm-test-downloads-\(UUID().uuidString)", directoryHint: .isDirectory),
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
@@ -144,7 +125,7 @@ extension BrowserServices {
   ) -> BrowserServices {
     BrowserServices(
       searchEngine: engine, hsts: hsts, downloadsDirectory: { downloads }, reveal: reveal,
-      opener: opener, downloadFiles: files, downloadSweeper: sweeper,
+      downloadFiles: files, downloadSweeper: sweeper,
       downloadCancelGrace: cancelGrace, clock: clock, hang: hang)
   }
 }

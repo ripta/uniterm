@@ -28,7 +28,7 @@ extension BrowserApplet: AppletCommandHandling {
       let owned = try ownedTab(of: command)
       let text = try typedText(command.arguments["url"])
 
-      guard commit(address: text, in: owned) else {
+      guard commit(address: text, in: owned, caller: .program) else {
         throw AppletCommandError(.failed, "the address loaded nothing")
       }
 
@@ -112,7 +112,7 @@ extension BrowserApplet: AppletCommandHandling {
 
     // The text passed every check in `typedText`, so a false answer is not expected. The caller
     // still gets the reference, since it owns the tab that now exists.
-    commit(address: text, in: opened)
+    commit(address: text, in: opened, caller: .program)
 
     return .object(["tab": .string(id.replyText)])
   }

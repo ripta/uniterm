@@ -591,11 +591,10 @@ final class BrowserRemoteTests: XCTestCase {
   }
 
   /// Catches a navigate that treats search text, or an address for another app, as a refusal. It
-  /// resolves as typed input does: text searches with the engine, `mailto:` opens at once, and any
-  /// other app asks first.
+  /// resolves as typed input does: text searches with the engine, and an address for another app
+  /// goes to the window, which opens `mailto:` at once and asks about the rest.
   func testNavigateResolvesSearchAndAppAddressesAsTypedInputDoes() async throws {
-    let opener = FakeOpener()
-    let harness = try await make(services: .testing(opener: opener))
+    let harness = try await make()
     defer { harness.stop() }
 
     let (reference, opened) = try open(harness, "/a")
@@ -613,27 +612,29 @@ final class BrowserRemoteTests: XCTestCase {
       spy.urls.map(\.absoluteString), ["https://duckduckgo.com/?q=swift%20concurrency"])
 
     let mail = URL(string: "mailto:someone@example.com")!
-
-    XCTAssertNil(
-      code(send(harness, "navigate", ["url": .string(mail.absoluteString)], on: reference)))
-    XCTAssertEqual(opener.opened, [mail], "mailto: opens without asking")
-    XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
-
-    harness.host.recording.answer = true
-
     let ssh = URL(string: "ssh://host.example")!
 
     XCTAssertNil(
-      code(send(harness, "navigate", ["url": .string(ssh.absoluteString)], on: reference)))
-    await harness.host.until("the question is asked") {
-      harness.host.recording.confirmations.count == 1
+      code(send(harness, "navigate", ["url": .string(mail.absoluteString)], on: reference)))
+    await harness.host.until("the mail address reaches the window") {
+      harness.host.recording.openedLinks == [mail] && !opened.isAskingToOpenApp
     }
-    await harness.eventually("the app opens on yes") { opener.opened == [mail, ssh] }
+
+    XCTAssertNil(
+      code(send(harness, "navigate", ["url": .string(ssh.absoluteString)], on: reference)))
+    await harness.host.until("the other address reaches the window") {
+      harness.host.recording.openedLinks == [mail, ssh]
+    }
+
+    XCTAssertTrue(harness.host.recording.confirmations.isEmpty, "the pane asked as well")
+    XCTAssertEqual(
+      harness.host.recording.requests.map(\.caller), [.program, .program],
+      "a controller's address went as the user's")
   }
 
   /// Catches a layout seed that loads search text as an address, or one that opens another app
-  /// without the user's question. A seed runs the typed-address path in the first tab.
-  func testASeedOfSearchTextSearchesAndAnAppAddressAsks() async throws {
+  /// without the window. A seed runs the typed-address path in the first tab.
+  func testASeedOfSearchTextSearchesAndAnAppAddressGoesToTheWindow() async throws {
     let server = try await FixtureServer.start(handler: Self.pages)
     defer { server.stop() }
 
@@ -650,29 +651,28 @@ final class BrowserRemoteTests: XCTestCase {
       spy.urls.map(\.absoluteString), ["https://duckduckgo.com/?q=swift%20concurrency"])
     searchHarness.stop()
 
-    let opener = FakeOpener()
     let asking = BrowserApplet(
-      dataStore: .nonPersistent(), services: .testing(opener: opener), seed: "ssh://host.example")
+      dataStore: .nonPersistent(), services: .testing(), seed: "ssh://host.example")
     let askHarness = BrowserHarness(server: server, applet: asking, starting: false)
 
     defer { askHarness.stop() }
 
-    askHarness.host.recording.answer = true
     asking.start(origin: .user)
 
-    await askHarness.host.until("the question is asked") {
-      askHarness.host.recording.confirmations.count == 1
+    await askHarness.host.until("the window is asked") {
+      askHarness.host.recording.openedLinks == [URL(string: "ssh://host.example")!]
     }
-    await askHarness.eventually("the app opens on yes") {
-      opener.opened == [URL(string: "ssh://host.example")!]
-    }
+
+    XCTAssertTrue(askHarness.host.recording.confirmations.isEmpty, "the pane asked as well")
+    XCTAssertEqual(
+      askHarness.host.recording.requests.map(\.caller), [.program],
+      "a program's layout seed went as the user's")
   }
 
   /// Catches an app handoff from a tab that is not on screen. The user's own rule lets only the
   /// page on screen ask, so the controller's tab behind another one opens nothing.
   func testAnAppAddressInATabBehindAnotherOpensNothing() async throws {
-    let opener = FakeOpener()
-    let harness = try await make(services: .testing(opener: opener))
+    let harness = try await make()
     defer { harness.stop() }
 
     let (reference, _) = try open(harness, "/a")
@@ -682,7 +682,7 @@ final class BrowserRemoteTests: XCTestCase {
     let mail = "mailto:someone@example.com"
 
     XCTAssertNil(code(send(harness, "navigate", ["url": .string(mail)], on: reference)))
-    XCTAssertEqual(opener.opened, [])
+    XCTAssertEqual(harness.host.recording.openedLinks, [])
     XCTAssertTrue(harness.posts.last?.text.contains("Only the page you are looking at") ?? false)
   }
 
@@ -725,21 +725,25 @@ final class BrowserRemoteTests: XCTestCase {
   // MARK: Questions
 
   /// Catches a controller's tab that follows another rule for an app handoff than any tab does.
-  /// `mailto:` opens a draft at once in the user's tab and in the controller's.
+  /// `mailto:` reaches the window at once from the user's tab and from the controller's.
   func testAppHandoffInAControllerTabFollowsTheRulesOfAnyTab() async throws {
-    let opener = FakeOpener()
-    let harness = try await make(services: .testing(opener: opener))
+    let harness = try await make()
     defer { harness.stop() }
 
     let mail = URL(string: "mailto:someone@example.com")!
 
     harness.applet.tab(harness.applet.tab, handOff: mail)
-    XCTAssertEqual(opener.opened, [mail])
+    await harness.host.until("the user's tab reaches the window") {
+      harness.host.recording.openedLinks == [mail] && !harness.tab.isAskingToOpenApp
+    }
 
     let (_, owned) = try open(harness, "/a")
 
     harness.applet.tab(owned, handOff: mail)
-    XCTAssertEqual(opener.opened, [mail, mail], "a controller's tab asked before a draft")
+    await harness.host.until("the controller's tab reaches the window") {
+      harness.host.recording.openedLinks == [mail, mail]
+    }
+
     XCTAssertTrue(harness.host.recording.confirmations.isEmpty)
   }
 

@@ -32,6 +32,39 @@ final class WalkBox {
   var answer = true
   var chooserAnswer: String?
   var whileChoosing: (@MainActor () -> Void)?
+
+  /// When set, a hand-off question stays up until a test answers it or its origin ends, as the
+  /// real sheet does. With `ignoresLifetime`, it stays up past the end, so the router's own
+  /// recheck is the only thing between a late yes and the app.
+  var holds = false
+  var ignoresLifetime = false
+  var pending: CheckedContinuation<Bool, Never>?
+  var pendingQueue: [CheckedContinuation<Bool, Never>] = []
+
+  private var awaited = 0
+  private var waiter: CheckedContinuation<Void, Never>?
+
+  /// Returns once one more question has been asked than the last call saw.
+  func nextQuestion() async {
+    awaited += 1
+
+    guard asked.count < awaited else { return }
+
+    await withCheckedContinuation { waiter = $0 }
+  }
+
+  func questionAsked() {
+    guard asked.count >= awaited, let waiter else { return }
+
+    self.waiter = nil
+    waiter.resume()
+  }
+
+  func answer(_ yes: Bool) {
+    guard !pendingQueue.isEmpty else { return }
+
+    pendingQueue.removeFirst().resume(returning: yes)
+  }
 }
 
 /// Windows of fixture applets, a router over fixture declarations, and a handoff that launches
@@ -61,7 +94,7 @@ final class WalkFixture {
     let box = box
 
     let makeApplet: AppletFactory = { _, _ in
-      let applet = FakeApplet()
+      let applet = box.type == "browser" ? LinkFakeApplet() : FakeApplet()
       applet.typeID = box.type
       return applet
     }
@@ -103,10 +136,22 @@ final class WalkFixture {
         box.whileChoosing?()
         return box.chooserAnswer
       }, pathKind: pathKind, handoff: handoff,
-      confirmHandoff: { question, _ in
+      confirmHandoff: { question, _, lifetime in
         box.asked.append(question)
-        return box.answer
+        box.questionAsked()
+
+        guard box.holds else { return box.answer }
+
+        return await withCheckedContinuation { continuation in
+          box.pendingQueue.append(continuation)
+
+          if !box.ignoresLifetime {
+            lifetime?.onEnd { box.answer(false) }
+          }
+        }
       })
+
+    windows.routedOpener = opener
   }
 
   func cleanUp() {
@@ -371,6 +416,23 @@ final class OpenWalkTests: XCTestCase {
     guard case .newPane(_, let type, _, _) = route else { return XCTFail("got \(route)") }
 
     XCTAssertEqual(type, LauncherApplet.identifier)
+  }
+
+  /// Catches a long link that fills the question, and one whose end is cut with no mark. The detail
+  /// shows the start of the address and an ellipsis.
+  func testALongLinkIsShortenedInTheQuestion() async throws {
+    let controller = try fixture.window()
+    let long = try XCTUnwrap(
+      URL(string: "https://example.com/" + String(repeating: "a", count: 500)))
+
+    fixture.box.answer = false
+
+    _ = await fixture.opener.route(long, from: anchor(controller, controller.focusedPane))
+
+    let detail = try XCTUnwrap(fixture.box.asked.first).detail
+
+    XCTAssertLessThan(detail.count, 400)
+    XCTAssertTrue(detail.hasSuffix("\u{2026}"))
   }
 
   /// Catches a URL with no capable pane that opens anything without asking, or that cancels badly.

@@ -58,17 +58,11 @@ final class BrowserPopupTests: XCTestCase {
     }
   }
 
-  private var opener: FakeOpener!
-
   private func make(dataStore: WKWebsiteDataStore = .nonPersistent()) async throws
     -> BrowserHarness
   {
-    let opener = FakeOpener()
-
-    self.opener = opener
-
-    return try await BrowserHarness.make(
-      services: .testing(opener: opener), dataStore: dataStore, hosting: .window,
+    try await BrowserHarness.make(
+      services: .testing(), dataStore: dataStore, hosting: .window,
       handler: Self.handler)
   }
 
@@ -423,7 +417,7 @@ final class BrowserPopupTests: XCTestCase {
 
     XCTAssertEqual(harness.posts.count, 1)
     XCTAssertEqual(harness.posts.first?.level, .warning)
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty)
   }
 
   /// Catches a script or iframe that launches an app, or asks, with no click of the user's. A
@@ -448,10 +442,10 @@ final class BrowserPopupTests: XCTestCase {
 
     XCTAssertEqual(harness.applet.tabCount, 1)
     XCTAssertEqual(harness.host.recording.confirmations.count, 0)
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty)
   }
 
-  /// Catches a real click inside an iframe asking to open an app. WebKit reports the click as a
+  /// Catches a real click inside an iframe handing an app link to the window. WebKit reports the click as a
   /// followed link, and the view saw a real mouse-up, but the link belongs to a frame the page
   /// chose. It is refused with a notice. The same real click on a main-frame link asks, so the test
   /// can tell the two apart.
@@ -469,20 +463,17 @@ final class BrowserPopupTests: XCTestCase {
     await harness.host.until("the iframe's link is refused") { !harness.posts.isEmpty }
 
     XCTAssertEqual(harness.host.recording.confirmations.count, 0)
-    XCTAssertTrue(opener.opened.isEmpty)
+    XCTAssertTrue(harness.host.recording.openedLinks.isEmpty)
     XCTAssertEqual(harness.posts.first?.level, .warning)
 
     harness.host.recording.forgetSent()
-    harness.host.recording.holdsQuestions = true
     harness.tab.noteMouseUp()
 
     _ = try await harness.tab.webView.evaluateJavaScript(
       "document.getElementById('main').click(); void 0")
-    await harness.host.until("the main frame's link asks") {
-      !harness.host.recording.confirmations.isEmpty
+    await harness.host.until("the main frame's link reaches the window") {
+      !harness.host.recording.openedLinks.isEmpty
     }
-
-    harness.host.recording.pendingAnswer?.resume(returning: false)
   }
 
   // MARK: Menu

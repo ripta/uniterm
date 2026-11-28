@@ -18,7 +18,8 @@ import WebKit
 /// navigation each have a source, and the policy is the one place that says what that source may
 /// load. A refused address leaves the page where it was.
 @MainActor
-public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDelegate,
+public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwning,
+  BrowserTabDelegate,
   BrowserDownloadsDelegate
 {
   /// The type of the description this applet writes and restores.
@@ -303,7 +304,7 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
 
     if let seed = pendingSeed {
       pendingSeed = nil
-      commit(address: seed, in: tab)
+      commit(address: seed, in: tab, caller: .program)
     }
 
     loadIfNeverLoaded()
@@ -421,9 +422,9 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
 
   /// Applies typed text to `target`. Only the tab on screen can have the address bar, so the bar
   /// follows the tab on screen alone. Answers false when the text loaded nothing and started no
-  /// app handoff.
+  /// app handoff. A program's text, from a controller or a layout seed, never ends in another app.
   @discardableResult
-  func commit(address: String, in target: BrowserTab) -> Bool {
+  func commit(address: String, in target: BrowserTab, caller: LinkCaller = .user) -> Bool {
     let onScreen = target === tab
 
     switch AddressPolicy.resolve(address) {
@@ -451,7 +452,7 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
 
     case .handoff(let url):
       target.loadOrigin = .user
-      handOff(url, from: target, typed: onScreen)
+      handOff(url, from: target, typed: onScreen, caller: caller)
       return true
 
     case .refused(let refusal):
@@ -489,14 +490,18 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
     beginTypedLoad(url, assumed: nil, in: tab)
   }
 
-  /// Opens another app for an address the user typed or a link the user clicked. The tab has
-  /// already refused a link that was not a real click. Every guard comes before any open, `mailto:`
-  /// included: only the selected tab may ask, and a tab shows one question at a time.
+  /// Hands an address the user typed or a link the user clicked to the window, which walks to the
+  /// nearest pane that opens it and otherwise opens another app. The tab has already refused a link
+  /// that was not a real click. Every guard comes before the hand-off, `mailto:` included: only the
+  /// selected tab may ask, and a tab shows one question at a time.
   ///
-  /// `mailto:` then opens at once, since a draft still needs the user to send it. Any other scheme
-  /// asks first, naming the app and the address, and opens only on a yes. A scheme no app handles
-  /// loads nothing.
-  private func handOff(_ url: URL, from source: BrowserTab, typed: Bool) {
+  /// The window asks before it opens another app, naming the app and the address, except for
+  /// `mailto:`, which opens at once since a draft still needs the user to send it. A scheme no app
+  /// handles loads nothing, and the window says so. A program's address never opens another app, and
+  /// the window refuses it.
+  private func handOff(
+    _ url: URL, from source: BrowserTab, typed: Bool, caller: LinkCaller = .user
+  ) {
     guard !closed else { return }
 
     let address = AddressDisplay.bounded(url.absoluteString)
@@ -521,29 +526,18 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
       return
     }
 
-    if AppHandoff.opensWithoutAsking(url) {
-      finishHandOff(url, from: source, typed: typed)
-      return
-    }
-
-    guard let appName = services.opener.applicationName(toOpen: url), let host else {
-      refuseHandOff(AppHandoff.noAppMessage(for: url), from: source, typed: typed)
+    guard let host else {
+      refuseHandOff("Did not open \(address). This pane has no window.", from: source, typed: typed)
       return
     }
 
     source.isAskingToOpenApp = true
-    isQuestionUp = true
 
     let generation = source.generation
-    let question = AppHandoff.question(appName: appName, url: url)
-    let request = AppletConfirmation(
-      title: question.title, detail: question.detail, confirmTitle: "Open",
-      cancelTitle: "Cancel")
+    let request = LinkRequest(url: url, caller: caller, lifetime: source.beginHandOff())
 
     Task { @MainActor [weak source] in
-      let allowed = await host.applet(self, confirm: request)
-
-      isQuestionUp = false
+      let outcome = await host.applet(self, openLink: request)
 
       // An answer about a page that stopped meanwhile belongs to a page that is gone. The stop
       // already took the tab's wait away.
@@ -551,24 +545,20 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
 
       source.isAskingToOpenApp = false
 
-      guard !closed, allowed else { return }
+      guard !closed, typed else { return }
 
-      finishHandOff(url, from: source, typed: typed)
-    }
-  }
-
-  private func finishHandOff(_ url: URL, from source: BrowserTab, typed: Bool) {
-    if services.opener.open(url) {
-      if typed {
+      switch outcome {
+      case .opened:
         content.markAddress(invalid: false)
         content.show(address: Self.address(of: source), replacingEdit: true)
+
+      case .refused:
+        content.markAddress(invalid: true)
+
+      case .cancelled:
+        break
       }
-
-      return
     }
-
-    refuseHandOff(
-      "Could not open \(AddressDisplay.bounded(url.absoluteString)).", from: source, typed: typed)
   }
 
   private func refuseHandOff(_ text: String, from source: BrowserTab, typed: Bool) {
@@ -656,6 +646,51 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
     content.focusAddress()
 
     return opened.id
+  }
+
+  /// Opens a link as a new tab right after the selected one and selects it. The keyboard follows
+  /// when the pane held it. The address meets the scheme rule a page's link meets, so a scheme the
+  /// browser refuses opens nothing and says why.
+  ///
+  /// A link the user chose never counts toward the limit on tabs a page opens, since the user
+  /// asked for the tab. The tab restores like any tab. The browser's shared website data store is
+  /// the tab's, as for every tab.
+  @discardableResult
+  public func openLink(_ url: URL) -> Bool {
+    guard !closed else {
+      host?.applet(
+        self, post: .warning,
+        text: "Did not open \(AddressDisplay.bounded(url.absoluteString)). The pane is closed.")
+      return false
+    }
+
+    if case .refuse(let refusal) = SchemePolicy.decide(url, source: .page, isMainFrame: true) {
+      post(.warning, refusal.message(for: url.absoluteString), from: tab)
+      return false
+    }
+
+    let opened = BrowserTab(
+      id: .make(), record: BrowserDescription.Tab(url: url.absoluteString), dataStore: dataStore,
+      hsts: services.hsts, clock: services.clock, hang: services.hang)
+
+    opened.delegate = self
+    opened.loadOrigin = .user
+
+    let hadFocus = hasFocus
+    let position = min(selectedIndex + 1, tabs.count)
+
+    tabs.insert(opened, at: position)
+    selectedIndex = position
+
+    showSelectedTab(replacingEdit: true)
+    syncDialog(restoringFocus: false)
+    refresh()
+
+    if started { opened.load(url) }
+
+    if hadFocus { content.window?.makeFirstResponder(opened.webView) }
+
+    return true
   }
 
   /// Selects a tab. The keyboard follows when the pane held it, and when the tab has nothing to
@@ -938,6 +973,20 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
 
   func tab(_ tab: BrowserTab, handOff url: URL) {
     handOff(url, from: tab, typed: false)
+  }
+
+  func tab(_ tab: BrowserTab, openInNewTab url: URL) {
+    guard !closed else { return }
+
+    guard tab === self.tab else {
+      post(
+        .warning,
+        "Did not open \(AddressDisplay.bounded(url.absoluteString)). Only the page you are looking at can open a tab.",
+        from: tab)
+      return
+    }
+
+    openLink(url)
   }
 
   func tabUnsentInputDidChange(_ tab: BrowserTab) {

@@ -3,35 +3,6 @@ import BrowserModel
 import OSLog
 import Preferences
 
-/// Opens another app for an address, and says which app that would be. The browser never calls
-/// `NSWorkspace` itself, so a test supplies one that launches nothing.
-@MainActor
-public protocol URLOpening: AnyObject {
-  /// The name of the app that would open `url`, or nil when no app handles its scheme.
-  func applicationName(toOpen url: URL) -> String?
-
-  /// Opens `url` in its app. False when the system could not.
-  func open(_ url: URL) -> Bool
-}
-
-/// The system's own opener.
-@MainActor
-public final class WorkspaceURLOpener: URLOpening {
-  public init() {}
-
-  public func applicationName(toOpen url: URL) -> String? {
-    guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else { return nil }
-
-    let name = FileManager.default.displayName(atPath: app.path(percentEncoded: false))
-
-    return name.hasSuffix(".app") ? String(name.dropLast(4)) : name
-  }
-
-  public func open(_ url: URL) -> Bool {
-    NSWorkspace.shared.open(url)
-  }
-}
-
 /// Shows a file in Finder. The browser never calls `NSWorkspace` for it, so a test supplies one that
 /// opens nothing.
 @MainActor
@@ -62,8 +33,6 @@ public struct BrowserServices {
   /// The list of hosts that asked for HTTPS only, shared by every browser pane.
   public var hsts: HSTSStore
 
-  public var opener: any URLOpening
-
   /// The folder downloads land in. A closure, so a change of folder applies to the next download.
   /// It has no default at construction, so a test cannot reach the user's Downloads folder by
   /// omission.
@@ -91,7 +60,6 @@ public struct BrowserServices {
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,
-    opener: any URLOpening = WorkspaceURLOpener(),
     downloadFiles: DownloadFileOperations = .live,
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
     downloadCancelGrace: Duration = .seconds(30),
@@ -104,7 +72,6 @@ public struct BrowserServices {
     self.downloadFiles = downloadFiles
     self.downloadSweeper = downloadSweeper
     self.downloadCancelGrace = downloadCancelGrace
-    self.opener = opener
     self.clock = clock
     self.hang = hang
   }

@@ -78,7 +78,9 @@ public final class RoutedOpener {
   let chooser: Chooser?
   private let confirmBatch: CloseConfirmer
   let handoff: any SystemHandoff
-  let confirmHandoff: CloseConfirmer
+  let confirmHandoff: HandoffConfirmer
+  var handoffQueues: [ObjectIdentifier: HandoffQueue] = [:]
+  let noWindowQueue = HandoffQueue()
   let pathKind: PathKindReader
 
   /// A batch of more files than this asks for a confirmation before anything is placed.
@@ -94,7 +96,7 @@ public final class RoutedOpener {
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
     pathKind: @escaping PathKindReader = PathInspector.kind,
     handoff: any SystemHandoff = WorkspaceHandoff(),
-    confirmHandoff: @escaping CloseConfirmer = CloseDialog.present
+    confirmHandoff: @escaping HandoffConfirmer = CloseDialog.presentEnding
   ) {
     self.windows = windows
     self.declarations = declarations

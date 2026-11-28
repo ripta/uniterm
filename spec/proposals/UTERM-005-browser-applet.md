@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-22
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -58,14 +58,14 @@ A page may also open its own `blob:` URLs, and a download may come from any sche
   warning that says why, and marks the address input invalid.
 - A link or typed address with another scheme that macOS maps to an app asks first, naming the app and the URL, and
   opens that app only on the user's yes. `mailto:` opens the mail app without asking. A scheme no app handles loads
-  nothing, posts one warning, and marks a typed address invalid.
+  nothing, posts one warning, and marks a typed address invalid. Superseded in part by UTERM-018; see Decision Log.
 - Only an address the user typed, or a link the user really clicked, may open an app or ask. A click counts when the web
   view saw a real mouse-up within one second before the navigation was decided, and each mouse-up is used once. WebKit
   reports a script's click as a followed link, so the navigation type alone proves nothing. A script's click, a
   script's navigation, a redirect, an iframe, and a key press that activates a focused link are refused with a warning
   and never open an app or ask. The same guards cover `mailto:`. The pane shows at most one question at a time, of any
   kind, and only the selected tab asks or opens. A request that finds another question up is refused with a warning. The question goes through
-  the host's confirmation, so it never blocks another pane.
+  the host's confirmation, so it never blocks another pane. Superseded in part by UTERM-018; see Decision Log.
 - A restored tab whose URL is refused shows `about:blank` with a durable explanation in the pane that names the refused
   URL, and the history records one warning. It keeps the stored URL in its description until the user navigates.
   Amended 2026-11-06; see Decision Log.
@@ -396,7 +396,7 @@ what any new applet type needs: a
 launcher entry, an applet choice, and a restorer branch for the browser's type, as UTERM-009 does for the data viewer.
 The factory also passes the browser the search engine setting, per "Search from the address bar", the list of HTTPS-only
 hosts, and the opener for other apps. The host also passes each pane the browser's website data store, with no
-default. Restore is settled in "What restore loads".
+default. Restore is settled in "What restore loads". Superseded in part by UTERM-018; see Decision Log.
 
 - The description payload holds each tab's last committed URL and title, and the selected tab, with its own version per
   ADR-06. The undo-only part holds a history record for each open tab, and the closed-tab list with each closed tab's
@@ -744,8 +744,9 @@ None.
   naming the app. A
   typed `file:`, `javascript:`, or `data:` address loads nothing, leaves the page visible, posts one warning that says
   why, and marks the address input invalid. So does a scheme no app handles. Amended 2026-11-06; see Decision Log.
+  Superseded in part by UTERM-018; see Decision Log.
 - The pane shows at most one question at a time, an app-handoff question included, and the question never blocks other
-  panes
+  panes. Superseded in part by UTERM-018; see Decision Log.
 - A stored engine that is no longer on the list shows in Settings as replaced by the default
 
 **As built:**
@@ -1695,6 +1696,18 @@ Starts after UTERM-004 M6.
   and handoff.
 - 2026-11-22: "Control" superseded in part by UTERM-049. Its `save-tabs` command needs pane control alone and
   saves every tab in the pane, since the user's pick in the save panel decides that anything is written.
+- 2026-11-28: Superseded in part by UTERM-018. A link or typed address for another app no longer asks through the
+  pane's own question or opens through an opener the browser holds. The pane hands the address to its window, which
+  walks to the nearest pane that opens it and otherwise names the app and asks, except for `mailto:`, which opens
+  without asking. The pane keeps its own guards before the hand-off: the real mouse-up, the selected tab, and one
+  hand-off at a time per tab. The window's question is a sheet on the window, not a pane question. The pane's
+  one-question rule no longer counts it. "Never blocks another pane" held when the pane asked through the host's
+  confirmation. A sheet is modal to its window, so while it is up the user cannot act in any pane of that window. It
+  ends as a cancel when the page, tab, or pane that raised it goes away, and a second hand-off question on the same
+  window waits for the first, so a question never outlives its tab. A controller's or layout seed's address for another
+  app is refused and never asks. A scheme no app handles is refused by the window with one warning, and the pane marks a typed address
+  invalid. The browser also gains an entry point that opens a link as a new tab, and a Cmd-click that WebKit delivers as
+  a navigation opens a tab in the same pane.
 
 ## References
 

@@ -524,20 +524,19 @@ final class BrowserRecoveryTests: XCTestCase {
     XCTAssertEqual(harness.count("POST", "/result"), 1)
   }
 
-  /// Catches an app handoff question that opens an app for a page that is gone. The stop ends the
-  /// tab's wait, so a later question can ask, and a late yes opens nothing.
-  func testAStopEndsAHandoffQuestionAndALateYesOpensNothing() async throws {
-    let opener = FakeOpener()
-    let harness = try await make(services: .testing(opener: opener))
+  /// Catches a stop that leaves the tab waiting on its window for a hand-off. The stop ends the
+  /// tab's wait, so a later hand-off can go, and the window's late answer does not set it again.
+  func testAStopEndsAHandoffWaitAndALateAnswerTouchesNothing() async throws {
+    let harness = try await make()
     defer { harness.stop() }
 
     await harness.load("/ssh", expecting: "Ssh")
 
-    harness.host.recording.holdsQuestions = true
+    harness.host.recording.holdsLinks = true
     harness.tab.noteMouseUp()
     await harness.run("document.getElementById('l').click()")
-    await harness.host.until("the question is asked") {
-      harness.host.recording.confirmations.count == 1
+    await harness.host.until("the window is asked") {
+      harness.host.recording.openedLinks.count == 1
     }
 
     XCTAssertTrue(harness.tab.isAskingToOpenApp)
@@ -547,13 +546,64 @@ final class BrowserRecoveryTests: XCTestCase {
 
     XCTAssertFalse(harness.tab.isAskingToOpenApp)
 
-    harness.host.recording.pendingAnswer?.resume(returning: true)
-    harness.host.recording.pendingAnswer = nil
-    harness.host.recording.holdsQuestions = false
+    let request = try XCTUnwrap(harness.host.recording.requests.first)
+
+    XCTAssertTrue(request.lifetime.hasEnded, "the window's question outlived the stopped page")
+
+    harness.host.recording.pendingLink?.resume(returning: .cancelled)
+    harness.host.recording.pendingLink = nil
+    harness.host.recording.holdsLinks = false
 
     await harness.load("/barrier", expecting: "BARRIER")
 
-    XCTAssertTrue(opener.opened.isEmpty, "\(opener.opened)")
+    XCTAssertFalse(harness.tab.isAskingToOpenApp)
+  }
+
+  /// Catches a window question that outlives the page, tab, or pane it was asked for. The lifetime
+  /// the browser hands the window ends when the page loads again, when the tab closes, and when
+  /// the pane closes, so the window ends its question as a cancel.
+  func testTheHandoffLifetimeEndsWhenThePageLoadsAgainTheTabClosesOrThePaneCloses() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    await harness.load("/ssh", expecting: "Ssh")
+
+    harness.host.recording.holdsLinks = true
+
+    func ask() async throws -> LinkLifetime {
+      let before = harness.host.recording.requests.count
+
+      harness.tab.noteMouseUp()
+      await harness.run("document.getElementById('l').click()")
+      await harness.host.until("the window is asked") {
+        harness.host.recording.requests.count > before
+      }
+
+      return try XCTUnwrap(harness.host.recording.requests.last).lifetime
+    }
+
+    let first = try await ask()
+
+    XCTAssertFalse(first.hasEnded)
+
+    harness.applet.reload()
+    await harness.host.until("the lifetime ends on a new load") { first.hasEnded }
+
+    harness.host.recording.pendingLink?.resume(returning: .cancelled)
+    harness.host.recording.pendingLink = nil
+    await harness.host.until("the wait ends") { !harness.tab.isAskingToOpenApp }
+
+    await harness.load("/ssh", expecting: "Ssh")
+
+    let second = try await ask()
+
+    XCTAssertFalse(second.hasEnded)
+
+    harness.applet.close()
+
+    XCTAssertTrue(second.hasEnded, "closing the pane left the question up")
+
+    harness.host.recording.pendingLink?.resume(returning: .cancelled)
   }
 
   /// Catches a tab close that breaks when the tab stops while the question is up. The close goes

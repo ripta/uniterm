@@ -221,11 +221,11 @@ final class DocumentHelperTests: XCTestCase {
   /// helper.
   func testALinkInAnRTFOpensOnlyWhenItsSchemeIsSafe() async throws {
     let scratch = try Scratch(self)
-    let opener = RecordingOpener()
+    let host = RecordingHost()
 
     for (link, opens) in [("https://example.com/x", true), ("file:///etc/hosts", false)] {
       let file = try scratch.write("link.rtf", try DocumentFixtures.rtfWithLink(link))
-      let applet = Harness.applet(startDirectory: scratch.url.path, opener: opener)
+      let applet = Harness.applet(startDirectory: scratch.url.path, host: host)
 
       try applet.replaceSource(with: file, startDirectory: scratch.url.path)
       _ = await Harness.settled(applet)
@@ -234,11 +234,13 @@ final class DocumentHelperTests: XCTestCase {
       let range = (storage.string as NSString).range(of: "a link")
       let value = storage.attribute(.link, at: range.location, effectiveRange: nil)
       let handler = applet.content.textView.delegate as? LinkHandler
-      let before = opener.opened.count
+      let before = host.openedLinks.count
 
       handler?.handle(LinkPolicy.url(from: value))
 
-      XCTAssertEqual(opener.opened.count - before, opens ? 1 : 0, link)
+      if opens { _ = await Harness.eventually { host.openedLinks.count > before } }
+
+      XCTAssertEqual(host.openedLinks.count - before, opens ? 1 : 0, link)
     }
   }
 }

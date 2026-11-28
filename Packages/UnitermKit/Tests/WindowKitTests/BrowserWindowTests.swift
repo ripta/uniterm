@@ -62,7 +62,7 @@ final class BrowserWindowTests: XCTestCase {
   private static var services: BrowserServices {
     BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
-      reveal: NoReveal(), opener: NoOpener())
+      reveal: NoReveal())
   }
 
   private let both: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
@@ -447,12 +447,6 @@ final class BrowserWindowTests: XCTestCase {
 @MainActor
 private final class NoReveal: FileRevealing {
   func reveal(_ url: URL) {}
-}
-
-@MainActor
-private final class NoOpener: URLOpening {
-  func applicationName(toOpen url: URL) -> String? { nil }
-  func open(_ url: URL) -> Bool { false }
 }
 
 extension ScriptPaneReference {

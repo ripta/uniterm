@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-17
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -101,7 +101,7 @@ uniterm's own process. Amended 2026-11-08; see Decision Log.
   network load happens. A remote image shows its alt text.
 - A same-document fragment link, such as `[Install](#install)`, scrolls to its target. Navigation leaves the view only
   for a user-activated link to `http`, `https`, or `mailto`, which opens in the default browser. Every other navigation
-  is cancelled.
+  is cancelled. Superseded in part by UTERM-018; see Decision Log.
 - Colors come from CSS variables generated from the `ThemePalette` the host pushes through `apply(_:)`.
 - The page pushes its scroll position and headings to the host through the message handler. The host caches them, so
   `describe()` stays synchronous and never waits on the page.
@@ -475,7 +475,8 @@ Superseded in part by UTERM-029; see Decision Log.
   nothing
 - A relative image link, `../` paths included, shows the image. A link to a non-image file or a remote URL loads
   nothing
-- A link opens in the default browser only when clicked, and only for `http`, `https`, or `mailto`
+- A link opens in the default browser only when clicked, and only for `http`, `https`, or `mailto`. Superseded in part
+  by UTERM-018; see Decision Log.
 - A 20 MB Markdown file opens without stalling the main thread
 - A layout save taken after the page's scroll report arrives, one message after the scroll, reopens on that scroll
   position. Amended 2026-11-08; see Decision Log.
@@ -1089,6 +1090,10 @@ Superseded in part by UTERM-029; see Decision Log.
   event. This is the decision's existing marker, extended here.
 - 2026-11-17: Superseded in part by UTERM-029. A Markdown pane that shows a PDF page reference starts a document
   helper for each page draw, which ends with the draw. A PDFKit PDF pane still starts none.
+- 2026-11-28: Superseded in part by UTERM-018. A clicked `http`, `https`, or `mailto` link in a PDF, an RTF or Word
+  document, or Markdown no longer goes straight to the default browser. The pane hands it to its window, which opens a
+  `http` or `https` link as a new tab in the nearest browser pane, opens `mailto:` in the mail app without asking, and
+  otherwise asks before letting macOS open the default browser. The scheme filter before the hand-off is unchanged.
 
 ## References
 

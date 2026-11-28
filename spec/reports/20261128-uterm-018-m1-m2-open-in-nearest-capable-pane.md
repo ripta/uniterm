@@ -65,3 +65,66 @@ run.
 - Touched package classes: 142 tests before the review and 156 after it, all passing.
 - `caffeinate -dimsu make test-package`: 3694 tests, 10 skipped, 0 failures, in 348 s.
 - No UI test: no UI-visible behavior changed.
+
+## UTERM-018 M2
+
+### What was built
+
+- Applets hand links to the host through `applet(_:openLink:)`, which carries a `LinkRequest` with its caller and a
+  lifetime. The window walks from the clicked pane to the nearest browser, which opens the link as a selected tab and
+  takes focus. With no browser, the window asks before handing the link to macOS. `mailto:` opens without a question.
+- The text viewer's PDF, RTF, Word, and Markdown links go this way. `LinkPolicy` still filters schemes first.
+- The browser's hand-offs to other apps go this way too. `URLOpening` is gone from every applet, and every hand-off
+  goes through the router's `SystemHandoff`.
+- A Cmd-click that WebKit delivers as a navigation opens a tab in the same pane. It needs a real mouse-up, a
+  main-frame link, the command modifier, and an `http` or `https` address. A scripted click opens nothing.
+- The hand-off question lives only as long as its origin. The browser ends it when the tab stops, closes, or loads
+  another page, or the pane closes. The text viewer ends it on pane close or a document swap. A new `HandoffQueue`
+  shows one question per window at a time. A queued question whose origin ended never shows.
+- A program's navigate, a remote open, or a layout seed passes the program caller, so it never hands off.
+- UTERM-005 and UTERM-007 carry "Superseded in part by UTERM-018" markers with Decision Log entries.
+
+### Implementer best guesses
+
+- A Cmd-click opens its tab directly, not through `route`, since the origin browser always wins. The decision text was
+  amended. The new-window case keeps WebKit's path.
+- A background tab's Cmd-click posts a warning instead of opening a tab, matching the hand-off guard.
+- A live reload doesn't end the text viewer's question. Only a document swap does.
+- With the window gone, a nil host posts nothing, since there is no status bar to post to.
+
+### Review
+
+- Reviewer:
+  - CONFIRMED, fixed: the implementer's first build let the window's hand-off sheet outlive its tab, so a late "yes"
+    opened another app for a page that was gone. That brought back the defect UTERM-005 M3 designed out. The question
+    is now tied to its origin, as above, with tests for a stop, a pane close, a late yes, and a queued sheet.
+  - CONFIRMED, fixed: UTERM-005 still said the hand-off question never blocks other panes. A window sheet does block
+    them, so those lines are now superseded.
+  - PLAUSIBLE, fixed: a controller's navigate and a layout seed reached the walk as the user. A script's `mailto:`
+    would have opened Mail. They now pass the program caller and are refused a hand-off.
+  - Fixed: silent Cmd-click drops now warn. New gate tests cover subframes, no target frame, `file:`, and `https`.
+    Proposal formatting was fixed, and one unused stream was removed.
+- adr-impact: consistent with ADR-05, ADR-07, ADR-08, ADR-11, ADR-15, and ADR-16. No candidates.
+
+### Checks
+
+- `make fmt-check lint check`, `make build`, and UI `build-for-testing`: pass.
+- Touched package classes: 345 tests before the review and 350 after it, all passing, 2 skipped.
+- `make test-app-select UI_TESTS='TextViewerUITests BrowserUITests'`: pass before the review fixes. After them,
+  `BrowserUITests/testTheFileMenuOffersFullPageScreenshotsForABrowserOnly` failed once at its launcher step ("no browser
+  pane"). The whole class passed on rerun. The launcher keystrokes it uses are untouched here. The cause is unresolved,
+  and a passing rerun proves nothing.
+- `caffeinate -dimsu make test-package` after the review fixes: 3720 tests, 5 failures in two tests.
+  - `BrowserLazyRestoreTests/testARefusalAfterARealClickInARestoredTabReachesTheBar`: caused by this milestone. The
+    browser now hands an `ftp://` click to the window, and the router posts the refusal on the window's bar. The test's
+    recording host has no router, so nothing was posted. The test now checks that the click reaches the host as the
+    user's and the pane posts nothing of its own. Product code did not change. Then `BrowserAppletTests` and
+    `WindowKitTests` passed, 1071 tests. The row review checks that a window-level test still pins the refusal as a
+    message turn on the bar.
+  - `ProcessReaperTests/testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper`: unowned. The UTERM-063 report records
+    the same failure with its cause unresolved. This run does not touch the reaper.
+
+### Left to the user
+
+- A web link in a PDF or Markdown with a browser beside it opens a tab there. With no browser, it asks first.
+- A Cmd-click in a browser pane opens a selected tab in that pane.
