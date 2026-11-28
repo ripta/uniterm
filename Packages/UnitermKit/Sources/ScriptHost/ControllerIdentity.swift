@@ -113,8 +113,11 @@ extension ControllerHelperIdentity {
 /// Builds are signed ad hoc, with no team, so no signing requirement names them. The hash of the
 /// code the peer runs must equal the hash of the command in the bundle the app runs from. The
 /// command must carry the hardened runtime too, and no entitlement that lets dyld honor its
-/// variables. Otherwise dyld would load whatever `DYLD_INSERT_LIBRARIES` names before the command's
-/// own code ran, and the hash would still match.
+/// variables. With System Integrity Protection on, that is what makes dyld drop the `DYLD_`
+/// variables before the command's code runs. Otherwise dyld would load whatever
+/// `DYLD_INSERT_LIBRARIES` names, and the hash would still match. With SIP off, dyld keeps the
+/// variables whatever the signature says, and the command removes them itself by re-exec when it
+/// starts.
 public struct BundleHelperIdentity: ControllerHelperIdentity {
   public let helperURL: URL
 

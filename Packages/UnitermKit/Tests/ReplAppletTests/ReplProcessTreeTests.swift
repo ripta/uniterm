@@ -49,6 +49,34 @@ private final class SessionRecordingHost: AppletHost {
   func applet(_ applet: any Applet, sessionEnded tab: AppletTabID, pid: pid_t, started: Int) {}
 }
 
+/// Adds variables to every launch before the real engine makes its session, as an app whose own
+/// environment held them would. The engine merges a launch's environment into the child's, so this
+/// reaches the helper without a `setenv` on the test runner, which every other child would also see.
+@MainActor
+private final class InjectingEngine: TerminalEngine {
+  let engine: any TerminalEngine
+  let variables: [String: String]
+
+  init(_ engine: any TerminalEngine, adding variables: [String: String]) {
+    self.engine = engine
+    self.variables = variables
+  }
+
+  func makeSession(launch: TerminalLaunch, clipboardPolicy: TerminalClipboardPolicy) throws
+    -> any TerminalSession
+  {
+    var launch = launch
+
+    launch.environment.merge(variables) { $1 }
+
+    return try engine.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+  }
+
+  func apply(palette: ThemePalette) throws { try engine.apply(palette: palette) }
+
+  var anySessionRunningSomething: Bool { engine.anySessionRunningSomething }
+}
+
 /// The REPL's real process tree, started the way the app starts it: the real terminal engine runs
 /// the real helper through the applet's own launch, with the terminal's wrapper around it.
 ///
@@ -147,16 +175,18 @@ final class ReplProcessTreeTests: XCTestCase {
     }
   }
 
-  /// Catches a group guard that only a hand-made group passes. The helper must be a child of the
-  /// session's child and a member of its group. Ctrl-Z in the pane then stops the group, the
-  /// helper reads as stopped, and a second Ctrl-Z continues it.
-  func testTheRealHelperIsAMemberOfTheSessionChildsGroupAndSuspendsWithIt() async throws {
+  /// Starts the applet as the app does and waits for the helper to attach to its pane.
+  private func startApplet(adding variables: [String: String] = [:]) async throws -> (
+    ReplApplet, SessionRecordingHost
+  ) {
     let recording = SessionRecordingHost(host)
     let services = ReplServices(
       helper: { ReplProcessTreeTests.helper() },
       openChannel: { [host] history in host!.admitRepl(history: history) })
+    let chosen: any TerminalEngine =
+      variables.isEmpty ? engine : InjectingEngine(engine, adding: variables)
     let applet = ReplApplet(
-      engine: engine, services: services, history: ReplHistory(), home: NSHomeDirectory())
+      engine: chosen, services: services, history: ReplHistory(), home: NSHomeDirectory())
 
     applet.host = recording
     window.contentView = applet.view
@@ -165,6 +195,31 @@ final class ReplProcessTreeTests: XCTestCase {
     addTeardownBlock { @MainActor in applet.close() }
 
     try await waitUntil("the helper to attach") { applet.controllerSuspension != nil }
+
+    return (applet, recording)
+  }
+
+  /// Catches a pane that fails to bind when the app's own environment holds a loader variable,
+  /// which the terminal passes to the helper it starts. The helper removes it by re-exec before it
+  /// presents its token, and the exec keeps its process, so the pane still binds to it.
+  func testTheRealHelperStillBindsWhenTheAppsEnvironmentHoldsALoaderVariable() async throws {
+    _ = try await startApplet(adding: ["DYLD_LIBRARY_PATH": "/nonexistent-uniterm-test"])
+
+    let channel = try XCTUnwrap(host.boundRepls.values.first)
+    let helper = try XCTUnwrap(channel.helper)
+
+    XCTAssertNotNil(channel.sessionRoot)
+
+    let environment = try XCTUnwrap(ProcessEnvironment.read(pid: helper.pid))
+
+    XCTAssertEqual(environment.filter { $0.hasPrefix("DYLD_") }, [])
+  }
+
+  /// Catches a group guard that only a hand-made group passes. The helper must be a child of the
+  /// session's child and a member of its group. Ctrl-Z in the pane then stops the group, the
+  /// helper reads as stopped, and a second Ctrl-Z continues it.
+  func testTheRealHelperIsAMemberOfTheSessionChildsGroupAndSuspendsWithIt() async throws {
+    let (applet, recording) = try await startApplet()
 
     let channel = try XCTUnwrap(host.boundRepls.values.first)
     let root = try XCTUnwrap(channel.sessionRoot)

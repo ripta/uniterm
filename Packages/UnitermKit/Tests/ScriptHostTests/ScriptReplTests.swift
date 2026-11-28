@@ -49,10 +49,11 @@ final class ScriptReplTests: XCTestCase {
   }
 
   private func start(
-    _ channel: ScriptReplChannel, shell: Bool = false
+    _ channel: ScriptReplChannel, shell: Bool = false, adding extra: [String: String] = [:]
   ) throws -> ReplProcess {
     try ReplProcess(
-      address: channel.launch.address, environment: environment(channel), shell: shell)
+      address: channel.launch.address,
+      environment: environment(channel).merging(extra) { _, new in new }, shell: shell)
   }
 
   private func attached(_ events: ReplEvents) async -> Bool {
@@ -493,6 +494,31 @@ final class ScriptReplTests: XCTestCase {
     XCTAssertEqual(run.exit, .exited(0))
     XCTAssertEqual(report, "cwd=\(resolved) environment=0 token=read")
     XCTAssertNotEqual(resolved, "/private/tmp")
+  }
+
+  /// Catches a REPL that fails to bind to its pane when the app's environment held a loader
+  /// variable. The command removes the variable by re-exec, which keeps the process and the token
+  /// in its environment, so the pane binds as it does without the variable. The REPL drops its whole
+  /// environment once it has the token, so the test reads the environment the running image was
+  /// exec'd with from outside. It holds the re-exec's marker and no `DYLD_` key.
+  func testTheReplStillBindsWhenALoaderVariableIsSet() async throws {
+    let channel = openTestRepl(host: host, history: [])
+    let events = ReplEvents(channel)
+    let repl = try start(channel, adding: LoaderInjection.variables)
+
+    expect(await attached(events), repl.standardError)
+    XCTAssertEqual(events.attachedProcess?.pid, repl.pid)
+
+    let environment = try XCTUnwrap(ProcessEnvironment.read(pid: repl.pid))
+
+    XCTAssertEqual(environment.filter { $0.hasPrefix("DYLD_") }, [])
+    XCTAssertTrue(environment.contains("UNITERM_LOADER_SCRUBBED=1"), "not the re-exec'd image")
+
+    repl.write("(+ 1 2)\n")
+
+    expect(await repl.waitForOutput("3\n"), repl.standardOutput)
+
+    channel.end()
   }
 
   /// Catches a launch that wraps the helper so it is no longer the process the terminal started.

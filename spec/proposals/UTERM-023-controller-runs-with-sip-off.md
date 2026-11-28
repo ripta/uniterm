@@ -59,7 +59,7 @@ Decision: the `uniterm` command starts clean, on every Mac. When its process sta
 reads any input, a command that finds a `DYLD_` key in its real process environment execs its own executable once,
 with every `DYLD_` key removed. The run then proceeds as it would on a Mac with SIP on, unless library validation has
 already killed the command over the library. A `DYLD_` key still present after that one re-exec refuses the run with
-the key named. So does a re-exec that fails. Amended 2026-11-27; see Decision Log.
+the key named. So does a re-exec that fails. Amended 2026-11-28; see Decision Log.
 
 - The scrub runs first in each executable's `main`, for every mode of the command. That covers every session the app
   admits by the command's identity: controller runs from a package or a native entry, declared script files,
@@ -76,7 +76,7 @@ the key named. So does a re-exec that fails. Amended 2026-11-27; see Decision Lo
 - The documents say which mechanism holds where. With SIP on, dyld drops the variables before the command runs. With
   SIP off, the command drops them by re-exec before it does anything else. With SIP off, a library's initializers may
   already have run once in the discarded image. If library validation kills the command over a non-Apple library, that
-  happens before `main`, and the documents say so once M1 has recorded the result.
+  happens before `main`, and the documents say so once M2 has recorded the result.
 
 Rationale: SIP off gives a malicious same-user process no authority it lacks with SIP on, so refusing or warning on
 SIP state guards nothing the design claims. The real failure is that an ordinary loader variable reaches an admitted
@@ -134,17 +134,15 @@ None.
 - **A user who sets a `DYLD_` variable on purpose to debug a script finds it ignored** — likelihood: medium, impact:
   low. Accepted: a Mac with SIP on already ignores it, and the documents say so.
 - **Library validation behaves differently than the documents assume** — likelihood: medium, impact: low. The
-  evidence does not settle the likelihood, so it takes the higher rating. Mitigation: M1's first check records how the
+  evidence does not settle the likelihood, so it takes the higher rating. Mitigation: M2's check records how the
   shipped command treats a non-Apple library on a SIP-off runner, and the documents state that result.
 
 ## Milestones
 
 ### M1: The command starts clean
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- The shipped command runs on a SIP-off CI runner with `DYLD_INSERT_LIBRARIES` naming an ad hoc signed test library.
-  The outcome, loaded or killed by library validation, is recorded in the As built block
 - The scrub is one function, called first from the `main` of each executable that ships the command, the bundle's
   command and the package tests' helper, before argument parsing or any read of input. No library entry point
   re-execs
@@ -158,7 +156,8 @@ None.
   REPL pane started from an app whose environment holds a `DYLD_` key still binds to its pane
 - The three loader probes assert on the running image's environment, such as the native fixture's `loader: none`
   line, not on the GuardMalloc banner. They run on SIP-off CI runners with no skip. The shipped-command probe runs a
-  mode whose output shows its environment in a release build, not `--help`
+  mode whose output shows its environment in a release build, not `--help`. It injects an ad hoc signed test library,
+  and prints one `loader-probe:` line that names its outcome, ran clean or killed before `main`, so a CI log records it
 - The shipped-command probe keeps its assertions that the command carries the hardened runtime and no entitlement
   that lets dyld variables in. On a Mac with SIP on, those are the proof that dyld drops the variables
 - The command's refusal over a `DYLD_` key in its environment parameter is removed, and its unit tests are rewritten
@@ -173,6 +172,38 @@ None.
   only with SIP on
 - UTERM-004 marks its sentence on the helper's refusal "Superseded in part by UTERM-023; see Decision Log", with the
   Decision Log entry
+
+Amended 2026-11-28; see Decision Log.
+
+**As built:**
+
+The scrub is one planner and one executor, called first from the `main` of the bundle's command and of
+the package tests' helper. A `DYLD_` key makes the command exec its own resolved path once, with the argument vector
+unchanged, the keys removed, and a marker added. The marker is removed before anything reads the environment. A key
+still present beside the marker refuses with status 64, and a failed exec refuses with status 69. Both name the key,
+and the failed exec names the error. A marker set by hand beside a `DYLD_` key refuses the same way, since it cannot be
+told from a failed re-exec. The old per-command refusal is gone, and the native entry's child environment still drops
+`DYLD_` keys. The probe prints `loader-probe: outcome=ran-clean library-loaded=yes|no` or
+`outcome=killed-before-main`, and the first local run, with SIP on, printed `ran-clean library-loaded=no`. The
+SIP-off outcome stays unrecorded, since the run never pushes. M2 holds that check. The Janet package, native entry,
+declared file, undeclared script on a pipe, `uniterm ask` with its form on a pipe, and REPL pane each start with a
+`DYLD_` key set. The first four show the image's own environment. `uniterm ask` and the REPL show none of their own,
+so their tests read the environment the running image was exec'd with from outside, through the kernel's argument
+block, while the command waits. It holds the marker and no `DYLD_` key, and the input and the binding survive. The
+re-exec copies the process's raw environment entries, since a dictionary merges repeated keys and drops an entry
+with no `=`. The spawn
+helpers that drop the test runner's `DYLD_` keys stay, since the command now removes them itself and no test relies on
+their absence. See Decision Log, 2026-11-28.
+
+### M2: The shipped command's CI result is recorded
+
+**Status:** NOT STARTED
+
+- The shipped command runs on a SIP-off CI runner with `DYLD_INSERT_LIBRARIES` naming an ad hoc signed test library.
+  The outcome, loaded or killed by library validation, is recorded in the As built block. `make ci-waiting-evidence`
+  reports the probe's `loader-probe:` line from the package job's log
+- The documents that say which mechanism drops the variables on which Macs say what library validation did, if the
+  command was killed before `main`
 
 ## Decision Log
 
@@ -222,6 +253,13 @@ None.
   dropped, and UTERM-004's loader-variable sentence gets a correction of fact.
 - 2026-11-27: Accepted. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1 in queue.md.
+- 2026-11-28 (work-queue best guess): Split M1's first check into M2. M1's first check said "The shipped command runs on
+  a SIP-off CI runner with `DYLD_INSERT_LIBRARIES` naming an ad hoc signed test library. The outcome, loaded or killed
+  by library validation, is recorded in the As built block". Only CI's runners have SIP off, and the run that built M1
+  never pushes, so the check could not be met before M1 was otherwise done. M1 keeps the probe that prints the
+  outcome. M2 waits for a CI package job to run it. A `make ci-waiting-evidence` check reports the probe's line, and
+  M2 has a queue row that waits on it. The settled decision and the library-validation risk said that M1 records the
+  result, and now say M2. If the user wants M1 held open instead, M2's two checks return to M1.
 
 ## References
 

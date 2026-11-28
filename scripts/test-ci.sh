@@ -809,6 +809,38 @@ expect_evidence "a job with no log is listed under the count, not judged" "    r
 printf '{"artifacts":[{"name":"ui-test-results-shard-0-attempt-1"}]}' >"$evidence/artifacts-3.json"
 expect_evidence "a job at the limit names its upload" "ui-test-results-shard-0-attempt-1 was uploaded"
 
+expect_evidence "a package job older than the probe is not read for it" \
+  "WAITING: no package job log holds a loader-probe line."
+
+# Run 5's package job logged the probe. Run 6's log has none, as an older build's would. Run 7's log
+# is gone.
+cat >"$evidence/runs.json" <<'RUNS'
+{"workflow_runs":[
+  {"id":1,"name":"ci","run_attempt":1,"created_at":"2026-11-27T09:00:00Z"},
+  {"id":2,"name":"ci","run_attempt":2,"created_at":"2026-11-27T11:00:00Z"},
+  {"id":3,"name":"ci","run_attempt":1,"created_at":"2026-11-27T12:00:00Z"},
+  {"id":4,"name":"other","run_attempt":1,"created_at":"2026-11-27T12:00:00Z"},
+  {"id":5,"name":"ci","run_attempt":1,"created_at":"2026-11-29T09:00:00Z"},
+  {"id":6,"name":"ci","run_attempt":1,"created_at":"2026-11-29T10:00:00Z"},
+  {"id":7,"name":"ci","run_attempt":1,"created_at":"2026-11-29T11:00:00Z"}]}
+RUNS
+for run in 5 6 7; do
+  printf '{"jobs":[{"id":%s0,"name":"package","conclusion":"success","started_at":"2026-11-29T09:00:00Z","completed_at":"2026-11-29T09:20:00Z"}]}' \
+    "$run" >"$evidence/jobs-$run-1.json"
+done
+printf '2026-11-29T09:10:00.0000000Z loader-probe: outcome=ran-clean library-loaded=yes\n2026-11-29T09:10:01.0000000Z Test Case passed\n' \
+  >"$evidence/log-50.txt"
+printf '2026-11-29T10:10:00.0000000Z Test Case passed\n' >"$evidence/log-60.txt"
+
+expect_evidence "a package job whose log holds the probe fires with its outcome" \
+  "run 5 attempt 1, package: loader-probe: outcome=ran-clean library-loaded=yes"
+expect_evidence "a package job with no probe line adds nothing" "FIRED: read the outcome of each line"
+if grep -qF "run 6 attempt 1, package: loader-probe" "$scratch/evidence-out"; then
+  echo "FAIL: a package job with no probe line was reported as holding one" >&2
+  exit 1
+fi
+expect_evidence "a package job with no log is listed as unread" "  run 7 attempt 1, package"
+
 # The collector's predicate is the contract for what the kept log can show. A stub `log` records it.
 collector_bin="$scratch/collector-bin"
 mkdir -p "$collector_bin"

@@ -1,0 +1,112 @@
+# UTERM-023 M1: the command starts clean
+
+Started 2026-11-28, as the first row of a `/work-queue next 8` run. Every commit is in this repo, on `agent/petunia`.
+This report carries the run's state. Later row reports link here.
+
+## Run state
+
+The run's base is "8< --- snip ---", the snip after "Schedule UTERM-023, UTERM-047, UTERM-070, and UTERM-010".
+`upstream/main` was already an ancestor, so no rebase ran.
+
+`make ci-waiting-evidence` reported every waiting row WAITING. The launcher scroll test was at about 9 of 33 clean
+runs. The remapped shortcut test had no CI failure. No app job reached its 38-minute limit. So UTERM-060 M5, UTERM-060
+M7, and UTERM-045 M4 are held for this run.
+
+| Row | Milestone | Run status |
+|-----|-----------|------------|
+| UTERM-023 M1 | M1 | IN PROGRESS |
+| UTERM-042 M1-M3 | M1, M2, M3 | QUEUED |
+| UTERM-054 M6 | M6 | QUEUED |
+| UTERM-054 M1-M4 | M1, M2, M3, M4 | QUEUED |
+| UTERM-018 M1-M2 | M1, M2 | QUEUED |
+| UTERM-069 M1-M2 | M1, M2 | QUEUED |
+| UTERM-064 M1 | M1 | QUEUED |
+| UTERM-047 M1-M2 | M1, M2 | QUEUED |
+
+Row reports: none yet.
+
+## Best guesses from the plan
+
+- UTERM-023 M1's first check needs the shipped command run on a SIP-off CI runner. The run never pushes, so CI cannot
+  run it. That check's outcome is split into a new UTERM-023 M2 by amendment. M2 gets a queue row whose note names `make
+  ci-waiting-evidence`, and a check in `scripts/ci-waiting-evidence.sh`. If wrong, M1 would stay open until a push.
+- The REPL path is covered by a package test, since with SIP on the kernel strips the key from the hardened helper.
+- The re-exec marker's name is the implementer's choice, such as `UNITERM_LOADER_REEXEC`. It never leaves the process.
+
+## Found along the way
+
+- `make fmt-check` failed on `QuestionsWireWindowTests.swift`. "Tell a script at the status producer limit that the
+  limit, not a missing window, refused it" left one line past the formatter's width. It was fixed in its own commit,
+  "Wrap the Questions wire test's host setup to the formatter's width".
+
+## UTERM-023 M1
+
+### What was built
+
+- `LoaderScrub` is the first call in `main` of the bundled command and of the package tests' helper. Its planner takes
+  the raw `environ` entries. It proceeds, re-execs once with every `DYLD_` entry removed and a marker added, or refuses.
+  A `DYLD_` key that survives the re-exec refuses with status 64 and names the key. A failed exec refuses with status 69
+  and names the error. The re-exec'd image unsets the marker `UNITERM_LOADER_SCRUBBED` before anything reads the
+  environment.
+- The old refusal over a `DYLD_` key in the environment parameter is gone. So is the `csrutil` test helper.
+- Every run path is tested with a `DYLD_` key set: Janet package, native entry, declared file, undeclared script,
+  `uniterm ask` with a form on a pipe and with the shorthand, the REPL helper, and a REPL pane through the real engine.
+  The ask and REPL tests read the re-exec'd helper's environment from outside, through `KERN_PROCARGS2`, with a
+  test-support reader.
+- The shipped-command probe ad hoc signs a test library and runs `uniterm run --allow env`. It prints one
+  `loader-probe:` line with the outcome. It keeps the hardened-runtime and no-entitlement assertions.
+- The doc comments and `scripts/check-sandbox-off.sh` now say which mechanism drops the variables on which Macs.
+- UTERM-004 carries a Correction of fact and a "Superseded in part by UTERM-023" mark, each with a Decision Log entry.
+- The SIP-off CI outcome moved to a new UTERM-023 M2. It has a queue row with the CI-waiting rows, and a check in
+  `scripts/ci-waiting-evidence.sh` that reads package job logs for the `loader-probe:` line. `scripts/test-ci.sh` tests
+  the check.
+
+### Implementer best guesses
+
+- The shipped-command probe mode is `uniterm run --allow env` on a script that prints its environment, not `controller
+  run` of the native fixture. If wrong, the probe would move to the native fixture's `loader:` line.
+- The probe accepts both "ran clean" and "killed before `main`", since library validation's result on SIP-off CI is not
+  known yet. M2 sets the strict expectation from what CI records.
+- "A script given on a pipe" is read as a script whose stdin is a pipe. The app refuses script paths under `/dev`.
+- A marker set by hand beside a `DYLD_` key refuses the run. It looks the same as a failed re-exec.
+- Exit statuses: 64 for a surviving key, the old refusal's status, and 69 for a failed exec.
+- The evidence script reads package job logs from 2026-11-28 on. If the milestone lands later, `probe_since` moves.
+- UTERM-004's 2026-11-11 Decision Log entries stay as written, since the freeze forbids editing them. The new Correction
+  of fact entry quotes them.
+
+### Review
+
+- Reviewer: no blocking findings.
+  - Plan gap: ask and REPL showed only that the run proceeds. Fixed: the tests now read the re-exec'd image's
+    environment through `KERN_PROCARGS2`.
+  - UTERM-004 lines past the wrap width. Fixed.
+  - PLAUSIBLE: the re-exec rebuilt `envp` from `ProcessInfo`'s dictionary. Confirmed by a probe: the dictionary merged a
+    duplicate key and dropped an entry with no `=`. Fixed: the planner works on raw `environ` entries, with a test for
+    those cases. The test was not run against the dictionary version first. The probe is the evidence.
+  - PLAUSIBLE: a REPL test called `setenv` on the test runner. Fixed: an injecting engine adds the key to the launch.
+    That test is weaker than the helper-level ones, since the terminal stack may strip the key first.
+  - The M1/M2 split was checked and found correct.
+- adr-impact: consistent with ADR-14 C2, ADR-10, ADR-13, and ADR-07. No conflicts and no ADR candidates.
+- Freeze hunks with origin `other`, left for the user: UTERM-001's Decision Log entries from 2026-11-02 to 2026-11-26,
+  UTERM-002's UTERM-061 reference line, UTERM-004's 2026-11-27 reflow at the old line 562 and its ADR-14 reference
+  line, and UTERM-009's "Superseded in part by UTERM-062" insertion. All predate this run.
+
+### Checks
+
+- `make fmt-check lint check`: pass, after the separate format fix.
+- `make test-ci`: pass.
+- `make test-helper-sandbox`: pass. The probe printed `loader-probe: outcome=ran-clean library-loaded=no`, as expected
+  with SIP on.
+- `make test-package-select` on the 8 touched classes: 133 tests, 0 failures.
+- `caffeinate -dimsu make test-package`: pass before the review fixes, in 301 s, and after them: 3500 tests, 10 skipped,
+  0 failures, in 304 s.
+- No UI code changed, so no UI tests ran.
+
+### Test cost
+
+Each new test runs in under 0.25 s: declared file 0.088 s, undeclared 0.092 s, ask 0.219 s, REPL helper 0.069 s, REPL
+pane 0.089 s, shipped probe 0.155 s. `LoaderScrubTests` totals about 0 s.
+
+### Left open
+
+- UTERM-023 M2 waits on a CI package job that runs the probe with SIP off, after the user pushes.

@@ -340,27 +340,24 @@ func recordTestProcessAsSessionRoot(_ host: ScriptHost) {
   TestSessionRoot.record(in: host)
 }
 
-/// Skips the rest of a test that proves dyld drops a loader variable from a hardened process. The
-/// kernel strips those variables only while System Integrity Protection is on. GitHub's macOS
-/// runners turn it off, so the probe loads there whatever the signature says.
+/// A loader variable that makes dyld load code into a command that honors it, and a script that
+/// shows what the running image's environment holds of the loader.
 ///
-/// Only a plain "disabled" skips. Any other status, or one that cannot be read, still runs the
-/// probe, so a wrong guess about the cause fails loudly.
-func skipUnlessSystemIntegrityIsOn() throws {
-  let process = Process()
-  let output = Pipe()
+/// With System Integrity Protection on, dyld drops the variable from a hardened command. With it
+/// off, or from a command without the hardened runtime, the variable loads GuardMalloc into the
+/// first image, and the command removes the variable by re-exec. Either way the image that runs
+/// the script holds none, so a test asserts on the script's report and never on the banner.
+enum LoaderInjection {
+  static let variables = ["DYLD_INSERT_LIBRARIES": "/usr/lib/libgmalloc.dylib"]
 
-  process.executableURL = URL(fileURLWithPath: "/usr/bin/csrutil")
-  process.arguments = ["status"]
-  process.standardOutput = output
-  process.standardError = output
-  try process.run()
-  process.waitUntilExit()
+  /// Janet source for a script run with `--allow env`. It prints how many `DYLD_` keys the image
+  /// holds, and whether the re-exec's marker is set.
+  static let probe = """
+    (def environment (os/environ))
+    (print "dyld-keys: " (length (filter |(string/has-prefix? "DYLD_" $) (keys environment))))
+    (print "marker: " (if (get environment "UNITERM_LOADER_SCRUBBED") "set" "none"))
+    """
 
-  let status = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-    .trimmingCharacters(in: .whitespacesAndNewlines)
-
-  if status.contains("status: disabled") {
-    throw XCTSkip("The injection probe needs System Integrity Protection on. \(status)")
-  }
+  /// What `probe` prints from a clean image.
+  static let cleanReport = "dyld-keys: 0\nmarker: none\n"
 }

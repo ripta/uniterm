@@ -34,26 +34,16 @@ enum ControllerCommands {
 
   /// Variables that make dyld load code the package does not hold.
   ///
-  /// The bundle's command has the hardened runtime, so dyld drops them before the command runs
-  /// and the entry it execs never sees them. A command built without it, such as the package
-  /// tests' helper, still has them, and a run then refuses to start: the command cannot tell a
-  /// variable the user meant for this run from one the shell carried along.
+  /// With System Integrity Protection on, dyld drops them from the bundle's command before it
+  /// runs. With it off, or in a command built without the hardened runtime, such as the package
+  /// tests' helper, they stay. `LoaderScrub` then removes them by re-exec when the command starts,
+  /// so no run reads one. The native entry's environment is filtered here as well.
   ///
   /// `__XPC_DYLD_` variables are not among them. dyld never reads them. launchd turns them into
   /// dyld variables only for an XPC service it starts, and Xcode sets them for an app under test,
   /// whose terminals pass them on.
   static func loaderVariables(in environment: [String: String]) -> [String] {
     environment.keys.filter { $0.hasPrefix("DYLD_") }.sorted()
-  }
-
-  static func loaderRefusal(_ environment: [String: String]) -> String? {
-    let found = loaderVariables(in: environment)
-
-    guard !found.isEmpty else { return nil }
-
-    return
-      "uniterm will not run a controller while \(found.joined(separator: ", ")) is set. A "
-      + "controller loads code only from its package and the system. Unset it and run again."
   }
 
   /// True when `path` is a folder, which `uniterm run` takes as a package.
@@ -69,10 +59,6 @@ enum ControllerCommands {
     package: String, allowed: [String], denied: UInt32, arguments: [String],
     address: ScriptHelperMain.Address, environment: [String: String]
   ) -> Int32 {
-    if let refusal = loaderRefusal(environment) {
-      return ScriptHelperMain.fail(refusal, status: ScriptHelperMain.Exit.usage)
-    }
-
     guard let resolved = realpath(package) else {
       return ScriptHelperMain.fail(
         "cannot find the package \(package)", status: ScriptHelperMain.Exit.noInput)
@@ -174,10 +160,6 @@ enum ControllerCommands {
     guard let package = rest.first else {
       return ScriptHelperMain.fail(
         "a package is needed\n\(usageText)", status: ScriptHelperMain.Exit.usage)
-    }
-
-    if let refusal = loaderRefusal(environment) {
-      return ScriptHelperMain.fail(refusal, status: ScriptHelperMain.Exit.usage)
     }
 
     let address: ScriptHelperMain.Address
@@ -354,7 +336,7 @@ enum ControllerCommands {
     return String(cString: resolved)
   }
 
-  private static func withCStringArray(
+  static func withCStringArray(
     _ strings: [String], _ body: (UnsafePointer<UnsafeMutablePointer<CChar>?>) -> Void
   ) {
     let copies: [UnsafeMutablePointer<CChar>?] = strings.map { strdup($0) } + [nil]
