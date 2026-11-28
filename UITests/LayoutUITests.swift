@@ -232,6 +232,43 @@ final class LayoutUITests: UnitermUITestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran")
   }
 
+  /// Catches a Close button that runs the program or leaves its pane behind. Clicking Close on a
+  /// restored program pane closes that pane, keeps the shell pane beside it, and runs nothing.
+  func testCloseOnARestoredProgramPaneClosesItWithoutRunning() throws {
+    let marker = layoutDirectory.appendingPathComponent("ran")
+    try FileManager.default.createDirectory(at: layoutDirectory, withIntermediateDirectories: true)
+
+    let program =
+      #"{"type":"terminal","version":1,"payload":{"mode":"program","command":"/usr/bin/touch \#(marker.path)","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(program)}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let prompt = window.descendants(matching: .any)
+      .matching(identifier: "terminal-run-prompt").firstMatch
+
+    XCTAssertTrue(prompt.appears(timeout: 20), "the Run prompt never showed")
+    XCTAssertEqual(paneGroups(in: window).count, 2)
+
+    let shot = XCTAttachment(screenshot: prompt.screenshot())
+    shot.name = "run-prompt-with-close"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    window.buttons.matching(identifier: "terminal-run-close-button").firstMatch.click()
+
+    XCTAssertTrue(prompt.disappears(timeout: 10), "the program pane stayed open")
+    XCTAssertEqual(paneGroups(in: window).count, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran")
+  }
+
   /// A window saved on a screen that is gone opens on the screens that exist now.
   func testAWindowSavedOffscreenOpensOnAVisibleScreen() throws {
     try plantLayout(

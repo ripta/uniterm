@@ -321,6 +321,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     container.addSubview(linkPreview)
     runPrompt.isHidden = true
     runPrompt.onRun = { [weak self] in self?.runPendingProgram() }
+    runPrompt.onClose = { [weak self] in self?.closePendingProgram() }
     container.onResize = { [weak self] in self?.layoutContents() }
 
     tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
@@ -520,6 +521,31 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     updateSegments()
     host?.appletDidChange(self)
     focus()
+  }
+
+  /// Ends the selected tab while it waits to run. Nothing runs, so nothing needs asking. It goes the
+  /// way a program that exited at once would, so the last tab takes its pane with it.
+  func closePendingProgram() {
+    guard let tab = selectedTab, tab.awaitingRun else { return }
+
+    end(tab)
+  }
+
+  /// Removes a tab whose program is over, or the whole pane when it is the last tab.
+  private func end(_ tab: Tab) {
+    guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+
+    if let identity = tab.processIdentity {
+      host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)
+      tab.processIdentity = nil
+    }
+
+    if tabs.count == 1 {
+      host?.appletDidExit(self)
+    } else {
+      recordClosed(tab, at: index)
+      removeTab(at: index)
+    }
   }
 
   /// Saves each shell tab's scrollback, so the next launch shows it above the tab's first prompt.
@@ -969,19 +995,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       break
 
     case .exited:
-      guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-
-      if let identity = tab.processIdentity {
-        host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)
-        tab.processIdentity = nil
-      }
-
-      if tabs.count == 1 {
-        host?.appletDidExit(self)
-      } else {
-        recordClosed(tab, at: index)
-        removeTab(at: index)
-      }
+      end(tab)
     }
   }
 
