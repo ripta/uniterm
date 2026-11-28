@@ -1,3 +1,4 @@
+import ControllerTestSupport
 import Darwin
 import Foundation
 import ScriptTestSupport
@@ -11,8 +12,10 @@ import XCTest
 /// bundle command.
 ///
 /// The app accepts a controller run only from the bundle's own command, matched by its code hash.
-/// That match means nothing if dyld can load other code into the command first, so the command must
-/// carry the hardened runtime, and an injected library must not load.
+/// That match means nothing if dyld can load other code into the command first. With System
+/// Integrity Protection on, the command's hardened runtime makes dyld drop the loader variables.
+/// With it off, the command removes them itself by re-exec when it starts. Either way the image
+/// that runs a script holds none.
 ///
 /// The command holds one entitlement, for unsigned executable memory, so that `--allow ffi-jit`
 /// still runs under the hardened runtime.
@@ -23,10 +26,17 @@ final class CommandHelperSandboxTests: XCTestCase {
     }
   }
 
-  /// Catches a shipped command signed without the hardened runtime, or one into which
-  /// `DYLD_INSERT_LIBRARIES` still loads a library. The library is the system's GuardMalloc, which
-  /// prints a banner once it is loaded.
-  func testTheShippedCommandCarriesTheHardenedRuntimeAndRefusesInjection() throws {
+  /// Catches a shipped command signed without the hardened runtime, or with an entitlement that
+  /// lets dyld variables in, and a command that runs with a `DYLD_` key in its environment.
+  ///
+  /// The command runs a script that prints its own environment, with `DYLD_INSERT_LIBRARIES`
+  /// naming an ad hoc signed library of the test's own. With SIP on, dyld drops the variable and
+  /// the library never loads. With SIP off, the library may load into the first image, and the
+  /// command then removes the variable by re-exec. Library validation may also kill the command
+  /// before `main`, which is the second outcome this accepts. The probe prints one line that names
+  /// which happened, so a CI log records it.
+  @MainActor
+  func testTheShippedCommandCarriesTheHardenedRuntimeAndStartsCleanUnderInjection() async throws {
     guard let command = shippedCommand else {
       throw XCTSkip(
         "UNITERM_COMMAND_HELPER names no shipped command. Run make test-helper-sandbox.")
@@ -37,22 +47,95 @@ final class CommandHelperSandboxTests: XCTestCase {
     XCTAssertTrue(identity.hasHardenedRuntime, "the shipped command has no hardened runtime")
     XCTAssertFalse(identity.allowsLoaderVariables, "the shipped command lets dyld variables in")
 
-    try skipUnlessSystemIntegrityIsOn()
+    let work = try ControllerFixtures.temporaryFolder()
 
-    let process = Process()
-    let errors = Pipe()
+    defer { try? FileManager.default.removeItem(at: work) }
 
-    process.executableURL = command
-    process.arguments = ["--help"]
-    process.environment = ["DYLD_INSERT_LIBRARIES": "/usr/lib/libgmalloc.dylib"]
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = errors
-    try process.run()
-    process.waitUntilExit()
+    let library = try Self.makeInjectionLibrary(in: work)
+    let script = work.appendingPathComponent("environment.janet")
 
-    let text = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    try Data((LoaderInjection.probe + "\n").utf8).write(to: script)
 
-    XCTAssertFalse(text.contains("GuardMalloc"), text)
+    let directory = try ScriptFixtures.makeSocketDirectory()
+    let center = StatusCenter()
+    let host = ScriptHost(
+      listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
+      issueProducer: { center.requestProducer(kind: .script, name: $0) })
+
+    host.start()
+    recordTestProcessAsSessionRoot(host)
+
+    defer {
+      host.stop()
+      try? FileManager.default.removeItem(at: directory)
+    }
+
+    var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
+
+    environment["UNITERM_SOCKET"] = nil
+    environment["DYLD_INSERT_LIBRARIES"] = library.path
+
+    let run = try await ScriptFixtures.finish(
+      try HelperHandle.spawn(
+        executable: command,
+        arguments: ["run", "--allow", "env", "--socket", host.instanceAddress, script.path],
+        environment: environment,
+        deadlines: [HelperDeadline(after: .seconds(60), signal: SIGKILL)]))
+
+    let loaded = run.standardError.contains(Self.injectionBanner)
+
+    switch run.exit {
+    case .exited(0):
+      XCTAssertEqual(run.standardOutput, LoaderInjection.cleanReport, run.standardError)
+      print("loader-probe: outcome=ran-clean library-loaded=\(loaded ? "yes" : "no")")
+
+    case .signalled(let signal):
+      XCTAssertEqual(run.standardOutput, "", "the command ran before it was killed")
+      print("loader-probe: outcome=killed-before-main signal=\(signal) library-loaded=no")
+
+    case .exited(let status):
+      XCTAssertEqual(run.standardOutput, "", "the command ran and failed: \(run.standardError)")
+      XCTAssertTrue(run.standardError.contains("dyld"), run.standardError)
+      print("loader-probe: outcome=killed-before-main status=\(status) library-loaded=no")
+    }
+  }
+
+  private static let injectionBanner = "UNITERM-TEST-LIBRARY-LOADED"
+
+  /// An ad hoc signed library whose initializer writes `injectionBanner` to standard error. It is
+  /// not Apple's, so library validation has a say in whether the hardened command loads it.
+  private static func makeInjectionLibrary(in folder: URL) throws -> URL {
+    let source = folder.appendingPathComponent("injected.c")
+    let library = folder.appendingPathComponent("injected.dylib")
+
+    try Data(
+      """
+      #include <stdio.h>
+      __attribute__((constructor)) static void injected(void) {
+        fputs("\(injectionBanner)\\n", stderr);
+      }
+      """.utf8
+    ).write(to: source)
+
+    for (tool, arguments) in [
+      ("/usr/bin/clang", ["-dynamiclib", "-o", library.path, source.path]),
+      ("/usr/bin/codesign", ["--force", "--sign", "-", library.path]),
+    ] {
+      let process = Process()
+
+      process.executableURL = URL(fileURLWithPath: tool)
+      process.arguments = arguments
+      process.standardOutput = FileHandle.nullDevice
+      process.standardError = FileHandle.nullDevice
+      try process.run()
+      process.waitUntilExit()
+
+      guard process.terminationStatus == 0 else {
+        throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: library.path])
+      }
+    }
+
+    return library
   }
 
   /// Catches a shipped command that the kernel kills when JIT code runs, as it does under the

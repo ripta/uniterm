@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -588,6 +588,7 @@ Janet VM and existing listener; do not add a CLI terminal-I/O or signal relay.
   a bundle command built otherwise. A command built without the hardened runtime, such as the package tests' helper,
   still sees a `DYLD_` variable. It refuses to start a run with an error that names it. `__XPC_DYLD_` variables are no
   loader variables: dyld never reads them, and a run proceeds with them set. Amended 2026-11-11; see Decision Log.
+  Superseded in part by UTERM-023; see Decision Log.
 - Native entries start from the verified snapshot. Record the actual spawned executable's execution generation and
   code binding before granting authority. Janet's CLI remains the VM process: it owns stdin, stdout, stderr, working
   directory, arguments, signals, and exit status. Before user code runs, the app authenticates the bundle helper,
@@ -1031,14 +1032,15 @@ Superseded in part by UTERM-036; see Decision Log.
   commands only, so the check bullet on native loaders is narrowed to them. Review found that an `@rpath` library
   whose first candidate was a system path left its packaged candidate unchecked. Every packaged candidate is now
   checked, and the test failed before the fix.
-- The app knows its bundle's command by its code directory hash, and the command is signed so that dyld variables
-  cannot reach it. The 2026-11-11 Decision Log entries on the hardened command say why and what it costs.
+- The app knows its bundle's command by its code directory hash, and the command is signed so that dyld drops its
+  variables while SIP is on. The 2026-11-11 Decision Log entries on the hardened command say why and what it costs.
   `check-sandbox-off.sh` checks the built command's runtime flag. It also checks that the command's entitlements
   file holds only the entitlement for unsigned executable memory, and that the built command carries it and no
-  sandbox, file, network, exception, or other `cs.` entitlement. `make test-helper-sandbox` checks that an injected
-  library does not load into it, and that a `--allow ffi-jit` sample runs JIT code in it. The sample was killed by
-  the kernel before the entitlement was added. Package tests stand in a copy of the SwiftPM helper, signed the same
-  way, for the bundle's command. The unsigned helper then plays another interpreter, which gets no controller run.
+  sandbox, file, network, exception, or other `cs.` entitlement. `make test-helper-sandbox` checks that the command
+  starts with no `DYLD_` key when a library is injected, and that a `--allow ffi-jit` sample runs JIT code in it. The
+  sample was killed by the kernel before the entitlement was added. Package tests stand in a copy of the SwiftPM helper,
+  signed the same way, for the bundle's command. The unsigned helper then plays another interpreter, which gets no
+  controller run.
 - The first UI run refused a package run over `__XPC_DYLD_FRAMEWORK_PATH`, which Xcode sets for an app under test and
   its terminals inherit. dyld never reads `__XPC_DYLD_` variables, so they no longer count as loader variables. The
   test of the variable list failed before the fix.
@@ -1673,6 +1675,18 @@ Superseded in part by UTERM-036; see Decision Log.
   sees one." That holds only while System Integrity Protection is on. On GitHub's macOS runners, which have SIP off,
   GuardMalloc loaded into the hardened command. The sentence now names the condition. UTERM-023 decides what the
   command does with SIP off.
+- 2026-11-28: Correction of fact. The 2026-11-11 entry on the command's environment keys said "On the bundle's command,
+  dyld removes every `DYLD_` variable before its code runs, with no message". The 2026-11-11 entry on the hardened
+  command said "an injection probe shows dyld still dropping `DYLD_` variables". Each holds only while SIP is on. With
+  SIP off, dyld keeps the variables, and UTERM-023 has the command remove them itself. Those entries stay as written.
+  The As built note on the bundle command said the command "is signed so that dyld variables cannot reach it" and that
+  `make test-helper-sandbox` "checks that an injected library does not load into it". It now says dyld drops the
+  variables while SIP is on, and names what the probe checks now.
+- 2026-11-28: Superseded in part by UTERM-023. "Verified artifact and run binding" said a command built without the
+  hardened runtime "refuses to start a run with an error that names" a `DYLD_` variable, and the 2026-11-11 entry said
+  such a command "refuses a run while a `DYLD_` variable is set". The command now starts clean: a `DYLD_` key in its
+  process environment makes it re-exec itself once without the key, for every mode and on every Mac. The run proceeds,
+  and a key that survives the re-exec, or a re-exec that fails, refuses the run.
 
 ## References
 

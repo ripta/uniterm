@@ -126,34 +126,6 @@ final class ControllerSignerTests: XCTestCase {
     }
   }
 
-  /// Catches a run that starts while a loader variable is set, which would let dyld load code the
-  /// package does not hold before the command's own checks, and a run refused over a variable that
-  /// dyld never reads.
-  func testARunRefusesToStartWhileALoaderVariableIsSet() {
-    XCTAssertEqual(ControllerCommands.loaderVariables(in: ["HOME": "/", "PATH": "/bin"]), [])
-    XCTAssertEqual(
-      ControllerCommands.loaderVariables(
-        in: [
-          "DYLD_INSERT_LIBRARIES": "x", "DYLD_LIBRARY_PATH": "y",
-          "__XPC_DYLD_FRAMEWORK_PATH": "z",
-        ]),
-      ["DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"],
-      "__XPC_DYLD_ variables, which Xcode sets for an app under test, mean nothing to dyld")
-
-    let package = ControllerFixtures.package("janet-hello").path
-
-    XCTAssertEqual(
-      ScriptHelperMain.run(
-        arguments: ["uniterm", "run", "--socket", "/nonexistent.sock", package],
-        identity: .unchecked, environment: ["DYLD_INSERT_LIBRARIES": "/tmp/x.dylib"]),
-      ScriptHelperMain.Exit.usage)
-    XCTAssertEqual(
-      ScriptHelperMain.run(
-        arguments: ["uniterm", "controller", "run", "--socket", "/nonexistent.sock", package],
-        identity: .unchecked, environment: ["DYLD_LIBRARY_PATH": "/tmp"]),
-      ScriptHelperMain.Exit.usage)
-  }
-
   private func scriptFile(_ text: String, named name: String = "tidy.janet") throws -> URL {
     let file = root.appendingPathComponent(name)
 

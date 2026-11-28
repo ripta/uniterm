@@ -44,3 +44,4 @@
 | UTERM-067 M1-M2 | None | Before UTERM-032 M2, which stores folder approvals in the one store M2 builds. Beside UTERM-063 M1-M2, so the two store breaks can ship together |
 | UTERM-043 M1 | None | Split from M2: M1 builds only on today's control code. M2 checks it against newer features |
 | UTERM-041 M1-M2 | None | |
+| UTERM-023 M1 | None | Fixes `20261115-loader-variables-reach-hardened-command-with-sip-off`. Placed first among the runnable rows so every later run path starts with a clean loader environment |

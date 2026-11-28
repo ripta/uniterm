@@ -102,12 +102,12 @@ final class DeclaredFileRunTests: XCTestCase {
       named: name)
   }
 
-  private func environment() -> [String: String] {
+  private func environment(adding extra: [String: String] = [:]) -> [String: String] {
     var inherited = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
 
     inherited["UNITERM_SOCKET"] = nil
 
-    return inherited
+    return inherited.merging(extra) { _, new in new }
   }
 
   private func start(
@@ -135,15 +135,16 @@ final class DeclaredFileRunTests: XCTestCase {
     return (process, collected, failures)
   }
 
-  private func run(_ file: URL, allow: [String] = [], arguments: [String] = []) async throws
-    -> HelperRun
-  {
+  private func run(
+    _ file: URL, allow: [String] = [], arguments: [String] = [],
+    environment extra: [String: String] = [:]
+  ) async throws -> HelperRun {
     try await ScriptFixtures.finish(
       try HelperHandle.spawn(
         executable: try HardenedHelper.url(),
         arguments: ["run", "--socket", host.instanceAddress] + allow.flatMap { ["--allow", $0] }
           + [file.path] + arguments,
-        environment: environment(), directory: work,
+        environment: environment(adding: extra), directory: work,
         deadlines: [HelperDeadline(after: .seconds(60), signal: SIGKILL)]))
   }
 
@@ -253,6 +254,21 @@ final class DeclaredFileRunTests: XCTestCase {
 
     XCTAssertLessThanOrEqual(cut.utf8.count, ControllerDescriptor.maxNameBytes)
     XCTAssertTrue(cut.hasSuffix(".janet") && cut.contains("\u{2026}"), cut)
+  }
+
+  /// Catches a declared file that runs with a loader variable in its image. The variable loads
+  /// into the first image of the command, which removes it by re-exec before it reads the file,
+  /// so the file's own report shows no `DYLD_` key and no marker.
+  func testADeclaredFileStartsCleanWhenALoaderVariableIsSet() async throws {
+    reviewAnswer = .allowForSession
+
+    let file = try declared(
+      LoaderInjection.probe, permissions: [#"{:kind :capability :name :env}"#])
+    let result = try await run(file, allow: ["env"], environment: LoaderInjection.variables)
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(result.standardOutput, LoaderInjection.cleanReport)
+    XCTAssertEqual(host.controllerReviews.count, 0, "the review stayed up")
   }
 
   /// Catches a command that runs the file at its path and not the copy the app made. The file is

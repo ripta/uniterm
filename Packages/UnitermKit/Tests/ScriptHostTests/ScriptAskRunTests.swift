@@ -57,12 +57,13 @@ final class ScriptAskRunTests: XCTestCase {
   /// it. The fixture resets the signal for a process it starts itself.
   private func launch(
     _ arguments: [String], form: String? = nil, ignoringSIGPIPE: Bool = false,
-    standardOutput: HelperOutput = .captured
+    standardOutput: HelperOutput = .captured, environment extra: [String: String] = [:]
   ) throws -> Asking {
     let input = Pipe()
     var environment = ProcessInfo.processInfo.environment
 
     environment["UNITERM_SOCKET"] = nil
+    environment.merge(extra) { _, new in new }
 
     let process = try HelperHandle.spawn(
       executable: ignoringSIGPIPE ? URL(fileURLWithPath: "/bin/sh") : ScriptFixtures.helper(),
@@ -84,11 +85,12 @@ final class ScriptAskRunTests: XCTestCase {
   /// Starts `uniterm ask kind` against the test's host, with the flags and words after it.
   private func start(
     kind: String, _ arguments: [String], form: String? = nil, socket: String? = nil,
-    ignoringSIGPIPE: Bool = false, standardOutput: HelperOutput = .captured
+    ignoringSIGPIPE: Bool = false, standardOutput: HelperOutput = .captured,
+    environment: [String: String] = [:]
   ) throws -> Asking {
     try launch(
       [kind, "--socket", socket ?? host.instanceAddress] + arguments, form: form,
-      ignoringSIGPIPE: ignoringSIGPIPE, standardOutput: standardOutput)
+      ignoringSIGPIPE: ignoringSIGPIPE, standardOutput: standardOutput, environment: environment)
   }
 
   /// Waits for the app to hold `count` forms.
@@ -234,6 +236,56 @@ final class ScriptAskRunTests: XCTestCase {
       XCTAssertEqual(full.standardOutput, "")
 
     }
+  }
+
+  private func expectReexecedClean(_ pid: pid_t, file: StaticString = #filePath, line: UInt = #line)
+    throws
+  {
+    let environment = try XCTUnwrap(
+      ProcessEnvironment.read(pid: pid), "the process's environment is unreadable", file: file,
+      line: line)
+
+    XCTAssertEqual(
+      environment.filter { $0.hasPrefix("DYLD_") }, [], "a DYLD_ key reached the running image",
+      file: file, line: line)
+    XCTAssertTrue(
+      environment.contains("UNITERM_LOADER_SCRUBBED=1"), "the image was not the re-exec'd one",
+      file: file, line: line)
+  }
+
+  /// Catches an ask that dies, hangs, or loses its input when a loader variable is set. The
+  /// command removes the variable by re-exec before it reads standard input, so a form that
+  /// arrives on a pipe still reaches the app, and a shorthand still prints its answer. The command
+  /// shows no environment of its own, so the test reads the environment its running image was
+  /// exec'd with from outside, while the form waits. The image holds the re-exec's marker and no
+  /// `DYLD_` key.
+  func testAnAskStartsCleanAndKeepsItsFormOnAPipeWhenALoaderVariableIsSet() async throws {
+    let spec = #"{"items": [{"id": "a", "text": "Name?", "type": "string"}]}"#
+
+    let piped = try start(
+      kind: "form", [], form: spec, environment: LoaderInjection.variables)
+
+    expect(await waitForForms(), "the command never asked")
+    try expectReexecedClean(piped.process.pid)
+    try await answer(submitted(["a": .text("ada")]))
+
+    let result = try await finish(piped)
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(windows.askedForms.first?.spec.questions.map(\.id), ["a"])
+    XCTAssertTrue(result.standardOutput.contains("ada"), result.standardOutput)
+
+    let shorthand = try start(
+      kind: "text", ["Branch?"], environment: LoaderInjection.variables)
+
+    expect(await waitForForms(2), "the command never asked")
+    try expectReexecedClean(shorthand.process.pid)
+    try await answer(submitted(["answer": .text("main")]))
+
+    let text = try await finish(shorthand)
+
+    XCTAssertEqual(text.status, 0, text.standardError)
+    XCTAssertEqual(text.standardOutput, "main\n")
   }
 
   /// Catches a full form whose result is lost or reshaped. The spec on standard input reaches the

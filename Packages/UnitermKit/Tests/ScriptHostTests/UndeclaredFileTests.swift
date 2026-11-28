@@ -167,11 +167,11 @@ final class UndeclaredFileTests: XCTestCase {
   }
 
   private func runCommand(
-    _ file: URL, allow: [String] = []
+    _ file: URL, allow: [String] = [], environment: [String: String] = [:], input: Pipe? = nil
   ) throws -> HelperHandle {
     try ScriptFixtures.start(
-      socket: host.instanceAddress, script: file, allow: allow, executable: try HardenedHelper.url()
-    )
+      socket: host.instanceAddress, script: file, allow: allow, environment: environment,
+      input: input, executable: try HardenedHelper.url())
   }
 
   // MARK: Strict mode
@@ -466,6 +466,29 @@ final class UndeclaredFileTests: XCTestCase {
     let written = try FileManager.default.attributesOfItem(atPath: marker.path)[.modificationDate]
 
     XCTAssertGreaterThanOrEqual(try XCTUnwrap(written as? Date), answeredAt, "code ran too early")
+  }
+
+  /// Catches an undeclared script that runs with a loader variable in its image, or one that loses
+  /// the input on its pipe to the re-exec. The script reads a line from standard input, which the
+  /// test writes after the command has started, and reports its own environment.
+  func testAnUndeclaredScriptStartsCleanAndStillReadsItsPipe() async throws {
+    settings.set(.unsafe)
+    try startCommandHost()
+
+    let file = try script(LoaderInjection.probe + "\n(print (file/read stdin :line))\n")
+    let token = host.answerUndeclaredReviews(with: .askEachUse)
+    let input = Pipe()
+    let process = try runCommand(
+      file, allow: ["env"], environment: LoaderInjection.variables, input: input)
+
+    try input.fileHandleForWriting.write(contentsOf: Data("from the pipe\n".utf8))
+    try input.fileHandleForWriting.close()
+
+    let run = try await ScriptFixtures.finish(process)
+
+    XCTAssertEqual(run.status, 0, run.standardError)
+    XCTAssertEqual(run.standardOutput, LoaderInjection.cleanReport + "from the pipe\n\n")
+    XCTAssertNotNil(token)
   }
 
   /// Catches a rejected run starting, or a rejection that records a denial that would refuse the

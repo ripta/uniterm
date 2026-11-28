@@ -1,0 +1,126 @@
+import Darwin
+import Foundation
+
+/// Starts the `uniterm` command without any dyld variable.
+///
+/// dyld removes every `DYLD_` variable before a hardened process runs, but only while System
+/// Integrity Protection is on. With it off, the kernel leaves them, and a library named by
+/// `DYLD_INSERT_LIBRARIES` loads into the command that the app admits by its code hash. A command
+/// built without the hardened runtime, such as the package tests' helper, keeps them on every Mac.
+///
+/// A command that finds a `DYLD_` key in its process environment execs its own executable once,
+/// with every `DYLD_` key removed and a marker added. The marker lets the second image tell the
+/// re-exec from a start. It is removed before anything else reads the environment, so it never
+/// reaches a script, a native entry, or a child. A key still there after the one re-exec refuses
+/// the run, so nothing loops. A re-exec that fails refuses it too.
+///
+/// With SIP on, dyld has already dropped the keys and this does nothing. With SIP off, a library's
+/// initializers may have run once in the discarded image. If library validation kills the command
+/// over a library, that happens before `main`, and nothing here can change it.
+///
+/// Only each executable's `main` calls `enforce`. No library entry point does, so a test that
+/// runs the command's code in-process never execs the test runner.
+public enum LoaderScrub {
+  /// Set in the environment of the re-exec'd image, and removed from its own at once.
+  static let marker = "UNITERM_LOADER_SCRUBBED"
+
+  /// One `KEY=value` entry of the process environment, as the bytes the kernel holds. A dictionary
+  /// of strings would merge duplicate keys, drop an entry with no `=`, and repair invalid UTF-8, so
+  /// the re-exec would hand the second image a different environment than the first held.
+  typealias Entry = [UInt8]
+
+  enum Plan: Equatable {
+    case proceed
+    case reexec(entries: [Entry])
+    case refuse(key: String)
+  }
+
+  private static let equals = UInt8(ascii: "=")
+
+  private static func key(of entry: Entry) -> ArraySlice<UInt8> {
+    entry.prefix { $0 != equals }
+  }
+
+  private static func isLoaderEntry(_ entry: Entry) -> Bool {
+    key(of: entry).starts(with: Array("DYLD_".utf8))
+  }
+
+  /// What a command with `entries` does. It reads nothing but the argument. Every entry that is
+  /// not a `DYLD_` key goes through to the second image unchanged, in order.
+  static func plan(entries: [Entry]) -> Plan {
+    guard let first = entries.first(where: isLoaderEntry) else { return .proceed }
+
+    if entries.contains(where: { key(of: $0).elementsEqual(marker.utf8) }) {
+      return .refuse(key: String(decoding: key(of: first), as: UTF8.self))
+    }
+
+    return .reexec(entries: entries.filter { !isLoaderEntry($0) } + [Array("\(marker)=1".utf8)])
+  }
+
+  /// The raw entries of this process's environment.
+  private static func currentEntries() -> [Entry] {
+    var entries: [Entry] = []
+    var cursor = environ
+
+    while let pointer = cursor.pointee {
+      let characters = UnsafeBufferPointer(start: pointer, count: strlen(pointer))
+
+      entries.append(characters.map { UInt8(bitPattern: $0) })
+      cursor += 1
+    }
+
+    return entries
+  }
+
+  /// Runs the plan for this process. It returns when the command may go on, and ends the process
+  /// when it may not. Call it first in `main`, before any argument or input is read.
+  public static func enforce() {
+    switch plan(entries: currentEntries()) {
+    case .proceed:
+      unsetenv(marker)
+
+    case .reexec(let entries):
+      let failure = exec(
+        path: ScriptCommandLocation.currentExecutablePath(), arguments: CommandLine.arguments,
+        entries: entries)
+
+      exit(
+        ScriptHelperMain.fail(
+          "uniterm cannot start without the DYLD_ variables in its environment: \(failure)",
+          status: ScriptHelperMain.Exit.unavailable))
+
+    case .refuse(let key):
+      exit(
+        ScriptHelperMain.fail(
+          "uniterm will not run while \(key) is set. Unset it and run again.",
+          status: ScriptHelperMain.Exit.usage))
+    }
+  }
+
+  /// Execs `path` with `arguments` and `entries`. It returns only when the exec failed, with the
+  /// reason.
+  static func exec(path: String?, arguments: [String], entries: [Entry]) -> String {
+    guard let path else { return "the command's own path is unknown" }
+
+    let argv: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
+    let envp: [UnsafeMutablePointer<CChar>?] =
+      entries.map { entry in
+        let copy = UnsafeMutablePointer<CChar>.allocate(capacity: entry.count + 1)
+
+        for (index, byte) in entry.enumerated() { copy[index] = CChar(bitPattern: byte) }
+
+        copy[entry.count] = 0
+
+        return copy
+      } + [nil]
+
+    defer {
+      for pointer in argv { free(pointer) }
+      for pointer in envp { pointer?.deallocate() }
+    }
+
+    _ = execve(path, argv, envp)
+
+    return String(cString: strerror(errno))
+  }
+}

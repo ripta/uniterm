@@ -15,6 +15,7 @@ let loaderKeys = environment.keys.filter { $0.hasPrefix("DYLD_") }.sorted()
 
 print("args: \(CommandLine.arguments.dropFirst().joined(separator: " "))")
 print("loader: \(loaderKeys.isEmpty ? "none" : loaderKeys.joined(separator: " "))")
+print("marker: \(environment["UNITERM_LOADER_SCRUBBED"] == nil ? "none" : "set")")
 print("directory: \(FileManager.default.currentDirectoryPath)")
 
 /// The connection, kept open for "exec" mode.

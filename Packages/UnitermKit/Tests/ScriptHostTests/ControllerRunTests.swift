@@ -97,8 +97,8 @@ final class ControllerRunTests: XCTestCase {
     _ executable: URL, _ arguments: [String], environment: [String: String] = [:],
     in folder: URL? = nil
   ) async throws -> HelperRun {
-    // The test runner sets dyld variables of its own, which a controller run refuses. A test
-    // that wants one passes it in `environment`.
+    // The test runner sets dyld variables of its own. Leaving them out keeps each run to the
+    // variables its test names. A test that wants one passes it in `environment`.
     var inherited = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("DYLD_") }
 
     inherited["UNITERM_SOCKET"] = nil
@@ -311,31 +311,31 @@ final class ControllerRunTests: XCTestCase {
     XCTAssertEqual(ordinary.standardOutput, "AMBIENT CODE RAN\n", "the fixture proves nothing")
   }
 
-  /// The library dyld loads for `DYLD_INSERT_LIBRARIES` here. It prints a GuardMalloc banner
-  /// once loaded, so a run shows whether substitute code was injected.
-  private let inject = ["DYLD_INSERT_LIBRARIES": "/usr/lib/libgmalloc.dylib"]
+  /// Catches a loader variable that injects code into a Janet package run. The SwiftPM helper has
+  /// no hardened runtime, so the variable loads GuardMalloc into its first image, which the
+  /// control shows. The bundle-like command, a signed copy of the helper, starts clean: the image
+  /// that runs the package holds no `DYLD_` key and no marker, with SIP on or off.
+  func testAJanetPackageRunStartsCleanWhenALoaderVariableIsSet() async throws {
+    let control = try await run(
+      ScriptFixtures.helper(), ["--help"], environment: LoaderInjection.variables)
 
-  /// Catches a loader variable that injects code into the command before the app admits it. The
-  /// SwiftPM helper, which has no hardened runtime, shows the marker loading. The bundle's command
-  /// has the hardened runtime, so dyld drops the variable before any code runs, and the run is the
-  /// same run it would be without it.
-  func testALoaderVariableRunsNoSubstituteCodeBeforeAdmission() async throws {
-    let package = try ControllerFixtures.copy("janet-hello")
-    let control = try await run(ScriptFixtures.helper(), ["--help"], environment: inject)
+    XCTAssertTrue(
+      control.standardError.contains("GuardMalloc"), "the variable never took effect")
 
-    XCTAssertTrue(control.standardError.contains("GuardMalloc"), "the marker never loads")
-
-    try skipUnlessSystemIntegrityIsOn()
+    let package = try janetPackage(
+      ["main.janet": LoaderInjection.probe + "\n"],
+      permissions: [#"{"kind": "capability", "name": "env"}"#])
 
     // Xcode sets __XPC_DYLD_ variables for an app under test, and a terminal in it passes them on.
-    // dyld never reads them, so they stop nothing.
-    let result = try await runJanet(
-      package, allow: ["fs-read"],
-      environment: inject.merging(["__XPC_DYLD_FRAMEWORK_PATH": "/tmp"]) { a, _ in a })
+    // dyld never reads them, so the command leaves them alone.
+    let environment = LoaderInjection.variables.merging(["__XPC_DYLD_FRAMEWORK_PATH": "/tmp"]) {
+      first, _ in first
+    }
 
-    XCTAssertFalse(result.standardError.contains("GuardMalloc"), result.standardError)
+    let result = try await runJanet(package, allow: ["env"], environment: environment)
+
     XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertEqual(result.standardOutput, ControllerFixtures.Hello.output)
+    XCTAssertEqual(result.standardOutput, LoaderInjection.cleanReport)
   }
 
   /// Catches an admitted run whose later loads read the package's original path. The entry
@@ -598,19 +598,19 @@ final class ControllerRunTests: XCTestCase {
   }
 
   /// Catches a loader variable that reaches the native entry through the command's exec, where
-  /// it would load code the package does not hold into a process that has the run's authority.
+  /// it would load code the package does not hold into a process that has the run's authority. The
+  /// entry reports its own environment, so the assertion reads the image that runs.
   func testALoaderVariableNeverReachesTheNativeEntry() async throws {
-    try skipUnlessSystemIntegrityIsOn()
-
     let package = try nativePackage(try Data(contentsOf: nativeFixture))
+
     let result = try await run(
       try HardenedHelper.url(),
       ["controller", "run", "--socket", host.instanceAddress, package.path],
-      environment: inject)
+      environment: LoaderInjection.variables)
 
     XCTAssertEqual(result.status, 0, result.standardError)
-    XCTAssertFalse(result.standardError.contains("GuardMalloc"), result.standardError)
     XCTAssertTrue(result.standardOutput.contains("loader: none\n"), result.standardOutput)
+    XCTAssertTrue(result.standardOutput.contains("marker: none\n"), result.standardOutput)
     XCTAssertTrue(result.standardOutput.contains("call: ok\n"), result.standardOutput)
   }
 

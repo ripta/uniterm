@@ -28,9 +28,11 @@
 # The command's build settings must turn the hardened runtime on, and must
 # ask codesign for it by flag too, since Xcode drops the hardened runtime from an ad hoc signature.
 # They must also keep Xcode from adding get-task-allow to a debug build, since dyld honors its
-# variables for a process that holds it. The built command must carry the runtime flag. Otherwise
-# dyld would load whatever DYLD_INSERT_LIBRARIES names into the command before any of its own code
-# ran, and the app could not tell that command from a clean one.
+# variables for a process that holds it. The built command must carry the runtime flag. With System
+# Integrity Protection on, that flag is what makes dyld drop the DYLD_ variables before any of the
+# command's own code runs. With SIP off, dyld keeps them, and the command drops them itself by
+# re-exec when it starts. The flag still matters there, since a command without it would load them
+# on every Mac and the app could not tell it from a clean one.
 
 set -euo pipefail
 
