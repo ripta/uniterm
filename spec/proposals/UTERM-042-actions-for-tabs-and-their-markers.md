@@ -1,6 +1,6 @@
 # UTERM-042: Actions for Tabs and Their Markers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-11-28
 
