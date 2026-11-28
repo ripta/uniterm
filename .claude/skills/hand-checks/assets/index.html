@@ -231,8 +231,11 @@
   var DONE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">' +
     '<path d="M3 8.5l3.2 3L13 4.5"/></svg>';
 
-  // A code span is something to copy when the words before it tell the tester to run, type, or enter it.
-  var COPY_LEAD = /(?:^|[\s(])(run|type|enter|paste|with|then|or)\s*$/i;
+  // Every code span in a step gets a copy button, unless the words before it say it is output the app shows. A
+  // stray button on a label costs little. A missing one on a command makes the tester retype it.
+  var OUTPUT_LEAD = new RegExp("(?:^|[\\s(])(?:prints?|printed as|reads|shows|showing|says|lists|lists an|contains|" +
+    "ends(?: with| in)?|starts(?: with)?|titled|named|labeled|like|such as|appears titled|holds|wraps to|moves to|" +
+    "has no|not list|still prints|still reads|keeps showing|produced an|step names|reply has)\\s*$", "i");
 
   function copyButton(text) {
     return '<button type="button" class="copy" data-copy="' + esc(text) + '" aria-label="Copy ' + esc(text) + '" title="Copy">' +
@@ -242,6 +245,7 @@
   // The guides use a small markdown subset: `code`, **bold**, and [text](http...) links.
   // `<bundle>` in a guide names this folder. The page knows where it is, so it shows the real path.
   // With `copyable`, each command gets a copy button, so a tester never retypes or half-selects one.
+  // A `<bundle>` path is copied as the real, quoted path the page shows.
   function inline(s, copyable) {
     var parts = String(s).split("<bundle>").join(shellQuote(bundleDir())).split(/(`[^`]*`)/);
     return parts.map(function (part, i) {
@@ -249,7 +253,7 @@
         var text = part.slice(1, -1);
         var code = "<code>" + esc(text) + "</code>";
         var lead = (parts[i - 1] || "").replace(/\*\*/g, "");
-        return copyable && text.trim() && COPY_LEAD.test(lead) ? code + copyButton(text) : code;
+        return copyable && text.trim() && !OUTPUT_LEAD.test(lead) ? code + copyButton(text) : code;
       }
       var out = esc(part);
       out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -525,11 +529,16 @@
     var setup = el("div");
     if (c.setup.length) setup.appendChild(listNode("ol", c.setup, true)); else setup.appendChild(el("p", { text: "None." }));
     if (c.launch !== "none") {
-      var cmd = launchCommand(c.id);
-      var launch = el("div", { class: "launch" });
-      launch.appendChild(el("code", { text: cmd }));
-      launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
-      setup.appendChild(launch);
+      // A setup that spells out its own launch, with --env or --fresh, is the command to run. A second, bare
+      // command beside it is one a tester would copy by mistake.
+      var ownLaunch = c.setup.some(function (s) { return s.indexOf("scripts/launch.sh " + c.id) >= 0; });
+      if (!ownLaunch) {
+        var cmd = launchCommand(c.id);
+        var launch = el("div", { class: "launch" });
+        launch.appendChild(el("code", { text: cmd }));
+        launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
+        setup.appendChild(launch);
+      }
       setup.appendChild(el("div", { id: "launch-stamp", class: "launch-stamp waiting", role: "status" }));
       setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. The first launch builds. Later launches reuse that build until you pass --build." }));
     }
