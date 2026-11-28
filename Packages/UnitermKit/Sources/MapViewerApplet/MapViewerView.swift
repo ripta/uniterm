@@ -531,8 +531,10 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
 
     guard let region = GeoRegion.fitting(members) else { return }
 
+    // MapKit reports the change inside `setRegion`, before a gesture mark could catch it. The fit is
+    // the user's move, so it is reported here as settled, the way Zoom to Fit Pins saves its fit.
     show(region: region)
-    noteUserGesture()
+    onRegionSettled?(region)
   }
 
   /// Shows the editor for a file pin, over its marker when it is on screen.

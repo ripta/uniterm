@@ -1,6 +1,7 @@
 # A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark
 
-**Status:** open, not confirmed in the app
+**Status:** fixed 2026-11-28
+**Fixed:** 2026-11-28
 **Estimate:** small. No design decision is open.
 
 ## Observed
@@ -21,3 +22,9 @@ consumes. The next unrelated region change can be saved as the user's.
 
 Report the fitted region the way `fitPins` does, through `regionSettled`, and do not set the gesture mark. A package
 test that selects a cluster and checks `describe().region` and the gesture flag catches it.
+
+## Fix note
+
+`expand` now reports the fitted region through `onRegionSettled`, the way Zoom to Fit Pins saves its fit, and sets no
+gesture mark. `MapMarkerTests/testSelectingAClusterFitsTheMapToItsMembersAndSelectsNothing` failed on both counts
+before the fix: no settle was reported, and the mark stayed set.
