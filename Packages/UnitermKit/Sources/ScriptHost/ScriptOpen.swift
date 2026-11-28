@@ -173,10 +173,12 @@ extension ScriptHost {
     // A denial of a session outlives the command, so a program in a loop cannot ask again at
     // once. It goes when the pane closes. A command outside a session has nothing to bind a denial
     // to, so its denial ends with its connection and the next command asks again.
-    let denial = session.flatMap { session in
-      caller.map {
-        PermissionRequests.Key(
-          requester: .terminal(window: $0.window, pane: $0.pane.rawValue),
+    let denial: PermissionRequests.Key? = session.flatMap { session in
+      caller.flatMap { caller -> PermissionRequests.Key? in
+        guard let window = caller.window, let pane = caller.pane else { return nil }
+
+        return PermissionRequests.Key(
+          requester: .terminal(window: window, pane: pane.rawValue),
           power: "\(Self.openPower), session \(session.root.pid).\(session.root.started) "
             + "generation \(session.generation)")
       }

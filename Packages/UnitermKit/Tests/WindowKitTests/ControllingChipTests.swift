@@ -297,6 +297,26 @@ final class ControllingChipTests: XCTestCase {
       rig.controller.sourceTab(ofSessionRoot: second, in: rig.pane), "the tab closed unreported")
   }
 
+  /// Catches the facts the host reads as it binds a program: a title the applet reported for the
+  /// tab, bounded as any program text is, and no owner for a tab the user opened.
+  func testTheFactsOfASessionsTabNameItsTitleAndNoOwnerForAUserTab() throws {
+    let rig = try makeRig(tabCount: 2)
+    let root = ProcessIdentity(pid: getppid(), started: 21)
+
+    XCTAssertEqual(
+      rig.fixture.scripting.tabFacts(
+        ofSessionRoot: root, window: rig.controller.scriptWindowID, pane: rig.pane),
+      ScriptTabFacts())
+
+    rig.startSession(in: rig.tabs[1], identity: root)
+
+    let facts = rig.fixture.scripting.tabFacts(
+      ofSessionRoot: root, window: rig.controller.scriptWindowID, pane: rig.pane)
+
+    XCTAssertEqual(facts.title, rig.applet.publishedTabs.all[1].title)
+    XCTAssertNil(facts.owner)
+  }
+
   /// Catches a session record that outlives its pane. A session whose end its applet never reports
   /// leaves an entry, and a pane that closes must drop it. A window's entries go with its
   /// controller, which holds them. The record is kept for another pane only while it runs.

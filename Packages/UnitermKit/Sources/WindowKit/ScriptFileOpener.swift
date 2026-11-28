@@ -24,17 +24,19 @@ public final class ScriptFileOpener: ScriptFileOpening {
     let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
 
     coordinator.receiveProgramOpen(urls) { [weak windows] in
-      guard let caller, let controller = windows?.controller(forScriptWindow: caller.window),
-        controller.contains(pane: caller.pane)
+      guard let caller, let window = caller.window, let pane = caller.pane,
+        let controller = windows?.controller(forScriptWindow: window),
+        controller.contains(pane: pane)
       else { return nil }
 
-      return RouteAnchor(controller: controller, pane: caller.pane)
+      return RouteAnchor(controller: controller, pane: pane)
     }
   }
 
   public func label(of caller: ScriptCaller) -> String? {
-    guard let controller = windows.controller(forScriptWindow: caller.window),
-      let applet = controller.paneArea.applet(for: caller.pane)
+    guard let window = caller.window, let pane = caller.pane,
+      let controller = windows.controller(forScriptWindow: window),
+      let applet = controller.paneArea.applet(for: pane)
     else { return nil }
 
     return applet.title

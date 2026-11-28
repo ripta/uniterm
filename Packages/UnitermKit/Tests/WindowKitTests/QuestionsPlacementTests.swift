@@ -323,7 +323,7 @@ final class QuestionsPlacementTests: XCTestCase {
     _ fixture: ScriptingFixture, _ layout: String, from anchor: NodeID, as who: ScriptCaller
   ) async throws {
     _ = try await fixture.scripting.requestLayout(
-      anchor: .pane(ScriptPaneReference(window: who.window, pane: anchor.rawValue)),
+      anchor: .pane(ScriptPaneReference(window: who.window!, pane: anchor.rawValue)),
       layout: layout, caller: who, stillAllowed: {})
   }
 
@@ -340,7 +340,7 @@ final class QuestionsPlacementTests: XCTestCase {
     try await layOut(fixture, presentation(source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
-    let asker = ScriptCaller(connection: 2, window: owner.window, pane: member)
+    let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
     let heard = try ask(fixture, as: "a", from: asker)
     let found = try questions(in: controller)
 
@@ -376,7 +376,7 @@ final class QuestionsPlacementTests: XCTestCase {
     try await layOut(fixture, presentation(source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
-    let asker = ScriptCaller(connection: 2, window: owner.window, pane: member)
+    let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
 
     _ = try ask(fixture, as: "a", from: asker)
 
@@ -405,7 +405,7 @@ final class QuestionsPlacementTests: XCTestCase {
     try await layOut(fixture, presentation(source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
-    let asker = ScriptCaller(connection: 2, window: owner.window, pane: member)
+    let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
 
     _ = try ask(fixture, as: "a", from: asker)
     controller.discardForm(requester: "a")
@@ -435,7 +435,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let source = NodeID(rawValue: pane.pane)
-    let asker = ScriptCaller(connection: 2, window: fixture.caller.window, pane: source)
+    let asker = ScriptCaller(connection: 2, window: fixture.caller.window!, pane: source)
     let heard = try ask(fixture, as: "a", from: asker)
     let found = try questions(in: controller)
 

@@ -159,6 +159,10 @@ public enum ScriptTarget: Sendable, Equatable {
 
   /// The kind is an applet type, such as `browser`.
   case nearest(kind: String)
+
+  /// The caller's own window, for a program that has no source pane. It names where a new pane
+  /// opens, so only an open of a pane takes it. A caller with a source pane is refused it by name.
+  case ownWindow
 }
 
 /// The access a pane a script opens starts with. A script can enable control only on a pane it
@@ -178,6 +182,9 @@ extension ByteWriter {
     case .nearest(let kind):
       put(UInt8(1))
       put(string: kind, limit: ScriptProtocol.maxKindBytes)
+
+    case .ownWindow:
+      put(UInt8(2))
     }
   }
 
@@ -253,6 +260,7 @@ extension ByteReader {
     switch form {
     case 0: return .pane(try reference())
     case 1: return .nearest(kind: try string(limit: ScriptProtocol.maxKindBytes))
+    case 2: return .ownWindow
     default: throw ScriptRetiredNames.unknownValue("a target form", form)
     }
   }

@@ -230,9 +230,12 @@ final class ScriptReplGrantTests: XCTestCase {
 
     try peer.send(ScriptHelperMessage.request(id: 1, call: .listWindows).frame())
 
-    guard case .reply(1, .failure(.refused, _)) = try await read(peer) else {
+    guard case .reply(1, .failure(.refused, let text)) = try await read(peer) else {
       return XCTFail("a call while the attach waited was not refused")
     }
+
+    XCTAssertTrue(
+      text.contains("session identity"), "the refusal names the missing identity: \(text)")
 
     channel.setSessionRoot(testRoot, generation: 1)
 

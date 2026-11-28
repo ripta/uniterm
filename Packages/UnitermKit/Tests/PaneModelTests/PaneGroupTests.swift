@@ -219,4 +219,72 @@ final class PaneGroupTests: XCTestCase {
 
     XCTAssertTrue(try PaneTree(restoring: empty, highWaterMark: 9, metrics: flat).groups.isEmpty)
   }
+
+  // MARK: A program with no pane of its own
+
+  /// Catches a program's first split that wraps the pane it split. The group wraps only the new pane,
+  /// has no source, and leaves the split pane outside it.
+  func testASourcelessOwnersFirstSplitWrapsOnlyTheNewPane() throws {
+    var tree = PaneTree(metrics: flat)
+    let result = try tree.split(id(1), axis: .row, in: wide, forSourcelessOwner: owner)
+
+    XCTAssertEqual(result.pane, id(2))
+
+    let group = try XCTUnwrap(tree.groups.first)
+
+    XCTAssertEqual(group.id, result.group)
+    XCTAssertEqual(group.owner, owner)
+    XCTAssertNil(group.source)
+    XCTAssertEqual(group.members, [id(2)])
+    XCTAssertEqual(group.content.paneIDs, [id(2)])
+    XCTAssertEqual(tree.paneIDs, [id(1), id(2)])
+    XCTAssertTrue(tree.enclosingGroups(of: id(1)).isEmpty)
+  }
+
+  /// Catches a split of one of the owner's own panes that starts a second group instead of joining
+  /// the first. A member's split joins its group, and a pane that is not a member gets a new one.
+  func testASplitOfAMemberJoinsItsGroupAndASplitOfAnyOtherPaneWrapsAgain() throws {
+    var tree = PaneTree(metrics: flat)
+    let first = try tree.split(id(1), axis: .row, in: wide, forSourcelessOwner: owner)
+    let joined = try tree.split(first.pane, axis: .column, in: wide, forSourcelessOwner: owner)
+
+    XCTAssertEqual(joined.group, first.group)
+    XCTAssertEqual(tree.groups.count, 1)
+    XCTAssertEqual(tree.groups.first?.members, [first.pane, joined.pane])
+
+    let other = try tree.split(id(1), axis: .column, in: wide, forSourcelessOwner: owner)
+
+    XCTAssertNotEqual(other.group, first.group)
+    XCTAssertEqual(tree.groups.count, 2)
+    XCTAssertEqual(tree.groups.first { $0.id == other.group }?.members, [other.pane])
+  }
+
+  /// Catches a refused split that leaves a group or uses an ID. A pane too small to split changes
+  /// nothing.
+  func testARefusedSourcelessSplitChangesNothing() throws {
+    var tree = PaneTree(metrics: flat)
+    let before = tree
+
+    XCTAssertThrowsError(
+      try tree.split(
+        id(1), axis: .row, in: CGSize(width: 150, height: 60), forSourcelessOwner: owner))
+    XCTAssertEqual(tree, before)
+  }
+
+  /// Catches a group made around a pane that is not here, and one that wraps a lone pane wrongly.
+  func testStartGroupWrapsOnlyAPaneThatIsInTheTree() throws {
+    var tree = PaneTree(metrics: flat)
+
+    XCTAssertNil(tree.startGroup(around: id(9), for: owner))
+    XCTAssertTrue(tree.groups.isEmpty)
+
+    let group = try XCTUnwrap(tree.startGroup(around: id(1), for: owner))
+    let found = try XCTUnwrap(tree.groups.first)
+
+    XCTAssertEqual(found.id, group)
+    XCTAssertEqual(found.owner, owner)
+    XCTAssertNil(found.source)
+    XCTAssertEqual(found.members, [id(1)])
+    XCTAssertEqual(tree.paneIDs, [id(1)])
+  }
 }

@@ -165,6 +165,49 @@ public struct PaneTree: Sendable, Equatable {
     return (result.pane, group)
   }
 
+  /// Splits a pane for a program that has no pane of its own, and makes the new pane a member of
+  /// that program's group. Where the program already holds a group around `target`, the new pane
+  /// joins it. Otherwise a new group wraps the new pane alone, with no source. `target` is the
+  /// user's pane or one of the program's own, and a group that wrapped it would claim a pane the
+  /// program did not open.
+  ///
+  /// The split is refused as `split(_:axis:in:)` refuses it. Nothing changes then, no group is
+  /// made, and no ID is used.
+  @discardableResult
+  public mutating func split(
+    _ target: NodeID, axis: Axis, in size: CGSize, forSourcelessOwner owner: GroupOwner
+  ) throws -> (pane: NodeID, group: NodeID) {
+    let existing = enclosingGroups(of: target).last {
+      $0.owner == owner && $0.members.contains(target)
+    }
+
+    if existing != nil { return try split(target, axis: axis, in: size, for: owner) }
+
+    let created = try split(target, axis: axis, in: size, joining: nil).pane
+
+    guard let group = startGroup(around: created, for: owner) else {
+      preconditionFailure("the pane that was just split is in the tree")
+    }
+
+    return (created, group)
+  }
+
+  /// Wraps a pane in a new group that `owner` owns, with the pane as its only member and no source.
+  /// Returns the group's ID, or nil when the pane is not in the tree.
+  @discardableResult
+  public mutating func startGroup(around pane: NodeID, for owner: GroupOwner) -> NodeID? {
+    guard root.paneIDs.contains(pane) else { return nil }
+
+    let id = allocator.next()
+
+    let wrapper = Group(
+      id: id, owner: owner, source: nil, members: [pane], content: .pane(Pane(id: pane)))
+
+    root = root.wrapping(pane, in: wrapper).normalizedRoot()
+
+    return id
+  }
+
   private mutating func split(
     _ target: NodeID, axis: Axis, in size: CGSize, joining: (GroupOwner, NodeID?)?
   ) throws -> (pane: NodeID, group: NodeID?) {

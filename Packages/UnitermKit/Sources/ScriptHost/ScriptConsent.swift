@@ -779,10 +779,12 @@ extension ScriptHost {
         power: power.kindName)
     }
 
-    guard let caller = caller(for: connection) else { return nil }
+    guard let caller = caller(for: connection), let window = caller.window,
+      let pane = caller.pane
+    else { return nil }
 
     return PermissionRequests.Key(
-      requester: .paneScripts(window: caller.window, pane: caller.pane.rawValue),
+      requester: .paneScripts(window: window, pane: pane.rawValue),
       power: power.kindName)
   }
 

@@ -92,6 +92,15 @@ final class ScriptHostAPITests: XCTestCase {
       ])
   }
 
+  /// Catches an own-window target that never reaches the host's check, which would leave a Janet
+  /// script no way to name its window. A script in a tab names a pane, so the host refuses the form
+  /// by name, and no call reaches the window layer.
+  func testTheOwnWindowTargetReachesTheHostAndIsRefusedForATabSource() async throws {
+    try await run("own-window")
+
+    XCTAssertEqual(windows.calls, [])
+  }
+
   /// Catches an open-tab that loses its directory or returns a tab without its pane.
   func testOpenTabCarriesItsArgumentsToTheApp() async throws {
     try await run("open-tab")

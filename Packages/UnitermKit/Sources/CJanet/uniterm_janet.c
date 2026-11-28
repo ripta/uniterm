@@ -406,12 +406,28 @@ static void check_text(JanetString text, const char *what, int32_t limit, int fo
 static void put_text(JanetBuffer *buffer, JanetString text);
 
 /*
- * A target is a pane reference, or {:nearest kind} for the nearest pane of an applet type to the
- * caller's own pane. The app picks the nearest pane among those the caller may control, in the
- * caller's window, so a nearest target names no window.
+ * A target is a pane reference, {:nearest kind} for the nearest pane of an applet type to the
+ * caller's own pane, or {:own-window true} for the caller's own window. The app picks the nearest
+ * pane among those the caller may control, in the caller's window, so a nearest target names no
+ * window. The own-window form names where a program with no pane of its own opens its panes.
  */
 static void put_target(JanetBuffer *buffer, Janet reference) {
     require_reference(reference);
+
+    Janet own_window = janet_get(reference, janet_ckeywordv("own-window"));
+
+    if (!janet_checktype(own_window, JANET_NIL)) {
+        if (!janet_truthy(own_window)) janet_panic("the :own-window form must be true");
+
+        if (!janet_checktype(janet_get(reference, janet_ckeywordv("window")), JANET_NIL) ||
+            !janet_checktype(janet_get(reference, janet_ckeywordv("pane")), JANET_NIL) ||
+            !janet_checktype(janet_get(reference, janet_ckeywordv("nearest")), JANET_NIL)) {
+            janet_panic("an :own-window target names no :window, :pane, or :nearest");
+        }
+
+        put_u8(buffer, 2);
+        return;
+    }
 
     Janet nearest = janet_get(reference, janet_ckeywordv("nearest"));
 
@@ -1672,7 +1688,8 @@ static const JanetReg uniterm_cfuns[] = {
      ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, or :browser. The axis "
      "is :row or :column. The control is :disconnected, the default, or :remote-controlled. The "
      "directory is an absolute path, and defaults to the one the pane reports. The pane may be "
-     "{:nearest kind}. Returns the new pane's reference."},
+     "{:nearest kind}, or {:own-window true} for a program that runs in no uniterm tab, which "
+     "opens beside its own newest pane. Returns the new pane's reference."},
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
      "returns the tab's reference. The directory is an absolute path, and defaults to the one the "

@@ -305,7 +305,7 @@ public final class WindowSet {
   /// active window like any new window, and it takes no directory from it. When the factory
   /// throws, nothing opens, no number is used, and the applet stays the caller's to close.
   @discardableResult
-  public func open(routing applet: any Applet) throws
+  public func open(routing applet: any Applet, makeKey: Bool = true) throws
     -> MainWindowController
   {
     guard let makeRoutedController else {
@@ -326,7 +326,7 @@ public final class WindowSet {
       window.setFrameTopLeftPoint(corner)
     }
 
-    show(controller)
+    show(controller, makeKey: makeKey)
     return controller
   }
 
@@ -381,6 +381,20 @@ public final class WindowSet {
       for controller in controllers { controller.clipboard = clipboard }
     }
   }
+
+  /// What a program's first pane needs when no window is open to split: the applet types the
+  /// window would declare, and the factory for an applet. The app sets it once.
+  public struct ProgramPanes {
+    public var declarations: [AppletTypeDeclaration]
+    public var makeApplet: AppletFactory
+
+    public init(declarations: [AppletTypeDeclaration], makeApplet: @escaping AppletFactory) {
+      self.declarations = declarations
+      self.makeApplet = makeApplet
+    }
+  }
+
+  public var programPanes: ProgramPanes?
 
   /// The route a click on a path in a terminal goes through. The app sets it once the router
   /// exists.
@@ -552,7 +566,7 @@ public final class WindowSet {
     controllers.append(controller)
   }
 
-  private func show(_ controller: MainWindowController) {
+  private func show(_ controller: MainWindowController, makeKey: Bool = true) {
     if heldDropped > 0 {
       let noun = heldDropped == 1 ? "message was" : "messages were"
       controller.statusCenter.post(
@@ -566,7 +580,11 @@ public final class WindowSet {
     }
     held.removeAll()
 
-    controller.showWindow(nil)
+    if makeKey {
+      controller.showWindow(nil)
+    } else {
+      controller.showWindowWithoutKey()
+    }
 
     onLayoutChange?()
   }

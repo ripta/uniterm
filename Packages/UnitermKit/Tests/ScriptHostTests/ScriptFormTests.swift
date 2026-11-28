@@ -518,7 +518,8 @@ final class ScriptFormTests: XCTestCase {
 
       connection.bind(to: root, generation: 1)
 
-      let caller = ScriptCaller(connection: id, window: 1, pane: NodeID(rawValue: 1))
+      let caller = ScriptCaller(
+        connection: id, window: 1, pane: NodeID(rawValue: 1), root: root)
       let slot = FormSlot(
         handle: 1, connection: id, caller: caller,
         requester: FormRequester(key: "k", name: "n"), kind: .session, spec: spec)

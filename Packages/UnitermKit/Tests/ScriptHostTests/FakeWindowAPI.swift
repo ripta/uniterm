@@ -42,6 +42,15 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// layout whose text holds `"url"` needs browser navigation.
   var commandPowers: [String: ControllerPermission] = [:]
 
+  /// What the layer says of the tab a session root started in.
+  var tabFacts = ScriptTabFacts()
+
+  func tabFacts(ofSessionRoot root: ProcessIdentity, window: UInt64, pane: NodeID)
+    -> ScriptTabFacts
+  {
+    tabFacts
+  }
+
   func extraPower(for call: ScriptCall, caller: ScriptCaller) -> ControllerPermission? {
     switch call {
     case .sendCommand(_, _, _, let command, _): return commandPowers[command]
@@ -186,7 +195,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func openPane(
     kind: String, beside target: ScriptTarget, axis: ScriptAxis?, directory: String?,
-    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void
+    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
+    windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
     calls.append(
       .openPane(kind: kind, beside: target, axis: axis, directory: directory, access: access))
@@ -200,6 +210,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     try check(beside)
 
     opened += 1
+
+    if caller.isExternal { windowOpened(beside.window) }
 
     return .record(["window": .integer(beside.window), "pane": .integer(99)])
   }
@@ -235,7 +247,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   static func reference(_ target: ScriptTarget) -> ScriptPaneReference {
     switch target {
     case .pane(let reference): return reference
-    case .nearest: return ScriptPaneReference(window: 7, pane: 2)
+    case .nearest, .ownWindow: return ScriptPaneReference(window: 7, pane: 2)
     }
   }
 

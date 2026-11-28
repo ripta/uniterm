@@ -25,6 +25,10 @@ final class ScriptCodecTests: XCTestCase {
         access: .remoteControlled),
       .openPane(
         kind: "browser", beside: nearest, axis: .column, directory: nil, access: .disconnected),
+      .openPane(
+        kind: "terminal", beside: .ownWindow, axis: nil, directory: nil,
+        access: .remoteControlled),
+      .openTab(pane: .ownWindow, directory: nil),
       .openTab(pane: pane, directory: nil),
       .openTab(pane: tab, directory: "/synthetic/tab"),
       .openTab(pane: nearest, directory: nil),
@@ -504,13 +508,13 @@ extension ScriptCodecTests {
     var form = ByteWriter()
     form.put(UInt32(1))
     form.put(UInt16(5))
-    form.put(UInt8(2))
+    form.put(UInt8(3))
     form.put(UInt8(0))
 
     XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: form.bytes)) {
       guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
 
-      XCTAssertTrue(text.contains("target form 2"), text)
+      XCTAssertTrue(text.contains("target form 3"), text)
     }
 
     var access = ByteWriter()

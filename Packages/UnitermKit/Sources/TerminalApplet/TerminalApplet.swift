@@ -501,6 +501,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
   }
 
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners[tab]
+  }
+
   /// True while the selected tab shows its command and waits for the user to run it.
   var isAwaitingRun: Bool { selectedTab?.awaitingRun == true }
 

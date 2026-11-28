@@ -226,7 +226,7 @@ extension ScriptHost {
     }
 
     if slot.isOpen {
-      windows?.discardForm(requester: slot.requester.key, window: slot.caller.window)
+      slot.caller.window.map { windows?.discardForm(requester: slot.requester.key, window: $0) }
     }
 
     return .ok(Data())
@@ -313,9 +313,9 @@ extension ScriptHost {
       if let id = slot.waiting { open?.reply(id: id, result: .failure(.ended, Self.formEndedText)) }
 
       if slot.kind.closesTabWithConnection {
-        windows?.endForms(requester: slot.requester.key, window: slot.caller.window)
+        slot.caller.window.map { windows?.endForms(requester: slot.requester.key, window: $0) }
       } else if slot.isOpen {
-        windows?.discardForm(requester: slot.requester.key, window: slot.caller.window)
+        slot.caller.window.map { windows?.discardForm(requester: slot.requester.key, window: $0) }
       }
     }
   }
@@ -410,7 +410,7 @@ extension ScriptHost {
     -> (FormRequester, FormRequesterKind)
   {
     let id = connection.id
-    let pane = "Pane \(caller.pane.rawValue)"
+    let pane = caller.pane.map { "Pane \($0.rawValue)" } ?? "its own window"
 
     if let run = controllerRuns[id] {
       let isFile = run.identity.artifact == .file

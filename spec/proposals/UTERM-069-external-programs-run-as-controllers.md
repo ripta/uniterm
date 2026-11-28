@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-26
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -203,9 +203,12 @@ Its source ends on disconnect, process exit, revoke, or when its window closes. 
 new one for the same run. (autonomous)
 
 Rationale: reach stays what ADR-14 P2 allows, so no amendment is needed. Ending with the window honors P5, which makes
-the user's close of a run's window final. Option A would open a new window after the user closed one, against P5.
-Option B amends P2 to grant scope by position and gains nothing, since window scope adds no pane reach to a program
-with no source pane. Option C reverses the settled placement. Converged in 1 pass.
+the user's close of a run's window final. Option A would open a new window after the user closed one, against P5. Option
+B amends P2 to grant scope by position and gains nothing, since window scope adds no pane reach to a program with no
+source pane. Option C reverses the settled placement. The first pane can land in a window the user opened, and the record
+then names that window. The window is placement and never reach. The program reaches only the panes it opened, so
+ADR-14 P2's "a run never gains a pane or a window by position" holds. Converged in 1 pass. Amended 2026-11-28; see
+Decision Log.
 
 ### What counts as code uniterm can verify
 
@@ -414,8 +417,9 @@ None.
   name, and its queue rows depend on it.
 - **A launch from an external program starts a tab-source run** — likelihood: low, impact: medium.
   An external program with host-launch permission could start `uniterm controller run` in a terminal pane it opened. If
-  that run binds to the new tab, it gets tab-only trust without the external sheet. Not traced: whether a host launch
-  records a tab session root. M1 checks it.
+  that run binds to the new tab, it gets tab-only trust without the external sheet. A terminal pane records a session
+  root for each tab, so a run there would bind. M1 closes it: a run rooted in a tab or pane that an external program
+  owns is external too. Amended 2026-11-28; see Decision Log.
 - **Direct clients built before the declaration message** — likelihood: high, impact: low.
   An existing direct client sends a plain begin and no declaration. Under the new app it is refused at its first call.
   Mitigation: the refusal names the declaration message, under UTERM-063's rule that a stale program is refused by
@@ -449,14 +453,17 @@ None.
 
 ### M1: Source kinds and the external source
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A program's source is a tab, a pane, or external. A REPL helper is a tab source for its REPL pane's one tab. One whose
   pane's identity never arrives is refused with text that names the missing identity
 - A program that uniterm cannot trace to a tab, and one whose ancestry breaks mid-run, is external
-- An external program makes no effect before the user approves it
-- An external program whose origin is tab X is refused on tab X, and pane, tab, and capture calls are each tested for
-  every kind
+- An external program makes no effect before the user approves it. M1 holds a program in the existing Pending Requests
+  review, and admits one only through a controller run the existing sheet approved. M2 builds the external sheet for
+  every other program. Amended 2026-11-28; see Decision Log
+- An external program whose origin is tab X is refused on tab X, and pane and tab calls are each tested for every kind.
+  Capture scope is tested at the applet for every kind, and the ScriptWire capture call's half is UTERM-054 M5's check.
+  Amended 2026-11-28; see Decision Log
 - An external program reaches only the panes it opened, each behind its remote-control switch, and none of the tabs it
   did not open. Give Group is never offered to it
 - An external program's first pane opens where an open with no origin pane lands, and that window becomes its window
@@ -478,12 +485,49 @@ None.
 - A program that wants a layout first opens one pane, then lays out from it
 - An external program's open never activates uniterm, and a new window it makes is not made key while uniterm is
   inactive
-- A run whose link breaks, by re-parenting or a closed session, shows the sheet again, and its earlier run approval and
-  its per-connection pending requests admit nothing
+- A run whose link breaks, by re-parenting or a closed session, asks again, and its earlier run approval and its
+  per-connection pending requests admit nothing. M1 asks through the existing review, and M2's sheet completes it.
+  Amended 2026-11-28; see Decision Log
 - An open right after the program's own approval sheet closes lands beside the focused pane, not in a new window
 - An external program's panes and badge read "External" with its name, never as the user's shell
 - Each program's origin is recorded and shown, and no authority check reads it
 - `uniterm open`, `uniterm ask`, and Launch Services opens from outside uniterm behave as before
+
+**As built:**
+
+- A source is a tab or external in the script host, as one type, so each check must handle both to compile. A pane source
+  stays with the exec checks, outside the host. A tab source carries the session root its ancestry led to. The window
+  layer reads the root to find the tab, through the existing session-root lookup, so the host never names a tab.
+- The external record holds the window its first pane opened in and whether the window closed. It does not list the
+  program's panes. They are the groups its connection owns in the window layer, and a second list would drift from the
+  tree. The window layer records the window before the open call returns, so a window that closes right after is not
+  missed.
+- In M1, an unbound program waits in the existing Pending Requests review, with Grant Access still there for M2 to
+  remove. A program acts as external only after a controller run with no tab was admitted on the existing controller
+  sheet. A plain program that declares nothing makes no effect until M2 builds its approval. A run that was admitted in a
+  tab loses its approval when its link breaks, and the program then waits as an unbound one. A program whose session
+  closed while it still runs does the same. One whose process is gone still gets the closed-session refusal.
+- The own-window target is tag 2 of the target form. Janet scripts name it `{:own-window true}`. UTERM-064 M1 sets the
+  alias naming. The host refuses it by name for a tab source and for every call but opening a pane, before any question
+  to the user. An external program that names a pane or a nearest kind to open beside is told to name its window.
+- An external program's group wraps only the pane it opened and has no source pane. A group that wrapped the pane it split
+  would claim the user's pane. A later open lands beside the program's newest pane still open, or splits the window's
+  largest pane and starts a new group.
+- The first pane waits up to the same bounded poll the file open commands use for a sheet that has just answered. It then
+  lands beside the focused pane of the window key last, or in a new window when none is open, the pane has no room, or
+  the sheet stays. The app hands the window set a factory for the new window's applet. A new window is shown in front, and
+  is not made key while uniterm is in the background. Nothing activates uniterm.
+- A program started in a tab or a pane that an external program owns is external too, found by the tab's owner or by the
+  pane's group owner. This is the host-launch trace in Risks. Its origin says the tab belongs to an external program.
+- Origin is recorded when a program binds, with the tab's title bounded and quoted. It shows in the owner's pane badge as
+  "Started: ..." and in the host's one-line text for the sheet M2 builds. No authority check reads it, and the caller
+  value has no field for it.
+- The badge names an external program as "<name>, external (PID n)". Give Group never offers a pane's group to it, and
+  the pane questions that ask which connections act for a pane skip it, since it acts for none.
+- Capture scope for each source kind is covered at the applet, in the terminal's and the REPL's tests. M1 adds the
+  host's `captureCaller`, which gives a tab source its source tab and an external program none. The ScriptWire call
+  that uses it is UTERM-054 M5's.
+- UI tests that may see the new "Started:" badge line: `ControllerRunUITests` and `PaneControlUITests`. They were not run.
 
 ### M2: Approval on the controller sheet, and Grant Access removed
 
@@ -612,6 +656,26 @@ None.
   guard against. The bug filed for it, `20261126-unanswered-reviews-fill-connection-slots`, is rejected for that
   reason.
 - 2026-11-27: Scheduled as M1-M2 in queue.md, after UTERM-018 M1-M2 and before UTERM-019 M1-M2.
+- 2026-11-28: M1 built (autonomous, work-queue best guesses).
+  - The checks "An external program makes no effect before the user approves it" and "A run whose link breaks ... asks
+    again" said the sheet. M1 delivers the existing review with Grant Access, and M2's sheet completes both. Their text
+    now says so. The second check said "shows the sheet again".
+  - ADR-14 P2 says a run's windows are its source window plus the windows it opened, and that it never gains a window by
+    position. An external program's first pane can land in a user's window, which the record then names. The decision
+    on its window now says in its rationale that the window is placement and never reach, so P2 holds. No decision text
+    changed, and nothing marked as the user's was reworded.
+  - A first open rechecks authority after it waits for a sheet to leave, and a second first open from one program is
+    refused by name while the first waits. A new window whose first pane cannot be claimed is closed.
+  - M1 had checked that "pane, tab, and capture calls are each tested for every kind". No ScriptWire capture call exists
+    until UTERM-054 M5, so the capture half moved there. M1 tests capture scope at the applet for each kind and builds
+    the host's `captureCaller`. UTERM-054's M5 checks and Decision Log say the same.
+  - The Risks entry on a host launch said the trace was not done. It is done: a terminal pane records a session root for
+    each tab, so a run in a pane an external program opened would have bound as a tab source. It is external instead.
+  - In M1 an external program waits in the existing review until a controller run with no tab is admitted. M2 builds the
+    approval of every other external program.
+  - The record does not list the program's panes. Its groups in the window layer are the one list.
+  - A program whose session closed while it still runs is external and asks again. Before, it was refused until it
+    reconnected.
 
 ## References
 

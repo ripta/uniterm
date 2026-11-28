@@ -899,6 +899,11 @@ adds.
   and a controller's capture of the first tab of a terminal pane its layout opened works. The call takes the source tab
   from the host's lookup of the session root, which maps an external program to none. The browser adopts `TabScoping`
   for this refusal to hold, since M5 asks the applet and never switches on a type. Amended 2026-11-28; see Decision Log
+- The ScriptWire capture call is tested for each source kind. A tab source captures its source tab. An external program
+  is refused a tab outside the tabs it opened, including the tab its origin names. A pane source's capture follows the
+  exec driver's own checks. The applet-level half of this check, `CaptureCaller` and `TabScoping` for each kind, was
+  built by UTERM-069 M1, which builds the host's `captureCaller` for a script's caller. Amended 2026-11-28; see
+  Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
 - A script without read access to the map's file captures the map without the file's pins and without their pin list
@@ -1231,6 +1236,11 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     pixels as `no-content` and one past the caller's cap as `too-large`. Each caller keeps its cap, which is the view
     capture's 50 million pixels. The terminal frame copy in TerminalSurface keeps its own mirrored guard, since
     TerminalSurface cannot import AppletKit.
+
+- 2026-11-28: Moved the ScriptWire half of UTERM-069 M1's check that pane, tab, and capture calls are each tested for
+  every source kind into M5's checks. No ScriptWire capture call exists until M5, so M1 of UTERM-069 tests capture scope
+  at the applet, with `CaptureCaller` and `TabScoping` for a tab source, an external program, and the REPL's one tab, and
+  built the host's `captureCaller` that M5's call takes. (autonomous, work-queue best guess)
 
 ## References
 

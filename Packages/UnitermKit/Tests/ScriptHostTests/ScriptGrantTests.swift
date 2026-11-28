@@ -224,7 +224,8 @@ final class ScriptGrantTests: XCTestCase {
     let (_, connection) = try await grantedPeer()
 
     XCTAssertEqual(
-      windows.callers.last, ScriptCaller(connection: connection, window: window, pane: pane))
+      windows.callers.last,
+      ScriptCaller(connection: connection, window: window, pane: pane, root: sourceRoot))
     XCTAssertEqual(host.controllers(actingFrom: window, pane: pane), [connection])
     XCTAssertEqual(host.controllers(actingFrom: window, pane: NodeID(rawValue: 2)), [])
     XCTAssertEqual(host.controllerName(connection), "outside (PID \(getpid()))")
@@ -298,14 +299,15 @@ final class ScriptGrantTests: XCTestCase {
   }
 
   /// Catches a grant that survives its source session's process exiting before any terminal
-  /// reported the end. The binding is checked on each call, so the next one is refused.
+  /// reported the end. The binding is checked on each call, so the next one is refused. The
+  /// program still runs, so it is external now and waits for the user's answer like any other.
   func testTheSourceSessionProcessExitingEndsTheGrant() async throws {
     let (peer, _) = try await grantedPeer()
 
     source.signal(SIGTERM)
 
     expect(await processIsGone(source.pid), "the source session never exited")
-    assertRefused(try await call(peer, id: 3), saying: "has closed")
+    assertRefused(try await call(peer, id: 3), saying: "not running in a uniterm pane")
     XCTAssertEqual(host.allGrants(), [])
   }
 

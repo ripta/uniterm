@@ -153,6 +153,29 @@ final class PaneAreaView: NSView {
     return created
   }
 
+  /// Splits `pane` for a program with no pane of its own, as `split(_:_:adding:for:)` does, except a
+  /// new group wraps only the new pane. The program's group never holds the pane it split.
+  @discardableResult
+  func split(
+    _ pane: NodeID, _ axis: Axis, adding applet: any Applet, forSourceless owner: GroupOwner
+  ) throws -> NodeID {
+    let created = try tree.split(pane, axis: axis, in: bounds.size, forSourcelessOwner: owner).pane
+
+    install(applet, as: created)
+    changed()
+    layoutSubtreeIfNeeded()
+    return created
+  }
+
+  /// Makes a group of `owner` around a pane that is alone in its window.
+  @discardableResult
+  func startGroup(around pane: NodeID, for owner: GroupOwner) -> Bool {
+    guard tree.startGroup(around: pane, for: owner) != nil else { return false }
+
+    changed()
+    return true
+  }
+
   /// Takes ownership away from `owner` in every group it owns, and returns the panes that were
   /// members of them. The groups stay.
   @discardableResult
