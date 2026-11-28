@@ -666,9 +666,12 @@ Amended 2026-11-28; see Decision Log.
   when the pane's applet adopts the capability, and the palette shows the rest disabled. They have no default key.
 - Nine reason names were published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
   `unsupported-content`, `timed-out`, and `cancelled`. M2 appended a tenth, `page-blocked`, M3 an eleventh,
-  `tiles-unavailable`, and M4 a twelfth, `outside-tab-scope`. The image, text, data, and
-  questions applets prove only a showing pane's selected tab. A hidden or minimized pane, and a tab that is not
-  selected, return a reason. No applet reads a frame it kept.
+  `tiles-unavailable`, M4 a twelfth, `outside-tab-scope`, and the row's review a thirteenth, `unknown-tab`. The image,
+  text, data, and questions applets prove only a showing pane's selected tab. A hidden or minimized pane, and a tab that
+  is not selected, return a reason. A tab the applet does not have returns `unknown-tab`, in every applet. No applet
+  reads a frame it kept. A bitmap's size rule lives in one AppletKit helper, `BitmapContext`, which every capture draw
+  uses. The `unsupported-content` message reads "the pane's content cannot be captured that way." Amended 2026-11-28; see
+  Decision Log.
 - The save uses the shared `AtomicFile.FileReplacement`, which the map viewer's Save As now calls too. It keeps the
   replaced file's permissions. Two writes to one new path both succeed, and the later swap remains. Its temporary name
   is a short fixed prefix and a UUID. The map viewer's earlier write built it from the target's name and failed on a
@@ -785,8 +788,8 @@ Amended 2026-11-28; see Decision Log.
 - A map whose tiles failed to load returns the reason `tiles-unavailable`, the eleventh published name. It is pinned in
   the reason-names test. The failure clears with the next successful load, as the status bar's warning does. A map
   still loading captures what the screen shows.
-- A hidden or minimized pane, an unselected tab, and a full page request are refused through the shared refusal. The
-  map keeps no frame.
+- A hidden or minimized pane, an unselected tab, a tab the map does not have, and a full page request are refused through
+  the shared refusal. The map keeps no frame. Amended 2026-11-28; see Decision Log.
 - Tests: `MapCaptureTests` reads pixels. Every test that captures swaps in a controlled delegate, so no tile outcome
   from the network reaches the applet. A solid overlay blanks the base map in the pin tests, so only a marker view can
   put the accent in the image. The tests cover MapKit's drawing in both targets, a marker at its place in both, a
@@ -853,7 +856,9 @@ Amended 2026-11-28; see Decision Log.
   background window, and a minimized window each ask the session for a fresh frame, since the draw does not depend on the
   view being on screen. A test cannot minimize a window, so the applet tests prove only that the states are not refused.
   The pane target of an unselected tab is refused as `unselected-tab`, since the tab bar and chrome would belong to
-  another tab.
+  another tab. A tab the terminal does not have is refused as `unknown-tab`. The terminal and the REPL map a session's
+  frame failure through one shared function in the `TerminalCapture` target, and share the call that draws the frame and
+  drops it when the session changed meanwhile. Amended 2026-11-28; see Decision Log.
 - The tab is the selected session's frame alone. The pane is the view capture of the whole applet with the frame placed
   over the terminal's area and the link preview drawn again above it. A tab that waits for its command, or has no
   session, captures what the pane shows. The shared helper that places a frame over a view is in AppletKit, and the REPL
@@ -1205,6 +1210,27 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     libghostty keeps the environment it saw at its first engine, so a test class that ran first, without the integration
     tests' `ZDOTDIR` and `SHELL`, made a later shell read the developer's dotfiles, whose host name differed in case. That
     failed `testAnOSC7ForAnotherHostReportsItsHostAndKeepsTheDirectory` in the full suite. The patch was not the cause.
+
+- 2026-11-28: Amended after the row's review of M1-M4. (autonomous)
+  - A named tab that the applet does not have got `unselected-tab` from the shared refusal and `no-content` from the
+    terminal and the REPL. The reasons now mean one thing each. `unselected-tab` is a tab the applet has that is not
+    showing. A tab it does not have is `unknown-tab`, in every applet. `no-content` stays for a pane with nothing to
+    draw. No existing name fit an absent tab, so `unknown-tab` is the thirteenth published name, appended and pinned in the
+    reason-names test. The shared refusal now takes the applet's tab list instead of its selected tab alone.
+  - Amended M1's As built reason count and its note on unselected tabs. They said twelve names and that a tab that is not
+    selected returns a reason. Amended M3's check on the shared refusal and M4's check on the terminal's refusals, which
+    named only the unselected tab.
+  - The `unsupported-content` message said "the pane's content cannot be captured yet." A full page request to an applet
+    with no page never becomes supported, so "yet" misled. The message now reads "the pane's content cannot be captured
+    that way." The name is unchanged.
+  - The session-frame failure mapping was written twice, in the terminal and the REPL, with the same draw and drop flow.
+    Both now call one function in a new `TerminalCapture` target, which sees AppletKit and TerminalSurface and names no
+    GhosttyKit type, so ADR-01 holds. AppletKit and TerminalSurface still know nothing of each other.
+  - The bitmap context and its pixel guard were repeated in the view capture's three routes, the text viewer's PDF
+    overlay, and the browser's PDF rasterizer. They share `BitmapContext` in AppletKit, which refuses a bitmap with no
+    pixels as `no-content` and one past the caller's cap as `too-large`. Each caller keeps its cap, which is the view
+    capture's 50 million pixels. The terminal frame copy in TerminalSurface keeps its own mirrored guard, since
+    TerminalSurface cannot import AppletKit.
 
 ## References
 

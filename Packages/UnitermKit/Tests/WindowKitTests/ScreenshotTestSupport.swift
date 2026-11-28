@@ -27,7 +27,7 @@ final class CapturingApplet: FakeApplet, PaneCapturing {
   ) {
     requests.append(request)
 
-    if let refusal = request.refusal(selectedTab: publishedTabs.selected) {
+    if let refusal = request.refusal(tabs: publishedTabs) {
       completion(.failure(refusal))
       return
     }

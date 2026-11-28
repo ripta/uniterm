@@ -360,7 +360,7 @@ final class ReplAppletTests: XCTestCase {
 
     let foreign = CaptureRequest(target: .tab, tab: .make(), scale: 2)
 
-    XCTAssertEqual(captureNow(applet, foreign)?.errorValue?.reason, .noContent)
+    XCTAssertEqual(captureNow(applet, foreign)?.errorValue?.reason, .unknownTab)
   }
 
   /// Catches a failure that the REPL reports as a blank image, and a capture that asks libghostty

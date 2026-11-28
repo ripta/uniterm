@@ -303,7 +303,7 @@ final class MapCaptureTests: XCTestCase {
 
     XCTAssertEqual(reason(CaptureRequest(target: .tab, state: .hidden)), .paneHidden)
     XCTAssertEqual(reason(CaptureRequest(target: .pane, state: .minimized)), .windowMinimized)
-    XCTAssertEqual(reason(CaptureRequest(target: .tab, tab: AppletTabID.make())), .unselectedTab)
+    XCTAssertEqual(reason(CaptureRequest(target: .tab, tab: AppletTabID.make())), .unknownTab)
     XCTAssertEqual(reason(CaptureRequest(target: .fullPage)), .unsupportedContent)
   }
 }

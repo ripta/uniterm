@@ -50,8 +50,9 @@ public struct CaptureRequest: Sendable, Equatable {
   public var target: CaptureTarget
   public var caller: CaptureCaller
 
-  /// The tab to capture. Nil names the selected tab, as the user's command does. A tab that is
-  /// not the selected one is refused with `unselectedTab`.
+  /// The tab to capture. Nil names the selected tab, as the user's command does. A tab the applet
+  /// does not have is refused with `unknownTab`. A tab it has that is not the selected one is
+  /// refused with `unselectedTab`, by an applet that can capture only the selected tab.
   public var tab: AppletTabID?
 
   public var state: CaptureViewState
@@ -96,7 +97,8 @@ public struct CapturedImage: @unchecked Sendable {
 /// needs another name gets a new case beside the old one, and `CaptureReason.allCases` is pinned
 /// by a test.
 public enum CaptureReason: String, Sendable, CaseIterable {
-  /// The request names a tab that is not the selected one.
+  /// The request names a tab of the applet that is not the selected one, and the applet can
+  /// capture only the selected tab.
   case unselectedTab = "unselected-tab"
 
   /// The pane is hidden or in no window.
@@ -134,6 +136,10 @@ public enum CaptureReason: String, Sendable, CaseIterable {
   /// The image would show a tab outside the caller's tab scope: the tabs it opened plus the tab it
   /// acts for.
   case outsideTabScope = "outside-tab-scope"
+
+  /// The request names a tab that the applet does not have, such as one that closed or one of
+  /// another pane.
+  case unknownTab = "unknown-tab"
 }
 
 public struct CaptureFailure: Error, Sendable, Equatable {
@@ -152,12 +158,13 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .noContent: return "the pane has nothing to show yet."
     case .tooLarge: return "the image would be too large."
     case .renderFailed: return "the image could not be drawn."
-    case .unsupportedContent: return "the pane's content cannot be captured yet."
+    case .unsupportedContent: return "the pane's content cannot be captured that way."
     case .timedOut: return "it did not finish in time."
     case .cancelled: return "it was cancelled."
     case .pageBlocked: return "the page is waiting for an answer to its dialog."
     case .tilesUnavailable: return "the map could not load its tiles."
     case .outsideTabScope: return "the image would show a tab the caller does not own."
+    case .unknownTab: return "the pane has no such tab."
     }
   }
 }
@@ -190,11 +197,16 @@ extension PaneCapturing {
 extension CaptureRequest {
   /// The refusal for a request the applet's tabs and the pane's state rule out, or nil when the
   /// applet may go on. An applet whose check proved only a showing pane calls it first. A full page
-  /// request that the applet does not take is refused as unsupported content.
-  public func refusal(selectedTab: AppletTabID, takesFullPage: Bool = false) -> CaptureFailure? {
+  /// request that the applet does not take is refused as unsupported content. A named tab that is
+  /// not among `tabs` is refused as unknown, and one that is among them but not selected is refused
+  /// as unselected.
+  public func refusal(tabs: AppletTabList, takesFullPage: Bool = false) -> CaptureFailure? {
     if target == .fullPage, !takesFullPage { return CaptureFailure(.unsupportedContent) }
 
-    if let tab, tab != selectedTab { return CaptureFailure(.unselectedTab) }
+    if let tab {
+      if !tabs.contains(tab) { return CaptureFailure(.unknownTab) }
+      if tab != tabs.selected { return CaptureFailure(.unselectedTab) }
+    }
 
     switch state {
     case .showing: return nil

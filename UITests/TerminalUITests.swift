@@ -27,10 +27,11 @@ final class TerminalUITests: UnitermUITestCase {
   }
 
   /// Proves the real NSMenu wiring of the screenshot commands for a terminal: the File menu holds
-  /// all four, each enabled. A terminal captures through libghostty, so the menu would show them
-  /// disabled if the pane did not adopt the capability. It does not prove a capture, which the
-  /// package tests do. The test clicks none of them, so no capture runs and the clipboard is
-  /// untouched.
+  /// all four, each enabled. It also holds the two full page items, shown disabled, since a command
+  /// that does not apply is disabled and never absent. A terminal captures through libghostty, so
+  /// the menu would show all of them disabled if the pane did not adopt the capability. It does
+  /// not prove a capture, which the package tests do. The test clicks none of them, so no capture
+  /// runs and the clipboard is untouched.
   func testTheFileMenuOffersTheScreenshotCommandsForATerminal() {
     let app = launchApp()
     let terminal = waitForTerminal(in: app)
@@ -48,7 +49,12 @@ final class TerminalUITests: UnitermUITestCase {
       XCTAssertTrue(item.isEnabled, "\(title) is disabled for the terminal")
     }
 
-    XCTAssertFalse(app.menuBars.menuItems["Copy Full Page Screenshot"].exists)
+    for title in ["Copy Full Page Screenshot", "Save Full Page Screenshot As\u{2026}"] {
+      let item = app.menuBars.menuItems[title]
+
+      XCTAssertTrue(item.appears(timeout: 5), "File has no \(title)")
+      XCTAssertFalse(item.isEnabled, "\(title) is enabled for the terminal")
+    }
 
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(terminal.exists)

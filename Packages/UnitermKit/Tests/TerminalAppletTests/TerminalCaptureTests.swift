@@ -257,7 +257,7 @@ final class TerminalCaptureTests: XCTestCase {
   // MARK: Targets and states
 
   /// Catches a pane capture of a tab that is not showing, which would put another tab's chrome
-  /// round this tab's frame. A tab that is not in the pane has no content.
+  /// round this tab's frame. A tab that is not in the pane is unknown, which is a different refusal from an unselected one.
   func testAPaneCaptureOfAnUnselectedTabIsRefused() {
     let (applet, engine) = makeApplet()
     let first = ids(applet)[0]
@@ -271,7 +271,7 @@ final class TerminalCaptureTests: XCTestCase {
 
     let unknown = CaptureRequest(target: .tab, tab: .make(), scale: 2)
 
-    XCTAssertEqual(captureNow(applet, unknown)?.errorValue?.reason, .noContent)
+    XCTAssertEqual(captureNow(applet, unknown)?.errorValue?.reason, .unknownTab)
   }
 
   /// Catches a terminal that refuses a hidden or minimized pane, or one that reports a frame it

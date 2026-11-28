@@ -124,9 +124,34 @@ final class ScreenshotNamingTests: XCTestCase {
     let pinned = [
       "unselected-tab", "pane-hidden", "window-minimized", "no-content", "too-large",
       "render-failed", "unsupported-content", "timed-out", "cancelled", "page-blocked",
-      "tiles-unavailable", "outside-tab-scope",
+      "tiles-unavailable", "outside-tab-scope", "unknown-tab",
     ]
 
     XCTAssertEqual(CaptureReason.allCases.map(\.rawValue), pinned)
+  }
+
+  /// Catches a tab that does not exist refused as unselected, or a tab that exists but is not
+  /// selected refused as unknown. Each applet family reads the two cases the same way: the shared
+  /// refusal here, the terminal and the REPL in their own tests.
+  @MainActor
+  func testANamedTabIsUnknownWhenTheAppletLacksItAndUnselectedWhenItIsNotShowing() {
+    let first = AppletTab(id: .make(), title: "one")
+    let second = AppletTab(id: .make(), title: "two")
+    let tabs = AppletTabList(first: first, rest: [second], selected: first.id)
+
+    func reason(_ tab: AppletTabID?) -> CaptureReason? {
+      CaptureRequest(target: .tab, tab: tab).refusal(tabs: tabs)?.reason
+    }
+
+    XCTAssertNil(reason(nil))
+    XCTAssertNil(reason(first.id))
+    XCTAssertEqual(reason(second.id), .unselectedTab)
+    XCTAssertEqual(reason(.make()), .unknownTab)
+  }
+
+  /// Catches a full page refusal that tells the user the pane will support it later. The name is
+  /// published, so only the message is free to change.
+  func testTheUnsupportedContentMessageDoesNotPromiseSupport() {
+    XCTAssertFalse(CaptureFailure(.unsupportedContent).message.contains("yet"))
   }
 }

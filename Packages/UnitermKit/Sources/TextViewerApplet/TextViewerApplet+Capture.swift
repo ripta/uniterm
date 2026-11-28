@@ -20,7 +20,7 @@ extension TextViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(selectedTab: publishedTabs.selected) {
+    if let refusal = request.refusal(tabs: publishedTabs) {
       completion(.failure(refusal))
       return
     }
@@ -95,12 +95,12 @@ enum PDFPageOverlay {
   static func draw(
     pagesOf pdfView: PDFView, over base: CGImage, in source: NSView, scale: CGFloat
   ) -> Result<CGImage, CaptureFailure> {
-    guard
-      let context = CGContext(
-        data: nil, width: base.width, height: base.height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return .failure(CaptureFailure(.renderFailed)) }
+    let context: CGContext
+
+    switch BitmapContext.make(width: base.width, height: base.height) {
+    case .success(let made): context = made
+    case .failure(let failure): return .failure(failure)
+    }
 
     context.draw(base, in: CGRect(x: 0, y: 0, width: base.width, height: base.height))
 

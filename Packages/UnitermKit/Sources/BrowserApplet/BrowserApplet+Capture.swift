@@ -31,7 +31,7 @@ extension BrowserApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(selectedTab: publishedTabs.selected, takesFullPage: true) {
+    if let refusal = request.refusal(tabs: publishedTabs, takesFullPage: true) {
       completion(.failure(refusal))
       return
     }

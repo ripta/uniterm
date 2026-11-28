@@ -226,11 +226,8 @@ enum PDFRasterizer {
   static func image(of data: Data, geometry: FullPageGeometry, scale: CGFloat) -> CGImage? {
     guard let provider = CGDataProvider(data: data as CFData),
       let document = CGPDFDocument(provider), document.numberOfPages >= 1,
-      let context = CGContext(
-        data: nil, width: geometry.pixelWidth, height: geometry.pixelHeight, bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      case .success(let context) = BitmapContext.make(
+        width: geometry.pixelWidth, height: geometry.pixelHeight)
     else { return nil }
 
     context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))

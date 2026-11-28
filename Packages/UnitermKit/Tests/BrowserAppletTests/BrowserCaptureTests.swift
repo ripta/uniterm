@@ -377,7 +377,7 @@ final class BrowserCaptureTests: XCTestCase {
     let other = await capture(
       harness.applet, CaptureRequest(target: .tab, tab: AppletTabID.make(), scale: 2))
 
-    XCTAssertEqual(other.errorValue?.reason, .unselectedTab)
+    XCTAssertEqual(other.errorValue?.reason, .unknownTab)
   }
 
   /// Catches a capture that shares state with another of the pane. A user's tab capture and a

@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import TerminalCapture
 import TerminalSurface
 
 /// The terminal captures through its session, which draws its current frame on libghostty's render
@@ -36,7 +37,7 @@ extension TerminalApplet: PaneCapturing, TabScoping {
 
     if let named = request.tab {
       guard let found = tabs.first(where: { $0.id == named }) else {
-        completion(.failure(CaptureFailure(.noContent)))
+        completion(.failure(CaptureFailure(.unknownTab)))
         return
       }
 
@@ -77,51 +78,48 @@ extension TerminalApplet: PaneCapturing, TabScoping {
       return
     }
 
-    session.captureFrame { [weak self, weak tab] result in
-      guard let self, let tab, tab.session === session else {
-        completion(.failure(CaptureFailure(.renderFailed)))
-        return
-      }
-
-      switch result {
-      case .failure(let failure):
-        completion(.failure(Self.failure(for: failure)))
-
-      case .success(let frame):
-        if request.target == .tab {
-          completion(.success(CapturedImage(image: frame.image, scale: request.scale)))
-          return
-        }
-
-        // The pane's tab bar is drawn now, and a tab may have opened while the frame was drawn. Its
-        // title would show in the image, so the scope is asked again against the tabs as they are.
-        if let refusal = request.scopeRefusal(
-          shown: self.tabs.map(\.id), scope: self.tabScope(of: request.caller))
-        {
-          completion(.failure(refusal))
-          return
-        }
-
-        guard tab === self.selectedTab else {
+    TerminalSessionCapture.frame(
+      of: session,
+      isCurrent: { [weak self, weak tab] in
+        guard let self, let tab else { return false }
+        return tab.session === session
+      },
+      completion: { [weak self, weak tab] result in
+        guard let self, let tab else {
           completion(.failure(CaptureFailure(.renderFailed)))
           return
         }
 
-        let drawn = ViewCapture.image(
-          of: self.view, laying: frame.image, over: session.view, above: [self.linkPreview],
-          scale: request.scale)
+        switch result {
+        case .failure(let failure):
+          completion(.failure(failure))
 
-        completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })
-      }
-    }
-  }
+        case .success(let frame):
+          if request.target == .tab {
+            completion(.success(CapturedImage(image: frame.image, scale: request.scale)))
+            return
+          }
 
-  private static func failure(for failure: TerminalFrameFailure) -> CaptureFailure {
-    switch failure {
-    case .empty: return CaptureFailure(.noContent)
-    case .failed: return CaptureFailure(.renderFailed)
-    case .tooLarge: return CaptureFailure(.tooLarge)
-    case .unsupported: return CaptureFailure(.unsupportedContent)
-    }
+          // The pane's tab bar is drawn now, and a tab may have opened while the frame was drawn. Its
+          // title would show in the image, so the scope is asked again against the tabs as they are.
+          if let refusal = request.scopeRefusal(
+            shown: self.tabs.map(\.id), scope: self.tabScope(of: request.caller))
+          {
+            completion(.failure(refusal))
+            return
+          }
+
+          guard tab === self.selectedTab else {
+            completion(.failure(CaptureFailure(.renderFailed)))
+            return
+          }
+
+          let drawn = ViewCapture.image(
+            of: self.view, laying: frame.image, over: session.view, above: [self.linkPreview],
+            scale: request.scale)
+
+          completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })
+        }
+      })
   }
 }

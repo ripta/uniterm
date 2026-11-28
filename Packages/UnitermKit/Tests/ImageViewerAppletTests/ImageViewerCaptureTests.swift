@@ -160,13 +160,13 @@ final class ImageViewerCaptureTests: XCTestCase {
     }
   }
 
-  /// Catches a capture of another tab of the pane, which the viewer cannot show now.
-  func testATabThatIsNotSelectedIsRefused() async throws {
+  /// Catches a capture of a tab the pane does not have, which would show another tab or nothing.
+  func testATabThePaneDoesNotHaveIsRefused() async throws {
     let applet = try await openedApplet()
     let result = captureNow(
       applet, CaptureRequest(target: .tab, tab: AppletTabID.make(), scale: 2))
 
-    XCTAssertEqual(result?.errorValue?.reason, .unselectedTab)
+    XCTAssertEqual(result?.errorValue?.reason, .unknownTab)
   }
 
   /// Catches a pane with no image that saves a blank success. The empty pane's message and its

@@ -26,9 +26,9 @@ public enum ViewCapture {
     let width = Int((area.width * scale).rounded(.up))
     let height = Int((area.height * scale).rounded(.up))
 
-    guard width > 0, height > 0 else { return .failure(CaptureFailure(.noContent)) }
-
-    guard width <= maximumPixels / height else { return .failure(CaptureFailure(.tooLarge)) }
+    if let refusal = BitmapContext.refusal(width: width, height: height) {
+      return .failure(refusal)
+    }
 
     guard
       let rep = NSBitmapImageRep(
@@ -61,14 +61,12 @@ public enum ViewCapture {
     let width = Int((size.width * scale).rounded(.up))
     let height = Int((size.height * scale).rounded(.up))
 
-    guard width <= maximumPixels / height else { return .failure(CaptureFailure(.tooLarge)) }
+    let context: CGContext
 
-    guard
-      let context = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return .failure(CaptureFailure(.renderFailed)) }
+    switch BitmapContext.make(width: width, height: height) {
+    case .success(let made): context = made
+    case .failure(let failure): return .failure(failure)
+    }
 
     context.scaleBy(x: scale, y: scale)
 
@@ -111,16 +109,12 @@ public enum ViewCapture {
     let width = Int((region.width * scale).rounded(.up))
     let height = Int((region.height * scale).rounded(.up))
 
-    guard width > 0, height > 0 else { return .failure(CaptureFailure(.noContent)) }
+    let context: CGContext
 
-    guard width <= maximumPixels / height else { return .failure(CaptureFailure(.tooLarge)) }
-
-    guard
-      let context = CGContext(
-        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else { return .failure(CaptureFailure(.renderFailed)) }
+    switch BitmapContext.make(width: width, height: height) {
+    case .success(let made): context = made
+    case .failure(let failure): return .failure(failure)
+    }
 
     context.interpolationQuality = .high
 

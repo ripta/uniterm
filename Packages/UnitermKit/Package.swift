@@ -120,8 +120,13 @@ let package = Package(
     .target(
       name: "TerminalApplet",
       dependencies: [
-        "AppletKit", "ProcessInspection", "SourceAccess", "StatusKit", "TerminalSurface", "Theme",
+        "AppletKit", "ProcessInspection", "SourceAccess", "StatusKit", "TerminalCapture",
+        "TerminalSurface", "Theme",
       ]),
+    // The capture route that a terminal pane and the REPL share. It maps a session's frame failure
+    // into the capture vocabulary. It sits above TerminalSurface and AppletKit, which know nothing
+    // of each other, and it names no GhosttyKit type.
+    .target(name: "TerminalCapture", dependencies: ["AppletKit", "TerminalSurface"]),
     // Reaching a file for a viewer: the stored path and bookmark, and the errors for a missing,
     // protected, or irregular file. It has no AppKit, so the table and map targets share it.
     .target(name: "SourceAccess"),
@@ -245,7 +250,7 @@ let package = Package(
       name: "ReplApplet",
       dependencies: [
         "AppletKit", "ProcessInspection", "ScriptHost", "ScriptWire", "StatusKit",
-        "TerminalSurface",
+        "TerminalCapture", "TerminalSurface",
         "Theme",
       ]),
     // The Questions applet: the pane that shows the forms programs ask, a tab for each requester.

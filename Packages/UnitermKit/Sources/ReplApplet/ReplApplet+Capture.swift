@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import TerminalCapture
 import TerminalSurface
 
 /// The REPL captures its terminal through the session, as the terminal applet does. It has one
@@ -23,7 +24,7 @@ extension ReplApplet: PaneCapturing, TabScoping {
     }
 
     if let named = request.tab, named != tabID {
-      completion(.failure(CaptureFailure(.noContent)))
+      completion(.failure(CaptureFailure(.unknownTab)))
       return
     }
 
@@ -39,31 +40,24 @@ extension ReplApplet: PaneCapturing, TabScoping {
       return
     }
 
-    session.captureFrame { [weak self] result in
-      guard let self, self.session === session else {
-        completion(.failure(CaptureFailure(.renderFailed)))
-        return
-      }
+    TerminalSessionCapture.frame(
+      of: session, isCurrent: { [weak self] in self?.session === session },
+      completion: { [weak self] result in
+        guard let self else {
+          completion(.failure(CaptureFailure(.renderFailed)))
+          return
+        }
 
-      switch result {
-      case .failure(let failure):
-        completion(.failure(Self.failure(for: failure)))
+        switch result {
+        case .failure(let failure):
+          completion(.failure(failure))
 
-      case .success(let frame):
-        let drawn = ViewCapture.image(
-          of: self.view, laying: frame.image, over: session.view, scale: request.scale)
+        case .success(let frame):
+          let drawn = ViewCapture.image(
+            of: self.view, laying: frame.image, over: session.view, scale: request.scale)
 
-        completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })
-      }
-    }
-  }
-
-  private static func failure(for failure: TerminalFrameFailure) -> CaptureFailure {
-    switch failure {
-    case .empty: return CaptureFailure(.noContent)
-    case .failed: return CaptureFailure(.renderFailed)
-    case .tooLarge: return CaptureFailure(.tooLarge)
-    case .unsupported: return CaptureFailure(.unsupportedContent)
-    }
+          completion(drawn.map { CapturedImage(image: $0, scale: request.scale) })
+        }
+      })
   }
 }

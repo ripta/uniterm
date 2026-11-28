@@ -271,3 +271,33 @@ history". M5 is not in this run.
 
 - A screenshot of the terminal and the REPL in the real app, with the user's own colors and fonts.
 - A minimized window's capture.
+
+## Row review
+
+- Reviewer, over the row's range: nothing blocking. The host has no special case for any applet.
+  - PLAUSIBLE: UTERM-069 M1's check that capture calls are tested for every caller kind needs a ScriptWire capture
+    call, which only UTERM-054 M5 builds. Handled in UTERM-069 M1 by the plan's best guess: its ScriptWire half moves
+    to M5, and M1 tests at the applet with `CaptureCaller`.
+  - CONFIRMED, fixed: a tab ID the applet doesn't have got `unselected-tab` from the shared refusal and `no-content`
+    from the terminal and REPL. Both now return a new thirteenth reason, `unknown-tab`. `unselected-tab` keeps its
+    meaning: a tab the applet has, but not the one showing. The updated tests were not run against the old code.
+  - CONFIRMED, fixed: duplicated code. The terminal and REPL share a new `TerminalCapture` target, which names no
+    GhosttyKit type. The five copies of the bitmap context and pixel-limit guard now share `BitmapContext`.
+  - CONFIRMED, fixed: the `unsupported-content` message said "yet" for a full page that never becomes supported.
+- adr-impact, over the range: no conflicts across all 18 ADRs.
+
+### Row checks
+
+- `caffeinate -dimsu make test-app`: 234 tests, 4 failures.
+  - `TerminalUITests/testTheFileMenuOffersTheScreenshotCommandsForATerminal`: caused by this row. The test asserted
+    that the full-page items were absent, but M1 settled on disabled. Fixed. `TerminalUITests`, `BrowserUITests`, and
+    `DataViewerUITests` then passed.
+  - `LaunchServicesOpenUITests`, both tests: an unowned failure, reproduced in a filtered rerun. A second uniterm
+    instance was running, PID 14748. It was started at 11:15 by the user's hand-check script
+    `~/tmp_work/uniterm-hand-checks/scripts/launch.sh`. The tests send their open to the first running app with the
+    bundle ID, so the open went to the user's instance. The full run at 10:07, before that instance started, passed.
+    The run left the user's process alone. The tests should pass once it exits.
+  - `DockedPaletteUITests/testADockedPaletteTakesNoKeyboardUntilTheHotkeyAndGivesItBack`: failed once and passed in the
+    filtered rerun. Cause unresolved. A passing rerun proves nothing.
+- After the row fixes: `TerminalUITests`, `BrowserUITests`, and `DataViewerUITests` pass, and `caffeinate -dimsu make
+  test-package` passes 3665 tests, 10 skipped, 0 failures, in 400 s.
