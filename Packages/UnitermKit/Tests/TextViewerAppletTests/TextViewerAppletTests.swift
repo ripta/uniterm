@@ -30,6 +30,47 @@ final class TextViewerAppletTests: XCTestCase {
     XCTAssertTrue(applet.content.pdfView.document?.string?.contains("one") ?? false)
   }
 
+  /// Catches a pane that drops the focus it was given while its file loads. A File > Open routes
+  /// the file to a new pane and focuses it at once, before the document shows. The document must
+  /// hold the keyboard once it shows. A focus the user moved elsewhere meanwhile must stay there.
+  func testFocusGivenWhileLoadingReachesTheDocumentUnlessTheUserMovedOn() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("a.pdf", DocumentFixtures.pdf(pages: ["one"]))
+
+    for movesOn in [false, true] {
+      let applet = Harness.applet(startDirectory: scratch.url.path)
+      let other = NSTextField()
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
+        backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+
+      applet.view.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+      window.contentView?.addSubview(applet.view)
+      window.contentView?.addSubview(other)
+
+      try applet.replaceSource(with: file, startDirectory: scratch.url.path)
+      applet.focus()
+
+      if movesOn { window.makeFirstResponder(other) }
+
+      let done = await Harness.settled(applet)
+      XCTAssertTrue(done)
+      XCTAssertEqual(applet.content.body, .pdf)
+
+      if movesOn {
+        XCTAssertFalse(
+          (window.firstResponder as? NSView)?.isDescendant(of: applet.view) ?? false,
+          "the load took the keyboard back from where the user moved it")
+      } else {
+        XCTAssertTrue(
+          (window.firstResponder as? NSView)?.isDescendant(of: applet.content.pdfView) ?? false,
+          "the document does not hold the keyboard: \(String(describing: window.firstResponder))")
+      }
+    }
+  }
+
   /// Catches an RTF, Word 97, or Word XML document that does not reach the text view.
   func testRTFAndWordDocumentsOpenThroughTheHelper() async throws {
     let scratch = try Scratch(self)

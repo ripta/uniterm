@@ -148,6 +148,10 @@ final class TextViewerView: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The view holds the keyboard itself while it shows a message, such as while a file loads. A
+  /// pane routed a file is focused before its document shows, and the focus must survive the load.
+  override var acceptsFirstResponder: Bool { true }
+
   init() {
     let storage = NSTextStorage()
     let layout = NSLayoutManager()
@@ -304,6 +308,12 @@ final class TextViewerView: NSView {
     } else {
       messageStack.isHidden = true
     }
+
+    // The view kept the keyboard while it had no document. The document takes it over. A focus the
+    // user moved elsewhere meanwhile stays where it is.
+    if case .message = body { return }
+
+    if window?.firstResponder === self { focusBody() }
   }
 
   /// Takes the Markdown page out and ends its web content process.
@@ -337,7 +347,7 @@ final class TextViewerView: NSView {
     case .pdf: window?.makeFirstResponder(pdfView)
     case .text: window?.makeFirstResponder(textView)
     case .markdown: markdownView?.focusPage()
-    case .message: break
+    case .message: window?.makeFirstResponder(self)
     }
   }
 
