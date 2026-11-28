@@ -662,6 +662,9 @@ None.
   `mixed-script.badssl.com`, or `mixed.badssl.com`. WebKit upgraded or blocked every insecure subresource, so each page
   stayed secure. By the check's own terms that is a check that could not run, and the observer on WebKit's
   secure-content flag stays unproven.
+- On 2026-11-28 the mixed-content hand check was dropped. Whether a page counts as secure after a late subresource is
+  WebKit's decision, and current WebKit upgrades or blocks every such subresource. uniterm's part is that the triangle
+  follows WebKit's flag, which `BrowserSecurityTests` proves on real loads.
 
 ### M3: Tabs
 
