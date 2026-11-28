@@ -237,11 +237,11 @@ class UnitermUITestCase: XCTestCase {
     return terminal
   }
 
-  /// The bundled `uniterm` command of the app the tests drive. The app sits beside the test runner
-  /// in the build products folder. `UNITERM_APP_PATH` names another build.
-  func bundledCommand() throws -> String {
+  /// The uniterm.app the tests drive. It sits beside the test runner in the build products folder.
+  /// `UNITERM_APP_PATH` names another build.
+  func appBundleURL() throws -> URL {
     if let path = ProcessInfo.processInfo.environment["UNITERM_APP_PATH"], !path.isEmpty {
-      return path + "/Contents/Helpers/uniterm"
+      return URL(fileURLWithPath: path)
     }
 
     var folder = Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
@@ -250,13 +250,18 @@ class UnitermUITestCase: XCTestCase {
       let app = folder.appendingPathComponent("uniterm.app")
 
       if FileManager.default.fileExists(atPath: app.path) {
-        return app.path + "/Contents/Helpers/uniterm"
+        return app
       }
 
       folder.deleteLastPathComponent()
     }
 
     throw XCTSkip("uniterm.app was not found beside the test runner")
+  }
+
+  /// The bundled `uniterm` command of the app the tests drive.
+  func bundledCommand() throws -> String {
+    try appBundleURL().path + "/Contents/Helpers/uniterm"
   }
 
   /// The test instance's well-known socket, in the folder the app listens in.
