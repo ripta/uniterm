@@ -384,18 +384,19 @@ None.
 
 ### M1: Revoking one controller from the badge
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Builds only on control code that exists today.
 
 - The badge's menu has one revoke item per controller of the pane, drivers included, beside the pane-wide item
 - Revoke for one controller ends that controller's grant as "What revoking one controller ends" settles, and leaves
   every other controller of the pane in place
-- Revoking one controller of a pane that holds another owner's waiting launch leaves that launch in place. A failing
-  test shows `bugs/20261121-owner-end-withdraws-other-owners-launches.md` first, with nested groups, since that bug is
-  not confirmed
+- Revoking one controller of a pane that holds another owner's waiting launch leaves that launch in place. A test with
+  nested groups checks `bugs/20261121-owner-end-withdraws-other-owners-launches.md`, since that bug is not confirmed
+  Amended 2026-11-28; see Decision Log.
 - No menu or palette entry names a revoked controller, including a connection bound by ancestry that keeps its
-  connection open. A failing test shows `bugs/20261121-revoked-controller-stays-on-badge.md` first
+  connection open. A test pins the fix of `bugs/20261121-revoked-controller-stays-on-badge.md`. Amended 2026-11-28; see
+  Decision Log.
 - A driver is named, listed, and revoked by its window and owner, so two windows' drivers with one owner number never
   mix
 - Every one-controller revoke names its controller, and its subtitle or detail states its reach. A driver's entry also
@@ -405,6 +406,24 @@ Builds only on control code that exists today.
 - "Revoke Controller" reads "Revoke All Controllers" in the badge, the palette, and the File menu
 - The palette lists one "Revoke <name>" entry per controller the badge's menu names. An entry whose owner is gone when
   chosen changes nothing and posts a notice
+
+**As built:**
+
+- Nothing in the nested-group variant of the
+  [owner-end bug](../bugs/20261121-owner-end-withdraws-other-owners-launches.md) can be built. A pane is a member of
+  exactly one group, so the owner whose end releases a pane is always the owner `owner(of:)` names for it. The nested test passes
+  on the code before this milestone and could not fail first. It pins that revoking the outer owner leaves the inner
+  owner's waiting launch. The bug stays open for the coordinator to close as not reproducible. No owner is recorded on
+  a launch request.
+- [The revoked-controller bug](../bugs/20261121-revoked-controller-stays-on-badge.md) was fixed on 2026-11-22. Its
+  window test, two connections bound by ancestry with one revoked, pins that fix and could not fail first.
+- A driver's reach line names its applet type and "this window". Windows have no visible numbers to name, and a driver
+  lives in one window. Two drivers of one program are tested in two slides panes, since no map pane takes a driver
+  here yet.
+- Every place that named a driver, including suspension lines and permission subjects, now reads "<program> (driver
+  N)". The File menu's title is the registry title, so the one rename covers it.
+- The badge's per-controller items show even for a single controller, beside Revoke All Controllers. UI tests for the
+  badge items and the palette entries are new and unrun. See the Decision Log entry of 2026-11-28.
 
 ### M2: The tab menu, marker actions, and closing tabs
 
@@ -538,6 +557,9 @@ Builds on M2 and on UTERM-041 M2, for the chip.
   driver's chip shows then is not settled here.
 - 2026-11-26: "Panes with no tab bar" no longer rests on driven viewers having one tab. A driver's chip stays at the
   pane level beside the badge in a pane with a tab bar, as UTERM-041 now settles, so this entry remains its mouse path.
+- 2026-11-28: M1 built. Amended two M1 checks that asked for a failing test first. The owner-end bug's nested variant
+  cannot be built, since a pane belongs to one group's members, so its test passes without a fix. The revoked
+  controller bug was fixed on 2026-11-22, so its test pins the fix. Both said "A failing test shows ... first".
 
 ## References
 

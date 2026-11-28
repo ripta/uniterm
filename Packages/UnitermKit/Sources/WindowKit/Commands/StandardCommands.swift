@@ -106,7 +106,7 @@ enum StandardCommands {
         isAvailable: { $0.controller?.canDisconnect($0.pane) == true },
         run: { $0.controller?.disconnect($0.pane) }),
       control(
-        .revokeController, "Revoke Controller",
+        .revokeController, "Revoke All Controllers",
         isAvailable: { $0.controller?.canRevokeController($0.pane) == true },
         run: { $0.controller?.revokeController($0.pane) }),
       control(

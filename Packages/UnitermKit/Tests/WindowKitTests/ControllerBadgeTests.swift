@@ -15,7 +15,7 @@ import XCTest
 /// and go with no change to the pane tree. It cannot prove what the menu looks like on screen.
 @MainActor
 final class ControllerBadgeTests: XCTestCase {
-  /// Catches a badge whose Revoke Controller stays off, and that names no one, while a program
+  /// Catches a badge whose Revoke All Controllers stays off, and that names no one, while a program
   /// acts from the pane. A connection that binds through ancestry changes nothing in the tree, so
   /// only the host's report can refresh the badge. When the connection closes, the badge drops it.
   func testTheBadgeNamesAControllerThatBindsAndDropsItWhenItCloses() async throws {
@@ -59,7 +59,7 @@ final class ControllerBadgeTests: XCTestCase {
     XCTAssertTrue(mark.summary.contains("Controller: badge-test (PID \(getpid()))"))
     XCTAssertEqual(view.currentControlMark?(), mark)
 
-    let revoke = view.controlMenu().items.first { $0.title == "Revoke Controller" }
+    let revoke = view.controlMenu().items.first { $0.title == "Revoke All Controllers" }
 
     XCTAssertEqual(revoke?.isEnabled, true)
 

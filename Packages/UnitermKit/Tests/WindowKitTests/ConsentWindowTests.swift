@@ -87,8 +87,8 @@ final class ConsentWindowTests: XCTestCase {
   }
 
   /// Catches a driver that owns no group and keeps its Allow for This Run clipboard grant with no
-  /// way to take it back. Revoke Controller on the driver's own pane is offered once the run holds
-  /// a grant, and it ends the grant. It cannot prove the pane's chrome shows the item.
+  /// way to take it back. Revoke All Controllers on the driver's own pane is offered once the run
+  /// holds a grant, and it ends the grant. It cannot prove the pane's chrome shows the item.
   func testRevokeOnAGrouplessDriversPaneEndsItsClipboardGrant() async throws {
     let fixture = try makeFixture()
     let clipboard = MemoryClipboard(text: "synthetic clipboard")
@@ -453,6 +453,105 @@ final class ConsentWindowTests: XCTestCase {
     XCTAssertTrue(
       fixture.windows.launchAuthority.requests.isEmpty,
       "a launch the ended controller staged still waits")
+  }
+
+  /// Lays out a notes pane with an exec driver beside `anchor`, for a connection that acts from
+  /// `anchor`, and returns the new pane. A connection that owns a group around `anchor` already
+  /// gets a group nested inside it.
+  private func execPane(
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController, beside anchor: NodeID,
+    for connection: UInt64
+  ) async throws -> NodeID {
+    let argv = ExecTestDriver.arguments("stall", type: NotesFixture.typeID)
+      .map { "\"\($0)\"" }.joined(separator: ",")
+
+    let reply = try await bounded("the layout is answered") {
+      try await fixture.scripting.requestLayout(
+        anchor: .pane(
+          ScriptPaneReference(window: controller.scriptWindowID, pane: anchor.rawValue)),
+        layout:
+          #"{"split":"row","children":[{"pane":\#(anchor.rawValue)},"#
+          + #"{"open":"fixture-notes","exec":{"argv":[\#(argv)]}}]}"#,
+        caller: ScriptCaller(
+          connection: connection, window: controller.scriptWindowID, pane: anchor),
+        stillAllowed: {})
+    }
+
+    guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"],
+      case .record(let created)? = panes.last, case .integer(let id)? = created["pane"]
+    else {
+      XCTFail("no new pane in \(reply)")
+      throw ScriptCallError.notFound("no new pane")
+    }
+
+    return NodeID(rawValue: id)
+  }
+
+  /// Two owners with nested groups, each with an exec pane whose launch waits for the user. The
+  /// outer pane belongs to connection 1, and the inner pane to connection 2. Connection 2's group
+  /// has the outer pane as its source, so it is a controller of the outer pane too.
+  private func nestedWaitingLaunches(
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController,
+    authority: FakeControllerAuthority
+  ) async throws -> (outer: NodeID, inner: NodeID) {
+    controller.controllerAuthority = authority
+
+    let outer = try await ownedExecPane(fixture, controller)
+
+    controller.enableRemoteControl(outer)
+
+    let inner = try await execPane(fixture, controller, beside: outer, for: 2)
+
+    XCTAssertEqual(controller.paneArea.tree.groups.count, 2, "the second layout did not nest")
+    XCTAssertEqual(controller.owner(of: outer), GroupOwner(connection: 1))
+    XCTAssertEqual(controller.owner(of: inner), GroupOwner(connection: 2))
+    XCTAssertTrue(
+      controller.revocations(for: outer).map(\.owner).contains(GroupOwner(connection: 2)),
+      "the inner owner is not on the outer pane's badge")
+
+    for pane in [outer, inner] { controller.runExecDriver(pane) }
+
+    try await waitUntil("both launches wait") {
+      fixture.windows.launchAuthority.requests.count == 2
+    }
+
+    return (outer, inner)
+  }
+
+  /// Catches a one-controller revoke that withdraws a launch another owner stands behind, with
+  /// nested groups. A pane belongs to one group's members, so the owner behind its waiting launch
+  /// is the owner of that group. Revoking the outer owner leaves the inner owner's launch waiting.
+  ///
+  /// This test passes on the code before the revoke item existed, since the nested variant of the
+  /// bug could not be built. It pins the invariant, and it never failed first.
+  func testRevokingTheOuterOwnerLeavesTheInnerOwnersLaunchWaiting() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let authority = FakeControllerAuthority()
+    let (outer, inner) = try await nestedWaitingLaunches(
+      fixture, controller, authority: authority)
+
+    controller.revokeController(owner: GroupOwner(connection: 1), of: outer)
+
+    XCTAssertEqual(
+      fixture.windows.launchAuthority.requests.map(\.target.pane), [inner],
+      "revoking the outer owner withdrew the launch waiting under the inner owner")
+  }
+
+  /// Catches a revoke from a pane's badge that withdraws every launch on that pane. The inner
+  /// owner is on the outer pane's badge. Revoking it from there leaves the outer owner's launch on
+  /// the outer pane, and withdraws the inner owner's own launch on the inner pane.
+  func testRevokingTheInnerOwnerFromTheOuterPaneWithdrawsOnlyItsOwnLaunch() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let authority = FakeControllerAuthority()
+    let (outer, _) = try await nestedWaitingLaunches(fixture, controller, authority: authority)
+
+    controller.revokeController(owner: GroupOwner(connection: 2), of: outer)
+
+    XCTAssertEqual(
+      fixture.windows.launchAuthority.requests.map(\.target.pane), [outer],
+      "the revoke withdrew the outer owner's launch, or left the inner owner's")
   }
 
   /// Catches remembered trust that enables a restored pane, adopts a restored group, or runs its

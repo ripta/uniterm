@@ -297,7 +297,7 @@ extension MainWindowController {
       authority: {
         drives() ? nil : AppletCommandError(.refused, "the driver no longer drives this pane")
       },
-      producer: statusCenter.issueProducer(kind: .applet, name: "\(attachment.program) (driver)"),
+      producer: statusCenter.issueProducer(kind: .applet, name: Self.driverName(of: attachment)),
       killGrace: execKillGrace,
       host: { [weak self] request, reply in
         guard let self else {
@@ -675,7 +675,7 @@ extension MainWindowController {
       PermissionRequests.Key(
         requester: .driver(window: scriptWindowID, pane: pane.rawValue, run: run),
         power: power.kindName),
-      subject: "\(attachment.program) (driver)", title: power.displayText, detail: detail,
+      subject: Self.driverName(of: attachment), title: power.displayText, detail: detail,
       sessionTitle: "Allow for This Run"
     ) { [weak attachment] answer in
       switch answer {

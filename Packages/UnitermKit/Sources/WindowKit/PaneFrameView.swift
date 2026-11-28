@@ -17,8 +17,20 @@ struct PaneControlMark: Equatable {
   var inUnownedGroup: Bool
 
   /// What pane chrome calls each controller with authority over the pane, the ones acting from it
-  /// included. Revoke Controller ends all of them.
+  /// included. Revoke All Controllers ends all of them.
   var controllers: [String] = []
+
+  /// One controller the user may revoke alone, with what its revoke reaches. The reach is the
+  /// item's subtitle, so the user sees what a revoke ends before choosing it.
+  struct Revocation: Equatable {
+    let owner: GroupOwner
+    let name: String
+    let reach: String
+  }
+
+  /// The controllers with authority over the pane, one per revoke item beside Revoke All
+  /// Controllers.
+  var revocations: [Revocation] = []
 
   /// The control the pane had when the layout was saved. It is inactive until the user enables it.
   var savedIntent: PaneAccessMode?
@@ -60,7 +72,7 @@ struct PaneControlMark: Equatable {
   var adoptions: [Adoption] = []
 
   /// The badge shows only on a pane that is not in the default state. A controller acting from the
-  /// pane keeps it out of that state, so Revoke Controller stays in pane chrome after the user
+  /// pane keeps it out of that state, so Revoke All Controllers stays in pane chrome after the user
   /// disconnects the pane.
   var isShown: Bool {
     access != .disconnected || driver != .none || owner != nil || inUnownedGroup
@@ -126,6 +138,9 @@ enum PaneControlAction: Equatable {
   case enable
   case disconnect
   case revoke
+
+  /// Ends one controller's authority and leaves the pane's other controllers in place.
+  case revokeOne(GroupOwner)
 
   /// Stops one controller uniterm started.
   case suspend(SuspendTarget)
@@ -493,7 +508,7 @@ final class PaneFrameView: NSView {
     let actions: [(String, PaneControlAction, Bool, String)] = [
       ("Enable Remote Control", .enable, mark?.enableAvailable == true, "enable"),
       ("Disconnect", .disconnect, mark?.access == .remoteControlled, "disconnect"),
-      ("Revoke Controller", .revoke, mark?.revokeAvailable == true, "revoke"),
+      ("Revoke All Controllers", .revoke, mark?.revokeAvailable == true, "revoke"),
     ]
 
     menu.autoenablesItems = false
@@ -505,6 +520,20 @@ final class PaneFrameView: NSView {
       item.target = self
       item.representedObject = action
       item.isEnabled = enabled
+      menu.addItem(item)
+    }
+
+    let revocations = mark?.revocations ?? []
+
+    for (index, revocation) in revocations.enumerated() {
+      let item = NSMenuItem(
+        title: "Revoke \(revocation.name)", action: #selector(runControlAction(_:)),
+        keyEquivalent: "")
+
+      item.subtitle = revocation.reach
+      item.setAccessibilityIdentifier("pane-control-revoke-\(index)")
+      item.target = self
+      item.representedObject = PaneControlAction.revokeOne(revocation.owner)
       menu.addItem(item)
     }
 

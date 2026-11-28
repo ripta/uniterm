@@ -311,8 +311,8 @@ final class ControllingChipTests: XCTestCase {
     XCTAssertEqual(rig.chipNames(onTab: 1), [name("groupless")])
   }
 
-  /// Catches a chip that survives Revoke Controller, or one that ends the connection to clear. The
-  /// connection stays open, and the chip goes on the turn of the revoke.
+  /// Catches a chip that survives Revoke All Controllers, or one that ends the connection to clear.
+  /// The connection stays open, and the chip goes on the turn of the revoke.
   func testRevokingAControllerClearsItsChipWhileItsConnectionStaysOpen() async throws {
     let rig = try makeRig()
 
@@ -328,6 +328,103 @@ final class ControllingChipTests: XCTestCase {
 
     XCTAssertEqual(rig.chipNames(onTab: 1), [])
     XCTAssertNotNil(rig.host.controllerName(id), "the revoke closed the connection")
+  }
+
+  /// The revoke entries the palette lists for the window's focused pane.
+  private func paletteRevocations(_ rig: Rig) -> [PaletteEntry] {
+    let palette = rig.controller.contentController.commandPalette
+
+    rig.controller.showCommandPalette()
+    defer { rig.controller.hideCommandPalette(restoringFocus: false) }
+
+    return palette.entries.filter {
+      if case .revoke = $0.id { return true }
+      return false
+    }
+  }
+
+  /// Catches a one-controller revoke that ends its neighbor, a badge or palette that still names
+  /// the revoked controller, and one that closes the connection to clear it. Two connections bound
+  /// by ancestry act from the pane. Revoking one leaves the other's grant, and the revoked one's
+  /// connection stays open. The revoked one leaves the badge and the palette on the turn of the
+  /// revoke. This pins the fix for a revoked controller that stayed on the badge, so it never
+  /// failed first.
+  func testRevokingOneControllerKeepsTheOtherAndNamesNoRevokedOne() async throws {
+    let rig = try makeRig()
+
+    rig.startSession(in: rig.tabs[1])
+
+    _ = try await connect(rig, name: "first")
+    _ = try await connect(rig, name: "second")
+
+    await ScriptPeer.settle {
+      rig.host.controllers(actingFrom: rig.controller.scriptWindowID, pane: rig.pane).count == 2
+    }
+
+    let mark = rig.controller.controlMark(for: rig.pane)
+
+    XCTAssertEqual(mark.revocations.map(\.name).sorted(), [name("first"), name("second")])
+    XCTAssertTrue(mark.revocations.allSatisfy { $0.reach.contains("every window") })
+    XCTAssertEqual(
+      paletteRevocations(rig).map(\.title).sorted(),
+      ["Revoke \(name("first"))", "Revoke \(name("second"))"])
+
+    let revoked = try XCTUnwrap(mark.revocations.first { $0.name == name("first") })
+    let kept = try XCTUnwrap(mark.revocations.first { $0.name == name("second") })
+
+    let view = try XCTUnwrap(rig.controller.paneArea.paneView(for: rig.pane))
+    let items = view.controlMenu().items
+
+    XCTAssertNotNil(items.first { $0.title == "Revoke All Controllers" })
+
+    let item = try XCTUnwrap(items.first { $0.title == "Revoke \(name("first"))" })
+
+    XCTAssertEqual(item.representedObject as? PaneControlAction, .revokeOne(revoked.owner))
+    XCTAssertEqual(item.subtitle, revoked.reach)
+
+    rig.controller.revokeController(owner: revoked.owner, of: rig.pane)
+
+    let after = rig.controller.controlMark(for: rig.pane)
+
+    XCTAssertEqual(after.revocations.map(\.owner), [kept.owner])
+    XCTAssertEqual(after.controllers, [name("second")])
+    XCTAssertEqual(paletteRevocations(rig).map(\.title), ["Revoke \(name("second"))"])
+    XCTAssertNotNil(
+      rig.host.controllerName(try XCTUnwrap(revoked.owner.connection)),
+      "the revoke closed the connection")
+    XCTAssertNotNil(rig.host.controllerName(try XCTUnwrap(kept.owner.connection)))
+    XCTAssertTrue(rig.controller.canRevokeController(owner: kept.owner, of: rig.pane))
+    XCTAssertFalse(rig.controller.canRevokeController(owner: revoked.owner, of: rig.pane))
+  }
+
+  /// Catches a revoke of a controller that is gone that changes something or says nothing. The
+  /// revoked controller's own entry, chosen again, leaves the other controller in place and posts
+  /// a notice.
+  func testRevokingAControllerThatIsGoneChangesNothingAndPostsANotice() async throws {
+    let rig = try makeRig()
+
+    rig.startSession(in: rig.tabs[1])
+
+    _ = try await connect(rig, name: "first")
+    _ = try await connect(rig, name: "second")
+
+    await ScriptPeer.settle {
+      rig.host.controllers(actingFrom: rig.controller.scriptWindowID, pane: rig.pane).count == 2
+    }
+
+    let mark = rig.controller.controlMark(for: rig.pane)
+    let gone = try XCTUnwrap(mark.revocations.first { $0.name == name("first") })
+    let kept = try XCTUnwrap(mark.revocations.first { $0.name == name("second") })
+
+    rig.controller.revokeController(owner: gone.owner, of: rig.pane)
+
+    let before = rig.controller.statusCenter.history.count
+
+    rig.controller.revokeController(owner: gone.owner, of: rig.pane)
+
+    XCTAssertEqual(rig.controller.statusCenter.history.count, before + 1)
+    XCTAssertTrue(rig.controller.statusCenter.history.last?.text.contains("already ended") == true)
+    XCTAssertEqual(rig.controller.controlMark(for: rig.pane).revocations.map(\.owner), [kept.owner])
   }
 
   /// Catches a chip that follows only the pane's mode. A connection that owns a group keeps its

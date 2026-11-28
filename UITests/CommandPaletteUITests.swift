@@ -125,6 +125,21 @@ final class CommandPaletteUITests: UnitermUITestCase {
       "Split Right did not open a pane")
   }
 
+  /// Catches a palette that still lists the pane-wide revoke as "Revoke Controller". The command
+  /// keeps its ID and reads "Revoke All Controllers", and it shows dimmed with no controller.
+  func testThePaneWideRevokeCommandReadsRevokeAllControllers() {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("revoke")
+
+    XCTAssertTrue(
+      suggestion("Revoke All Controllers", in: app).appears(timeout: 5),
+      "the palette did not list Revoke All Controllers")
+    XCTAssertFalse(suggestion("Revoke Controller", in: app).exists)
+  }
+
   /// Catches Cmd-W that closes the pane, and so the window, while the field has focus.
   func testCommandWInTheFieldDismissesAndClosesNothing() {
     let app = launchApp()

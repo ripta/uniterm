@@ -133,6 +133,15 @@ extension MainWindowController {
           order: candidates.count))
     }
 
+    for revocation in revocations(for: target) {
+      let entry = PaletteEntry(
+        id: .revoke(pane: target, owner: revocation.owner), kind: .command,
+        title: "Revoke \(revocation.name)", symbolName: PaletteEntry.commandSymbol,
+        detail: revocation.reach, isEnabled: true)
+
+      candidates.append(PaletteCandidate(entry: entry, recencyRank: nil, order: candidates.count))
+    }
+
     return candidates
   }
 
@@ -232,6 +241,15 @@ extension MainWindowController {
 
     case .tab(let pane, let tab):
       chooseTab(pane: pane, tab: tab, title: entry.title)
+
+    case .revoke(let pane, let owner):
+      guard canRevokeController(owner: owner, of: pane) else {
+        updateCommandPaletteInPlace()
+        return postControllerGone()
+      }
+
+      hideCommandPalette(restoringFocus: true)
+      revokeController(owner: owner, of: pane)
 
     // The palette view acts on its own filter rows, and a notice does nothing.
     case .filterKeyword, .filter, .notice:

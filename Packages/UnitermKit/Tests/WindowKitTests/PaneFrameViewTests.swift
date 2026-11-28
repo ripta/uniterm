@@ -29,7 +29,7 @@ final class PaneFrameViewTests: XCTestCase {
 
   /// Catches a badge that hides on a disconnected pane while a controller acts from it. The user
   /// disconnects the terminal a controller started from. The controller keeps acting through the
-  /// groups it owns. Pane chrome is then the only place that offers Revoke Controller on that
+  /// groups it owns. Pane chrome is then the only place that offers Revoke All Controllers on that
   /// pane. A pane with no controller and no other control stays in the default state, unbadged.
   func testADisconnectedPaneShowsItsBadgeWhileAControllerActsFromIt() {
     var mark = PaneControlMark(

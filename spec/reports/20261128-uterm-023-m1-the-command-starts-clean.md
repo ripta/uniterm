@@ -14,8 +14,8 @@ M7, and UTERM-045 M4 are held for this run.
 
 | Row | Milestone | Run status |
 |-----|-----------|------------|
-| UTERM-023 M1 | M1 | IN PROGRESS |
-| UTERM-042 M1-M3 | M1, M2, M3 | QUEUED |
+| UTERM-023 M1 | M1 | DONE |
+| UTERM-042 M1-M3 | M1, M2, M3 | M1 IN PROGRESS |
 | UTERM-054 M6 | M6 | QUEUED |
 | UTERM-054 M1-M4 | M1, M2, M3, M4 | QUEUED |
 | UTERM-018 M1-M2 | M1, M2 | QUEUED |
@@ -23,7 +23,10 @@ M7, and UTERM-045 M4 are held for this run.
 | UTERM-064 M1 | M1 | QUEUED |
 | UTERM-047 M1-M2 | M1, M2 | QUEUED |
 
-Row reports: none yet.
+Row reports: [UTERM-042 M1-M3](20261128-uterm-042-m1-m3-actions-for-tabs-and-markers.md).
+
+Base of each row: UTERM-023 M1 starts at the run's base. UTERM-042 M1-M3 starts at "Move UTERM-023 M1's finished row
+to history".
 
 ## Best guesses from the plan
 

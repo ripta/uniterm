@@ -99,7 +99,7 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertEqual(group.source, pane)
     XCTAssertEqual(group.members, Set(members))
     XCTAssertEqual(
-      controller.paneArea.paneView(for: members[0])?.controlMark?.owner, "perl (driver)")
+      controller.paneArea.paneView(for: members[0])?.controlMark?.owner, "perl (driver 1)")
 
     controller.execAttachments[pane]?.channel?.close()
 
@@ -199,7 +199,7 @@ final class ExecLayoutTests: XCTestCase {
   }
 
   /// Catches a revoke that leaves a driver its group, or a driver command that reaches a pane
-  /// after its group was taken. Revoke Controller on a member takes the group from the driver.
+  /// after its group was taken. Revoke All Controllers on a member takes the group from the driver.
   /// The user then presses the driver's Next, and the driver's clear for the member is refused for
   /// the revoke. The driver keeps its own pane.
   func testRevokeTakesTheGroupAndTheDriverKeepsOnlyItsPane() async throws {
@@ -272,18 +272,108 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, members) = try await presented(fixture, controller)
 
     await waitUntil("the driver's chip shows") {
-      driverChips(controller, pane) == [["perl (driver)"]]
+      driverChips(controller, pane) == [["perl (driver 1)"]]
     }
 
     XCTAssertEqual(controller.paneArea.paneView(for: pane)?.controlMark?.controllers.count, 1)
     XCTAssertEqual(driverChips(controller, members[0]), [])
     XCTAssertEqual(controller.paneAuthority(for: pane).controlling, [:])
-    XCTAssertEqual(controller.paneAuthority(for: pane).drivers, ["perl (driver)"])
+    XCTAssertEqual(controller.paneAuthority(for: pane).drivers, ["perl (driver 1)"])
     XCTAssertEqual(controller.paneAuthority(for: members[0]).drivers, [])
 
     controller.revokeController(members[0])
 
     XCTAssertEqual(driverChips(controller, pane), [], "the revoked driver kept its chip")
+  }
+
+  /// Catches a one-controller revoke that misses a driver, or ends more than the driver's grant.
+  /// A member of the driver's group lists the driver with its owner number and its reach. Revoking
+  /// it takes the group and marks the run revoked. The driver keeps the channel to its own pane,
+  /// and a second revoke of the same driver changes nothing and posts a notice.
+  func testRevokingOneDriverEndsItsGrantAndKeepsItsOwnPane() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, members) = try await presented(fixture, controller)
+    let owner = try XCTUnwrap(controller.execAttachments[pane]?.owner)
+
+    let listed = controller.revocations(for: members[0])
+
+    XCTAssertEqual(listed.map(\.owner), [owner])
+    XCTAssertEqual(listed.map(\.name), ["perl (driver \(owner.id))"])
+    let type = try XCTUnwrap(
+      ExecPaneFixture.declarations.first { $0.typeID == SlidesFixture.typeID }?.displayName)
+
+    XCTAssertEqual(
+      listed[0].reach, "\(type) driver in this window. Its grant ends in every window.")
+
+    let own = controller.revocations(for: pane)
+
+    XCTAssertTrue(own.first?.reach.contains("keeps driving this pane") == true, "\(own)")
+
+    controller.revokeController(owner: owner, of: members[0])
+
+    XCTAssertEqual(controller.execAttachments[pane]?.revoked, true)
+    XCTAssertEqual(controller.execAttachments[pane]?.channel?.isConnected, true)
+    XCTAssertNil(controller.owner(of: members[0]))
+    XCTAssertEqual(controller.revocations(for: members[0]), [])
+
+    let before = history(controller).count
+
+    controller.revokeController(owner: owner, of: members[0])
+
+    XCTAssertEqual(history(controller).count, before + 1)
+    XCTAssertTrue(history(controller).last?.contains("already ended") == true)
+  }
+
+  /// Catches two drivers of one program that read alike. Both run "perl" in one window, so a
+  /// name that is only the program cannot tell them apart. Each reads with its own owner number,
+  /// in the badge's item and the palette's entry, and revoking one leaves the other's run alone.
+  func testTwoDriversOfOneProgramReadDifferentlyAndRevokeApart() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let first = controller.focusedPane
+    let second = try XCTUnwrap(controller.openPane(.terminalShell, axis: .row))
+
+    for pane in [first, second] {
+      controller.enableRemoteControl(pane)
+
+      let layout =
+        #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+        + #"{"open":"fixture-notes","control":"remote-controlled"}]}"#
+
+      try startDriver(fixture, controller, pane, [layout])
+
+      await waitUntil("the layout for pane \(pane.rawValue) is published") {
+        controller.paneArea.tree.groups.count == (pane == first ? 1 : 2)
+      }
+    }
+
+    let owners = try [first, second].map { try XCTUnwrap(controller.execAttachments[$0]?.owner) }
+    let names = owners.map { controller.controllerName($0) }
+
+    XCTAssertEqual(names.count, Set(names).count, "two drivers read alike: \(names)")
+    XCTAssertEqual(names, owners.map { "perl (driver \($0.id))" })
+
+    let palette = controller.contentController.commandPalette
+
+    for (pane, owner) in zip([first, second], owners) {
+      controller.paneArea.focus(pane)
+      controller.showCommandPalette()
+
+      let titles = palette.entries.compactMap { entry -> String? in
+        guard case .revoke(_, let found) = entry.id, found == owner else { return nil }
+        return entry.title
+      }
+
+      controller.hideCommandPalette(restoringFocus: false)
+
+      XCTAssertEqual(titles, ["Revoke \(controller.controllerName(owner))"])
+    }
+
+    controller.revokeController(owner: owners[0], of: first)
+
+    XCTAssertEqual(controller.execAttachments[first]?.revoked, true)
+    XCTAssertEqual(controller.execAttachments[second]?.revoked, false)
   }
 
   /// Catches a chip that outlives its driver's group. Closing every member leaves the driver
@@ -294,12 +384,13 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, members) = try await presented(fixture, controller)
 
     await waitUntil("the driver's chip shows") {
-      driverChips(controller, pane) == [["perl (driver)"]]
+      driverChips(controller, pane) == [["perl (driver 1)"]]
     }
 
     controller.closePane(members[0], appletEnded: false)
 
-    XCTAssertEqual(driverChips(controller, pane), [["perl (driver)"]], "one member still holds it")
+    XCTAssertEqual(
+      driverChips(controller, pane), [["perl (driver 1)"]], "one member still holds it")
 
     controller.closePane(members[1], appletEnded: false)
 
