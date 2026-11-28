@@ -516,6 +516,10 @@ Out of scope, for later proposals:
   missing GUI session or missing Accessibility permission was not exercised.
 - Left to the user: a live change of the system appearance with the setting on System, and opening the project in the
   Xcode UI on a cold checkout. The cold-checkout error was seen from `xcodebuild`, not from the Xcode UI.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m1-system-appearance-chrome` on "Screenshot a map with its tiles
+  and pins", with 19 uncommitted files, and it passed.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m1-xcode-cold-checkout`, and it passed. The result carries no build
+  stamp.
 
 ### M2: Terminal applet in a single pane
 
@@ -600,6 +604,14 @@ Out of scope, for later proposals:
   the apostrophe key through the real key path, and the user confirmed that a real keyboard types `'` and `"`.
 - Left to the user: one real ssh session to a host without the `xterm-ghostty` terminfo entry, a live system appearance
   change reaching the terminal palette, and the on-screen colors after a palette change.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m2-ssh-without-terminfo` on "Move UTERM-054 M1-M4's finished row to
+  history", with 10 uncommitted files, and it passed.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m2-system-appearance-terminal` on "Give every command in a hand
+  check a copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m2-palette-colors-on-screen` and marked it failed at steps 3 and 6.
+  In Light, the background read `EEF1F5` against `EFF1F5`, and block 0 read `5D5F77` against `5C5F77`. Blocks 1, 2, and
+  4 matched. Each reading is 1 off in one pair of hex digits, inside the check's tolerance of 8, so the palette is
+  right. The tester found the colors legible and good. The result carries no build stamp.
 
 ### M3: Pane tree
 
@@ -656,6 +668,9 @@ Out of scope, for later proposals:
   split, and the picker. Its first run failed 3 tests that waited on a pane ID the allocator never issues. The tests now
   wait on the pane count and order. The look of the focus ring and dividers on screen, the resize cursor, and a real
   mouse drag of a divider are checks for the user.
+- On 2026-11-28 user01 ran the hand checks `uterm-001-m3-divider-drag-cursor` and `uterm-001-m3-focus-ring-dividers` on
+  "Give every command in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files, and
+  both passed.
 
 ### M4: Status bar region
 
@@ -701,6 +716,8 @@ Out of scope, for later proposals:
 - The UI suite passes, 26 tests with no failure. Its first run failed the unseen-error test, whose query expected an
   image. The indicator is exposed as a plain element, and the test now matches any element type. The look of the bar at
   each edge and the history panel are checks for the user in M9.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m4-history-panel-both-edges` on "Give every command in a hand check
+  a copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
 
 ### M5: Terminal tabs and program mode
 
@@ -752,6 +769,10 @@ Out of scope, for later proposals:
 - Tests that start programs kill every process they started. A check after the package tests found none left.
 - The UI suite passes, 31 tests with no failure, including the tab tests. Left to the user: how the tab bar looks, and
   one real ssh session to a host without the `xterm-ghostty` terminfo entry in program mode.
+- On 2026-11-28 user01 ran the hand checks `uterm-001-m5-program-ssh-without-terminfo` and `uterm-001-m5-tab-bar-look`
+  on "Give every command in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files,
+  and both passed. In the tab bar check, tab 2's title went back to the directory when `sleep` ended. That is expected:
+  the shell sets the title again at its next prompt.
 
 ### M6: Multiple windows
 
@@ -796,6 +817,9 @@ Out of scope, for later proposals:
   tests found none left. The existing UI tests that expected the app to end with its window now expect it to keep
   running. The UI suite passes, 37 tests with no failure. Left to the user: how stacked windows look as they cascade,
   and a real Dock click reopening a window.
+- On 2026-11-28 user01 ran the hand checks `uterm-001-m6-cascade-look` and `uterm-001-m6-dock-click-reopen` on "Give
+  every command in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files, and both
+  passed.
 
 ### M7: Undo close pane
 
@@ -882,6 +906,11 @@ Log.
   idle-eviction tests. The package tests pass, 299 run with 4 skipped, in 12.0 seconds. The UI suite passes, 39
   tests with no failure, in 301 seconds, including the undo and Cmd-Q tests. Left to the user: how the grace
   segment and the Run prompt look, and a real vim buffer surviving an undo.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m7-run-prompt-look` on "Give every command in a hand check a copy
+  button, and drop the duplicate launch box", with 23 uncommitted files. It passed with changes. `top` could not start,
+  so the tester used `htop`. See `spec/bugs/20261128-setuid-programs-cannot-find-xterm-ghostty.md`. The tester asked for
+  a Close button beside Run, which "Add a Close button beside Run on a restored program pane" added. They also asked for
+  one action that runs every waiting program, which went to `spec/ideas.md`.
 
 ### M8: Layout persistence
 
@@ -969,6 +998,12 @@ Log.
 - The package tests pass, 372 run with 4 skipped, in 14.1 seconds. The full UI suite passes, 46 tests with no failure,
   in 353 seconds.
   Left to the user: restoring after a real crash, a second real instance, and a real unplugged display.
+- On 2026-11-28 user01 ran the hand check `uterm-001-m8-close-windows-toggle` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
+- On 2026-11-28 user01 could not run five hand checks: `uterm-001-m8-crash-loop-keeps-aside`,
+  `uterm-001-m8-placeholder-pane-look`, `uterm-001-m8-restore-after-crash`, `uterm-001-m8-second-instance`, and
+  `uterm-001-m8-unplugged-display`. The crash-loop check needs launches faster than a person can make them, and the
+  tester rejected the design of the others. They stay outstanding until the checks are redesigned.
 
 ### M9: User visual check
 
