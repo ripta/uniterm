@@ -141,6 +141,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     return SystemOpenPanel.pick
   }
 
+  /// The save panel that the screenshot commands ask through.
+  ///
+  /// UI tests set `UNITERM_SAVE_PANEL_ANSWER` to a file that holds the answer, for the reason the
+  /// open panel has one. Only debug builds honor it.
+  private func screenshotSavePicker() -> ScreenshotSavePicker {
+    #if DEBUG
+      if let path = debugEnvironment["UNITERM_SAVE_PANEL_ANSWER"] {
+        return SavePanelTestHook(answerFile: URL(fileURLWithPath: path)).pick
+      }
+    #endif
+
+    return SystemScreenshotPanel.pick
+  }
+
   /// UI tests set `UNITERM_LAYOUT_DIR` so the saved layout stays out of the developer's Application
   /// Support folder. Only debug builds honor it, for the same reason as the terminal folder.
   private func layoutDirectory() throws -> URL {
@@ -404,7 +418,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         canQuit: { [weak self] in self?.askingToQuit == false },
         warn: { [weak self] text in
           self?.windowSet?.post(level: .warning, text: text)
-        }))
+        }),
+      screenshots: ScreenshotService(savePicker: screenshotSavePicker()))
     for set in BuiltInApplets.commandSets {
       commands.register(set)
     }

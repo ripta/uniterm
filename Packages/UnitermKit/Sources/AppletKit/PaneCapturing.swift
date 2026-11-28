@@ -1,0 +1,170 @@
+import AppKit
+
+/// What a screenshot shows of an applet.
+public enum CaptureTarget: Sendable, Equatable {
+  /// The selected tab's content alone, without the applet's tab bar, toolbar, find bar, or
+  /// sidebar.
+  case tab
+
+  /// The whole applet view, with the applet's own chrome. The host's gutter, focus border,
+  /// badges, and exec strip are siblings of the applet view, so neither target holds them.
+  case pane
+}
+
+/// Where the pane is on screen when the capture starts, as the host sees it. An applet captures
+/// only the states its own check proved, and refuses the rest with a reason.
+public enum CaptureViewState: Sendable, Equatable {
+  /// The pane's window is on screen and not minimized. It may be behind another window.
+  case showing
+
+  /// The pane's window is minimized to the Dock.
+  case minimized
+
+  /// The pane is in no window, or it or an ancestor is hidden.
+  case hidden
+}
+
+/// Who asks for a capture. A user's command has no grant. A program's call names its grant and the
+/// tab it acts for.
+public struct CaptureCaller: Sendable, Equatable {
+  public let identity: AppletCaller?
+
+  /// The tab the caller acts for, when it is a program that runs in one of the applet's tabs.
+  public let sourceTab: AppletTabID?
+
+  public init(identity: AppletCaller? = nil, sourceTab: AppletTabID? = nil) {
+    self.identity = identity
+    self.sourceTab = sourceTab
+  }
+
+  /// The user's own command.
+  public static let user = CaptureCaller()
+}
+
+public struct CaptureRequest: Sendable, Equatable {
+  public var target: CaptureTarget
+  public var caller: CaptureCaller
+
+  /// The tab to capture. Nil names the selected tab, as the user's command does. A tab that is
+  /// not the selected one is refused with `unselectedTab`.
+  public var tab: AppletTabID?
+
+  public var state: CaptureViewState
+
+  /// Pixels per point. The host passes the window's backing scale.
+  public var scale: CGFloat
+
+  public init(
+    target: CaptureTarget, caller: CaptureCaller = .user, tab: AppletTabID? = nil,
+    state: CaptureViewState = .showing, scale: CGFloat = 2
+  ) {
+    self.target = target
+    self.caller = caller
+    self.tab = tab
+    self.state = state
+    self.scale = scale
+  }
+}
+
+/// A finished capture. The image is immutable, so it may cross to the thread that encodes it.
+public struct CapturedImage: @unchecked Sendable {
+  public let image: CGImage
+
+  /// Pixels per point. The PNG records `72 * scale` dots per inch, so it pastes at its on-screen
+  /// size.
+  public let scale: CGFloat
+
+  public init(image: CGImage, scale: CGFloat) {
+    self.image = image
+    self.scale = scale
+  }
+}
+
+/// Why a capture produced no image.
+///
+/// The raw values are published names that programs switch on. They are append-only. A reason that
+/// needs another name gets a new case beside the old one, and `CaptureReason.allCases` is pinned
+/// by a test.
+public enum CaptureReason: String, Sendable, CaseIterable {
+  /// The request names a tab that is not the selected one.
+  case unselectedTab = "unselected-tab"
+
+  /// The pane is hidden or in no window.
+  case paneHidden = "pane-hidden"
+
+  /// The pane's window is minimized.
+  case windowMinimized = "window-minimized"
+
+  /// The pane has nothing to draw, such as a view of no size.
+  case noContent = "no-content"
+
+  /// The image would pass the pixel area limit.
+  case tooLarge = "too-large"
+
+  /// The system could not make a bitmap to draw into.
+  case renderFailed = "render-failed"
+
+  /// The applet's content for this target is drawn by something the applet's check did not prove,
+  /// such as a web view.
+  case unsupportedContent = "unsupported-content"
+
+  /// The capture did not finish within its time bound.
+  case timedOut = "timed-out"
+
+  /// The user cancelled the pending capture.
+  case cancelled = "cancelled"
+}
+
+public struct CaptureFailure: Error, Sendable, Equatable {
+  public let reason: CaptureReason
+
+  public init(_ reason: CaptureReason) {
+    self.reason = reason
+  }
+
+  /// What the user reads after the pane's name, ending in a full stop.
+  public var message: String {
+    switch reason {
+    case .unselectedTab: return "that tab is not the selected one."
+    case .paneHidden: return "the pane is hidden."
+    case .windowMinimized: return "the window is minimized."
+    case .noContent: return "the pane has nothing to show yet."
+    case .tooLarge: return "the image would be too large."
+    case .renderFailed: return "the image could not be drawn."
+    case .unsupportedContent: return "the pane's content cannot be captured yet."
+    case .timedOut: return "it did not finish in time."
+    case .cancelled: return "it was cancelled."
+    }
+  }
+}
+
+public typealias CaptureResult = Result<CapturedImage, CaptureFailure>
+
+/// An applet that can capture its own content as an image. It is optional, and the host finds it
+/// with `as?`. An applet that does not adopt it has no screenshot command.
+///
+/// The capture starts on the main thread and may finish later on it, as WebKit's snapshot does.
+/// The applet calls `completion` once. The host drops a second call and any call after the time
+/// bound or a cancel.
+///
+/// A capture never reads the screen, so it needs no Screen Recording permission. An applet draws
+/// its own views, and a view that draws through another layer, such as a web view or a Metal
+/// surface, is captured by a route the applet proved.
+@MainActor
+public protocol PaneCapturing: Applet {
+  func capture(_ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void)
+}
+
+extension CaptureRequest {
+  /// The refusal for a request the applet's tabs and the pane's state rule out, or nil when the
+  /// applet may go on. An applet whose check proved only a showing pane calls it first.
+  public func refusal(selectedTab: AppletTabID) -> CaptureFailure? {
+    if let tab, tab != selectedTab { return CaptureFailure(.unselectedTab) }
+
+    switch state {
+    case .showing: return nil
+    case .minimized: return CaptureFailure(.windowMinimized)
+    case .hidden: return CaptureFailure(.paneHidden)
+    }
+  }
+}

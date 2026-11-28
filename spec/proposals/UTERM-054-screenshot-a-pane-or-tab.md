@@ -81,9 +81,9 @@ state in it.
 ### Copy and save are separate commands
 
 Decision: the user gets Copy Screenshot, which puts a PNG on the general pasteboard, and Save Screenshot As…, which opens
-a save panel for a PNG file. The save writes atomically off the main thread, through the map viewer's Save As route: a
-uniquely named temp file beside the target, swapped in with `replaceItemAt`. A failed write raises an alert that names
-the file and keeps the earlier one.
+a save panel for a PNG file. The save writes atomically off the main thread, through the write the map viewer's Save As
+shares: a uniquely named temp file beside the target, swapped in with `replaceItemAt`. A failed write raises an alert
+that names the file and keeps the earlier one. Amended 2026-11-28; see Decision Log.
 
 Rationale: the user chose both. Copy serves pasting into a chat or a document. Save serves keeping a file.
 
@@ -608,9 +608,11 @@ None.
 
 ### M1: Capture contract, copy, and save
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- An applet without the capability offers no screenshot command in the menu or the palette
+Amended 2026-11-28; see Decision Log.
+
+- An applet without the capability has its four screenshot commands disabled in the menu and in the palette
 - Copy Screenshot puts a PNG on the pasteboard, and a test checks it through an injected private pasteboard, never the
   general one
 - Save Screenshot As… writes a PNG atomically, off the main thread, and a failed write alerts and keeps the earlier file
@@ -638,8 +640,55 @@ None.
   or a missing folder
 - A capture of a target state the applet's check did not prove returns a structured error that names the reason
 - Save captures the image when the command runs, and time spent in the save panel never counts toward the time bound
-- Putting a large PNG on the pasteboard stays within ADR-08's main-thread budget
+- Putting a large PNG on the pasteboard stays within 100 ms on the main thread. ADR-08 sets no number, so the test
+  names this one
 - The user takes a screenshot of each of those applets in the real app and confirms the images
+
+**As built:**
+
+- The capture contract is an optional `PaneCapturing` protocol in AppletKit, found with `as?`. A request names the
+  target (tab or pane), the caller with its source tab, an optional tab, the pane's state as the host sees it, and the
+  window's scale. It completes once through a closure, so WebKit's later completion fits it. M2 adds the full-page target
+  beside the two.
+- The host owns the rest in one `ScreenshotService`, shared by every window through the command registry. It holds the
+  pending state, one capture per pane, a sequence number that drops a late result, a 10 second time bound that covers
+  the capture and the PNG encode, cancel, and the clipboard's order. The save panel, clock, pasteboard, file write,
+  folder reader, and alert are injected. The bound is internal and has no setting. See the Decision Log.
+- The pending state is a pill with a Cancel button, drawn by the host as a sibling above the applet view, so no capture
+  holds it. Cancel never takes the keyboard focus. A time-out or failure posts a warning to the status bar that names the
+  pane and the reason. A cancel posts nothing.
+- The commands are four uniterm-owned pane commands in File, section 1, beside the applets' Save As. Each is available
+  when the pane's applet adopts the capability, and the palette shows the rest disabled. They have no default key.
+- Nine reason names are published and pinned by a test, including `unselected-tab`, `pane-hidden`, `window-minimized`,
+  `unsupported-content`, `timed-out`, and `cancelled`. The image, text, data, and questions applets prove only a showing
+  pane's selected tab. A hidden or minimized pane, and a tab that is not selected, return a reason. No
+  applet reads a frame it kept.
+- The save uses the shared `AtomicFile.FileReplacement`, which the map viewer's Save As now calls too. It keeps the
+  replaced file's permissions. Two writes to one new path both succeed, and the later swap remains. Its temporary name
+  is a short fixed prefix and a UUID. The map viewer's earlier write built it from the target's name and failed on a
+  name near the 255-byte limit, so that flaw is gone there too.
+- A Copy or Save that works posts an info message to the status bar. A Copy that finishes while a later Copy still runs
+  waits, and writes if the later one ends without writing.
+- A capture draws on the main thread, up to 50 million pixels, and the 10 second bound cannot interrupt a draw that
+  has begun. The cap keeps one draw near 200 MB. It is a residual, not a fix.
+- The PNG records 144 dpi at 2x, read back from its `pHYs` chunk in a test. Names, folder, and fallbacks follow the
+  decision. The folder reads the system's `location` through an injected reader, and no test reads it.
+- Routes and tab content per applet:
+  - Image viewer: the pane is one view with no chrome, so tab and pane are the same image. Its image and tiles are raw
+    layers that `cacheDisplay` leaves out, as a test shows, so a pane with an image renders the layer tree. A pane with a
+    message renders the view hierarchy.
+  - Text viewer: the tab is the document area without the find bar and the sidebar. Plain, RTF, and Word text render
+    through the view hierarchy. PDFKit leaves its pages blank under `cacheDisplay`, as a test shows, so each visible page is
+    drawn over the view from the page. A selection or find highlight is the view's overlay and the page covers it.
+    Markdown returns `unsupported-content` until M2 gives it the browser's route.
+  - Data viewer: the tab is the table, or the area under the header while a message shows. The pane adds the file row,
+    the filter, the find strip, and the sheet picker.
+  - Questions: the tab is the selected form with its typed answers. The pane adds the tab bar.
+- A test cannot minimize a window. The host maps a minimized window and a hidden view to the two states and the applets
+  refuse both, so the unit tests cover the refusal and the UI tests cover nothing of it.
+- Each of the four applets has a capture test class that reads pixels. One UI test saves through a DEBUG save panel hook.
+  Copy runs in no UI test, so no test touches the developer's clipboard.
+- The check that a user takes a screenshot of each applet in the real app is left to the user.
 
 ### M2: Browser
 
@@ -917,6 +966,32 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     This answers ADR-14 P10 for a power that ships before UTERM-019 M4.
   - The Context said "UTERM-019 M4 plans a browser snapshot for controller scripts, with a handle, chunked reads, and a
     full-page route." It now says UTERM-019 planned one, and the snapshot lives in this proposal's host capture.
+- 2026-11-28: M1 built (autonomous, work-queue best guesses).
+  - Amended M1's first check. It said an applet without the capability "offers no screenshot command in the menu or the
+    palette". It now says the four commands are disabled in both. The decision says "disabled or absent". Disabled keeps
+    the fixed titles in the palette and the menu, as every uniterm-owned command that does not apply does.
+  - Amended M1's large-PNG check. It said the write "stays within ADR-08's main-thread budget". ADR-08 sets no number.
+    The check now names 100 ms, which is about seventy times a measured 1.4 ms write of a 14 MB PNG.
+  - Amended "Copy and save are separate commands". It said the save goes "through the map viewer's Save As route". The
+    route moved into the shared `FileReplacement`, which both now call, so the two cannot drift. A new file whose
+    creation raced another save falls back to a replace, so two saves to one new path both report a write.
+  - The time bound is 10 seconds, internal, with no setting. It covers the capture and the encode, and never the save
+    panel. A completion after the bound or a cancel finds its sequence number retired.
+  - The Copy the user ran last owns the clipboard. A Copy that finishes while a later Copy is still running is held.
+    If the later Copy writes, the held one is dropped with no notice. If the later Copy ends without writing, because
+    it was cancelled, timed out, or failed, the held one writes. A later failed Copy never erases an earlier success.
+    The text said only that the last Copy owns the clipboard, so this fills a gap and changes no wording.
+  - A successful Copy or Save posts an info message to the status bar, such as "Copied a screenshot of …" or "Saved a
+    screenshot as …". A Copy has no other visible effect. A Save's panel shows the user's own choice, and the message
+    confirms where it went.
+  - The save's temporary file name holds no part of the target's name. The first build named it from the target's name
+    plus 46 bytes, so a default name near the 255-byte limit failed with ENAMETOOLONG on a name the app suggested. The
+    map viewer's earlier Save As write had the same flaw.
+  - View rendering is capped at 50 million pixels, which is 200 MB of bitmap and covers an 8K display. A bigger capture
+    returns `too-large`.
+  - The commands sit in File, section 1. The palette shows a pane's missing commands disabled.
+  - Two checks stay with the user: a screenshot of each applet in the real app, and a minimized window, which no test
+    can make.
 
 ## References
 

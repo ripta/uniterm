@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import AtomicFile
 import FileWatching
 import Foundation
 import GeoData
@@ -156,7 +157,7 @@ final class MapPinEditingTests: XCTestCase {
       }
       await applet.editing?.value
 
-      return await MapViewerApplet.atomicWrite(bytes, to: url)
+      return await FileReplacement.write(bytes, to: url)
     }
 
     let saved = await applet.saveAs()

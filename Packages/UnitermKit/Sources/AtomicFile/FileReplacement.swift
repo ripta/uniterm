@@ -1,0 +1,53 @@
+import Foundation
+
+/// Writes a file a person chose, so a crash or a failed write leaves the old file whole.
+///
+/// This differs from `AtomicFile.write`, which makes a private file for the app's own state. A
+/// person's file keeps its permissions and other metadata when it is replaced, and a new file gets
+/// the default permissions. The temporary file has a name of its own for every call, so two writes
+/// to one path never share one. The name holds no part of the target's, so a target name at the file
+/// system's limit still saves.
+public enum FileReplacement {
+  /// Writes beside `url`, then swaps the new file in. A failure removes the temporary file and
+  /// leaves the old file as it was.
+  ///
+  /// Two writes to one path at once each succeed or fail on their own. When neither found a file
+  /// there, the one that loses the race to create it replaces the winner's file, so both report a
+  /// write, and the later swap is the file that remains.
+  public static func writeSynchronously(_ bytes: Data, to url: URL) -> Result<
+    Void, any Error
+  > {
+    let manager = FileManager.default
+    let temporary = url.deletingLastPathComponent().appendingPathComponent(
+      ".uniterm-\(UUID().uuidString)")
+
+    do {
+      try bytes.write(to: temporary, options: .withoutOverwriting)
+
+      if manager.fileExists(atPath: url.path) {
+        _ = try manager.replaceItemAt(url, withItemAt: temporary)
+      } else {
+        do {
+          try manager.moveItem(at: temporary, to: url)
+        } catch  where manager.fileExists(atPath: url.path) {
+          _ = try manager.replaceItemAt(url, withItemAt: temporary)
+        }
+      }
+
+      return .success(())
+    } catch {
+      try? manager.removeItem(at: temporary)
+      return .failure(error)
+    }
+  }
+
+  /// Runs `writeSynchronously` on a dispatch queue, not on Swift's cooperative pool. A write
+  /// parked on a network mount that never answers then holds no pool thread.
+  public static func write(_ bytes: Data, to url: URL) async -> Result<Void, any Error> {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(returning: writeSynchronously(bytes, to: url))
+      }
+    }
+  }
+}

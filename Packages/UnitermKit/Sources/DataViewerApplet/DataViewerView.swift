@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import TableData
 import Theme
 
@@ -282,6 +283,16 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   }
 
   override var acceptsFirstResponder: Bool { true }
+
+  /// The tab's content as an image: the table alone, or the area under the header while a message
+  /// stands in for it. The filter and find rows, the sheet picker, and the edge jumps are chrome.
+  func contentImage(scale: CGFloat) -> Result<CGImage, CaptureFailure> {
+    guard body == .table else {
+      return ViewCapture.image(of: self, in: scrollView.frame, scale: scale)
+    }
+
+    return ViewCapture.image(of: scrollView, scale: scale)
+  }
 
   /// Puts the keyboard where the body is: the table, or the pane when a message stands in for it.
   func focusBody() {

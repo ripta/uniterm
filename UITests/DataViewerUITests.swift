@@ -95,6 +95,47 @@ final class DataViewerUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(countText(in: window), timeout: 10) { $0 == "2 rows" })
   }
 
+  /// Catches a File menu without Save Screenshot As, a save that never reaches the save panel, and
+  /// a file that is not a PNG. The panel is answered through the debug hook, so the system's panel
+  /// never shows. The app writes the file the answer names. The test never runs Copy Screenshot,
+  /// since that would replace the developer's clipboard.
+  func testSaveScreenshotAsWritesAPNGOfTheTable() throws {
+    let file = try makeCSV("region,amount\neast,3\nwest,5\n")
+    let target = URL(fileURLWithPath: scratch + "-screenshot.png")
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
+
+    app.menuBars.menuBarItems["File"].click()
+
+    let item = app.menuBars.menuItems["Save Screenshot As\u{2026}"]
+    XCTAssertTrue(item.appears(timeout: 5), "File has no Save Screenshot As")
+    XCTAssertTrue(item.isEnabled, "Save Screenshot As is disabled for the data viewer")
+    item.click()
+
+    let asked = waitForFile(savePanelAnswer + ".asked", timeout: 15)
+    XCTAssertTrue(
+      asked?.hasPrefix("sheet ") ?? false, "the save panel did not hang from the window")
+    XCTAssertTrue(asked?.contains("sales") ?? false, "the suggested name is not the tab's title")
+    XCTAssertTrue(asked?.hasSuffix(".png\n") ?? false, "the suggested name is not a PNG")
+
+    try (target.path + "\n").write(toFile: savePanelAnswer, atomically: true, encoding: .utf8)
+
+    let deadline = Date().addingTimeInterval(20)
+
+    while Date() < deadline, !FileManager.default.fileExists(atPath: target.path) {
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+
+    let bytes = try Data(contentsOf: target)
+    XCTAssertEqual(Array(bytes.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+  }
+
   /// Catches Cmd-O routing a CSV file anywhere but the data viewer. The file opens in a new pane
   /// beside the terminal.
   func testCommandORoutesACSVFileToTheDataViewer() throws {

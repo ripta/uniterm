@@ -268,6 +268,9 @@ final class ImageViewerView: NSView {
     setAccessibilityLabel(message.text)
   }
 
+  /// True while the pane shows an image, and not a message in its place.
+  var showsImage: Bool { !imageLayer.isHidden }
+
   /// The frame of the image layer in points, or nil with no image.
   var imageFrame: CGRect? {
     guard !imageLayer.isHidden else { return nil }

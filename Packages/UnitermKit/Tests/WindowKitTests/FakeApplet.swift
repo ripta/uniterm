@@ -407,7 +407,8 @@ extension FakeApplet {
 extension CommandRegistry {
   /// A registry with the fake applet's commands, for windows whose panes are fake applets.
   static func testing() -> CommandRegistry {
-    let registry = CommandRegistry()
+    let registry = CommandRegistry(
+      screenshots: ScreenshotService(pasteboard: NSPasteboard.withUniqueName()))
     registry.register(FakeApplet.commandSet)
     return registry
   }

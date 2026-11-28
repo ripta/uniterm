@@ -69,8 +69,9 @@ let package = Package(
     // so do the ProcessTestSupport, ScriptTestSupport, ScriptHostTests, BrowserAppletTests,
     // ExecDriverTests, and TerminalSurfaceTests test targets.
     .target(name: "ProcessInspection"),
-    // Writes a private file so a crash leaves the old one or the new one. The layout store and the
-    // controller policy store both use it. It has no dependencies.
+    // Writes a file so a crash leaves the old one or the new one. The layout store and the
+    // controller policy store write private files. The map's Save As and the screenshot save replace
+    // a file a person chose. It has no dependencies.
     .target(name: "AtomicFile"),
     // The palette's tokens, flavors, color values, and color math, with no AppKit. GeoData reads the
     // accent set from it. Theme adds the AppKit colors and re-exports it, so `import Theme` still
@@ -142,7 +143,8 @@ let package = Package(
     .target(
       name: "MapViewerApplet",
       dependencies: [
-        "AppletKit", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess", "StatusKit", "Theme",
+        "AppletKit", "AtomicFile", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess",
+        "StatusKit", "Theme",
       ]),
     // The browser's pure rules: which URL schemes load from which source, where a scheme-less
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
@@ -343,6 +345,7 @@ let package = Package(
         "DataViewerApplet", "TableData", "AppletKit", "StatusKit", "Theme", "TableTestSupport",
         "AppletTestSupport",
       ]),
+    .testTarget(name: "AtomicFileTests", dependencies: ["AtomicFile"]),
     .testTarget(name: "SourceAccessTests", dependencies: ["SourceAccess"]),
     .testTarget(name: "FileWatchingTests", dependencies: ["FileWatching"]),
     .testTarget(name: "GeoDataTests", dependencies: ["GeoData", "ThemeCore"]),
@@ -350,8 +353,8 @@ let package = Package(
     .testTarget(
       name: "MapViewerAppletTests",
       dependencies: [
-        "MapViewerApplet", "FileWatching", "GeoData", "AppletKit", "PlaceSearch", "SourceAccess",
-        "StatusKit",
+        "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
+        "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel"]),
@@ -456,9 +459,10 @@ let package = Package(
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",
-        "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess",
+        "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "BrowserApplet", "BrowserModel", "BrowserTestSupport", "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
+        "AppletTestSupport",
       ]),
   ],
   swiftLanguageModes: [.v6],

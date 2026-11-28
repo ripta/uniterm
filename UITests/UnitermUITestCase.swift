@@ -28,6 +28,9 @@ class UnitermUITestCase: XCTestCase {
   /// The file the app's open panel reads its answer from, when the test answers it.
   private var openPanelAnswer: String { scratch + "-open-panel" }
 
+  /// The file the app's screenshot save panel reads its answer from.
+  var savePanelAnswer: String { scratch + "-save-panel" }
+
   /// Logger for test marks, issue marks, and frontmost tracking.
   private let logger = Logger(subsystem: "dev.uniterm.uitests", category: "test-marks")
   private let issueLogger = Logger(subsystem: "dev.uniterm.uitests", category: "issue-marks")
@@ -86,6 +89,8 @@ class UnitermUITestCase: XCTestCase {
     try? FileManager.default.removeItem(atPath: scratch + "-controller-policy")
     try? FileManager.default.removeItem(atPath: openPanelAnswer)
     try? FileManager.default.removeItem(atPath: openPanelAnswer + ".asked")
+    try? FileManager.default.removeItem(atPath: savePanelAnswer)
+    try? FileManager.default.removeItem(atPath: savePanelAnswer + ".asked")
     try? FileManager.default.removeItem(atPath: scriptDirectory)
   }
 
@@ -200,6 +205,7 @@ class UnitermUITestCase: XCTestCase {
 
     usesRealOpenPanel = realOpenPanel
     if !realOpenPanel { app.launchEnvironment["UNITERM_OPEN_PANEL_ANSWER"] = openPanelAnswer }
+    app.launchEnvironment["UNITERM_SAVE_PANEL_ANSWER"] = savePanelAnswer
     app.launch()
     app.activate()
     launched.append(app)

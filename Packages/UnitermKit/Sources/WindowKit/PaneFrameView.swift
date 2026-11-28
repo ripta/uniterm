@@ -261,6 +261,27 @@ final class PaneFrameView: NSView {
 
   static let execStripHeight: CGFloat = 28
 
+  /// The host's pending-capture pill, a sibling above the applet view. A capture draws the applet's
+  /// own views, so the pill is never in the image. Its Cancel never takes the keyboard focus.
+  let capturePill = NSView()
+  private let captureSpinner = NSProgressIndicator()
+  private let captureLabel = NSTextField(labelWithString: "Taking a screenshot\u{2026}")
+  let captureCancelButton = NSButton(title: "Cancel", target: nil, action: nil)
+
+  static let capturePillSize = NSSize(width: 214, height: 26)
+
+  /// True while a screenshot of this pane is pending.
+  var capturePending = false {
+    didSet {
+      guard capturePending != oldValue else { return }
+
+      refreshCapturePill()
+    }
+  }
+
+  /// Runs when the user cancels the pending capture.
+  var onCancelCapture: (() -> Void)?
+
   var execStatus: PaneExecStatus? {
     didSet {
       if execStatus != oldValue { refreshExecStrip() }
@@ -348,6 +369,28 @@ final class PaneFrameView: NSView {
     execStrip.addSubview(execButton)
     addSubview(execStrip)
 
+    capturePill.wantsLayer = true
+    capturePill.layer?.cornerRadius = 6
+    capturePill.isHidden = true
+    capturePill.setAccessibilityElement(true)
+    capturePill.setAccessibilityRole(.group)
+    capturePill.setAccessibilityIdentifier("pane-capture-pending-\(paneID)")
+    capturePill.setAccessibilityLabel("Taking a screenshot")
+    captureSpinner.style = .spinning
+    captureSpinner.controlSize = .small
+    captureSpinner.isIndeterminate = true
+    captureLabel.font = .systemFont(ofSize: 11)
+    captureCancelButton.controlSize = .small
+    captureCancelButton.bezelStyle = .rounded
+    captureCancelButton.refusesFirstResponder = true
+    captureCancelButton.target = self
+    captureCancelButton.action = #selector(cancelCapture)
+    captureCancelButton.setAccessibilityIdentifier("pane-capture-cancel-\(paneID)")
+    capturePill.addSubview(captureSpinner)
+    capturePill.addSubview(captureLabel)
+    capturePill.addSubview(captureCancelButton)
+    addSubview(capturePill)
+
     setAccessibilityElement(true)
     setAccessibilityRole(.group)
     setAccessibilityIdentifier("pane-\(paneID)")
@@ -395,6 +438,7 @@ final class PaneFrameView: NSView {
     applet.view.frame = innerFrame
     layoutBadges()
     layoutExecStrip()
+    layoutCapturePill()
     reportBadgeReach()
   }
 
@@ -435,10 +479,44 @@ final class PaneFrameView: NSView {
       x: 8, y: 6, width: max(0, execStrip.bounds.width - button - 20), height: 16)
   }
 
+  /// The pill sits at the pane's bottom trailing corner, above the exec strip when one shows.
+  private func layoutCapturePill() {
+    let inner = innerFrame
+    let size = Self.capturePillSize
+
+    capturePill.frame = NSRect(
+      x: max(inner.minX, inner.maxX - size.width - 8),
+      y: max(inner.minY, inner.maxY - size.height - 8), width: min(size.width, inner.width),
+      height: min(size.height, inner.height))
+
+    captureSpinner.frame = NSRect(x: 8, y: 5, width: 16, height: 16)
+    captureLabel.frame = NSRect(x: 30, y: 5, width: 106, height: 16)
+    captureCancelButton.frame = NSRect(x: 140, y: 2, width: 68, height: 22)
+  }
+
+  private func refreshCapturePill() {
+    capturePill.isHidden = !capturePending
+    layoutCapturePill()
+
+    if capturePending {
+      captureSpinner.startAnimation(nil)
+    } else {
+      captureSpinner.stopAnimation(nil)
+    }
+
+    capturePill.layer?.backgroundColor = palette[.surface0].cgColor
+    captureLabel.textColor = palette[.text].nsColor
+  }
+
+  @objc private func cancelCapture() {
+    onCancelCapture?()
+  }
+
   private func refreshExecStrip() {
     guard let status = execStatus else {
       execStrip.isHidden = true
       applet.view.frame = innerFrame
+      layoutCapturePill()
       return
     }
 
@@ -451,6 +529,7 @@ final class PaneFrameView: NSView {
       (status.isSuspended ? palette[.surface0] : palette[.mantle]).cgColor
     applet.view.frame = innerFrame
     layoutExecStrip()
+    layoutCapturePill()
   }
 
   @objc private func runExecAction() {
@@ -656,6 +735,7 @@ final class PaneFrameView: NSView {
     refreshAskingBadge()
     syncMarkerViews()
     refreshExecStrip()
+    refreshCapturePill()
   }
 
   private func refresh() {
