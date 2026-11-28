@@ -42,7 +42,8 @@ capture renders ordinary views, but it misses content that a view does not draw 
 terminal's Metal surface are all of that kind. Applied by default, it would save a blank area and report success.
 
 No production code captures images today. The UI tests capture panes with `XCUIElement.screenshot()`, which is test-only.
-UTERM-019 M4 plans a browser snapshot for controller scripts, with a handle, chunked reads, and a full-page route.
+UTERM-019 planned a browser snapshot for controller scripts, with a handle, chunked reads, and a full-page route. That
+snapshot now lives in this proposal's host capture. Amended 2026-11-28; see Decision Log.
 
 ## Design Decisions (Settled)
 
@@ -914,6 +915,8 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     of it". UTERM-019 no longer creates a browser capture kind, so this is moot. The decision text says instead that the
     power's review text names PDF output and find in page from its first edition. M5's descriptor check says the same.
     This answers ADR-14 P10 for a power that ships before UTERM-019 M4.
+  - The Context said "UTERM-019 M4 plans a browser snapshot for controller scripts, with a handle, chunked reads, and a
+    full-page route." It now says UTERM-019 planned one, and the snapshot lives in this proposal's host capture.
 
 ## References
 

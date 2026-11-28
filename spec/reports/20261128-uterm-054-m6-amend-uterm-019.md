@@ -57,3 +57,14 @@ UTERM-019's text.
 ### Checks
 
 - `proposals.py check`: only the queue-row move. `freeze`: only the hunks from before the run.
+
+## Row review
+
+- Reviewer: nothing blocking. UTERM-019, UTERM-054, and UTERM-055 agree at HEAD. The two user-decided decisions changed
+  only in capture wording.
+  - CONFIRMED, fixed: UTERM-054's Context still said UTERM-019 M4 plans a browser snapshot.
+  - PLAUSIBLE, fixed: UTERM-020 disclaimed deciding "UTERM-019's snapshots". It now names UTERM-054's host capture.
+    UTERM-020 is accepted and not frozen, so this was a plain amendment.
+  - Dismissed: UTERM-019's "Permission descriptor format" Original question still says "the four permissions". An
+    Original question records what was asked at the time, so it stays as written.
+- adr-impact: the ADR-14 P10 gap is closed by the first-edition review text in both proposals. No other conflicts.
