@@ -107,6 +107,24 @@ Row reports: none yet.
 Each new test runs in under 0.25 s: declared file 0.088 s, undeclared 0.092 s, ask 0.219 s, REPL helper 0.069 s, REPL
 pane 0.089 s, shipped probe 0.155 s. `LoaderScrubTests` totals about 0 s.
 
+### Row review
+
+- Reviewer, over the row's range: nothing blocking. Fixes:
+  - PLAUSIBLE: M1's checks still claimed that the six start paths hold with SIP off, and that the probes run on SIP-off
+    runners. No run has produced either. Fixed by the same best guess as the plan's: their SIP-off halves moved to M2,
+    with an amendment and a Decision Log entry. M1 now claims only what ran with SIP on, plus the absence of any SIP
+    skip.
+  - CONFIRMED: UTERM-046, which is implemented, still listed the deleted `skipUnlessSystemIntegrityIsOn` and an old
+    `CommandHelperSandboxTests` wait among the waits that stay. Fixed by a Correction of fact.
+  - CONFIRMED: two lines in UTERM-023 and UTERM-004 broke the 120-column wrap. Fixed.
+  - CONFIRMED, left for the user: `.cg.yaml` still allows `csrutil status`, which nothing runs now. The file holds the
+    user's command-approval rules, so the run did not edit it.
+- adr-impact, over the range: no conflicts. ADVISORY: with SIP off, an injected library's initializers can run once in
+  the discarded first image, before `main` reaches the scrub. UTERM-023's library-validation risk and M2's recorded
+  outcome already cover this case.
+
 ### Left open
 
-- UTERM-023 M2 waits on a CI package job that runs the probe with SIP off, after the user pushes.
+- UTERM-023 M2 waits on a CI package job that runs the probe and the per-path tests with SIP off, after the user
+  pushes.
+- `20261115-loader-variables-reach-hardened-command-with-sip-off` stays open until M2 records the SIP-off outcome.

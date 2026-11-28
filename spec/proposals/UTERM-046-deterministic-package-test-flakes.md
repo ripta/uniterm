@@ -111,10 +111,11 @@ that the watchdog never signals an exited process. Under a foreign reaper, `wait
 `terminationStatus` on a task that reads as running, which raises instead of returning.
 
 Leaves undone: test code in `ScriptHostTests` that waits on Foundation's exit report outside the fixture, and never
-signals its helper, keeps doing so. These are the `waitUntilExit` in `ScriptBindingTests`, `CommandHelperSandboxTests`,
-and `skipUnlessSystemIntegrityIsOn`, and the two `waitUntilExit` calls in `ControllerRunTests`. None has a logged
-failure. See the audit decision below. The sites that signal their helper by process
-id move to the fixture's handle in M3. Amended 2026-11-23; see Decision Log.
+signals its helper, keeps doing so. These are the `waitUntilExit` in `ScriptBindingTests` and the two `waitUntilExit`
+calls in `ControllerRunTests`. `CommandHelperSandboxTests` spawns its helpers through `HelperHandle.spawn`, and its
+`makeInjectionLibrary` waits on `clang` and `codesign`, which it never signals. None has a logged failure. See the audit
+decision below. The sites that signal their helper by process id move to the fixture's handle in M3. Amended 2026-11-23
+and 2026-11-28; see Decision Log.
 
 ### How far the audit goes
 
@@ -850,6 +851,14 @@ Needs nothing from M1 to M3. It lands before M3, since M3's sender wraps its gua
   names them. `WebContent.kill` is renamed `crash`, so the search finds no `kill(` on a content process. `login` takes the
   pid path and every other tree member the token path, so the terminal tests pick the expected path from the
   executable's name. A new terminal test sends SIGCONT to each live member through that path. (run best guess)
+
+- 2026-11-28: Correction of fact. "How the fixture waits for its helper" said "signals its helper, keeps doing so. These
+  are the `waitUntilExit` in `ScriptBindingTests`, `CommandHelperSandboxTests`, and `skipUnlessSystemIntegrityIsOn`, and
+  the two `waitUntilExit` calls in `ControllerRunTests`. None has a logged failure. See the audit decision below. The
+  sites that signal their helper by process id move to the fixture's handle in M3. Amended 2026-11-23; see Decision
+  Log." UTERM-023 deleted `skipUnlessSystemIntegrityIsOn`. It also moved the `CommandHelperSandboxTests` helper runs
+  onto `HelperHandle.spawn`. The list now names the sites that remain. `makeInjectionLibrary` is a new `waitUntilExit`
+  in that file. It waits on `clang` and `codesign`, which the test never signals. (run best guess)
 
 ## References
 

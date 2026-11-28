@@ -152,12 +152,13 @@ None.
 - The re-exec's marker never reaches a script, a native entry, or any child process
 - A Janet package run, a native entry run, a declared file run, an undeclared run, `uniterm ask`, and a REPL pane,
   each started with a `DYLD_` variable set, proceed, and the running image's environment holds no `DYLD_` key. This
-  holds with SIP on and with SIP off. `gen-form | uniterm ask` and a script given on a pipe still get their input. A
-  REPL pane started from an app whose environment holds a `DYLD_` key still binds to its pane
+  holds with SIP on. M2 records it with SIP off. `gen-form | uniterm ask` and a script given on a pipe still get their
+  input. A REPL pane started from an app whose environment holds a `DYLD_` key still binds to its pane
 - The three loader probes assert on the running image's environment, such as the native fixture's `loader: none`
-  line, not on the GuardMalloc banner. They run on SIP-off CI runners with no skip. The shipped-command probe runs a
-  mode whose output shows its environment in a release build, not `--help`. It injects an ad hoc signed test library,
-  and prints one `loader-probe:` line that names its outcome, ran clean or killed before `main`, so a CI log records it
+  line, not on the GuardMalloc banner. They carry no SIP skip, so they run on every Mac. M2 records their run on a
+  SIP-off runner. The shipped-command probe runs a mode whose output shows its environment in a release build, not
+  `--help`. It injects an ad hoc signed test library, and prints one `loader-probe:` line that names its outcome, ran
+  clean or killed before `main`, so a CI log records it
 - The shipped-command probe keeps its assertions that the command carries the hardened runtime and no entitlement
   that lets dyld variables in. On a Mac with SIP on, those are the proof that dyld drops the variables
 - The command's refusal over a `DYLD_` key in its environment parameter is removed, and its unit tests are rewritten
@@ -177,23 +178,22 @@ Amended 2026-11-28; see Decision Log.
 
 **As built:**
 
-The scrub is one planner and one executor, called first from the `main` of the bundle's command and of
-the package tests' helper. A `DYLD_` key makes the command exec its own resolved path once, with the argument vector
-unchanged, the keys removed, and a marker added. The marker is removed before anything reads the environment. A key
-still present beside the marker refuses with status 64, and a failed exec refuses with status 69. Both name the key,
-and the failed exec names the error. A marker set by hand beside a `DYLD_` key refuses the same way, since it cannot be
-told from a failed re-exec. The old per-command refusal is gone, and the native entry's child environment still drops
-`DYLD_` keys. The probe prints `loader-probe: outcome=ran-clean library-loaded=yes|no` or
-`outcome=killed-before-main`, and the first local run, with SIP on, printed `ran-clean library-loaded=no`. The
-SIP-off outcome stays unrecorded, since the run never pushes. M2 holds that check. The Janet package, native entry,
-declared file, undeclared script on a pipe, `uniterm ask` with its form on a pipe, and REPL pane each start with a
-`DYLD_` key set. The first four show the image's own environment. `uniterm ask` and the REPL show none of their own,
-so their tests read the environment the running image was exec'd with from outside, through the kernel's argument
-block, while the command waits. It holds the marker and no `DYLD_` key, and the input and the binding survive. The
-re-exec copies the process's raw environment entries, since a dictionary merges repeated keys and drops an entry
-with no `=`. The spawn
-helpers that drop the test runner's `DYLD_` keys stay, since the command now removes them itself and no test relies on
-their absence. See Decision Log, 2026-11-28.
+The scrub is one planner and one executor, called first from the `main` of the bundle's command and of the package
+tests' helper. A `DYLD_` key makes the command exec its own resolved path once, with the argument vector unchanged, the
+keys removed, and a marker added. The marker is removed before anything reads the environment. A key still present
+beside the marker refuses with status 64, and a failed exec refuses with status 69. Both name the key, and the failed
+exec names the error. A marker set by hand beside a `DYLD_` key refuses the same way, since it cannot be told from a
+failed re-exec. The old per-command refusal is gone, and the native entry's child environment still drops `DYLD_` keys.
+The probe prints `loader-probe: outcome=ran-clean library-loaded=yes|no` or `outcome=killed-before-main`, and the first
+local run, with SIP on, printed `ran-clean library-loaded=no`. The SIP-off outcome stays unrecorded, since the run never
+pushes. M2 holds that check. The Janet package, native entry, declared file, undeclared script on a pipe, `uniterm ask`
+with its form on a pipe, and REPL pane each start with a `DYLD_` key set. The first four show the image's own
+environment. `uniterm ask` and the REPL show none of their own, so their tests read the environment the running image
+was exec'd with from outside, through the kernel's argument block, while the command waits. It holds the marker and no
+`DYLD_` key, and the input and the binding survive. The re-exec copies the process's raw environment entries, since a
+dictionary merges repeated keys and drops an entry with no `=`. The spawn helpers that drop the test runner's `DYLD_`
+keys stay, since the command now removes them itself and no test relies on their absence. See Decision Log, 2026-11-28.
+Only the runs on the author's Mac, with SIP on, have happened. No code skips on SIP state.
 
 ### M2: The shipped command's CI result is recorded
 
@@ -202,6 +202,10 @@ their absence. See Decision Log, 2026-11-28.
 - The shipped command runs on a SIP-off CI runner with `DYLD_INSERT_LIBRARIES` naming an ad hoc signed test library.
   The outcome, loaded or killed by library validation, is recorded in the As built block. `make ci-waiting-evidence`
   reports the probe's `loader-probe:` line from the package job's log
+- The six start paths of M1's fourth check, each started with a `DYLD_` variable set, hold on a SIP-off runner: the
+  running image's environment holds no `DYLD_` key. The package job runs their tests, and `make ci-waiting-evidence`
+  reports that the job ran them
+- The three loader probes run on a SIP-off runner with no skip, and pass
 - The documents that say which mechanism drops the variables on which Macs say what library validation did, if the
   command was killed before `main`
 
@@ -260,6 +264,13 @@ their absence. See Decision Log, 2026-11-28.
   outcome. M2 waits for a CI package job to run it. A `make ci-waiting-evidence` check reports the probe's line, and
   M2 has a queue row that waits on it. The settled decision and the library-validation risk said that M1 records the
   result, and now say M2. If the user wants M1 held open instead, M2's two checks return to M1.
+- 2026-11-28 (work-queue best guess): Row review found that M1's other SIP-off claims had the same problem. Its fourth
+  check said the six start paths proceed with a clean image "This holds with SIP on and with SIP off". Its sixth said
+  the loader probes "run on SIP-off CI runners with no skip". Neither has run on a SIP-off Mac, and only CI has one.
+  Both now claim what ran locally with SIP on, plus the absence of any SIP skip in code. M2 holds the SIP-off halves,
+  as new checks, beside the shipped-command probe. M2's queue row and the `make ci-waiting-evidence` check stay as they
+  were. The check reports the probe line, and the package job that prints it also runs the per-path tests. If the user
+  wants M1 held open instead, M2's added checks return to M1.
 
 ## References
 

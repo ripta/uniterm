@@ -1038,8 +1038,9 @@ Superseded in part by UTERM-036; see Decision Log.
   file holds only the entitlement for unsigned executable memory, and that the built command carries it and no
   sandbox, file, network, exception, or other `cs.` entitlement. `make test-helper-sandbox` checks that the command
   starts with no `DYLD_` key when a library is injected, and that a `--allow ffi-jit` sample runs JIT code in it. The
-  sample was killed by the kernel before the entitlement was added. Package tests stand in a copy of the SwiftPM helper, signed the same
-  way, for the bundle's command. The unsigned helper then plays another interpreter, which gets no controller run.
+  sample was killed by the kernel before the entitlement was added. Package tests stand in a copy of the SwiftPM helper,
+  signed the same way, for the bundle's command. The unsigned helper then plays another interpreter, which gets no
+  controller run.
 - The first UI run refused a package run over `__XPC_DYLD_FRAMEWORK_PATH`, which Xcode sets for an app under test and
   its terminals inherit. dyld never reads `__XPC_DYLD_` variables, so they no longer count as loader variables. The
   test of the variable list failed before the fix.
