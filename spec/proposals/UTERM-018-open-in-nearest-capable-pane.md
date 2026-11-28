@@ -433,7 +433,7 @@ None.
 
 ### M1: The walk and the capability contract
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Each applet declares what it opens, and the walk checks the origin pane first, then the window's other panes in
   order of distance, without asking any pane
@@ -457,6 +457,28 @@ None.
 - A user open never lands in a pane inside a group a controller owns
 - A file resolves its winning applet through `FileRouter` unchanged, and a saved per-type choice is honored even when
   a pane of another applet is nearer
+
+**As built:**
+
+- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:)` is its entry point. It answers
+  with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane carries the
+  origin as checked after the last wait. Delivery is the caller's. No caller uses it yet, so Finder and File > Open keep
+  the old placement until M3, which waits on UTERM-062.
+- The caller is the user or a program. A user whose origin is gone starts at the focused pane of the window that was
+  key last. A program whose pane is gone is refused by name before any path is looked at, and never takes the user's
+  focus, as ADR-16 P3 requires. A program's open also never hands a link to macOS.
+- `MainWindowController.userCandidates(appletTypeID:in:)` holds the controller-owned-group filter, so the walk and
+  UTERM-061's palette share it.
+- The pane model's `nearestOrder(from:)` and `nearest(from:among:)` hold the metric and the tie rule once. They return
+  nil for an origin outside the tree, and each caller names its fallback. The walk falls back to reading order, and the
+  scripts' `{:nearest kind}` takes its first candidate. UTERM-061 M1 had not built them first, so it reuses these.
+- The scripts' nearest pick calls them. The test that pinned reading-order ties still passes, since the tie rule and
+  reading order agree on its tree. `NearestOrderTests` pins the trees where they part.
+- The router's hand-off seam is its own `SystemHandoff`, since the window kit cannot reach the browser's `URLOpening`,
+  which M2 removes.
+- The browser declares `http` and `https` at the owner rank. It is static data, and M2 wires delivery with the new-tab
+  entry point. A catalog test checks that the shipped schemes pass the audit and resolve to the browser.
+- UTERM-004 records the tie rule as superseded in part; see its Decision Log.
 
 ### M2: Links from the text viewer and the browser
 

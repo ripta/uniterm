@@ -70,14 +70,16 @@ public final class RoutedOpener {
 
   private typealias Ready = (file: URL, applet: any Applet)
 
-  private let windows: WindowSet
-  private let declarations: [AppletTypeDeclaration]
-  private let factories: [String: AppletSourceFactory]
-  private let types: any ContentTypeSystem
-  private let store: SavedChoiceStore
-  private let chooser: Chooser?
+  let windows: WindowSet
+  let declarations: [AppletTypeDeclaration]
+  let factories: [String: AppletSourceFactory]
+  let types: any ContentTypeSystem
+  let store: SavedChoiceStore
+  let chooser: Chooser?
   private let confirmBatch: CloseConfirmer
-  private let pathKind: PathKindReader
+  let handoff: any SystemHandoff
+  let confirmHandoff: CloseConfirmer
+  let pathKind: PathKindReader
 
   /// A batch of more files than this asks for a confirmation before anything is placed.
   public static let confirmationThreshold = 10
@@ -90,7 +92,9 @@ public final class RoutedOpener {
     factories: [String: AppletSourceFactory], types: any ContentTypeSystem = SystemContentTypes(),
     store: SavedChoiceStore, chooser: Chooser? = nil,
     confirmBatch: @escaping CloseConfirmer = CloseDialog.present,
-    pathKind: @escaping PathKindReader = PathInspector.kind
+    pathKind: @escaping PathKindReader = PathInspector.kind,
+    handoff: any SystemHandoff = WorkspaceHandoff(),
+    confirmHandoff: @escaping CloseConfirmer = CloseDialog.present
   ) {
     self.windows = windows
     self.declarations = declarations
@@ -100,6 +104,8 @@ public final class RoutedOpener {
     self.chooser = chooser
     self.confirmBatch = confirmBatch
     self.pathKind = pathKind
+    self.handoff = handoff
+    self.confirmHandoff = confirmHandoff
   }
 
   /// Routes the files. The router sees the saved choices as they are now.
@@ -222,7 +228,7 @@ public final class RoutedOpener {
     anchor?.controller.window
   }
 
-  private static func live(_ anchor: RouteAnchor?) -> RouteAnchor? {
+  static func live(_ anchor: RouteAnchor?) -> RouteAnchor? {
     anchor.flatMap { $0.controller.window != nil ? $0 : nil }
   }
 

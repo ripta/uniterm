@@ -561,7 +561,7 @@ public struct PaneTree: Sendable, Equatable {
   /// transparent: entering or leaving one costs nothing. The source is 0 from itself. A pane not in
   /// the tree has no entry, and an unknown source gives an empty map.
   public func edgeDistances(from source: NodeID) -> [NodeID: Int] {
-    var paths: [NodeID: [NodeID]] = [:]
+    var paths: [NodeID: [SplitStep]] = [:]
 
     root.collectSplitPaths(prefix: [], into: &paths)
 
@@ -570,19 +570,91 @@ public struct PaneTree: Sendable, Equatable {
     var distances: [NodeID: Int] = [:]
 
     for (pane, path) in paths {
-      guard pane != source else {
-        distances[pane] = 0
-        continue
-      }
-
-      // Two different panes always share the root split, so the common prefix is at least one.
-      let common = zip(from, path).prefix { $0 == $1 }.count
-
-      distances[pane] = from.count + path.count - 2 * (common - 1)
+      distances[pane] = pane == source ? 0 : Self.edges(from: from, to: path)
     }
 
     return distances
   }
+
+  /// Every pane, nearest to `origin` first, or nil when `origin` is not in the tree. This is the
+  /// one meaning of "nearest" in the app. Callers choose what to do with a nil, since a fallback is
+  /// theirs to name.
+  ///
+  /// The order is edge distance, with groups transparent. A tie goes to the pane whose lowest split
+  /// shared with the origin sits deeper in the tree, so a pane in the origin's own subtree beats a
+  /// cousin. Among panes that share the same split, the one whose child index there is closest to
+  /// the origin's wins. Then reading order decides, then pane ID.
+  ///
+  /// The rule reads only the shape of the normalized tree, so a divider moving never changes it.
+  public func nearestOrder(from origin: NodeID) -> [NodeID]? {
+    var paths: [NodeID: [SplitStep]] = [:]
+
+    root.collectSplitPaths(prefix: [], into: &paths)
+
+    guard let from = paths[origin] else { return nil }
+
+    struct Rank: Comparable {
+      let distance: Int
+      let sharedDepth: Int
+      let childGap: Int
+      let reading: Int
+      let pane: NodeID
+
+      static func < (lhs: Rank, rhs: Rank) -> Bool {
+        (lhs.distance, -lhs.sharedDepth, lhs.childGap, lhs.reading, lhs.pane)
+          < (rhs.distance, -rhs.sharedDepth, rhs.childGap, rhs.reading, rhs.pane)
+      }
+    }
+
+    var ranks: [Rank] = []
+
+    for (reading, pane) in paneIDs.enumerated() {
+      guard let path = paths[pane] else { continue }
+
+      guard pane != origin else {
+        ranks.append(
+          Rank(distance: 0, sharedDepth: .max, childGap: 0, reading: reading, pane: pane))
+        continue
+      }
+
+      let shared = Self.sharedSplits(from, path)
+
+      let gap = abs(from[shared - 1].index - path[shared - 1].index)
+
+      ranks.append(
+        Rank(
+          distance: Self.edges(from: from, to: path), sharedDepth: shared, childGap: gap,
+          reading: reading, pane: pane))
+    }
+
+    return ranks.sorted().map(\.pane)
+  }
+
+  /// The pane among `candidates` that `nearestOrder(from:)` puts first, or nil when none is in the
+  /// tree or the origin is not.
+  public func nearest(from origin: NodeID, among candidates: some Sequence<NodeID>) -> NodeID? {
+    guard let order = nearestOrder(from: origin) else { return nil }
+
+    let wanted = Set(candidates)
+
+    return order.first { wanted.contains($0) }
+  }
+
+  /// How many splits two paths share, from the root down. Two different panes always share the root
+  /// split, so for them the count is at least one.
+  private static func sharedSplits(_ lhs: [SplitStep], _ rhs: [SplitStep]) -> Int {
+    zip(lhs, rhs).prefix { $0.split == $1.split }.count
+  }
+
+  private static func edges(from lhs: [SplitStep], to rhs: [SplitStep]) -> Int {
+    lhs.count + rhs.count - 2 * (sharedSplits(lhs, rhs) - 1)
+  }
+}
+
+/// One split on the way down to a pane, and which child of it the way takes.
+struct SplitStep: Equatable {
+  let split: NodeID
+  let index: Int
 }
 
 // MARK: Recursive edits
@@ -688,15 +760,17 @@ extension Node {
     }
   }
 
-  /// The splits above each pane, from the root down. Groups are left out of the paths.
-  func collectSplitPaths(prefix: [NodeID], into paths: inout [NodeID: [NodeID]]) {
+  /// The splits above each pane, from the root down, each with the child the path takes. Groups are
+  /// left out of the paths.
+  func collectSplitPaths(prefix: [SplitStep], into paths: inout [NodeID: [SplitStep]]) {
     switch self {
     case .pane(let pane):
       paths[pane.id] = prefix
 
     case .split(let split):
-      for child in split.children {
-        child.node.collectSplitPaths(prefix: prefix + [split.id], into: &paths)
+      for (index, child) in split.children.enumerated() {
+        child.node.collectSplitPaths(
+          prefix: prefix + [SplitStep(split: split.id, index: index)], into: &paths)
       }
 
     case .group(let group):

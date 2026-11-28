@@ -434,12 +434,13 @@ final class PaneControlTests: XCTestCase {
 
   // MARK: Nearest
 
-  /// Catches a nearest pick that ranks before it filters, breaks a tie by anything but reading
-  /// order, or opens a pane when nothing matches.
+  /// Catches a nearest pick that ranks before it filters, breaks a tie by anything but the shared
+  /// tie rule, or opens a pane when nothing matches.
   ///
   /// The user splits a viewer off the source, so it is the nearest viewer by edges. It is not the
-  /// caller's, so the first member wins, and the two members tie on distance. Each pick is made
-  /// again when the call runs.
+  /// caller's, so the first member wins, and the two members tie on distance. The tie rule and
+  /// reading order agree here. `NearestOrderTests` pins the rule on trees where they part. Each
+  /// pick is made again when the call runs.
   func testNearestFiltersByAuthorityThenRanksByTreeDistanceAndNeverOpens() async throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()

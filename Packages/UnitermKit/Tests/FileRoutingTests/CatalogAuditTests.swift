@@ -51,4 +51,44 @@ final class CatalogAuditTests: XCTestCase {
       CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()),
       [.declaresDirectory(applet: "a")])
   }
+
+  private func scheme(_ id: String, _ schemes: [(String, OpenRank)]) -> AppletTypeDeclaration {
+    AppletTypeDeclaration(
+      typeID: id, displayName: id.capitalized, symbolName: "app", opens: [],
+      schemes: schemes.map { OpenedScheme($0.0, rank: $0.1) })
+  }
+
+  /// Catches two applets claiming one URL scheme at one rank, as two claiming one type fails.
+  func testTwoAppletsClaimingASchemeAtTheSameRankFail() {
+    let catalog = [scheme("a", [("https", .owner)]), scheme("b", [("https", .owner)])]
+
+    XCTAssertEqual(
+      CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()),
+      [.sameRankSchemeClaim(scheme: "https", rank: .owner, applets: ["a", "b"])])
+  }
+
+  /// Catches a scheme claim that could never be read. A `file:` URL becomes a file target first,
+  /// and a scheme is lowercase with no colon.
+  func testMalformedSchemesFail() {
+    let catalog = [scheme("a", [("file", .owner), ("HTTPS", .owner), ("web:", .alternate)])]
+
+    XCTAssertEqual(
+      CatalogAudit.problems(in: catalog, types: FixtureTypes.standard()),
+      [
+        .malformedScheme(scheme: "file", applet: "a"),
+        .malformedScheme(scheme: "HTTPS", applet: "a"),
+        .malformedScheme(scheme: "web:", applet: "a"),
+      ])
+  }
+
+  /// Catches a scheme resolved by anything but rank. An owner beats an alternate, a scheme no applet
+  /// declares has no applet, and the scheme's case never matters.
+  func testASchemeResolvesByRankAlone() {
+    let catalog = [scheme("a", [("https", .alternate)]), scheme("b", [("https", .owner)])]
+
+    XCTAssertEqual(SchemeRouter.appletTypeID(forScheme: "https", in: catalog), "b")
+    XCTAssertEqual(SchemeRouter.appletTypeID(forScheme: "HTTPS", in: catalog), "b")
+    XCTAssertNil(SchemeRouter.appletTypeID(forScheme: "ftp", in: catalog))
+    XCTAssertNil(SchemeRouter.appletTypeID(forScheme: "file", in: catalog))
+  }
 }

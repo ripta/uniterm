@@ -21,8 +21,20 @@ public struct OpenedType: Sendable, Equatable, Hashable {
   }
 }
 
-/// What an applet type declares about the files it opens. It is plain data, so the router and the
-/// tests can read every declaration without starting an applet.
+/// One URL scheme an applet type opens, such as `https`. A scheme is lowercase and has no colon.
+/// `file` is never declared, since a `file:` URL is matched as a file by its content type.
+public struct OpenedScheme: Sendable, Equatable, Hashable {
+  public let scheme: String
+  public let rank: OpenRank
+
+  public init(_ scheme: String, rank: OpenRank) {
+    self.scheme = scheme
+    self.rank = rank
+  }
+}
+
+/// What an applet type declares about the files and URLs it opens. It is plain data, so the router
+/// and the tests can read every declaration without starting an applet.
 ///
 /// An applet declares `public.folder` for a folder and never `public.directory`, so a package such
 /// as an app bundle is not a folder to it. The factory that turns a file into an applet is kept
@@ -39,6 +51,10 @@ public struct AppletTypeDeclaration: Sendable, Equatable {
 
   public let opens: [OpenedType]
 
+  /// The URL schemes the type opens, each as a new tab in a pane of the type. Schemes resolve by
+  /// rank alone. Nothing saves a choice for one, and no chooser asks.
+  public let schemes: [OpenedScheme]
+
   /// The access-mode and driver combinations the type declares. A type that declares none
   /// supports only disconnected access with no driver. Read `supportedControl` for the set that
   /// applies.
@@ -46,12 +62,13 @@ public struct AppletTypeDeclaration: Sendable, Equatable {
 
   public init(
     typeID: String, displayName: String, symbolName: String, opens: [OpenedType],
-    controlSupport: Set<ControlCombination> = []
+    schemes: [OpenedScheme] = [], controlSupport: Set<ControlCombination> = []
   ) {
     self.typeID = typeID
     self.displayName = displayName
     self.symbolName = symbolName
     self.opens = opens
+    self.schemes = schemes
     self.controlSupport = controlSupport
   }
 

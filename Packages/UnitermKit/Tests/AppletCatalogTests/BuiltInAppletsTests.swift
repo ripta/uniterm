@@ -17,10 +17,11 @@ import XCTest
 final class BuiltInAppletsTests: XCTestCase {
   /// Catches a declaration that changes without a deliberate edit here. The terminal opens folders
   /// as the owner, the data viewer opens CSV, JSON, and `.xlsx` as the owner, the map viewer
-  /// opens GeoJSON as the owner, the text viewer opens PDF, RTF, and Word as the owner, and the
-  /// REPL opens nothing, and neither does the Questions pane, which a program opens and takes no
-  /// control. The terminal, the REPL, the text viewer, and the browser declare remote control. The
-  /// image viewer and the map viewer declare every combination.
+  /// opens GeoJSON as the owner, and the text viewer opens PDF, RTF, and Word as the owner. The
+  /// browser opens `http` and `https` links as the owner. The REPL opens nothing, and neither does
+  /// the Questions pane, which a program opens and takes no control. The terminal, the REPL, the
+  /// text viewer, and the browser declare remote control. The image viewer and the map viewer
+  /// declare every combination.
   func testTheCatalogIsTheTerminalOpeningFoldersAndTheDataViewerOpeningTables() {
     XCTAssertEqual(
       BuiltInApplets.declarations,
@@ -42,6 +43,7 @@ final class BuiltInAppletsTests: XCTestCase {
           controlSupport: ControlCombination.all),
         AppletTypeDeclaration(
           typeID: "browser", displayName: "Browser", symbolName: "safari", opens: [],
+          schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)],
           controlSupport: [.disconnected, .remoteControlled]),
         AppletTypeDeclaration(
           typeID: "image-viewer", displayName: "Image Viewer", symbolName: "photo",
@@ -213,6 +215,24 @@ final class BuiltInAppletsTests: XCTestCase {
   func testTheCatalogPassesTheAuditAgainstTheSystem() {
     XCTAssertEqual(
       CatalogAudit.problems(in: BuiltInApplets.declarations, types: SystemContentTypes()), [])
+  }
+
+  /// Catches a shipped scheme claim that fails the audit, or a web link that resolves to anything
+  /// but the browser. Only the browser declares schemes, and `file` is never one of them.
+  func testTheShippedSchemesPassTheAuditAndResolveToTheBrowser() {
+    let declared = BuiltInApplets.declarations.flatMap { $0.schemes.map(\.scheme) }
+
+    XCTAssertEqual(Set(declared), ["http", "https"])
+    XCTAssertEqual(
+      BuiltInApplets.declarations.filter { !$0.schemes.isEmpty }.map(\.typeID), ["browser"])
+
+    for scheme in ["http", "https", "HTTPS"] {
+      XCTAssertEqual(
+        SchemeRouter.appletTypeID(forScheme: scheme, in: BuiltInApplets.declarations), "browser")
+    }
+
+    XCTAssertNil(SchemeRouter.appletTypeID(forScheme: "mailto", in: BuiltInApplets.declarations))
+    XCTAssertNil(SchemeRouter.appletTypeID(forScheme: "file", in: BuiltInApplets.declarations))
   }
 
   /// Catches a folder that routes anywhere but the terminal, started in the folder itself.

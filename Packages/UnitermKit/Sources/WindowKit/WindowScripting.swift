@@ -724,26 +724,19 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   /// The nearest pane of the applet type among those the caller may address. Proximity counts only
-  /// after that filter, so it never grants anything. The rank is edge distance from the caller's
-  /// pane in the tree, with groups transparent, then reading order, then pane ID. It is resolved
-  /// each time a call runs, and never opens a pane.
+  /// after that filter, so it never grants anything. The rank is the pane model's: edge distance
+  /// from the caller's pane, then its tie rule. A caller whose pane is no longer in the tree
+  /// falls back to reading order. It is resolved each time a call runs, and never opens a pane.
   func nearest(_ kind: String, to caller: ScriptCaller, in controller: MainWindowController)
     -> NodeID?
   {
-    let order = controller.paneIDs
-    let distances = controller.paneArea.tree.edgeDistances(from: caller.pane)
-
-    let candidates = order.enumerated().filter { _, pane in
+    let candidates = controller.paneIDs.filter { pane in
       controller.paneArea.applet(for: pane)?.typeID == kind
         && isAuthorized(pane, for: caller, in: controller)
     }
 
-    return candidates.min { lhs, rhs in
-      let left = (distances[lhs.element] ?? Int.max, lhs.offset, lhs.element.rawValue)
-      let right = (distances[rhs.element] ?? Int.max, rhs.offset, rhs.element.rawValue)
-
-      return left < right
-    }?.element
+    return controller.paneArea.tree.nearest(from: caller.pane, among: candidates)
+      ?? candidates.first
   }
 
   // MARK: Arguments
