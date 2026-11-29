@@ -1,7 +1,9 @@
 # An App Shortcuts remap of Undo stops working while a text field is being edited
 
 **Status:** open
-**Estimate:** small once the design is chosen. It needs a design call between the options below.
+**Estimate:** small once the design is chosen. Non-trivial decision: whether Edit > Undo and Redo keep a fixed title, or
+keep the retitling and gain a separate route for a remap. It is a user-visible tradeoff and the proposal conflicts with
+itself, so it needs a design call.
 
 ## Observed
 
@@ -30,3 +32,23 @@ gives Reopen and Close fixed titles so a remap keeps matching. The two statement
 - Keep the retitling, and have uniterm look up the user's remap of "Undo" itself and route the key to the item
   whatever its title. That is the same idea as uniterm picking the remapped item on a key conflict.
 - Accept it, and amend UTERM-013 to say a remap of Undo works only outside an edit.
+
+## Triage notes (2026-11-28)
+
+Reproduced. `make test-app-select UI_TESTS='ShortcutOwnershipUITests/testARemapOfUndoUndoesOnceTheItemReadsUndoAgain'`
+passes, and its strict `XCTExpectFailure` only passes when the remapped key did not undo. The test name above replaces
+the older name in "Observed", which no longer exists.
+
+The retitle is uniterm's own code, not AppKit's. `MainWindow.validateMenuItem` in
+`Packages/UnitermKit/Sources/WindowKit/MainWindow.swift` sets `item.title` to the active undo manager's
+`undoMenuItemTitle` and `redoMenuItemTitle`. The item is built as "Undo" in `editMenuItem()` in
+`Packages/UnitermKit/Sources/WindowKit/Menu/CommandMenu.swift`. The UTERM-013 log entry calls this standard AppKit
+behavior, which is not accurate for this item.
+
+Redo is affected the same way, since it is retitled to "Redo Typing". A remap of Redo is not covered by the test.
+
+Why the decision is not trivial. Fixing the title is a two-line change and restores "a user's remap always wins", the
+same way Reopen and Close keep fixed titles. It also drops the "Undo Typing" label, which the proposal's as-built text
+and the UI test both rely on. Routing the remap separately keeps the label but needs uniterm to read the user's
+key-equivalent defaults for "Undo", which App Shortcuts does not document, and the menu still would not show the key.
+Which behavior wins is the user's call.
