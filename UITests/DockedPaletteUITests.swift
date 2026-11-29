@@ -16,7 +16,8 @@ final class DockedPaletteUITests: UnitermUITestCase {
 
   private func activate(in app: XCUIApplication) {
     app.typeKey("k", modifierFlags: .command)
-    XCTAssertTrue(results(in: app).appears(timeout: 5), "the overlay never showed")
+    XCTAssertTrue(
+      results(in: app).appears(timeout: 5), "the overlay never showed. \(focusReport(app))")
   }
 
   /// Catches a docked palette that grabs the keyboard before it is activated, a placeholder that
@@ -140,6 +141,182 @@ final class DockedPaletteUITests: UnitermUITestCase {
 
     activate(in: bottom)
     XCTAssertLessThanOrEqual(results(in: bottom).frame.maxY, field(in: bottom).frame.minY)
+  }
+
+  /// Catches a docked overlay over a split that resizes a pane or moves the divider, lets a drag on
+  /// the results reach the divider under them, or sends a click or keys to the wrong pane. The
+  /// planted window holds three terminals, with the vertical divider at its middle, and the
+  /// palette and the status bar sit at the bottom. The test first checks that the results cover the
+  /// divider and two panes, so the frame comparisons prove something. Frames come from
+  /// accessibility, and each must match exactly before and after.
+  ///
+  /// It does not judge the pointer's shape over the results, which no query reads, and it does not
+  /// read a terminal's selection.
+  func testADockedPaletteOverASplitResizesNothingAndHandsClicksToThePaneUnderIt() throws {
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":700},"highWaterMark":5,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"split","id":5,"axis":"column","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"pane","id":4,"applet":\(shell)}}]}}]}}]}
+      """)
+
+    let app = launchApp(
+      settings: [
+        "paletteMode": "docked", "paletteDockEdge": "bottom", "statusBarPosition": "bottom",
+      ])
+    let window = mainWindow(in: app)
+    let left = window.groups["pane-1"]
+    let upper = window.groups["pane-2"]
+    let lower = window.groups["pane-4"]
+
+    for pane in [left, upper, lower] {
+      XCTAssertTrue(
+        waitFor(pane.textViews["terminal"], timeout: 40) { $0.contains("% ") },
+        "\(pane.identifier) never showed a prompt")
+    }
+
+    XCTAssertTrue(waitForForeground(app, activating: true))
+
+    let divider = try XCTUnwrap(
+      window.descendants(matching: .any)
+        .matching(NSPredicate(format: "identifier BEGINSWITH 'divider-'"))
+        .allElementsBoundByIndex.first { $0.frame.height > $0.frame.width },
+      "the window has no vertical divider")
+    let frames = { [left.frame, upper.frame, lower.frame, divider.frame] }
+
+    left.textViews["terminal"].click()
+    XCTAssertTrue(waitFor(left, timeout: 5) { $0 == "focused" })
+
+    let before = frames()
+
+    activate(in: app)
+
+    let card = results(in: app).frame
+
+    XCTAssertTrue(card.intersects(divider.frame), "the results \(card) miss the divider")
+    XCTAssertTrue(card.intersects(left.frame), "the results \(card) miss the left pane")
+    XCTAssertTrue(card.intersects(lower.frame), "the results \(card) miss the lower-right pane")
+    XCTAssertEqual(frames(), before, "activation moved a pane or the divider")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(results(in: app)))
+    app.typeText("echo left-kept\n")
+    XCTAssertTrue(
+      waitFor(left.textViews["terminal"], timeout: 20) { $0.contains("left-kept") },
+      "the keys after Escape did not reach the left pane. \(focusReport(app))")
+
+    let origin = window.coordinate(withNormalizedOffset: .zero)
+
+    activate(in: app)
+
+    // Each `frame` read is an accessibility query of about a quarter second, so the pane's frame
+    // is read once. Reading it per spot cost 324 queries and ran past the test's allowance.
+    let open = results(in: app).frame
+    let target = lower.frame
+    let spots = stride(from: 0.1, through: 0.9, by: 0.1).flatMap { dx in
+      stride(from: 0.1, through: 0.9, by: 0.1).map { dy in
+        CGPoint(x: target.minX + target.width * dx, y: target.minY + target.height * dy)
+      }
+    }
+    let spot = try XCTUnwrap(
+      spots.first { !open.insetBy(dx: -4, dy: -4).contains($0) },
+      "the results \(open) cover the whole lower-right pane")
+
+    origin.withOffset(CGVector(dx: spot.x - window.frame.minX, dy: spot.y - window.frame.minY))
+      .click()
+
+    XCTAssertTrue(waitUntilGone(results(in: app)), "the click did not deactivate the palette")
+    XCTAssertTrue(
+      waitFor(lower, timeout: 10) { $0 == "focused" },
+      "the click at \(spot), outside the results \(open), did not focus the lower-right pane "
+        + "\(target). \(focusReport(app))")
+    XCTAssertEqual(frames(), before)
+
+    app.typeText("echo lower-got\n")
+    XCTAssertTrue(
+      waitFor(lower.textViews["terminal"], timeout: 20) { $0.contains("lower-got") },
+      "the keys did not reach the clicked pane. \(focusReport(app))")
+
+    activate(in: app)
+    app.typeText("split down")
+
+    let row = app.descendants(matching: .any).matching(identifier: "command-palette-row")
+      .element(
+        matching: NSPredicate(
+          format: "label == %@ AND value BEGINSWITH %@", "Split Down", "Command"))
+
+    XCTAssertTrue(row.appears(timeout: 5), "no Split Down row")
+    row.click()
+
+    XCTAssertTrue(waitUntilGone(results(in: app)), "the Split Down row left the results up")
+
+    // Pane numbers share one counter with the splits that hold them, so the new pane is found as
+    // the pane that is none of the planted ones.
+    let planted = ["pane-1", "pane-2", "pane-4"]
+    let added = window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND NOT (identifier IN %@)", planted)
+    ).firstMatch
+
+    XCTAssertTrue(added.appears(timeout: 10), "Split Down opened no pane")
+
+    let addedFrame = added.frame
+
+    XCTAssertTrue(
+      before[2].insetBy(dx: -2, dy: -2).contains(addedFrame),
+      "the new pane \(addedFrame) is not inside the lower-right pane's place \(before[2])")
+    XCTAssertEqual(left.frame, before[0], "Split Down changed the left pane")
+
+    // Split Down on the lower-right pane moves the upper-right pane by a few points. Drop the wrapper
+    // once the bug is fixed: a strict expected failure fails when its block no longer fails.
+    continueAfterFailure = true
+    XCTExpectFailure(
+      "Splitting a pane moves its untouched neighbor by a few points. See "
+        + "spec/bugs/20261128-split-down-nudges-the-neighbor-pane.md"
+    ) {
+      XCTAssertEqual(upper.frame, before[1], "Split Down changed the upper-right pane")
+    }
+    continueAfterFailure = false
+
+    // Last, since a press on the results may run what it lands on. The press starts on the card
+    // where the divider runs underneath, away from every row when the card has room. Only frames
+    // of elements known to exist are read, so no query waits on a pane that is gone.
+    left.textViews["terminal"].click()
+    XCTAssertTrue(waitFor(left, timeout: 5) { $0 == "focused" }, "the left pane took no focus")
+
+    let settledFrames = { [left.frame, upper.frame, added.frame, divider.frame] }
+    let settled = settledFrames()
+
+    activate(in: app)
+
+    let shown = results(in: app).frame
+    // One snapshot of the card, since reading each row in turn fails when the palette rebuilds
+    // its rows between the count and the read.
+    var rowFrames: [CGRect] = []
+    func collectRows(_ node: XCUIElementSnapshot) {
+      if node.identifier == "command-palette-row" { rowFrames.append(node.frame) }
+      node.children.forEach(collectRows)
+    }
+    if let card = try? results(in: app).snapshot() { collectRows(card) }
+    let pressY =
+      [shown.minY + 3, shown.maxY - 3, shown.midY].first { y in
+        !rowFrames.contains { $0.minY <= y && y <= $0.maxY }
+      } ?? shown.midY
+    let overDivider = origin.withOffset(
+      CGVector(dx: divider.frame.midX - window.frame.minX, dy: pressY - window.frame.minY))
+
+    XCTAssertTrue(
+      shown.contains(CGPoint(x: divider.frame.midX, y: pressY)),
+      "the results \(shown) no longer cover the divider")
+    overDivider.press(
+      forDuration: 0.3, thenDragTo: overDivider.withOffset(CGVector(dx: 120, dy: 0)))
+
+    XCTAssertEqual(settledFrames(), settled, "a drag on the results moved the divider or a pane")
   }
 
   /// Catches a Settings row that does not reach the window live, in either direction.

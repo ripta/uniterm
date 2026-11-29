@@ -1,13 +1,21 @@
 ---
 name: hand-checks
-description: Regenerate the hand-check bundle. Find every check that only a person can make (visual looks, real hardware, real accounts, VoiceOver) that the reports and proposals left to the user and that has no record of being done, then write step-by-step guides, fixtures, and helper scripts for each, and build an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
+description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware, VoiceOver, or a real account. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
 ---
 
 # Hand checks
 
-A hand check is a check no automated test can make. A person looks at the real app, or uses real hardware, a real
-account, or VoiceOver. Runs and reports leave these "to the user", and nothing else tracks them. This skill finds the
-open ones, writes a guide for each, and builds a bundle that testers unzip and run.
+A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a real account, a Keychain
+prompt, Finder or Spotlight, or judges the feel of a gesture. Runs and reports leave checks "to the user", and nothing
+else tracks them. This skill finds the open ones and sorts them three ways:
+
+- What a test can prove, a UI test or a package test proves. It never reaches a tester.
+- A look that needs no special hardware becomes a screenshot review. A UI test drives the state and keeps the
+  screenshots. A person judges them in the runner with a thumbs up or down and a comment, and never repeats the steps.
+  The agent builds the mechanics and makes no judgment of the look.
+- What is left is a hand check, with a guide, fixtures, and helper scripts.
+
+The bundle that testers unzip and run holds the reviews and the hand checks.
 
 The bundle is generated output. It is never committed. This skill and its `assets/` are the only committed parts.
 
@@ -55,6 +63,15 @@ Each candidate lands in one bucket:
 - **obsolete**: the behavior is gone. Cite the change, and drop it.
 - **scheduled**: its milestone is NOT STARTED. Leave it to that milestone.
 
+Sort each outstanding candidate once more, by what it needs:
+
+- **automate**: its result is state a test can read: files, processes, exit statuses, accessibility values, pane
+  counts, focus, menu titles, dialog text. Write the test. It is not a hand check.
+- **review**: it judges a look and needs no special hardware. Write the UI test that keeps its screenshots, and a
+  `"kind": "review"` entry per the contract.
+- **hand**: it needs what no test reaches. Keep it as short as the need allows.
+- **drop**: it checks a dependency's own behavior, such as WebKit or MapKit, and not what uniterm does with it.
+
 Show the user the buckets in chat before writing guides, then go on without waiting unless something needs a
 decision.
 
@@ -71,7 +88,12 @@ Split the candidates into at most 6 groups along proposal lines, and start one `
 parallel. Give each the brief in `assets/BRIEF.md`, filled in with its candidates and their sources by file and line.
 
 While they run, copy `assets/index.html`, `assets/launch.sh` (to `scripts/launch.sh`), `assets/build.py` (to
-`tools/build.py`), `assets/README.md`, and `assets/CONTRACT.md` into the bundle. Make the two scripts executable.
+`tools/build.py`), `assets/collect-reviews.py` (to `tools/collect-reviews.py`), `assets/README.md`, and
+`assets/CONTRACT.md` into the bundle. Make the scripts executable.
+
+The **automate** and **review** candidates are code, not bundle content. Write their tests in the repo, run them with
+`make test-app-select`, and commit them like any other test. Then run `tools/collect-reviews.py --repo <checkout>` in
+the bundle, without the sandbox, to copy the review screenshots in.
 
 ## 5. Verify the writers' work
 
@@ -113,6 +135,12 @@ Testers send `results-<name>-<scope>-<date>.json` files, in the format `uniterm-
 - **Pass with changes**: the note is UI feedback. Build it as polish under the project's UI Feedback rule.
 - **Fail**: reproduce it, then fix it or file it in `spec/bugs/`.
 - **Couldn't run**: the check stays outstanding. Note what blocked it.
+- **Looks good**, on a screenshot review: add an As built line, such as "On <date> <tester> reviewed the screenshots of
+  <id>, taken on <commit>, and they look right."
+- **Needs changes**, on a screenshot review: the comment is UI feedback. Build it as polish, then rerun the test and
+  collect the screenshots again for another review.
+
+As built lines name a commit by its subject, never by its SHA.
 
 Commit the proposal edits by path. Never commit the results file or the bundle.
 

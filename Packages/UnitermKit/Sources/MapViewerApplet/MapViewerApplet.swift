@@ -1103,6 +1103,7 @@ extension MapViewerApplet {
 
       changedOnDisk = false
       refresh()
+      host?.appletDidChange(self)
       host?.appletTabsDidChange(self)
 
       return true

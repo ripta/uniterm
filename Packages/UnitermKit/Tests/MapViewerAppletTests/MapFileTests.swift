@@ -488,6 +488,41 @@ final class MapFileTests: XCTestCase {
     XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
   }
 
+  /// Catches a map view that refuses a hovered file, takes a drag with no file, or never hands a
+  /// drop to the applet. The drag reaches the view as AppKit delivers it, through a dragging info
+  /// over a private pasteboard. Two files are refused with the warning a person reads. It cannot
+  /// start a drag from Finder.
+  func testTheMapViewTakesADraggedFileAndRefusesTwo() async throws {
+    let scratch = try GeoScratch(self)
+    let first = try scratch.write(
+      "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
+    let second = try scratch.write(
+      "b.geojson", GeoFixtures.collection([GeoFixtures.point("B", 1, 1)]))
+
+    let applet = MapViewerApplet(startDirectory: nil)
+    let host = RecordingHost()
+    applet.host = host
+
+    let text = try StubDrag(files: [])
+    text.pasteboard.setString("not a file", forType: .string)
+    XCTAssertEqual(applet.content.draggingEntered(text), [], "a drag with no file was taken")
+
+    let two = try StubDrag(files: [first, second])
+    XCTAssertEqual(applet.content.draggingEntered(two), .copy)
+    XCTAssertFalse(applet.content.performDragOperation(two))
+    XCTAssertEqual(
+      host.posts.map(\.text), ["Drop one file at a time. The map shows one file in a pane."])
+    XCTAssertTrue(applet.filePinsShown.isEmpty)
+
+    let one = try StubDrag(files: [first])
+    XCTAssertEqual(applet.content.draggingEntered(one), .copy)
+    XCTAssertTrue(applet.content.performDragOperation(one))
+    await applet.sourceSwap.pending?.value
+    await applet.opening?.value
+
+    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
+  }
+
   /// Catches an Open in This Pane that drops the pane's pins when the chosen file cannot be read.
   /// The pane keeps its pins and its saved path, and the status bar names the file that failed.
   func testAFailedOpenInThisPaneKeepsTheOldFileAndWarns() async throws {
@@ -784,4 +819,42 @@ final class MapNoticePlacementTests: XCTestCase {
     XCTAssertEqual(applet.content.explanationLines, [])
     XCTAssertFalse(host.posts.contains { $0.text.contains("is missing") }, "\(host.posts)")
   }
+}
+
+/// A drag as AppKit hands it to a drop target, over a pasteboard of its own. A test never touches
+/// the general pasteboard.
+final class StubDrag: NSObject, NSDraggingInfo {
+  let pasteboard: NSPasteboard
+
+  init(files: [URL]) throws {
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-map-drag-\(UUID().uuidString)"))
+    pasteboard.clearContents()
+
+    if !files.isEmpty { pasteboard.writeObjects(files as [NSURL]) }
+  }
+
+  deinit { pasteboard.releaseGlobally() }
+
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  var draggedImage: NSImage? { nil }
+  var draggingPasteboard: NSPasteboard { pasteboard }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 1 }
+  var draggingFormation: NSDraggingFormation = .default
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 0
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+
+  func enumerateDraggingItems(
+    options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+    classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
+
+  func resetSpringLoading() {}
 }

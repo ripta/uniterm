@@ -86,6 +86,8 @@ class UnitermUITestCase: XCTestCase {
     try? FileManager.default.removeItem(atPath: scratch + "-terminal")
     try? FileManager.default.removeItem(atPath: scratch + "-layout")
     try? FileManager.default.removeItem(atPath: scratch + "-browser")
+    try? FileManager.default.removeItem(atPath: scratch + "-browser-hook")
+    try? FileManager.default.removeItem(at: downloadsDirectory)
     try? FileManager.default.removeItem(atPath: scratch + "-controller-policy")
     try? FileManager.default.removeItem(atPath: openPanelAnswer)
     try? FileManager.default.removeItem(atPath: openPanelAnswer + ".asked")
@@ -98,6 +100,12 @@ class UnitermUITestCase: XCTestCase {
     issueLogger.log(
       "Issue in \(self.name, privacy: .public): \(issue.compactDescription, privacy: .public)")
     super.record(issue)
+  }
+
+  /// The folder the browser's downloads land in during this test. No test reaches the developer's
+  /// Downloads folder.
+  var downloadsDirectory: URL {
+    URL(fileURLWithPath: scratch + "-downloads", isDirectory: true)
   }
 
   /// The folder the app saves its layout in during this test.
@@ -185,7 +193,12 @@ class UnitermUITestCase: XCTestCase {
     app.launchEnvironment["UNITERM_TERMINAL_DIR"] = scratch + "-terminal"
     app.launchEnvironment["UNITERM_LAYOUT_DIR"] = scratch + "-layout"
     app.launchEnvironment["UNITERM_BROWSER_DIR"] = scratch + "-browser"
-    app.launchEnvironment["UNITERM_BROWSER_STORE"] = "memory"
+    app.launchEnvironment["UNITERM_DOWNLOADS_DIR"] = downloadsDirectory.path
+
+    // A test that relaunches over site data names a throwaway persistent store by a UUID. Every
+    // other test keeps the store in memory, so none reaches the developer's real store.
+    app.launchEnvironment["UNITERM_BROWSER_STORE"] =
+      environment["UNITERM_BROWSER_STORE"] ?? "memory"
     app.launchEnvironment["UNITERM_SCRIPT_DIR"] = scriptDirectory
     app.launchEnvironment["UNITERM_CONTROLLER_RUNS_DIR"] = scratch + "-controller-runs"
     app.launchEnvironment["UNITERM_CONTROLLER_POLICY_DIR"] = scratch + "-controller-policy"
@@ -213,6 +226,16 @@ class UnitermUITestCase: XCTestCase {
   }
 
   // MARK: Waiting
+
+  /// Keeps a screenshot of uniterm's own element for a person to judge. The hand-check bundle's
+  /// `collect-reviews.py` finds it by name, so `check` is a screenshot review's check id and `name`
+  /// is one of the screenshot names that review lists. The test makes no judgment of the look.
+  func keepForReview(_ element: XCUIElement, check: String, name: String) {
+    let attachment = XCTAttachment(screenshot: element.screenshot())
+    attachment.name = "review--\(check)--\(name)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+  }
 
   /// The nth main window in the order opened, counting from 1. The first is `main-window`. A
   /// number is never reused, so a window opened after a close takes the next one.
@@ -503,20 +526,45 @@ class UnitermUITestCase: XCTestCase {
   }
 
   private func answerOpenPanel(with file: URL) {
+    let request = answerOpenPanel(choosing: [file])
+    XCTAssertTrue(
+      request?.hangsFromWindow ?? false,
+      "the open panel would not hang from the window: \(String(describing: request))")
+  }
+
+  /// What the app asked its open panel for: whether it hangs from a window as a sheet or runs as a
+  /// modal, and the folder it starts in.
+  struct OpenPanelAsk: Equatable {
+    var hangsFromWindow: Bool
+    var directory: String
+  }
+
+  /// Waits for the app to ask for an open panel, then answers it with `files`, in order. An empty
+  /// list answers cancel. Returns what the app asked for, or nil when it never asked. Only a launch
+  /// without `realOpenPanel` asks this way.
+  @discardableResult
+  func answerOpenPanel(choosing files: [URL]) -> OpenPanelAsk? {
     let asked = openPanelAnswer + ".asked"
     let request = waitForFile(asked, timeout: 10)
     XCTAssertNotNil(request, "the app never asked for an open panel")
-    XCTAssertTrue(
-      request?.hasPrefix("sheet ") ?? false,
-      "the open panel would not hang from the window: \(request ?? "")")
 
     try? FileManager.default.removeItem(atPath: asked)
 
+    let answer = files.map { $0.path + "\n" }.joined()
+
     do {
-      try (file.path + "\n").write(toFile: openPanelAnswer, atomically: true, encoding: .utf8)
+      try answer.write(toFile: openPanelAnswer, atomically: true, encoding: .utf8)
     } catch {
       XCTFail("could not answer the open panel: \(error)")
     }
+
+    guard let line = request?.trimmingCharacters(in: .newlines),
+      let space = line.firstIndex(of: " ")
+    else { return nil }
+
+    return OpenPanelAsk(
+      hangsFromWindow: line[..<space] == "sheet",
+      directory: String(line[line.index(after: space)...]))
   }
 
   /// Chooses a file in the system's open panel that is already showing, by entering its path in

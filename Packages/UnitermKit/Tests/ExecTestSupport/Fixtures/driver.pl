@@ -88,6 +88,15 @@ sub serve {
     }
 }
 
+# Runs as "script" with the messages read from a file, one JSON message per line. A test uses it
+# when its messages are long, so the launch's argv, which the approval shows, stays short.
+if ($mode eq "script-from-file") {
+    open my $file, "<", $rest[0] or die "driver: cannot read $rest[0]: $!\n";
+    @rest = grep { /\S/ } map { chomp; $_ } <$file>;
+    close $file;
+    $mode = "script";
+}
+
 if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);

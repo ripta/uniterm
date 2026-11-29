@@ -146,6 +146,111 @@ final class StatusBarTests: XCTestCase {
     }
   }
 
+  /// Catches a window slot that loses its tooltip, or carries it on a view that does not cover the
+  /// part the pointer rests on. The slot's accessible part moves from its text to its icon when the
+  /// bar folds the text away, so each state is read wide and at the window's minimum width. The
+  /// tooltip must hold the full sentence and cover the middle of the accessible part in both.
+  ///
+  /// The states arrive while the window is narrow. A bar that laid out every segment wide stays
+  /// wide when the window shrinks, which `testAWindowThatShowedEverySegmentStillShrinksToItsMinimum`
+  /// catches.
+  ///
+  /// It cannot prove that AppKit shows the tooltip under a real pointer, since the bar takes every
+  /// click through its own hit test.
+  func testEveryWindowSlotKeepsItsSentenceAsATooltipWideAndFolded() throws {
+    let fixture = try makeFixture()
+    let window = try XCTUnwrap(fixture.controller.window)
+    let sentences: [WindowStateKind: String] = [
+      .layoutNotSaved: "Not saved.",
+      .pendingPermissions: "Programs are asking.",
+      .suspendedControllers: "Controllers are suspended.",
+      .survivingWork: "Work is still running.",
+    ]
+
+    for width in [window.contentMinSize.width, 960] {
+      window.setContentSize(
+        NSSize(width: width, height: window.contentRect(forFrameRect: window.frame).height))
+
+      if width == window.contentMinSize.width { activateEverything(fixture) }
+
+      fixture.layout()
+      XCTAssertEqual(fixture.bar.bounds.width, width, accuracy: 0.5)
+
+      for kind in WindowStateKind.allCases {
+        let identifier = BarSegmentID.window(kind).identifier
+        let part = try XCTUnwrap(
+          accessiblePart(identifier, in: fixture.bar), "\(kind) has no accessible part at \(width)")
+        let holder = try XCTUnwrap(
+          tooltipHolder(of: part), "\(kind) has no tooltip at \(width)")
+
+        XCTAssertEqual(holder.toolTip, sentences[kind], "\(kind) at \(width)")
+        XCTAssertEqual(part.accessibilityLabel(), sentences[kind], "\(kind) at \(width)")
+
+        let covered = holder.convert(part.bounds, from: part)
+        XCTAssertTrue(
+          holder.bounds.contains(NSPoint(x: covered.midX, y: covered.midY)),
+          "\(kind)'s tooltip covers \(holder.bounds), not the middle of \(covered), at \(width)")
+
+        if width == window.contentMinSize.width, kind == .pendingPermissions {
+          XCTAssertTrue(part is NSImageView, "the narrow bar kept the pending slot's text")
+        }
+      }
+    }
+  }
+
+  /// Catches a bar that stays wide after its window shrinks, once it has shown every segment. The
+  /// window's minimum width comes from the pane tree alone, and applet segments are what a narrow
+  /// bar hides. So a window that was wide still shrinks to one pane's minimum, the bar follows it,
+  /// and the last applet segment leaves.
+  func testAWindowThatShowedEverySegmentStillShrinksToItsMinimum() throws {
+    let fixture = try makeFixture()
+    let window = try XCTUnwrap(fixture.controller.window)
+    let minimum = window.contentMinSize.width
+    let height = window.contentRect(forFrameRect: window.frame).height
+
+    window.setContentSize(NSSize(width: 960, height: height))
+    activateEverything(fixture)
+    fixture.layout()
+
+    window.setContentSize(NSSize(width: minimum, height: height))
+    fixture.layout()
+
+    XCTAssertEqual(
+      window.contentRect(forFrameRect: window.frame).width, minimum, accuracy: 0.5,
+      "the bar held the window wide")
+    XCTAssertEqual(
+      fixture.bar.bounds.width, minimum, accuracy: 0.5, "the bar stayed wider than its window")
+    XCTAssertNil(fixture.bar.frame(of: .applet(1)), "the narrow bar kept the last applet segment")
+  }
+
+  /// The showing view that carries `identifier` as an accessibility element.
+  private func accessiblePart(_ identifier: String, in view: NSView) -> NSView? {
+    if view.accessibilityIdentifier() == identifier, !view.isHiddenOrHasHiddenAncestor,
+      view is NSTextField || view.isAccessibilityElement()
+    {
+      return view
+    }
+
+    for child in view.subviews {
+      if let found = accessiblePart(identifier, in: child) { return found }
+    }
+
+    return nil
+  }
+
+  /// The nearest view, from `view` up, that has a tooltip.
+  private func tooltipHolder(of view: NSView) -> NSView? {
+    var current: NSView? = view
+
+    while let candidate = current {
+      if candidate.toolTip != nil { return candidate }
+
+      current = candidate.superview
+    }
+
+    return nil
+  }
+
   // MARK: Docking
 
   /// Catches a bar that docks on the wrong edge by default.

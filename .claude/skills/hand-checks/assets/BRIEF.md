@@ -35,9 +35,15 @@ Rules:
 - When code and proposal disagree, do not pick one silently. Report it as a candidate bug.
 - If an item is obsolete or provably done, write no check for it, and report it with file and line evidence.
 - Split items into separate checks when they could pass or fail independently.
-- A person checks only what needs eyes, ears, real hardware, or a real account. When an item's result is file
-  contents, process state, or an exit status, write no hand check for it. Report it as an item for an automated test,
-  with the test you would write.
+- Anything that can be automated is automated. A hand check is only for what needs real hardware, VoiceOver, a real
+  account, a Keychain prompt, Finder or Spotlight, or the feel of a gesture. When an item's result is file contents,
+  process state, an exit status, or something accessibility can read, write no hand check for it. Report it as an
+  item for an automated test, with the test you would write. A UI test's clicks and key presses go through the window
+  server, so "a test can only build the event" is true of package tests, not of UI tests.
+- A look that needs no special hardware is a screenshot review, not a hand check. Write a `"kind": "review"` entry per
+  the contract, and report the UI test that would keep its screenshots. Do not judge the look yourself.
+- Never check a dependency's own behavior, such as whether WebKit counts a page secure or how MapKit draws tiles.
+  Check only what uniterm does with it.
 - No step asks a person to act within a time limit or to race the app. A helper script does any timed part, in one
   command, and prints what the person needs to see.
 - Keep the setup to one terminal tab where you can. A helper script that plants state does it in one step.

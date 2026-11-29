@@ -12,6 +12,8 @@ bundle/
   README.md             tester instructions (coordinator writes it)
   checks/<id>/check.json   one check, the single source of truth
   checks/<id>/GUIDE.md     generated from check.json, never hand-edited
+  reviews/<id>/*.png       screenshots a UI test kept, copied in by tools/collect-reviews.py
+  tools/collect-reviews.py copies review screenshots out of an .xcresult
   fixtures/<area>/...      synthetic files the checks use
   scripts/launch.sh        builds and launches uniterm for a check (coordinator writes it)
   scripts/<area>/...       helper scripts a check runs (servers, drivers, crash senders)
@@ -72,6 +74,42 @@ bundle/
 - Never reorder or reword the `expected` items of a check carried over from an earlier bundle. Testers' ticks are
   stored by each item's place in the list, so a reorder moves a tick onto another item. Add a new item at the end.
 - Name every menu item, command, shortcut, and setting exactly as the code spells it. Read the source to get it.
+
+## Screenshot reviews
+
+A look that needs no special hardware is not a hand check. A UI test drives the app into the state, keeps
+screenshots, and a person judges them in the runner with **Looks good** or **Needs changes** and a comment. The
+person never repeats the steps. The agent that writes the test makes no judgment of the look either.
+
+```json
+{
+  "id": "uterm-005-m7-stopped-message-look",
+  "kind": "review",
+  "proposal": "UTERM-005",
+  "proposalTitle": "WebKit browser applet",
+  "milestone": "M7",
+  "milestoneTitle": "Web content failure",
+  "title": "The message for a stopped page",
+  "source": "spec/proposals/UTERM-005-browser-applet.md, M7 As built",
+  "goal": "What the screenshots show, in a sentence or two.",
+  "look": ["What the design intends, one point per line, so the reader knows what to look for."],
+  "screenshots": [
+    {"name": "light-wide", "caption": "Light, a wide pane."},
+    {"name": "dark-narrow", "caption": "Dark, the narrowest pane."}
+  ],
+  "test": "BrowserUITests/testStoppedPageMessageForReview",
+  "notes": "Optional."
+}
+```
+
+- `kind` is `review`. A plain check may leave `kind` out, or set it to `check`.
+- `screenshots` names each screenshot, in lowercase letters, digits, and dashes, with a caption that says the state.
+- `test` names the UI test that takes them, as `Class/method`, so a rerun is one `make test-app-select`.
+- The UI test calls `keepForReview(element, check: "<id>", name: "<name>")` once per screenshot. It screenshots
+  uniterm's own element, never the screen.
+- `tools/collect-reviews.py` copies the screenshots of passing tests to `reviews/<id>/<name>.png` with a
+  `manifest.json` that stamps the commit. It takes a review only when every screenshot it lists is there.
+- `look` states intent, never a verdict. It says "the heading is heavier than the reason", not "it looks good".
 
 ## scripts/launch.sh
 

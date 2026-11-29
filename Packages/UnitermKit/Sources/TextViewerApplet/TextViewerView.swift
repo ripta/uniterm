@@ -148,6 +148,13 @@ final class TextViewerView: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The responder that held the keyboard when the pane asked for focus with no document to take
+  /// it. A pane routed a file is focused before its document shows. The document takes the
+  /// keyboard once it shows, but only from this same responder, so a focus the user moved
+  /// meanwhile stays where it is. A pane nobody asked to focus never takes the keyboard.
+  private weak var focusWaitsOn: NSResponder?
+  private var focusWanted = false
+
   init() {
     let storage = NSTextStorage()
     let layout = NSLayoutManager()
@@ -304,6 +311,14 @@ final class TextViewerView: NSView {
     } else {
       messageStack.isHidden = true
     }
+
+    if case .message = body { return }
+
+    if focusWanted {
+      focusWanted = false
+
+      if let waited = focusWaitsOn, window?.firstResponder === waited { focusBody() }
+    }
   }
 
   /// Takes the Markdown page out and ends its web content process.
@@ -333,11 +348,15 @@ final class TextViewerView: NSView {
   }
 
   func focusBody() {
+    focusWanted = false
+
     switch body {
     case .pdf: window?.makeFirstResponder(pdfView)
     case .text: window?.makeFirstResponder(textView)
     case .markdown: markdownView?.focusPage()
-    case .message: break
+    case .message:
+      focusWanted = true
+      focusWaitsOn = window?.firstResponder
     }
   }
 
