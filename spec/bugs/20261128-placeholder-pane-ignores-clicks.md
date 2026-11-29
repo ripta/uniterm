@@ -1,7 +1,7 @@
 # A click on a placeholder pane leaves the keyboard in another pane
 
 **Status:** open
-**Estimate:** small to medium. The cause is not found yet.
+**Estimate:** small; no open design decisions. One fix serves both the gutter click and a click on the placeholder's empty space.
 
 ## Observed
 
@@ -22,7 +22,34 @@ hand check expected the focus ring to move to the clicked placeholder, with the 
   be that the focus is given back to the shell after the click.
 - A package test cannot reproduce the click: an unkeyed test window does not deliver `mouseDown`.
 
-## Next step
+## Cause (found 2026-11-28)
 
-Log the view that receives the click's `mouseDown`, and every `makeFirstResponder` call around it, in a debug build.
-Then click a placeholder by hand or in the UI test.
+The test's click does not land on the placeholder's text. It lands in the pane's 2 point gutter.
+
+- `left` is the `pane-1` group. The group's center is covered by the placeholder's labels, so XCUITest does not treat
+  the center as the group's hittable point. It clicks `x=395` instead, 2 points inside the pane's trailing edge (the pane
+  spans window x 0 to 397).
+- At that point the window's `sendEvent` hit-tests to `PaneFrameView` itself, the gutter that holds the focus marker.
+  `PaneFrameView` has no `mouseDown`, so the press moves no focus. The shell keeps the keyboard and `abc` reaches it.
+- The earlier `hitTest` and `mouseDown` changes on `PlaceholderView` could not help. No press ever reached that view.
+- A click on the placeholder's centered reason text does move the focus. A second run with the click at the pane's center
+  hit the reason label. Its field editor became first responder, `focused` moved to pane 1, and `abc` stayed out of the
+  shell. The reason label is selectable, since it is a wrapping label.
+- Not run: a click on the placeholder's empty space or its heading. The heading and detail labels are not selectable,
+  and `PlaceholderView` has no `mouseDown`. By AppKit's rules such a click moves no focus. This is inferred, not seen.
+
+Probes used, now removed: `hitTest`, `mouseDown`, `keyDown`, and `becomeFirstResponder` logging in `PlaceholderView`,
+logging in `PaneAreaView.followResponder`, and `MainWindow.sendEvent` logging, all to a log file. The UI test's click was
+also changed to the pane's center for one run, then restored.
+
+## Fix
+
+- `PaneFrameView` handles `mouseDown` by focusing its applet, as `GhosttySurfaceView.mouseDown` does for itself. A click
+  anywhere in a pane then focuses it, the gutter included.
+- `PlaceholderView` takes `mouseDown` by making itself first responder, and returns itself from `hitTest` for the
+  non-selectable labels, so the heading, the detail, and the empty space focus the pane.
+- The test drops its `XCTExpectFailure` wrapper, which is strict and fails once the click focuses the pane. Add a click
+  at the pane's center and one on the heading, so each path is checked.
+
+Files the fix would touch: `Packages/UnitermKit/Sources/WindowKit/PaneFrameView.swift`,
+`Packages/UnitermKit/Sources/AppletKit/PlaceholderApplet.swift`, `UITests/PlaceholderPaneReviewUITests.swift`.
