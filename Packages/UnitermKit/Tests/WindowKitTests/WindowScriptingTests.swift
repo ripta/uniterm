@@ -1305,6 +1305,53 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertFalse(dropped.contains(try XCTUnwrap(later.last)))
     XCTAssertFalse(kept.contains(try XCTUnwrap(later.last)))
   }
+
+  /// Catches a tab closed inside a pane that stays open whose identity keeps naming it. A
+  /// controller that opens and closes tabs in one long-lived pane would grow the table without
+  /// bound. The closed tab's identity must name nothing, the open tabs' must still resolve, and a
+  /// tab opened later must get an identity never issued before.
+  func testClosingATabDropsItsIdentityWhileThePaneStaysOpen() async throws {
+    let fixture = makeFixture()
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    applet.tabCount = 3
+
+    func tabIdentities() throws -> [String] {
+      let listed = try array(try fixture.listPanes(window: pane.window))
+
+      guard
+        let entry = try listed.first(where: {
+          fixture.pane(of: try record($0)["pane-id"]) == NodeID(rawValue: pane.pane)
+        })
+      else { return [] }
+
+      return try array(try XCTUnwrap(try record(entry)["tabs"])).map { tab in
+        guard case .string(let text)? = try record(tab)["tab-id"] else { return "" }
+        return text
+      }
+    }
+
+    let before = try tabIdentities()
+    let closedID = applet.tabID(1)
+
+    XCTAssertEqual(before.count, 3)
+
+    applet.removeTab(at: 1)
+    applet.tabsChanged()
+
+    XCTAssertNil(
+      fixture.tab(of: .string(before[1])), "a closed tab's identity still names a tab")
+    XCTAssertEqual(fixture.tab(of: .string(before[0])), applet.tabID(0))
+    XCTAssertEqual(fixture.tab(of: .string(before[2])), applet.tabID(1))
+    XCTAssertNotEqual(closedID, applet.tabID(1))
+
+    applet.openTab()
+
+    let after = try tabIdentities()
+
+    XCTAssertEqual(after.count, 3)
+    XCTAssertFalse(before.contains(try XCTUnwrap(after.last)))
+  }
 }
 
 extension UInt64 {

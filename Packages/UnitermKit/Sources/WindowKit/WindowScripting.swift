@@ -391,8 +391,9 @@ public final class WindowScripting: ScriptWindowAPI {
   static let noWindowToOpenIn = ScriptCallError.refused(
     "uniterm has no window to open a pane in, and cannot make one now")
 
-  /// An external program's open. Naming a pane it opened is as good as naming its window. Naming
-  /// any other pane is refused with the own-window form, since the program has none of its own.
+  /// An external program's open. Naming a pane it can reach opens beside that pane. A name that
+  /// does not resolve to one of those panes, whether it is unknown or out of reach, is refused with
+  /// the same message, which points at the own-window form.
   private func openExternalPane(
     kind: String, choice: AppletChoice, beside: ScriptTarget, axis: Axis?, directory: String?,
     mode: PaneAccessMode, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
