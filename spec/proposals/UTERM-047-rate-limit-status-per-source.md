@@ -1,6 +1,6 @@
 # UTERM-047: Rate-Limit Status Posts per Source
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-11-28
 

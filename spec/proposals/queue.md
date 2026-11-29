@@ -2,7 +2,6 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-047 M1-M2 | None | Placed after UTERM-069 and UTERM-064 M1 so a source's key and label cover external programs. It needs nothing from them |
 | UTERM-070 M1-M5 | None | Placed ahead of UTERM-062 M1, which rebuilds the source-swap path. It is early because a failed chosen open saves the bad path today. It needs nothing from UTERM-062 |
 | UTERM-019 M1-M2 | None | Split from M3: M1-M2 need nothing from UTERM-041 or UTERM-042 |
 | UTERM-019 M3 | UTERM-041 M1, UTERM-042 M2 | Split from M1-M2: M3 publishes the run-end marker. It needs UTERM-041 M1's slot and UTERM-042 M2's "Rebuild Tab" menu, so the marker never ships without a way to rebuild the tab |
