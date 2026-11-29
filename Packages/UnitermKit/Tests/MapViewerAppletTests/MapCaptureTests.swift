@@ -200,7 +200,7 @@ final class MapCaptureTests: XCTestCase {
 
   /// Catches a marker drawn over the box that explains a failed file. On screen the box sits above
   /// the markers, so a pin under it must not show through in the pane. The tab has no box, so the
-  /// same pin shows there.
+  /// same pin shows there. The live marker test covers MapKit's placement of annotation views.
   func testAMarkerUnderTheFailedFileBoxDoesNotCoverIt() async throws {
     let applet = shown()
     let painted = await blankedWithPaint(
@@ -215,34 +215,31 @@ final class MapCaptureTests: XCTestCase {
     applet.content.layoutSubtreeIfNeeded()
     let map = applet.content.mapView
     let center = map.convert(NSPoint(x: box.frame.midX, y: box.frame.midY), from: applet.content)
-    let place = map.convert(center, toCoordinateFrom: map)
+    let annotation = MapPinAnnotation(
+      pin: GeoPin(
+        id: "a", coordinate: GeoCoordinate(latitude: 37.33, longitude: -122.03), label: "Pin",
+        accent: .red), layer: .file, layerAccent: .blue)
+    let marker = MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse)
 
-    applet.content.replacePins(
-      layer: .file,
-      pins: [
-        GeoPin(
-          id: "a", coordinate: GeoCoordinate(latitude: place.latitude, longitude: place.longitude),
-          label: "Pin", accent: .red)
-      ], defaultAccent: .blue)
+    marker.setFrameOrigin(
+      NSPoint(x: center.x - marker.frame.width / 2, y: center.y - marker.frame.height / 2))
+    map.addSubview(marker)
 
-    let annotation = try XCTUnwrap(map.annotations.compactMap { $0 as? MapPinAnnotation }.first)
-    let built = await waitFor { map.view(for: annotation)?.window != nil }
-    try XCTSkipUnless(built, "MapKit built no marker view in the test window")
-
-    let marker = try XCTUnwrap(map.view(for: annotation) as? MapMarkerView)
-    let rect = marker.artView.convert(marker.artView.bounds, to: applet.content)
-
+    let paneRect = marker.artView.convert(marker.artView.bounds, to: applet.content)
     XCTAssertTrue(
-      box.frame.contains(rect), "the box \(box.frame) does not cover the marker at \(rect)")
+      box.frame.contains(paneRect), "the box \(box.frame) does not cover the marker at \(paneRect)")
 
-    let area = pixels(of: rect, in: applet.content)
+    let tabArea = pixels(of: marker.artView.convert(marker.artView.bounds, to: map), in: map)
+    let paneArea = pixels(of: paneRect, in: applet.content)
     let accent = ThemePalette.latte[.red]
+    let tab = try take(applet, .tab)
+    let pane = try take(applet, .pane)
 
     XCTAssertGreaterThan(
-      count(in: try take(applet, .tab), near: accent, rows: area.rows, columns: area.columns), 100)
+      count(in: tab, near: accent, rows: tabArea.rows, columns: tabArea.columns), 100)
     XCTAssertEqual(
-      count(in: try take(applet, .pane), near: accent, rows: area.rows, columns: area.columns), 0,
-      "the marker shows through the box")
+      count(in: pane, near: accent, rows: paneArea.rows, columns: paneArea.columns),
+      0, "the marker shows through the box")
   }
 
   /// Catches a pane capture without the pin list, and a tab capture that holds it. The list takes
