@@ -56,12 +56,14 @@ final class TextViewerRemote {
 
   var waitCount: Int { waiters.values.reduce(0) { $0 + $1.count } }
 
-  /// The handle of the load a command started, while that load runs.
-  var activeLoad: Int? { table.activeLoad }
+  /// The handle of the load a command started, while that load runs. A load that runs beside what
+  /// the pane shows counts too.
+  var activeLoad: Int? { table.activeLoad ?? table.asideLoad }
 
-  /// Makes a handle. The caller checked `hasRoom` before it changed anything.
-  func begin(_ kind: RemoteHandleTable.Kind) -> Int? {
-    table.open(kind)
+  /// Makes a handle. The caller checked `hasRoom` before it changed anything. A held handle
+  /// belongs to content that loads beside what the pane shows, and `settleLoad` never ends it.
+  func begin(_ kind: RemoteHandleTable.Kind, held: Bool = false) -> Int? {
+    table.open(kind, held: held)
   }
 
   /// Ends a handle and answers every wait on it.

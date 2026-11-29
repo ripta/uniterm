@@ -32,8 +32,10 @@ import UniformTypeIdentifiers
 /// reloads again. A reload reads the stored path alone and never follows the bookmark, since
 /// an editor's save can move the path away for a moment.
 ///
-/// An open the user chooses, from the panel or a drop, asks `checkSource` first. A file that cannot
-/// be opened then leaves the pane's source alone.
+/// A file the user chooses, from the panel or a drop, and a file or Markdown a program sends,
+/// loads beside the document on screen. The pane swaps only once the new content has loaded, so
+/// content that fails leaves the pane's document and its saved description alone. The standby
+/// Markdown page renders the new page while the old one stays in view.
 @MainActor
 public final class TextViewerApplet: Applet, SourceReplacing {
   public let typeID = TextViewerDescription.typeID
@@ -70,6 +72,22 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private(set) var record: TextViewerDescription
   private var opening: Task<Void, Never>?
   private var openGeneration = 0
+
+  /// The content loading beside the document on screen, and the task that returns when it
+  /// commits. A later load supersedes the one running. The generation tells a task whether it is
+  /// still the current one.
+  var aside: TextAside?
+  var asideTask: AsideLoad?
+  var asideGeneration = 0
+
+  /// The Markdown page that renders the next document while the pane shows the last one. Loads
+  /// that follow each other reuse it.
+  var standby: MarkdownView?
+
+  /// The longest a Markdown page may take to report that it rendered. A page whose script hangs
+  /// never reports, and the load would stay up until the user chose another file. A large
+  /// document renders in a few seconds, so the bound is generous. Tests shorten it.
+  var asideRenderBound = Duration.seconds(60)
 
   /// The Markdown a program sent, while it shows.
   private var inline: InlineContent?
@@ -129,23 +147,23 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// when the document arrived, so a restore and a fresh open could differ.
   private var scrollsToTop = false
   private(set) var closed = false
-  private var palette = ThemePalette.latte
+  var palette = ThemePalette.latte
   private var pageObserver: (any NSObjectProtocol)?
   private let links: LinkHandler
 
   /// The origin of every link question the window asks for this pane. It ends when the pane closes
   /// or shows another document, so an answer never opens a link from a document that is gone.
   private var linkLifetime = LinkLifetime()
-  private let settings: DocumentHelperSettings
+  let settings: DocumentHelperSettings
 
   /// The message the pane shows now, for tests.
   private(set) var messageText: String?
 
   /// How many helper processes this pane has started. A PDF pane starts none.
-  private(set) var helperStarts = 0
+  var helperStarts = 0
 
   /// The helper decoding now, if one is.
-  var activeHelperProcessID: pid_t? { job?.processID }
+  var activeHelperProcessID: pid_t? { job?.processID ?? aside?.helper?.processID }
 
   /// How many characters the shown RTF or Word document holds.
   private(set) var textLength: Int?
@@ -313,15 +331,6 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// the disk, so a missing or unreadable file shows its message in the pane.
   public func replaceSource(with file: URL, startDirectory: String) throws {
     replace(with: file, startDirectory: startDirectory, sentByProgram: false)
-  }
-
-  /// Shows a file a program sent. Its Markdown images resolve against no folder, as inline
-  /// Markdown does. The flag stays until the pane takes another source, so a reload of the file
-  /// keeps it.
-  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad? {
-    replace(with: file, startDirectory: startDirectory, sentByProgram: true)
-
-    return nil
   }
 
   private func endLinkQuestions() {
@@ -516,7 +525,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// True while a load that has not shown its document runs: a file read or decode, or a Markdown
   /// page still rendering. A scroll or find then has nothing settled to act on.
   var loadInFlight: Bool {
-    if opening != nil { return true }
+    if opening != nil || aside != nil { return true }
 
     if case .markdown = content.body, let view = content.markdownView, !view.isRendered {
       return true
@@ -640,7 +649,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   }
 
   /// What the pane says, and the code a waiting command gets, for a PDF that did not load.
-  private static func failure(
+  static func failure(
     of error: PDFLoadError, fileName name: String, limits: TextViewerLimits
   )
     -> (String, RemoteFailure)
@@ -662,7 +671,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   /// What the pane says, and the code a waiting command gets, for a file that could not be read in
   /// full.
-  private static func failure(
+  static func failure(
     of error: FileReadError, fileName name: String, format: TextFormat, limits: TextViewerLimits
   ) -> (String, RemoteFailure) {
     switch error {
@@ -671,64 +680,6 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
     case .tooLarge(_, let bytes, _):
       return (limits.tooLargeMessage(fileName: name, bytes: bytes, format: format), .tooLarge)
-    }
-  }
-
-  /// Finds `file` and reads it the way a load does, as far as the pane's failures go: its format,
-  /// its size, and whether PDFKit or the file system accepts it. It drops what it read. The page
-  /// and the saved path stay as they were. A document that only the helper's decode or the
-  /// Markdown page rejects still shows that in the pane after the swap.
-  public func checkSource(_ file: URL, startDirectory: String) async throws {
-    let limits = settings.limits
-    let name = file.lastPathComponent
-
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
-    case .failure(let error):
-      throw SourceCheckFailure(error.errorDescription ?? "The file could not be opened.")
-
-    case .success(let resolved):
-      let found = resolved.file
-      let format = TextFormatRule.format(of: found)
-      var failure: (String, RemoteFailure)?
-
-      switch format {
-      case .pdf:
-        if case .failure(let error) = await PDFLoading.load(
-          path: found.path, limit: limits.maxPDFBytes)
-        {
-          failure = Self.failure(of: error, fileName: name, limits: limits)
-        }
-
-      case .rtf, .word97, .wordXML:
-        switch await Self.openForHelper(path: found.path) {
-        case .failure(let error):
-          failure = (error.errorDescription ?? "The file could not be opened.", .unreadable)
-
-        case .success(let opened):
-          if opened.size > limits.fileLimit(for: format) {
-            failure = (
-              limits.tooLargeMessage(fileName: name, bytes: opened.size, format: format), .tooLarge
-            )
-          }
-        }
-
-      case .markdown:
-        if case .failure(let error) = await MarkdownLoading.load(
-          path: found.path, limit: limits.maxMarkdownBytes, sentByProgram: false)
-        {
-          failure = Self.failure(of: error, fileName: name, format: format, limits: limits)
-        }
-
-      case .unsupported(let description):
-        failure = (
-          TextFormatRule.unsupportedMessage(fileName: name, description: description),
-          .unsupported
-        )
-      }
-
-      try Task.checkCancellation()
-
-      if let failure { throw SourceCheckFailure(failure.0) }
     }
   }
 
@@ -838,7 +789,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   }
 
   @concurrent
-  private static func openForHelper(path: String) async -> Result<
+  static func openForHelper(path: String) async -> Result<
     OpenedDocumentFile, SourceAccessError
   > {
     OpenedDocumentFile.open(path: path)
@@ -898,12 +849,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     setContents(.empty)
 
     if content.markdownView !== view {
-      view.onRendered = { [weak self] in self?.markdownRendered() }
-      view.onFailed = { [weak self] reason in self?.markdownFailed(reason) }
-      view.onTerminated = { [weak self] in self?.markdownTerminated() }
-      view.onLink = { [weak self] url in self?.links.handle(url) }
-      view.onFindAction = { [weak self] action in self?.perform(action) }
-
+      attach(view)
       content.install(markdown: view)
       view.apply(palette)
     }
@@ -923,6 +869,15 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     view.show(document: document, anchor: start)
     refresh()
     settleLoad()
+  }
+
+  /// Gives the pane's callbacks to a Markdown page that is about to be the one it shows.
+  private func attach(_ view: MarkdownView) {
+    view.onRendered = { [weak self] in self?.markdownRendered() }
+    view.onFailed = { [weak self] reason in self?.markdownFailed(reason) }
+    view.onTerminated = { [weak self] in self?.markdownTerminated() }
+    view.onLink = { [weak self] url in self?.links.handle(url) }
+    view.onFindAction = { [weak self] action in self?.perform(action) }
   }
 
   private func markdownRendered() {
@@ -1015,6 +970,95 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     finder.documentReady()
     remote.settleLoad(.loaded)
     settleLoad()
+  }
+
+  /// The content has loaded, so the pane takes it in place of what it showed. This is the only
+  /// place an aside load changes the pane, and it runs in the turn that found the content loaded.
+  /// What a replace cleared when it began clears here: the description, the watch, the link
+  /// questions, and the program waits on the file that goes.
+  func commit(_ job: TextAside, _ loaded: AsideContent, resolved: ResolvedSource?) {
+    aside = nil
+    asideTask = nil
+    job.helper = nil
+    job.committed = true
+
+    startLoad(origin: .user)
+    endLinkQuestions()
+    unwatch()
+    fileGone = false
+    keepsRender = false
+    restoreWaitsForStart = false
+    restoredInline = nil
+
+    switch job.source {
+    case .file(let file, let startDirectory, let sent):
+      sentByProgram = sent
+      record = TextViewerDescription(
+        startDirectory: startDirectory, path: file.path, sidebarShown: record.sidebarShown)
+      record.bookmark = resolved?.bookmark
+      describesFromRecord = false
+
+      watcher = job.watcher
+      watchedPath = file.path
+      watchedExists = true
+      job.watcher = nil
+
+    case .inline(let text):
+      sentByProgram = false
+      describesFromRecord = false
+      record.path = nil
+      record.bookmark = nil
+      record.anchor = nil
+      record.inlineContent = true
+      inline = InlineContent(text: text)
+    }
+
+    switch loaded {
+    case .pdf(let document):
+      closeStandby()
+      show(pdf: document, anchor: nil)
+
+    case .text(let text, let contents):
+      closeStandby()
+      show(text: text, contents: contents, anchor: nil)
+
+    case .markdown(let view):
+      standby = nil
+      showRendered(markdown: view)
+    }
+
+    if let handle = job.handle { remote.settle(handle, .loaded) }
+
+    if let change = job.change { fileChanged(change) }
+  }
+
+  /// Shows a Markdown page that has rendered already, in place of what the pane showed. The page
+  /// it replaces closes.
+  private func showRendered(markdown view: MarkdownView) {
+    opening = nil
+    messageText = nil
+    textLength = nil
+    loadSucceeded()
+    content.pdfView.document = nil
+    content.textView.textStorage?.setAttributedString(NSAttributedString())
+    finder.documentChanged()
+    setContents(.empty)
+
+    attach(view)
+
+    let heldKeyboard = content.promote(standby: view)
+
+    view.apply(palette)
+    content.show(.markdown)
+
+    if heldKeyboard { view.focusPage() }
+
+    pendingAnchor = nil
+    scrollsToTop = false
+    anchorApplied = true
+    describesFromRecord = false
+
+    markdownRendered()
   }
 
   /// Puts a restored anchor in place once the view has a size to lay out in. A pane restored while
@@ -1328,6 +1372,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     events.close()
     unwatch()
     cancelLoad()
+    supersedeAside()
+    closeStandby()
     finder.documentChanged()
     content.removeMarkdown()
 
@@ -1374,6 +1420,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   public func apply(_ palette: ThemePalette) {
     self.palette = palette
     content.apply(palette)
+    standby?.apply(palette)
   }
 
   public func describe() -> AppletDescription {
@@ -1392,7 +1439,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   // MARK: Display
 
-  private func refresh() {
+  func refresh() {
     guard !closed else { return }
 
     updateSidebar()
@@ -1458,6 +1505,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
         AppletSegment(
           symbolName: "exclamationmark.triangle", text: "Moved or deleted", style: .warning))
     }
+
+    if let file = aside?.file { segments.append(.opening(file)) }
 
     return segments
   }

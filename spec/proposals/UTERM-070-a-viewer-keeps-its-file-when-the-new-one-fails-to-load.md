@@ -177,10 +177,10 @@ today moves to the commit: the data viewer's session close, the text viewer's un
 mark of a program's sent file, the
 image viewer's cleared image, and the map's forgotten document and removed pins. (autonomous)
 
-- Text viewer: a PDF or a helper-decoded document commits when its read or decode finishes, through the reload path's
-  kept render. Markdown commits when the page reports it rendered. When the pane already shows Markdown, the aside load
-  renders into a second Markdown view, and the old view closes at the commit. The pane's one Markdown view cannot hold
-  the old page, since it starts loading the new one at once.
+- Text viewer: a PDF or a helper-decoded document commits when its read or decode finishes, and the old render stays on
+  screen until then. Markdown commits when the page reports it rendered. When the pane already shows Markdown, the
+  aside load renders into a second Markdown view, and the old view closes at the commit. The pane's one Markdown view
+  cannot hold the old page, since it starts loading the new one at once. Amended 2026-11-29; see Decision Log.
 - Image viewer: the helper opens the new source beside the shown one, and the decode runs at display priority. A single
   file commits at its first decoded frame. A folder commits once its scan finds a first image. A folder with no images
   is its failure. A damaged first member then shows its own failure inside the committed folder, as today.
@@ -422,9 +422,10 @@ warning is a guess. See the Decision Log. UI tests for the coordinator: ImageVie
 
 ### M3: The text viewer loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A PDF or a helper-decoded document commits when its read or decode finishes, through the reload path's kept render
+- A PDF or a helper-decoded document commits when its read or decode finishes, and the old render stays on screen until
+  then. Amended 2026-11-29; see Decision Log.
 - Markdown over Markdown renders into a second Markdown view, which takes over when the page reports it rendered. The
   old view closes then. A render that fails keeps the old page
 - A failed chosen open posts a warning that names the chosen file, not the reload notice. Inline content the pane
@@ -440,12 +441,55 @@ warning is a guess. See the Decision Log. UI tests for the coordinator: ImageVie
 - A failed chosen open never reports a program's pending `wait` as superseded while that program's content stays on
   screen
 - A test per format opens a good file, swaps in one that fails in the full load, and checks the old content, the
-  description, and the warning. RTF and Word use a file the helper rejects. PDF uses a file that changes between
-  today's check and the load. Markdown uses an injected render failure. Each fails on today's code
+  description, and the warning. RTF and Word use a file the helper rejects. PDF sends a file that cannot be parsed,
+  since a sent file had no check to pass. Markdown uses an injected render failure. Each fails on today's code.
+  Amended 2026-11-29; see Decision Log.
 - Whether the pane shows a program's sent file changes only at the commit, so a failed open never changes how the kept
   page resolves its images
 - A test sends a good Markdown file, then sends one whose render fails, and checks the old page, the description, the
   warning, and that the first sent file is still on disk. It fails on today's code
+
+**As built:**
+
+The text viewer adopts the aside load. A file the user chooses, a drop, a file a program sends, and a program's
+`show-markdown` all start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new
+pane, a restore, a reload, and a file-watch change. The text viewer's own check is gone, so each chosen file is read
+once. The shared default for `checkSource` stays until the data viewer is converted.
+
+Nothing on screen, in the description, or in a pending command changes until the commit. A file loads off the main
+thread the way the in-place load does, under its own watch on the new file. The watch starts before the read, and a
+change it sees before the commit applies once the pane shows the file. A PDF commits once it is parsed. An RTF or Word
+file commits once the helper's reply is decoded, under a helper of its own that a supersede or a close ends. Markdown
+renders in a standby page. The pane keeps that page below every other view, in the window and not hidden, with no
+opacity and no hit testing. It refuses the keyboard and stays out of the key-view loop, so Tab never lands on it. A
+test proves it is not hidden and not under a hidden view, the half of WebKit's visibility the pane controls. The other
+half is the window's occlusion. A package test run in a session whose window is not on screen cannot prove that a page
+reports `visibilityState` visible, since every page reports hidden there. That test compares the standby with a shown
+page and skips when the shown one is hidden. In a session with a screen it asserts visible. The page commits when it
+reports it rendered, and then replaces the pane's page, which closes. The new page takes the keyboard when the old page
+held it, and not when the user had moved to another control. A render that does not report within 60 seconds fails the
+load with a message that the page took longer than uniterm allows, under the render-failed code. The bound is a
+property that tests shorten. A page that reports a failure, or whose web
+content process ends, fails the load and goes. A run of loads reuses one standby page. It closes when the load that
+used it fails, when a file of another format commits, and when the pane closes. A page that renders a document no
+longer wanted is told apart by the generation it names.
+
+The commit does what a replace cleared before. It saves the new description, ends the old file's watch and link
+questions, takes the new watch, and supersedes the program waits on loads of the file that goes. Whether the pane shows
+a program's sent file moves at the commit too, so a failed send never changes how the kept page finds its images. A
+reload or a file-watch change on the old file runs in place beside the aside load and neither drops nor commits it.
+Inline content the pane showed keeps its text for Reload until a commit replaces it. The status bar reads "Opening
+<file>" while a file loads aside, and a scroll or a find is busy while any aside load runs.
+
+A program's `show-markdown` answers at once with a handle that stays held until its page commits. A held handle is not
+the pane's running load, so a reload, a file-watch change, or a commit of a file never settles it. A failed render
+fails only that handle, and its reply is never redacted by the scope of the file the pane keeps, since the content is
+the caller's own. A later load supersedes the held handle at once. A failed `show-markdown` also posts a warning, which
+is a guess. See the Decision Log. A sent file's load returns its task to the script host as M1 built it, wrapped so
+that its failure warns once.
+
+The page's own failure message stands in for a render that fails in tests, since the page's script throws only on a
+document it cannot fetch. UI tests for the coordinator: TextViewerUITests and FileOpenUITests.
 
 ### M4: The data viewer loads aside, and the checks are removed
 
@@ -595,6 +639,28 @@ warning is a guess. See the Decision Log. UI tests for the coordinator: ImageVie
   the helper drops the oldest other one, and the client mirrors the rule. Before, a first build amended the check to
   "The open never takes the shown source's place", which any open with a new ID satisfied. That amendment is reverted.
   The wire is at version 0, so the message changed in place.
+- 2026-11-29: M3 check text amended, as a run best guess. (autonomous) It said "PDF uses a file that changes between
+  today's check and the load" and "through the reload path's kept render". The text viewer's check and its load read a
+  PDF with one reader, so once the check is gone no file can fail only at the load, and today's code has no window to
+  change a file in. The test now sends a PDF that cannot be parsed. A sent file had no check, so today's code replaces
+  the pane at once and the test fails there. A chosen PDF that cannot be parsed has a guard test. It passes on today's
+  code, since today's check reads it. The aside load is its own load and does not use the reload path's kept render, so
+  the check now says the old render stays on screen until the commit. The decision's matching text in "How each viewer
+  holds two loads" said the same, and now says the same as the check.
+- 2026-11-29: M3 review. The standby page first stood in the window with no refusal of the keyboard, and the commit left
+  the keyboard on the closed page. Both are fixed, and tests failed first: the keyboard stayed on the window after a
+  commit, and the standby took the keyboard through a direct focus and through Tab. The render was unbounded, and a
+  page that never reports left "Opening <file>", the busy answer, and a held handle up. It is bound now, and a test
+  with a page that never reports failed first. The standby's visibility is proven for the view hierarchy, which a
+  hidden standby failed. It is not proven for the page's own report in a session without a screen. No decision text
+  changes. A held handle follows the rule every text handle follows: a handle is the pane's, any caller the pane's
+  authority admits reads it, and redaction follows the reader's scope. A held handle's failures carry only fixed page
+  codes, never anything from a file, so no reader learns more.
+- 2026-11-29: M3 run best guesses. A failed `show-markdown` posts a warning on the status bar, as a failed `show` does,
+  since the old page stays and the user would otherwise see nothing. (autonomous, addition) The standby page sits
+  below the pane's other views with no opacity and no hit testing, and not hidden, so that it renders at a visible
+  page's pace. That pace is not measured. A pane with no document still loads
+  aside, and its failure is a status bar warning with the pane unchanged. (autonomous)
 - 2026-11-29: M2 run best guesses. A failed `show` posts the warning a drop posts, since the old image stays and the
   user would otherwise see nothing. (autonomous, addition) A pane with no image still loads aside, so its failure is a
   status bar warning and the pane stays empty. The aside decode takes a waiting slot only when it is empty or holds a

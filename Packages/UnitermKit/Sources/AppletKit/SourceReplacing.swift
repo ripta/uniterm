@@ -81,7 +81,13 @@ extension SourceReplacing {
       return nil
     }
 
-    return Task { @MainActor [weak self] in
+    return warningOnFailure(of: load, for: file)
+  }
+
+  /// Wraps a sent file's aside load so its failure posts the pane's warning once, from the pane's
+  /// side. A load a later one superseded says nothing, even when it also threw.
+  public func warningOnFailure(of load: AsideLoad, for file: URL) -> AsideLoad {
+    Task { @MainActor [weak self] in
       do {
         try await load.value
       } catch let error as CancellationError {

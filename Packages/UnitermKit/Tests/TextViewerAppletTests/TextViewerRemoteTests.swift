@@ -255,10 +255,10 @@ final class TextViewerRemoteTests: XCTestCase {
     release.finish()
     await swap.value
 
-    for _ in 0..<50 { await Task.yield() }
+    let shown = await Harness.eventually { rig.applet.record.inlineContent }
 
+    XCTAssertTrue(shown)
     XCTAssertNil(rig.applet.record.path, "the chosen file replaced the program's text")
-    XCTAssertTrue(rig.applet.record.inlineContent)
 
     rig.applet.close()
   }

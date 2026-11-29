@@ -69,6 +69,11 @@ public struct RemoteHandleTable: Sendable, Equatable {
     public let kind: Kind
     public var outcome: RemoteOutcome?
 
+    /// True for the load of Markdown a program sent, while it loads beside what the pane shows.
+    /// The content is the caller's own, so a reply about it is never redacted by the scope of the
+    /// file the pane keeps showing.
+    public var isHeld = false
+
     public var isSettled: Bool { outcome != nil }
   }
 
@@ -79,6 +84,11 @@ public struct RemoteHandleTable: Sendable, Equatable {
   /// The handle of the load that is running now, if a command started it.
   public private(set) var activeLoad: Int?
 
+  /// The handle of a program's content that loads beside what the pane shows, while it does. A
+  /// reload or a file's own load never settles it. Only its own commit, failure, or a later load
+  /// of the same kind does.
+  public private(set) var asideLoad: Int?
+
   private var nextID = 1
 
   public init() {}
@@ -88,8 +98,9 @@ public struct RemoteHandleTable: Sendable, Equatable {
     entries.count < Self.capacity || entries.contains { $0.isSettled }
   }
 
-  /// Makes a handle. Returns nil when the table is full of handles still running.
-  public mutating func open(_ kind: Kind) -> Int? {
+  /// Makes a handle. Returns nil when the table is full of handles still running. A held handle
+  /// is a load that runs beside what the pane shows, so it does not become `activeLoad`.
+  public mutating func open(_ kind: Kind, held: Bool = false) -> Int? {
     if entries.count >= Self.capacity {
       guard let oldest = entries.firstIndex(where: { $0.isSettled }) else { return nil }
 
@@ -99,9 +110,15 @@ public struct RemoteHandleTable: Sendable, Equatable {
     let id = nextID
 
     nextID += 1
-    entries.append(Entry(id: id, kind: kind, outcome: nil))
+    entries.append(Entry(id: id, kind: kind, outcome: nil, isHeld: held))
 
-    if kind == .load { activeLoad = id }
+    if kind == .load {
+      if held {
+        asideLoad = id
+      } else {
+        activeLoad = id
+      }
+    }
 
     return id
   }
@@ -120,6 +137,8 @@ public struct RemoteHandleTable: Sendable, Equatable {
 
     if activeLoad == id { activeLoad = nil }
 
+    if asideLoad == id { asideLoad = nil }
+
     return true
   }
 
@@ -132,8 +151,10 @@ public struct RemoteHandleTable: Sendable, Equatable {
   ///
   /// A reply for a caller that may not see the pane's file carries no detail from it. A finished
   /// find or scroll answers `done` with nothing else, and every failure answers `unreadable`, so
-  /// the caller cannot tell a missing file from a large one or a locked one.
+  /// the caller cannot tell a missing file from a large one or a locked one. A held handle is
+  /// about the caller's own content, so it is never redacted.
   public static func reply(for entry: Entry, redacted: Bool = false) -> JSONValue {
+    let redacted = redacted && !entry.isHeld
     var fields: [String: JSONValue] = [:]
 
     switch entry.outcome {

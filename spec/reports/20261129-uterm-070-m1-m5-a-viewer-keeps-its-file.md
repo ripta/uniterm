@@ -130,7 +130,64 @@ The row's base is "Mark UTERM-047 implemented and move its finished row to histo
 
 ## UTERM-070 M3
 
-Not started.
+### What was built
+
+- The text viewer loads a chosen, dropped, sent, or `show-markdown` file aside. A PDF or a helper-decoded document
+  commits when its read or decode finishes. Markdown over Markdown renders into a standby page that takes over when it
+  reports rendered, and the old page closes then. A failure keeps the old content and warns with the chosen file's
+  name.
+- The standby page stays in the window, unhidden at alpha 0, with no hit testing. It never takes the keyboard or joins
+  the Tab order. A run of `show-markdown` calls reuses one standby page.
+- When the old page held the keyboard, the new page takes it at the commit.
+- A standby render that never reports ends at a 60-second bound, so "Opening <file>" always clears. The standby's web
+  content process ending fails the load.
+- A Reload or a file-watch change of the old file during an aside load neither drops nor commits it. Whether the pane
+  shows a program's sent file changes only at the commit.
+- A failed `show-markdown` keeps the old page and fails only its own handle. Its reply carries only a fixed page code,
+  so a reader outside the kept file's scope gets the same reply as one inside it.
+
+### Best guesses
+
+- The PDF per-format test's premise, a file that changes between today's check and the load, is gone with the check,
+  as with M1's map. The test sends an unparsable PDF instead, which today's code replaces at once. Amended.
+- The wording "through the reload path's kept render" was amended in the check and in an autonomous decision bullet.
+  The aside is its own load.
+- A failed `show-markdown` posts a warning, as M2's `show` does. Tagged as an addition.
+- Scroll and find answer busy while any aside load runs, as they did during any load before.
+- Handles are pane-wide in both viewers: any caller the dispatcher admits can wait on a handle ID. No ownership rule
+  exists to follow.
+
+### Review
+
+- Reviewer: the standby's lifecycle, stale-render guards, the sent-file image rule, and M1's warning path were
+  confirmed by trace.
+  - PLAUSIBLE, confirmed and fixed: when Markdown replaced Markdown, the window took the keyboard from the closed page.
+    `testTheNewPageTakesTheKeyboardFromTheOldOneOnlyWhenTheOldOneHeldIt` failed first.
+  - PLAUSIBLE, confirmed and fixed: the invisible standby could take the keyboard and sat in the Tab order. WebKit
+    takes the keyboard past `acceptsFirstResponder`, so the standby refuses `becomeFirstResponder` too.
+    `testTheStandbyPageNeverBecomesFirstResponderOrAKeyView` failed twice first.
+  - PLAUSIBLE, confirmed and fixed: a page that never reports kept the load up forever.
+    `testAPageThatNeverReportsEndsTheLoadAtTheBound` hung until the runner killed it, before the bound.
+  - Partly proven: "renders at the pace of a visible one". The view-hierarchy half is proven: the standby is as
+    visible to WebKit as a shown page, and the test failed with a hidden standby. The page-script half could not be
+    proven. In the package test process every page, a fully shown one included, reports `visibilityState` hidden. That
+    test skips when the shown page reports hidden. Rendering pace is not measured.
+  - Fixed: tests for a held handle across a reload and a file change, for a superseded standby then another format's
+    failure, and a process-end test that asserts its kill instead of skipping.
+- adr-impact: consistent with ADR-04, ADR-05, ADR-07, ADR-08, ADR-09, and ADR-11. A question under ADR-14 about who
+  may read a held handle came back with no rule to follow and no leak.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package`: 3970 tests, 10 skipped, 0 failures, after the fixes. The first full run had 3
+  failures in `ProcessReaperTests`, which passed alone and is logged as a potential flake.
+- `caffeinate -dimsu make test-app-select` on `TextViewerUITests` and `FileOpenUITests` before the review fixes: 26
+  tests, 0 failures. After the fixes: 26 tests, 0 failures.
+
+### Left to the user
+
+- That a standby Markdown page renders as fast as a visible one, in the running app.
 
 ## UTERM-070 M4
 
