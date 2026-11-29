@@ -37,7 +37,7 @@ final class LayoutRequestTests: XCTestCase {
   ) async throws -> [NodeID] {
     let caller = who ?? fixture.caller
     let target = ScriptPaneReference(
-      window: caller.window, pane: (anchor ?? caller.pane).rawValue)
+      window: caller.window!, pane: (anchor ?? caller.pane!).rawValue)
     let reply = try await fixture.scripting.requestLayout(
       anchor: .pane(target), layout: layout, caller: caller, stillAllowed: stillAllowed)
 

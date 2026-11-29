@@ -232,6 +232,157 @@ final class LayoutUITests: UnitermUITestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran")
   }
 
+  /// Catches a Close button that runs the program or leaves its pane behind. Clicking Close on a
+  /// restored program pane closes that pane, keeps the shell pane beside it, and runs nothing.
+  func testCloseOnARestoredProgramPaneClosesItWithoutRunning() throws {
+    let marker = layoutDirectory.appendingPathComponent("ran")
+    try FileManager.default.createDirectory(at: layoutDirectory, withIntermediateDirectories: true)
+
+    let program =
+      #"{"type":"terminal","version":1,"payload":{"mode":"program","command":"/usr/bin/touch \#(marker.path)","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(program)}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let prompt = window.descendants(matching: .any)
+      .matching(identifier: "terminal-run-prompt").firstMatch
+
+    XCTAssertTrue(prompt.appears(timeout: 20), "the Run prompt never showed")
+    XCTAssertEqual(paneGroups(in: window).count, 2)
+
+    let shot = XCTAttachment(screenshot: prompt.screenshot())
+    shot.name = "run-prompt-with-close"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    window.buttons.matching(identifier: "terminal-run-close-button").firstMatch.click()
+
+    XCTAssertTrue(prompt.disappears(timeout: 10), "the program pane stayed open")
+    XCTAssertEqual(paneGroups(in: window).count, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "the command ran")
+  }
+
+  /// Catches a crash guard that never reaches the app, or one that loses the layout. The marker
+  /// says three launches in a row never finished. The next launch opens one default window, keeps
+  /// the saved layout aside byte for byte, tells the user, and clears the marker once it finishes.
+  func testALaunchAfterThreeUnfinishedOnesKeepsTheLayoutAsideAndSaysSo() throws {
+    let saved = """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(shellDescription)}}]}}]}
+      """
+    try plantLayout(saved)
+
+    let marker = layoutDirectory.appendingPathComponent("launch.marker")
+    try Data("3\n".utf8).write(to: marker)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    XCTAssertEqual(paneGroups(in: window).count, 1, "the saved split was restored")
+
+    let message = window.staticTexts["status-message"]
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("did not finish starting 3 times in a row") },
+      "the keep-aside warning never showed")
+
+    let kept = try FileManager.default.contentsOfDirectory(atPath: layoutDirectory.path)
+      .filter { $0.hasPrefix("layout.aside-") }
+    XCTAssertEqual(kept.count, 1, "the layout was not kept aside")
+    XCTAssertEqual(
+      try String(contentsOf: layoutDirectory.appendingPathComponent(kept[0]), encoding: .utf8),
+      saved)
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { !FileManager.default.fileExists(atPath: marker.path) },
+      "the marker survived a launch that finished")
+  }
+
+  /// Catches a crash that loses the layout or counts as a failed launch. A second window is
+  /// opened, the debounced save writes it, and the app is killed with no quit. The relaunch opens
+  /// both windows and keeps nothing aside.
+  func testAKilledAppRestoresItsLastSavedLayout() throws {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    app.typeKey("n", modifierFlags: .command)
+    _ = waitForTerminal(in: app, window: 2)
+
+    let layout = layoutDirectory.appendingPathComponent("layout.json")
+    let saved = pollUntil(timeout: 15) {
+      (try? String(contentsOf: layout, encoding: .utf8))?
+        .components(separatedBy: #""frame""#).count == 3
+    }
+    XCTAssertTrue(saved, "the second window was never saved")
+
+    app.terminate()
+
+    let relaunched = launchApp()
+    _ = waitForTerminal(in: relaunched)
+    _ = waitForTerminal(in: relaunched, window: 2)
+
+    XCTAssertEqual(
+      relaunched.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main-window'")).count,
+      2, "the windows saved before the crash did not come back")
+
+    let kept = try FileManager.default.contentsOfDirectory(atPath: layoutDirectory.path)
+      .filter { $0.hasPrefix("layout.aside-") }
+    XCTAssertEqual(kept, [], "a crash after launch was counted as a failed launch")
+  }
+
+  /// Catches a second instance that restores or saves the first one's layout, or that hides the
+  /// fact. The test holds the layout lock, as a running uniterm would. The app opens one default
+  /// pane, marks each of its windows, and leaves the layout file's bytes alone through a quit.
+  func testASecondInstanceNeitherRestoresNorSavesTheLayout() throws {
+    let saved = """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":600},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shellDescription)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(shellDescription)}}]}}]}
+      """
+    try plantLayout(saved)
+
+    let lock = open(
+      layoutDirectory.appendingPathComponent("layout.lock").path, O_RDWR | O_CREAT, 0o600)
+    XCTAssertGreaterThanOrEqual(lock, 0)
+    XCTAssertEqual(flock(lock, LOCK_EX | LOCK_NB), 0, "the test could not take the lock")
+    defer { close(lock) }
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    XCTAssertEqual(paneGroups(in: window).count, 1, "the second instance restored the layout")
+    XCTAssertTrue(
+      window.descendants(matching: .any)["status-window-layout-not-saved"].appears(timeout: 10),
+      "the first window does not say its layout is not saved")
+
+    app.typeKey("n", modifierFlags: .command)
+    _ = waitForTerminal(in: app, window: 2)
+
+    XCTAssertTrue(
+      mainWindow(2, in: app).descendants(matching: .any)["status-window-layout-not-saved"]
+        .appears(timeout: 10),
+      "a new window does not say its layout is not saved")
+
+    app.typeKey("q", modifierFlags: .command)
+    XCTAssertTrue(app.wait(for: .notRunning, timeout: 15))
+
+    XCTAssertEqual(
+      try String(
+        contentsOf: layoutDirectory.appendingPathComponent("layout.json"), encoding: .utf8),
+      saved, "the second instance wrote the layout")
+  }
+
   /// A window saved on a screen that is gone opens on the screens that exist now.
   func testAWindowSavedOffscreenOpensOnAVisibleScreen() throws {
     try plantLayout(

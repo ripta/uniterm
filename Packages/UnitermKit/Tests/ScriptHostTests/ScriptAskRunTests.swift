@@ -604,18 +604,28 @@ final class ScriptAskRunTests: XCTestCase {
     XCTAssertEqual(calls.last, .discardForm(form: 9))
   }
 
-  /// Catches a caller bound to no pane that is refused with another status than a refusal. The app
-  /// reached and said no, so the status is 77, with the way to grant a pane in the message.
-  func testACallerBoundToNoPaneIsRefusedWithTheRefusedStatus() async throws {
+  /// Catches a command that runs in no tab being refused with another status than a refusal once
+  /// the user denies it. It waits on the external sheet, and a denial is a refusal with status 77.
+  func testACallerBoundToNoPaneWaitsOnTheSheetAndADenialIsTheRefusedStatus() async throws {
     TestSessionRoot.remove(from: host)
 
-    let first = try await finish(try start(kind: "text", ["Name?"]))
+    let asking = Task { try await self.finish(try self.start(kind: "text", ["Name?"])) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review appeared")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    XCTAssertTrue(review.isQuestions)
+
+    let failure = await host.decideReview(review.id, .deny)
+
+    XCTAssertNil(failure)
+
+    let first = try await asking.value
 
     XCTAssertEqual(first.status, 77, first.standardError)
     XCTAssertEqual(first.standardOutput, "")
-    XCTAssertTrue(
-      first.standardError.contains("not running in a uniterm pane"), first.standardError)
-
+    XCTAssertTrue(first.standardError.contains("denied"), first.standardError)
     XCTAssertTrue(windows.askedForms.isEmpty)
   }
 

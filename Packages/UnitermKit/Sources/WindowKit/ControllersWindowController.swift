@@ -360,6 +360,12 @@ public final class ControllersWindowController: NSWindowController {
 
       var lines = [selector, "Approved: \(policy.approved)"]
 
+      if policy.coversExternal {
+        lines.append(
+          "Also covers runs started outside a tab: "
+            + policy.externalScopes.sorted().map(\.kindName).joined(separator: ", "))
+      }
+
       if let versionOf = policy.versionOf {
         lines.append("A version of: \(LaunchApprovalText.escaped(versionOf))")
       }
@@ -381,12 +387,22 @@ public final class ControllersWindowController: NSWindowController {
     case .run(let run):
       let key = run.identity.keyFingerprint.map { "Key fingerprint: \($0)" } ?? "Unsigned"
 
-      return
-        ([
+      let head =
+        run.isDirectClient
+        ? [
+          "Live program \(LaunchApprovalText.escaped(run.name)), which talks to uniterm directly, "
+            + "process \(run.pid)",
+          "Executable code: \(run.identity.version)", "Never trusted: nothing verifies its code",
+          run.approval.displayText, "Powers it asked for:",
+        ]
+        : [
           "Live run of \(LaunchApprovalText.escaped(run.name)) (\(run.identity.controllerID)), "
             + "process \(run.pid)",
           "Version: \(run.identity.version)", key, run.approval.displayText, "Powers it asked for:",
         ]
+
+      return
+        (head
         + run.scopes.sorted().flatMap {
           ControllerReviewText.permissionLines(
             for: $0, prefix: "  ", suffix: run.standing.contains($0) ? "" : ", asks each time",

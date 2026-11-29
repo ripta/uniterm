@@ -15,7 +15,6 @@ public final class PendingRequestsIndicator {
   enum Key: Hashable {
     case review(UInt64)
     case undeclaredReview(UInt64)
-    case request(UInt64)
     case launch(UInt64)
     case question(UInt64)
   }
@@ -57,11 +56,6 @@ public final class PendingRequestsIndicator {
     }
   }
 
-  /// The bar has one line, so a program is named by its file name. The panel shows the full path.
-  static func sentence(for request: ScriptHost.PendingRequest) -> String {
-    "\(request.shortProgramLabel), PID \(request.pid), asks for a pane."
-  }
-
   /// The panel's waiting rows, in the panel's order, each with the words its row shows.
   func waitingItems() -> [Item] {
     let host = scriptHost()
@@ -78,10 +72,6 @@ public final class PendingRequestsIndicator {
         sentence: "\(review.name) declares nothing and waits for review.")
     }
 
-    let requests = (host?.allPendingRequests() ?? []).map { request in
-      Item(key: .request(request.id), sentence: Self.sentence(for: request))
-    }
-
     let launches = windows.launchAuthority.requests.map { request in
       Item(
         key: .launch(request.id),
@@ -93,6 +83,6 @@ public final class PendingRequestsIndicator {
       Item(key: .question(row.id), sentence: "\(row.subject) asks: \(row.title).")
     }
 
-    return reviews + undeclared + requests + launches + questions
+    return reviews + undeclared + launches + questions
   }
 }

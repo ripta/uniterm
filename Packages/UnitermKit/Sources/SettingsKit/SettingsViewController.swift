@@ -58,7 +58,7 @@ final class SettingsViewController: NSViewController {
       identifier: "search-engine-control", title: \.displayName)
 
     scriptFiles = ChoiceSettingRow(
-      store: store, key: .scriptFileMode, caption: "Script files:",
+      store: store, key: .scriptFileMode, caption: "Scripts and programs:",
       identifier: "script-file-mode-control"
     ) { mode in
       switch mode {

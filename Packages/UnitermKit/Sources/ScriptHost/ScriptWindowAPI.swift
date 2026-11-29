@@ -42,17 +42,61 @@ public struct ScriptCallError: Error, Equatable, Sendable {
   }
 }
 
-/// Who makes a call: the connection, and the pane it acts for. The host derives both from the
-/// connection's binding, never from anything the script sends. A connection acts for one pane.
+/// Where a program's authority starts. Every program has one source, and the host derives it from
+/// the connection, never from anything the script sends.
+public enum ScriptSource: Sendable, Equatable {
+  /// A program that uniterm traced by process ancestry to a terminal tab's shell. It acts for the
+  /// tab's pane. The root is the session root the trace ended at, which the window layer reads to
+  /// find the tab that session belongs to.
+  case tab(window: UInt64, pane: NodeID, root: ProcessIdentity?)
+
+  /// A program uniterm cannot trace to a tab, or one that lost its trace. It has no pane. Its
+  /// window is the one its first pane opened in, and nil until then.
+  case external(window: UInt64?)
+}
+
+/// Who makes a call: the connection, and the source it acts from. The source is a pane for a tab
+/// source, and a window for an external one once its first pane has opened.
 public struct ScriptCaller: Sendable, Equatable {
   public let connection: UInt64
-  public let window: UInt64
-  public let pane: NodeID
+  public let source: ScriptSource
 
-  public init(connection: UInt64, window: UInt64, pane: NodeID) {
+  public init(connection: UInt64, source: ScriptSource) {
     self.connection = connection
-    self.window = window
-    self.pane = pane
+    self.source = source
+  }
+
+  /// A tab source.
+  public init(connection: UInt64, window: UInt64, pane: NodeID, root: ProcessIdentity? = nil) {
+    self.init(connection: connection, source: .tab(window: window, pane: pane, root: root))
+  }
+
+  /// The window the caller acts in. An external caller has none before its first pane opens.
+  public var window: UInt64? {
+    switch source {
+    case .tab(let window, _, _): return window
+    case .external(let window): return window
+    }
+  }
+
+  /// The caller's own pane. Only a tab source has one.
+  public var pane: NodeID? {
+    guard case .tab(_, let pane, _) = source else { return nil }
+
+    return pane
+  }
+
+  /// The session root a tab source was traced to.
+  public var sessionRoot: ProcessIdentity? {
+    guard case .tab(_, _, let root) = source else { return nil }
+
+    return root
+  }
+
+  public var isExternal: Bool {
+    if case .external = source { return true }
+
+    return false
   }
 }
 
@@ -101,9 +145,16 @@ public protocol ScriptWindowAPI: AnyObject {
   /// The caller's authority can end while the directory is checked. `stillAllowed` runs after
   /// that wait and before anything changes, and a throw from it stops the call. The target is
   /// resolved and checked again after it too.
+  ///
+  /// `beside` may be `ownWindow` for a caller that has no source pane. The pane then lands beside
+  /// the caller's own most recent pane in its window. A caller with no window yet gets one by the
+  /// placement of an open with no origin pane. `windowOpened` runs once, with that window, before
+  /// the call returns and with no suspension before it. The host records the caller's window
+  /// there, so a window that closes right after the call cannot be missed.
   func openPane(
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
-    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void
+    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
+    windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue
 
   /// Opens a tab in a pane whose applet has tabs. The directory is where the tab starts, or nil
@@ -166,6 +217,19 @@ public protocol ScriptWindowAPI: AnyObject {
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws
 
+  /// Shows the first form of a program that has no window, which is its first pane. The form lands
+  /// where any open with no origin pane lands: beside the focused pane of the window that was key
+  /// last, or in a new window when none is open or there is no room. A new window is shown without
+  /// being made key, and nothing activates uniterm. `stillAllowed` is read again after the wait
+  /// for a sheet to leave and before anything opens, so a program revoked meanwhile opens
+  /// nothing. `windowOpened` runs with the window before this returns. A program that has a window
+  /// opens its forms with `openForm`, which lands them there.
+  func openFirstForm(
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
+    resolved: @escaping @MainActor (FormOutcome) -> Void
+  ) async throws
+
   /// The requester let go of its form. A form still open ends with nothing submitted, and its tab
   /// stays and says so until the requester's next form reuses it or the user closes it.
   func discardForm(requester key: String, window: UInt64)
@@ -173,9 +237,36 @@ public protocol ScriptWindowAPI: AnyObject {
   /// The requester ended, so its tab goes. A form still open ends with nothing submitted.
   func endForms(requester key: String, window: UInt64)
 
+  /// What the window knows of the tab a terminal session root belongs to, in a pane. The host asks
+  /// as it binds a program to that session. A root with no tab record answers nothing.
+  func tabFacts(ofSessionRoot root: ProcessIdentity, window: UInt64, pane: NodeID) -> ScriptTabFacts
+
   /// The power a call needs besides control of panes, or nil when it needs none or its target
   /// cannot be found. The applet's schema names it for a command, and a layout that seeds a
   /// browser page needs browser navigation. The host asks the user about a power the caller
   /// declared and does not yet hold. The window refuses a power the caller never declared.
   func extraPower(for call: ScriptCall, caller: ScriptCaller) -> ControllerPermission?
+}
+
+/// What the window layer knows of the tab a session started in.
+public struct ScriptTabFacts: Sendable, Equatable {
+  /// The tab's title as the applet reported it. It comes from a program, so the host quotes and
+  /// bounds it before it shows it.
+  public var title: String?
+
+  /// The connection that owns the tab, when a program opened it.
+  public var owner: UInt64?
+
+  public init(title: String? = nil, owner: UInt64? = nil) {
+    self.title = title
+    self.owner = owner
+  }
+}
+
+extension ScriptWindowAPI {
+  public func tabFacts(ofSessionRoot root: ProcessIdentity, window: UInt64, pane: NodeID)
+    -> ScriptTabFacts
+  {
+    ScriptTabFacts()
+  }
 }

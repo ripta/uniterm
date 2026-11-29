@@ -387,5 +387,8 @@ public struct ControllerRun: Sendable, Equatable {
   /// The run's private snapshot.
   public let snapshot: URL
 
+  /// True for a program that talks to the socket directly. Nothing verifies the code it runs.
+  public internal(set) var isDirectClient = false
+
   public var declaresPaneControl: Bool { scopes.contains(.paneControl) }
 }

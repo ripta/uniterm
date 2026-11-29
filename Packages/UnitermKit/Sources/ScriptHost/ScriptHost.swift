@@ -103,24 +103,14 @@ public final class ScriptHost {
   private var held: [PaneKey: Held] = [:]
   private var task: Task<Void, Never>?
 
-  /// The requests of unbound connections that the user has not answered, oldest first. A
-  /// connection holds at most one, so its repeated calls coalesce. Each connection holds one of
-  /// the listener's slots, so the list never passes the listener's limit.
-  private var pendingRequests: [PendingRequest] = []
-
-  /// The most requests that wait at once.
-  static let maxPendingRequests = ScriptListener.maxConnections
-
-  /// The connections whose request the user denied, or whose grant the user revoked. Their calls
-  /// stay refused and are not asked about again. A reconnect is a new connection, so it asks again.
+  /// The connections whose program the user denied or revoked, or whose peer was replaced. Their
+  /// calls stay refused and are not asked about again. A reconnect is a new connection, so it asks
+  /// again.
   private var declined: Set<UInt64> = []
 
   /// The session roots running in each pane, oldest first. A terminal pane holds one per tab. Only
-  /// this table says which pane a root belongs to, so a grant names a pane and gets its root here.
+  /// this table says which pane a root belongs to.
   var paneRoots: [PaneKey: [ProcessIdentity]] = [:]
-
-  /// The grants the user made, by connection. A grant binds one connection to one pane's session.
-  var grants: [UInt64: ExplicitGrant] = [:]
 
   /// REPL helpers that presented a valid token before their pane's session root arrived, by
   /// connection. The attach completes or is refused once the root is known.
@@ -128,7 +118,14 @@ public final class ScriptHost {
 
   /// The connections whose control the user revoked. Their calls stay refused for as long as they
   /// stay connected, even when they still run in a remote-controlled pane.
-  private var revokedControllers: Set<UInt64> = []
+  var revokedControllers: Set<UInt64> = []
+
+  /// What the host keeps for each external program, by connection. It is made when the program is
+  /// first seen to act, and it goes when the connection closes.
+  var externals: [UInt64: ExternalState] = [:]
+
+  /// Where each program started, by connection. Nothing reads it to decide anything.
+  var origins: [UInt64: ProgramOrigin] = [:]
 
   /// A watch on each connection's peer process, by connection. It reports an exec or an exit as
   /// it happens, so a connection whose peer started another executable loses its authority at
@@ -158,6 +155,14 @@ public final class ScriptHost {
 
   /// The directories being resolved, so one change does not start the same work twice.
   var resolvingReadDirectories: Set<String> = []
+
+  /// What each admitted Janet run, file run, or direct client was verified from, by connection. A
+  /// run that loses its link to its tab asks again from it, as an external program.
+  var runArtifacts: [UInt64: KeptRun] = [:]
+
+  /// The programs that talk to the socket directly and that the host holds or reviews, by
+  /// connection. Their calls wait for the user's answer instead of being refused.
+  var directClients: [UInt64: DirectClient] = [:]
 
   /// The snapshot of each Janet run, by connection. It outlives the run's authority, which a revoke
   /// ends, and goes when the connection closes, since the helper may still load from it until then.
@@ -206,6 +211,10 @@ public final class ScriptHost {
   /// The forms every connection opened, by handle.
   var forms = FormSlots()
 
+  /// The most calls one connection may have waiting for the user's answer. The listener lets a
+  /// connection hold this many calls unanswered, so a bound here only guards the list itself.
+  static let maxHeldCalls = ScriptConnection.maxInFlight
+
   /// The calls of connections whose begin waits for the full check of the command, in order. They
   /// run, or are refused, once the check decides what the connection is.
   var heldRequests: [UInt64: [ScriptEvent]] = [:]
@@ -240,8 +249,8 @@ public final class ScriptHost {
   /// The clipboard powers the user allowed for the session of an ordinary script connection.
   var clipboardGrants: [UInt64: Set<ControllerPermission>] = [:]
 
-  /// Runs on every change the panel or the Controllers & Permissions window shows: a request, a
-  /// review, a run, or a remembered policy.
+  /// Runs on every change the panel or the Controllers & Permissions window shows: a review, a
+  /// run, or a remembered policy.
   public let changes = ChangeObservers()
 
   /// Native controller launches, by the process that runs them.
@@ -253,63 +262,15 @@ public final class ScriptHost {
   public var onControllerEnded: ((UInt64) -> Void)?
 
   /// Runs whenever a connection starts or stops acting for a pane: a binding through ancestry, a
-  /// grant, a REPL attach, or any end of one. Pane chrome that names controllers reads them again.
+  /// REPL attach, an approval of an external program, or any end of one. Pane chrome that names
+  /// controllers reads them again.
   public var onControllersChanged: (() -> Void)?
 
-  /// Runs when a request or a grant appears or goes away.
+  /// Runs when a review or a question appears or goes away.
   public var onPendingRequestsChanged: (() -> Void)?
 
   /// Runs with true while any request waits, and with false once none does.
   public var onPendingRequestsActiveChanged: ((Bool) -> Void)?
-
-  /// A request from a connection that is in no uniterm pane. It names the program, so the user can
-  /// tell what is asking.
-  public struct PendingRequest: Identifiable, Sendable, Equatable {
-    public let id: UInt64
-    public let pid: pid_t
-    public let executablePath: String?
-    public let name: String
-    public let timestamp: Date
-
-    /// How the user sees the program. The verified path wins. Without one, the name is whatever the
-    /// program reported for itself, so it is marked the way the questions header marks it.
-    public var programLabel: String {
-      executablePath ?? Self.unverified(name)
-    }
-
-    /// The same as `programLabel`, with a verified path cut to its file name for a one-line view.
-    public var shortProgramLabel: String {
-      executablePath.map { ($0 as NSString).lastPathComponent } ?? Self.unverified(name)
-    }
-
-    private static func unverified(_ name: String) -> String {
-      "\(name) (unverified script)"
-    }
-  }
-
-  /// One connection's grant: the pane the user chose, and the session it was running when the
-  /// user chose it.
-  public struct ExplicitGrant: Sendable, Equatable {
-    public let connection: UInt64
-    public let pid: pid_t
-    public let executablePath: String?
-    public let window: UInt64
-    public let pane: NodeID
-    public let root: ProcessIdentity
-    public let generation: UInt64
-    public let grantedAt: Date
-  }
-
-  /// What came of the user's grant.
-  public enum GrantResult: Equatable, Sendable {
-    case granted
-
-    /// The program left before the grant, so there is nothing to grant.
-    case connectionClosed
-
-    /// The grant was not made. The text says why, for the user.
-    case failed(String)
-  }
 
   /// Without `windows` or `sentContent`, the calls that need them are refused.
   public init(
@@ -398,9 +359,9 @@ public final class ScriptHost {
     pendingRepls = [:]
     boundRepls = [:]
     awaitingRoot = [:]
-    pendingRequests = []
     declined = []
-    grants = [:]
+    externals = [:]
+    origins = [:]
     revokedControllers = []
     clipboardGrants = [:]
     openGrants = []
@@ -448,6 +409,9 @@ public final class ScriptHost {
     case .undeclaredBegun(let connection, let request):
       begin(connection, .undeclared(request))
 
+    case .directDeclared(let connection, let json):
+      directDeclared(connection, json: json)
+
     case .openBegun(let connection, let request):
       beginOpen(connection, request)
 
@@ -489,7 +453,15 @@ public final class ScriptHost {
     case .request(let connection, let id, let call):
       guard sessions[connection.id]?.refused != true, !connection.isClosed else { return }
 
-      if heldRequests[connection.id] != nil {
+      if let held = heldRequests[connection.id] {
+        guard held.count < Self.maxHeldCalls else {
+          return connection.reply(
+            id: id,
+            result: .failure(
+              .busy,
+              "Too many of this program's calls wait for an answer. Call again once it is given."))
+        }
+
         heldRequests[connection.id]?.append(event)
 
         return
@@ -498,6 +470,10 @@ public final class ScriptHost {
       releaseFilesOfClosedPanes()
 
       if let refusal = authorize(connection) { return connection.reply(id: id, result: refusal) }
+
+      if let refusal = targetFormRefusal(call, on: connection) {
+        return connection.reply(id: id, result: refusal)
+      }
 
       routeRequest(call, id: id, on: connection, once: [])
 
@@ -516,7 +492,7 @@ public final class ScriptHost {
       awaitingRoot[connection.id] = nil
       declined.remove(connection.id)
       revokedControllers.remove(connection.id)
-      forget(connection: connection.id)
+      forgetSource(of: connection.id)
       authorityEnded(connection.id)
 
     case .refused(_, let refusal):
@@ -578,6 +554,10 @@ public final class ScriptHost {
 
     switch call {
     case .postStatus(let level, let text):
+      if let external = caller(for: connection), external.isExternal, external.window == nil {
+        return .failure(.refused, ScriptCallError.openAPaneFirst.text)
+      }
+
       switch producer(for: connection) {
       case .issued(let producer):
         producer.post(level: Self.level(level), text: text)
@@ -646,7 +626,10 @@ public final class ScriptHost {
         return Self.result(
           of: try await requireWindows().openPane(
             kind: kind, beside: beside, axis: axis, directory: directory, access: access,
-            caller: caller, stillAllowed: stillAllowed))
+            caller: caller, stillAllowed: stillAllowed,
+            windowOpened: { [weak self] window in
+              if caller.isExternal { self?.externalOpened(connection.id, in: window) }
+            }))
 
       case .openTab(let pane, let directory):
         return Self.result(
@@ -679,9 +662,10 @@ public final class ScriptHost {
     }
   }
 
-  /// The refusal for a call the connection may not make, or nil when it may. An unbound connection
-  /// is asked about once. A binding is checked again on every call, so a peer that exited, or a
-  /// session that closed, takes its authority with it.
+  /// The refusal for a call the connection may not make, or nil when it may. An unbound
+  /// connection acts only once the user has approved it as an external program. A binding is
+  /// checked again on every call, so a peer that exited, or a session that closed, takes its
+  /// authority with it.
   func authorize(_ connection: ScriptConnection) -> ScriptResult? {
     if peerWasReplaced(connection) {
       peerReplaced(connection)
@@ -702,37 +686,45 @@ public final class ScriptHost {
       // A REPL helper waiting for its session root is not a program to ask about. It binds to its
       // own pane or not at all.
       if awaitingRoot[connection.id] != nil {
-        return .failure(.refused, "This REPL is not attached to its pane yet.")
+        return .failure(
+          .refused,
+          "This REPL's pane has not reported its session identity, so uniterm cannot tell which "
+            + "pane it acts for.")
       }
 
       if declined.contains(connection.id) {
         return .failure(.refused, "You denied this program access to a uniterm pane.")
       }
 
-      recordPendingRequest(for: connection)
+      if externals[connection.id]?.ended == true {
+        return .failure(
+          .refused,
+          "The window this program opened its panes in has closed, which ended its source. It "
+            + "must reconnect.")
+      }
 
-      return .failure(
-        .refused,
-        "This program is not running in a uniterm pane. Grant it a pane from Window > Pending "
-          + "Requests.")
+      if externalSource(of: connection) != nil { return nil }
+
+      return .failure(.refused, unapprovedText(for: connection))
     }
 
     guard connection.validateBinding(registry: sessionRoots) else {
-      endGrants { $0.connection == connection.id }
-      authorityEnded(connection.id)
+      linkBroken(connection)
 
-      return .failure(.refused, "The session this program was running in has closed.")
+      // A program that is gone cannot ask. One that still runs is external now, and asks again.
+      guard ProcessInspection.isRunning(pid: connection.peer.pid, started: connection.peerStartTime)
+      else { return .failure(.refused, "The session this program was running in has closed.") }
+
+      return authorize(connection)
     }
 
     // A binding found through ancestry lasts only while the ancestry does. A process whose parent
-    // exited has been moved to launchd, so it now asks like any program outside the panes. A
-    // grant is the user's answer for that connection, so it needs no ancestry.
-    if grants[connection.id] == nil, let binding = connection.binding {
+    // exited has been moved to launchd, so it is external from then on.
+    if let binding = connection.binding {
       let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
 
       guard ProcessAncestry.findRoot(for: peer, in: sessionRoots) == binding.root else {
-        connection.unbind()
-        authorityEnded(connection.id)
+        linkBroken(connection)
 
         return authorize(connection)
       }
@@ -809,13 +801,15 @@ public final class ScriptHost {
   /// snapshot stays until the connection closes. Every call it makes after that is
   /// refused, including one it sent before the exec, since each call reads the generation again.
   private func peerReplaced(_ connection: ScriptConnection) {
-    endGrants { $0.connection == connection.id }
-    forget(connection: connection.id)
-
     if connection.isBound { connection.unbind() }
 
     declined.insert(connection.id)
     controllerRuns[connection.id] = nil
+    externals[connection.id] = nil
+    refuseHeldCalls(
+      of: connection,
+      "The program that opened this connection has since started another executable, so the "
+        + "connection has no authority. It must reconnect.")
     dropWaitingAdmission(connection.id)
     dropPendingDeclaration(connection.id)
     dropUndeclared(connection.id)
@@ -824,25 +818,27 @@ public final class ScriptHost {
 
   /// Throws the refusal `authorize` gives. A call that waits checks again after the wait, since
   /// a grant, a session, or the peer itself can end while it waits.
-  private func requireAuthority(_ connection: ScriptConnection) throws {
+  func requireAuthority(_ connection: ScriptConnection) throws {
     guard case .failure(let kind, let text)? = authorize(connection) else { return }
 
     throw ScriptCallError(kind, text)
   }
 
-  /// The pane a bound connection acts for: the pane of its grant, or the pane whose session root
-  /// its ancestry leads to. Nil when the root is in no pane the host knows.
+  /// Where a connection acts from: the pane whose session root its ancestry leads to, or, for an
+  /// admitted program with no tab, its window. Nil when the root is in no pane the host knows, and
+  /// for a program that nobody approved.
   func caller(for connection: ScriptConnection) -> ScriptCaller? {
-    if let grant = grants[connection.id] {
-      return ScriptCaller(connection: connection.id, window: grant.window, pane: grant.pane)
+    if let root = connection.binding?.root {
+      guard let key = paneRoots.first(where: { $0.value.contains(root) })?.key else { return nil }
+
+      return ScriptCaller(
+        connection: connection.id, window: key.window, pane: NodeID(rawValue: key.pane),
+        root: root)
     }
 
-    guard let root = connection.binding?.root,
-      let key = paneRoots.first(where: { $0.value.contains(root) })?.key
-    else { return nil }
+    guard let state = externalSource(of: connection) else { return nil }
 
-    return ScriptCaller(
-      connection: connection.id, window: key.window, pane: NodeID(rawValue: key.pane))
+    return ScriptCaller(connection: connection.id, source: .external(window: state.window))
   }
 
   private func requireCaller(_ connection: ScriptConnection) throws -> ScriptCaller {
@@ -899,20 +895,20 @@ public final class ScriptHost {
       connection.validateBinding(registry: sessionRoots)
     else { return nil }
 
-    guard grants[id] == nil else { return binding.root }
-
     let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
 
     return ProcessAncestry.findRoot(for: peer, in: sessionRoots) == binding.root
       ? binding.root : nil
   }
 
+  /// The connections that act as a tab source and match. An external program acts for no pane, so
+  /// none of the pane or window questions find it.
   private func controllers(where matches: (ScriptCaller) -> Bool) -> Set<UInt64> {
     var found = Set<UInt64>()
 
     for id in sessions.keys {
       guard let connection = findConnection(id), !connection.isClosed,
-        let caller = caller(for: connection), matches(caller)
+        let caller = caller(for: connection), !caller.isExternal, matches(caller)
       else { continue }
 
       found.insert(id)
@@ -929,7 +925,6 @@ public final class ScriptHost {
 
     for id in ids {
       revokedControllers.insert(id)
-      endGrants { $0.connection == id }
       declined.insert(id)
       authorityEnded(id)
     }
@@ -942,8 +937,16 @@ public final class ScriptHost {
 
     let name = sessions[id]?.name ?? "script"
 
+    if isExternalProgram(id) {
+      let label = controllerRuns[id]?.name ?? name
+
+      return "\(label), external (PID \(connection.peer.pid))"
+    }
+
     if let run = controllerRuns[id] {
-      let kind = run.identity.artifact == .file ? "declared file" : "controller"
+      let kind =
+        run.isDirectClient
+        ? "direct client" : run.identity.artifact == .file ? "declared file" : "controller"
 
       return "\(name), \(kind) \(run.identity.controllerID) (PID \(connection.peer.pid))"
     }
@@ -958,7 +961,8 @@ public final class ScriptHost {
   }
 
   /// Validates the peer's ancestry and binds the connection to a session root when found. A
-  /// connection that cannot be bound remains unbound, and its calls are refused.
+  /// connection that cannot be bound stays unbound. It is an external program, which acts only
+  /// once the user has approved it.
   func bindConnection(_ connection: ScriptConnection) {
     let peerIdentity = ProcessIdentity(
       pid: connection.peer.pid, started: connection.peerStartTime)
@@ -970,6 +974,13 @@ public final class ScriptHost {
     }
 
     guard let generation = sessionRoots.sessionGeneration(for: root) else {
+      return
+    }
+
+    // A tab that an external program opened does not bind. A run in it is external as well.
+    guard recordOrigin(of: connection, root: root) else {
+      controllersChanged()
+
       return
     }
 
@@ -1110,7 +1121,7 @@ public final class ScriptHost {
   /// session ends.
   public func removeSessionRoot(_ identity: ProcessIdentity, window: UInt64, pane: NodeID) {
     let acting = controllers(actingFrom: window, pane: pane).filter {
-      findConnection($0)?.binding?.root == identity && grants[$0] == nil
+      findConnection($0)?.binding?.root == identity
     }
 
     let generation = sessionRoots.sessionGeneration(for: identity)
@@ -1123,7 +1134,6 @@ public final class ScriptHost {
 
     if paneRoots[key]?.isEmpty == true { paneRoots[key] = nil }
 
-    endGrants { $0.root == identity }
     endOpenGrants { $0.root == identity }
     acting.forEach(authorityEnded)
     endForms(ofSession: identity, generation: generation, window: window)
@@ -1139,7 +1149,7 @@ public final class ScriptHost {
       endOpenGrants { grant in roots.contains(grant.root) }
     }
 
-    endGrants { $0.window == window }
+    endExternals(inWindow: window)
   }
 
   /// The session root a grant to the pane binds to, or nil when the pane runs no recorded session.
@@ -1148,133 +1158,7 @@ public final class ScriptHost {
     paneRoots[PaneKey(window: window, pane: pane.rawValue)]?.last(where: sessionRoots.contains)
   }
 
-  /// Records the request of an unbound connection. A connection asks once, however many calls it
-  /// makes. A peer that has exited cannot ask, so a socket it handed on never reaches the user.
-  private func recordPendingRequest(for connection: ScriptConnection) {
-    guard !pendingRequests.contains(where: { $0.id == connection.id }),
-      pendingRequests.count < Self.maxPendingRequests,
-      ProcessInspection.isRunning(pid: connection.peer.pid, started: connection.peerStartTime)
-    else { return }
-
-    pendingRequests.append(
-      PendingRequest(
-        id: connection.id, pid: connection.peer.pid,
-        executablePath: ProcessInspection.executablePath(of: connection.peer.pid),
-        name: sessions[connection.id]?.name ?? "script", timestamp: Date()))
-
-    notifyPendingRequestsChanged()
-  }
-
-  /// The requests the user has not answered, oldest first.
-  public func allPendingRequests() -> [PendingRequest] {
-    pendingRequests
-  }
-
-  /// Grants a waiting connection the session of one pane. The pane's root is read and checked now,
-  /// so a pane whose session has ended cannot be granted.
-  public func grantAccess(connection id: UInt64, window: UInt64, pane: NodeID) -> GrantResult {
-    guard pendingRequests.contains(where: { $0.id == id }) else {
-      return .failed("This program has no request waiting.")
-    }
-
-    guard let connection = findConnection(id), !connection.isClosed,
-      ProcessInspection.isRunning(pid: connection.peer.pid, started: connection.peerStartTime)
-    else {
-      forget(connection: id)
-
-      return .connectionClosed
-    }
-
-    guard !connection.isBound else {
-      pendingRequests.removeAll { $0.id == id }
-      notifyPendingRequestsChanged()
-
-      return .failed("This program already acts for a pane, so it cannot be granted another.")
-    }
-
-    guard let root = sessionRoot(window: window, pane: pane),
-      let generation = sessionRoots.sessionGeneration(for: root)
-    else {
-      return .failed("The pane has no running session to grant.")
-    }
-
-    connection.bind(to: root, generation: generation)
-
-    grants[id] = ExplicitGrant(
-      connection: id, pid: connection.peer.pid,
-      executablePath: pendingRequests.first { $0.id == id }?.executablePath, window: window,
-      pane: pane, root: root, generation: generation, grantedAt: Date())
-
-    pendingRequests.removeAll { $0.id == id }
-    notifyPendingRequestsChanged()
-    controllersChanged()
-
-    return .granted
-  }
-
-  /// Denies a request. The connection's calls stay refused, and it is not asked about again.
-  public func denyRequest(connection id: UInt64) {
-    guard pendingRequests.contains(where: { $0.id == id }) else { return }
-
-    pendingRequests.removeAll { $0.id == id }
-    declined.insert(id)
-    notifyPendingRequestsChanged()
-  }
-
-  /// Ends a grant. The connection's calls are refused again, and it is not asked about again.
-  public func revokeGrant(connection id: UInt64) {
-    guard grants[id] != nil else { return }
-
-    endGrants { $0.connection == id }
-    declined.insert(id)
-  }
-
-  /// The grants that still hold, oldest first. A grant whose program exited, or whose session
-  /// closed, has ended and is dropped here.
-  public func allGrants() -> [ExplicitGrant] {
-    endGrants { grant in
-      guard let connection = findConnection(grant.connection) else { return true }
-
-      return !connection.validateBinding(registry: sessionRoots)
-    }
-
-    return grants.values.sorted { ($0.grantedAt, $0.connection) < ($1.grantedAt, $1.connection) }
-  }
-
-  /// Ends each grant that matches. Its connection loses its binding, so its calls are refused
-  /// again, and a connection whose program still runs may ask again.
-  private func endGrants(where ends: (ExplicitGrant) -> Bool) {
-    let ended = grants.values.filter(ends)
-
-    guard !ended.isEmpty else { return }
-
-    for grant in ended {
-      grants[grant.connection] = nil
-      findConnection(grant.connection)?.unbind()
-      authorityEnded(grant.connection)
-    }
-
-    notifyPendingRequestsChanged()
-  }
-
-  /// Drops a connection's request and grant once the connection has gone, or once it is bound to
-  /// its own pane and has nothing left to ask.
-  func forget(connection id: UInt64) {
-    let hadRequest = pendingRequests.contains { $0.id == id }
-    let hadGrant = grants.removeValue(forKey: id) != nil
-
-    pendingRequests.removeAll { $0.id == id }
-
-    guard hadRequest || hadGrant else { return }
-
-    notifyPendingRequestsChanged()
-  }
-
-  private func findConnection(_ id: UInt64) -> ScriptConnection? {
+  func findConnection(_ id: UInt64) -> ScriptConnection? {
     listener.findConnection(id)
-  }
-
-  private func notifyPendingRequestsChanged() {
-    pendingChanged()
   }
 }

@@ -4,11 +4,12 @@ import XCTest
 ///
 /// A program run from the app's terminal descends from that terminal's session, so it is bound to
 /// its pane. The shell script here starts the program in a subshell and exits at once. The subshell
-/// is then a child of launchd, outside every pane, so the program's calls are refused and it asks
-/// the user. The program keeps its connection and tries again until it is answered or denied.
+/// is then a child of launchd, outside every pane, so the program is external. Its declared file
+/// waits on the controller sheet until the user answers.
 ///
-/// What only the real app shows is the panel, the menu and the window's indicator that open it, and
-/// a grant reaching the program's next call. The package tests prove each way a grant ends.
+/// What only the real app shows is the panel, the menu and the window's indicator that open it, the
+/// sheet's lines for an external program, and an approval letting the program open its first pane.
+/// The package tests prove each way an approval ends.
 @MainActor
 final class PendingRequestsUITests: UnitermUITestCase {
   /// Starts the outside program from the terminal. It prints its outcome to `output`, and writes
@@ -29,18 +30,11 @@ final class PendingRequestsUITests: UnitermUITestCase {
 
       (import uniterm)
 
-      (var outcome "gave up")
+      (def made
+        (uniterm/open-pane :terminal {:own-window true} :control :remote-controlled))
+      (def windows (uniterm/list-windows))
 
-      (for attempt 0 240
-        (def [ok value] (protect (uniterm/list-windows)))
-
-        (cond
-          ok (do (set outcome (string "windows " (length value))) (break))
-          (string/find "denied" (string value)) (do (set outcome "denied") (break)))
-
-        (os/sleep 0.25))
-
-      (print outcome)
+      (print "opened " (length windows))
       """, to: fixture)
 
     try write(
@@ -117,20 +111,17 @@ final class PendingRequestsUITests: UnitermUITestCase {
     row.click()
   }
 
-  /// Catches an outside program that gets a pane without the user, a request that never reaches
-  /// the panel or the window's indicator, an indicator without a count or that does not open the
-  /// panel, and a grant that does not let the program's next call through. The program lists the
-  /// windows once the grant is made.
-  func testAnOutsideProgramAsksAndAGrantLetsItsNextCallThrough() throws {
+  /// Catches an outside program that acts without the user, a request that never reaches the panel
+  /// or the window's indicator, an indicator without a count or that does not open the panel, a
+  /// sheet that offers a pane to choose or says nothing of where the program started, and an
+  /// approval that does not let the program's run go on.
+  func testAnOutsideProgramAsksOnTheSheetAndItsApprovalLetsItRun() throws {
     let app = launchApp()
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)
 
-    let program = try startOutsideProgram("granted", in: app)
-
-    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
-
+    let program = try startOutsideProgram("approved", in: app)
     let indicator = window.descendants(matching: .any)["status-window-pending-permissions"]
 
     XCTAssertTrue(indicator.appears(timeout: 30), "the window never showed the request")
@@ -138,28 +129,33 @@ final class PendingRequestsUITests: UnitermUITestCase {
       waitFor(indicator, timeout: 30) { $0 == "1 request" },
       "the indicator never counted the one request")
     XCTAssertFalse(
-      FileManager.default.fileExists(atPath: program.status), "the program ended before a grant")
+      FileManager.default.fileExists(atPath: program.status), "the program ended before an answer")
 
     keepScreenshot(of: window, named: "pending-indicator")
 
     let panel = openPendingRequests(from: indicator, in: app)
 
     selectRequest(in: panel, of: app)
-    panel.buttons["Grant Access\u{2026}"].click()
 
-    let sheet = panel.sheets.firstMatch
+    let detail = panel.staticTexts["pending-requests-detail"]
 
-    XCTAssertTrue(sheet.appears(timeout: 5), "Grant Access asked nothing")
-    XCTAssertTrue(sheet.popUpButtons["pending-requests-pane"].exists, "the sheet names no pane")
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains("Not traced to a uniterm tab") },
+      "the sheet never said where the program started")
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains("first open may make a new window") },
+      "the sheet never said the first open may make a window")
+    XCTAssertFalse(panel.buttons["Grant Access\u{2026}"].exists, "Grant Access is still offered")
+    XCTAssertFalse(panel.popUpButtons["pending-requests-pane"].exists, "the sheet offers a pane")
 
-    sheet.buttons["Grant"].click()
+    panel.buttons["pending-requests-allow-session"].click()
 
-    XCTAssertEqual(outcome(of: program), "windows 1\n")
-    XCTAssertTrue(waitUntilGone(indicator, timeout: 10), "the indicator stayed after the grant")
+    XCTAssertEqual(outcome(of: program)?.hasPrefix("opened "), true)
+    XCTAssertTrue(waitUntilGone(indicator, timeout: 10), "the indicator stayed after the answer")
   }
 
-  /// Catches a denial that the program's next call undoes. The program is told it was denied, and
-  /// the window's indicator goes.
+  /// Catches a denial that the program does not hear, and an indicator that stays. The command
+  /// ends with a refusal that says the user denied it.
   func testADenialReachesTheProgramAndClearsTheIndicator() throws {
     let app = launchApp()
     let window = mainWindow(in: app)
@@ -167,9 +163,6 @@ final class PendingRequestsUITests: UnitermUITestCase {
     _ = waitForTerminal(in: app)
 
     let program = try startOutsideProgram("denied", in: app)
-
-    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
-
     let indicator = window.descendants(matching: .any)["status-window-pending-permissions"]
 
     XCTAssertTrue(indicator.appears(timeout: 30), "the window never showed the request")
@@ -179,7 +172,11 @@ final class PendingRequestsUITests: UnitermUITestCase {
     selectRequest(in: panel, of: app)
     panel.buttons["Deny"].click()
 
-    XCTAssertEqual(outcome(of: program), "denied\n")
+    XCTAssertEqual(outcome(of: program), "")
+
+    let refusal = try String(contentsOfFile: program.output + ".err", encoding: .utf8)
+
+    XCTAssertTrue(refusal.contains("denied"), refusal)
     XCTAssertTrue(waitUntilGone(indicator, timeout: 10), "the indicator stayed after the denial")
   }
 }

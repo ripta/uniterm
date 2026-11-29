@@ -159,7 +159,7 @@ final class BrowserWindowTests: XCTestCase {
 
     XCTAssertEqual(page["url"], .string(server.url("/a").absoluteString))
 
-    let stranger = ScriptCaller(connection: 2, window: fixture.caller.window, pane: pane)
+    let stranger = ScriptCaller(connection: 2, window: fixture.caller.window!, pane: pane)
 
     let error = await failure {
       try await self.command(fixture, controller, pane, "read", tab: tab, as: stranger)
@@ -176,7 +176,7 @@ final class BrowserWindowTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
     let (pane, applet) = try await openBrowser(fixture, controller, first)
-    let own = ScriptCaller(connection: 2, window: fixture.caller.window, pane: pane)
+    let own = ScriptCaller(connection: 2, window: fixture.caller.window!, pane: pane)
 
     let reply = try await command(
       fixture, controller, pane, "open", url("/a"), as: own)

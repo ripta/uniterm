@@ -38,3 +38,6 @@
 (refuses "a repeated control" "twice" (fn [] (uniterm/open-pane :terminal pane :control :disconnected :control :disconnected)))
 (refuses "a nearest with a window" "names no :window" (fn [] (uniterm/open-pane :terminal {:nearest :browser :window 7})))
 (refuses "a string nearest" "must be a keyword" (fn [] (uniterm/open-pane :terminal {:nearest "browser"})))
+(refuses "an own-window that is false" "must be true" (fn [] (uniterm/open-pane :terminal {:own-window false})))
+(refuses "an own-window with a pane" "names no :window" (fn [] (uniterm/open-pane :terminal {:own-window true :window 7 :pane 1})))
+(refuses "an own-window with a nearest" "names no :window" (fn [] (uniterm/open-pane :terminal {:own-window true :nearest :browser})))

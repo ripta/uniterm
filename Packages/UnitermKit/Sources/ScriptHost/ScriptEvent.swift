@@ -35,6 +35,10 @@ public enum ScriptRefusal: Sendable, Equatable {
   /// file that declares nothing, so a plain begin from it comes from script code.
   case plainBeginFromCommand
 
+  /// The bundled command sent the declaration meant for programs that talk to the socket
+  /// directly. The command says what it runs with its own begins.
+  case declarationFromCommand
+
   /// What the user is told.
   public var text: String {
     switch self {
@@ -50,6 +54,10 @@ public enum ScriptRefusal: Sendable, Equatable {
     case .peerNotReading: return "A script stopped reading uniterm's replies and was disconnected."
     case .secondSession:
       return "A program that already has a script or a REPL connected tried to begin another."
+    case .declarationFromCommand:
+      return
+        "The uniterm command sent the declaration for a program that talks to the socket "
+        + "directly, so the session was refused."
     case .plainBeginFromCommand:
       return
         "The uniterm command opened a script session without saying whether its file declares "
@@ -75,6 +83,9 @@ public enum ScriptEvent: Sendable {
 
   /// A helper declared the connection a run of a script file that declares nothing.
   case undeclaredBegun(ScriptConnection, UndeclaredBegin)
+
+  /// A program that talks to the socket directly declared its name and permissions, as JSON text.
+  case directDeclared(ScriptConnection, json: String)
 
   /// A helper declared the connection a `uniterm open`. It makes no calls.
   case openBegun(ScriptConnection, OpenBegin)

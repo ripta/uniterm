@@ -230,9 +230,12 @@ final class ScriptReplGrantTests: XCTestCase {
 
     try peer.send(ScriptHelperMessage.request(id: 1, call: .listWindows).frame())
 
-    guard case .reply(1, .failure(.refused, _)) = try await read(peer) else {
+    guard case .reply(1, .failure(.refused, let text)) = try await read(peer) else {
       return XCTFail("a call while the attach waited was not refused")
     }
+
+    XCTAssertTrue(
+      text.contains("session identity"), "the refusal names the missing identity: \(text)")
 
     channel.setSessionRoot(testRoot, generation: 1)
 
@@ -240,10 +243,7 @@ final class ScriptReplGrantTests: XCTestCase {
       return XCTFail("the attach never completed")
     }
 
-    XCTAssertEqual(host.allPendingRequests(), [], "a request waits for a bound REPL connection")
-
-    guard case .failed = host.grantAccess(connection: connection, window: 1, pane: otherPane)
-    else { return XCTFail("a bound REPL connection was granted another pane") }
+    XCTAssertFalse(host.hasPendingWork, "something waits for a bound REPL connection")
 
     XCTAssertEqual(host.listener.findConnection(connection)?.binding?.root, testRoot)
 

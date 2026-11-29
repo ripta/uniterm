@@ -2,16 +2,19 @@ import AppKit
 import Theme
 
 /// What a restored program-mode terminal shows in place of a session. It names the command and
-/// waits for the user to run it. Nothing starts until the Run button is pressed.
+/// waits for the user to run it. Nothing starts until the Run button is pressed. The Close button
+/// ends the tab as if the program had exited at once.
 @MainActor
 final class TerminalRunPrompt: NSView {
   private let heading = NSTextField(labelWithString: "This pane ran a program")
   private let commandLabel = NSTextField(labelWithString: "")
   private let button = NSButton()
+  private let closeButton = NSButton()
   private let stack = NSStackView()
   private var palette: ThemePalette = .latte
 
   var onRun: (() -> Void)?
+  var onClose: (() -> Void)?
 
   var command = "" {
     didSet { commandLabel.stringValue = command }
@@ -42,13 +45,24 @@ final class TerminalRunPrompt: NSView {
     button.action = #selector(runPressed(_:))
     button.setAccessibilityIdentifier("terminal-run-button")
 
+    closeButton.title = "Close"
+    closeButton.bezelStyle = .rounded
+    closeButton.target = self
+    closeButton.action = #selector(closePressed(_:))
+    closeButton.setAccessibilityIdentifier("terminal-run-close-button")
+
+    // Run sits on the right, where macOS puts the button that goes ahead.
+    let buttons = NSStackView(views: [closeButton, button])
+    buttons.orientation = .horizontal
+    buttons.spacing = 8
+
     stack.orientation = .vertical
     stack.alignment = .centerX
     stack.spacing = 10
     stack.translatesAutoresizingMaskIntoConstraints = false
     stack.addArrangedSubview(heading)
     stack.addArrangedSubview(commandLabel)
-    stack.addArrangedSubview(button)
+    stack.addArrangedSubview(buttons)
     addSubview(stack)
 
     // The margins yield when the prompt is narrower than them. It is zero wide until its pane's
@@ -88,7 +102,16 @@ final class TerminalRunPrompt: NSView {
     onRun?()
   }
 
+  /// Presses the Close button as the user would.
+  func close() {
+    onClose?()
+  }
+
   @objc private func runPressed(_ sender: Any?) {
     run()
+  }
+
+  @objc private func closePressed(_ sender: Any?) {
+    close()
   }
 }

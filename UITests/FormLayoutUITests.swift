@@ -27,11 +27,12 @@ final class FormLayoutUITests: UnitermUITestCase {
     let scriptFiles = settings.radioGroups["script-file-mode-control"]
     XCTAssertTrue(appearance.appears(timeout: 5))
     XCTAssertTrue(statusBar.exists)
-    XCTAssertTrue(scriptFiles.exists, "Settings has no Script files row")
+    XCTAssertTrue(scriptFiles.exists, "Settings has no Scripts and programs row")
     XCTAssertTrue(scriptFiles.radioButtons["Strict"].exists)
     XCTAssertTrue(scriptFiles.radioButtons["Unsafe"].exists)
     XCTAssertEqual(
-      scriptFiles.radioButtons["Strict"].value as? Int, 1, "Script files does not default to strict"
+      scriptFiles.radioButtons["Strict"].value as? Int, 1,
+      "Scripts and programs does not default to strict"
     )
 
     for (name, button) in [("light", "Light"), ("dark", "Dark")] {
@@ -40,7 +41,7 @@ final class FormLayoutUITests: UnitermUITestCase {
 
       let appearanceLabel = settings.staticTexts["Appearance:"]
       let statusLabel = settings.staticTexts["Status bar:"]
-      let scriptFilesLabel = settings.staticTexts["Script files:"]
+      let scriptFilesLabel = settings.staticTexts["Scripts and programs:"]
       XCTAssertEqual(appearance.frame.minX, statusBar.frame.minX, accuracy: 1, name)
       XCTAssertEqual(appearance.frame.minX, scriptFiles.frame.minX, accuracy: 1, name)
       XCTAssertEqual(appearanceLabel.frame.maxX, statusLabel.frame.maxX, accuracy: 4, name)

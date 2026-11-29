@@ -29,16 +29,50 @@ struct FileRunArtifact: Sendable {
   let versionOf: String
 }
 
+/// A program that talks to the socket directly, as far as uniterm can tell what it is. Nothing here
+/// verifies the code it runs: the code hash is the executable's, and an interpreter's script is
+/// only named in the arguments the process was started with. So a direct client is never trusted
+/// per version, and its approval is never remembered.
+struct DirectClient: Sendable, Equatable {
+  /// The name the program declared. It proves nothing.
+  let name: String
+
+  /// The executable the kernel says the process runs.
+  let path: String?
+
+  /// The executable's code directory hash as hex, or the path when it has no readable signature,
+  /// or "unknown". It keys the program's Deny and its reviews together with its name.
+  let code: String
+
+  /// What the process was started with, bounded, as a claim. Nil when the system gave none.
+  let arguments: [String]?
+
+  /// The program's Deny and review key, paired with its name so two clients of one interpreter
+  /// stay apart.
+  var key: PermissionRequests.Key {
+    PermissionRequests.Key(
+      requester: .directClient(code: code, name: name), power: "startup")
+  }
+
+  /// The identity a review and a run carry. It is never looked up in the policy file.
+  var identity: ControllerIdentity {
+    ControllerIdentity(controllerID: name, version: code, keyFingerprint: nil, artifact: .file)
+  }
+}
+
 /// What an admitted run was verified from. A package is the descriptor and its files. A script
-/// file is its one copy and the declaration the command read from it.
+/// file is its one copy and the declaration the command read from it. A direct client is only
+/// what the kernel says about its process.
 enum RunArtifact: Sendable {
   case package(ControllerSnapshot)
   case file(FileRunArtifact)
+  case direct(DirectClient)
 
   var identity: ControllerIdentity {
     switch self {
     case .package(let snapshot): return snapshot.controller.identity
     case .file(let file): return file.identity
+    case .direct(let client): return client.identity
     }
   }
 
@@ -46,7 +80,14 @@ enum RunArtifact: Sendable {
     switch self {
     case .package(let snapshot): return snapshot.controller.descriptor.name
     case .file(let file): return file.name
+    case .direct(let client): return client.name
     }
+  }
+
+  var isDirect: Bool {
+    if case .direct = self { return true }
+
+    return false
   }
 
   /// What the artifact is a version of: a package's ID, or a file's declared ID or path.
@@ -54,6 +95,7 @@ enum RunArtifact: Sendable {
     switch self {
     case .package(let snapshot): return snapshot.controller.identity.controllerID
     case .file(let file): return file.versionOf
+    case .direct(let client): return client.name
     }
   }
 
@@ -62,13 +104,17 @@ enum RunArtifact: Sendable {
     switch self {
     case .package(let snapshot): return snapshot.directory
     case .file(let file): return file.snapshot.directory
+    case .direct(let client): return URL(fileURLWithPath: client.path ?? "/")
     }
   }
 
+  /// Removes what the app made for the run. A direct client has nothing of its own, so its
+  /// executable is never touched.
   func remove() {
     switch self {
     case .package(let snapshot): snapshot.remove()
     case .file(let file): file.snapshot.remove()
+    case .direct: break
     }
   }
 }
@@ -322,28 +368,30 @@ extension ScriptHost {
     let revision = trustRemovals
     let store = settings.trust
     let versionOf = artifact.versionOf
+    let external = !connection.isBound
+    let path = pending.request.path
 
     Task { @MainActor [weak self] in
       let trust = await Task.detached {
-        Self.lookUp(requested, for: identity, versionOf: versionOf, in: store)
+        Self.lookUp(requested, for: identity, versionOf: versionOf, external: external, in: store)
       }.value
 
       self?.fileDeclared(
         connection, artifact: artifact, requested: requested, trust: trust,
-        trustRevision: revision)
+        trustRevision: revision, path: path)
     }
   }
 
   private func fileDeclared(
     _ connection: ScriptConnection, artifact: FileRunArtifact, requested: Set<ControllerPermission>,
-    trust: TrustLookup, trustRevision: UInt64
+    trust: TrustLookup, trustRevision: UInt64, path: String
   ) {
     controllerAdmissions.remove(connection.id)
 
     proceed(
       WaitingAdmission(
         connection: connection, artifact: .file(artifact), entryHash: nil, entryPath: nil,
-        requested: requested),
+        requested: requested, claim: ReviewClaim(path: path, arguments: nil, origin: "")),
       trust: trust, trustRevision: trustRevision)
   }
 

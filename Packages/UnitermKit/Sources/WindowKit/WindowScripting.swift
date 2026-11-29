@@ -4,6 +4,7 @@ import ControllerPackage
 import Foundation
 import PaneModel
 import QuestionForm
+import QuestionsApplet
 import ScriptHost
 import ScriptWire
 import SourceAccess
@@ -46,6 +47,12 @@ public final class WindowScripting: ScriptWindowAPI {
   private let directoryExists: @Sendable (String) -> Bool
   private let scopedOpener: ScopedOpener
   private let maxWalksPerCaller: Int
+  private let sheetSleeper: FileOpenCommands.SheetSleeper
+  private let appIsActive: @MainActor () -> Bool
+
+  /// The connections whose first pane is opening now. The open waits for a sheet to leave, and a
+  /// second first open from the same program must not land in another window meanwhile.
+  private var firstOpens: Set<UInt64> = []
   private var walksRunning: [UInt64: Int] = [:]
 
   /// `directoryExists` decides whether a directory a script names is a folder here. It defaults to
@@ -55,8 +62,12 @@ public final class WindowScripting: ScriptWindowAPI {
     windows: WindowSet,
     directoryExists: @escaping @Sendable (String) -> Bool = WindowScripting.isDirectory,
     scopedOpener: @escaping ScopedOpener = { ScopedOpen.open(path: $0, in: $1) },
-    maxWalksPerCaller: Int = WindowScripting.defaultMaxWalksPerCaller
+    maxWalksPerCaller: Int = WindowScripting.defaultMaxWalksPerCaller,
+    sheetSleeper: @escaping FileOpenCommands.SheetSleeper = FileOpenCommands.sheetPoll,
+    appIsActive: @escaping @MainActor () -> Bool = { NSApp.isActive }
   ) {
+    self.sheetSleeper = sheetSleeper
+    self.appIsActive = appIsActive
     self.windows = windows
     self.directoryExists = directoryExists
     self.scopedOpener = scopedOpener
@@ -79,7 +90,68 @@ public final class WindowScripting: ScriptWindowAPI {
 
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
 
-    try controller.openForm(spec, requester: requester, asker: caller.pane, resolved: resolved)
+    let asker = caller.pane ?? controller.memberPanes(ofOwner: owner(of: caller)).last
+
+    // An external program may hold no pane of its own, when its only pane is a Questions pane.
+    guard asker != nil || caller.isExternal else { throw Self.noPaneOpen }
+
+    try controller.openForm(spec, requester: requester, asker: asker, resolved: resolved)
+  }
+
+  public func openFirstForm(
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
+    resolved: @escaping @MainActor (FormOutcome) -> Void
+  ) async throws {
+    guard case .external(nil) = caller.source else {
+      throw ScriptCallError.refused("this program has a window, so its form opens there")
+    }
+
+    guard firstOpens.insert(caller.connection).inserted else {
+      throw ScriptCallError.busy(
+        "This program's first pane is still opening. Wait for it, then ask the next form.")
+    }
+
+    defer { firstOpens.remove(caller.connection) }
+
+    await waitForSheetToDetach(from: windows.launchAnchorController?.window)
+
+    try stillAllowed()
+
+    if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled {
+      do {
+        try anchor.controller.openForm(
+          spec, requester: requester, asker: nil, beside: anchor.pane, resolved: resolved)
+
+        windowOpened(anchor.controller.scriptWindowID)
+
+        return
+      } catch {
+        // A refusal means no room beside the focused pane, so the form takes a window of its own.
+        guard error.kind == .refused else { throw error }
+      }
+    }
+
+    let applet = QuestionsApplet()
+    let controller: MainWindowController
+
+    do {
+      controller = try windows.open(routing: applet, makeKey: appIsActive())
+    } catch {
+      applet.close()
+
+      throw ScriptCallError.refused("the window did not open: \(error.localizedDescription)")
+    }
+
+    do {
+      try controller.openForm(spec, requester: requester, asker: nil, resolved: resolved)
+    } catch {
+      controller.window?.close()
+
+      throw error
+    }
+
+    windowOpened(controller.scriptWindowID)
   }
 
   public func discardForm(requester key: String, window: UInt64) {
@@ -96,11 +168,18 @@ public final class WindowScripting: ScriptWindowAPI {
   /// learns only its binding: the window, the pane, and the pane's control.
   public func listWindows(caller: ScriptCaller) throws -> ScriptValue {
     let controller = try window(of: caller)
-    let access = controller.control(of: caller.pane).access
+
+    guard let ownPane = caller.pane else {
+      try requireSomeAuthority(caller, in: controller)
+
+      return .array([.record(["window": .integer(controller.scriptWindowID)])])
+    }
+
+    let access = controller.control(of: ownPane).access
 
     var fields: [String: ScriptValue] = [
       "window": .integer(controller.scriptWindowID),
-      "pane": .integer(caller.pane.rawValue),
+      "pane": .integer(ownPane.rawValue),
       "control": .string(access.rawValue),
     ]
 
@@ -117,6 +196,8 @@ public final class WindowScripting: ScriptWindowAPI {
   ) throws
     -> ScriptValue
   {
+    if caller.window == nil { throw ScriptCallError.openAPaneFirst }
+
     guard window == caller.window, let controller = windows.controller(forScriptWindow: window)
     else { return .null }
 
@@ -173,7 +254,8 @@ public final class WindowScripting: ScriptWindowAPI {
   public func openPane(
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
     access: ScriptPaneAccess, caller: ScriptCaller,
-    stillAllowed: @MainActor () throws -> Void = {}
+    stillAllowed: @MainActor () throws -> Void = {},
+    windowOpened: @MainActor (UInt64) -> Void = { _ in }
   ) async throws -> ScriptValue {
     guard let choice = Self.kinds.first(where: { $0.name == kind })?.choice else {
       let names = Self.kinds.map { ":\($0.name)" }.joined(separator: ", ")
@@ -184,7 +266,7 @@ public final class WindowScripting: ScriptWindowAPI {
     let mode: PaneAccessMode = access == .remoteControlled ? .remoteControlled : .disconnected
     let combination = ControlCombination(access: mode, driver: .none)
 
-    let declarations = try window(of: caller).appletTypes
+    let declarations = try declarations(for: caller)
 
     guard
       AppletTypeDeclaration.supportedControl(forType: kind, in: declarations).contains(combination)
@@ -202,11 +284,17 @@ public final class WindowScripting: ScriptWindowAPI {
 
     try stillAllowed()
 
+    let requested: Axis? = axis.map { $0 == .row ? .row : .column }
+
+    if caller.isExternal {
+      return try await openExternalPane(
+        kind: kind, choice: choice, beside: beside, axis: requested, directory: directory,
+        mode: mode, caller: caller, stillAllowed: stillAllowed, windowOpened: windowOpened)
+    }
+
     let (controller, pane, _) = try resolve(beside, for: caller)
 
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
-
-    let requested: Axis? = axis.map { $0 == .row ? .row : .column }
 
     guard let split = controller.splitAxis(for: pane, requested: requested) else {
       throw ScriptCallError.refused("the pane has no room to split")
@@ -224,6 +312,165 @@ public final class WindowScripting: ScriptWindowAPI {
       "window": .integer(controller.scriptWindowID),
       "pane": .integer(created.rawValue),
     ])
+  }
+
+  /// The applet types the caller's window declares. An external program with no window yet is told
+  /// the types of the window its first pane will open in.
+  private func declarations(for caller: ScriptCaller) throws -> [AppletTypeDeclaration] {
+    if case .external(nil) = caller.source {
+      if let controller = windows.launchAnchorController { return controller.appletTypes }
+
+      guard let programPanes = windows.programPanes else { throw Self.noWindowToOpenIn }
+
+      return programPanes.declarations
+    }
+
+    return try window(of: caller).appletTypes
+  }
+
+  static let noWindowToOpenIn = ScriptCallError.refused(
+    "uniterm has no window to open a pane in, and cannot make one now")
+
+  /// An external program's open. Naming a pane it opened is as good as naming its window. Naming
+  /// any other pane is refused with the own-window form, since the program has none of its own.
+  private func openExternalPane(
+    kind: String, choice: AppletChoice, beside: ScriptTarget, axis: Axis?, directory: String?,
+    mode: PaneAccessMode, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
+    windowOpened: @MainActor (UInt64) -> Void
+  ) async throws -> ScriptValue {
+    let owner = owner(of: caller)
+
+    if beside != .ownWindow {
+      guard caller.window != nil, let named = try? resolve(beside, for: caller) else {
+        throw Self.namesOwnPane
+      }
+
+      return try openInWindow(
+        named.0, beside: named.1, kind: kind, choice: choice, axis: axis, directory: directory,
+        mode: mode, owner: owner)
+    }
+
+    if let controller = try? window(of: caller) {
+      guard
+        let anchor = controller.memberPanes(ofOwner: owner).last ?? controller.largestPane()
+      else { throw ScriptCallError.refused("the program's window has no pane to open beside") }
+
+      return try openInWindow(
+        controller, beside: anchor, kind: kind, choice: choice, axis: axis, directory: directory,
+        mode: mode, owner: owner)
+    }
+
+    guard caller.window == nil else { throw Self.sourceEnded }
+
+    guard firstOpens.insert(caller.connection).inserted else {
+      throw ScriptCallError.busy(
+        "This program's first pane is still opening. Wait for it, then open the next.")
+    }
+
+    defer { firstOpens.remove(caller.connection) }
+
+    return try await openFirstPane(
+      kind: kind, choice: choice, axis: axis, directory: directory, mode: mode, owner: owner,
+      stillAllowed: stillAllowed, windowOpened: windowOpened)
+  }
+
+  private func openInWindow(
+    _ controller: MainWindowController, beside pane: NodeID, kind: String, choice: AppletChoice,
+    axis: Axis?, directory: String?, mode: PaneAccessMode, owner: GroupOwner
+  ) throws -> ScriptValue {
+    guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+
+    guard let split = controller.splitAxis(for: pane, requested: axis) else {
+      throw ScriptCallError.refused("the program's window has no room for another pane")
+    }
+
+    guard
+      let created = controller.openPane(
+        choice, typeID: kind, axis: split, from: pane,
+        directory: directory ?? controller.directory(of: pane), owner: owner, access: mode,
+        sourceless: true)
+    else { throw ScriptCallError.refused("the pane did not open. The status bar says why") }
+
+    return .record([
+      "window": .integer(controller.scriptWindowID),
+      "pane": .integer(created.rawValue),
+    ])
+  }
+
+  /// The first pane of a program that has no window. It lands where any open with no origin pane
+  /// does: beside the focused pane of the window that was key last, or in a new window when none
+  /// is open, the focused pane has no room, or a sheet is up. A sheet that has just answered gets
+  /// a moment to leave, so an open right after the program's approval lands beside the focus.
+  ///
+  /// Nothing here activates uniterm. A new window is shown in front, and it is not made key while
+  /// uniterm is in the background.
+  private func openFirstPane(
+    kind: String, choice: AppletChoice, axis: Axis?, directory: String?, mode: PaneAccessMode,
+    owner: GroupOwner, stillAllowed: @MainActor () throws -> Void,
+    windowOpened: @MainActor (UInt64) -> Void
+  ) async throws -> ScriptValue {
+    await waitForSheetToDetach(from: windows.launchAnchorController?.window)
+
+    try stillAllowed()
+
+    if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled,
+      let split = anchor.controller.splitAxis(for: anchor.pane, requested: axis),
+      let created = anchor.controller.openPane(
+        choice, typeID: kind, axis: split, from: anchor.pane,
+        directory: directory ?? anchor.controller.directory(of: anchor.pane), owner: owner,
+        access: mode, sourceless: true)
+    {
+      windowOpened(anchor.controller.scriptWindowID)
+
+      return .record([
+        "window": .integer(anchor.controller.scriptWindowID),
+        "pane": .integer(created.rawValue),
+      ])
+    }
+
+    guard let programPanes = windows.programPanes else { throw Self.noWindowToOpenIn }
+
+    let start = directory ?? windows.launchAnchor().flatMap { $0.controller.focusedDirectory }
+
+    let applet: any Applet
+
+    do {
+      applet = try programPanes.makeApplet(choice, start)
+    } catch {
+      throw ScriptCallError.refused("the pane did not open: \(error.localizedDescription)")
+    }
+
+    let controller: MainWindowController
+
+    do {
+      controller = try windows.open(routing: applet, makeKey: appIsActive())
+    } catch {
+      applet.close()
+
+      throw ScriptCallError.refused("the window did not open: \(error.localizedDescription)")
+    }
+
+    guard let created = controller.claimOnlyPane(typeID: kind, for: owner, access: mode) else {
+      controller.window?.close()
+
+      throw ScriptCallError.refused("the pane did not open. The status bar says why")
+    }
+
+    windowOpened(controller.scriptWindowID)
+
+    return .record([
+      "window": .integer(controller.scriptWindowID),
+      "pane": .integer(created.rawValue),
+    ])
+  }
+
+  private func waitForSheetToDetach(from window: NSWindow?) async {
+    var polls = 0
+
+    while let window, window.attachedSheet != nil, polls < FileOpenCommands.sheetPolls {
+      polls += 1
+      await sheetSleeper()
+    }
   }
 
   public func openTab(
@@ -427,7 +674,7 @@ public final class WindowScripting: ScriptWindowAPI {
   ) async throws -> ScriptValue {
     let controller = try window(of: caller)
     let request = try LayoutRequest.parse(
-      layout, window: caller.window, declarations: controller.appletTypes)
+      layout, window: controller.scriptWindowID, declarations: controller.appletTypes)
     let (_, anchor, _) = try resolve(target, for: caller)
 
     let panes = try await controller.requestLayout(
@@ -557,6 +804,50 @@ public final class WindowScripting: ScriptWindowAPI {
     return .object(fields)
   }
 
+  /// What the window knows of the tab a session root belongs to in a pane: its title as the applet
+  /// reports it, and the connection that owns it when a program opened it.
+  public func tabFacts(ofSessionRoot root: ProcessIdentity, window: UInt64, pane: NodeID)
+    -> ScriptTabFacts
+  {
+    guard let controller = windows.controller(forScriptWindow: window),
+      let tab = controller.sourceTab(ofSessionRoot: root, in: pane),
+      let applet = controller.paneArea.applet(for: pane)
+    else { return ScriptTabFacts() }
+
+    let title = applet.publishedTabs.all.first { $0.id == tab }?.title
+
+    // A pane a program opened without remote control owns no tab, and its group still names the
+    // program. Either way the program owns what runs in the pane.
+    let owner =
+      (applet as? any CallerOwning)?.tabOwner(of: tab).flatMap(Self.connection(of:))
+      ?? controller.owner(of: pane)?.connection
+
+    return ScriptTabFacts(title: title.map(Self.reported), owner: owner)
+  }
+
+  /// The connection a grant names, such as the one a tab's owner is recorded under.
+  static func connection(of caller: AppletCaller) -> UInt64? {
+    let prefix = GroupOwner(connection: 0).description.dropLast()
+
+    guard caller.grant.hasPrefix(prefix) else { return nil }
+
+    return UInt64(caller.grant.dropFirst(prefix.count))
+  }
+
+  /// The caller as a capture sees it: the grant it acts under, and the tab it acts for. A tab
+  /// source acts for the tab its session started in. An external program has none, so its tab scope
+  /// is only the tabs it opened.
+  func captureCaller(for caller: ScriptCaller) -> CaptureCaller {
+    let identity = Self.grant(of: caller)
+
+    guard case .tab(let window, let pane, let root) = caller.source, let root,
+      let controller = windows.controller(forScriptWindow: window)
+    else { return CaptureCaller(identity: identity) }
+
+    return CaptureCaller(
+      identity: identity, sourceTab: controller.sourceTab(ofSessionRoot: root, in: pane))
+  }
+
   public func extraPower(for call: ScriptCall, caller: ScriptCaller) -> ControllerPermission? {
     switch call {
     case .sendCommand(let target, _, _, let command, _):
@@ -570,7 +861,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .requestLayout(_, let layout):
       guard let controller = try? window(of: caller),
         let request = try? LayoutRequest.parse(
-          layout, window: caller.window, declarations: controller.appletTypes),
+          layout, window: controller.scriptWindowID, declarations: controller.appletTypes),
         request.needsBrowserNavigation
       else { return nil }
 
@@ -631,17 +922,52 @@ public final class WindowScripting: ScriptWindowAPI {
   /// open, so it tells the caller nothing about the pane.
   private static let outOfScope = ScriptCallError.notFound("the pane is not open in that window")
 
-  private func window(of caller: ScriptCaller) throws -> MainWindowController {
-    guard let controller = windows.controller(forScriptWindow: caller.window),
-      controller.contains(pane: caller.pane)
-    else { throw ScriptCallError.notFound("the window is not open") }
+  /// What an external program is told when it has no pane open in its window.
+  static let noPaneOpen = ScriptCallError.refused(
+    "This program has no pane open in its window. Open one with open-pane in its own window.")
 
-    return controller
+  /// What an external program is told when its window has closed.
+  static let sourceEnded = ScriptCallError.refused(
+    "The window this program opened its panes in has closed, which ended its source. It must "
+      + "reconnect.")
+
+  /// What a program that has no pane is told when it names one to open beside.
+  static let namesOwnPane = ScriptCallError.refused(
+    "This program runs in no uniterm tab, so it has no pane of its own to open beside. Name its "
+      + "own window instead, with the own-window target.")
+
+  private func owner(of caller: ScriptCaller) -> GroupOwner {
+    GroupOwner(connection: caller.connection)
   }
 
-  /// True when the caller's own pane is remote-controlled.
+  /// The window of the caller's source. A tab source needs its pane to be open there. An external
+  /// source has a window once its first pane opened, and none before, so a call that needs a
+  /// window is refused until then.
+  private func window(of caller: ScriptCaller) throws -> MainWindowController {
+    switch caller.source {
+    case .tab(let window, let pane, _):
+      guard let controller = windows.controller(forScriptWindow: window),
+        controller.contains(pane: pane)
+      else { throw ScriptCallError.notFound("the window is not open") }
+
+      return controller
+
+    case .external(let window):
+      guard let window else { throw ScriptCallError.openAPaneFirst }
+
+      guard let controller = windows.controller(forScriptWindow: window) else {
+        throw Self.sourceEnded
+      }
+
+      return controller
+    }
+  }
+
+  /// True when the caller's own pane is remote-controlled. An external program has no own pane.
   private func sourceEnabled(_ caller: ScriptCaller, in controller: MainWindowController) -> Bool {
-    controller.control(of: caller.pane).access == .remoteControlled
+    guard let pane = caller.pane else { return false }
+
+    return controller.control(of: pane).access == .remoteControlled
   }
 
   /// True when the pane is a member of a group the caller owns. Nesting grants nothing: the group
@@ -671,7 +997,7 @@ public final class WindowScripting: ScriptWindowAPI {
     let owner = GroupOwner(connection: caller.connection)
 
     guard controller.paneArea.tree.groups.contains(where: { $0.owner == owner }) else {
-      throw Self.disconnectedSource
+      throw caller.isExternal ? Self.noPaneOpen : Self.disconnectedSource
     }
   }
 
@@ -705,6 +1031,10 @@ public final class WindowScripting: ScriptWindowAPI {
 
       return try locate(reference)
 
+    case .ownWindow:
+      throw ScriptCallError.refused(
+        "The own-window target names where a new pane opens, so only open-pane takes it.")
+
     case .nearest(let kind):
       guard controller.appletTypes.contains(where: { $0.typeID == kind }) else {
         throw ScriptCallError.badArgument("the applet kind \(kind) is not known")
@@ -735,7 +1065,7 @@ public final class WindowScripting: ScriptWindowAPI {
         && isAuthorized(pane, for: caller, in: controller)
     }
 
-    return controller.paneArea.tree.nearest(from: caller.pane, among: candidates)
+    return caller.pane.flatMap { controller.paneArea.tree.nearest(from: $0, among: candidates) }
       ?? candidates.first
   }
 

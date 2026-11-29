@@ -75,10 +75,11 @@ extension ScriptHost {
     controllerAdmissions.insert(connection.id)
 
     let revision = trustRemovals
+    let external = !connection.isBound
 
     Task { @MainActor [weak self] in
       let outcome = await Task.detached {
-        Self.admit(request, token: token, settings: settings)
+        Self.admit(request, token: token, settings: settings, external: external)
       }.value
 
       self?.finishController(connection, request, outcome: outcome, trustRevision: revision)
@@ -105,6 +106,15 @@ extension ScriptHost {
 
     /// False when the user cannot be offered a remembered choice.
     var writable: Bool
+
+    /// True when the lookup was for a run that started outside a tab. Such a run is covered only
+    /// by an approval that says so. The caller checks this against the run's source when it
+    /// decides, since the source can change while the file is read.
+    var external = false
+
+    /// The trust choices that would write to an approval that already covers runs started
+    /// outside a tab, so a sheet for a tab run can say its powers then cover such runs.
+    var extendedChoices: Set<ControllerReviewChoice> = []
 
     var notice: String?
 
@@ -144,16 +154,37 @@ extension ScriptHost {
   /// what the run is a version of, and only finds the older versions to offer to replace.
   nonisolated static func lookUp(
     _ requested: Set<ControllerPermission>, for identity: ControllerIdentity,
-    versionOf: String? = nil, in store: ControllerTrustStore?
+    versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?
   ) -> TrustLookup {
-    guard let store, !requested.isEmpty else { return .none }
+    guard let store, !requested.isEmpty else {
+      var none = TrustLookup.none
+
+      none.external = external
+
+      return none
+    }
 
     let state = store.read()
     let matching = state.policies.filter { $0.selector.matches(identity) }
-    let covering = matching.filter { $0.uncovered(requested).isEmpty }.min { first, _ in
+
+    func uncovered(_ policy: ControllerPolicy) -> [ControllerPermission] {
+      external ? policy.uncoveredExternal(requested) : policy.uncovered(requested)
+    }
+
+    let covering = matching.filter { uncovered($0).isEmpty }.min { first, _ in
       first.selector.kindName == "version"
     }
-    let nearest = matching.min { $0.uncovered(requested).count < $1.uncovered(requested).count }
+    let nearest = matching.min { uncovered($0).count < uncovered($1).count }
+
+    var extended = Set<ControllerReviewChoice>()
+
+    for policy in matching where policy.coversExternal {
+      if policy.selector.kindName == "version" {
+        extended.formUnion([.trustVersion, .trustVersionKeepingOlder])
+      } else {
+        extended.insert(.trustIdentity)
+      }
+    }
 
     let older =
       versionOf.map { thing in
@@ -165,11 +196,13 @@ extension ScriptHost {
 
     return TrustLookup(
       covering: covering?.selector, nearest: nearest, older: older, writable: state.writable,
-      notice: state.notice, unreadable: state.unreadable)
+      external: external, extendedChoices: extended, notice: state.notice,
+      unreadable: state.unreadable)
   }
 
   nonisolated static func admit(
-    _ request: ControllerBegin, token: AuditToken, settings: ControllerSettings
+    _ request: ControllerBegin, token: AuditToken, settings: ControllerSettings,
+    external: Bool = false
   ) -> Admission {
     if let refusal = settings.helper.refusal(forPeer: token) { return .refused(refusal) }
 
@@ -205,7 +238,7 @@ extension ScriptHost {
     let trust = lookUp(
       requested(descriptor, capabilities: request.capabilities),
       for: snapshot.controller.identity, versionOf: snapshot.controller.identity.controllerID,
-      in: settings.trust)
+      external: external, in: settings.trust)
 
     guard wanted == .native else {
       return .admitted(snapshot, entryHash: nil, entryPath: nil, trust: trust)
@@ -245,7 +278,8 @@ extension ScriptHost {
         WaitingAdmission(
           connection: connection, artifact: .package(made), entryHash: hash, entryPath: path,
           requested: Self.requested(
-            made.controller.descriptor, capabilities: request.capabilities)),
+            made.controller.descriptor, capabilities: request.capabilities),
+          claim: ReviewClaim(path: request.package, arguments: nil, origin: "")),
         trust: lookup, trustRevision: trustRevision)
     }
   }
@@ -254,6 +288,7 @@ extension ScriptHost {
   /// reach this point alike, with their powers read and their remembered trust looked up.
   func proceed(_ waiting: WaitingAdmission, trust: TrustLookup, trustRevision: UInt64) {
     var trust = trust
+    var waiting = waiting
     let connection = waiting.connection
 
     // The command may have exited, started another executable, or been revoked while the package
@@ -266,12 +301,33 @@ extension ScriptHost {
 
     let identity = waiting.artifact.identity
 
+    // The source is read here, on the main actor, since the run can lose its tab while the policy
+    // file is read. A lookup made for the other source covers nothing.
+    waiting.external = !connection.isBound
+    waiting.claim = ReviewClaim(
+      path: waiting.claim?.path, arguments: waiting.claim?.arguments,
+      origin: programOrigin(of: connection.id).line)
+
+    if trust.external != waiting.external {
+      trust.covering = nil
+      trust.nearest = nil
+      trust.older = []
+      trust.extendedChoices = []
+    }
+
     if waiting.requested.isEmpty {
       return admitRun(waiting, approval: .nothingRequested, standing: [])
     }
 
-    if permissionRequests.isDenied(Self.startupKey(identity)) {
+    if permissionRequests.isDenied(Self.startupKey(waiting.artifact)) {
       waiting.artifact.remove()
+
+      if waiting.artifact.isDirect {
+        return refuseController(
+          connection,
+          "You denied this program. To be asked again, choose Ask Again in Window > Pending "
+            + "Requests, then run it again.")
+      }
 
       return refuseController(
         connection,
@@ -279,7 +335,7 @@ extension ScriptHost {
           + "Again in Window > Pending Requests, then run it again.")
     }
 
-    if let selector = trust.covering {
+    if let selector = trust.covering, !waiting.artifact.isDirect {
       guard !trustRemoved(since: trustRevision) else {
         // The policy that covered the run may be gone, so the user reviews the run instead.
         trust.covering = nil
@@ -345,12 +401,15 @@ extension ScriptHost {
           sourceRoot: connection.binding?.root, window: caller?.window, pane: caller?.pane,
           snapshot: snapshot.directory)
         controllerSnapshots[connection.id] = snapshot.directory
+        runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
         sessions[connection.id, default: Session()].name = Self.label(for: descriptor.name)
       }
 
-      connection.send(
-        .controllerAdmitted(
-          snapshot: snapshot.directory.path, version: descriptor.versionDigest))
+      if !waiting.reasked {
+        connection.send(
+          .controllerAdmitted(
+            snapshot: snapshot.directory.path, version: descriptor.versionDigest))
+      }
 
     case .file(let file):
       controllerRuns[connection.id] = ControllerRun(
@@ -360,10 +419,33 @@ extension ScriptHost {
         connection: connection.id, sourceRoot: connection.binding?.root, window: caller?.window,
         pane: caller?.pane, snapshot: file.snapshot.directory)
       controllerSnapshots[connection.id] = file.snapshot.directory
+      runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
       sessions[connection.id, default: Session()].name = Self.label(for: file.name)
 
-      connection.send(
-        .controllerAdmitted(snapshot: file.snapshot.file.path, version: file.snapshot.version))
+      if !waiting.reasked {
+        connection.send(
+          .controllerAdmitted(snapshot: file.snapshot.file.path, version: file.snapshot.version))
+      }
+
+    case .direct(let client):
+      var run = ControllerRun(
+        identity: client.identity, name: client.name, entryKind: .native,
+        entryPath: client.path ?? "", scopes: waiting.requested, approval: approval,
+        standing: standing, pid: connection.peer.pid, generation: token.pidVersion,
+        connection: connection.id, sourceRoot: connection.binding?.root, window: caller?.window,
+        pane: caller?.pane, snapshot: artifact.directory)
+
+      run.isDirectClient = true
+      controllerRuns[connection.id] = run
+      runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
+
+      if sessions[connection.id]?.kind == .questionOnly {
+        connection.send(.questionOnlyAdmitted)
+      } else {
+        sessions[connection.id, default: Session()].name = Self.label(for: client.name)
+      }
+
+      releaseHeldCalls(of: connection)
     }
 
     controllersChanged()
@@ -373,6 +455,10 @@ extension ScriptHost {
   /// so the connection is marked refused here. A request that is already on the wire is dropped
   /// until the close lands.
   func refuseController(_ connection: ScriptConnection, _ text: String) {
+    if directClients[connection.id] != nil, sessions[connection.id]?.kind != .questionOnly {
+      return refuseDirect(connection, text)
+    }
+
     if !connection.isClosed { sessions[connection.id, default: Session()].refused = true }
 
     connection.send(.controllerRefused(text))
@@ -487,6 +573,8 @@ extension ScriptHost {
   func controllerConnectionClosed(_ id: UInt64) {
     controllerAdmissions.remove(id)
     controllerRuns[id] = nil
+    runArtifacts[id] = nil
+    directClients[id] = nil
     dropWaitingAdmission(id)
     dropPendingDeclaration(id)
 
@@ -517,6 +605,8 @@ extension ScriptHost {
 
     controllerSnapshots = [:]
     controllerRuns = [:]
+    runArtifacts = [:]
+    directClients = [:]
     controllerAdmissions = []
 
     for waiting in waitingAdmissions.values { waiting.artifact.remove() }

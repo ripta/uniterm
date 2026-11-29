@@ -467,10 +467,12 @@ it, or allow only the selected source tab?
 
 Decision: the terminal records each tab's owner: the run that opened it, or the user. It adopts `CallerOwning`, so the
 first tab of a terminal pane a controller's layout opened is the controller's, and a grant's end releases its tabs. The
-source tab comes from the tab whose session the binding's root belongs to. The terminal's session start already names
+source tab comes from the tab whose session the binding's root belongs to. The only binding is the one a program's
+ancestry finds, since UTERM-069 removed the grant of a named pane. A program that runs in no uniterm tab is an external
+program, which has no source tab. The terminal's session start already names
 its tab, and the host keeps that tab beside the root it records for the pane. The capture capability's caller carries
 the source tab. A capture then follows the tab-scope rule, so a sibling user tab is refused. The REPL has one fixed tab,
-so it records nothing new and its one tab is its pane. (autonomous)
+so it records nothing new and its one tab is its pane. (autonomous) Amended 2026-11-28; see Decision Log.
 
 Leaves undone: a terminal pane the user enables for a controller holds only the user's tabs, so the controller cannot
 capture it. The browser behaves the same way. A user who wants a controller to screenshot a terminal runs the program
@@ -899,6 +901,11 @@ adds.
   and a controller's capture of the first tab of a terminal pane its layout opened works. The call takes the source tab
   from the host's lookup of the session root, which maps an external program to none. The browser adopts `TabScoping`
   for this refusal to hold, since M5 asks the applet and never switches on a type. Amended 2026-11-28; see Decision Log
+- The ScriptWire capture call is tested for each source kind. A tab source captures its source tab. An external program
+  is refused a tab outside the tabs it opened, including the tab its origin names. A pane source's capture follows the
+  exec driver's own checks. The applet-level half of this check, `CaptureCaller` and `TabScoping` for each kind, was
+  built by UTERM-069 M1, which builds the host's `captureCaller` for a script's caller. Amended 2026-11-28; see
+  Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
 - A script without read access to the map's file captures the map without the file's pins and without their pin list
@@ -1231,6 +1238,15 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     pixels as `no-content` and one past the caller's cap as `too-large`. Each caller keeps its cap, which is the view
     capture's 50 million pixels. The terminal frame copy in TerminalSurface keeps its own mirrored guard, since
     TerminalSurface cannot import AppletKit.
+
+- 2026-11-28: Moved the ScriptWire half of UTERM-069 M1's check that pane, tab, and capture calls are each tested for
+  every source kind into M5's checks. No ScriptWire capture call exists until M5, so M1 of UTERM-069 tests capture scope
+  at the applet, with `CaptureCaller` and `TabScoping` for a tab source, an external program, and the REPL's one tab, and
+  built the host's `captureCaller` that M5's call takes. (autonomous, work-queue best guess)
+- 2026-11-28: Amended "A program's tab scope in a terminal pane" for UTERM-069 M2, which removed Grant Access. The
+  decision said the source tab comes from the tab whose session the binding's root belongs to, as if a grant could
+  also bind a root. The only binding left is the one ancestry finds, and a program that runs in no tab is external
+  and has none. The tab-scope rule and the checks are unchanged. (autonomous, work-queue best guess)
 
 ## References
 

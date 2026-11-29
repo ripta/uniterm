@@ -572,6 +572,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       })
     windowSet = windows
     windows.clipboard = clipboard
+    windows.programPanes = WindowSet.ProgramPanes(
+      declarations: declarations, makeApplet: makeApplet)
     pendingIndicator = PendingRequestsIndicator(
       windows: windows, scriptHost: { [weak self] in self?.scriptHost })
     windows.launchAuthority.onActiveChanged = { [weak self] _ in self?.refreshPendingSlot() }

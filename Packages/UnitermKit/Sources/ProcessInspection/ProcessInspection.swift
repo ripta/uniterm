@@ -71,6 +71,69 @@ public enum ProcessInspection {
     return String(decoding: buffer.prefix(Int(length)), as: UTF8.self)
   }
 
+  /// The arguments the given process was started with, program name first. They are only what the
+  /// process was told: a program may rewrite them in its own memory, and a script an interpreter
+  /// runs is named only here. Returns nil when the process does not exist or the system refuses
+  /// the query. The environment is never read past.
+  public static func arguments(of pid: pid_t) -> [String]? {
+    var limit: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    var argmax: [Int32] = [CTL_KERN, KERN_ARGMAX]
+
+    guard sysctl(&argmax, 2, &limit, &size, nil, 0) == 0, limit > 0 else { return nil }
+
+    var buffer = [UInt8](repeating: 0, count: Int(limit))
+    var length = buffer.count
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+
+    guard sysctl(&mib, 3, &buffer, &length, nil, 0) == 0 else { return nil }
+
+    return parseArguments(Array(buffer.prefix(length)))
+  }
+
+  /// Reads the `KERN_PROCARGS2` layout: a native-endian argument count, the executable path, NULs
+  /// that pad the path and its terminator to a multiple of 8 bytes, then that many NUL-terminated
+  /// arguments. The padding is skipped by that rule alone, so an empty first argument is read as
+  /// one. A count that the bytes cannot hold is nil, and no argument is read from the environment
+  /// that follows.
+  static func parseArguments(_ bytes: [UInt8]) -> [String]? {
+    let header = MemoryLayout<Int32>.size
+
+    guard bytes.count > header else { return nil }
+
+    var count: Int32 = 0
+
+    withUnsafeMutableBytes(of: &count) { $0.copyBytes(from: bytes[0..<header]) }
+
+    guard count >= 0 else { return nil }
+
+    var index = header
+
+    while index < bytes.count, bytes[index] != 0 { index += 1 }
+
+    let pathLength = index - header
+    let padded = (pathLength + 1 + 7) / 8 * 8
+
+    index = header + padded
+
+    var arguments: [String] = []
+
+    while arguments.count < Int(count) {
+      guard index < bytes.count else { return nil }
+
+      var end = index
+
+      while end < bytes.count, bytes[end] != 0 { end += 1 }
+
+      guard end < bytes.count else { return nil }
+
+      arguments.append(String(decoding: bytes[index..<end], as: UTF8.self))
+      index = end + 1
+    }
+
+    return arguments
+  }
+
   /// The direct children of the given process that are alive now. A child that exits or forks
   /// while this runs may be missing or new by the time the caller looks at it.
   public static func children(of pid: pid_t) -> [pid_t] {

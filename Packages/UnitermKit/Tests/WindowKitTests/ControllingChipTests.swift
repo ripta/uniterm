@@ -297,6 +297,26 @@ final class ControllingChipTests: XCTestCase {
       rig.controller.sourceTab(ofSessionRoot: second, in: rig.pane), "the tab closed unreported")
   }
 
+  /// Catches the facts the host reads as it binds a program: a title the applet reported for the
+  /// tab, bounded as any program text is, and no owner for a tab the user opened.
+  func testTheFactsOfASessionsTabNameItsTitleAndNoOwnerForAUserTab() throws {
+    let rig = try makeRig(tabCount: 2)
+    let root = ProcessIdentity(pid: getppid(), started: 21)
+
+    XCTAssertEqual(
+      rig.fixture.scripting.tabFacts(
+        ofSessionRoot: root, window: rig.controller.scriptWindowID, pane: rig.pane),
+      ScriptTabFacts())
+
+    rig.startSession(in: rig.tabs[1], identity: root)
+
+    let facts = rig.fixture.scripting.tabFacts(
+      ofSessionRoot: root, window: rig.controller.scriptWindowID, pane: rig.pane)
+
+    XCTAssertEqual(facts.title, rig.applet.publishedTabs.all[1].title)
+    XCTAssertNil(facts.owner)
+  }
+
   /// Catches a session record that outlives its pane. A session whose end its applet never reports
   /// leaves an entry, and a pane that closes must drop it. A window's entries go with its
   /// controller, which holds them. The record is kept for another pane only while it runs.
@@ -495,46 +515,6 @@ final class ControllingChipTests: XCTestCase {
 
     XCTAssertEqual(rig.chipNames(onTab: 1), [], "the owner change kept the chip")
     XCTAssertTrue(rig.controller.contains(pane: again))
-  }
-
-  /// Catches an explicit grant whose chip lands on the wrong tab. A program outside the panes asks
-  /// for access, the user grants it the pane, and the chip shows on the tab of the pane's newest
-  /// running session. The test process cannot be both the ancestor and the outsider, so a sleep
-  /// process stands in for the session root.
-  func testAnExplicitGrantMarksTheTabOfTheNewestSession() async throws {
-    let rig = try makeRig()
-    let sleeper = Process()
-
-    sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
-    sleeper.arguments = ["120"]
-    try sleeper.run()
-    addTeardownBlock { sleeper.terminate() }
-
-    let identity = ProcessIdentity(
-      pid: sleeper.processIdentifier,
-      started: try XCTUnwrap(ProcessInspection.startTime(of: sleeper.processIdentifier)))
-
-    rig.startSession(in: rig.tabs[0], generation: 1, identity: identity)
-
-    let peer = try await connect(rig, name: "granted")
-
-    try peer.send(ScriptHelperMessage.request(id: 1, call: .listWindows).frame())
-    _ = try await Task.detached {
-      try peer.readFrame(limit: ScriptAppMessage.bodyLimit(type:))
-    }.value
-
-    let request = try XCTUnwrap(rig.host.allPendingRequests().first)
-
-    XCTAssertEqual(
-      rig.host.grantAccess(
-        connection: request.id, window: rig.controller.scriptWindowID, pane: rig.pane), .granted)
-
-    XCTAssertEqual(rig.chipNames(onTab: 0), [name("granted")])
-    XCTAssertEqual(rig.chipNames(onTab: 1), [])
-
-    rig.endSession(in: rig.tabs[0], identity: identity)
-
-    XCTAssertEqual(rig.chipNames(onTab: 0), [], "the grant's chip outlived its session")
   }
 
   /// Catches a REPL helper that shows a chip while its pane is disconnected, or none while the

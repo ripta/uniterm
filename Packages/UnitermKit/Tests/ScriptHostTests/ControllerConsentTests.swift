@@ -593,6 +593,120 @@ final class ControllerConsentTests: XCTestCase {
     XCTAssertEqual(reviewCount, 3, "a corrupt policy file granted a run")
   }
 
+  /// Catches trust made for a tab run admitting a run of the same version that started outside a
+  /// tab. Without a session root the helper is external. Its first run shows a review of its own
+  /// that says the trust was for tabs. Trusting there adds external coverage to the entry, and the
+  /// next external run starts without a review.
+  func testATabTrustNeverAdmitsAnExternalRunUntilTrustedThere() async throws {
+    let printer = try package("(print \"ran\")\n", permissions: [Self.paneControl])
+
+    reviewAnswer = .trustVersion
+
+    _ = try await run(printer)
+
+    XCTAssertEqual(reviewCount, 1)
+
+    let tabOnly = await host.rememberedTrust().policies
+
+    XCTAssertEqual(tabOnly.count, 1)
+    XCTAssertFalse(tabOnly.contains { $0.coversExternal })
+
+    TestSessionRoot.remove(from: host)
+    reviewAnswer = nil
+
+    let outside = Task { try await self.run(printer) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "an external run was admitted")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    XCTAssertTrue(review.external)
+    XCTAssertTrue(review.revisesTabOnly)
+    XCTAssertFalse(review.isDirect)
+
+    let claim = try XCTUnwrap(review.claims.values.first)
+
+    XCTAssertEqual(claim.origin, "Not traced to a uniterm tab")
+    XCTAssertEqual(
+      claim.path.map { URL(fileURLWithPath: $0).lastPathComponent }, printer.lastPathComponent)
+
+    await host.decideReview(review.id, .trustVersion)
+
+    let result = try await outside.value
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+
+    let covering = await host.rememberedTrust().policies
+
+    XCTAssertEqual(covering.first?.externalScopes, [.paneControl])
+
+    reviewAnswer = .deny
+
+    let covered = try await run(printer)
+
+    XCTAssertEqual(covered.status, 0, covered.standardError)
+    XCTAssertEqual(reviewCount, 2, "a covered external run was reviewed again")
+  }
+
+  /// Catches a declared file started outside a tab that never gets remembered external coverage,
+  /// which would show the sheet on every run from cron. Once the user trusts it on the external
+  /// sheet, the next external run of the same file starts with no review.
+  func testATrustedExternalDeclaredFileStartsWithoutTheSheet() async throws {
+    let file = work.appendingPathComponent("outside-\(UUID().uuidString.prefix(6)).janet")
+
+    try Data("(declare-permissions {:kind :pane-control})\n(print \"ran\")\n".utf8).write(to: file)
+    TestSessionRoot.remove(from: host)
+
+    reviewAnswer = .trustVersion
+
+    let first = try await run(file)
+
+    XCTAssertEqual(first.status, 0, first.standardError)
+    XCTAssertEqual(reviewCount, 1)
+
+    reviewAnswer = .deny
+
+    let second = try await run(file)
+
+    XCTAssertEqual(second.status, 0, second.standardError)
+    XCTAssertEqual(reviewCount, 1, "a trusted external file was reviewed again")
+  }
+
+  /// Catches an external run and a tab run of one version sharing a review, which would let one
+  /// trust answer the other's sheet. The two reviews wait apart.
+  func testAnExternalAndATabRunOfOneVersionWaitOnSeparateReviews() async throws {
+    let printer = try package("(print \"ran\")\n", permissions: [Self.paneControl])
+    let tab = Task { try await self.run(printer) }
+
+    expect(await waitUntil { self.host.controllerReviews.count == 1 })
+
+    TestSessionRoot.remove(from: host)
+
+    let outside = Task { try await self.run(printer) }
+
+    expect(await waitUntil { self.host.controllerReviews.count == 2 })
+    XCTAssertEqual(Set(host.controllerReviews.map(\.external)), [true, false])
+
+    reviewAnswer = .allowForSession
+    answerWhatWaits()
+
+    _ = try await tab.value
+    _ = try await outside.value
+  }
+
+  /// Catches an undeclared script started outside a tab that is refused in unsafe mode, or run
+  /// before the review. It gets the undeclared review as it does in a tab, and once allowed it
+  /// acts as an external program.
+  func testAnUndeclaredRunOutsideAnyTabGetsTheUndeclaredReviewAndActsAsExternal() async throws {
+    TestSessionRoot.remove(from: host)
+
+    let result = try await run(ScriptFixtures.script("open-own-pane"))
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(windows.callers.last?.source, .external(window: nil))
+    XCTAssertEqual(windows.callers.last?.pane, nil)
+  }
+
   /// Catches identity trust that covers a version signed by another key, an unsigned package with
   /// the same controller ID, or a package whose signature does not verify, and identity trust
   /// that misses a later version the same key signed.

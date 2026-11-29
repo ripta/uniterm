@@ -514,6 +514,21 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertFalse(restored.canOpenTab)
   }
 
+  /// Catches a Close button that runs the program, or that leaves the pane open. Pressing Close
+  /// starts no session and ends the pane the way a program that exited at once would.
+  func testCloseEndsThePaneWithoutRunningTheProgram() throws {
+    let engine = FakeEngine()
+    let host = RecordingHost()
+    let restored = try restoreProgram(try programDescription(), engine: engine, host: host)
+    let prompt = try XCTUnwrap(
+      restored.view.subviews.compactMap { $0 as? TerminalRunPrompt }.first)
+
+    prompt.close()
+
+    XCTAssertTrue(engine.sessions.isEmpty, "Close started the program")
+    XCTAssertTrue(host.exited, "Close left the pane open")
+  }
+
   /// Catches a description that forgets the command after a restore, so a second close and undo
   /// would lose it.
   func testARestoredProgramDescribesItselfWithTheSameCommand() throws {

@@ -206,6 +206,26 @@ final class ControllersWindowTests: XCTestCase {
     XCTAssertEqual(store.read().policies, [])
   }
 
+  /// Catches an approval that covers runs started outside a tab and does not say so, which would
+  /// hide the widest thing it admits. The detail names the scopes that cover such runs, and an
+  /// approval made for tab runs says nothing of them.
+  func testTheDetailShowsWhichApprovalsCoverRunsStartedOutsideATab() {
+    let selector = ControllerSelector.version(
+      controllerID: "dev.example.cover", version: String(repeating: "5", count: 64))
+    let covering = ControllerPolicy(
+      selector: selector, name: "Synthetic", scopes: [.paneControl, .clipboardRead],
+      approved: "2026-11-11T10:00:00Z", externalScopes: [.paneControl])
+    let tabOnly = ControllerPolicy(
+      selector: selector, name: "Synthetic", scopes: [.paneControl],
+      approved: "2026-11-11T10:00:00Z")
+
+    XCTAssertTrue(
+      ControllersWindowController.describe(.policy(covering)).contains(
+        "Also covers runs started outside a tab: pane-control"))
+    XCTAssertFalse(
+      ControllersWindowController.describe(.policy(tabOnly)).contains("outside a tab"))
+  }
+
   /// Catches a window that hides a live run or how it was approved, or a run's Revoke that
   /// forgets a remembered approval. Revoke on a run ends that run alone.
   func testTheWindowListsLiveRunsAndRevokeEndsTheRunAlone() async throws {

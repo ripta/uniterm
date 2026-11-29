@@ -75,6 +75,12 @@ public final class PermissionRequests {
     /// Runs of one verified controller version, for a denied startup review.
     case controllerVersion(controllerID: String, version: String)
 
+    /// A program that talks to the socket directly, by its executable's code identity and its
+    /// declared name. A denial under it holds across reconnects, and across a program that runs
+    /// again and again. Nothing is claimed beyond the code the kernel reports and a name the
+    /// program chose, so a program that changes its name is only asked again.
+    case directClient(code: String, name: String)
+
     /// An app that opens files through Launch Services, and uniterm could name and allow for its
     /// run. Its question, its denial, and its session grant go when it exits or starts another
     /// executable. A reused process ID carries another version, so it is another requester.

@@ -90,8 +90,10 @@ recorded terminal session root. A pane token is not authority.
   process exit, source session close, revocation, or window close. A denied or revoked connection is not asked about
   again. A reconnect needs fresh admission; verified controller policies may supply its permissions. An ordinary
   unbound caller asks again. An outside caller never receives every window.
+  Superseded in part by UTERM-069; see Decision Log.
 - Ordinary descendants of a terminal session may act for that source pane. A daemon that loses its ancestry needs an
   explicit grant. Focus, a claimed PID, environment state, and a tty name never establish authority.
+  Superseded in part by UTERM-069; see Decision Log.
 - This is application authorization, not an OS sandbox against malicious processes of the same user. Deliberate
   socket transfer, terminal-device injection, or process injection can relay another process's authority. Such work
   needs OS isolation to be a security boundary. The risks state this limitation.
@@ -645,6 +647,7 @@ None.
 - **The terminal backend identity extension changes with the Ghostty pin** — likelihood: medium, impact: medium.
   Mitigation: keep the narrow patch and its process-generation tests with the pin and cache identity. Unknown or
   unavailable identity denies automatic control and offers the explicit-grant path. No module bypasses TerminalSurface.
+  Superseded in part by UTERM-069; see Decision Log.
 - **Applet and scripting designs are still in flight** — likelihood: medium, impact: medium.
   UTERM-003 is accepted but unimplemented. UTERM-005 through UTERM-010 may reshape their command schemas.
   Mitigation: use UTERM-003's single listener and references, validate shared contracts before M1, and keep each
@@ -717,9 +720,10 @@ None.
   in the Pending Requests panel. A connection holds one request however many calls it makes. Requests are held per
   connection, and the listener holds at most 32 connections, so the list holds at most 32. A process that has exited
   cannot ask.
+  Superseded in part by UTERM-069; see Decision Log.
 - The panel opens from Window > Pending Requests…, from the palette, and from a click on the pending-permissions slot.
   It lists waiting requests and live grants. Its grant sheet names the program and its PID, offers only panes with a
-  running session, and names each way the grant ends.
+  running session, and names each way the grant ends. Superseded in part by UTERM-069; see Decision Log.
   The pending-permissions slot shows in every window while any request waits. An outside caller has no window, so the
   slot is not per window. The slot shows how many of the panel's rows wait, such as "2 requests", and drops that text
   for its icon alone when the bar is too narrow. Each new waiting row also posts one line to the status bar.
@@ -727,6 +731,7 @@ None.
   and exits does not pass its grant to the child that keeps its socket. A grant needs a waiting request and an unbound
   connection, so a bound connection cannot be moved to another pane. Grant scope for panes with tabs, and the end of
   asking after a denial or revocation, are best guesses; see the 2026-11-10 Decision Log entry.
+  Superseded in part by UTERM-069; see Decision Log.
 - A REPL helper that attaches before the terminal reports its session root waits for the root, and is then checked
   against it. A token presented from outside the channel's session is refused before or after the root arrives. The
   earlier draft refused every attach that arrived first, which would fail a REPL whose helper outran the report. A
@@ -1690,6 +1695,13 @@ Superseded in part by UTERM-036; see Decision Log.
 - 2026-11-28: Superseded in part by UTERM-018. Ties in the nearest rule no longer break by reading order, then stable
   pane ID. UTERM-018 settled a tie rule, and its M1 built it once in the pane model for the scripts' `{:nearest kind}`
   and the open walk. A deeper shared split wins, then the closest child index there, then reading order, then pane ID.
+- 2026-11-28: Superseded in part by UTERM-069. The explicit grant of a named source pane to an unbound caller is
+  replaced, and so are the 2026-11-10 best guess that bound a grant to the newest session in the pane and the claim
+  that the explicit-grant path covers an unavailable terminal identity. An unbound caller is an external program. It
+  declares its permissions, the user approves it on the controller sheet, and it starts with no reach. Grant Access, its
+  pane picker, the waiting-request rows, and the live-grant rows of the Pending Requests panel are gone. A program that
+  lost its ancestry asks again as an external program. Everything else this proposal settled about identity, ancestry,
+  and remembered trust stands.
 
 ## References
 

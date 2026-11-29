@@ -60,6 +60,9 @@ struct PaneControlMark: Equatable {
   /// lines under the summary.
   var controllerLines: [ControllerLine] = []
 
+  /// Where the owner's program started, as one line. It is shown and never decides anything.
+  var ownerOrigin: String?
+
   /// A live controller the user may give the pane's group to, when the pane is a member of a group
   /// with no owner.
   struct Adoption: Equatable {
@@ -90,6 +93,8 @@ struct PaneControlMark: Equatable {
 
     if let owner {
       lines.append("Owner: \(owner)")
+
+      if let ownerOrigin { lines.append("Started: \(ownerOrigin)") }
     } else if inUnownedGroup {
       lines.append("Owner: none, the controller is gone")
     }

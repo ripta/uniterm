@@ -50,4 +50,12 @@ public protocol CallerOwning: Applet {
   /// The grant ended: the controller was revoked, its run ended, or it disconnected. The applet
   /// drops everything it kept for the caller.
   func grantDidEnd(_ caller: AppletCaller)
+
+  /// The program that owns the tab, or nil for a tab the user opened or one the applet does not
+  /// track.
+  func tabOwner(of tab: AppletTabID) -> AppletCaller?
+}
+
+extension CallerOwning {
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? { nil }
 }

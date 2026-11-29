@@ -384,6 +384,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     paneArea.focus(paneArea.focusedPane)
   }
 
+  /// True when the window was shown without being made key.
+  private(set) var shownWithoutKey = false
+
+  /// Shows the window in front without making it key, so a program's new window never takes the
+  /// keyboard while uniterm is in the background.
+  func showWindowWithoutKey() {
+    shownWithoutKey = true
+    window?.orderFront(nil)
+
+    contentController.view.layoutSubtreeIfNeeded()
+    startPendingApplets()
+    paneArea.focus(paneArea.focusedPane)
+  }
+
   private func apply(_ palette: ThemePalette) {
     window?.backgroundColor = palette[.base].nsColor
     contentController.apply(palette)
@@ -808,10 +822,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// and its applet learns that before it starts. Returns nil when the type does not support the
   /// access, the pane is too small, or the applet could not start. A refusal of the access
   /// builds nothing.
+  ///
+  /// A program with no pane of its own splits with `sourceless` set. Its group then wraps only the
+  /// new pane, and never the pane it split, which is the user's or an earlier pane of its own.
   @discardableResult
   func openPane(
     _ choice: AppletChoice, typeID: String, axis: Axis, from pane: NodeID, directory: String?,
-    owner: GroupOwner, access: PaneAccessMode
+    owner: GroupOwner, access: PaneAccessMode, sourceless: Bool = false
   ) -> NodeID? {
     let combination = ControlCombination(access: access, driver: .none)
 
@@ -834,7 +851,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     let created: NodeID
     do {
-      created = try paneArea.split(pane, axis, adding: applet, for: owner)
+      created =
+        sourceless
+        ? try paneArea.split(pane, axis, adding: applet, forSourceless: owner)
+        : try paneArea.split(pane, axis, adding: applet, for: owner)
     } catch {
       applet.close()
       postNoRoom()
@@ -852,6 +872,36 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     startPendingApplets()
     paneArea.focus(created)
     return created
+  }
+
+  /// Makes the only pane of a new window the first pane of a program with no pane of its own. The
+  /// pane joins a group the program owns, and starts with `access`, which its applet type must
+  /// support. Returns nil when the window holds more than one pane or the type refuses the access.
+  func claimOnlyPane(typeID: String, for owner: GroupOwner, access: PaneAccessMode) -> NodeID? {
+    guard paneIDs.count == 1, let pane = paneIDs.first,
+      let applet = paneArea.applet(for: pane),
+      AppletTypeDeclaration.supportedControl(forType: typeID, in: appletTypes).contains(
+        ControlCombination(access: access, driver: .none)),
+      paneArea.startGroup(around: pane, for: owner)
+    else { return nil }
+
+    if access != .disconnected {
+      let control = paneControls.set(access, for: pane)
+      applet.controlDidChange(control)
+
+      (applet as? any CallerOwning)?.adoptFirstTab(for: AppletCaller(grant: owner.description))
+    }
+
+    refreshControlMarks()
+
+    return pane
+  }
+
+  /// The panes of the groups `owner` owns in this window, as members, oldest first.
+  func memberPanes(ofOwner owner: GroupOwner) -> [NodeID] {
+    let members = paneArea.tree.groups.filter { $0.owner == owner }.flatMap(\.members)
+
+    return Set(members).filter(contains(pane:)).sorted { $0.rawValue < $1.rawValue }
   }
 
   // MARK: Layout requests

@@ -51,7 +51,8 @@ final class ScriptBindingTests: XCTestCase {
   }
 
   /// A script not descendant of any recorded session root is refused for all calls except
-  /// api-version.
+  /// api-version. It is an external program that declared nothing, so strict mode names the
+  /// declaration.
   func testAnUnboundNonDescendantIsRefused() async throws {
     TestSessionRoot.remove(from: host)
 
@@ -60,7 +61,7 @@ final class ScriptBindingTests: XCTestCase {
 
     XCTAssertEqual(run.status, 1)
     XCTAssertTrue(
-      run.standardError.contains("not running in a uniterm pane"), run.standardError)
+      run.standardError.contains("declaration message"), run.standardError)
   }
 
   /// Catches a binding that outlives its peer. The root is the live test process, so only the

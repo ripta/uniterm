@@ -25,6 +25,13 @@ Terms used across uniterm's docs and specs. Each entry links to the proposal or 
 - **Exec driver.** A program attached to one pane to drive its applet. It reads applet events on stdin and writes
   commands on stdout. It can be written in any language. See UTERM-004, "Control modes and exec drivers", and UTERM-028.
 - **Source pane.** The pane a program acts for. For a script run from a terminal, it is that terminal's pane.
+- **Source.** Where a program's authority starts. It is a tab, a pane, or external. A tab source is a program traced
+  by process ancestry to a terminal tab's shell. A pane source is an exec driver attached to a pane. See UTERM-069.
+- **External program.** A program uniterm cannot trace to a tab, or one that lost its trace. Its source is external.
+  It is a record the script host owns, with no pane, tab, or applet. It reaches only the panes it opened, in the one
+  window its first pane opened in. See UTERM-069.
+- **Origin.** Where a program started, when uniterm knew it: a tab, a pane, a window, or outside uniterm. It is shown
+  to the user and never decides anything. See UTERM-069.
 
 ## Control
 

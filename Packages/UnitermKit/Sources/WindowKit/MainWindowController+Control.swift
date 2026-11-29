@@ -456,6 +456,10 @@ extension MainWindowController {
       savedIntent: control.access == .disconnected ? savedIntent(of: pane) : nil,
       enableAvailable: canEnableRemoteControl(pane), revokeAvailable: canRevokeController(pane))
 
+    if let owner, owner.kind == .connection {
+      mark.ownerOrigin = controllerAuthority?.controllerOriginLine(owner.id)
+    }
+
     mark.controllers = controllers(of: pane).sorted().map(controllerName)
     mark.controllerLines = controllerLines(for: pane)
     mark.revocations = revocations(for: pane)
