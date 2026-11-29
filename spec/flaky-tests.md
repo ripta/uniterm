@@ -854,6 +854,20 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `UnitermUITestCase.swift:471` failed to get a snapshot. No element matched `hasKeyboardFocus == 1`.
 - Checked: the change under test reworked the status queue and budgets. It does not touch focus or the history
   panel's first responder. The test passed in the M1 run of the same class.
+- Seen again: 2026-11-29, in the full local `make test-app` run of 281 tests for the UTERM-047 row review, mid-class.
+  `MessageHistoryUITests.swift:208` found the cursor row nil where `pane two note 2` was expected. Every earlier
+  assertion passed.
+- Suspected cause: any status change while the history is open rebuilds its rows and drops the selection. Filed as
+  `20261129-history-cursor-lost-on-a-status-change`.
+- Status: unresolved.
+
+### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
+
+- Seen: 2026-11-29, once, in the full local `make test-app` run of 281 tests for the UTERM-047 row review.
+- Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher". The trail shows each step's state staying at 4,
+  from Run through Suspend Controller and Next.
+- Checked: the row under test touched only the pending-request status line on this path. The line went under a
+  30-second bound, with no keyboard or launcher effect.
 - Status: unresolved.
 
 ## Fixed
