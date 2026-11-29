@@ -228,8 +228,9 @@ chunk's size, shape, reference, offset, and remaining quota before forwarding it
 
 Profiles, heap snapshots, and oversized raw command results use the same bounded result path and per-run budget.
 Their retained representation is capped at 8 MiB per result. No sensitive temporary files or filesystem grants are
-introduced. Integration reuses UTERM-019's eventual large-result mechanism if it satisfies these bounds; this proposal
-does not decide how UTERM-019's snapshots, PDFs, or JavaScript values work.
+introduced. Integration reuses UTERM-019's eventual large-result mechanism if it satisfies these bounds. This proposal
+does not decide how UTERM-054's host capture makes snapshots, or how UTERM-019's PDFs or JavaScript values work.
+Amended 2026-11-28; see Decision Log.
 
 WebKit may materialize the whole protocol result internally before the frontend can reject it. M1 measures whether
 WebKit routes that data through uniterm's process. Chunking after an unbounded host callback is not sufficient. A route
@@ -626,6 +627,9 @@ whether to drop it. No drop is authorized by this review.
   handshake offer, so it now says an unknown name is refused by name and a changed meaning takes a new name. The
   "Versioned contracts" decision said the new contracts "use UTERM-019's versioned browser schema, descriptor, and API
   contracts". It now says UTERM-019's contracts, which stay at version 0.
+- 2026-11-28: Amended the bulk-result paragraph for UTERM-019's M6 amendment, which moved snapshots to UTERM-054's host
+  capture. It said this proposal "does not decide how UTERM-019's snapshots, PDFs, or JavaScript values work". It now
+  names UTERM-054's host capture for snapshots, and leaves PDFs and JavaScript values to UTERM-019. (autonomous)
 
 ## References
 
