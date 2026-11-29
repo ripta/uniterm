@@ -90,3 +90,4 @@
 | [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
 | [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open |
 | [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | open, not confirmed |
+| [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | open, not confirmed |
