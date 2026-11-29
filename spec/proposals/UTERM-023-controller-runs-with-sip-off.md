@@ -186,15 +186,15 @@ beside the marker refuses with status 64, and a failed exec refuses with status 
 exec names the error. A marker set by hand beside a `DYLD_` key refuses the same way, since it cannot be told from a
 failed re-exec. The old per-command refusal is gone, and the native entry's child environment still drops `DYLD_` keys.
 The probe prints `loader-probe: outcome=ran-clean library-loaded=yes|no` or `outcome=killed-before-main`, and the first
-local run, with SIP on, printed `ran-clean library-loaded=no`. The SIP-off outcome stays unrecorded, since the run never
-pushes. M2 holds that check. The Janet package, native entry, declared file, undeclared script on a pipe, `uniterm ask`
-with its form on a pipe, and REPL pane each start with a `DYLD_` key set. The first four show the image's own
-environment. `uniterm ask` and the REPL show none of their own, so their tests read the environment the running image
-was exec'd with from outside, through the kernel's argument block, while the command waits. It holds the marker and no
-`DYLD_` key, and the input and the binding survive. The re-exec copies the process's raw environment entries, since a
-dictionary merges repeated keys and drops an entry with no `=`. The spawn helpers that drop the test runner's `DYLD_`
-keys stay, since the command now removes them itself and no test relies on their absence. See Decision Log, 2026-11-28.
-Only the runs on the author's Mac, with SIP on, have happened. No code skips on SIP state.
+local run, with SIP on, printed `ran-clean library-loaded=no`. The SIP-off outcome was recorded later, in M2. The Janet
+package, native entry, declared file, undeclared script on a pipe, `uniterm ask` with its form on a pipe, and REPL pane
+each start with a `DYLD_` key set. The first four show the image's own environment. `uniterm ask` and the REPL show none
+of their own, so their tests read the environment the running image was exec'd with from outside, through the kernel's
+argument block, while the command waits. It holds the marker and no `DYLD_` key, and the input and the binding survive.
+The re-exec copies the process's raw environment entries, since a dictionary merges repeated keys and drops an entry
+with no `=`. The spawn helpers that drop the test runner's `DYLD_` keys stay, since the command now removes them itself
+and no test relies on their absence. See Decision Log, 2026-11-28.
+M1's own runs were on the author's Mac, with SIP on. No code skips on SIP state.
 
 ### M2: The shipped command's CI result is recorded
 
