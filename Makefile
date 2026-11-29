@@ -16,6 +16,8 @@ TEST_DERIVED_DATA ?= .build/DerivedData-test
 SOURCE_PACKAGES ?= .build/SourcePackages
 # Where `swift build` and `swift test` keep the package build.
 SWIFTPM_SCRATCH ?= .build/swiftpm
+# Set by CI to the repository cache prepared for this run.
+SWIFTPM_PREPARED_CACHE ?=
 # Xcode build configuration.
 CONFIGURATION ?= Debug
 # Where `make fuzz` keeps its address-sanitized package build, apart from the ordinary one.
@@ -44,10 +46,12 @@ PACKAGE_TESTS ?=
 
 PACKAGE_DIR := Packages/UnitermKit
 SWIFT_DIRS := App Helpers UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
+swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),--cache-path "$(abspath $(SWIFTPM_PREPARED_CACHE))" --only-use-versions-from-resolved-file)
+xcode_swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),-packageCachePath "$(abspath $(SWIFTPM_PREPARED_CACHE))" -scmProvider system -onlyUsePackageVersionsFromResolvedFile)
 xcodebuild_into = xcodebuild -project uniterm.xcodeproj -scheme uniterm \
 	-configuration $(CONFIGURATION) \
 	-derivedDataPath $(1) \
-	-clonedSourcePackagesDirPath $(SOURCE_PACKAGES)
+	-clonedSourcePackagesDirPath $(SOURCE_PACKAGES) $(xcode_swiftpm_ci_flags)
 XCODEBUILD := $(call xcodebuild_into,$(DERIVED_DATA))
 XCODEBUILD_TEST := $(call xcodebuild_into,$(TEST_DERIVED_DATA))
 UI_TEST_FLAGS := -test-timeouts-enabled YES \
@@ -99,7 +103,7 @@ test: test-ci test-package test-helper-sandbox test-app ## Run CI gating, packag
 .PHONY: test-package
 test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH)
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags)
 
 # An empty list fails instead of falling back to the whole suite, so a partial run never passes for
 # a full one.
@@ -122,7 +126,7 @@ test-helper-sandbox: build ## Run each helper's sandbox probe and samples, and t
 		UNITERM_DOCUMENT_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/DocumentDecoder" \
 		UNITERM_COMMAND_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/uniterm" \
 		../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) --filter HelperSandboxTests
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter HelperSandboxTests
 
 .PHONY: fuzz
 fuzz: ghostty ## Fuzz the table, GeoJSON, wire, exec frame, controller, policy, declaration, form spec, and PDF readers under ASan. Slow, so make ci skips it
@@ -180,6 +184,10 @@ ghostty-offline-check: ## Rebuild the pinned Ghostty with the network off, from 
 .PHONY: swiftpm-offline-check
 swiftpm-offline-check: ## Resolve and build the Swift packages with the network off, from the committed pins
 	scripts/swiftpm-offline-check.sh
+
+.PHONY: swiftpm-prepare-cache
+swiftpm-prepare-cache: ghostty ## Fill the shared SwiftPM cache and verify both resolvers can use it offline
+	scripts/swiftpm-offline-check.sh --prepare
 
 ##@ Lint
 

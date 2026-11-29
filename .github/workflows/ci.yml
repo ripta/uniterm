@@ -50,11 +50,72 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: make ci-tested-tree
 
-  # The three macOS jobs run side by side. The package job runs the package tests and the helper
-  # sandbox checks. The app job runs three UI test shards in parallel. A push whose tree a merged PR
-  # already passed skips the package and app jobs.
-  package:
+  # Prepare on a miss before the test jobs start, so only one runner fetches from upstream.
+  # A tested push still runs this job to seed main's cache for later PRs.
+  swiftpm:
     needs: changes
+    if: needs.changes.outputs.build_required == 'true'
+    runs-on: macos-26
+    timeout-minutes: 20
+    outputs:
+      cache-key: ${{ steps.key.outputs.key }}
+      cache-hit: ${{ steps.cache.outputs.cache-hit == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the SwiftPM cache
+        id: key
+        env:
+          PINS_HASH: ${{ hashFiles('Packages/UnitermKit/Package.resolved', 'uniterm.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+        run: |
+          xcode_build=$(sed -n 's/^XCODE_BUILD=//p' ghostty.pin)
+          if [[ -z "$xcode_build" || -z "$PINS_HASH" ]]; then
+            echo "The SwiftPM cache key requires the pinned Xcode build and package pins." >&2
+            exit 1
+          fi
+          echo "key=swiftpm-v1-${RUNNER_ARCH}-${xcode_build}-${PINS_HASH}" >>"$GITHUB_OUTPUT"
+
+      - name: Look for the exact SwiftPM cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/swiftpm/shared/repositories
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/macos-setup
+
+      - name: Fill and verify the shared SwiftPM cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: make swiftpm-prepare-cache
+
+      - name: Bundle the repositories for this run
+        if: steps.cache.outputs.cache-hit != 'true' && needs.changes.outputs.tested != 'true'
+        run: tar -cf "$RUNNER_TEMP/swiftpm-repositories.tar" -C .cache/swiftpm/shared repositories
+
+      - name: Publish the repositories for this run
+        if: steps.cache.outputs.cache-hit != 'true' && needs.changes.outputs.tested != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swiftpm-repositories
+          path: ${{ runner.temp }}/swiftpm-repositories.tar
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Save main's SwiftPM cache
+        if: steps.cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/swiftpm/shared/repositories
+          key: ${{ steps.key.outputs.key }}
+
+  # Package tests and UI shards run in parallel after SwiftPM preparation. A push whose tree a
+  # merged PR already passed skips both.
+  package:
+    needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
     timeout-minutes: 30
@@ -63,11 +124,18 @@ jobs:
 
       - uses: ./.github/actions/macos-setup
 
+      - uses: ./.github/actions/restore-swiftpm
+        with:
+          cache-key: ${{ needs.swiftpm.outputs.cache-key }}
+          cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
+
       - name: make ci-package
+        env:
+          GIT_ALLOW_PROTOCOL: file
         run: make ci-package
 
   app:
-    needs: changes
+    needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
     # Job timeout accounts for: setup up to 5 min, then the test step, build included, up to 38 min, then collection up to 2 min and upload up to 5 min, for 50 min
@@ -81,9 +149,16 @@ jobs:
 
       - uses: ./.github/actions/macos-setup
 
+      - uses: ./.github/actions/restore-swiftpm
+        with:
+          cache-key: ${{ needs.swiftpm.outputs.cache-key }}
+          cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
+
       - name: Shard ${{ strategy.job-index }} of ${{ strategy.job-total }}
         id: test
         timeout-minutes: 38
+        env:
+          GIT_ALLOW_PROTOCOL: file
         run: make test-app-shard SHARD=${{ strategy.job-index }} SHARDS=${{ strategy.job-total }}
 
       - name: Collect kept log if test step did not complete
@@ -174,7 +249,7 @@ jobs:
 
   # Keep the required check present even when macOS jobs are intentionally skipped or fail.
   ci:
-    needs: [changes, package, app, ghostty-offline]
+    needs: [changes, swiftpm, package, app, ghostty-offline]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -188,6 +263,7 @@ jobs:
           CHANGES_RESULT: ${{ needs.changes.result }}
           BUILD_REQUIRED: ${{ needs.changes.outputs.build_required }}
           TESTED: ${{ needs.changes.outputs.tested }}
+          SWIFTPM_RESULT: ${{ needs.swiftpm.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           APP_RESULT: ${{ needs.app.result }}
           GHOSTTY_OFFLINE_RESULT: ${{ needs.ghostty-offline.result }}
