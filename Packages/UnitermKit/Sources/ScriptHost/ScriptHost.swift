@@ -103,9 +103,8 @@ public final class ScriptHost {
   }
 
   /// The files a pane may still read from a script's sends. The pane reads `shown`, the last one
-  /// whose load committed. A viewer that loads aside is still loading each file in `loading`, and
-  /// a load that fails or is superseded leaves `shown` as it was. A viewer that replaces at once
-  /// never has a file loading.
+  /// whose load committed. The pane is still loading each file in `loading`, and a load that
+  /// fails or is superseded leaves `shown` as it was.
   private struct PaneFiles {
     var shown: Held?
     var loading: [UUID: Held] = [:]
@@ -1016,10 +1015,9 @@ public final class ScriptHost {
   /// removed at once.
   ///
   /// The check and the send run with no suspension between them, so the pane cannot change in
-  /// between. The reply never waits for the file to load. A viewer that loads aside returns its
-  /// load, and the host awaits it off the reply path. A return frees the pane's earlier file, since
-  /// the pane shows this one. A throw or a cancel frees this file, since the pane still shows the
-  /// earlier one. A viewer that replaces at once frees the earlier file as soon as it has.
+  /// between. The reply never waits for the file to load. The pane returns its load, and the host
+  /// awaits it off the reply path. A return frees the pane's earlier file, since the pane shows
+  /// this one. A throw or a cancel frees this file, since the pane still shows the earlier one.
   private func send(
     _ content: Data, named name: String, to target: ScriptTarget, caller: ScriptCaller
   ) throws -> ScriptValue {
@@ -1044,17 +1042,7 @@ public final class ScriptHost {
 
     let key = PaneKey(window: pane.window, pane: pane.pane)
     let new = Held(file: file, size: content.count)
-
-    guard let load = sent.load else {
-      var files = held[key] ?? PaneFiles()
-
-      if let previous = files.shown { sentContent.discard(previous.file, size: previous.size) }
-
-      files.shown = new
-      held[key] = files
-
-      return sent.reply
-    }
+    let load = sent.load
 
     held[key, default: PaneFiles()].loading[new.id] = new
 

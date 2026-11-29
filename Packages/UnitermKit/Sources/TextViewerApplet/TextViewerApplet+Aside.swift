@@ -101,7 +101,7 @@ extension TextViewerApplet {
   // MARK: Starting
 
   /// Loads `file` beside what the pane shows. See `SourceReplacing.beginAsideLoad`.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? {
+  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     startAside(
       .file(file, startDirectory: startDirectory, sentByProgram: false), handle: nil)
   }
@@ -110,7 +110,7 @@ extension TextViewerApplet {
   /// no folder, as inline Markdown does. The flag moves to the pane at the commit, so a failed
   /// file never changes how the page on screen resolves its images.
   @discardableResult
-  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad? {
+  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
     let load = startAside(
       .file(file, startDirectory: startDirectory, sentByProgram: true), handle: nil)
 

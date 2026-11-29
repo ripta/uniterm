@@ -7,12 +7,16 @@ import Theme
 
 /// Shows one file as a table, with a sort and a filter.
 ///
-/// Every load goes through `replaceSource`. The open panel, a drop, the router, and a restore all
-/// reach the same path, which finds the file off the main thread and hands it to the session. The
-/// session reads it, also off the main thread, and the applet shows what it holds.
+/// A new pane, a restore, and a retry load in place through `replaceSource`. The file is found off
+/// the main thread and handed to the session, which reads it, also off the main thread. The
+/// applet shows what the session holds.
 ///
-/// An open the user chooses, from the panel or a drop, asks `checkSource` first. A file that cannot
-/// be opened then leaves the pane's source alone.
+/// A file the user chooses, a drop, or a program sends loads aside instead, through
+/// `beginAsideLoad`. The pane keeps its table and its saved description while a second session
+/// reads the new file. The new table shows at its first rows and streams the rest, and the old
+/// session stays in memory until the load ends. The saved description follows the new file only
+/// when the load ends completed, or stopped early with rows. A load that fails, or stops with no
+/// rows, closes the new session and puts the old table back with its sort, filter, and scroll.
 ///
 /// The description holds the file's path and bookmark, never its rows. `describe()` reads memory
 /// only.
@@ -34,33 +38,68 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
   private static let untitled = "Data viewer"
 
+  /// The table on screen. It is the pane's own, or the new file's once that has shown its first
+  /// rows.
+  var session: TableSession {
+    if let aside, aside.isShown, let session = aside.session { return session }
+
+    return primary
+  }
+
+  /// The file of the table on screen.
+  var displayed: DataViewerDescription { shownRecord ?? record }
+
   let content: DataViewerView
-  let session: TableSession
-  private var record: DataViewerDescription
+
+  /// The pane's own table, the one its description names. While a file loads aside and has taken
+  /// over the screen, this is the table that stays in memory under it.
+  var primary: TableSession
+
+  /// What the pane saves. The title, the pane listing, and the current directory follow the table
+  /// on screen instead, and read `displayed`.
+  var record: DataViewerDescription
   private var opening: Task<Void, Never>?
   private var openGeneration = 0
-  private var resolvedNotice: String?
+  var resolvedNotice: String?
 
   /// The notices already posted to the status bar for the file shown now.
-  private var posted = AppletNotices()
+  var posted = AppletNotices()
 
   /// Reaches the status bar for every alert.
-  private var alerts = AppletAlerts()
+  var alerts = AppletAlerts()
 
   /// The origin of the load shown now. Each load sets its own, so a replacement never inherits
   /// a restore.
-  private var loadOrigin = LoadOrigin.user
+  var loadOrigin = LoadOrigin.user
 
   /// The origin of the sort now in effect. A restored sort carries the restore's origin. A sort
   /// the user makes sets `user`, so its notice posts normally on a restored pane. A filter does
   /// not change it, since a filter cannot cause the skip.
-  private var sortOrigin = LoadOrigin.user
+  var sortOrigin = LoadOrigin.user
 
-  private var restoreWaitsForStart: Bool
-  private var describesFromRecord: Bool
-  private var closed = false
-  private let budget: TableBudget
-  private let pageTarget: Int
+  var restoreWaitsForStart: Bool
+  var describesFromRecord: Bool
+  var closed = false
+  let budget: TableBudget
+  let pageTarget: Int
+
+  /// The load beside the table the pane shows, and the task that returns its outcome.
+  var aside: DataAside?
+  var asideTask: AsideLoad?
+
+  /// The origin of a start that arrived while a chosen file loaded aside, until that load ends.
+  var deferredStart: StartOrigin?
+
+  /// What the table on screen carries while a new table covers it. The new table has its own.
+  var covered: CoveredTable?
+
+  /// The file of the table on screen while a new table covers the pane's own, and nil otherwise.
+  var shownRecord: DataViewerDescription?
+
+  /// Reads every file a session loads. A test holds a load open at a chosen point through it.
+  var sessionLoader: TableSession.Loader = TableSession.readFile {
+    didSet { primary.loader = sessionLoader }
+  }
   private var nested: NestedTable?
   private(set) var valuePopover: ValuePopover?
 
@@ -85,8 +124,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     self.budget = budget
     self.pageTarget = pageTarget
 
-    session = TableSession(budget: budget, pageTarget: pageTarget)
-    content = DataViewerView(session: session)
+    primary = TableSession(budget: budget, pageTarget: pageTarget)
+    content = DataViewerView(session: primary)
     publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
@@ -107,8 +146,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     self.budget = budget
     self.pageTarget = pageTarget
 
-    session = TableSession(budget: budget, pageTarget: pageTarget)
-    content = DataViewerView(session: session)
+    primary = TableSession(budget: budget, pageTarget: pageTarget)
+    content = DataViewerView(session: primary)
     publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
@@ -131,13 +170,13 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   public var view: NSView { content }
 
   public var currentDirectory: String? {
-    if let path = record.path {
+    if let path = displayed.path {
       let folder = (path as NSString).deletingLastPathComponent
 
       if Self.isDirectory(folder) { return folder }
     }
 
-    if let start = record.startDirectory, Self.isDirectory(start) { return start }
+    if let start = displayed.startDirectory, Self.isDirectory(start) { return start }
 
     return nil
   }
@@ -150,7 +189,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 
   private func wire() {
-    session.onChange = { [weak self] in self?.refresh() }
+    primary.onChange = { [weak self] in self?.primaryDidChange() }
     content.onSort = { [weak self] column in
       self?.sortOrigin = .user
       self?.session.cycleSort(column)
@@ -168,10 +207,15 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 
   /// Shows another sheet of the open workbook. The choice is in the description at once, so a
-  /// reopen or a relaunch brings the same sheet back.
+  /// reopen or a relaunch brings the same sheet back. A table that has not committed yet keeps it
+  /// for its own description.
   private func selectSheet(_ name: String) {
-    record.sheet = name
-    describesFromRecord = false
+    if shownRecord != nil {
+      shownRecord?.sheet = name
+    } else {
+      record.sheet = name
+      describesFromRecord = false
+    }
 
     // A sheet is a load of its own. The old sheet's notices are spent, and the file was found
     // once already.
@@ -280,7 +324,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 
   /// Closes the nested table and the value popover, whichever is open. The pane shows one at a time.
-  private func closePopovers() {
+  func closePopovers() {
     nested?.close()
     nested = nil
     valuePopover?.close()
@@ -289,10 +333,15 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
   // MARK: Source
 
-  /// Shows `file` in place of what the pane shows. The load before it stops, and the new file starts
-  /// with no sort and no filter. Nothing here touches the disk, so a missing or unreadable file
-  /// shows its message in the pane.
+  /// Shows `file` in place of what the pane shows, at once. The load before it stops, and the new
+  /// file starts with no sort and no filter. Nothing here touches the disk, so a missing or
+  /// unreadable file shows its message in the pane.
+  ///
+  /// This suits a pane that has no file to keep. A file the user chooses or a program sends goes
+  /// through `beginAsideLoad`, so a file that cannot be read leaves the table in place.
   public func replaceSource(with file: URL, startDirectory: String) throws {
+    supersedeAside()
+
     record = DataViewerDescription(startDirectory: startDirectory, path: file.path)
     describesFromRecord = false
     restoreWaitsForStart = false
@@ -300,28 +349,11 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     open(path: file.path, bookmark: nil, restoring: nil, sheet: nil, origin: .user)
   }
 
-  /// Finds `file` and reads its first rows the way a load does, and drops them. A file that is
-  /// missing, unsupported, or does not parse from its start fails here, and the table stays. A
-  /// failure that only a later row reaches still shows in the pane after the swap.
-  public func checkSource(_ file: URL, startDirectory: String) async throws {
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
-    case .failure(let error):
-      throw TableLoadError(error)
-
-    case .success(let resolved):
-      let failure = await TableLoader.probe(
-        .file(resolved.file, sheet: nil), budget: budget, pageTarget: pageTarget)
-
-      try Task.checkCancellation()
-
-      if let failure { throw failure }
-    }
-  }
-
   private func open(
     path: String, bookmark: Data?, restoring query: TableQuery?, sheet: String?,
     origin: LoadOrigin
   ) {
+    supersedeAside()
     opening?.cancel()
     openGeneration += 1
     loadOrigin = origin
@@ -331,7 +363,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     closePopovers()
 
     let generation = openGeneration
-    session.close()
+    primary.close()
     refresh()
 
     opening = Task { [weak self] in
@@ -351,10 +383,10 @@ public final class DataViewerApplet: Applet, SourceReplacing {
           self.resolvedNotice = "Moved. Found at \(movedFrom)."
         }
 
-        self.session.load(.file(resolved.file, sheet: sheet), restoring: query)
+        self.primary.load(.file(resolved.file, sheet: sheet), restoring: query)
 
       case .failure(let error):
-        self.session.fail(TableLoadError(error), restoring: query)
+        self.primary.fail(TableLoadError(error), restoring: query)
       }
     }
   }
@@ -389,6 +421,13 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   public func start(origin: StartOrigin) {
     guard restoreWaitsForStart, let path = record.path else { return }
 
+    // A file the user chose before the start is the latest choice, and it wins. The restore waits
+    // for that load to end, and runs only if the choice leaves the pane on its old file.
+    guard aside == nil else {
+      deferredStart = origin
+      return
+    }
+
     restoreWaitsForStart = false
     open(
       path: path, bookmark: record.bookmark, restoring: record.query, sheet: record.sheet,
@@ -401,8 +440,9 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     closePopovers()
     opening?.cancel()
     opening = nil
-    session.onChange = nil
-    session.close()
+    supersedeAside()
+    primary.onChange = nil
+    primary.close()
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
@@ -429,11 +469,11 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     var description = record
 
     if !describesFromRecord {
-      let query = session.query
+      let query = primary.query
 
       description.sort = query.sort
       description.filter = query.filter.isEmpty ? nil : query.filter
-      description.sheet = session.selectedSheet ?? record.sheet
+      description.sheet = primary.selectedSheet ?? record.sheet
     }
 
     // The payload always encodes. The fields are plain values, so a failure is a programming error.
@@ -445,15 +485,19 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
   // MARK: Display
 
-  private func refresh() {
+  func refresh() {
     guard !closed else { return }
 
-    let query = describesFromRecord ? record.query : session.query
+    let query = describesFromRecord && shownRecord == nil ? record.query : session.query
 
     if session.phase == .loaded || session.phase == .stoppedAtBudget
       || session.phase == .stoppedLowMemory
     {
-      record.sheet = session.selectedSheet
+      if shownRecord != nil {
+        shownRecord?.sheet = session.selectedSheet
+      } else {
+        record.sheet = session.selectedSheet
+      }
     }
 
     content.fileName = fileName
@@ -482,8 +526,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     host?.appletDidChange(self)
   }
 
-  private var fileName: String? {
-    record.path.map { ($0 as NSString).lastPathComponent }
+  var fileName: String? {
+    displayed.path.map { ($0 as NSString).lastPathComponent }
   }
 
   private func body() -> DataViewerBody {
@@ -499,7 +543,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
     switch session.phase {
     case .idle:
-      return record.path == nil
+      return displayed.path == nil
         ? .message("Open a CSV, JSON, or .xlsx file, or drop one here.")
         : .loading(opening, fraction: nil)
 
@@ -521,7 +565,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  private static let stoppedBeforeAnyRowText =
+  nonisolated static let stoppedBeforeAnyRowText =
     "Loading stopped because memory is in short supply, so no rows are shown."
 
   /// The level of a load that fails. A viewer holds no edits, so a failed load loses no user
@@ -600,6 +644,14 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   }
 
   private func segmentsForState() -> [AppletSegment] {
+    let base = tableSegments()
+
+    guard let aside, !aside.isShown else { return base }
+
+    return base + [.opening(aside.file)]
+  }
+
+  private func tableSegments() -> [AppletSegment] {
     let loaded = session.snapshot.rowCount
     let visible = session.visibleCount
     let filtered = !session.query.isEmpty && visible != loaded
@@ -666,5 +718,5 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 }
 
 extension DataViewerApplet: UserFileSourcing {
-  public var userFileSource: String? { record.path }
+  public var userFileSource: String? { displayed.path }
 }

@@ -724,11 +724,10 @@ final class WindowScriptingTests: XCTestCase {
 
     guard case .record = sent.reply else { return XCTFail("a send answered nothing") }
 
-    XCTAssertNotNil(sent.load, "the host has no load to wait on")
     XCTAssertTrue(applet.replacedSources.isEmpty)
 
     held.commit()
-    try await sent.load?.value
+    try await sent.load.value
   }
 
   /// Catches a failed send that says nothing, one that says it twice, and a superseded send that
@@ -752,7 +751,7 @@ final class WindowScriptingTests: XCTestCase {
 
     for load in [earlier.load, later.load] {
       do {
-        try await load?.value
+        try await load.value
         XCTFail("a load that did not commit returned")
       } catch {}
     }

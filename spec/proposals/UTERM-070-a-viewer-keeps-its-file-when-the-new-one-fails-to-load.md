@@ -493,7 +493,7 @@ document it cannot fetch. UI tests for the coordinator: TextViewerUITests and Fi
 
 ### M4: The data viewer loads aside, and the checks are removed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The new file loads into a second table session with its own lease. The view shows it at its first rows and streams
   the rest, and the old session stays in memory until the load ends
@@ -518,6 +518,51 @@ document it cannot fetch. UI tests for the coordinator: TextViewerUITests and Fi
 - `checkSource`, `TableLoader.probe`, and the extra current-swap check are gone, and each chosen file is read once
 - The `SourceReplacing` doc comments describe the aside load for every replace, `replaceSource(withSent:)` included.
   UTERM-015 M3's contract text needs no change
+
+**As built:**
+
+The data viewer adopts the aside load. A file the user chooses, a drop, and a file a program sends all start one, and a
+later one supersedes the earlier. The pane's own in-place load stays for a new pane, a restore, and a retry, and it
+supersedes an aside load first. The aside load finds the file off the main thread, then reads it into a second table
+session, which the pane pairs with its own. The old session stays loaded and untouched until the load ends.
+
+The new table takes the screen at its first rows, or at once when the load ends before any snapshot reached the pane.
+From then on the title, the pane listing, the read-scope source, and the current directory follow the new file, and a
+sort, filter, find, or sheet the user picks applies to the new table. The saved description stays on the old file with
+the old session's sort, filter, and sheet. The "Opening <file>" segment shows until the new table takes the screen. A
+load that ends completed, or stopped early with rows, commits. The old session closes, and the description takes the new
+file, its bookmark, its start directory, and its sheet. A load that fails, or stops with no rows, never commits. A stop
+with no rows never takes the screen, and it reads as a failure with the memory message.
+
+A failure after the new table showed puts the old table back. The view returns to the old session with its sort,
+filter, scroll position, and the column widths the user set, and nothing is read again. The notices already posted for
+the old table are kept, so none posts twice. The new session closes and gives its lease back. When the user had sorted
+or filtered the new table, the pane also warns that the rows of that file were dropped and names the file that is back.
+A second choice or a send while a table streams does the same swap back before it starts, so the streaming table leaves
+at once and the pane shows the last table whose load ended, or the table still loading when none ended. A failed choice
+or send then warns once, from the caller, as for the other viewers. A closing pane ends the load and releases both
+leases.
+
+The memory budget pairs the two leases. A lease paired with another does not count the other's bytes against the limit,
+and a session keeps its pairing when a sheet change or a close makes it a new lease. A file chosen beside a table near
+the limit reaches the rows a plain open reads, and a table still loading is not cut short by the file beside it. The
+peak can pass the limit by the outgoing table's bytes. The budget's doc comment states that bound. A session takes its
+file reader as a dependency, so a test holds a load at a chosen point.
+
+The checks are gone. The protocol's check call, its failure type, the data viewer's probe, and the extra current-swap
+check are removed, so each chosen file is read once, by the session that shows it. Every viewer now loads aside, so the
+protocol's aside call and its sent-file call answer a load, not an optional one, and the chosen swap has no fallback.
+A send always returns a load, so the script host has no branch for a send without one. The doc comments describe the
+aside load for every replace, a sent file included. The drop sibling stays, since every viewer's drop uses it. The
+chosen swap still asks whether a later choice took its place before it reports a failure, since a load that failed
+before the later choice started can otherwise warn for a choice that no longer stands.
+
+A table's popovers close when another table takes the screen from it, whether the new table takes it or a swap back returns it. A restored pane
+that has not started takes a choice as the latest choice. A start that arrives while the choice loads waits for it. The
+restore then runs only when the choice leaves the pane on its old file. A program that reads the pane through its read
+scope is told about the file on screen, so the pane's listing follows the new table at its first rows and the old one
+when it swaps back. Nothing grants read access from it. UI tests for the coordinator: DataViewerUITests and
+FileOpenUITests.
 
 ### M5: The user's check
 
@@ -666,6 +711,18 @@ document it cannot fetch. UI tests for the coordinator: TextViewerUITests and Fi
   status bar warning and the pane stays empty. The aside decode takes a waiting slot only when it is empty or holds a
   prefetch, so it never costs the pane its own resize or tile request. A load waiting on the helper ends at twice the
   decode bound. (autonomous)
+
+- 2026-11-29: M4 run best guesses. A load that stops with no rows posts a warning and keeps the old table, as a failure
+  does, since the old table would otherwise stay with no word. (autonomous, addition) A swap back after the user sorted
+  or filtered the new table posts the dropped-rows warning for a failure and for a supersede alike, since both drop the
+  user's work. The protocol's aside and sent calls answer a load, not an optional one, once no viewer replaces at once.
+  (autonomous)
+- 2026-11-29: M4 review. A send always returns a load, so `ScriptSend.load` is not optional and the script host has no
+  branch for a send without one. Before, the entry above kept that branch for tests that fake windows with no load. The
+  fake now answers a load that has already returned. A start that arrives while a chosen file loads aside waits for it,
+  so the user's latest choice wins and the restore runs only if the choice fails. A table's popovers close when it
+  gives up the screen. A controller's read scope is checked against the file on screen, as the title and folder it is told
+  follow that file. (autonomous)
 
 ## References
 

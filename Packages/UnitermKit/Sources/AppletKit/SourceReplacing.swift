@@ -15,11 +15,12 @@ public typealias AsideLoad = Task<Void, any Error>
 /// the source of a running one. A viewer implements both through the same code, so the router, a
 /// drop, and this command all reach one path.
 ///
-/// A swap the user chooses must not lose the old source to a file that cannot be opened. A viewer
-/// that loads aside answers `beginAsideLoad`, and the pane keeps what it shows until the new file
-/// has loaded. A viewer that does not yet asks `checkSource` first, and replaces only when the
-/// check passes. See `replaceSource(withChosen:)`. `replaceSource` itself takes the new source at
-/// once, which suits a new pane that has no old source to keep.
+/// A swap must not lose the old source to a file that cannot be loaded. A file the user chooses or
+/// drops, a file a program sends, and a file a program shows each go through `beginAsideLoad`.
+/// The pane keeps what it shows, and what it saves, until the new file has loaded. A file that
+/// fails its load changes nothing and warns, and the file is read once. `replaceSource` itself
+/// takes the new source at once, which suits a new pane, a restore, and a retry, where there is no
+/// old source to keep.
 ///
 /// The start directory is explicit and absolute. It comes from the chosen file, and the applet
 /// never reads it from another pane.
@@ -27,31 +28,25 @@ public typealias AsideLoad = Task<Void, any Error>
 public protocol SourceReplacing: Applet {
   /// Shows `file` in place of the pane's source, at once. The load runs after this returns, so a
   /// file that cannot be read shows its failure in the pane. A pane with a source to keep goes
-  /// through `beginAsideLoad`, or `checkSource` first when the viewer does not load aside.
+  /// through `beginAsideLoad`.
   func replaceSource(with file: URL, startDirectory: String) throws
-
-  /// Reads `file` far enough to know the pane can open it, and throws why when it cannot. It
-  /// changes nothing the pane shows or saves, and it stops early when its task is cancelled. A
-  /// failure that only a full render can find still shows in the pane after the swap. A viewer
-  /// that loads aside has nothing to check, and the default does nothing.
-  func checkSource(_ file: URL, startDirectory: String) async throws
 
   /// Shows a file that a script sent, in place of what the pane shows. The file lives in uniterm's
   /// own folder for sent content, and the script chose its bytes and its name, never its place.
   /// An applet whose source can name other files must not let this one reach them. By default a
   /// sent file opens like any other.
   ///
-  /// A viewer that loads aside answers the load at once, and the swap lands when it returns. The
-  /// caller learns how it ended from the task, and the pane posts the failure's warning itself. A
-  /// viewer that replaces at once answers nil.
+  /// The pane loads the file aside, as for a file the user chooses, and answers the load at once.
+  /// The swap lands when the load returns. The caller learns how it ended from the task, and the
+  /// pane posts the failure's warning itself. A failed or superseded load leaves what the pane
+  /// showed, and the file the pane may still go back to stays with the caller.
   @discardableResult
-  func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad?
+  func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad
 
   /// Starts loading `file` beside what the pane shows, and returns the load at once. See
   /// `AsideLoad`. A later load supersedes an earlier one, which then throws a cancellation, and a
-  /// closing pane cancels the one running. A viewer that does not load aside yet answers nil, and a
-  /// chosen swap then checks the file and swaps at once.
-  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad?
+  /// closing pane cancels the one running.
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad
 
   /// The file types the pane's open panel accepts, or nil for any file. Folders are always
   /// choosable.
@@ -61,27 +56,17 @@ public protocol SourceReplacing: Applet {
   /// system's panel. A debug build can give it one that answers without showing.
   var openPicker: OpenPicker { get }
 
-  /// The swap to a file the user picked or dropped, while its start directory is learned and the
-  /// file is checked.
+  /// The swap to a file the user picked or dropped, while its start directory is learned.
   var sourceSwap: SourceSwap { get }
 }
 
 extension SourceReplacing {
   public var openPanelContentTypes: [UTType]? { nil }
 
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? { nil }
-
-  public func checkSource(_ file: URL, startDirectory: String) async throws {}
-
   @discardableResult
-  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad? {
-    guard let load = beginAsideLoad(of: file, startDirectory: startDirectory) else {
-      try replaceSource(with: file, startDirectory: startDirectory)
-
-      return nil
-    }
-
-    return warningOnFailure(of: load, for: file)
+  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
+    warningOnFailure(
+      of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
   /// Wraps a sent file's aside load so its failure posts the pane's warning once, from the pane's
@@ -115,10 +100,9 @@ extension SourceReplacing {
   /// shows it. It throws why the file did not load, and the pane keeps the source it had. A choice
   /// a later one supersedes, or a cancelled caller, throws a `CancellationError`, and says nothing.
   ///
-  /// A viewer that loads aside awaits the load, and the pane swaps when the file has loaded. Any
-  /// other viewer checks that the file opens, then replaces at once. The caller owns the warning.
-  /// `SourceOpening.open` posts it for the pane's Open, and `replaceSource(withDropped:)` for a
-  /// drop.
+  /// The chosen swap awaits the viewer's aside load, and the pane swaps when the file has loaded.
+  /// The caller owns the warning. `SourceOpening.open` posts it for the pane's Open, and
+  /// `replaceSource(withDropped:)` for a drop.
   public func replaceSource(withChosen file: URL) async throws {
     let swap = startChosenSwap(file)
 
@@ -156,19 +140,13 @@ extension SourceReplacing {
     let task = sourceSwap.start(file) { [weak self] file, startDirectory, isCurrent in
       guard let self else { return }
 
+      let load = self.beginAsideLoad(of: file, startDirectory: startDirectory)
+
       do {
-        if let load = self.beginAsideLoad(of: file, startDirectory: startDirectory) {
-          try await withTaskCancellationHandler {
-            try await load.value
-          } onCancel: {
-            load.cancel()
-          }
-        } else {
-          try await self.checkSource(file, startDirectory: startDirectory)
-
-          guard isCurrent() else { return }
-
-          try self.replaceSource(with: file, startDirectory: startDirectory)
+        try await withTaskCancellationHandler {
+          try await load.value
+        } onCancel: {
+          load.cancel()
         }
 
         outcome.finish(.success(()))
@@ -214,17 +192,6 @@ extension AppletSegment {
   public static func opening(_ file: URL) -> AppletSegment {
     AppletSegment(symbolName: "arrow.down.circle", text: "Opening \(file.lastPathComponent)")
   }
-}
-
-/// Why a pane's `checkSource` found that it cannot open a file, in words the status bar shows.
-public struct SourceCheckFailure: LocalizedError, Equatable, Sendable {
-  public let message: String
-
-  public init(_ message: String) {
-    self.message = message
-  }
-
-  public var errorDescription: String? { message }
 }
 
 extension AppletCommand {

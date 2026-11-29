@@ -4,8 +4,8 @@ import Foundation
 ///
 /// The start directory needs a `stat`, which can wait as long as the file's mount takes to answer.
 /// So it runs off the main thread, and the swap lands when it answers. The swap may wait again for
-/// the pane to check the file, and `isCurrent` tells it whether a later swap or a cancel came in
-/// the meantime. A later swap supersedes one still waiting, so the last file the user chose is the
+/// the pane to load the file, and `isCurrent` tells it whether a later swap or a cancel came in
+/// the meantime, so a load that fails after a later choice took its place stays silent. A later swap supersedes one still waiting, so the last file the user chose is the
 /// one the pane shows. `cancel()` drops a swap still waiting, as a closing pane does.
 @MainActor
 public final class SourceSwap {

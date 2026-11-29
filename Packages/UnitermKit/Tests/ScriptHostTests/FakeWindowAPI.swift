@@ -30,9 +30,9 @@ final class FakeWindowAPI: ScriptWindowAPI {
   private(set) var calls: [ScriptCall] = []
   private(set) var sent: [Sent] = []
 
-  /// Makes the load a send returns, by the sent file. A send answers with no load when it is nil, as
-  /// a viewer that replaces at once does.
-  var sendLoad: ((URL) -> Task<Void, any Error>?)?
+  /// Makes the load a send returns, by the sent file. A send answers a load that has already
+  /// returned when it is nil, as a pane that commits at once does.
+  var sendLoad: ((URL) -> Task<Void, any Error>)?
 
   /// The panes a send asked about before it wrote anything.
   private(set) var prepared: [ScriptTarget] = []
@@ -413,7 +413,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     if pane.pane == 6 { closedPanes.insert(6) }
 
     return ScriptSend(
-      reply: Self.placed(window: pane.window, pane: pane.pane, tab: 1), load: sendLoad?(file))
+      reply: Self.placed(window: pane.window, pane: pane.pane, tab: 1),
+      load: sendLoad?(file) ?? Task {})
   }
 
   /// Stands in for shared dispatch. A chart type or any schema version but 0.0 is unsupported,
@@ -520,7 +521,7 @@ private enum WindowSide {
 /// a cancellation when it is cancelled first.
 @MainActor
 final class HeldSentLoad {
-  private(set) var task: Task<Void, any Error>?
+  let task: Task<Void, any Error>
   private let gate: AsyncThrowingStream<Void, any Error>.Continuation
 
   init() {

@@ -11,12 +11,23 @@ extension FakeApplet: SourceReplacing {
     replacedSources.append((file, startDirectory))
   }
 
-  func checkSource(_ file: URL, startDirectory: String) async throws {
-    if let replaceFailure { throw replaceFailure }
+  /// A fixture applet loads aside the way a viewer does. Its load records the replace at once, and
+  /// throws the scripted failure when it settles.
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+    if let beginsAside, let load = beginsAside(file, startDirectory) { return load }
+
+    let failure = replaceFailure
+
+    if failure == nil { replacedSources.append((file, startDirectory)) }
+
+    return Task { if let failure { throw failure } }
   }
 
-  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? {
-    beginsAside?(file, startDirectory)
+  func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
+    if let replaceFailure { throw replaceFailure }
+
+    return warningOnFailure(
+      of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
   // The tests hand `SourceOpening.open` a scripted picker of their own.
@@ -277,5 +288,37 @@ final class SourceOpeningTests: XCTestCase {
     }
 
     XCTAssertEqual(fixture.controller.statusCenter.history.count, baseline, "the swap warned")
+  }
+
+  /// Catches a failed load that speaks after a later choice took its place. The load fails, and a
+  /// later choice starts before the earlier swap resumes. The earlier choice throws a
+  /// cancellation, and says nothing.
+  func testAFailureThatLandsAfterALaterChoiceStaysSilent() async throws {
+    let fixture = try WindowFixture()
+    defer { fixture.cleanUp() }
+
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
+    let second = URL(fileURLWithPath: "/tmp/second.txt")
+
+    applet.beginsAside = { file, _ in file == first.file ? first.task : nil }
+
+    let earlier = Task { @MainActor in try await applet.replaceSource(withChosen: first.file) }
+
+    for _ in 0..<50 { await Task.yield() }
+
+    first.fail(Unreadable())
+
+    let later = Task { @MainActor in try await applet.replaceSource(withChosen: second) }
+
+    do {
+      try await earlier.value
+      XCTFail("a superseded choice returned")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a superseded choice threw \(error)")
+    }
+
+    try await later.value
   }
 }

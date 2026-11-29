@@ -73,7 +73,7 @@ extension ImageViewerApplet {
   // MARK: Starting
 
   /// Loads `file` beside what the pane shows. See `SourceReplacing.beginAsideLoad`.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? {
+  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     let sort = record.sort
     let supported = types
 

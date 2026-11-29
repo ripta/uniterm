@@ -584,7 +584,7 @@ public final class WindowScripting: ScriptWindowAPI {
     -> ScriptSend
   {
     let sent = try sendTarget(target, caller: caller)
-    let load: AsideLoad?
+    let load: AsideLoad
 
     // A program's content wins over a choice the user made that is still waiting.
     sent.source.sourceSwap.cancel()

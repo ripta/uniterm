@@ -191,4 +191,50 @@ The row's base is "Mark UTERM-047 implemented and move its finished row to histo
 
 ## UTERM-070 M4
 
-Not started.
+### What was built
+
+- The data viewer loads a new file into a second table session with its own memory lease. The new table takes the
+  screen at its first rows and streams the rest, and the old session stays in memory until the load ends.
+- The title, pane listing, scope check, and current directory follow the table on screen. The saved description
+  changes only when the load ends with rows, so a quit mid-load restores the old file.
+- A failure, or a stop with no rows, swaps back to the old table with its sort, filter, sheet, scroll, and column
+  widths, and reads nothing again. A swap back after the user sorted or filtered the new table warns that its rows
+  were dropped. Popovers on the new table close when it leaves.
+- The two leases are budgeted as one pane: each ignores its pair's bytes, so the app can pass its limit by the
+  outgoing table's size while both are held. `TableBudget`'s doc comment states that bound.
+- A restored pane's start that arrives during a choice waits. The choice wins, and the start restores the old file
+  only if the choice fails.
+- The old pre-swap check, the table probe, and the fallback for viewers that did not load aside are gone. Every replace
+  now loads aside, and each chosen file is read once. A program's `send` always gets a load to await.
+
+### Best guesses
+
+- A stop with no rows, such as a memory warning, posts a warning and keeps the old table. Tagged as an addition.
+- The dropped-rows warning posts on any swap back after a sort or filter, whether a failure or a later choice caused
+  it.
+- The drop path keeps its synchronous sibling, since every viewer's drop uses it.
+- A program may see the new file's name in the pane listing while the new table shows. That check grants no read
+  access, and it moves back with a swap back.
+
+### Review
+
+- Reviewer: lease release is idempotent on every path, the budget bound matches its doc comment, and each surface
+  follows the right session.
+  - Not changed, with a test: a parameter the reviewer read as dead still keeps a stale failure silent.
+    `testAFailureThatLandsAfterALaterChoiceStaysSilent` failed with it removed.
+  - Fixed: the script host kept a "send with no load" branch only a test fake reached. It is gone, and the fake
+    returns a finished load.
+  - PLAUSIBLE, confirmed and fixed: a popover on the new table stayed over the old one after a swap back.
+    `testAPopoverOnTheNewTableClosesWhenTheTableLeaves` failed first.
+  - PLAUSIBLE, confirmed and fixed: a restored pane's start during a choice cancelled the choice and loaded the old
+    file. `testAStartThatArrivesDuringAChoiceLeavesTheChoiceInPlace` failed first.
+- adr-impact: consistent with ADR-05, ADR-07, ADR-08, and ADR-14. ADR-18 is not engaged. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package` passes after the fixes. The "fails on today's code" tests were run against the
+  old viewer with minimal stubs, and failed on behavior.
+- `proposals.py check` reports only the four Pending overrides in UTERM-047 and UTERM-061.
+- `make test-app-select` on `DataViewerUITests` and `FileOpenUITests` could not start, three times: "Authentication
+  canceled. System authentication is running." The UI classes run at the row review instead.

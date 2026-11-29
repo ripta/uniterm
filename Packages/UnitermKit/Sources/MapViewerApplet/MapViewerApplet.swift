@@ -395,7 +395,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// Loads `file` beside the map. The old pins, the document, its edits, and its undo steps stay
   /// until the file has parsed. The discard question is asked then, when the pane has unsaved
   /// edits, and a later choice makes its answer do nothing. A failure throws and changes nothing.
-  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? {
+  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     aside?.cancel()
     asideGeneration += 1
 

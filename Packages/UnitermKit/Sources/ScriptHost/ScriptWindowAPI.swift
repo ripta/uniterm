@@ -8,12 +8,12 @@ import SourceAccess
 /// What a send answers. The reply goes to the script at once. The load settles later, when the
 /// viewer has loaded the file beside what it shows. It returns once the pane shows the file. It
 /// throws when the file did not load, and throws a cancellation when a later swap or a close took
-/// its place. It is nil when the viewer replaced its source at once.
+/// its place.
 public struct ScriptSend {
   public var reply: ScriptValue
-  public var load: Task<Void, any Error>?
+  public var load: Task<Void, any Error>
 
-  public init(reply: ScriptValue, load: Task<Void, any Error>? = nil) {
+  public init(reply: ScriptValue, load: Task<Void, any Error>) {
     self.reply = reply
     self.load = load
   }
