@@ -1,7 +1,15 @@
 # Splitting a pane moves its untouched neighbor by a few points
 
 **Status:** open
-**Estimate:** small; no open design decisions. The fix keeps the siblings' pixel lengths when a same-axis split adds a divider. One option is clearly the complete fix: the bug says the neighbor should keep its frame.
+**Estimate:** medium; one non-trivial decision and one scope question, named by the 2026-11-28 sweep's design check.
+The cause below holds. Keeping pixel lengths on split alone moves the nudge to close. Today, Split Down and then closing
+the new pane is exact, because the two errors cancel. With the split fixed, that close grows the neighbor by 2.5
+points. `close` takes no size, so keeping lengths there too means `close(_:in:)`. That is a public signature change,
+with one app caller and about 27 test call sites. The decision is to fix split only, to fix split and close, or to make
+weights count dividers model-wide, which `Node.swift`'s normalization note now accepts as a small drift. The scope
+question is whether `insert(at:in:)` changes too. It has the same shape, and its doc says siblings share the rest of
+the placement's weight. `split` already receives the area's size and the divider thickness, and the saved layout
+format does not change.
 
 ## Observed
 
