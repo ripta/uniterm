@@ -1,7 +1,14 @@
 # A click on a placeholder pane leaves the keyboard in another pane
 
 **Status:** open
-**Estimate:** small; no open design decisions. One fix serves both the gutter click and a click on the placeholder's empty space.
+**Estimate:** medium; one non-trivial decision, named by the 2026-11-28 sweep's design check. The cause below holds.
+The decision is which clicks `PaneFrameView` takes. A press that no applet view handles climbs to the frame, so an
+unguarded `mouseDown` that calls the applet's `focus()` also fires inside a focused pane. A click on a Questions form's
+blank space would then send the keyboard back to its first field, and a blank click in a browser would select the
+address. The options are to act only when the pane is not focused, to act only when the press hit the frame itself, or
+to act unguarded. No existing `mouseDown` calls `focus()`. `GhosttySurfaceView` makes only itself first responder. The
+`hitTest` part of the `PlaceholderView` change below is likely unneeded. See whether a heading click focuses the pane
+on unfixed code first.
 
 ## Observed
 
