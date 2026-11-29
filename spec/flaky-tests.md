@@ -169,6 +169,10 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   they drop the synthesized Command. They also move the pointer off the target. No CI run has failed this test.
 - Status: cause found. Neither the test nor the product is at fault. Keep the pointer and keyboard still during a
   local UI run.
+- Seen again: 2026-11-29, locally, during the UTERM-047 M2 work-queue run. Both tests failed in a scoped run with the
+  same two messages. Chrome and WezTerm were frontmost at several test starts, and the test runner restarted after an
+  input synthesis timeout in `ReplUITests`. The same tree passed both tests in the next scoped run. This fits the
+  known cause.
 
 ### `BrowserUITests.testCommandWClosesTheTabAndCommandShiftTReopensIt`
 
@@ -842,6 +846,15 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   failed jobs, attempt 2, passed this test.
 - Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
   shifts between the two measured runs can still cross it.
+
+### `MessageHistoryUITests.testFocusMessageHistoryDrivesARowCursorWithRealKeys`
+
+- Seen: 2026-11-29, once, in a local scoped `make test-app-select` run of 25 UI tests during the UTERM-047 M2
+  work-queue run. It was the first test of the run. Rerun alone on the same tree, it passed.
+- Evidence: `UnitermUITestCase.swift:471` failed to get a snapshot. No element matched `hasKeyboardFocus == 1`.
+- Checked: the change under test reworked the status queue and budgets. It does not touch focus or the history
+  panel's first responder. The test passed in the M1 run of the same class.
+- Status: unresolved.
 
 ## Fixed
 
