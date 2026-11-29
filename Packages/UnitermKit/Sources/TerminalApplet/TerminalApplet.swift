@@ -992,6 +992,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
       alerts.deliver(.info, text, from: self, to: host)
 
+    case .notificationsDropped(let count):
+      guard count > 0 else { return }
+
+      host?.applet(
+        self, send: .historyOnly, level: .info,
+        text: Self.droppedText(count: count, tab: tab.title))
+
     case .clipboardRequest(let request):
       confirm(request, from: tab)
 
@@ -1004,6 +1011,18 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   }
 
   // MARK: Links
+
+  /// The history row for notifications a terminal sent past its bound. It names the tab by its
+  /// title, which the tab's own program chose, so the text is cleaned like a notification's.
+  static func droppedText(count: Int, tab: String) -> String {
+    let noun = count == 1 ? "notification" : "notifications"
+    let name = sanitized(tab, limit: 40)
+    let from = name.isEmpty ? "a terminal tab" : "the terminal tab \u{2018}\(name)\u{2019}"
+
+    let verb = count == 1 ? "was" : "were"
+
+    return "\(count) \(noun) from \(from) \(verb) dropped to stay within the terminal's bound."
+  }
 
   /// What the preview shows for a tab, or nil for nothing. It shows where a click would open, and
   /// only for a link that names a path. A tab that may hold remote output says so and shows no

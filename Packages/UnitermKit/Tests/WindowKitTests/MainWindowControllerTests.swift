@@ -68,6 +68,20 @@ final class MainWindowControllerTests: XCTestCase {
     XCTAssertEqual(message?.source, .pane(id: 1, name: "Fake"))
   }
 
+  /// Catches a pane titled `uniterm`, which a program in a terminal can set, whose lines then read
+  /// as the host's own on the bar. The pane shows with its kind instead.
+  func testAPaneTitledUnitermPostsWithItsKindNotTheHostsName() throws {
+    let controller = try makeController()
+
+    made[0].title = "uniterm: Pane 2"
+    made[0].say(.info, "limit reached")
+
+    let message = try XCTUnwrap(controller.statusCenter.history.last)
+
+    XCTAssertFalse(StatusSource.readsAsHost(message.source.label), message.source.label)
+    XCTAssertEqual(message.source.paneID, 1)
+  }
+
   /// Catches a shell that exits and leaves its window open, and a window that closes without
   /// closing its applet.
   func testLastAppletExitClosesTheWindowAndTheApplet() throws {

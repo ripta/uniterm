@@ -23,6 +23,7 @@ final class DeclaredFileRunTests: XCTestCase {
   private var work: URL!
   private var trust: URL!
   private var host: ScriptHost!
+  private let center = StatusCenter()
 
   private var seenReviews: [ControllerReview] = []
   private var seenRuns: [ControllerRun] = []
@@ -56,7 +57,8 @@ final class DeclaredFileRunTests: XCTestCase {
 
   private func startHost() throws {
     host = try ScriptFixtures.makeFileHost(
-      directory: directory, work: work, helper: nil, settings: settings.store)
+      directory: directory, work: work, helper: nil, settings: settings.store,
+      center: center)
     undeclaredWatch = host.answerUndeclaredReviews(with: .askEachUse)
     reviewWatch = host.changes.add { [weak self] in
       guard let self else { return }
@@ -463,6 +465,26 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertTrue(result.standardOutput.contains("pane-control"), result.standardOutput)
     XCTAssertTrue(seenReviews.isEmpty, "an empty declaration asked for a review")
+  }
+
+  /// Catches a declared file's post that shows the file's own claim as proven, or that loses the
+  /// session and pane the transport traced it to. The label is the file's ID with its mark, then
+  /// the session. The declared display name proves nothing, so it never shows.
+  func testADeclaredFilesPostIsLabeledByTheTransport() async throws {
+    let file = try source(
+      """
+      (declare-permissions {:name "Synthetic Poster"})
+      (import uniterm)
+      (uniterm/post-status :info "posted")
+      """)
+    let result = try await run(file)
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    let label = try XCTUnwrap(center.history.first?.source.label)
+
+    XCTAssertTrue(
+      label.hasSuffix(".janet (declared file), Terminal session in Pane 1"), label)
+    XCTAssertFalse(label.contains("Synthetic Poster"), "the declared display name showed")
   }
 
   /// Catches an `--allow` for a capability the file did not declare, and one it did.

@@ -362,7 +362,7 @@ final class StatusQueueTests: XCTestCase {
     var queue = StatusQueue()
     post(&queue, .info, "a", at: 0)
     queue.post(level: .info, source: .applet(id: 1, name: "x"), text: "b", at: 0)
-    queue.post(level: .info, source: .script(id: 2, name: "y"), text: "c", at: 0)
+    queue.post(level: .info, source: .script(id: 2, name: "y", pane: nil), text: "c", at: 0)
     post(&queue, .info, "d", at: 0)
 
     XCTAssertFalse(queue.removePending(fromPane: 0))

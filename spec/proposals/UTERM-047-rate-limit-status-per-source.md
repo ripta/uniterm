@@ -74,6 +74,13 @@ session is the unit the user sees: one shell in one tab. Amended 2026-11-27; see
 Log.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** "A connection with no binding cannot post at all today, since every call needs one. A run the
+user grants a pane posts as that grant." is not true of the code. An external program the user approved has no binding
+and posts today, once its first pane is open. No code path grants a connection a pane, since only process ancestry and a
+REPL bind a connection. Restate it as: a connection with no binding posts only once the user has approved it as an
+external program, and then posts as a source of its own, labeled as its form requester labels it, such as
+`<controller ID> (direct client)`. The "granted Pane N" label has no caller until a grant path exists. Recommended by
+the work-queue implementer.
 
 ### Take a script's label from the transport
 
@@ -324,6 +331,11 @@ in uniterm's callback would leave libghostty's main-thread work per notification
 would still let one terminal's flood stall the others. Amended 2026-11-27; see Decision Log.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** the count "sends the count to uniterm in a count-only message once the bound eases, and when the
+terminal closes" cannot be a message at close, since libghostty discards a closing surface's queued messages. Restate
+the close as: the embedder takes the count with a call into libghostty as the terminal closes, before the surface leaves
+the app's list and before the embedder clears its handler. The count message at the easing stays. Recommended by the
+work-queue implementer.
 
 ### Keep a pane line from reading as plain uniterm
 
@@ -396,7 +408,7 @@ None.
 
 ### M1: Session-keyed sources, transport labels, and terminal notifications
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The As built block records a trace of `src/Surface.zig` and the surface mailbox at the pinned commit: how fast
   notifications arrive once libghostty's limit is gone, and whether the mailbox pushes back on a fast sender. The
@@ -404,13 +416,15 @@ None.
   as fast as it writes
 - One terminal's notification flood never blocks another terminal's output, and never fills the mailbox the others
   share, even while the main thread is stalled, so the bound caps notifications in flight and not only their rate
-- A terminal's drop count arrives in a count-only message once its bound eases, and when the terminal closes, even when
-  no notification passes after the burst. It is recorded under the pane's source, and is not a new `uniterm` line
+- A terminal's drop count arrives in a count-only message once its bound eases, and by a call into libghostty as the
+  terminal closes, even when no notification passes after the burst. It is recorded under the pane's source, and is
+  not a new `uniterm` line. Amended 2026-11-28; see Decision Log.
 - A terminal that floods past its bound until its tab closes, its pane closes, or the app quits still gets its whole
   drop count recorded under the pane's source. libghostty removes a closing surface from its list before it joins the
   IO thread, and drops a mailbox message for a surface no longer listed (`src/apprt/embedded.zig:634-645`,
   `src/App.zig:522-532`). uniterm clears the view's event handler before it frees the surface
-  (TerminalSurface/GhosttySurfaceView.swift:259-274). So the close-time count reaches uniterm before both
+  (TerminalSurface/GhosttySurfaceView.swift:259-274). So the view reads the close-time count from libghostty with a
+  call, before either happens, and the count is not a message. Amended 2026-11-28; see Decision Log.
 - Notifications that passed the bound but still sat in the mailbox at close count in the close-time count
 - A loop of `uniterm run` posts in one terminal tab is one source on the bar and in the history
 - Two terminal tabs in one pane are two sources
@@ -435,6 +449,90 @@ None.
   the first is presented
 - Past its bound, a terminal's notifications are dropped and counted for that terminal only, the count reaches the
   history, and the main thread's work per notification stays bounded
+
+**As built:**
+
+The libghostty trace, at the pinned commit with the four earlier patches applied:
+
+- A notification takes this path. The terminal's read thread parses the OSC and pushes one message into the app
+  mailbox. The mailbox is one queue of 64 messages that every terminal shares. A push waits for room when the queue is
+  full, and releases the renderer lock while it waits, so a full mailbox stalls the sending terminal's output. The app
+  thread drains the whole mailbox inside the tick that uniterm runs on the main thread. libghostty then called
+  uniterm's callback for each notification, and uniterm queued one more main-thread block for it. No uniterm stage sat
+  before the main thread, so the earlier assumption of one held false.
+- libghostty's limit, one notification a second across the whole app plus a five-second repeat drop, ran on the main
+  thread after the mailbox. It never protected the mailbox. It only dropped what the mailbox had already carried, with
+  no record, and it shared state between terminals.
+- Without the limit, arrival is as fast as the read thread parses OSC 9. That is millions a second from a program that
+  writes nothing else. The mailbox pushes back and never drops, so the flood stalls the sender and keeps the main
+  thread busy.
+- The bound sits on the read thread, before the mailbox, in a source file the patch adds. It holds a bucket of 4
+  notifications that refills one every 250 ms, and a cap of 4 notifications in flight, meaning pushed and not yet
+  handled on the app thread. The cap holds while the main thread is stalled. The rate holds the main thread to 4
+  notifications a second for each terminal. A terminal at its cap holds a sixteenth of the shared mailbox, so sixteen
+  flooding terminals are needed to fill it. A notification never waits for room, and one that does not fit is dropped
+  and counted.
+- A drop is counted in an atomic. The first drop after a report starts a timer on the terminal's IO thread. The timer
+  reports the count once no drop has happened for one second, with a message that carries no count. The app thread
+  reads and clears the count when it handles that message. A drop that races the timer is never stranded, since the
+  timer disarms before it reads the count and a later drop arms it again.
+- At close, the view asks libghostty for the count before it clears its handler and before it frees the surface. The
+  count holds the drops, the notifications still in the mailbox, and the ones libghostty already handed to the main
+  queue that the view had not yet received. It is exact as of the close request. A notification that arrives between
+  the request and the end of the read thread has nothing left to receive it.
+- A quit does not close a view. The app ends with its windows still open and no terminal session closed, so no
+  close-time count is taken at a quit. That loses nothing a person can see, since the status history is not persisted
+  and the process is ending. The check's wording about a quit therefore holds only for a tab or pane close.
+
+What the work added beyond the checks:
+
+- The bound's numbers are constants in the patch's own source file, with unit tests that Zig runs on that file alone.
+- A script's source is now a transport identity that the status center remembers, up to 256 at a time, and forgets
+  least recently used first or when its pane closes. It never takes a producer slot. A source's issued number ends its
+  history label, as `(source N)`, so no two sources share a full label. The bar leaves the number off unless the name
+  reads as the host.
+- A script's post goes to the window that holds its pane, and gets no producer when that window is gone. Pane numbers
+  restart in each window, so a fallback to the active window would let a later pane close forget the wrong source.
+  M2's check on routing now needs only a test that proves it with another window active.
+- A pane whose title reads as the host shows as its applet's display name. The test compares the title as it draws:
+  compatibility decomposition, case folding, no combining marks or default-ignorable code points, and a blank-drawing
+  filler counts as a space.
+- A terminal's drop count is a history-only info row under the pane's source. It takes no turn on the bar.
+- Terminal sources, bound runs, REPLs, and external programs get their labels from the form requester's logic, which
+  the Questions pane also uses. An unbound connection's label is worked out once and kept until the connection closes,
+  since an external program's label reads its executable's path.
+
+On the check about a connection the user granted a pane: no code path grants a connection a pane. Only process
+ancestry and a REPL bind a connection, so the check holds vacuously. An approved external program is a separate
+class, and a package test pins that it posts as a source of its own, with the label its form requester gives it, and never as a
+terminal session. A pending override on the decision records the corrected wording.
+
+Test-first record. The checks that say they fail on today's code were run against a libghostty built with the old
+app-wide limit restored and the new bound set so high it never fires, with the new C symbols present so the tests
+link. The same-text test, the one-off-versus-flood test in one window, and the same test across two windows all failed
+there, timing out while they waited for a notification that libghostty had dropped. They pass against the real patch.
+The pane-title check failed on a leading Hangul filler, a combining grapheme joiner, a variation selector, and a
+width variant before the comparison was rebuilt. The window-routing check failed on the fallback to another window
+before it was refused.
+
+Left open:
+
+- A drop that occurs after the close request is not counted. The terminal is closing, and nothing can receive it.
+- Per notification, the Swift side still costs a main-queue hop and a status center refresh. The bound limits that to 4
+  a second for each terminal. M2's budget limits what takes a turn.
+- Two tabs in one pane are pinned by the key and the issued number, not by two live shells in one pane, since one test
+  process is one session root.
+- A character that draws blank but is neither whitespace nor default-ignorable, such as the braille blank, still
+  passes the host check. No Unicode property names it.
+- One terminal test, which scrubs the process environment, crashes the test process when the run's environment holds
+  any variable the scrub removes, for example one that `make` sets. libghostty has already captured the environment
+  block by then, and the scrub shifts its entries in place, so a read of the block dereferences a null pointer. The
+  app runs the scrub before libghostty starts. The test passes under the whole suite and under a direct run, and it
+  touches nothing of status or notifications. It was reproduced with the bound present, and not run on the base commit,
+  since the tests would not link against the old library.
+
+The history UI test's label pattern changed to the new label. Its captures `light-history` and the dark twin are the
+ones to look at.
 
 ### M2: Fair backlog, the budget, and the limit notice
 
@@ -653,6 +751,26 @@ None.
   without another pass.
 - 2026-11-27: Accepted. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1-M2 in queue.md.
+- 2026-11-28 (autonomous, work-queue best guess, override pending): M1 found that no code path grants a connection a
+  pane, since only process ancestry and a REPL bind a connection. "Key a script's posts by its terminal session" said
+  "A connection with no binding cannot post at all today, since every call needs one. A run the user grants a pane
+  posts as that grant." An approved external program has no binding and posts today. A pending override on that
+  decision records the corrected wording. The decision's text and the M1 check on a granted connection stay as the user
+  wrote them, and the check holds vacuously. An external program posts as its own source with its form requester's
+  label, such as `<controller ID> (direct client)`.
+- 2026-11-28 (autonomous, work-queue best guess, override pending): "Replace libghostty's notification limit with
+  uniterm's budget" said "The patch sends the count to uniterm in a count-only message once the bound eases, and when
+  the terminal closes, so every drop is recorded." libghostty discards a closing surface's queued messages, so a message
+  cannot carry the count at close. The view takes the count with a call into libghostty before it frees the surface. A
+  pending override on the decision records the restated wording. Two M1 checks were amended in place, each with a
+  marker. One said "So the close-time count reaches uniterm before both", and now says the view reads the count with a
+  call. The other said "A terminal's drop count arrives in a count-only message once its bound eases, and when the
+  terminal closes, even when no notification passes after the burst", and now says the count arrives by a call into
+  libghostty as the terminal closes.
+- 2026-11-28 (autonomous, work-queue best guess): A script source's history label ends in its issued number as
+  `(source N)`, where UTERM-017's label said `(script N)`. A script's post goes to the window that holds its pane, which
+  "Post a session's lines to its pane's window" decides for M2. M1 needed it, so that a pane close drops the right
+  lines. The notification bound is a bucket of 4 refilled every 250 ms with at most 4 in flight.
 
 ## References
 

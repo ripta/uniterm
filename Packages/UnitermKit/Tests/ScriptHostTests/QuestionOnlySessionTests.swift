@@ -8,6 +8,7 @@ import Preferences
 import ProcessInspection
 import ScriptTestSupport
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import ScriptHost
@@ -62,8 +63,10 @@ final class QuestionOnlySessionTests: XCTestCase {
     host = try ScriptFixtures.makeFileHost(
       directory: directory, work: work, helper: helper,
       onRefusal: { [weak self] in self?.refusals.append($0) }, settings: settings.store,
-      windows: windows)
+      windows: windows, center: center)
   }
+
+  private let center = StatusCenter()
 
   private func connect() async throws -> FramedSocket {
     let peer = try await ScriptFixtures.openPeer(host: host)
@@ -442,6 +445,33 @@ final class QuestionOnlySessionTests: XCTestCase {
 
     XCTAssertEqual(asked.requester.name, "tidy.janet (unverified script)")
     XCTAssertTrue(asked.requester.key.hasPrefix("run:"), asked.requester.key)
+  }
+
+  /// Catches an undeclared run's own name shown as proven in the status history, or shown without
+  /// the session the transport traced it to. The run's source is its terminal session, not the run.
+  func testAnUndeclaredRunsStatusPostShowsItsNameMarkedAndPostsAsTheSession() async throws {
+    settings.set(.unsafe)
+    try startHost(helper: AcceptingHelper())
+
+    let peer = try await connect()
+
+    try peer.send(ScriptHelperMessage.undeclaredBegin(UndeclaredBegin(name: "tidy.janet")).frame())
+
+    _ = try await read(peer)
+
+    let review = try XCTUnwrap(host.undeclaredReviews.first)
+
+    XCTAssertNil(host.decideUndeclaredReview(review.id, .askEachUse))
+    _ = try await read(peer)
+
+    let result = try await call(peer, .postStatus(level: .info, text: "hello"))
+
+    guard case .ok = result else { return XCTFail("\(result)") }
+
+    let source = try XCTUnwrap(center.history.first).source
+
+    XCTAssertEqual(source.label, "tidy.janet (unverified script), Terminal session in Pane 1")
+    XCTAssertEqual(source.owningPaneID, 1)
   }
 }
 

@@ -1,0 +1,147 @@
+# UTERM-047 M1-M2: rate-limit status per source
+
+Started 2026-11-28, as the first row of a `/work-queue next 6` run. Every commit is in this repo, on `agent/petunia`.
+This report carries the run's state. Later row reports link here.
+
+## Run state
+
+The run's base is "Deprioritizing CI-triggered checks that have not triggered in a while".
+
+`make ci-waiting-evidence` reported every waiting row WAITING. The launcher scroll test was at about 29 of 33 clean
+runs. The remapped shortcut test had no CI failure. No app job reached its 38-minute limit. GitHub would not serve two
+app job logs, so those were not read. UTERM-060 M5, UTERM-060 M7, and UTERM-045 M4 are held for this run.
+
+The run first finished the paused `next 8` run's carry-over: UTERM-064 M1's row review and finish, then that run's
+final review. See [the UTERM-064 M1 report](20261128-uterm-064-m1-programs-name-their-targets.md) and [the UTERM-023
+M1 report](20261128-uterm-023-m1-the-command-starts-clean.md).
+
+After UTERM-064's finish, the branch was rebased onto `upstream/main` at "Merge pull request #147". One redundant snip
+was dropped. Another session's uncommitted history fix had held the rebase until it committed.
+
+| Row | Milestone | Run status |
+|-----|-----------|------------|
+| UTERM-064 M1 (carry-over) | M1 | DONE; row reviewed; UTERM-064 implemented |
+| Paused run's final review (carry-over) | | IN PROGRESS |
+| UTERM-047 M1-M2 | M1, M2 | QUEUED |
+| UTERM-070 M1-M5 | M1, M2, M3, M4 | QUEUED |
+| UTERM-070 M1-M5 | M5 | not built; the user's check, split to its own row |
+| UTERM-019 M1-M2 | M1, M2 | QUEUED |
+| UTERM-019 M3 | M3 | QUEUED |
+| UTERM-054 M5 | M5 | QUEUED |
+| UTERM-019 M4-M6 | M4, M5, M6 | QUEUED |
+
+Base of each row: UTERM-047 M1-M2 starts at "Mark UTERM-064 implemented and move its finished row to history", or at
+the paused run's final-review fix commit if one lands.
+
+## Best guesses from the plan
+
+- The paused run's UTERM-064 row review, UTERM-064's finish, and its final review run first. Its recorded base was
+  gone after an earlier rebase. The user chose the merge of PR #137 as that review's base.
+- UTERM-070 M5 is the user's check alone. It stays open in a row of its own, and UTERM-070 stays `accepted`. If
+  wrong, M5 would be marked DONE and UTERM-070 implemented.
+- UTERM-019 M1 adds the pane capture power to the descriptor, since it runs before UTERM-054 M5.
+- Another session's uncommitted edits stay out of every commit. A file shared with one would commit by hunk.
+
+## UTERM-047 M1
+
+### What was built
+
+- A libghostty patch drops the app-wide one-per-second notification limit and the 5-second repeat drop. It bounds
+  each terminal on its read thread, before the shared 64-message app mailbox: a bucket of 4 refilled every 250 ms,
+  and at most 4 notifications in flight. One terminal at its cap holds a sixteenth of the mailbox, and main-thread
+  work stays at 4 notifications a second per terminal. A notification that does not fit is dropped and counted.
+- The drop count reaches uniterm as a count-only message once the bound eases. At close, the view pulls the count
+  from libghostty before it clears its handler and frees the surface. The count is a history-only row under the
+  pane's source, not a `uniterm` line.
+- A script's status source is keyed by its terminal session, so a loop of runs in one tab is one source. A REPL and
+  an approved external program each keep their own key and label.
+- Labels come from the transport, through the same requester logic as the Questions pane. A self-reported name shows
+  only marked "(unverified script)". The history label ends in "(source N)", so two sources never share one.
+- A pane titled like the host reads with its pane kind. The check drops combining marks and default-ignorable code
+  points, and treats blank-drawing letters as spaces.
+- Script sources take no producer slot. At most 256 are kept, least recently used first, and a pane close forgets its
+  own and drops their waiting lines.
+- A script's post goes to the window that holds its pane. A source whose window is gone is refused, not routed to
+  another window.
+
+### Best guesses
+
+- No code path grants a connection a pane. Only ancestry and a REPL bind a connection. So the grant check holds
+  vacuously, and an approved external program is tested in its place. The user's decision "Key a script's posts by
+  its terminal session" also says a connection with no binding cannot post. That is no longer true once an external
+  program is approved. A Pending override beside the decision recommends the corrected wording. If a grant path is
+  coming, its label needs a second pass.
+- The close-time count is a call the view makes before the free, not a message. libghostty drops a closing surface's
+  queued messages. The user's decision says the patch sends the count at close, so a Pending override beside it
+  restates this. A drop after the close request is not counted.
+- The history label's suffix is "(source N)" in place of "(script N)". The bar adds the number only when the name
+  reads as the host.
+- Window routing landed in M1, since without it a pane close in one window would drop another window's lines. M2
+  still checks it with another window active.
+- A quit closes no terminal views, so no close-time count is taken at quit. Status history is not saved, so nothing
+  a person can see is lost.
+- The braille blank, U+2800, still passes the host-title check. No Unicode property names it, so it is not
+  hand-listed.
+
+### Review
+
+- Reviewer: no defect in the patch's thread safety, the close-time pull, or the source bound.
+  - Fixed: the close-time wording in M1's checks was amended with markers. Every amendment's log entry now quotes the
+    prior text. The As built names no files or commands.
+  - Fixed: the run had amended the M1 check about "a connection the user granted a pane", which restates the user's
+    decision. Its text is restored, and the change is a Pending override instead.
+  - PLAUSIBLE, confirmed and fixed: a pane title led by U+3164, U+115F, or U+FFA0, or broken by U+034F, a variation
+    selector, or a combining mark, passed as not the host while it could draw as `uniterm`.
+    `testReadsAsHostThroughBlankAndInvisibleCharacters` failed 8 ways on the first fix and passes after.
+  - PLAUSIBLE, confirmed and fixed: a source whose window was gone fell back to the active window with another
+    window's pane number, so a later pane close there could forget the wrong source.
+    `testAScriptSourceWhoseWindowIsGoneIsNotRoutedToAnotherWindow` failed first and passes after.
+  - PLAUSIBLE, confirmed and fixed: an unbound external program's label read the executable path on every post, on
+    the main thread. It is now computed once per connection.
+  - Fixed: the checks that fail on today's code were never seen red. The tests cannot link against an unpatched
+    libghostty, so a variant of the patch restored the old limit and repeat drop with the symbols kept. Against it,
+    `testAFloodInOneTerminalNeverDropsAnotherTerminalsNotification`,
+    `testTheSameNotificationTwiceReachesTheProtocolTwice`, and the new
+    `testAFloodInOneWindowNeverDropsAnotherWindowsNotification` each timed out waiting for the dropped notification.
+    The real patch was restored and rebuilt.
+  - Fixed: tests added for two tabs in one pane, at the key step only, and for an external program's own source.
+  - Fixed: long comment lines rewrapped.
+- adr-impact: consistent with ADR-01, ADR-07, ADR-08, ADR-13, and ADR-14. Neither ADR candidate passes the bar. The
+  notification bound applies ADR-14 P15 and ADR-08, and the transport key applies ADR-14 P13 and P9.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package` passes.
+- `caffeinate -dimsu make test-app-select` on `MessageHistoryUITests`, `ScriptRunUITests`, and `ReplUITests`: 16
+  tests, 0 failures, in 247 seconds. It ran before the review fixes. Those changed only a UI-test comment.
+- The history capture shows script rows as "<file>.janet (declared file), Terminal session in Pane 2 (source 1)".
+  Long file names are cut in the middle. Script rows have no Focus Pane button, as before.
+- `proposals.py check` reports the two new Pending overrides here and the two in UTERM-061.
+
+### Test cost
+
+The flood tests take 0.2 to 1.2 seconds each; the bounded-flood test waits 1 second for quiet. The new status,
+window, and source tests each take under 0.1 seconds.
+
+### Unowned failures
+
+- `testShellSeesTheScrubbedEnvironmentAndUnitermsIdentity` crashes when run alone through make. Any scrubbable
+  variable in the environment does it. The likely cause is the test scrubbing after libghostty captured the
+  environment. Filed as `20261129-scrubbed-environment-test-crashes-with-an-extra-variable`.
+- `ProcessReaperTests.testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper` failed once in a full run, with three
+  expected log entries missing. It passed alone and in the next full run. It was not reproduced.
+
+### Left to the user
+
+- A real terminal flooding notifications beside another, read on the bar and in the history.
+- Whether a grant path is coming, and the two Pending overrides.
+- How the long script labels read in the history.
+
+### Found along the way
+
+- `.cg.yaml` holds an edit this run did not make. It is left out of every commit.
+
+## UTERM-047 M2
+
+Not started.

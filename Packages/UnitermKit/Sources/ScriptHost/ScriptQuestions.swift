@@ -4,6 +4,7 @@ import PaneModel
 import ProcessInspection
 import QuestionForm
 import ScriptWire
+import StatusKit
 
 /// What a form's requester is, which decides how long its tab lives.
 enum FormRequesterKind: Equatable, Sendable {
@@ -480,6 +481,46 @@ extension ScriptHost {
 
   static func sessionKey(_ root: ProcessIdentity, generation: UInt64) -> String {
     "session:\(root.pid):\(root.started):\(generation)"
+  }
+
+  /// The source a connection's status posts come from, by what the transport established. It
+  /// reuses the form requester's identity, so the bar, the history, and the Questions pane name a
+  /// program the same way. The label of a run is the run's, and the key is not.
+  ///
+  /// A connection bound to a terminal session posts as that session, whether it is a bound run, an
+  /// open command, or any other program in the tab. A bound run keeps its own label and adds the
+  /// session's. A REPL is its pane's REPL, and keeps one source across helper connections. Any
+  /// other connection is its own source, such as a run or an external program that nobody traced to
+  /// a tab.
+  func statusSource(for connection: ScriptConnection, caller: ScriptCaller) -> ScriptSourceRequest {
+    let window = caller.window
+    let pane = caller.pane
+
+    if connection.binding == nil, let known = unboundStatusIdentities[connection.id] {
+      return ScriptSourceRequest(
+        key: known.key, name: known.name, window: window, pane: pane?.rawValue)
+    }
+
+    let (requester, kind) = formRequester(for: connection, caller: caller)
+
+    if let binding = connection.binding, sessions[connection.id]?.kind != .repl {
+      let key = Self.sessionKey(binding.root, generation: binding.generation)
+      let session = "Terminal session in \(pane.map { "Pane \($0.rawValue)" } ?? "its own window")"
+      let name = kind == .run ? "\(requester.name), \(session)" : requester.name
+
+      return ScriptSourceRequest(key: key, name: name, window: window, pane: pane?.rawValue)
+    }
+
+    if sessions[connection.id]?.kind == .repl, let window, let pane {
+      return ScriptSourceRequest(
+        key: "repl:\(window):\(pane.rawValue)", name: requester.name, window: window,
+        pane: pane.rawValue)
+    }
+
+    unboundStatusIdentities[connection.id] = (requester.key, requester.name)
+
+    return ScriptSourceRequest(
+      key: requester.key, name: requester.name, window: window, pane: pane?.rawValue)
   }
 
   /// Who a connection's form names as its asker, from what the transport established. A script

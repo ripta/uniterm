@@ -264,6 +264,44 @@ final class WindowSetTests: XCTestCase {
     XCTAssertEqual(second.statusCenter.history.map(\.text), ["from the second"])
   }
 
+  /// Catches a script's post that lands in the active window when its pane sits in another. Pane
+  /// numbers restart in each window, so the line would name a different, real pane. The source's
+  /// own window gets the post while another window is active.
+  func testAScriptSourcePostsToTheWindowThatHoldsItsPane() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: first.scriptWindowID,
+      pane: 1)
+
+    guard case .issued(let producer) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    producer.post(level: .info, text: "from a run")
+
+    XCTAssertEqual(first.statusCenter.history.map(\.text), ["from a run"])
+    XCTAssertTrue(second.statusCenter.history.isEmpty)
+  }
+
+  /// Catches a pane-bound source that falls into another window's center once its own window is
+  /// gone. That window's pane 1 is a different pane, so closing it would forget the wrong source.
+  func testAScriptSourceWhoseWindowIsGoneIsNotRoutedToAnotherWindow() throws {
+    let fixture = makeFixture()
+    _ = try fixture.windows.open()
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: 9_999, pane: 1)
+
+    guard case .noWindow = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("the source was routed to a window that does not hold its pane")
+    }
+  }
+
   /// Catches a pane action that reaches another window's panes.
   ///
   /// The window controller owns the action and acts on its own tree, so a split in the first leaves

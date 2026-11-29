@@ -148,9 +148,10 @@ public struct StatusQueue: Sendable {
     return true
   }
 
-  /// Drops the queued messages that a closed pane posted. They stay in the history. A message of
-  /// that pane that is already on the bar stays until its normal turn ends, since the user may
-  /// not have read it yet. Returns true when something left the queue.
+  /// Drops the queued messages that a closed pane posted, and those of the sources traced to it.
+  /// They stay in the history. A message of that pane that is already on the bar stays until its
+  /// normal turn ends, since the user may not have read it yet. Returns true when something left
+  /// the queue.
   ///
   /// Errors from other sources that were folded into a dropped error are queued again, so the
   /// close never hides an error from a pane that is still open. They fold again when
@@ -161,9 +162,9 @@ public struct StatusQueue: Sendable {
     var kept: [Pending] = []
 
     for entry in pending {
-      let survivors = entry.folded.filter { $0.source.paneID != id }
+      let survivors = entry.folded.filter { $0.source.owningPaneID != id }
 
-      if entry.message.source.paneID == id {
+      if entry.message.source.owningPaneID == id {
         changed = true
         kept += survivors.map { Pending(message: $0, folded: []) }
       } else if survivors.count != entry.folded.count {

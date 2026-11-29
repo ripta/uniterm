@@ -126,15 +126,31 @@ enum StatusBarContent {
   }
 
   /// A source as the bar and the history name it. Only the host reads as plain `uniterm`. An
-  /// applet or script shows its kind and issued ID after its name, so one that calls itself
-  /// `uniterm` cannot pass for the host, and two with one name stay apart. The history adds a
-  /// pane's stable ID to its title, since two panes can share a title.
+  /// applet shows its kind and issued ID after its name, so one that calls itself `uniterm` cannot
+  /// pass for the host, and two with one name stay apart.
+  ///
+  /// A script's name is what the transport established, such as `Terminal session in Pane 2`. The
+  /// history adds the source's issued ID after it, so two tabs, and a shell respawned in one tab,
+  /// never share a full label. The bar leaves the ID off, since it shows one line at a time. The
+  /// ID follows the name and is never cut with it.
+  ///
+  /// The history adds a pane's stable ID to its title, since two panes can share a title. A pane
+  /// whose title would read as the host on the bar shows as `Pane` and its ID instead.
   static func sourceLabel(_ source: StatusSource, includesPaneID: Bool = true) -> String {
     switch source {
-    case .pane(let id, let name): return includesPaneID ? "\(name) (pane \(id))" : name
-    case .applet(let id, let name): return "\(name) (applet \(id))"
-    case .script(let id, let name): return "\(name) (script \(id))"
-    case .uniterm: return "uniterm"
+    case .pane(let id, let name):
+      let shown = StatusSource.readsAsHost(name) ? "Pane \(id)" : name
+
+      return includesPaneID ? "\(shown) (pane \(id))" : shown
+
+    case .applet(let id, let name):
+      return "\(name) (applet \(id))"
+
+    case .script(let id, let name, _):
+      return includesPaneID || StatusSource.readsAsHost(name) ? "\(name) (source \(id))" : name
+
+    case .uniterm:
+      return "uniterm"
     }
   }
 

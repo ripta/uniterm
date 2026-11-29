@@ -265,8 +265,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       let host = ScriptHost(
         listener: listener,
-        issueProducer: { [weak windows] name in
-          windows?.requestProducer(kind: .script, name: name) ?? .noWindow
+        issueProducer: { [weak windows] request in
+          windows?.requestProducer(for: request) ?? .noWindow
         },
         windows: WindowScripting(windows: windows),
         sentContent: makeSentContent(),

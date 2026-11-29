@@ -206,6 +206,11 @@ public enum TerminalEvent: Sendable {
   /// A program sent OSC 9 or OSC 777.
   case notification(title: String, body: String)
 
+  /// A terminal's notifications went past its bound and were dropped. The count is only a count.
+  /// It arrives once the terminal goes quiet, and again as the terminal closes, where it also
+  /// counts the notifications that never reached the receiver.
+  case notificationsDropped(count: Int)
+
   case clipboardRequest(TerminalClipboardRequest)
   case bell
 

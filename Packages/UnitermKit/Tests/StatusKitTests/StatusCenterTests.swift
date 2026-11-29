@@ -181,4 +181,132 @@ final class StatusCenterTests: XCTestCase {
       center.deliver(.message, level: .info, source: .applet(id: 9, name: "x"), text: "forged"))
     XCTAssertTrue(center.history.isEmpty)
   }
+
+  private func makeCenter(_ policy: StatusPolicy = .standard) -> StatusCenter {
+    StatusCenter(policy: policy, clock: ManualClock(), scheduler: ManualScheduler().schedule)
+  }
+
+  /// Catches two connections of one terminal session that read as two sources, and two sessions
+  /// that read as one. A label that changes between posts must not change the identity.
+  func testOneKeyIsOneSourceWhateverTheLabel() {
+    let center = makeCenter()
+    let first = center.scriptSource(
+      key: "session:1:2:3", name: "a, Terminal session in Pane 2", pane: 2)
+    let second = center.scriptSource(
+      key: "session:1:2:3", name: "b, Terminal session in Pane 2", pane: 2)
+    let other = center.scriptSource(
+      key: "session:1:2:4", name: "a, Terminal session in Pane 2", pane: 2)
+
+    XCTAssertEqual(first.source.key, second.source.key)
+    XCTAssertNotEqual(first.source.key, other.source.key)
+  }
+
+  /// Catches script sources that use the producer limit, so applets and a new session could be
+  /// locked out by sessions that already ended.
+  func testScriptSourcesNeverUseProducerSlots() {
+    var policy = StatusPolicy()
+    policy.producerLimit = 1
+
+    let center = makeCenter(policy)
+
+    for index in 0..<10 {
+      center.scriptSource(key: "session:\(index)", name: "s", pane: 1).post(
+        level: .info, text: "m\(index)")
+    }
+
+    XCTAssertEqual(center.history.count, 10)
+    XCTAssertNotNil(center.issueProducer(kind: .applet, name: "still free"))
+  }
+
+  /// Catches a source table that grows with every session ever seen. The least recently used
+  /// source is forgotten, and posts as a new source if it returns.
+  func testScriptSourceMemoryIsBounded() {
+    var policy = StatusPolicy()
+    policy.scriptSourceLimit = 3
+
+    let center = makeCenter(policy)
+    let oldest = center.scriptSource(key: "k0", name: "s", pane: nil).source.key
+
+    for index in 1..<10 { _ = center.scriptSource(key: "k\(index)", name: "s", pane: nil) }
+
+    XCTAssertEqual(center.scriptSourceCount, 3)
+    XCTAssertNotEqual(center.scriptSource(key: "k0", name: "s", pane: nil).source.key, oldest)
+  }
+
+  /// Catches a forgotten source that keeps posting through an old producer.
+  func testAForgottenSourceCannotPostThroughAnOldProducer() {
+    var policy = StatusPolicy()
+    policy.scriptSourceLimit = 1
+
+    let center = makeCenter(policy)
+    let old = center.scriptSource(key: "k0", name: "s", pane: nil)
+
+    _ = center.scriptSource(key: "k1", name: "s", pane: nil)
+    old.post(level: .info, text: "late")
+
+    XCTAssertTrue(center.history.isEmpty)
+  }
+
+  /// Catches a pane close that leaves its sessions' waiting lines on the bar, or ends another
+  /// pane's. The lines stay in the history, and the source is forgotten with its pane.
+  func testClosingAPaneDropsTheWaitingLinesOfItsScriptSources() {
+    let center = makeCenter()
+    let mine = center.scriptSource(key: "session:a", name: "s", pane: 2)
+    let theirs = center.scriptSource(key: "session:b", name: "s", pane: 3)
+
+    theirs.post(level: .info, text: "shown")
+    mine.post(level: .info, text: "waiting")
+    theirs.post(level: .info, text: "other waiting")
+
+    XCTAssertEqual(center.queue.pendingCount, 2)
+
+    center.paneClosed(id: 2)
+
+    XCTAssertEqual(center.queue.pendingCount, 1)
+    XCTAssertEqual(center.history.count, 3)
+    XCTAssertEqual(center.scriptSourceCount, 1)
+
+    mine.post(level: .info, text: "after close")
+    XCTAssertEqual(center.history.count, 3, "a forgotten source posted")
+  }
+
+  /// Catches script rows that join a pane's own history rows, so the filter menu lists a script
+  /// as a pane and Focus Pane acts on a row that names no pane of its own.
+  func testScriptRowsDoNotJoinAPanesHistory() {
+    let center = makeCenter()
+
+    center.scriptSource(key: "session:a", name: "s", pane: 2).post(level: .info, text: "x")
+
+    XCTAssertTrue(center.queue.historyPanes().isEmpty)
+    XCTAssertTrue(center.queue.history(forPane: 2).isEmpty)
+  }
+
+  /// Catches a pane title that reads as the host. Case, padding, invisible characters, and a
+  /// separator after the name all read as it. A longer word does not.
+  func testReadsAsHost() {
+    for name in [
+      "uniterm", "Uniterm: Pane 2", "  UNITERM ", "uni\u{200B}term", "uniterm-sh", "uniterm 2",
+    ] {
+      XCTAssertTrue(StatusSource.readsAsHost(name), name)
+    }
+
+    for name in ["unitermctl", "uniterms", "my uniterm", "", "term"] {
+      XCTAssertFalse(StatusSource.readsAsHost(name), name)
+    }
+  }
+
+  /// Catches a title that renders as `uniterm` through characters that draw nothing. Hangul fillers
+  /// are letters that draw blank, and a combining grapheme joiner or a variation selector draws
+  /// nothing inside the word. Width variants fold to the same word. A filler after the name
+  /// separates it from the next word, as a space does.
+  func testReadsAsHostThroughBlankAndInvisibleCharacters() {
+    for name in [
+      "\u{3164}uniterm", "\u{115F}uniterm: x", "\u{FFA0}\u{1160}uniterm", "uni\u{34F}term",
+      "uni\u{FE0F}term", "u\u{0301}niterm",
+      "\u{FF55}\u{FF4E}\u{FF49}\u{FF54}\u{FF45}\u{FF52}\u{FF4D}: x",
+      "uniterm\u{3164}x",
+    ] {
+      XCTAssertTrue(StatusSource.readsAsHost(name), name.unicodeScalars.map(\.value).description)
+    }
+  }
 }

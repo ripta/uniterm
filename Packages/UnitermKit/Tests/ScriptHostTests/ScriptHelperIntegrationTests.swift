@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import ProcessInspection
 import ScriptWire
 import StatusKit
 import XCTest
@@ -31,7 +32,7 @@ final class ScriptHelperIntegrationTests: XCTestCase {
 
     host = ScriptHost(
       listener: listener,
-      issueProducer: { center.requestProducer(kind: .script, name: $0) },
+      issueProducer: { center.requestProducer(for: $0) },
       onRefusal: { [weak self] in
         self?.refusals.append($0)
         self?.refused?.fulfill()
@@ -47,7 +48,7 @@ final class ScriptHelperIntegrationTests: XCTestCase {
   }
 
   /// Catches a helper whose host functions do not reach the app, a status post that arrives as
-  /// uniterm instead of as the script, or a script label that is not the script's name.
+  /// uniterm instead of as the script, or a script label that shows its own name as proven.
   func testAScriptPostsAStatusThatArrivesAsTheScript() async throws {
     let run = try await ScriptFixtures.run(
       socket: host.instanceAddress, script: ScriptFixtures.script("post-status"))
@@ -59,11 +60,73 @@ final class ScriptHelperIntegrationTests: XCTestCase {
 
     XCTAssertEqual(message.text, "synthetic status from a script")
     XCTAssertEqual(message.level, .warning)
-    XCTAssertEqual(message.source.label, "post-status.janet")
+    XCTAssertEqual(message.source.label, "Terminal session in Pane 1")
 
     guard case .script = message.source else {
       return XCTFail("the status arrived as \(message.source), not as a script")
     }
+  }
+
+  /// Catches a loop of runs in one terminal session that reads as one source per run, so a limit
+  /// keyed by source never fires. Both runs descend from one recorded root and generation.
+  func testRunsInOneSessionPostAsOneSource() async throws {
+    for _ in 0..<2 {
+      let run = try await ScriptFixtures.run(
+        socket: host.instanceAddress, script: ScriptFixtures.script("post-status"))
+
+      XCTAssertEqual(run.status, 0, run.standardError)
+    }
+
+    XCTAssertEqual(center.history.count, 2)
+    XCTAssertEqual(center.history[0].source.key, center.history[1].source.key)
+    XCTAssertEqual(center.queue.pendingCount, 0)
+    XCTAssertEqual(center.history[0].source.owningPaneID, 1)
+  }
+
+  /// Catches a shell respawned in the same tab that keeps the old session's source, or that shares
+  /// its full history label. A new generation is a new session, and its rows differ in the label.
+  func testARespawnedShellIsANewSourceWithItsOwnHistoryLabel() async throws {
+    _ = try await ScriptFixtures.run(
+      socket: host.instanceAddress, script: ScriptFixtures.script("post-status"))
+
+    recordTestProcessAsSessionRoot(host, generation: 2)
+
+    _ = try await ScriptFixtures.run(
+      socket: host.instanceAddress, script: ScriptFixtures.script("post-status"))
+
+    XCTAssertEqual(center.history.count, 2)
+    XCTAssertNotEqual(center.history[0].source.key, center.history[1].source.key)
+
+    guard case .script(let firstID, _, _) = center.history[0].source,
+      case .script(let secondID, _, _) = center.history[1].source
+    else { return XCTFail("the posts were not script sources") }
+
+    XCTAssertNotEqual(firstID, secondID, "the history label ends in the issued ID")
+  }
+
+  /// Catches two terminal tabs in one pane that post as one source. Each tab's shell is its own
+  /// session root, so the keys differ, and the center issues each its own number. The number ends
+  /// the history label, so the two never share a full label, whatever their name.
+  func testTwoTabsInOnePaneAreTwoSourcesWithDistinctIssuedNumbers() {
+    let tabA = ProcessIdentity(pid: 4_001, started: 100)
+    let tabB = ProcessIdentity(pid: 4_002, started: 101)
+    let name = "Terminal session in Pane 1"
+
+    XCTAssertNotEqual(
+      ScriptHost.sessionKey(tabA, generation: 1), ScriptHost.sessionKey(tabB, generation: 1))
+
+    let first = center.scriptSource(
+      key: ScriptHost.sessionKey(tabA, generation: 1), name: name, pane: 1)
+    let second = center.scriptSource(
+      key: ScriptHost.sessionKey(tabB, generation: 1), name: name, pane: 1)
+
+    guard case .script(let firstID, let firstName, let firstPane) = first.source,
+      case .script(let secondID, let secondName, let secondPane) = second.source
+    else { return XCTFail("not script sources") }
+
+    XCTAssertNotEqual(firstID, secondID)
+    XCTAssertEqual(firstName, secondName)
+    XCTAssertEqual(firstPane, secondPane)
   }
 
   /// Catches an error path that loses the script name, the line, or the message, or that stops the
@@ -106,21 +169,21 @@ final class ScriptHelperIntegrationTests: XCTestCase {
     XCTAssertTrue(center.history.isEmpty)
   }
 
-  /// Catches a refusal at the producer limit that blames a missing window. The script's error names
-  /// the limit, and nothing is posted. It cannot prove the refusal when no window is open.
-  func testAScriptRefusedAtTheProducerLimitIsToldTheLimitNotAMissingWindow() async throws {
+  /// Catches a script that cannot post because applets hold every producer slot. A script source
+  /// never uses a slot, so a new session can always post.
+  func testAScriptPostsEvenWhenEveryProducerSlotIsTaken() async throws {
     var policy = StatusPolicy()
     policy.producerLimit = 1
 
     let full = StatusCenter(policy: policy)
-    let held = full.issueProducer(kind: .script, name: "holds the only slot")
+    let held = full.issueProducer(kind: .applet, name: "holds the only slot")
 
     XCTAssertNotNil(held)
 
     let otherDirectory = try ScriptFixtures.makeSocketDirectory()
     let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: otherDirectory)
     let limited = ScriptHost(
-      listener: listener, issueProducer: { full.requestProducer(kind: .script, name: $0) })
+      listener: listener, issueProducer: { full.requestProducer(for: $0) })
 
     limited.start()
     recordTestProcessAsSessionRoot(limited)
@@ -133,10 +196,9 @@ final class ScriptHelperIntegrationTests: XCTestCase {
     let run = try await ScriptFixtures.run(
       socket: limited.instanceAddress, script: ScriptFixtures.script("post-status"))
 
-    XCTAssertEqual(run.status, 1, run.standardError)
-    XCTAssertTrue(run.standardError.contains("limit"), run.standardError)
-    XCTAssertFalse(run.standardError.contains("no window"), run.standardError)
-    XCTAssertTrue(full.history.isEmpty)
+    XCTAssertEqual(run.status, 0, run.standardError)
+    XCTAssertEqual(full.history.count, 1)
+    XCTAssertNil(full.issueProducer(kind: .applet, name: "still full"), "the script took a slot")
   }
 
   /// Catches a missing window that is reported as anything but a missing window. It cannot prove
@@ -267,7 +329,7 @@ final class ScriptHelperIntegrationTests: XCTestCase {
     let message = try XCTUnwrap(center.history.first)
 
     XCTAssertEqual(message.text, "line one line [2J two")
-    XCTAssertEqual(message.source.label, "raw [31m name")
+    XCTAssertEqual(message.source.label, "Terminal session in Pane 1", "the script's name showed")
   }
 
   /// Catches a helper that runs against an app of another protocol version. It must refuse with

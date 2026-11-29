@@ -272,6 +272,30 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertEqual(host.posts[0].1, "Build OK: all [31m done")
   }
 
+  /// Catches a drop count that takes a turn on the bar, or a count that is lost. The count is a
+  /// history row under the pane's source, with the tab's cleaned title.
+  func testADropCountIsAHistoryRowOnly() {
+    let (_, _, host, session) = makeApplet()
+
+    session.onEvent?(.notificationsDropped(count: 12))
+    session.onEvent?(.notificationsDropped(count: 0))
+
+    XCTAssertEqual(host.posts.count, 0, "a drop count took a turn on the bar")
+    XCTAssertEqual(host.records.count, 1)
+    XCTAssertEqual(host.records[0].level, .info)
+    XCTAssertTrue(host.records[0].text.hasPrefix("12 notifications from "), host.records[0].text)
+  }
+
+  func testTheDropTextCleansTheTabTitleAndAgreesInNumber() {
+    XCTAssertEqual(
+      TerminalApplet.droppedText(count: 1, tab: "a\nb"),
+      "1 notification from the terminal tab \u{2018}a b\u{2019} was dropped to stay within the terminal's bound."
+    )
+    XCTAssertTrue(
+      TerminalApplet.droppedText(count: 2, tab: "").hasPrefix(
+        "2 notifications from a terminal tab were"))
+  }
+
   private struct Refused: LocalizedError {
     var errorDescription: String? { "the shell is missing" }
   }

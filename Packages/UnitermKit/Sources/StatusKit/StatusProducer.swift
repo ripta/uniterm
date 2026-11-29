@@ -3,7 +3,28 @@ import Foundation
 /// What kind of non-pane producer asks for an identity.
 public enum StatusProducerKind: Sendable {
   case applet
-  case script
+}
+
+/// What a script's post asks the center for: the producer of the transport identity it posts as.
+public struct ScriptSourceRequest: Sendable, Equatable {
+  /// The transport identity. Every post with one key is one source.
+  public let key: String
+
+  /// The label the transport established.
+  public let name: String
+
+  /// The window that holds the source's pane, or nil when the source has none.
+  public let window: UInt64?
+
+  /// The source's pane, or nil for a source with no pane.
+  public let pane: UInt64?
+
+  public init(key: String, name: String, window: UInt64?, pane: UInt64?) {
+    self.key = key
+    self.name = name
+    self.window = window
+    self.pane = pane
+  }
 }
 
 /// The answer to a request for a producer identity. A refusal says which of its two causes held.

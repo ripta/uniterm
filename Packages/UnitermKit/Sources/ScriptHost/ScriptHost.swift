@@ -9,19 +9,19 @@ import StatusKit
 /// The main actor's side of scripting. It answers each call a connected script makes, and never
 /// waits on a peer.
 ///
-/// A script's status messages post through a producer that this app issued, so a script never
-/// posts as uniterm. The producer's name is the script's, which the user can read in the history.
+/// A script's status messages post through a producer the status center makes for its transport
+/// identity, so a script never posts as uniterm. The label is what the transport established. The
+/// script's own name appears only marked as unverified.
 @MainActor
 public final class ScriptHost {
-  /// Issues a script producer, or says why none came back.
-  public typealias ProducerIssuer = @MainActor (_ name: String) -> ProducerRequest
+  /// Makes the producer of a script's source, or says why none came back.
+  public typealias ProducerIssuer = @MainActor (_ request: ScriptSourceRequest) -> ProducerRequest
 
   /// The longest producer name shown, in UTF-8 bytes.
   static let maxLabelBytes = 64
 
   struct Session {
     var name = "script"
-    var producer: StatusProducer?
 
     /// The connection presented a token the host turned away. Nothing it sends is answered.
     var refused = false
@@ -67,6 +67,11 @@ public final class ScriptHost {
   var sentContentRoot: String? { sentContent?.rootPath }
   let onRefusal: @MainActor (ScriptRefusal) -> Void
   var sessions: [UInt64: Session] = [:]
+
+  /// The key and label of each unbound connection's status source. Working out the label of an
+  /// external program reads its executable's path, which must not run on every post. A connection
+  /// keeps its peer for its whole life, so the answer holds until the connection closes.
+  var unboundStatusIdentities: [UInt64: (key: String, name: String)] = [:]
 
   /// The REPL channels whose token no helper has spent yet, by token.
   var pendingRepls: [Data: ScriptReplChannel] = [:]
@@ -334,11 +339,8 @@ public final class ScriptHost {
     monitor?.cancel()
     monitor = nil
 
-    for session in sessions.values {
-      session.producer?.retire()
-    }
-
     sessions = [:]
+    unboundStatusIdentities = [:]
     processSessions = [:]
     stopControllers()
     settingsWatch?.cancel()
@@ -486,7 +488,6 @@ public final class ScriptHost {
       dropUndeclared(connection.id)
       heldRequests[connection.id] = nil
       lateClaims.remove(connection.id)
-      sessions[connection.id]?.producer?.retire()
       sessions[connection.id] = nil
       boundRepls.removeValue(forKey: connection.id)?.connectionClosed()
       awaitingRoot[connection.id] = nil
@@ -558,7 +559,11 @@ public final class ScriptHost {
         return .failure(.refused, ScriptCallError.openAPaneFirst.text)
       }
 
-      switch producer(for: connection) {
+      guard let caller = caller(for: connection) else {
+        return .failure(.refused, "uniterm cannot tell which pane this program acts for.")
+      }
+
+      switch producer(for: connection, caller: caller) {
       case .issued(let producer):
         producer.post(level: Self.level(level), text: text)
 
@@ -1079,19 +1084,10 @@ public final class ScriptHost {
     return .failure(error.kind, error.text)
   }
 
-  private func producer(for connection: ScriptConnection) -> ProducerRequest {
-    var session = sessions[connection.id, default: Session()]
-
-    if let producer = session.producer { return .issued(producer) }
-
-    let request = issueProducer(session.name)
-
-    if case .issued(let producer) = request {
-      session.producer = producer
-      sessions[connection.id] = session
-    }
-
-    return request
+  /// The producer a connection's post goes through. It is made again for each post, since the
+  /// center keeps the source and forgets it at its limit, or when its pane closes.
+  private func producer(for connection: ScriptConnection, caller: ScriptCaller) -> ProducerRequest {
+    issueProducer(statusSource(for: connection, caller: caller))
   }
 
   private static func level(_ level: ScriptStatusLevel) -> StatusLevel {

@@ -26,10 +26,20 @@ final class PaneStatusHost: AppletHost {
     lastTitle = applet.title
   }
 
+  /// The pane's source. A title that would read as the host on the bar, which a program in a
+  /// terminal can set, is replaced by the pane's kind.
   private var source: StatusSource {
     if let bound { lastTitle = bound.title }
 
-    return .pane(id: pane.rawValue, name: lastTitle)
+    guard StatusSource.readsAsHost(lastTitle) else {
+      return .pane(id: pane.rawValue, name: lastTitle)
+    }
+
+    let kind = bound.flatMap { applet in
+      window?.appletTypes.first { $0.typeID == applet.typeID }?.displayName ?? applet.typeID
+    }
+
+    return .pane(id: pane.rawValue, name: kind ?? "Pane")
   }
 
   func applet(

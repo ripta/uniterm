@@ -23,16 +23,15 @@ final class ExternalSourceTests: XCTestCase {
   private var host: ScriptHost!
   private var windows: FakeWindowAPI!
   private var peers: [FramedSocket] = []
+  private let center = StatusCenter()
 
   override func setUp() async throws {
     directory = try ScriptFixtures.makeSocketDirectory()
 
-    let center = StatusCenter()
-
     windows = FakeWindowAPI()
     host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) }, windows: windows)
+      issueProducer: { [center] in center.requestProducer(for: $0) }, windows: windows)
     host.start()
   }
 
@@ -202,6 +201,41 @@ final class ExternalSourceTests: XCTestCase {
     XCTAssertTrue(isAnswered(reply4))
     XCTAssertEqual(
       windows.callers.last, ScriptCaller(connection: connection, source: .external(window: 7)))
+  }
+
+  /// Catches an approved external program whose status posts take a terminal session's source, or
+  /// share one with a second program. It keeps a source of its own and the label its form requester
+  /// shows, with no pane. The label is the same on each post.
+  func testAnExternalProgramPostsAsItsOwnSourceWithItsOwnLabel() async throws {
+    let (peer, connection) = try await externalPeer()
+
+    let opened = try await call(peer, 2, Self.openOwn)
+    XCTAssertTrue(isAnswered(opened))
+
+    for index in 3...4 {
+      let reply = try await call(peer, UInt32(index), .postStatus(level: .info, text: "m\(index)"))
+      XCTAssertTrue(isAnswered(reply))
+    }
+
+    XCTAssertEqual(center.history.count, 2)
+
+    let first = center.history[0].source
+    let second = center.history[1].source
+
+    XCTAssertEqual(first.key, second.key)
+    XCTAssertEqual(first.label, second.label)
+    XCTAssertEqual(first.label, "Outside (direct client)")
+    XCTAssertNil(first.owningPaneID)
+
+    let session = center.scriptSource(
+      key: ScriptHost.sessionKey(TestSessionRoot.identity, generation: 1),
+      name: "Terminal session in Pane 1", pane: 1)
+
+    XCTAssertNotEqual(first.key, session.source.key)
+    XCTAssertEqual(host.externalWindow(of: connection), 7)
+    XCTAssertEqual(
+      host.unboundStatusIdentities[connection]?.name, first.label,
+      "the label was not kept, so each post would read the executable's path again")
   }
 
   /// Catches a window that closes and leaves its program acting, or one that is replaced. The

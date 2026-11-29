@@ -30,7 +30,7 @@ final class ControllerBadgeTests: XCTestCase {
     let center = StatusCenter()
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) },
+      issueProducer: { center.requestProducer(for: $0) },
       windows: fixture.scripting)
 
     host.start()
@@ -88,7 +88,7 @@ final class ControllerBadgeTests: XCTestCase {
     let center = StatusCenter()
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) },
+      issueProducer: { center.requestProducer(for: $0) },
       windows: fixture.scripting)
 
     host.start()

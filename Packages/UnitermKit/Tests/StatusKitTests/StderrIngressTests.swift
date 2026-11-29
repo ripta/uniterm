@@ -175,7 +175,7 @@ final class StatusProducerTests: XCTestCase {
   /// signal. Every line is info, in the history only.
   func testRawStderrIsInfoWhateverItSays() throws {
     let center = makeCenter()
-    let producer = try XCTUnwrap(center.issueProducer(kind: .script, name: "driver"))
+    let producer = try XCTUnwrap(center.issueProducer(kind: .applet, name: "driver"))
     let ingress = StderrIngress()
     ingress.offer("FATAL: error, panic, failed\ncritical error\n")
 
@@ -190,7 +190,7 @@ final class StatusProducerTests: XCTestCase {
   /// Catches a coalesced count and a drop count that never reach the history.
   func testCoalescedAndDroppedLinesAreReadable() throws {
     let center = makeCenter()
-    let producer = try XCTUnwrap(center.issueProducer(kind: .script, name: "driver"))
+    let producer = try XCTUnwrap(center.issueProducer(kind: .applet, name: "driver"))
     let batch = StderrBatch(lines: [.init(text: "again", count: 3)], dropped: 2)
 
     producer.record(stderr: batch)
@@ -203,7 +203,7 @@ final class StatusProducerTests: XCTestCase {
   /// Catches a typed failure that loses its semantic level.
   func testTypedDriverFailuresKeepTheirSeverity() throws {
     let center = makeCenter()
-    let producer = try XCTUnwrap(center.issueProducer(kind: .script, name: "driver"))
+    let producer = try XCTUnwrap(center.issueProducer(kind: .applet, name: "driver"))
 
     producer.post(failure: .contentUnavailable, text: "the view is unavailable")
     producer.post(failure: .workLost, text: "unsaved edits were lost")
@@ -231,7 +231,8 @@ final class StatusProducerTests: XCTestCase {
     let center = makeCenter()
 
     XCTAssertFalse(center.post(level: .error, source: .applet(id: 99, name: "x"), text: "forged"))
-    XCTAssertFalse(center.record(level: .error, source: .script(id: 1, name: "x"), text: "forged"))
+    XCTAssertFalse(
+      center.record(level: .error, source: .script(id: 1, name: "x", pane: nil), text: "forged"))
     XCTAssertTrue(center.history.isEmpty)
   }
 
@@ -271,7 +272,7 @@ final class StatusProducerTests: XCTestCase {
   func testAForgedKindIsRefusedEvenWithAnIssuedID() throws {
     let center = makeCenter()
     let applet = try XCTUnwrap(center.issueProducer(kind: .applet, name: "a"))
-    let script = try XCTUnwrap(center.issueProducer(kind: .script, name: "s"))
+    let script = center.scriptSource(key: "session:1", name: "s", pane: nil)
     let key = applet.source.key
     let scriptKey = script.source.key
 
@@ -280,7 +281,8 @@ final class StatusProducerTests: XCTestCase {
     }
 
     XCTAssertFalse(
-      center.post(level: .error, source: .script(id: appletID, name: "x"), text: "forged"))
+      center.post(
+        level: .error, source: .script(id: appletID, name: "x", pane: nil), text: "forged"))
     XCTAssertFalse(
       center.record(level: .error, source: .applet(id: scriptID, name: "x"), text: "forged"))
     XCTAssertTrue(center.history.isEmpty)
@@ -290,7 +292,7 @@ final class StatusProducerTests: XCTestCase {
   /// rebuilds its rows on each refresh, so a full batch must cost one.
   func testAStderrBatchReachesObserversOnce() throws {
     let center = makeCenter()
-    let producer = try XCTUnwrap(center.issueProducer(kind: .script, name: "driver"))
+    let producer = try XCTUnwrap(center.issueProducer(kind: .applet, name: "driver"))
     var rounds = 0
     center.addObserver { rounds += 1 }
     let batch = StderrBatch(

@@ -646,6 +646,24 @@ public final class WindowSet {
     return center.requestProducer(kind: kind, name: name)
   }
 
+  /// Makes the producer of a script's source in the window that holds its pane, so a pane's
+  /// number names that pane where the line shows, and one source has one center. A source with no
+  /// window posts to the active window. A source whose window is gone gets no producer, since
+  /// another window's pane of the same number is a different pane.
+  public func requestProducer(for request: ScriptSourceRequest) -> ProducerRequest {
+    let center: StatusCenter?
+
+    if let window = request.window {
+      center = controllers.first { $0.scriptWindowID == window }?.statusCenter
+    } else {
+      center = activeController?.statusCenter
+    }
+
+    guard let center else { return .noWindow }
+
+    return center.requestProducer(for: request)
+  }
+
   private func windowDidClose(_ controller: MainWindowController) {
     controllers.removeAll { $0 === controller }
     refreshSuspendedSlot()
