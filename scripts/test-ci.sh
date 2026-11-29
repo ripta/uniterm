@@ -45,8 +45,12 @@ expect_changes() {
 expect_result() {
   local name="$1" changes="$2" required="$3" package="$4" app="$5" ghostty="$6" expected="$7" actual
   local tested="${8:-}"
+  local swiftpm="${9-skipped}"
+  if [[ $# -lt 9 && "$required" == true ]]; then
+    swiftpm=success
+  fi
   if CHANGES_RESULT="$changes" BUILD_REQUIRED="$required" TESTED="$tested" PACKAGE_RESULT="$package" \
-    APP_RESULT="$app" GHOSTTY_OFFLINE_RESULT="$ghostty" \
+    APP_RESULT="$app" GHOSTTY_OFFLINE_RESULT="$ghostty" SWIFTPM_RESULT="$swiftpm" \
     bash "$root/scripts/ci-result.sh" >"$scratch/log" 2>&1; then
     actual=0
   else
@@ -140,7 +144,9 @@ expect_result "missing decision fails" success "" skipped skipped skipped 1
 expect_result "malformed decision fails" success maybe skipped skipped skipped 1
 expect_result "unexpected work on docs path fails" success false skipped failure skipped 1
 expect_result "unexpected success on docs path fails" success false success skipped skipped 1
-expect_result "a tested tree passes with only the offline check" success true skipped skipped success 0 true
+expect_result "a tested tree passes with dependency preparation and the offline check" success true skipped skipped success 0 true
+expect_result "a tested tree still needs dependency preparation" success true skipped skipped success 1 true failure
+expect_result "missing dependency preparation fails" success true success success success 1 false ""
 expect_result "a tested tree still needs the offline check" success true skipped skipped failure 1 true
 expect_result "a tested tree with a skipped offline check fails" success true skipped skipped skipped 1 true
 expect_result "a tested tree that ran the app job fails" success true skipped success success 1 true

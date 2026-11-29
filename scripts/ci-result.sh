@@ -9,6 +9,7 @@ fi
 # Each macOS job, with its result. A job is skipped only when the whole build is, so every job
 # must match the build decision. A job that ends early inside its own steps still succeeds.
 jobs=(
+  "swiftpm=${SWIFTPM_RESULT:-}"
   "package=${PACKAGE_RESULT:-}"
   "app=${APP_RESULT:-}"
   "ghostty-offline=${GHOSTTY_OFFLINE_RESULT:-}"
@@ -28,7 +29,7 @@ case "${BUILD_REQUIRED:-}" in
 esac
 
 # A tree that a merged PR already passed skips only the package and app jobs. The offline Ghostty
-# check still runs, so it must still succeed. Only a build decision can carry a tested tree.
+# check and SwiftPM preparation still run. Only a build decision can carry a tested tree.
 case "${TESTED:-false}" in
   false)
     tested=false
@@ -68,7 +69,7 @@ fi
 if [[ "$expected" == skipped ]]; then
   echo "Documentation-only changes; macOS builds and tests skipped."
 elif [[ "$tested" == true ]]; then
-  echo "A merged PR already passed this tree; the offline Ghostty check passed."
+  echo "A merged PR already passed this tree; SwiftPM preparation and the offline Ghostty check passed."
 else
   echo "Full CI passed."
 fi
