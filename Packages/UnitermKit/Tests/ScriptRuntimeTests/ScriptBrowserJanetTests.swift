@@ -237,4 +237,286 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
     XCTAssertEqual(host.calls.count, 1, "the bundled helper sent the command")
   }
+
+  // MARK: Events
+
+  private func event(_ kind: String, _ sequence: UInt64, _ extra: [String: ScriptValue] = [:])
+    -> ScriptValue
+  {
+    var fields = extra
+
+    fields["kind"] = .string(kind)
+    fields["seq"] = .integer(sequence)
+
+    return .record(fields)
+  }
+
+  private func reply(
+    _ events: [ScriptValue], cursor: UInt64, dropped: UInt64 = 0,
+    kinds: [String] = ["navigation-finished", "navigation-started", "dialog-opened"]
+  ) -> ScriptValue {
+    .record([
+      "events": .array(events), "cursor": .integer(cursor), "dropped": .integer(dropped),
+      "kinds": .array(kinds.map { .string($0) }),
+    ])
+  }
+
+  /// A host that answers capabilities with page events, and each next-events call from a queue of
+  /// replies. It records the arguments of every next-events call.
+  private func eventsHost(_ replies: [ScriptValue]) -> Host {
+    var queue = replies
+
+    return Host { call in
+      guard case .sendCommand(_, _, _, let command, _) = call else { return .value(.null) }
+
+      if command == "capabilities" { return .value(self.available) }
+
+      return .value(queue.isEmpty ? self.reply([], cursor: 0) : queue.removeFirst())
+    }
+  }
+
+  private func eventCalls(_ host: Host) -> [String] {
+    host.calls.compactMap {
+      if case .sendCommand(_, _, _, "next-events", let arguments) = $0 { return arguments }
+
+      return nil
+    }
+  }
+
+  /// Catches a reader that starts from the oldest event or from a hidden cursor. Making one sends
+  /// next-events with no cursor to the tab, so it starts from now, after one capabilities check on
+  /// the pane. The reader is a value the script holds, with the cursor and the kinds it may see.
+  func testEventsMakesAReaderFromNowAfterACapabilitiesCheck() {
+    let host = eventsHost([reply([], cursor: 7)])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (assert (= (reader :cursor) 7))
+      (assert (find |(= $ "navigation-finished") (reader :kinds)))
+      (assert (empty? (reader :queue)))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    guard case .sendCommand(let capsTarget, _, _, "capabilities", _)? = host.calls.first,
+      case .sendCommand(let tabTarget, _, _, "next-events", let arguments)? = host.calls.last
+    else { return XCTFail("calls \(host.calls)") }
+
+    XCTAssertEqual(capsTarget, .place("pane-7"))
+    XCTAssertEqual(tabTarget, .place("tab-3"))
+    XCTAssertEqual(arguments, "{}")
+  }
+
+  /// Catches a build with no page events that hands the script a reader that can never see one.
+  func testEventsRaisesUnsupportedWhenTheBuildLacksThem() {
+    let host = Host { _ in .value(.record(["available": .record([:])])) }
+    let outcome = run(
+      """
+      (def [ok failure] (protect (browser/events "pane-7" "tab-3")))
+      (assert (not ok))
+      (assert (= (failure :kind) :unsupported))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertTrue(eventCalls(host).isEmpty)
+  }
+
+  /// Catches a wait-for that consumes the events it passes over, or one that returns another kind.
+  /// The event it wants is removed, and an earlier event of another kind stays queued for the next
+  /// helper.
+  func testWaitForReturnsTheKindAndLeavesPassedOverEventsQueued() {
+    let host = eventsHost([
+      reply([], cursor: 0),
+      reply(
+        [
+          event("navigation-started", 1), event("navigation-finished", 2),
+          event("navigation-started", 3),
+        ], cursor: 3),
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def found (browser/wait-for reader "navigation-finished" 5000))
+      (assert (= (found :seq) 2))
+      (assert (= (length (reader :queue)) 2))
+      (assert (= ((browser/wait-for reader "navigation-started" 5000) :seq) 1))
+      (assert (= ((browser/wait-for reader "navigation-started" 5000) :seq) 3))
+      (assert (empty? (reader :queue)))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(eventCalls(host).count, 2, "the queue served the later waits")
+  }
+
+  /// Catches a wait that runs to its deadline for a kind the caller cannot see. It raises a
+  /// :hidden-kind failure at once, with no call.
+  func testWaitForAKindThePermissionsHideFailsAtOnce() {
+    let host = eventsHost([reply([], cursor: 0, kinds: ["navigation-finished"])])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/wait-for reader "dialog-opened" 60000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :hidden-kind))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(eventCalls(host).count, 1, "only the reader's own start call")
+  }
+
+  /// Catches a wait with no deadline and a call that asks the app to hold longer than its maximum.
+  /// A past deadline raises :timeout without another call, and a long deadline is cut to the
+  /// maximum timeout in each call.
+  func testEveryWaitHasADeadlineAndEachCallStaysUnderTheMaximum() {
+    let host = eventsHost([reply([], cursor: 0), reply([], cursor: 0)])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/wait-for reader "navigation-finished" 0)))
+      (assert (not ok))
+      (assert (= (failure :kind) :timeout))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(eventCalls(host).count, 1)
+
+    let long = eventsHost([
+      reply([], cursor: 0), reply([event("navigation-finished", 1)], cursor: 1),
+    ])
+    let found = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (assert ((browser/wait-for reader "navigation-finished" 120000) :seq))
+      """, host: long)
+
+    XCTAssertEqual(found.status, UNITERM_SCRIPT_OK, found.text)
+    XCTAssertTrue(
+      eventCalls(long).last?.contains(#""timeout-ms":30000"#) ?? false, "\(eventCalls(long))")
+  }
+
+  /// Catches a dialog skipped during a wait. It goes to the handler, and with none the wait raises a
+  /// :dialog failure that carries it.
+  func testADialogDuringAWaitGoesToTheHandlerOrRaises() {
+    let dialog = event("dialog-opened", 1, ["dialog": .string("d1")])
+    let host = eventsHost([
+      reply([], cursor: 0), reply([dialog, event("navigation-finished", 2)], cursor: 2),
+      reply([dialog], cursor: 1),
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (var seen nil)
+      (browser/wait-for reader "navigation-finished" 5000 :on-dialog |(set seen $))
+      (assert (= (seen :dialog) "d1"))
+      (def [ok failure] (protect (browser/wait-for reader "navigation-finished" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :dialog))
+      (assert (= ((failure :dialog) :dialog) "d1"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+  }
+
+  /// Catches dropped events reported two ways. The helper raises a :dropped failure with the count
+  /// unless an :on-drop handler takes it, and the events the same reply carried are queued first.
+  func testDroppedEventsRaiseWithTheCountUnlessAHandlerTakesThem() {
+    let host = eventsHost([
+      reply([], cursor: 0), reply([event("navigation-finished", 9)], cursor: 9, dropped: 4),
+      reply([event("navigation-finished", 10)], cursor: 10, dropped: 2),
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/wait-for reader "navigation-finished" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :dropped))
+      (assert (= (failure :dropped) 4))
+      (assert (= (length (reader :queue)) 1) "the event the reply carried was queued")
+      (assert (= ((browser/wait-for reader "navigation-finished" 5000) :seq) 9))
+      (var lost 0)
+      (assert (= ((browser/wait-for reader "navigation-finished" 5000 :on-drop |(set lost $)) :seq) 10))
+      (assert (= lost 2))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+  }
+
+  /// Catches an each-event that repeats or loses events, or never stops. It calls the handler in
+  /// order, stops on the :stop-on kind, on :stop, and at its deadline, and a handler that waits on
+  /// the same reader sees the events after its own, each once.
+  func testEachEventCallsTheHandlerOncePerEventAndStopsByItsRules() {
+    let host = eventsHost([
+      reply([], cursor: 0),
+      reply(
+        [
+          event("navigation-started", 1), event("navigation-committed", 2),
+          event("navigation-finished", 3), event("navigation-started", 4),
+        ], cursor: 4),
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def seen @[])
+      (def outcome (browser/each-event reader |(array/push seen ($ :seq)) :stop-on "navigation-finished"))
+      (assert (= outcome :stopped))
+      (assert (deep= seen @[1 2 3]))
+      (assert (= (length (reader :queue)) 1) "the event after the stop stays queued")
+      (def next @[])
+      (browser/each-event reader |(do (array/push next ($ :seq)) :stop))
+      (assert (deep= next @[4]))
+      (assert (= (browser/each-event reader (fn [_] nil) :deadline 0) :deadline))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+  }
+
+  /// Catches a handler that calls wait-for on its own reader and loses or repeats an event. The
+  /// event being handled is out of the queue before the handler runs, so the wait finds only later
+  /// ones.
+  func testAnEachEventHandlerThatWaitsOnTheSameReaderNeitherLosesNorRepeats() {
+    let host = eventsHost([
+      reply([], cursor: 0),
+      reply(
+        [
+          event("navigation-started", 1), event("navigation-finished", 2),
+          event("navigation-started", 3),
+        ], cursor: 3),
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def seen @[])
+      (browser/each-event reader
+        (fn [event]
+          (array/push seen (event :seq))
+          (when (= (event :seq) 1)
+            (array/push seen ((browser/wait-for reader "navigation-finished" 5000) :seq)))
+          (if (= (event :seq) 3) :stop))
+        :deadline 5000)
+      (assert (deep= seen @[1 2 3]))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+  }
+
+  /// Catches an opened tab whose own load no reader can see. A reader made with the cursor that open
+  /// answered starts there, queues the events the first read returns, and a wait for one needs no
+  /// further call.
+  func testAReaderMadeWithOpensCursorSeesTheLoadThatOpenBegan() {
+    let host = eventsHost([
+      reply(
+        [event("navigation-started", 1), event("navigation-finished", 2)], cursor: 2)
+    ])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3" :cursor 0))
+      (assert (= (reader :cursor) 2))
+      (assert (= (length (reader :queue)) 2))
+      (assert (= ((browser/wait-for reader "navigation-finished" 5000) :seq) 2))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(eventCalls(host).count, 1, "the wait read the queue")
+    XCTAssertTrue(eventCalls(host).first?.contains(#""cursor":0"#) ?? false, "\(eventCalls(host))")
+  }
 }

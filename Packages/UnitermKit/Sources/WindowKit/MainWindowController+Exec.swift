@@ -558,7 +558,8 @@ extension MainWindowController {
 
             return CommandCaller(
               identity: grant,
-              permissions: WindowScripting.appletPermissions(held.union(once)))
+              permissions: WindowScripting.appletPermissions(held.union(once)),
+              standing: WindowScripting.appletPermissions(held))
           },
           tab: named,
           reply: { [weak self] result in

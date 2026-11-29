@@ -22,6 +22,8 @@ extension BrowserApplet: AppletCommandHandling {
   {
     guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
 
+    eventHub.note(command.caller, standing: command.standing)
+
     switch command.name {
     case "open":
       return .immediate(try open(command))
@@ -61,6 +63,12 @@ extension BrowserApplet: AppletCommandHandling {
     case "capabilities":
       return .immediate(capabilities.reply)
 
+    case "next-events":
+      return try nextEvents(command)
+
+    case "list-frames":
+      return .immediate(try listFrames(command))
+
     case "read":
       let owned = try ownedTab(of: command)
 
@@ -92,6 +100,74 @@ extension BrowserApplet: AppletCommandHandling {
   /// The longest title a reply carries, in characters. A page chose the title.
   private static let replyTitleLimit = 512
 
+  // MARK: Events
+
+  /// A tab's page events past a cursor. With no cursor it answers at once with the newest position,
+  /// so a reader made before an action starts from now. This is the one command that may wait.
+  private func nextEvents(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    let owned = try ownedTab(of: command)
+    let kinds = BrowserEventKind.visible(to: command.permissions)
+
+    guard !kinds.isEmpty else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the next-events command needs a permission that covers an event kind, such as browser read"
+      )
+    }
+
+    var cursor: UInt64?
+
+    if case .number(let number)? = command.arguments["cursor"] { cursor = UInt64(number) }
+
+    var timeout = BrowserEventLimits.defaultWaitMilliseconds
+
+    if case .number(let number)? = command.arguments["timeout-ms"] { timeout = Int(number) }
+
+    return try eventHub.read(tab: owned.id, cursor: cursor, timeout: timeout, kinds: kinds)
+  }
+
+  /// The frames of the page a tab shows now, oldest first, as many as one reply carries.
+  private func listFrames(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> JSONValue
+  {
+    let owned = try ownedTab(of: command)
+
+    guard !BrowserEventKind.visible(to: command.permissions).isDisjoint(with: [.frameAppeared])
+    else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the list-frames command needs a permission that covers frames, such as browser read")
+    }
+
+    var listed: [JSONValue] = []
+    var size = 0
+
+    for frame in owned.frames.live where frame.isMain || frame.parent != nil {
+      var fields: [String: JSONValue] = [
+        "frame": .string(frame.id), "origin": .string(frame.origin), "main": .bool(frame.isMain),
+      ]
+
+      if let parent = frame.parent { fields["parent"] = .string(parent) }
+
+      let weight = BrowserEvent.size(of: fields)
+
+      guard listed.count < Self.listedFrameLimit, size + weight <= Self.listedFrameBytes else {
+        break
+      }
+
+      listed.append(.object(fields))
+      size += weight
+    }
+
+    return .object(["frames": .array(listed)])
+  }
+
+  /// The most frames one list-frames reply names, and the most bytes it counts for.
+  static let listedFrameLimit = 128
+  static let listedFrameBytes = 32 * 1024
+
   // MARK: Opening
 
   private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError) -> JSONValue {
@@ -113,13 +189,17 @@ extension BrowserApplet: AppletCommandHandling {
     }
 
     tabOwners[id] = caller
+
+    // The buffer starts here, so a reader that starts from this cursor sees the load below.
+    let start = eventHub.log(for: id)?.newest ?? 0
+
     refresh()
 
     // The text passed every check in `typedText`, so a false answer is not expected. The caller
     // still gets the reference, since it owns the tab that now exists.
     commit(address: text, in: opened, caller: .program)
 
-    return .object(["tab": .string(id.replyText)])
+    return .object(["tab": .string(id.replyText), "cursor": .number(Double(start))])
   }
 
   // MARK: Checks
@@ -295,6 +375,24 @@ extension BrowserApplet: AppletCommandHandling {
         summary:
           "Answers with the address and title of a tab this controller opened. An address may carry a token.",
         example: .object([:]), requires: .browserRead),
+      AppletMessageSchema(
+        name: "next-events",
+        summary:
+          "Answers with the page events of a tab this controller opened that come after a cursor, the new cursor, and how many events were dropped before they were read. With no cursor it answers at once with the newest position and no events. With one, it answers at once when an event is waiting and otherwise after the timeout. Navigation events carry addresses, which may carry a token.",
+        arguments: AppletObjectSchema([
+          "cursor": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991), required: false),
+          "timeout-ms": .init(
+            .integer(minimum: 0, maximum: BrowserEventLimits.maximumWaitMilliseconds),
+            required: false),
+        ]),
+        example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
+        requires: .browserRead, orAny: [.browserScript], capability: "browser/events"),
+      AppletMessageSchema(
+        name: "list-frames",
+        summary:
+          "Answers with the frames of the page a tab this controller opened shows now, each with its ID, origin, and parent. An origin may name a site the page embeds.",
+        example: .object([:]), requires: .browserRead, orAny: [.browserScript],
+        capability: "browser/frames"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

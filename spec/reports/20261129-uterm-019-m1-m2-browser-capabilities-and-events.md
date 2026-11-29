@@ -83,8 +83,74 @@ dependencies.
 ### Left to the user
 
 - The Pending override on the review-text decision.
-- The consent sheet's wording for the new kinds, once UI runs can start.
+- The consent sheet's wording for the new kinds. Once the user authorized UI runs again, `ControllerConsentUITests`,
+  `BrowserRemoteUITests`, and `MarkerUITests` passed in a scoped run of 45 tests with 0 failures. No UI test declares
+  the four new kinds, so their "grants nothing yet" lines have not been seen on screen.
 
 ## UTERM-019 M2
 
-Not started.
+### What was built
+
+- Controller-owned browser tabs buffer page events: navigation started, committed, finished, and failed, server
+  redirect, content process lost, dialog opened, and frame appeared. Buffers are bounded per tab, per run, and per
+  reply, and drop their oldest events, counting them for the next reader.
+- `next-events` waits as a pending reply for up to 30 seconds and completes exactly once on every way a wait can end.
+  One caller can hold 16 of a window's 64 pending replies. `list-frames` returns the live frames.
+- A frame reporter in uniterm's isolated controller world announces each document with a parent link. A parent accepts
+  a link only from its own direct child window, at most 8 per child. A page restored from the back-forward cache
+  announces itself again. The reporter is installed only on tabs a controller owns.
+- A reply shows only the kinds the asking command's powers cover. Recording happens only under powers that stand for
+  the run, so a read allowed once records nothing after it. A drop counts only if the reader could have seen it.
+- `open` answers with the buffer's starting cursor, so a reader made from it sees the load `open` began.
+- Browser read moves to edition 1, with review text naming page events and frames, so an earlier approval asks again.
+  The capabilities reply now lists `browser/events` and `browser/frames`.
+- The `uniterm/browser` module gains `events`, `wait-for`, and `each-event`, with deadlines in milliseconds and
+  failure kinds the script can match.
+
+### Best guesses
+
+- Kinds whose sheet says they grant nothing hold no command power, enforced where the window maps a held permission to
+  a command power. UTERM-054 M5 and this proposal's M3, M5, and M6 each take their kind out of that set. Tagged as an
+  addition.
+- A child frame's link to its parent is made by a one-time nonce the parent's reporter relays, since WebKit's frame
+  object names no parent.
+- `open` answering with a cursor was chosen over a reader that silently starts at a fresh tab's first event, since
+  "Helper names" rules out hidden per-tab state.
+
+### The user's decisions
+
+- "Widened browser read and browser navigation" is the user's. It says browser script unlocks frame appeared and
+  list-frames, and dialog events. This build gives browser script no power, since its sheet says it grants nothing. A
+  Pending override beside the decision says so, and M3 restores the power with its sheet.
+
+### Review
+
+- Reviewer: nothing blocking. Exactly-once completion and the dispatcher caps were confirmed.
+  - CONFIRMED, fixed: a parent page could relay one child's nonce to another frame, and a child could flood its parent
+    until its siblings went unannounced. Both new tests failed first.
+  - PLAUSIBLE, confirmed and fixed: a page restored by a back navigation listed no frames.
+    `testAPageRestoredByABackNavigationListsItsFramesAgain` timed out first.
+  - PLAUSIBLE, confirmed and fixed: the reply budget counted raw bytes, so escaped dialog text could pass the 63 KiB
+    reply cap.
+  - PLAUSIBLE, confirmed and fixed: a read allowed once started a standing record of the tab's addresses, and hidden
+    kinds counted as dropped.
+  - Fixed: the load `open` began could never be observed.
+  - Fixed: a text cut could split a combining sequence, and the reporter ran on every tab, the user's own included.
+  - Fixed: UTERM-054 M5 now says it takes pane capture out of the set that grants nothing.
+  - Fixed: doc comment shape, wrapping, a marker splitting a sentence, and a paraphrased Decision Log quote.
+- adr-impact: consistent with ADR-05, ADR-07, ADR-08, ADR-11, ADR-13, and ADR-14. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass. External versions stay at 0.
+- `caffeinate -dimsu make test-package` passes after the fixes. The first run had one `ImageZoomTests` failure under
+  load, which passed alone and did not recur.
+- `caffeinate -dimsu make test-app-select` on `ControllerConsentUITests`, `BrowserRemoteUITests`, `MarkerUITests`,
+  `BrowserUITests`, and `ReplUITests`, before the review fixes: 44 tests, 0 failures.
+- The same classes plus `ScriptRunUITests` after the review fixes: 46 tests, 0 failures.
+- `proposals.py check` reports the five Pending overrides and this row's finish.
+
+### Left to the user
+
+- The new Pending override on browser script's events.
+- A Ctrl-C typed into the REPL during `next-events`. The package tests cover the stop request, not a real key.

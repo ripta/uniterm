@@ -361,6 +361,17 @@ final class ScriptLintTests: XCTestCase {
         source: declared + "(import \"uniterm/browser\" :as b)\n(b/capabilities p)\n",
         kinds: [], fragments: []),
       Case(
+        name: "the event helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def r (browser/events p t))\n"
+          + "(browser/wait-for r \"navigation-finished\" 1000)\n"
+          + "(browser/each-event r (fn [e] :stop))\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the event helpers, undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/wait-for r \"x\" 1)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/wait-for needs pane-control"]),
+      Case(
         name: "declared and never called",
         source: declared + "(import uniterm/browser)\n",
         kinds: [.unusedPower], fragments: ["pane-control but never uses it"]),

@@ -648,6 +648,7 @@ public final class WindowScripting: ScriptWindowAPI {
     arguments: String, caller: ScriptCaller,
     access: @escaping @MainActor () -> ReadAccess = { .none },
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
+    standing: (@MainActor () -> Set<ControllerPermission>)? = nil,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let parsed: JSONValue
@@ -708,7 +709,11 @@ public final class WindowScripting: ScriptWindowAPI {
           }
         },
         reads: CommandReads(opened: opened, access: access),
-        caller: { CommandCaller(identity: grant, permissions: Self.appletPermissions(powers())) },
+        caller: {
+          CommandCaller(
+            identity: grant, permissions: Self.appletPermissions(powers()),
+            standing: standing.map { Self.appletPermissions($0()) })
+        },
         tab: tab,
         reply: { continuation.resume(returning: $0) })
     }
@@ -832,13 +837,15 @@ public final class WindowScripting: ScriptWindowAPI {
   /// The browser powers among the permissions a caller holds, by the permission's name.
   ///
   /// A permission held at an edition other than the running build's holds no power, since the
-  /// build's meaning for the kind is what grants a command.
+  /// build's meaning for the kind is what grants a command. A kind whose sheet says this build
+  /// grants nothing holds none either.
   static func appletPermissions(_ held: Set<ControllerPermission>) -> Set<AppletCommandPermission> {
     Set(
       held.compactMap { permission in
         guard
           permission.edition
-            == ControllerPermissionEditions.current.edition(of: permission.kindName)
+            == ControllerPermissionEditions.current.edition(of: permission.kindName),
+          !ControllerPermissionEditions.grantingNothing.contains(permission.kindName)
         else { return nil }
 
         return AppletCommandPermission(rawValue: permission.kindName)

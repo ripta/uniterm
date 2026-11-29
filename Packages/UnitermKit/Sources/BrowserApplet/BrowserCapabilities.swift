@@ -10,6 +10,6 @@ import AppletKit
 /// record's key, which holds at most 32 printable ASCII bytes, and the whole set stays inside the
 /// most fields a record holds.
 public enum BrowserCapabilities {
-  /// The set the browser reports. It is empty until a milestone builds a feature that has a name.
-  public static let shipped = AppletCapabilitySet([])
+  /// The set the browser reports. A name joins it in the milestone whose command makes it work.
+  public static let shipped = AppletCapabilitySet(["browser/events", "browser/frames"])
 }

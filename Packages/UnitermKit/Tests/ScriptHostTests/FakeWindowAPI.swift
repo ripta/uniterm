@@ -417,6 +417,13 @@ final class FakeWindowAPI: ScriptWindowAPI {
       load: sendLoad?(file) ?? Task {})
   }
 
+  /// Replies a test fixes for named commands, in place of the echo. A command with one waits on
+  /// `commandHold` first, called with the command and how many times it has been sent, so a test
+  /// holds one call as an applet's waiting reply would.
+  var commandReplies: [String: ScriptValue] = [:]
+  var commandHold: (@MainActor (String, Int) async -> Void)?
+  private(set) var commandCounts: [String: Int] = [:]
+
   /// Stands in for shared dispatch. A chart type or any schema version but 0.0 is unsupported,
   /// and the command `explode` is refused. Anything else echoes what arrived, with a negative and a
   /// fractional number so the reply proves both reach the script.
@@ -425,6 +432,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     command: String,
     arguments: String, caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    standing: (@MainActor () -> Set<ControllerPermission>)?,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
@@ -450,6 +458,14 @@ final class FakeWindowAPI: ScriptWindowAPI {
     if let needed = commandPowers[command], !powers().contains(needed) {
       throw ScriptCallError.refused(
         "the \(command) command needs the \(needed.kindName) permission")
+    }
+
+    commandCounts[command, default: 0] += 1
+
+    if let reply = commandReplies[command] {
+      await commandHold?(command, commandCounts[command] ?? 0)
+
+      return reply
     }
 
     // A reply past the reply frame's bound, as an applet that answered with too much would make.

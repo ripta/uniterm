@@ -84,6 +84,41 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertFalse(text(.browserRead).contains("Browser script"))
   }
 
+  /// Catches a browser read sheet that names only addresses, so an approval of it looks to cover no
+  /// more than it did before page events and frames joined it. The sheet at edition 1 names what the
+  /// events carry.
+  func testTheBrowserReadSheetNamesTheEventsAndFramesItNowCovers() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserRead]))
+
+    for word in ["loads", "redirects", "failures", "frames", "origins", "token"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 1)
+  }
+
+  /// Catches a sheet that says nothing is granted for a kind whose power the window still hands out,
+  /// and a kind with a power that the sheet leaves unexplained. The set the window drops and the
+  /// sheets that say so agree.
+  func testTheKindsTheWindowGivesNoPowerAreExactlyTheOnesTheirSheetsSayGrantNothing() {
+    let all = ControllerPermissionEditions.current.kinds
+    let named: [(String, ControllerPermission)] = [
+      ("browser-script", .browserScript), ("browser-input", .browserInput),
+      ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
+      ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
+    ]
+
+    for (kind, permission) in named {
+      XCTAssertTrue(all.contains(kind), kind)
+
+      let says = ControllerReviewText.summary(Self.review(requested: [permission]))
+        .contains("grants nothing")
+
+      XCTAssertEqual(
+        says, ControllerPermissionEditions.grantingNothing.contains(kind), kind)
+    }
+  }
+
   /// Catches a sheet that promises a window to a program that asks for no pane control, which can
   /// open nothing.
   func testTheNewWindowLineAppearsOnlyForPaneControl() {

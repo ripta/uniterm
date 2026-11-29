@@ -51,7 +51,8 @@ final class ScriptReplLimitsTests: XCTestCase {
   private func makeHost(
     limits: ReplLimits = ScriptReplLimitsTests.quietLimits, clock: ManualClock = ManualClock(),
     footprints: FakeFootprints = FakeFootprints(), killed: KilledPIDs = KilledPIDs(),
-    stops: FakeStops? = nil, reaperDelay: Duration = .milliseconds(20)
+    stops: FakeStops? = nil, reaperDelay: Duration = .milliseconds(20),
+    windows: (any ScriptWindowAPI)? = nil
   ) throws -> ScriptHost {
     let directory = try ScriptFixtures.makeSocketDirectory()
     let center = center!
@@ -72,7 +73,7 @@ final class ScriptReplLimitsTests: XCTestCase {
 
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(for: $0) }, reaper: reaper,
+      issueProducer: { center.requestProducer(for: $0) }, windows: windows, reaper: reaper,
       replLimits: limits,
       replProbes: ReplProbes(
         footprint: { footprints.read($0) }, now: { clock.now },
@@ -163,6 +164,53 @@ final class ScriptReplLimitsTests: XCTestCase {
     repl.write("total\n")
 
     expect(await repl.waitForOutput("499500\n"), "a later form was interrupted")
+
+    channel.end()
+  }
+
+  /// Catches a stop request that is lost while a form waits on page events, or one that ends the
+  /// REPL. The form holds in a next-events call, the stop arrives, and the form ends when the call
+  /// answers. The definitions survive and the next form runs.
+  func testAStopRequestDuringAHeldNextEventsEndsTheFormAndKeepsTheRepl() async throws {
+    let windows = FakeWindowAPI()
+    let release = AsyncStream.makeStream(of: Void.self)
+
+    windows.commandReplies = [
+      "capabilities": .record(["available": .record(["browser/events": .bool(true)])]),
+      "next-events": .record([
+        "events": .array([]), "cursor": .integer(0), "dropped": .integer(0),
+        "kinds": .array([.string("navigation-finished")]),
+      ]),
+    ]
+    windows.commandHold = { command, count in
+      guard command == "next-events", count >= 2 else { return }
+
+      for await _ in release.stream { return }
+    }
+
+    let host = try makeHost(windows: windows)
+    let channel = openTestRepl(host: host, history: [])
+    let events = ReplEvents(channel)
+    let repl = try start(channel)
+
+    expect(await attached(events))
+
+    repl.write("(import uniterm/browser)\n")
+    repl.write("(def reader (browser/events \"p:1\" \"t:3\"))\n")
+    repl.write("(browser/wait-for reader \"navigation-finished\" 60000)\n")
+
+    expect(await waitUntil { (windows.commandCounts["next-events"] ?? 0) >= 2 })
+
+    channel.requestStop()
+    release.continuation.yield()
+
+    expect(await repl.waitForError("interrupted"), repl.standardError)
+    expect(await waitUntil { events.lastEvaluating == false })
+
+    repl.write("(+ 1 1)\n")
+
+    expect(await repl.waitForOutput("2\n"), repl.standardOutput)
+    XCTAssertTrue(repl.process.isRunning)
 
     channel.end()
   }

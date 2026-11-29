@@ -275,10 +275,10 @@ final class ControllerDescriptorTests: XCTestCase {
     }
   }
 
-  /// Catches an edition table that drops a kind or starts a kind past 0. Every kind this build
-  /// knows is at edition 0, since no kind has gained a part yet, and a kind it lacks reads as
-  /// unknown.
-  func testEveryKindIsAtEditionZeroAndAnUnknownKindIsRefused() throws {
+  /// Catches an edition table that drops a kind or moves a kind it should not. Browser read is at
+  /// edition 1, since page events joined it. Every other kind is at edition 0, since none has
+  /// gained a part yet, and a kind the table lacks reads as unknown.
+  func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
     XCTAssertEqual(
       ControllerPermissionEditions.current.kinds,
@@ -289,7 +289,9 @@ final class ControllerDescriptorTests: XCTestCase {
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
-      XCTAssertEqual(ControllerPermissionEditions.current.edition(of: kind), 0, kind)
+      XCTAssertEqual(
+        ControllerPermissionEditions.current.edition(of: kind), kind == "browser-read" ? 1 : 0, kind
+      )
     }
 
     XCTAssertNil(ControllerPermissionEditions.current.edition(of: "path-reading"))

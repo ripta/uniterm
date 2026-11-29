@@ -80,6 +80,10 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// none.
   public let permission: AppletCommandPermission?
 
+  /// Other powers that serve in place of `permission`. A caller holding any one of `permission` and
+  /// these may send the command. `permission` stays the one a program is asked for.
+  public let alternatePermissions: Set<AppletCommandPermission>
+
   /// The capability this command needs, by its name in the applet's capability set. Shared dispatch
   /// refuses the command with `unsupported-capability` when the set lacks it. Nil needs none.
   public let capability: String?
@@ -96,9 +100,12 @@ public struct AppletMessageSchema: Sendable, Equatable {
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
     example: JSONValue = .object([:]), mayWait: Bool = false,
-    requires permission: AppletCommandPermission? = nil, capability: String? = nil,
+    requires permission: AppletCommandPermission? = nil,
+    orAny alternatePermissions: Set<AppletCommandPermission> = [], capability: String? = nil,
     since minor: Int = 0, actsOnPane: Bool = false
   ) {
+    precondition(permission != nil || alternatePermissions.isEmpty, "alternates need a primary")
+
     precondition(minor >= 0, "a message cannot be added before minor 0")
 
     self.name = name
@@ -107,6 +114,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     self.example = example
     self.mayWait = mayWait
     self.permission = permission
+    self.alternatePermissions = alternatePermissions
     self.capability = capability
     addedInMinor = minor
     self.actsOnPane = actsOnPane

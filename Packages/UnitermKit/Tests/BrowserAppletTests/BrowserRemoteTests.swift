@@ -529,7 +529,9 @@ final class BrowserRemoteTests: XCTestCase {
     let result = send(harness, "capabilities", holding: [])
 
     XCTAssertEqual(try available(result), BrowserCapabilities.shipped.names)
-    XCTAssertEqual(try available(result), [], "this build implements no named capability yet")
+    XCTAssertEqual(
+      try available(result), ["browser/events", "browser/frames"],
+      "the names of the commands this build has")
     XCTAssertEqual(
       harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
     XCTAssertEqual(harness.applet.commandSchema.command(named: "capabilities")?.arguments, .empty)
@@ -926,7 +928,10 @@ final class BrowserRemoteTests: XCTestCase {
 
     XCTAssertEqual(
       schema.commands.map(\.name),
-      ["open", "navigate", "reload", "back", "forward", "select", "read", "capabilities"])
+      [
+        "open", "navigate", "reload", "back", "forward", "select", "read", "next-events",
+        "list-frames", "capabilities",
+      ])
 
     for command in schema.commands {
       XCTAssertFalse(command.summary.isEmpty, command.name)
@@ -936,10 +941,12 @@ final class BrowserRemoteTests: XCTestCase {
         XCTAssertTrue(command.actsOnPane)
       } else {
         XCTAssertNotNil(command.permission, command.name)
-        XCTAssertEqual(command.permission == .browserRead, command.name == "read", command.name)
+        XCTAssertEqual(
+          command.permission == .browserRead,
+          ["read", "next-events", "list-frames"].contains(command.name), command.name)
       }
 
-      XCTAssertFalse(command.mayWait, command.name)
+      XCTAssertEqual(command.mayWait, command.name == "next-events", command.name)
 
       guard case .object(let fields) = command.example else {
         return XCTFail("\(command.name) has no example object")

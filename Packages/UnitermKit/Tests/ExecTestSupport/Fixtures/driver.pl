@@ -211,6 +211,20 @@ if ($mode eq "script") {
         push @order, $message->{id};
         print STDERR "reply order: @order\n" if @order == 3;
     }
+} elsif ($mode eq "report-codes") {
+    # Sends each command named in the arguments with no arguments, and reports the code string of
+    # every error and the ID of every reply, in the order they arrive.
+    read_app_hello();
+    hello($protocol, $schema);
+    command($_, {}) for @rest;
+    my $seen = 0;
+    while (my $line = <STDIN>) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" || $message->{type} eq "error";
+        $seen++;
+        my $what = $message->{type} eq "error" ? $message->{error}{code} : "ok";
+        print STDERR "answer $message->{id}: $what\n";
+    }
 } elsif ($mode eq "clipboard-sizes") {
     # Writes one clipboard text of each size in the arguments, every byte a control character, so
     # the JSON encoder escapes each one to six bytes. A test sizes the text, not the argv.

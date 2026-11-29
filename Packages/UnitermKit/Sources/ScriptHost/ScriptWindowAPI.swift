@@ -216,6 +216,7 @@ public protocol ScriptWindowAPI: AnyObject {
     command: String,
     arguments: String, caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    standing: (@MainActor () -> Set<ControllerPermission>)?,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 

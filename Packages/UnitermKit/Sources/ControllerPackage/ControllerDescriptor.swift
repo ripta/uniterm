@@ -135,9 +135,9 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 /// reads it. It moves when a kind's meaning grows, so an approval made at an older edition no
 /// longer covers the kind and the user is asked again. A descriptor never names one.
 ///
-/// Every kind is at edition 0. A kind's edition moves in the milestone that adds a part to its
-/// meaning, so a review names only what the build grants and an older approval asks again before it
-/// covers the new part.
+/// A kind's edition moves in the milestone that adds a part to its meaning, so a review names only
+/// what the build grants and an older approval asks again before it covers the new part. Browser
+/// read is at edition 1, since page events and frames joined it. Every other kind is at edition 0.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 
@@ -148,10 +148,18 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   /// Every kind this build knows, with the edition of its current meaning.
   public static let current = ControllerPermissionEditions([
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
-    "host-launch": 0, "path-read": 0, "browser-navigation": 0, "browser-read": 0,
+    "host-launch": 0, "path-read": 0, "browser-navigation": 0, "browser-read": 1,
     "browser-script": 0, "browser-input": 0, "browser-cookies": 0, "pane-capture": 0,
     "ask-user": 0,
   ])
+
+  /// The kinds whose review text says this build grants nothing for them. A permission of one of
+  /// these holds no command power, so a sheet that says nothing is granted stays true even where
+  /// an applet's own table already names the kind. The milestone that builds a kind's commands
+  /// moves its edition, gives it full review text, and takes it out of this set.
+  public static let grantingNothing: Set<String> = [
+    "browser-script", "browser-input", "browser-cookies", "pane-capture",
+  ]
 
   /// The kind's edition, or nil when this build does not know the kind.
   public func edition(of kind: String) -> Int? { table[kind] }

@@ -225,6 +225,30 @@ final class ControlDispatcherPermissionTests: XCTestCase {
       XCTAssertNil(AppletTabID(reply: bad), bad)
     }
   }
+
+  /// Catches a command that takes either of two powers and refuses one of them, or runs for a
+  /// caller that holds neither. Browser read and browser script each serve it, and browser
+  /// navigation does not.
+  func testACommandThatTakesEitherOfTwoPowersRunsForEachAndNeitherElse() {
+    let dispatch = dispatcher()
+    let applet = PoweredFixture()
+
+    for held in Set(AppletCommandPermission.allCases) {
+      var result: Result<JSONValue, AppletCommandError>?
+
+      dispatch.submit(
+        submission("either"), to: applet, authority: { nil },
+        caller: { CommandCaller(identity: self.grant, permissions: [held]) },
+        reply: { result = $0 })
+      turn()
+
+      if held == .browserRead || held == .browserScript {
+        XCTAssertNil(result?.failureCode, held.rawValue)
+      } else {
+        XCTAssertEqual(result?.failureCode, .permissionMissing, held.rawValue)
+      }
+    }
+  }
 }
 
 extension Result where Failure == AppletCommandError {

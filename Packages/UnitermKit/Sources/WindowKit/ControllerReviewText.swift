@@ -211,9 +211,12 @@ enum ControllerReviewText {
     "Browser navigation is network access signed in as you. It reaches whatever the browser can, "
     + "whatever this controller's own sandbox allows."
 
-  /// What a review that asks for browser read says. An address can carry a token.
+  /// What a review that asks for browser read says. An address can carry a token. The page events
+  /// carry the addresses of loads and frames, and the origins of the frames a page embeds.
   static let browserReadShowsAddresses =
-    "Browser read returns the addresses of tabs it opened. An address may carry a token."
+    "Browser read returns the addresses of tabs it opened, and follows what those tabs do: loads, "
+    + "redirects, failures, a page process that stopped, and the frames a page embeds, with their "
+    + "origins. An address may carry a token."
 
   /// What a review that asks for browser script, browser input, browser cookies, or pane capture says
   /// in a build with no command that uses it. The sheet names no power the build lacks, so an approval made

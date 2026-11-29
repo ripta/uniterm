@@ -84,7 +84,8 @@ final class BrowserWindowTests: XCTestCase {
   private func command(
     _ fixture: ScriptingFixture, _ controller: MainWindowController, _ pane: NodeID,
     _ name: String, _ arguments: String = "{}", tab: String? = nil, as caller: ScriptCaller? = nil,
-    holding powers: Set<ControllerPermission>? = nil
+    holding powers: Set<ControllerPermission>? = nil,
+    standing: Set<ControllerPermission>? = nil
   ) async throws -> ScriptValue {
     let target =
       tab.map { ScriptTarget.place($0) }
@@ -92,11 +93,14 @@ final class BrowserWindowTests: XCTestCase {
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
 
     let held = powers ?? both
+    var stands: (@MainActor () -> Set<ControllerPermission>)?
+
+    if let standing { stands = { standing } }
 
     return try await fixture.scripting.sendCommand(
       to: target, appletType: "browser", schemaVersion: ScriptSchemaVersion(major: 0),
       command: name, arguments: arguments, caller: caller ?? fixture.caller,
-      powers: { held }, stillAllowed: {})
+      powers: { held }, standing: stands, stillAllowed: {})
   }
 
   private func failure(
@@ -214,7 +218,7 @@ final class BrowserWindowTests: XCTestCase {
   func testAPermissionHeldAtAnotherEditionUnlocksNoCommand() {
     let other: Set<ControllerPermission> = [
       ControllerPermission(.browserNavigation, edition: 1),
-      ControllerPermission(.browserRead, edition: 1),
+      ControllerPermission(.browserRead, edition: 0),
     ]
 
     XCTAssertEqual(WindowScripting.appletPermissions(other), [])
@@ -225,7 +229,8 @@ final class BrowserWindowTests: XCTestCase {
 
   /// Catches a capabilities reply that does not reach a script as a record keyed by capability,
   /// one that needs a power, or one that cannot be encoded for the wire. The caller holds only
-  /// pane control. A set with names reaches the wire as a record of keywords.
+  /// pane control. The set reaches the wire as a record of keywords, and names exactly what this
+  /// build implements.
   func testCapabilitiesReachAScriptAsARecordKeyedByCapabilityWithNoBrowserPower() async throws {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
@@ -238,7 +243,8 @@ final class BrowserWindowTests: XCTestCase {
       return XCTFail("capabilities answered \(reply)")
     }
 
-    XCTAssertEqual(Set(names.keys), [], "this build implements no named capability yet")
+    XCTAssertEqual(Set(names.keys), ["browser/events", "browser/frames"])
+    XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
     XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")
 
     let decoded = try ScriptValue.decode(try reply.encoded())
@@ -292,6 +298,98 @@ final class BrowserWindowTests: XCTestCase {
     }
 
     XCTAssertEqual(applet.performed, 0)
+  }
+
+  /// Catches page events that do not reach a script as plain data. An event's kind arrives as a
+  /// string, the cursor and the counts as whole numbers, and the reply names the kinds the caller
+  /// may see, so a helper can tell a hidden kind from a quiet page. The reply fits the wire.
+  func testNextEventsReachesAScriptAsRecordsWithKindsAsStrings() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+
+    let opened = try await command(fixture, controller, pane, "open", url("/a"))
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let reply = try await command(
+      fixture, controller, pane, "next-events", #"{"cursor": 0, "timeout-ms": 0}"#, tab: tab)
+
+    guard case .record(let body) = reply, case .array(let events)? = body["events"],
+      case .array(let kinds)? = body["kinds"]
+    else { return XCTFail("next-events answered \(reply)") }
+
+    XCTAssertEqual(fields["cursor"], .integer(0), "open answers with the buffer's starting cursor")
+    XCTAssertEqual(body["dropped"], .integer(0))
+    XCTAssertTrue(kinds.contains(.string("navigation-finished")))
+    XCTAssertFalse(kinds.contains(.string("dialog-opened")), "browser read sees no dialog text")
+
+    let names = events.compactMap { value -> String? in
+      if case .record(let event) = value, case .string(let kind)? = event["kind"] { return kind }
+
+      return nil
+    }
+
+    XCTAssertTrue(names.contains("navigation-finished"), "\(names)")
+    XCTAssertNoThrow(try reply.encoded())
+  }
+
+  /// Catches a browser read allowed once for one command that starts a standing record of a tab's
+  /// addresses. The script's host marks the powers that stand for the run, and the window hands them
+  /// to the applet beside the ones held for this command.
+  func testAReadAllowedOnceForOneCommandRecordsNothingAfterIt() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+    let opened = try await command(
+      fixture, controller, pane, "open", url("/a"), holding: both,
+      standing: [.paneControl, .browserNavigation])
+
+    guard case .record(let fields) = opened, case .string = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let id = try XCTUnwrap(applet.tabs.last?.id)
+
+    XCTAssertEqual(applet.eventHub.log(for: id)?.newest, 0)
+  }
+
+  /// Catches a power the review text says is not granted, or one granted at another edition, that
+  /// still reads events or frames. A run holding only browser script, whose sheet says this build
+  /// grants nothing for it, and a run holding browser read from before page events grew it, each get
+  /// the refusal that names the power.
+  func testARunHoldingOnlyBrowserScriptOrAnOldReadEditionGetsNoEventsOrFrames() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, _) = try await openBrowser(fixture, controller, first)
+    let opened = try await command(fixture, controller, pane, "open", url("/a"))
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    let held: [Set<ControllerPermission>] = [
+      [.paneControl, .browserNavigation, .browserScript],
+      [.paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0)],
+    ]
+
+    for powers in held {
+      for name in ["next-events", "list-frames"] {
+        let error = await failure {
+          try await self.command(
+            fixture, controller, pane, name, "{}", tab: tab, holding: powers)
+        }
+
+        XCTAssertEqual(error?.kind, .refused, "\(name) \(powers)")
+        XCTAssertTrue(error?.text.contains("browser-read") ?? false, error?.text ?? name)
+      }
+    }
   }
 
   /// Catches a command that runs without its power, with a message that does not say what to do,

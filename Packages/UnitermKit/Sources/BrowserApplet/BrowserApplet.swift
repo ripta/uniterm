@@ -89,7 +89,27 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// The tabs controllers opened, by the grant that opened each. A tab a page opened, a tab
   /// reopened with Cmd-Shift-T, and a restored tab never enter it. It empties when the pane's
   /// control moves to a new generation and when a grant ends.
-  var tabOwners: [AppletTabID: AppletCaller] = [:]
+  var tabOwners: [AppletTabID: AppletCaller] = [:] {
+    didSet {
+      eventHub.reconcile(owners: tabOwners)
+
+      for tab in tabs {
+        let owned = tabOwners[tab.id] != nil
+
+        if owned { tab.startReportingFrames() }
+
+        guard tab.frames.isRecording != owned else { continue }
+
+        tab.frames.isRecording = owned
+
+        if !owned { tab.frames.reset() }
+      }
+    }
+  }
+
+  /// The page events of the tabs controllers opened, and the next-events calls waiting on them.
+  private(set) lazy var eventHub = BrowserEventHub(
+    limits: services.eventLimits, scheduler: services.waitScheduler)
 
   /// The grants that can act on the pane now, as the host last told. A tab carries the authority
   /// marker when its owner is among them.
@@ -335,6 +355,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   public func close() {
     closed = true
     events.close()
+    eventHub.close()
     downloads.cancelAll()
     dialogs.dismissAll()
     content.dialogView.hide()
@@ -1044,6 +1065,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     syncDialog(restoringFocus: false)
     refresh()
+  }
+
+  func tab(_ tab: BrowserTab, recorded kind: BrowserEventKind, fields: [String: JSONValue]) {
+    eventHub.record(kind, fields, on: tab.id)
   }
 
   func tab(_ tab: BrowserTab, download: WKDownload) {

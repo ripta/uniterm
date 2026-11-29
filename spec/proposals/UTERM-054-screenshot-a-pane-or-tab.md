@@ -923,6 +923,7 @@ adds.
 - The descriptor format gains the capture kind, unless UTERM-019 M1 added it at edition 0. This milestone moves it to
   edition 1, and its review text names what a capture of the source pane reveals and nothing about PDF output or find in
   page. An approval made at edition 0 asks again. UTERM-019 M4 moves it to edition 2 with PDF output and find in page.
+  The kind also leaves the set of kinds the window gives no command power, so a program that holds it can capture.
   Amended 2026-11-29; see Decision Log.
 - A script's capture of its own questions tab works or returns a named refusal
 - A refusal before the capture starts shows nothing to the user
@@ -1272,6 +1273,13 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     decision text changed the same way. It had said the text "names only what a capture grants in the build", which is
     nothing until M5 builds the call.
   - The name was added by UTERM-019 M1, so M5 here reuses it, as its check says.
+
+- 2026-11-29: Amended for UTERM-019 M2, which made a kind whose sheet grants nothing hold no power. (autonomous)
+  - Amended M5's check on the descriptor kind, from UTERM-019 M2. It said "This milestone moves it to edition 1, and
+    its review text names what a capture of the source pane reveals and nothing about PDF output or find in page. An
+    approval made at edition 0 asks again." UTERM-019 M2 made a kind whose sheet says this build grants nothing hold no
+    command power. Pane capture is one of those kinds at edition 0, so M5 takes it out of that set when it moves the
+    kind, or a program holding it would still be refused.
 
 ## References
 

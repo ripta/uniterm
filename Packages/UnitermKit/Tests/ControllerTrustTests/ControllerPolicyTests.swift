@@ -556,9 +556,13 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(PermissionContainment.uncovered(both, by: both), [])
     XCTAssertEqual(
       PermissionContainment.uncovered(
-        [ControllerPermission(.browserRead, edition: 1)], by: both
+        [ControllerPermission(.browserRead, edition: 2)], by: both
       ).count,
       1, "an approval at another edition is never covered")
+    XCTAssertEqual(
+      PermissionContainment.uncovered(
+        [.browserRead], by: [.paneControl, ControllerPermission(.browserRead, edition: 0)]),
+      [.browserRead], "an approval made before page events grew browser read is not covered")
   }
 
   /// Catches a browser power lost in the file, written with a field it should not carry, or read
@@ -685,24 +689,29 @@ final class ControllerPolicyTests: XCTestCase {
   /// them. When a milestone adds a part and moves the kind to edition 1, the same stored approval
   /// covers neither, so the user is asked again before the new part. This build moves neither.
   func testAnApprovalAskedAgainWhenALaterGrowthMovesABrowserKindsEdition() throws {
-    let stored: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
+    let stored: Set<ControllerPermission> = [
+      .paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0),
+    ]
     let decoded = try ControllerPolicyFile.decode(
       ControllerPolicyFile.encode([Self.policy(stored)]))
 
     XCTAssertEqual(ControllerPermission.browserNavigation.edition, 0)
-    XCTAssertEqual(ControllerPermission.browserRead.edition, 0)
-    XCTAssertEqual(decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead]), [])
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 1, "page events grew browser read")
+    XCTAssertEqual(decoded[0].uncovered([.paneControl, .browserNavigation]), [])
+    XCTAssertEqual(
+      decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead]), [.browserRead],
+      "an approval made before page events grew browser read asks the user again")
 
     let grown: Set<ControllerPermission> = [
       .paneControl, ControllerPermission(.browserNavigation, edition: 1),
-      ControllerPermission(.browserRead, edition: 1),
+      ControllerPermission(.browserRead, edition: 2),
     ]
 
     XCTAssertEqual(
       decoded[0].uncovered(grown),
       [
         ControllerPermission(.browserNavigation, edition: 1),
-        ControllerPermission(.browserRead, edition: 1),
+        ControllerPermission(.browserRead, edition: 2),
       ])
   }
 

@@ -11,6 +11,15 @@ final class PageDialog {
     case alert
     case confirm
     case prompt(defaultText: String)
+
+    /// The name a script sees for the kind.
+    var eventName: String {
+      switch self {
+      case .alert: return "alert"
+      case .confirm: return "confirm"
+      case .prompt: return "prompt"
+      }
+    }
   }
 
   enum Answer: Equatable {
@@ -33,6 +42,9 @@ final class PageDialog {
   let offersToStop: Bool
 
   weak var tab: BrowserTab?
+
+  /// The ID the dialog's event carries, set when the page raises it.
+  var eventID: String?
 
   private var completion: (@MainActor (Answer) -> Void)?
 

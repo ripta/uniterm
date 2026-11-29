@@ -275,4 +275,9 @@ M5 is the user's own check. The row "UTERM-070 M1-M5" is split: "UTERM-070 M1-M4
 
 - M5: in the running app, open a good file in each of the four viewers, choose one that fails its full load, and
   confirm the old file stays and the warning and opening segment read well.
-- The data viewer and file-open UI classes, and the full UI suite, once system authentication allows a UI run.
+- Full `caffeinate -dimsu make test-app` after the user authorized UI runs again: 281 tests, 2 failures, in 32
+  minutes. `ImageViewerUITests.testScrollMovesAZoomedImageTheWayATableMoves` failed its image half, and a Questions
+  test timed out synthesizing input. Both passed alone and are logged in `spec/flaky-tests.md`. The build held UTERM-019
+  M2's work in progress.
+- Earlier, once the user authorized UI runs again, `DataViewerUITests` and `FileOpenUITests`
+  passed in a scoped run of 45 tests with 0 failures. That build also held UTERM-019 M2's work in progress.

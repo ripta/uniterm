@@ -271,6 +271,24 @@ final class ExecDriverChannelTests: XCTestCase {
     XCTAssertEqual(notes.text, "go")
   }
 
+  /// Catches a capability refusal that reaches a driver as anything but its own code string, or one
+  /// that runs the command. A driver sends a command whose capability the pane lacks and one whose
+  /// capability it has, and reads each answer under its own ID. The refusal's code on the wire is
+  /// `unsupported-capability`, and the command never reached the applet.
+  func testADriverSeesUnsupportedCapabilityAsACodeStringUnderItsOwnID() async throws {
+    let lacking = PoweredFixture(capabilities: AppletCapabilitySet([]))
+
+    _ = try start(
+      "report-codes", type: PoweredFixture.typeID, ["gated", "free"], hosting: lacking)
+
+    await waitUntil("the driver reports both answers") {
+      historyTexts.contains("answer 1: unsupported-capability")
+        && historyTexts.contains("answer 2: ok")
+    }
+
+    XCTAssertEqual(lacking.performed, 1, "only the command with no capability reached the applet")
+  }
+
   /// Catches an app that takes a driver written for a later minor, or refuses one written for an
   /// earlier minor. This tests the major and minor rule that applies from a declared-stable schema
   /// 1.0. The pane claims 1.2, so a driver at 1.1 connects.

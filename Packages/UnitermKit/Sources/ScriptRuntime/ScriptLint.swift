@@ -713,8 +713,9 @@ enum ScriptLint {
       }
     }
 
-    /// The helpers of the `uniterm/browser` module. Each sends one browser command.
-    static let browserHelpers: Set<String> = ["capabilities"]
+    /// The helpers of the `uniterm/browser` module. Each sends a browser command, or reads a
+    /// reader whose calls did.
+    static let browserHelpers: Set<String> = ["capabilities", "events", "wait-for", "each-event"]
 
     private enum Lookup {
       case function(String)

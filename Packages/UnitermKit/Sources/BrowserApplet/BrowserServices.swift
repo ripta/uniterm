@@ -63,6 +63,13 @@ public struct BrowserServices {
   /// cannot support in this build is left out of it.
   public var capabilities: AppletCapabilitySet
 
+  /// How a next-events call's timeout is scheduled. A test fires it by hand.
+  public var waitScheduler: BrowserWaitScheduler
+
+  /// The bounds on a tab's and a run's page events. A policy value with no setting. A test with a
+  /// small bound reaches it without a flood.
+  var eventLimits = BrowserEventLimits()
+
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,
@@ -70,7 +77,8 @@ public struct BrowserServices {
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
     downloadCancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
-    capabilities: AppletCapabilitySet = BrowserCapabilities.shipped
+    capabilities: AppletCapabilitySet = BrowserCapabilities.shipped,
+    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) {
     self.searchEngine = searchEngine
     self.hsts = hsts
@@ -82,6 +90,7 @@ public struct BrowserServices {
     self.clock = clock
     self.hang = hang
     self.capabilities = capabilities
+    self.waitScheduler = waitScheduler
   }
 }
 

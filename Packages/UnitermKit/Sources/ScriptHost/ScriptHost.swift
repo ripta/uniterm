@@ -666,6 +666,7 @@ public final class ScriptHost {
             arguments: arguments, caller: caller,
             access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
+            standing: { [weak self] in self?.heldPowers(for: connection.id, once: []) ?? [] },
             stillAllowed: stillAllowed),
           commandRan: true)
 

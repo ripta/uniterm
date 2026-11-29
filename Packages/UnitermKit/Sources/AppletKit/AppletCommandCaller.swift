@@ -44,9 +44,19 @@ public struct CommandCaller: Sendable, Equatable {
   public let identity: AppletCaller?
   public let permissions: Set<AppletCommandPermission>
 
-  public init(identity: AppletCaller?, permissions: Set<AppletCommandPermission> = []) {
+  /// The powers the grant holds for its whole run. `permissions` also holds a power the user
+  /// allowed once for this one command, which is not among them. An applet that keeps something
+  /// across commands keeps it only under a standing power.
+  public let standing: Set<AppletCommandPermission>
+
+  /// With no `standing`, every power the caller holds stands.
+  public init(
+    identity: AppletCaller?, permissions: Set<AppletCommandPermission> = [],
+    standing: Set<AppletCommandPermission>? = nil
+  ) {
     self.identity = identity
     self.permissions = permissions
+    self.standing = standing.map { $0.intersection(permissions) } ?? permissions
   }
 
   /// A caller with no grant and no power.

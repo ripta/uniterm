@@ -17,6 +17,9 @@ import AppletKit
         AppletMessageSchema(
           name: "look", summary: "Needs browser read and answers with the tab.",
           requires: .browserRead),
+        AppletMessageSchema(
+          name: "either", summary: "Needs browser read or browser script.",
+          requires: .browserRead, orAny: [.browserScript]),
         AppletMessageSchema(name: "free", summary: "Needs no power beyond control."),
         AppletMessageSchema(
           name: "script", summary: "Needs browser script.", requires: .browserScript),

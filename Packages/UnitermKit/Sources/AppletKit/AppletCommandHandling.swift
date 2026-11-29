@@ -26,10 +26,20 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// the applet listed.
   public let tab: AppletTabID?
 
+  /// The powers the caller holds as the command is delivered. A power the caller was granted for
+  /// this one command is among them, so an applet must not treat the set as standing.
+  public let permissions: Set<AppletCommandPermission>
+
+  /// The powers the caller holds for its whole run. See `CommandCaller.standing`.
+  public let standing: Set<AppletCommandPermission>
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
-    access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil
+    access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
+    permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil
   ) {
+    self.permissions = permissions
+    self.standing = standing ?? permissions
     self.name = name
     self.arguments = arguments
     self.opened = opened
