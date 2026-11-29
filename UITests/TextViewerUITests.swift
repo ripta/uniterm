@@ -760,7 +760,8 @@ final class TextViewerUITests: UnitermUITestCase {
     let focused = NSPredicate(format: "hasKeyboardFocus == true")
 
     XCTAssertFalse(
-      focused.evaluate(with: terminal), "the terminal kept the keyboard from the pane the script opened")
+      focused.evaluate(with: terminal),
+      "the terminal kept the keyboard from the pane the script opened")
     attachScreenshot("text viewer, notes sent by a script", of: window, in: app)
   }
 
