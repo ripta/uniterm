@@ -887,6 +887,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   missing completion signal. It is not confirmed.
 - Status: unresolved.
 
+### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
+
+- Seen: 2026-11-29, twice in local scoped runs during the UTERM-047 work-queue run. The first, "the shell never
+  finished posting", came while another build ran on the machine. The second, "the shell never finished its notes"
+  at `MessageHistoryUITests.swift:485`, was the test's first two-note step, which needs 3 seconds of a 30-second wait.
+  Each passed in the next run, and alone.
+- Checked: a post from a bound terminal session does dictionary lookups and builds a label, with no process
+  inspection, so the status budget does not slow the posting step. A two-note step that never finishes points at
+  the typed command not reaching the shell.
+- Status: unresolved.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
