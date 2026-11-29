@@ -32,9 +32,13 @@ extension ImageViewerApplet: AppletCommandHandling {
 
       sourceSwap.cancel()
 
-      let reply = try started(.show, wanted: nil)
+      let reply = try started(.show, wanted: nil, held: true)
 
-      begin(opened: opened, scope: scope, realPath: realPath, keeping: remote.running.last?.id)
+      guard let handle = remote.running.last?.id else {
+        throw AppletCommandError(.failed, "the pane could not keep a result for the command")
+      }
+
+      beginShow(opened: opened, scope: scope, realPath: realPath, handle: handle)
 
       return reply
 
@@ -82,10 +86,10 @@ extension ImageViewerApplet: AppletCommandHandling {
 
   /// The effect has happened, so the reply cannot fail. `requireRoom` checked a moment ago on the
   /// same turn of the main actor, so a handle is always there.
-  private func started(_ kind: ImageHandleTable.Kind, wanted: String?) throws(AppletCommandError)
-    -> AppletCommandReply
+  private func started(_ kind: ImageHandleTable.Kind, wanted: String?, held: Bool = false)
+    throws(AppletCommandError) -> AppletCommandReply
   {
-    guard let handle = remote.begin(kind, wanted: wanted) else {
+    guard let handle = remote.begin(kind, wanted: wanted, held: held) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
@@ -274,7 +278,7 @@ extension ImageViewerApplet: AppletCommandHandling {
     let report = currentReport()
 
     if let report {
-      for entry in remote.running where entry.kind.isNavigation {
+      for entry in remote.running where entry.kind.isNavigation && !entry.isHeld {
         if entry.wanted == nil || entry.wanted == report.name {
           remote.settle(entry.id, .shown(report))
         } else {
@@ -336,7 +340,7 @@ extension ImageViewerApplet: AppletCommandHandling {
   /// `path` is the real path of the image that failed. A caller whose scope does not hold it is
   /// told `unreadable`, and so is every caller when the path is not known.
   func failRemote(_ code: ImageRemoteFailure, path: String?) {
-    for entry in remote.running where entry.kind.isNavigation {
+    for entry in remote.running where entry.kind.isNavigation && !entry.isHeld {
       remote.settle(entry.id, .failed(code, source: record.path, path: path))
     }
   }

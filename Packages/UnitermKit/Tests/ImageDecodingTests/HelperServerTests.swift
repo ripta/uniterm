@@ -57,7 +57,7 @@ final class HelperServerTests: XCTestCase {
     return try HelperMessage.decode(type: frame.type, body: frame.body)
   }
 
-  private func openFile(_ data: Data, source: UInt32) throws {
+  private func openFile(_ data: Data, source: UInt32, keeping: UInt32 = 0) throws {
     let path = NSTemporaryDirectory() + "uniterm-server-\(UUID().uuidString)"
     try data.write(to: URL(fileURLWithPath: path))
     defer { unlink(path) }
@@ -65,7 +65,34 @@ final class HelperServerTests: XCTestCase {
     let descriptor = open(path, O_RDONLY)
     defer { close(descriptor) }
 
-    try app.send(AppMessage.open(source: source).frame(), descriptor: descriptor)
+    try app.send(AppMessage.open(source: source, keeping: keeping).frame(), descriptor: descriptor)
+  }
+
+  /// Catches an open that drops the source the pane shows. The shown source is the oldest of four
+  /// when a fifth opens and names it to keep, so the helper drops the next oldest and the shown one
+  /// still decodes.
+  func testAnOpenThatNamesASourceToKeepDropsTheNextOldestInstead() throws {
+    _ = try read()
+
+    for source in 1...UInt32(ImageProtocol.retainedSources) {
+      try openFile(ImageFixtures.png(), source: source)
+
+      guard case .opened = try read() else { return XCTFail("no opened reply for \(source)") }
+    }
+
+    try openFile(ImageFixtures.png(), source: 5, keeping: 1)
+
+    guard case .opened = try read() else { return XCTFail("no opened reply") }
+
+    try app.send(AppMessage.decode(request: 1, source: 1, maxPixel: 16, frame: 0).frame())
+
+    guard case .image = try read() else { return XCTFail("the source to keep was dropped") }
+
+    try app.send(AppMessage.decode(request: 2, source: 2, maxPixel: 16, frame: 0).frame())
+
+    guard case .failure(_, let kind, _) = try read() else { return XCTFail("source 2 survived") }
+
+    XCTAssertEqual(kind, .staleSource)
   }
 
   /// Catches a helper that does not start with its version and its types, or that answers a ping
@@ -152,7 +179,7 @@ final class HelperServerTests: XCTestCase {
   /// Catches an open that arrives without a descriptor. The helper reports it and keeps serving.
   func testAnOpenWithoutADescriptorIsReported() throws {
     _ = try read()
-    try app.send(AppMessage.open(source: 1).frame())
+    try app.send(AppMessage.open(source: 1, keeping: 0).frame())
 
     guard case .failure(_, let kind, _) = try read() else { return XCTFail("no failure") }
 

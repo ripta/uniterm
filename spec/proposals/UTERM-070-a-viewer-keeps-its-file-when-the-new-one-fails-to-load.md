@@ -364,7 +364,7 @@ cannot pass on the new code. See the Decision Log. UI tests for the coordinator:
 
 ### M2: The image viewer loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The helper opens the new source beside the shown one, at display priority, so a zoomed pane still decodes it. The
   shown source is never evicted for it
@@ -385,6 +385,40 @@ cannot pass on the new code. See the Decision Log. UI tests for the coordinator:
   and the warning. It fails on today's code
 - A test sends a good image, then sends a damaged one, and checks the old image, the description, the warning, and that
   the first sent file is still on disk. It fails on today's code
+
+**As built:**
+
+The image viewer adopts the aside load. A file the user chooses, a drop, a script's send, and a program's `show` all
+start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new pane, a restore, and a
+retry. The aside load finds and opens the file off the main thread, as the in-place load does. Nothing on screen, in the
+description, or in a pending command changes until the commit. The image viewer's own check is gone, so each chosen file
+is read once. The shared default for `checkSource` stays until the data viewer is converted.
+
+A single file commits at its first decoded frame. The helper opens it under a new aside role beside the shown source and
+decodes it at fit size under a new decode kind. The scheduler treats that kind like a still, so a zoomed pane decodes it,
+but it takes the waiting slot only when empty or holding a prefetch. The pane's own requests replace a waiting one, and
+the client reports that so the pane asks again once the helper answers something. The decoded bitmap becomes the shown
+image in the same turn it arrives, through the path a step to a held image uses. A folder commits at the first image its
+scan lists, in the first batch's order, and its first member then decodes and shows through the usual load. A folder
+with no images fails.
+
+The open message names a source to keep. The helper, when over its limit, drops the oldest source other than that one,
+and the client mirrors the same rule, so the two stay in step. A prefetch or an aside open names the shown source. A
+display open names none. The wire stays at version 0 and changed in place.
+
+A helper that crashes, stalls, or overruns its time bound ends the aside load only, with the helper's own reason, and
+the shown bitmap stays. The pane then opens the shown image in the helper again, so a zoom tile, a resize, or an
+animation frame can ask for pixels. A loss that also cost the shown image's own request takes the old path. An aside
+load whose source the helper no longer holds fails at the next helper answer. A load that waits on the helper gets twice
+the decode bound, and fails as past the limit when the bound passes. The "Opening <file>" segment shows until the commit
+or the failure.
+
+A program's `show` keeps its handle held until the commit. A held handle is skipped when the pane settles waits on the
+image on screen, when a step or a failure settles navigation handles, and when a newer command supersedes the running
+ones. The commit releases it and supersedes the rest. A failure fails only the held handle, against the failed file's
+own path for redaction. A second `show` or a chosen swap that supersedes the aside load settles the first handle as
+superseded at once. A failed `show` also posts the warning a drop posts, unless a later load superseded it first. That
+warning is a guess. See the Decision Log. UI tests for the coordinator: ImageViewerUITests and FileOpenUITests.
 
 ### M3: The text viewer loads aside
 
@@ -556,6 +590,16 @@ cannot pass on the new code. See the Decision Log. UI tests for the coordinator:
 - 2026-11-29: M1 review. The chosen swap is `async throws`, as the user's decision in "Which callers keep the old
   file" says. An earlier entry of this day recorded a task that never throws. It is removed. The pane's Open owns the
   warning from the thrown error. A drop owns it through a sibling call that starts the same swap.
+
+- 2026-11-29: M2 review. The shown source is never evicted by an aside open. The open message names a source to keep,
+  the helper drops the oldest other one, and the client mirrors the rule. Before, a first build amended the check to
+  "The open never takes the shown source's place", which any open with a new ID satisfied. That amendment is reverted.
+  The wire is at version 0, so the message changed in place.
+- 2026-11-29: M2 run best guesses. A failed `show` posts the warning a drop posts, since the old image stays and the
+  user would otherwise see nothing. (autonomous, addition) A pane with no image still loads aside, so its failure is a
+  status bar warning and the pane stays empty. The aside decode takes a waiting slot only when it is empty or holds a
+  prefetch, so it never costs the pane its own resize or tile request. A load waiting on the helper ends at twice the
+  decode bound. (autonomous)
 
 ## References
 

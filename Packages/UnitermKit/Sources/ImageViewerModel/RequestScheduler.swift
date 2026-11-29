@@ -33,6 +33,11 @@ public struct DecodeRequest: Equatable, Sendable {
 
     /// A tile of the zoomed image. It yields to a still, and replaces a waiting frame or prefetch.
     case tile
+
+    /// The first decode of a file the pane loads beside the one it shows. It runs at the priority
+    /// of a still, so a zoomed pane decodes it too. It never replaces another waiting decode, and
+    /// the pane's own requests replace it, which the pane learns of through the client.
+    case aside
   }
 
   public var id: UInt32
@@ -67,6 +72,9 @@ public struct DecodeRequest: Equatable, Sendable {
 /// of the image the pane is leaving. It replaces any other waiting request, so the newest viewport
 /// wins and tiles for a viewport the user has left are never sent.
 ///
+/// An aside decode takes the idle slot, or the waiting slot when it is empty or holds a prefetch.
+/// Any other request replaces a waiting aside decode. A pane zoomed past fit still decodes it.
+///
 /// A prefetch takes the idle slot only. It waits behind the decode in flight when nothing else
 /// waits, and any other request replaces it. A prefetch that finds another request waiting is
 /// dropped. A pane zoomed past fit never prefetches, so the owner sets `isZoomedPastFit` and the
@@ -95,6 +103,17 @@ public struct RequestScheduler: Sendable, Equatable {
       }
 
       if pending == nil { pending = request }
+
+      return nil
+    }
+
+    if request.kind == .aside {
+      guard inFlight != nil else {
+        inFlight = request
+        return request
+      }
+
+      if pending == nil || pending?.kind == .prefetch { pending = request }
 
       return nil
     }

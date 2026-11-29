@@ -42,7 +42,7 @@ final class FramedSocketTests: XCTestCase {
     let file = open(path, O_RDONLY)
     defer { close(file) }
 
-    try left.send(AppMessage.open(source: 1).frame(), descriptor: file)
+    try left.send(AppMessage.open(source: 1, keeping: 0).frame(), descriptor: file)
     _ = try right.readFrame { _ in 64 }
 
     let received = try XCTUnwrap(right.takeDescriptor())

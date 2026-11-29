@@ -1054,6 +1054,173 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertEqual(reply["code"], .string("unreadable"))
   }
 
+  // MARK: Loading aside
+
+  private var damagedPNG: Data {
+    Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("not really a png".utf8)
+  }
+
+  /// The state a wait on `handle` reports now, without holding for it.
+  private func state(of handle: Int, in applet: ImageViewerApplet) async -> [String: JSONValue] {
+    let call = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(0)], to: applet)
+
+    await settled(call)
+
+    return call.fields
+  }
+
+  /// Catches a show of a file that fails its decode taking the image the pane shows. The old image
+  /// and its saved path stay, and the handle ends failed in today's reply shape.
+  func testAFailedShowKeepsTheOldImageAndItsWaitReportsFailed() async throws {
+    try damagedPNG.write(to: folder.appendingPathComponent("damaged.png"))
+
+    let (applet, _) = pane()
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let reply = try await run("show", ["path": .string(path("damaged.png"))], to: applet)
+
+    XCTAssertEqual(reply["state"], .string("failed"), "\(reply)")
+    XCTAssertNotNil(reply["code"])
+    XCTAssertEqual(applet.phase, .showing)
+    XCTAssertEqual(applet.shot?.name, "a.png")
+    XCTAssertEqual(try ImageViewerDescription.decode(applet.describe()).path, path("a.png"))
+  }
+
+  /// Catches a pending step on the old folder failed by a show that did not load. The failed show
+  /// fails only its own handle. A step still waiting for an image of the old folder keeps waiting,
+  /// and the old image stays on screen.
+  func testAFailedShowFailsOnlyItsOwnHandleNotAPendingStepOnTheOldFolder() async throws {
+    let (applet, _) = pane()
+
+    _ = try await run("show", ["path": .string(folder.path)], to: applet)
+    await listed(applet)
+
+    let step = try XCTUnwrap(applet.remote.begin(.step, wanted: "zzz.png"))
+
+    applet.loadingName = "zzz.png"
+
+    let failed = send("show", ["path": .string(path("notes.txt"))], to: applet)
+    let handle = try XCTUnwrap(failed.handle)
+
+    let own = await Harness.eventually {
+      applet.remote.table.entry(handle)?.outcome != nil
+    }
+
+    XCTAssertTrue(own)
+
+    let reply = await state(of: handle, in: applet)
+
+    XCTAssertEqual(reply["state"], .string("failed"))
+    XCTAssertNil(applet.remote.table.entry(step)?.outcome, "the step on the old folder ended")
+    XCTAssertEqual(applet.phase, .showing)
+  }
+
+  /// Catches a show handle that settles as shown with the image that was on screen before the show.
+  /// The handle waits while the new file decodes, and ends failed once it does not.
+  ///
+  /// Cost: the handle must stay pending while a real helper decodes, which takes the 1.5 s bound.
+  func testAPendingShowHandleNeverSettlesShownWithTheOldImage() async throws {
+    try ImageFixtures.fault("spin").write(to: folder.appendingPathComponent("slow.png"))
+
+    let (applet, _) = panes.make(settings: Harness.settings(timeBound: .milliseconds(1500)))
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let started = send("show", ["path": .string(path("slow.png"))], to: applet)
+    let handle = try XCTUnwrap(started.handle)
+
+    for _ in 0..<5 {
+      let reply = await state(of: handle, in: applet)
+
+      XCTAssertEqual(reply["state"], .string("pending"), "\(reply)")
+
+      try await Task.sleep(for: .milliseconds(50))
+    }
+
+    let ended = await Harness.eventually { applet.remote.table.entry(handle)?.outcome != nil }
+
+    XCTAssertTrue(ended)
+    let final = await state(of: handle, in: applet)
+
+    XCTAssertEqual(final["state"], .string("failed"))
+    XCTAssertEqual(applet.shot?.name, "a.png")
+  }
+
+  /// Catches a second show that leaves the first handle running. The second takes the aside load
+  /// of the first, and the first handle reads superseded at once.
+  ///
+  /// Cost: the first show must really be decoding when the second arrives. Close ends the helper.
+  func testASecondShowSettlesTheFirstHandleAsSupersededAtOnce() async throws {
+    try ImageFixtures.fault("spin").write(to: folder.appendingPathComponent("slow.png"))
+
+    let (applet, _) = panes.make(settings: Harness.settings(timeBound: .seconds(30)))
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let first = try XCTUnwrap(send("show", ["path": .string(path("slow.png"))], to: applet).handle)
+    let second = try XCTUnwrap(send("show", ["path": .string(path("b.png"))], to: applet).handle)
+
+    let earlier = await state(of: first, in: applet)
+
+    XCTAssertEqual(earlier["state"], .string("superseded"))
+
+    let reply = try await runWait(second, on: applet)
+
+    XCTAssertEqual(reply["state"], .string("shown"))
+    XCTAssertEqual(reply["path"], .string(path("b.png")))
+  }
+
+  private func runWait(_ handle: Int, on applet: ImageViewerApplet) async throws -> [String:
+    JSONValue]
+  {
+    let call = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet)
+
+    await settled(call)
+
+    return call.fields
+  }
+
+  /// Catches a chosen file that fails and still ends a program's wait as superseded. The program's
+  /// image stays on screen, so its pending wait stays pending.
+  func testAFailedChosenOpenNeverSupersedesAProgramsPendingWait() async throws {
+    let bad = try ImageFixtures.write(damagedPNG, named: "bad.png", in: folder)
+    let (applet, _) = pane()
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let step = try XCTUnwrap(applet.remote.begin(.step, wanted: "zzz.png"))
+
+    applet.loadingName = "zzz.png"
+
+    await applet.replaceSource(withDropped: bad).value
+
+    XCTAssertNil(applet.remote.table.entry(step)?.outcome, "the chosen open ended a program's wait")
+    XCTAssertEqual(applet.shot?.name, "a.png")
+  }
+
+  /// Catches a failed show redacted against the image on screen instead of the file that failed.
+  /// The user's image outside the caller's scope is on screen. The caller's own file in its scope
+  /// fails, and the caller is told why, as it would be for an empty pane.
+  func testAFailedShowIsRedactedAgainstTheCallersScopeForTheFileThatFailed() async throws {
+    let (applet, _) = pane()
+    let elsewhere = outside.appendingPathComponent("o.png")
+
+    try applet.replaceSource(with: elsewhere, startDirectory: outside.path)
+
+    let shown = await Harness.eventually { applet.phase == .showing }
+
+    XCTAssertTrue(shown)
+
+    let reply = try await run("show", ["path": .string(path("notes.txt"))], to: applet)
+
+    XCTAssertEqual(reply["state"], .string("failed"))
+    XCTAssertEqual(reply["code"], .string("not-an-image"))
+    XCTAssertEqual(applet.shot?.name, "o.png")
+  }
+
   // MARK: Handles
 
   /// Catches a pane that fills with running handles, and a wait that never answers. A newer show

@@ -72,10 +72,10 @@ public final class ImageHelperServer: @unchecked Sendable {
       case .ping(let nonce):
         _ = try? socket.send(HelperMessage.pong(nonce: nonce).frame())
 
-      case .open(let source):
+      case .open(let source, let keeping):
         let descriptor = socket.takeDescriptor()
 
-        queue.async { [self] in open(source: source, descriptor: descriptor) }
+        queue.async { [self] in open(source: source, keeping: keeping, descriptor: descriptor) }
 
       case .decode(let request, let source, let maxPixel, let frame):
         queue.async { [self] in
@@ -109,16 +109,20 @@ public final class ImageHelperServer: @unchecked Sendable {
     used.removeAll { $0 == source }
   }
 
-  private func remember(_ source: UInt32) {
+  /// Marks `source` as used last, and drops the sources used longest ago past the limit. The one
+  /// named by `keeping` is never dropped, and neither is `source` itself.
+  private func remember(_ source: UInt32, keeping: UInt32 = 0) {
     used.removeAll { $0 == source }
     used.append(source)
 
-    while used.count > ImageProtocol.retainedSources, let oldest = used.first {
+    while used.count > ImageProtocol.retainedSources,
+      let oldest = used.first(where: { $0 != keeping && $0 != source })
+    {
       forget(oldest)
     }
   }
 
-  private func open(source: UInt32, descriptor: Int32?) {
+  private func open(source: UInt32, keeping: UInt32, descriptor: Int32?) {
     forget(source)
 
     guard let descriptor else {
@@ -132,7 +136,7 @@ public final class ImageHelperServer: @unchecked Sendable {
       #if DEBUG
         if let kind = FaultInjection.fault(in: mapping.data) {
           faults[source] = kind
-          remember(source)
+          remember(source, keeping: keeping)
           reply(.opened(SourceInfo(source: source, width: 100, height: 100, frameDelays: [0])))
           return
         }
@@ -140,7 +144,7 @@ public final class ImageHelperServer: @unchecked Sendable {
 
       let image = try OpenedImage(mapping: mapping, sourceID: source)
       opened[source] = image
-      remember(source)
+      remember(source, keeping: keeping)
       reply(.opened(image.info))
     } catch let error as SourceFailure {
       reply(.failure(request: 0, kind: kind(of: error), text: error.text))

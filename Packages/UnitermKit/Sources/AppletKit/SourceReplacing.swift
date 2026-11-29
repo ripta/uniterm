@@ -96,7 +96,8 @@ extension SourceReplacing {
     }
   }
 
-  func warnThatLoadFailed(_ file: URL, _ error: any Error) {
+  /// Posts the warning for a file that did not load. The pane keeps what it showed.
+  public func warnThatLoadFailed(_ file: URL, _ error: any Error) {
     host?.applet(
       self, post: .warning,
       text:

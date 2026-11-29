@@ -77,7 +77,56 @@ The row's base is "Mark UTERM-047 implemented and move its finished row to histo
 
 ## UTERM-070 M2
 
-Not started.
+### What was built
+
+- The image viewer opens a chosen, dropped, sent, or `show`n file beside the shown one in its decoder helper, at
+  display priority, and swaps at the first decoded frame. A folder swaps once its scan finds a first image, and a
+  folder with no images fails.
+- The helper's open message names a source to keep. The helper and the client both drop the oldest source other than
+  that one, so an aside open never evicts the shown image. The wire is at version 0 and changed in place.
+- A helper crash or timeout during an aside load keeps the shown image and reports the new file's failure. The pane
+  then reopens its shown file in a fresh helper, so zoom tiles still arrive.
+- An aside load whose source the helper no longer holds fails at once, and one waiting on the helper ends at twice the
+  helper's time bound. "Opening <file>" always clears.
+- A `show` loads aside too. A failed `show` keeps the old image, and its `wait` reports `failed`, redacted by the
+  failed file's own scope. A pending `show` handle never settles as shown with the old image. A failed aside `show`
+  fails only its own handle, and a superseded one says nothing.
+
+### Best guesses
+
+- A failed `show` posts the warning a drop posts, so the user sees why the image stayed. Tagged as an addition.
+- A pane with no image still loads aside. A failure there is a status bar warning, and the pane stays empty.
+- The aside decode takes the helper's waiting slot only when it is empty or holds a prefetch. A displaced aside decode
+  is asked again at the next answer.
+- A folder is scanned twice: once to find the first image, and again by the pane after the commit.
+
+### Review
+
+- Reviewer: handles settle once, redaction uses the failed file's scope, and M1's contract is used, not bypassed.
+  - Fixed, the complete option: the build had amended the check "The shown source is never evicted for it" to a
+    weaker text, since the helper's source cache dropped its oldest entry. Nothing ruled out the fix. The open message
+    now names the source to keep, and the check's text is restored. The new client and server tests failed with the
+    keep rule disabled.
+  - PLAUSIBLE, confirmed and fixed: after a helper loss during an aside load, zoom tiles stopped on the kept image.
+    `testAHelperLostDuringAnAsideLoadLeavesTheShownImageAbleToZoom` failed first.
+  - PLAUSIBLE, confirmed and fixed: an aside load whose source left the helper never ended.
+    `testAnAsideLoadFailsWhenTheHelperNoLongerHoldsItsSource` and
+    `testAnAsideLoadWaitingOnTheHelperEndsAtItsTimeBound` failed first.
+  - PLAUSIBLE, confirmed and fixed: a failed `show` superseded before its report still warned.
+    `testAShowThatFailedAndWasSupersededBeforeItsReportSaysNothing` failed with the warning.
+  - Fixed: test cost notes on the real-time helper tests, the addition tag, and As built wrapping.
+  - The "fails on today's code" tests were run against the old viewer and failed on behavior, not compilation.
+- adr-impact: consistent with ADR-07, ADR-08, ADR-10, ADR-11, ADR-13, and ADR-14. The helper ships with the app, so
+  its messages fall under ADR-13 P6. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package`: 3948 tests, 10 skipped, 0 failures, after the fixes.
+- `caffeinate -dimsu make test-app-select` on `ImageViewerUITests` and `FileOpenUITests` before the review fixes: 23
+  tests, 0 failures. The script-driven `show` capture shows the image with its folder count.
+- The same UI classes after the review fixes: 23 tests, 0 failures.
+- `make test-helper-sandbox` passes after the helper's open message changed.
 
 ## UTERM-070 M3
 
