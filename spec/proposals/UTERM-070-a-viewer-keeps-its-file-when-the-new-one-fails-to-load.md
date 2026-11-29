@@ -724,6 +724,9 @@ DataViewerUITests and FileOpenUITests.
   so the user's latest choice wins and the restore runs only if the choice fails. A table's popovers close when it
   gives up the screen. A controller's read scope is checked against the file on screen, as the title and folder it is told
   follow that file. (autonomous)
+- 2026-11-29: The queue row "UTERM-070 M1-M5" was split. M1-M4 are built and their row moved to history. M5 is the
+  user's own check in the running app, so it stays queued as "UTERM-070 M5" until the user reports it. The proposal
+  stays accepted until then. (autonomous, run best guess)
 
 ## References
 
