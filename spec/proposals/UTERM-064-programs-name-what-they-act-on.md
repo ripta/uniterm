@@ -1,6 +1,6 @@
 # UTERM-064: Programs Name What They Act On
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
 **Updated:** 2026-11-28
 
