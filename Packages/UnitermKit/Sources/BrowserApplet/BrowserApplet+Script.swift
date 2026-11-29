@@ -250,7 +250,11 @@ extension BrowserApplet {
         switch raw[range.upperBound...].prefix(while: { $0.isLetter }) {
         case "unavailable":
           return Self.error(
-            "refused", "this page loaded before the controller owned the tab. Load it again")
+            "refused",
+            "this page loaded before the controller owned the tab, so a page-world script can return"
+              + " only a string, number, boolean, or null here. Return a primitive, such as"
+              + " JSON.stringify(...) of the data. Or use the isolated world. Or reload the page,"
+              + " which needs browser navigation.")
         case "deep": return refusal(ScriptResult.Failure.tooDeep)
         case "large": return refusal(ScriptResult.Failure.tooLarge)
         case "cycle":

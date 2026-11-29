@@ -30,6 +30,25 @@ final class BrowserHostilePageTests: XCTestCase {
         </script>
         """)
 
+    case "/patched":
+      return Pages.page(
+        "Patched",
+        """
+        <script>
+        String.prototype.concat = function () { return {}; };
+        String.prototype.toString = function () { return {}; };
+        String.prototype.valueOf = function () { return {}; };
+        Number.prototype.toString = function () { return {}; };
+        Number.prototype.valueOf = function () { return {}; };
+        Boolean.prototype.valueOf = function () { return {}; };
+        Object.prototype.valueOf = function () { return {}; };
+        Object.prototype.toString = function () { return {}; };
+        Object.defineProperty(String.prototype, 'length', { get: function () { return 0; } });
+        Symbol.toPrimitive = Symbol.iterator;
+        JSON.stringify = function () { return {}; };
+        </script>
+        """)
+
     default:
       return Pages.page(String(request.path.dropFirst()).uppercased())
     }
@@ -162,5 +181,131 @@ final class BrowserHostilePageTests: XCTestCase {
       """, world: "isolated")
 
     XCTAssertEqual(outcome, .text("{}"))
+  }
+
+  // MARK: A document the controller did not own when it loaded
+
+  /// Loads `path` as a user would, hands the tab to the controller afterwards, and runs `source` in
+  /// the page world. The document has no copier, since the copier is defined at document start.
+  /// A second script then checks that the app still runs.
+  private func runOnPreOwned(_ source: String, path: String = "/a", title: String = "A")
+    async throws
+    -> ControllerDriver.Outcome
+  {
+    let harness = try await BrowserHarness.make(hosting: .window, handler: Self.pages)
+    defer { harness.stop() }
+
+    await harness.load(path, expecting: title)
+
+    let driver = ControllerDriver(harness)
+
+    harness.applet.tabOwners[harness.tab.id] = driver.grant
+
+    let reference = harness.tab.id.replyText
+    let outcome = try await driver.outcome(
+      of: try driver.run(source, on: reference, world: "page", kind: .driver), on: reference,
+      kind: .driver)
+    let after = try await driver.outcome(
+      of: try driver.run("return 'alive'", on: reference, world: "page", kind: .driver),
+      on: reference, kind: .driver)
+
+    XCTAssertEqual(after, .text("\"alive\""), "the app did not survive: \(source)")
+
+    return outcome
+  }
+
+  private func refusedMessage(_ outcome: ControllerDriver.Outcome) -> String? {
+    guard case .error(.object(let error)) = outcome, case .string(let kind)? = error["kind"],
+      kind == "refused", case .string(let message)? = error["message"]
+    else { return nil }
+
+    return message
+  }
+
+  /// Catches a page-world run that is refused outright on a document that loaded before the
+  /// controller owned the tab, though its result is a primitive that needs no copier.
+  func testAPrimitiveResultOnAPreOwnedDocumentArrivesWhole() async throws {
+    let cases: [(String, String)] = [
+      ("return 'caf\\u00e9 \"quoted\"'", #""café \"quoted\"""#),
+      ("return 42", "42"),
+      ("return 1.5e300", "1.5e+300"),
+      ("return true", "true"),
+      ("return false", "false"),
+      ("return null", "null"),
+      ("return undefined", "null"),
+      ("return NaN", #""NaN""#),
+      ("return -Infinity", #""-Infinity""#),
+      ("return ''", #""""#),
+    ]
+
+    for (source, expected) in cases {
+      let outcome = try await runOnPreOwned(source)
+
+      XCTAssertEqual(outcome, .text(expected), source)
+    }
+  }
+
+  /// Catches a pre-owned run that hands WebKit an object. The page's own copier cannot be trusted
+  /// there, so an array, an object, a Date, a Proxy, and a wrapper object are all refused with a
+  /// message that names the way out.
+  func testAnObjectResultOnAPreOwnedDocumentIsRefusedWithTheWayOut() async throws {
+    for source in [
+      "return [1]", "return { a: 1 }", "return new Date(0)", "return new Proxy({}, {})",
+      "return new String('x')", "return new Number(1)", "return function () {}",
+      "return Symbol('s')", "return 10n",
+    ] {
+      let outcome = try await runOnPreOwned(source)
+      let message = try XCTUnwrap(refusedMessage(outcome), "\(source): \(outcome)")
+
+      XCTAssertTrue(message.contains("loaded before the controller owned the tab"), message)
+      XCTAssertTrue(message.contains("JSON.stringify"), message)
+      XCTAssertTrue(message.contains("isolated"), message)
+      XCTAssertTrue(message.contains("browser navigation"), message)
+    }
+  }
+
+  /// Catches a primitive path that trusts a page's replaced builtins, or that is fooled into
+  /// passing an object. The page replaced every conversion the path could reach, and every
+  /// hostile result still comes back as a primitive or a refusal.
+  func testAHostilePreOwnedPageCannotCrashTheAppOrPassAnObject() async throws {
+    let primitive = try await runOnPreOwned("return 'plain'", path: "/patched", title: "Patched")
+
+    XCTAssertEqual(primitive, .text(#""plain""#))
+
+    let number = try await runOnPreOwned("return 7", path: "/patched", title: "Patched")
+
+    XCTAssertEqual(number, .text("7"))
+
+    for source in [
+      "return new String('x')",
+      "return new Proxy({}, { get: function () { return {}; } })",
+      "return new Proxy(function () {}, {})",
+      "return { toString: function () { return 'x'; }, valueOf: function () { return 1; } }",
+      "var o = {}; o.self = o; return o",
+      "return Object(1n)",
+    ] {
+      let outcome = try await runOnPreOwned(source, path: "/patched", title: "Patched")
+
+      XCTAssertNotNil(refusedMessage(outcome), "\(source): \(outcome)")
+    }
+
+    let hostile = try await runOnPreOwned(
+      "return new String('x')", path: "/hostile", title: "Hostile")
+
+    XCTAssertNotNil(refusedMessage(hostile))
+  }
+
+  /// Catches a string past the result limit that the primitive path lets through. The bound is the
+  /// one the copier enforces.
+  func testAStringPastTheLimitOnAPreOwnedDocumentIsRefused() async throws {
+    let outcome = try await runOnPreOwned("return 'x'.repeat(20000000)")
+
+    XCTAssertEqual(
+      outcome,
+      .error(
+        .object([
+          "kind": .string("refused"),
+          "message": .string("the result is larger than a result may be"),
+        ])))
   }
 }

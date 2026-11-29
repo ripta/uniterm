@@ -22,6 +22,10 @@ enum ScriptResult {
   /// object, so WebKit converts nothing the page built. A lone surrogate reaches Swift as U+FFFD,
   /// and that is the fixed rule in both text forms.
   static func value(fromJSON object: Any?) throws(Failure) -> ResultValue {
+    if let text = object as? String, text.hasPrefix(ScriptWrapper.primitivePrefix) {
+      return try primitive(String(text.dropFirst(ScriptWrapper.primitivePrefix.count)))
+    }
+
     guard let text = object as? String, let data = Self.repairingSurrogates(in: text),
       let parsed = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     else { throw .unsupported }
@@ -29,6 +33,31 @@ enum ScriptResult {
     var budget = maxValues
 
     return try walk(parsed, depth: 0, budget: &budget)
+  }
+
+  /// Reads the text a run wrote on a document with no copier, after its prefix. NaN and the
+  /// infinities read as the copier writes them, which is as strings.
+  private static func primitive(_ text: String) throws(Failure) -> ResultValue {
+    switch text.first {
+    case "z": return .null
+
+    case "b": return .bool(text == "b1")
+
+    case "s": return .string(String(text.dropFirst()))
+
+    case "n":
+      let digits = String(text.dropFirst())
+
+      switch digits {
+      case "NaN", "Infinity", "-Infinity": return .string(digits)
+      default:
+        guard let number = Double(digits), number.isFinite else { throw .unsupported }
+
+        return .number(number)
+      }
+
+    default: throw .unsupported
+    }
   }
 
   /// The text as UTF-8, with each lone surrogate escape written as U+FFFD. JSON text from the page's
@@ -156,6 +185,12 @@ enum ScriptWrapper {
   static let refusalPrefix = "uniterm-result:"
   static let frameChanged = "uniterm-frame:changed"
 
+  /// Starts the text a page-world run returns on a document that has no copier. The copier's own
+  /// JSON text never starts with a letter other than the words `true`, `false`, and `null`, so the
+  /// prefix cannot be mistaken for it. After it come one tag letter and the value as text: `z` for
+  /// null or undefined, `b0` or `b1`, `n` and a number, or `s` and the string.
+  static let primitivePrefix = "uniterm-primitive:"
+
   /// The source of a function that returns the copier. It runs once per document in the page world,
   /// at document start, and once per call in the isolated world.
   static let copierFactory = """
@@ -278,6 +313,8 @@ enum ScriptWrapper {
     let copier =
       world == .page ? "window['\(copierName)']" : copierFactory
 
+    let withoutCopier = world == .page ? primitiveFallback(resultLimit: resultLimit) : ""
+
     return """
       if (typeof __uniterm_token === 'string' && window.unitermFrameToken !== __uniterm_token) {
         throw '\(frameChanged)';
@@ -289,9 +326,41 @@ enum ScriptWrapper {
       \(source)
       })();
       var __uniterm_copy = \(copier);
-      if (typeof __uniterm_copy !== 'function') { throw '\(refusalPrefix)unavailable'; }
+      if (typeof __uniterm_copy !== 'function') {
+      \(withoutCopier)
+      }
       return __uniterm_copy(
         __uniterm_value, \(resultLimit), \(ResultText.maxDepth), \(ScriptResult.maxValues));
       """
+  }
+
+  /// What a page-world run does on a document with no copier, which is a document that loaded
+  /// before the controller owned the tab. The copier's builtins were captured before any page
+  /// script ran, and there is nothing like that to lean on here.
+  ///
+  /// So the run touches no builtin the page can replace. It tests the result with `typeof`, which
+  /// no page code can change. It joins a primitive to a tag with `+`, which converts a primitive
+  /// without calling a method. It reads `length` only on a primitive string, whose length the page
+  /// cannot patch. A wrapper object such as `new String` and a Proxy are objects to `typeof`, so
+  /// they are refused. The call returns a string it built, and never a page object.
+  private static func primitiveFallback(resultLimit: Int) -> String {
+    """
+        var __uniterm_kind = typeof __uniterm_value;
+        if (__uniterm_value === null || __uniterm_kind === 'undefined') {
+          return '\(primitivePrefix)z';
+        }
+        if (__uniterm_kind === 'boolean') {
+          return '\(primitivePrefix)' + (__uniterm_value ? 'b1' : 'b0');
+        }
+        if (__uniterm_kind === 'number') {
+          if (__uniterm_value === 0 && 1 / __uniterm_value < 0) { return '\(primitivePrefix)n-0'; }
+          return '\(primitivePrefix)n' + __uniterm_value;
+        }
+        if (__uniterm_kind === 'string') {
+          if (__uniterm_value.length > \(resultLimit)) { throw '\(refusalPrefix)large'; }
+          return '\(primitivePrefix)s' + __uniterm_value;
+        }
+        throw '\(refusalPrefix)unavailable';
+    """
   }
 }

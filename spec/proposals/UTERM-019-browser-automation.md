@@ -451,6 +451,11 @@ world instead. (autonomous)
 
 - The choice has exactly two values, isolated or page. A script cannot name a world, so it can never reach uniterm's
   own worlds, such as the unsent-input tracker's. The frame reporter runs in the controller world, per "Frames".
+- The page world needs a copier that a document-start script defines, so it is whole only on a document that loaded
+  after the controller owned the tab. On a document that loaded before, a page-world call can return a string, number,
+  boolean, null, or undefined. Any other result is refused, with a message that names the primitive, the isolated
+  world, and a reload as the ways out. The call reads nothing a page can replace. Amended 2026-11-29; see Decision
+  Log.
 - One isolated world serves every controller. A tab belongs to one controller for one live grant, so no two runs
   script the same document.
 
@@ -1063,6 +1068,10 @@ Amended 2026-11-29; see Decision Log.
 - A report forged by controller code cannot change another frame's ID or token, or push events past the caps
 - A page-world run-script on a frame whose origin changed, or whose origin is opaque, returns a structured error. Its
   origin read uses a value page script cannot override
+- A page-world run-script on a document that loaded before the controller owned the tab returns a string, number,
+  boolean, or null correctly, and refuses any object result with a message that names the ways out. A page that
+  replaced its builtins, or returns a Proxy or a `new String`, never crashes the app or passes an object, and the app
+  still runs the next script
 - PDF, find, and cookie handles count toward the per-tab handle cap
 - Serializing a script's result happens off the main thread
 - A result whose UTF-8 text crosses a chunk boundary inside a multi-byte character arrives whole
@@ -1225,6 +1234,11 @@ Amended 2026-11-29; see Decision Log.
 - The UI classes reached are `ControllerConsentUITests`, `BrowserRemoteUITests`, `BrowserUITests`, and
   `MarkerUITests`. No UI test shows the dialog card with a controller note, or the browser script sheet, so neither
   was seen on screen.
+- A page-world run on a document that loaded before the controller owned the tab has no copier, since the copier is
+  defined at document start. Such a run returns a primitive result as a tagged string that the app reads, and refuses
+  every other result. The run tests the result with `typeof`, joins it to a tag with `+`, and reads `length` only on a
+  primitive string, so it calls nothing the page can replace. The string bound is the copier's. A page-defined function
+  under the copier's random name on such a document would be called, as before, since the name is secret.
 - See the Decision Log entry of 2026-11-29 from M3 for the amendments.
 
 ### M4: Capture and page settings
@@ -1757,6 +1771,12 @@ Amended 2026-11-27; see Decision Log.
     left, since the back-forward cache can restore it. The marker follows the main document on screen, by the token its
     reporter made. A post-result page counts as scripted for the marker, so it keeps the marker and gets it back from
     the cache. The check's "scripted history entry" is read as that document. (autonomous)
+  - Amended "Content world" and added an M3 check. The text said the page world stays available on request, and said
+    nothing of a document that loaded before the controller owned the tab. Such a document has no copier, and every
+    page-world run on it was refused with "Load it again", which a script holding browser script but not browser
+    navigation cannot do. A page-world run there now returns a primitive and refuses an object, and the message names
+    the ways out. Before, such a run was refused whatever its result. Returning an object there would mean trusting
+    page globals or handing WebKit a page object, so the object result stays refused. (autonomous, addition)
 
 ## References
 

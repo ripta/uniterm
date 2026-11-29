@@ -51,8 +51,8 @@ are DONE, and UTERM-019 M1-M2 finished earlier in this run.
 - The exec hold keys on the command name `read-result`, so it covers member commands.
 - A tab counts as scripted if any document it loaded during the run was scripted, which over-rebuilds and never
   under-rebuilds.
-- A page-world run on a document that loaded before the controller owned the tab has no copier, and is refused with a
-  message to load the page again.
+- A page-world run on a document that loaded before the controller owned the tab has no copier. The first build
+  refused it outright. The row review changed that: see below.
 
 ### Review
 
@@ -89,3 +89,30 @@ are DONE, and UTERM-019 M1-M2 finished earlier in this run.
 
 - The dialog card's controller note and the browser script sheet have no UI test, and have not been seen on screen.
 - A real Ctrl-C during `await-result`. The tests drive the interrupt through the host callback.
+
+## Row review
+
+The range runs from "Move UTERM-019 M1-M2's finished row to history" to "Let a controller run JavaScript in its
+browser tabs, answer their dialogs, and leave no trace at run end". "File a bug: an unresolved host clears the
+browser's address bar" in that range is another session's. The fix is in "Let a page-world script on a page loaded
+before the controller return a primitive".
+
+- Reviewer: no regression of M1 or M2. The shared pieces UTERM-054 M5 and UTERM-055 M1 reuse are generic and
+  documented. The user's decisions and their Pending overrides are intact.
+  - CONFIRMED, fixed: the proposal promised the page world "stays available on request", but a page-world run on a
+    document that loaded before the controller owned the tab was refused, with a remedy the script might not hold
+    the power for. Such a run now returns a primitive result whole, tested only with `typeof` and `=== null` so the
+    page can replace nothing it relies on. An object is refused with a message naming a primitive such as
+    `JSON.stringify(...)`, the isolated world, or a reload that needs browser navigation. "Content world" is amended,
+    and M3 gains a check. The four new tests failed first, with 69 failures, and pass after.
+  - CONFIRMED, fixed: no test covered the no-copier branch. The new tests do, including a hostile page that patches
+    prototypes, `Symbol.toPrimitive`, and `JSON.stringify`.
+- adr-impact: no conflicts. The ADR-05 P4 bound on worker removal holds in the committed code.
+
+### Checks
+
+- `make fmt-check`, `make check`, and `make build` pass. `BrowserScriptTests` and `BrowserHostilePageTests` pass, 37
+  tests.
+- `caffeinate -dimsu make test-package`: 4196 tests, 3 failures, all in the known
+  `ProcessReaperTests.testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper` log-read flake, which passed alone.
+- The scoped UI classes passed alone after the screen-in-use runs. The full UI suite runs at the run's final review.
