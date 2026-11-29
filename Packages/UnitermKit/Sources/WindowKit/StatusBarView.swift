@@ -306,13 +306,17 @@ private final class SegmentView: NSStackView {
     addArrangedSubview(icon)
     addArrangedSubview(label)
 
-    // The message area takes the room that the other segments leave. They keep their own width.
+    // The message area takes the room that the other segments leave. They keep their own width,
+    // but never against the window: a resistance at or above the window's own size priority would
+    // hold the window wider than the pane tree's minimum. The bar's fit drops segments instead.
     let flexible = id == .message
+    let keepsWidth = NSLayoutConstraint.Priority(
+      NSLayoutConstraint.Priority.windowSizeStayPut.rawValue - 10)
     setContentHuggingPriority(flexible ? .defaultLow : .defaultHigh, for: .horizontal)
     setContentCompressionResistancePriority(
-      flexible ? NSLayoutConstraint.Priority(10) : .defaultHigh, for: .horizontal)
+      flexible ? NSLayoutConstraint.Priority(10) : keepsWidth, for: .horizontal)
     label.setContentCompressionResistancePriority(
-      flexible ? NSLayoutConstraint.Priority(10) : .defaultHigh, for: .horizontal)
+      flexible ? NSLayoutConstraint.Priority(10) : keepsWidth, for: .horizontal)
     label.setContentHuggingPriority(flexible ? .defaultLow : .defaultHigh, for: .horizontal)
 
     if flexible {
