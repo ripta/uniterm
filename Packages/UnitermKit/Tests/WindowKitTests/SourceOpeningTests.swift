@@ -38,8 +38,8 @@ private struct Unreadable: LocalizedError {
   var errorDescription: String? { "it is not readable" }
 }
 
-/// The pane-local Open that a viewer's command set declares, proven on a fixture applet because no
-/// viewer exists yet.
+/// The pane-local Open that a viewer's command set declares, proven on a fixture applet. The fixture
+/// isolates the contract from any one viewer, so each test scripts the load and the picker itself.
 @MainActor
 final class SourceOpeningTests: XCTestCase {
   private func scripted(_ answer: [URL], saw: @escaping (OpenPanelRequest) -> Void = { _ in })

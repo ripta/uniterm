@@ -304,11 +304,12 @@ None. Every question is settled.
 - `replaceSource(withChosen:)` awaits the viewer's aside load and posts the warning when it throws. A later choice
   supersedes an earlier one, which says nothing
 - A viewer that does not load aside yet keeps today's check before its replace, so the image, text, and data viewers
-  behave as today until their own milestones
+  behave as today until their own milestones. M4 converted the last one, so no viewer keeps a check now
 - A program's `send`, `show`, and `show-markdown` supersede a chosen swap still waiting, and stay synchronous. In a
   viewer that loads aside, a failed `send` leaves the last file whose load ended
 - A `send` into a viewer that does not load aside yet replaces at once, as today, until that viewer's milestone. The
-  pane's earlier sent file is freed right after that replace, as today
+  pane's earlier sent file is freed right after that replace, as today. M4 removed this state, since every viewer
+  loads a send aside
 - `replaceSource(withSent:)` returns its aside load's task at once, and `send` still answers `null` at once. The script
   host awaits the task off the reply path. A return frees the pane's earlier sent file. A throw or a cancel frees the
   new file
@@ -335,16 +336,16 @@ None. Every question is settled.
 
 **As built:**
 
-The shared contract is an aside load. A viewer that loads aside starts the load for a file and returns its task. The task
-returns at the commit point, throws why the file did not load, and throws a cancellation when a later load or a close
-supersedes it. A viewer that does not load aside answers nothing, and the chosen swap keeps today's check before its
-replace. The chosen swap is `async throws`, as the user decided. It awaits the task, throws the load's failure, and
-throws a cancellation when a later choice or a cancelled caller took its place. The pane's Open posts the warning from
-the thrown error, and a drop posts it through a sibling that starts the same swap, so each failure warns once. A send
-returns the same task, wrapped so that the warning posts once, from the pane's side, and only when the load was not
-superseded. A send into a map with unsaved edits asks the same discard question a replace always asked, and a declined
-question is a cancel that posts nothing. A send, a `show`, and a `show-markdown` cancel a chosen swap still
-waiting for its start directory. The image viewer's `show` has no test of that cancel.
+The shared contract is an aside load. A viewer that loads aside starts the load for a file and returns its task. The
+task returns at the commit point, throws why the file did not load, and throws a cancellation when a later load or a
+close supersedes it. A viewer that did not load aside answered nothing, and the chosen swap kept today's check before
+its replace until M4 converted the last viewer. The chosen swap is `async throws`, as the user decided. It awaits the
+task, throws the load's failure, and throws a cancellation when a later choice or a cancelled caller took its place. The
+pane's Open posts the warning from the thrown error, and a drop posts it through a sibling that starts the same swap, so
+each failure warns once. A send returns the same task, wrapped so that the warning posts once, from the pane's side, and
+only when the load was not superseded. A send into a map with unsaved edits asks the same discard question a replace
+always asked, and a declined question is a cancel that posts nothing. A send, a `show`, and a `show-markdown` cancel a
+chosen swap still waiting for its start directory. The image viewer's `show` has no test of that cancel.
 
 The script host keeps, for each pane, the file the pane shows and each file still loading. A return from a load frees the
 shown file and promotes the new one. A throw or a cancel frees the new one. A viewer that replaces at once frees the
@@ -355,9 +356,9 @@ The map reads and parses off the main thread through a seam the tests replace. I
 parse, reads whether the pane has edits then, and drops the answer when a later choice came first. It keeps the old
 document, pins, edits, and undo history until the commit, and a failure changes nothing. Its disk checker and its own
 load generation are separate, so a reload of the old file never drops the aside load. The aside load shows "Opening
-<file>" in the status bar until the commit or the failure. The map's own check is gone, and the shared default does
-nothing. A pane with no file to keep, such as a new pane from the router, still loads in place and shows its failure.
-The map's Clear File Pins supersedes an aside load, which is a guess. See the Decision Log.
+<file>" in the status bar until the commit or the failure. The map's own check is gone. The shared default did nothing
+until M4 removed it. A pane with no file to keep, such as a new pane from the router, still loads in place and shows its
+failure. The map's Clear File Pins supersedes an aside load, which is a guess. See the Decision Log.
 
 The map's check and its load shared one reader, so no file fails only at the load. The test the text first asked for
 cannot pass on the new code. See the Decision Log. UI tests for the coordinator: FileOpenUITests and MapViewerUITests.
@@ -392,7 +393,7 @@ The image viewer adopts the aside load. A file the user chooses, a drop, a scrip
 start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new pane, a restore, and a
 retry. The aside load finds and opens the file off the main thread, as the in-place load does. Nothing on screen, in the
 description, or in a pending command changes until the commit. The image viewer's own check is gone, so each chosen file
-is read once. The shared default for `checkSource` stays until the data viewer is converted.
+is read once. The shared default for `checkSource` stayed until M4 converted the data viewer and removed it.
 
 A single file commits at its first decoded frame. The helper opens it under a new aside role beside the shown source and
 decodes it at fit size under a new decode kind. The scheduler treats that kind like a still, so a zoomed pane decodes it,
@@ -454,7 +455,7 @@ warning is a guess. See the Decision Log. UI tests for the coordinator: ImageVie
 The text viewer adopts the aside load. A file the user chooses, a drop, a file a program sends, and a program's
 `show-markdown` all start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new
 pane, a restore, a reload, and a file-watch change. The text viewer's own check is gone, so each chosen file is read
-once. The shared default for `checkSource` stays until the data viewer is converted.
+once. The shared default for `checkSource` stayed until M4 converted the data viewer and removed it.
 
 Nothing on screen, in the description, or in a pending command changes until the commit. A file loads off the main
 thread the way the in-place load does, under its own watch on the new file. The watch starts before the read, and a
@@ -557,12 +558,12 @@ aside load for every replace, a sent file included. The drop sibling stays, sinc
 chosen swap still asks whether a later choice took its place before it reports a failure, since a load that failed
 before the later choice started can otherwise warn for a choice that no longer stands.
 
-A table's popovers close when another table takes the screen from it, whether the new table takes it or a swap back returns it. A restored pane
-that has not started takes a choice as the latest choice. A start that arrives while the choice loads waits for it. The
-restore then runs only when the choice leaves the pane on its old file. A program that reads the pane through its read
-scope is told about the file on screen, so the pane's listing follows the new table at its first rows and the old one
-when it swaps back. Nothing grants read access from it. UI tests for the coordinator: DataViewerUITests and
-FileOpenUITests.
+A table's popovers close when another table takes the screen from it, whether the new table takes it or a swap back
+returns it. A restored pane that has not started takes a choice as the latest choice. A start that arrives while the
+choice loads waits for it. The restore then runs only when the choice leaves the pane on its old file. A program that
+reads the pane through its read scope is told about the file on screen, so the pane's listing follows the new table at
+its first rows and the old one when it swaps back. Nothing grants read access from it. UI tests for the coordinator:
+DataViewerUITests and FileOpenUITests.
 
 ### M5: The user's check
 

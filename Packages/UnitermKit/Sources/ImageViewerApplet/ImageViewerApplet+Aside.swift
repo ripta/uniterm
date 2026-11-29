@@ -119,6 +119,8 @@ extension ImageViewerApplet {
   ) -> AsideLoad {
     supersedeAside()
 
+    guard !closed else { return Task { throw CancellationError() } }
+
     let job = ImageAside(
       generation: asideGeneration, file: file, startDirectory: startDirectory, handle: handle)
 

@@ -399,6 +399,8 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     aside?.cancel()
     asideGeneration += 1
 
+    guard !closed else { return Task { throw CancellationError() } }
+
     let generation = asideGeneration
 
     openingFile = file

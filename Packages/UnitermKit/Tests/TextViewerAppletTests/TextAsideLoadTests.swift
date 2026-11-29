@@ -96,6 +96,31 @@ final class TextAsideLoadTests: XCTestCase {
     view.receive(["kind": "failed", "reason": reason, "generation": view.generation])
   }
 
+  /// Catches a closed pane that still starts an aside load, which sets aside state, refreshes the
+  /// pane, and holds a document. The load throws a cancellation and starts nothing.
+  func testAClosedPaneStartsNoAsideLoad() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("one.pdf", DocumentFixtures.pdf(pages: ["one"]))
+    let host = RecordingHost()
+    let applet = pane(scratch, host: host)
+
+    applet.close()
+
+    let load = applet.beginAsideLoad(of: file, startDirectory: scratch.url.path)
+
+    XCTAssertNil(applet.aside)
+
+    do {
+      try await load.value
+      XCTFail("a closed pane's load committed")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a closed pane's load failed instead of cancelling: \(error)")
+    }
+
+    XCTAssertTrue(host.sent.filter { $0.level == .warning }.isEmpty, "\(host.sent)")
+  }
+
   // MARK: Failures keep the old document
 
   /// Catches a PDF the chosen file replaces the shown PDF with when it cannot be read, and a sent

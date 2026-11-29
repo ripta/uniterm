@@ -333,4 +333,30 @@ final class ImageAsideLoadTests: XCTestCase {
     try assertStillShows(applet, next, size: "80 \u{00D7} 40")
     XCTAssertTrue(warnings(host, mentioning: "slow.png").isEmpty, "\(host.sent)")
   }
+
+  /// Catches a closed pane that still starts an aside load, which sets aside state, refreshes the
+  /// pane, and starts a decode. The load throws a cancellation and starts nothing.
+  func testAClosedPaneStartsNoAsideLoad() async throws {
+    let (applet, host, _) = try await paneShowing()
+    let next = try ImageFixtures.write(
+      ImageFixtures.png(width: 80, height: 40), named: "next.png", in: folder)
+
+    applet.close()
+
+    let load = applet.beginAsideLoad(of: next, startDirectory: folder.path)
+
+    XCTAssertNil(applet.aside)
+    XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Opening") })
+
+    do {
+      try await load.value
+      XCTFail("a closed pane's load committed")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a closed pane's load failed instead of cancelling: \(error)")
+    }
+
+    XCTAssertNil(applet.aside)
+    XCTAssertTrue(host.sent.filter { $0.level == .warning }.isEmpty, "\(host.sent)")
+  }
 }

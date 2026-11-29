@@ -699,4 +699,30 @@ final class DataAsideLoadTests: XCTestCase {
     XCTAssertEqual(rig.script.reads(of: "a.csv"), 1)
     XCTAssertEqual(rig.applet.title, "b.csv")
   }
+
+  /// Catches a closed pane that still starts an aside load, which sets aside state, refreshes the
+  /// pane, and holds a table. The load throws a cancellation and starts nothing.
+  func testAClosedPaneStartsNoAsideLoad() async throws {
+    let rig = try await rig()
+    let new = try choose("b.csv", "x\n1\n2\n", in: rig)
+    let applet = rig.applet
+
+    applet.close()
+
+    let load = applet.beginAsideLoad(of: new, startDirectory: new.deletingLastPathComponent().path)
+
+    XCTAssertNil(applet.aside)
+    XCTAssertFalse(applet.segments.contains { ($0.text ?? "").hasPrefix("Loading") })
+
+    do {
+      try await load.value
+      XCTFail("a closed pane's load committed")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a closed pane's load failed instead of cancelling: \(error)")
+    }
+
+    XCTAssertEqual(rig.script.reads(of: "b.csv"), 0)
+    XCTAssertTrue(rig.host.sent.filter { $0.level == .warning }.isEmpty, "\(rig.host.sent)")
+  }
 }

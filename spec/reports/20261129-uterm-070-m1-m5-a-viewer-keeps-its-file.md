@@ -238,3 +238,41 @@ The row's base is "Mark UTERM-047 implemented and move its finished row to histo
 - `proposals.py check` reports only the four Pending overrides in UTERM-047 and UTERM-061.
 - `make test-app-select` on `DataViewerUITests` and `FileOpenUITests` could not start, three times: "Authentication
   canceled. System authentication is running." The UI classes run at the row review instead.
+
+## Row review
+
+The range runs from "Mark UTERM-047 implemented and move its finished row to history" to "Keep a data pane's table
+when a chosen or sent file fails to load, and drop the pre-swap check". The fixes are in "Guard every viewer's aside
+load on a closed pane, and bring UTERM-070's text up to date".
+
+- Reviewer: no correctness or security defect across the four viewers. The user's `async throws` chosen swap holds,
+  each failure warns once, the sent-file lifecycle frees each file once, and the image wire change is in place at
+  version 0. The map and data viewer read in-process with no time bound, as before. A later choice or a close ends
+  them.
+  - Fixed: M1, M2, and M3 text still described the fallback for viewers that did not load aside, which M4 removed.
+    Each now says M4 removed it, so every As built agrees with the final code.
+  - Fixed: the image viewer and the map started an aside load on a closed pane, where the data and text viewers
+    refused. All four now refuse. `testAClosedPaneStartsNoAsideLoad` in each viewer failed without its guard.
+  - Fixed: a long `SourceSwap` comment, a stale fixture comment, and an unwrapped As built paragraph.
+  - Fixed: the bug this proposal fixes, `20261127-chosen-open-check-misses-full-load-failures`, is marked fixed, with
+    M5 noted as the user's pending check.
+- adr-impact: no conflicts with ADR-04, ADR-05, ADR-07, ADR-08, ADR-10, ADR-11, ADR-13, ADR-14, or ADR-18. The image
+  helper's wire is internal, per `spec/declared-stable-versions.md`. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass. `caffeinate -dimsu make test-package`
+  passes after the fixes. `proposals.py check` reports only the four Pending overrides elsewhere.
+- The full `make test-app` could not start: "Authentication canceled. System authentication is running." The UI
+  classes for M3 ran and passed. M4's data viewer classes, and this row's full UI run, did not run.
+
+### Row split
+
+M5 is the user's own check. The row "UTERM-070 M1-M5" is split: "UTERM-070 M1-M4" moves to history, and
+"UTERM-070 M5" stays in the queue. UTERM-070 stays `accepted`.
+
+### Left to the user
+
+- M5: in the running app, open a good file in each of the four viewers, choose one that fails its full load, and
+  confirm the old file stays and the warning and opening segment read well.
+- The data viewer and file-open UI classes, and the full UI suite, once system authentication allows a UI run.

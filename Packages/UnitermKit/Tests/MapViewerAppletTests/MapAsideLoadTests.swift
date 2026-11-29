@@ -438,4 +438,29 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.filePinsShown.count, 2)
     XCTAssertTrue(warnings(pane, mentioning: "sent.geojson").isEmpty)
   }
+
+  /// Catches a closed pane that still starts an aside load, which sets aside state and tells the
+  /// host the pane changed. The load throws a cancellation and starts nothing.
+  func testAClosedPaneStartsNoAsideLoad() async throws {
+    let pane = try await pane()
+    let next = try write(pane, "b.geojson", label: "B")
+
+    pane.applet.close()
+
+    let changes = pane.host.changes
+    let load = pane.applet.beginAsideLoad(of: next, startDirectory: pane.scratch.url.path)
+
+    XCTAssertEqual(pane.host.changes, changes)
+
+    do {
+      try await load.value
+      XCTFail("a closed pane's load committed")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a closed pane's load failed instead of cancelling: \(error)")
+    }
+
+    XCTAssertEqual(pane.script.reads(of: "b.geojson"), 0)
+    XCTAssertTrue(warnings(pane, mentioning: "b.geojson").isEmpty)
+  }
 }

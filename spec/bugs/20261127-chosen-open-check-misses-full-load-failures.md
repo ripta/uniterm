@@ -1,6 +1,7 @@
 # A file that passes the open check but fails its full load still replaces the pane's old file
 
-**Status:** proposed; see `UTERM-070-a-viewer-keeps-its-file-when-the-new-one-fails-to-load.md`
+**Status:** fixed 2026-11-29
+**Fixed:** 2026-11-29
 **Estimate:** large; two non-trivial decisions. Which callers keep the old file, which changes the script contract for a
 script's `send`. How each viewer holds two loads at once.
 
@@ -62,3 +63,18 @@ Design calls:
 
 UTERM-062 plans to have every open into a viewer pane add a tab. A failed open then lands in a new tab and the old file
 stays in its own. That may close this bug for viewers with tabs, so the fix and that proposal should agree.
+
+## Fixed
+
+Fixed by UTERM-070 M1 to M4. Each viewer now loads a chosen, dropped, or sent file aside and swaps only once the load
+has committed, so the check that missed full-load failures is gone and each file is read once. A failed load keeps the
+old file and its saved description, and posts one warning. The four commits, one per viewer:
+
+- Keep a map's file when a chosen or sent file fails to load
+- Keep the shown image when a chosen, sent, or shown image fails to load
+- Keep a text pane's document when a chosen, sent, or shown file fails to load
+- Keep a data pane's table when a chosen or sent file fails to load, and drop the pre-swap check
+
+UTERM-070 M5 is the user's own hands-on check of the four viewers, and it is still pending. The proposal stays
+accepted until it is done. A script's `send` keeps the old source too, which settled the first design call. Each viewer
+holds its two loads in its own way, which settled the second.
