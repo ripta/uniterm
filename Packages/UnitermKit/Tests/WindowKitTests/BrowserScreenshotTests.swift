@@ -155,12 +155,14 @@ final class BrowserScreenshotTests: XCTestCase {
 
   /// Catches a clamped full page that reports plain success. The image is cut by a tiny limit, and
   /// the notice is a warning that says the page was too large to capture whole.
+  ///
+  /// The page is twice the limit at one pixel per point, so it is cut on a non-Retina runner too.
   func testAClampedFullPageCopyWarnsThatItWasCut() async throws {
     let (applet, _) = try addBrowser()
     _ = try await load(applet)
 
     applet.webCapture.maximumPixels = 40_000
-    applet.webCapture.contentSize = { _, done in done(CGSize(width: 100, height: 400)) }
+    applet.webCapture.contentSize = { _, done in done(CGSize(width: 100, height: 800)) }
 
     controller.dispatch(.copyFullPageScreenshot)
 
