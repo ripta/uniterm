@@ -154,3 +154,27 @@ dependencies.
 
 - The new Pending override on browser script's events.
 - A Ctrl-C typed into the REPL during `next-events`. The package tests cover the stop request, not a real key.
+
+## Row review
+
+The range runs from "Move UTERM-070 M1-M4's finished row to history, and queue M5 for the user's check" to "Let a
+controller wait for its browser tabs' page events and list their frames". "Stop the browser controller tests' web
+server once its shell is gone" in that range is another session's. The fixes are in "Count a stale reader's dropped
+events without walking the tab's whole history".
+
+- Reviewer: M1 and M2 fit together and honor the user's two decisions as written. The code moves only browser read to
+  edition 1, keeps the four kinds that grant nothing powerless, and lists only capabilities whose commands work. Later
+  milestones carry the checks that move each kind.
+  - PLAUSIBLE, fixed: counting a stale reader's dropped events walked every sequence number the tab had ever had, on
+    the main thread. Drops below the retained window are now counted arithmetically.
+    `testAStaleCursorLooksOnlyAtTheRetainedWindowOfDroppedKinds` examined 29,998 kinds before the fix and at most
+    8,192 after.
+  - Fixed: a stale Decision Log line about UTERM-054 M5, and two comment wraps.
+- adr-impact: consistent with ADR-05, ADR-07, ADR-08, ADR-11, ADR-13, ADR-14, and ADR-18. One item for M3: when browser
+  script moves to edition 1, its review text must name the frame and event coverage it unlocks, per ADR-14 P8 and P10.
+
+### Checks
+
+- Full `caffeinate -dimsu make test-app` on the row, with the user authorizing UI runs: 282 tests, 0 failures.
+- `make fmt-check`, `make check`, and `make build` pass after the fixes. The touched event classes pass, 42 tests.
+- `caffeinate -dimsu make test-package` after the fixes: 4083 tests, 10 skipped, 0 failures.

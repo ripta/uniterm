@@ -2530,9 +2530,11 @@ static int package_join(const char *base, const char *relative, char *out, size_
 
 /*
  * The one module path. `uniterm` and `uniterm/browser` are the bundled modules, and a packaged file
- * of either name is never read, since only a path that starts with ./ or ../ names a file. A path that starts with ./ or ../ is a
- * file of the package, as `<path>.janet` or `<path>/init.janet`. Anything else, such as a bare
- * name Janet would look for on its system path or an absolute path, finds nothing.
+ * of either name is never read.
+ *
+ * Only a path that starts with ./ or ../ names a file of the package, as `<path>.janet` or
+ * `<path>/init.janet`. Anything else finds nothing, such as a bare name Janet would look for on its
+ * system path or an absolute path.
  */
 static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);

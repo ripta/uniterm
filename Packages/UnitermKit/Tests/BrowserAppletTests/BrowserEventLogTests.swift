@@ -184,6 +184,43 @@ final class BrowserEventLogTests: XCTestCase {
     XCTAssertLessThanOrEqual(encoded.count, 63 * 1024)
   }
 
+  /// Catches a stale cursor that makes every wake and read walk each sequence number the tab ever
+  /// used. Sequence numbers rise for the tab's whole life, so the walk must stay inside the kinds
+  /// the log still keeps. A drop older than that window counts for every reader. The bound is on
+  /// kinds examined, not on time.
+  func testAStaleCursorLooksOnlyAtTheRetainedWindowOfDroppedKinds() {
+    var limits = BrowserEventLimits()
+    var log = BrowserEventLog()
+
+    limits.eventsPerTab = 2
+
+    let total = 30_000
+
+    for index in 0..<total {
+      let kind: BrowserEventKind = index < total - 9000 ? .navigationStarted : .navigationFinished
+
+      log.append(kind, ["url": .string("u")], limits: limits, runBytes: 0)
+    }
+
+    let dropped = total - 2
+
+    let everyone = log.scanDropped(after: 0, kinds: all)
+
+    XCTAssertEqual(everyone.count, dropped)
+    XCTAssertLessThanOrEqual(everyone.examined, 2 * 4096)
+
+    let finished = log.scanDropped(after: 0, kinds: [.navigationFinished])
+
+    XCTAssertEqual(finished.count, dropped)
+    XCTAssertLessThanOrEqual(finished.examined, 2 * 4096)
+
+    let started = log.scanDropped(after: 0, kinds: [.navigationStarted])
+
+    XCTAssertGreaterThanOrEqual(started.count, dropped - 2 * 4096)
+    XCTAssertLessThanOrEqual(started.count, dropped - 4096)
+    XCTAssertLessThanOrEqual(started.examined, 2 * 4096)
+  }
+
   /// Catches a reader that sees fewer kinds counting the drops it could not have seen. Events of a
   /// kind the reader may not see fall off, and only the visible ones are its loss.
   func testOnlyDropsOfKindsTheReaderMaySeeCountAsDropped() {

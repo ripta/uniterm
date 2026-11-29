@@ -219,9 +219,9 @@ enum ControllerReviewText {
     + "origins. An address may carry a token."
 
   /// What a review that asks for browser script, browser input, browser cookies, or pane capture says
-  /// in a build with no command that uses it. The sheet names no power the build lacks, so an approval made
-  /// now never covers the commands a later build adds. The milestone that builds a kind's commands
-  /// moves its edition and gives its sheet the full text.
+  /// in a build with no command that uses it. The sheet names no power the build lacks, so an
+  /// approval made now never covers the commands a later build adds. The milestone that builds a
+  /// kind's commands moves its edition and gives its sheet the full text.
   static func grantsNothingYet(_ kind: String) -> String {
     "\(kind) grants nothing in this uniterm, since no command uses it yet. A later uniterm that "
       + "adds one asks you again before this approval covers it."

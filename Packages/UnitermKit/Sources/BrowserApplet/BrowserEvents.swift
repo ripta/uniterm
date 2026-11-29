@@ -198,19 +198,36 @@ struct BrowserEventLog {
   /// How many events after `cursor` were dropped before the caller read them. Only a kind in
   /// `kinds` counts, since an event the caller may not see is not its loss.
   func dropped(after cursor: UInt64, kinds: Set<BrowserEventKind>) -> Int {
-    guard oldest > cursor + 1 else { return 0 }
+    scanDropped(after: cursor, kinds: kinds).count
+  }
+
+  /// The count behind `dropped`, and how many kinds it looked at to get it.
+  func scanDropped(after cursor: UInt64, kinds: Set<BrowserEventKind>) -> (
+    count: Int, examined: Int
+  ) {
+    guard oldest > cursor + 1 else { return (0, 0) }
+
+    let first = cursor + 1
 
     var count = 0
+    var examined = 0
 
-    for sequence in (cursor + 1)..<oldest {
-      if sequence < droppedBase {
-        count += 1
-      } else if kinds.contains(droppedKinds[Int(sequence - droppedBase)]) {
-        count += 1
+    // Drops older than the retained kinds count for every reader, so they need no walk.
+    if first < droppedBase {
+      count += Int(min(droppedBase, oldest) - first)
+    }
+
+    let start = max(first, droppedBase)
+
+    if start < oldest {
+      for sequence in start..<oldest {
+        examined += 1
+
+        if kinds.contains(droppedKinds[Int(sequence - droppedBase)]) { count += 1 }
       }
     }
 
-    return count
+    return (count, examined)
   }
 
   /// The events after `cursor` that `kinds` allows, as many as `limits` lets one reply carry. The

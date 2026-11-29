@@ -1608,7 +1608,8 @@ Amended 2026-11-27; see Decision Log.
     nothing in that build" until its milestone. A kind whose sheet says that now holds no command power either, so the
     sheet stays true where an applet's own table already names the kind. Browser script reads dialog and frame events in
     the applet's table, and the window gives it no power until M3. Each of M3, M5, and M6 gains the line that its kind
-    starts to hold power. UTERM-054 M5 owes the same for pane capture, and is not edited here. (autonomous, addition)
+    starts to hold power. UTERM-054 M5 owes the same for pane capture, and was amended in the same commit.
+    (autonomous, addition)
   - Amended M2. It gained the check that a run holding only browser script gets no events or frames in this build. No
     check was weakened.
   - Honored "Widened browser read and browser navigation", which the user decided. Browser read moved to edition 1 in
