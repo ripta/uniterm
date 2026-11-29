@@ -656,6 +656,10 @@ Amended 2026-11-03; see Decision Log.
   same inspection.
 - A screenshot of the real panel as a sheet over the window was looked at. Nobody has yet looked at the File menu, or
   at Open With's chooser, on screen.
+- On 2026-11-28 all eight M3 hand checks became UI tests in `FileOpenUITests`, plus
+  `BuiltInAppletsTests/testDocumentFilesRouteToTheTextViewer`. They found that a routed text viewer pane lost the
+  keyboard while its file loaded, fixed by "Keep a routed text viewer pane's focus through its file's load" and "Keep a
+  text viewer from taking the keyboard nobody asked it to take".
 
 ### M4: The path-reading power
 

@@ -210,6 +210,10 @@ None.
   still holds its line. The drag and the popover are covered in the package tests, since XCUITest cannot drag a map
   annotation reliably.
 - Left to the user: the look of the popover, the callout's Edit button, and a drag on a live map.
+- On 2026-11-28 the callout's Edit button and the editor popover became screenshot reviews, and the drag became
+  `MapViewerUITests/testDraggingAFilePinMovesItAsOneUndoStep` with package tests on the drag delegate. The UI test found
+  that Save left the Edited segment in the status bar, fixed by "Clear a map's Edited segment from the status bar when
+  it saves".
 
 ### M3: The pin sidebar
 
@@ -226,6 +230,8 @@ Amended 2026-11-05; see Decision Log.
   move to M4's checks.
 - A pin selected on the map is selected in the list without moving the map back.
 - Left to the user: the sidebar's look in both flavors.
+- On 2026-11-28 the pin list became `MapViewerUITests/testThePinListFiltersFollowsTheMapAndTakesTheFlavor` and a
+  screenshot review.
 
 ### M4: Scripts and the file layer
 

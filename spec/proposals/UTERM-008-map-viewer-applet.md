@@ -296,6 +296,8 @@ None.
 - The package tests cover the style commands, the palette appearance for every flavor, region settle, restore, and
   describe. The UI tests are built but not run by the implementer.
 - Left to the user: the look of the map in both flavors and all three styles.
+- On 2026-11-28 the three style-and-flavor hand checks were dropped. Existing tests prove the style and appearance
+  uniterm picks, and the tiles are MapKit's.
 
 ### M2: Pins from a file
 
@@ -386,6 +388,9 @@ None.
   A UI test through the pane's Open... was not written, because the File menu also lists the window's Open....
 - Left to the user: the look of pins and clusters in both flavors, the callout on selecting a pin, a drop onto the map
   view, and clustering in a live map.
+- On 2026-11-28 the pin look, the callout, and the cluster marker became screenshot reviews, and the callout's content
+  became UI assertions. MapKit's merging of markers was dropped as a check. A package test now drives the map's
+  drag-and-drop with a private pasteboard, so only the drag from Finder stays a hand check.
 
 ### M3: Pins from programs
 
@@ -486,6 +491,8 @@ None.
 - The UI test is built and not run by the implementer. It plants an exec map, approves the run in the Pending Requests
   panel, and reads the pin count from the map's accessibility value. Left to the user: how the program's pins and the
   "From an earlier run" callout look, and clustering across layers in a live map.
+- On 2026-11-28 the program pin look and the From an earlier run callout became screenshot reviews, and the relaunch
+  notice's text became a UI assertion. Clustering across layers was dropped as MapKit's behavior.
 
 ## Decision Log
 

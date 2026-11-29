@@ -385,6 +385,9 @@ None.
 - Window state lives on the window set. The layout persistence publishes the second-instance state there, so the app
   delegate needs no change. A narrow bar hides applet segments from the last one back, and the window's minimum width
   is unchanged. See Decision Log.
+- On 2026-11-28 the slot tooltips became `WindowSlotUITests` and a `StatusBarTests` package test, and the slots' look at
+  both edges and at the minimum width became screenshot reviews. A package test found that the bar held the window wider
+  than the pane tree's minimum, fixed by "Let a window shrink to its pane tree's minimum past a full status bar".
 
 ### M2: The queue
 
@@ -422,6 +425,9 @@ None.
 - A full test run hung once. Window closes in the package tests leave dispatch workers blocked in AppKit's animation
   loop, so the shared pool had none left for a later test. The leak predates this milestone and is not fixed here. The
   flood test uses its own threads.
+- On 2026-11-28 the history's keyboard loop became UI tests, and its filter and loss strip became UI tests and
+  screenshot reviews. An open history keeps a closed pane marked open, filed as
+  `spec/bugs/20261128-open-history-misses-a-pane-close.md` and held as an expected failure.
 
 ### M3: Detached panes and restore
 

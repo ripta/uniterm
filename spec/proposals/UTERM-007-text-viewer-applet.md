@@ -453,6 +453,9 @@ Superseded in part by UTERM-029; see Decision Log.
   message and `start()` shows no prompt of uniterm's own. The system's own consent dialog for a protected folder was
   not exercised.
 - Caps: see Decision Log.
+- On 2026-11-28 the embedded-picture checks for real RTF and Word files were dropped as hand checks. On macOS 26 the
+  system readers return no pictures from either format, which is the system's behavior. The UI tests keep the text-order
+  checks against the reader's own result.
 
 ### M2: Markdown
 
@@ -680,6 +683,9 @@ Superseded in part by UTERM-029; see Decision Log.
   by that text.
 - Not run here: the UI tests for find in each format, Use Selection for Find, and the sidebar. They build, and they
   attach screenshots.
+- On 2026-11-28 the RTF and Word contents checks, RTF find, and RTF Use Selection for Find became UI tests in
+  `TextViewerUITests`. On macOS 26 the system readers return no heading levels, so the contents tests prove Show
+  Contents is off. The network-mount checks stay hand checks.
 
 ### M5: Remote control
 
