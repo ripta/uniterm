@@ -163,3 +163,38 @@ finished. Its base is "Move UTERM-018 M1-M2's finished row to history".
 - The sheet's wording for an external program and a question session, and the "External" badge, read right.
 - A `uniterm ask` run from cron or a detached shell asks on the sheet, and its form opens beside the focus without
   activating uniterm.
+
+## Row review
+
+- Reviewer, over the row's two commits: no order of answers, revokes, link breaks, or reconnects gives an external
+  program a scope that no sheet said covers it. No held call runs after Deny or revoke.
+  - CONFIRMED, fixed: the refusal for a question session that lost its tab link still said to run it from a tab. That
+    was the first build's text. It now says the approval ended, with a test.
+  - PLAUSIBLE, fixed: the test fake accepted listings, sends, layouts, and tab opens from a program with no window. The
+    real layer refuses them. The fake now refuses them the same way. The admission probes that relied on it now open
+    the program's own pane, so a wrong admission still fails them.
+  - PLAUSIBLE, fixed: one test made its race window with a real 300 ms sleep. It now holds the fake on a continuation.
+  - Fixed: a missing blank line and an over-long Decision Log line.
+- adr-impact, over the row's two commits:
+  - PLAUSIBLE ADR-14 P8 gap, fixed. A question session's first form can open a new window, but its sheet did not say
+    so. The sheet now says its first form may open in a new window, with a unit test and a UI assertion.
+  - PLAUSIBLE ADR-14 P2 and P4 reading. The first pane or form lands in a window the user opened, and that window is
+    recorded as the program's. Reach still goes only through the program's own panes, and the window's close ends the
+    source. This is M1's "placement, never reach" rationale, unchanged by M2. It is recorded here, not raised.
+  - Consistent with ADR-01, ADR-08, ADR-13, ADR-16, and ADR-18. No ADR candidates pass the bar.
+
+### Row checks
+
+- `caffeinate -dimsu make test-app`, built from the committed row: 280 tests, 8 failures. None is UTERM-069's.
+  - `ReplUITests/testHistorySurvivesCloseAndUndoWithoutRunningAgain` and
+    `TextViewerUITests/testAScriptShowsNotesInATextViewerThenScrollsAndFinds` come from another session's commit, "Keep
+    a routed text viewer pane's focus through its file's load". A text viewer that a script opens now takes the
+    keyboard. With only that commit's text viewer view reverted, both pass. Both fail as committed, in three runs. The
+    owning session was told. This run did not change that file.
+  - `DockedPaletteUITests`, `MapViewerUITests`, `MessageHistoryUITests`, and `PlaceholderPaneReviewUITests` failed in
+    files another session had uncommitted edits in.
+  - `ControllerConsentUITests` failed to launch the app, with RunningBoard error 5. `ScriptOpenUITests` failed once.
+    Both classes passed on rerun. A passing rerun proves nothing, so both stay unresolved.
+- A rerun after the row fixes also failed `QuestionsWireUITests/testADeclaredScriptAsksAFormAndReceivesTheAnswer`
+  once, with "the form never opened". The next run of the whole class passed. Its cause is unresolved.
+- Touched package classes after the row fixes: 259 tests, 0 failures. `make check build` passes.

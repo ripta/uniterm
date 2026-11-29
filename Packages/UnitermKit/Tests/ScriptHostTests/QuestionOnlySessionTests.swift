@@ -192,11 +192,13 @@ final class QuestionOnlySessionTests: XCTestCase {
       return XCTFail("the session was not admitted")
     }
 
-    windows.firstFormWait = .milliseconds(300)
+    windows.holdsFirstForm = true
 
     try peer.send(ScriptHelperMessage.request(id: 1, call: .openForm(spec: Self.spec)).frame())
+    expect(await waitUntil { self.windows.isWaitingForFirstForm }, "the form never waited")
 
     host.revokeControllers(Set(host.allControllerRuns().map(\.connection)))
+    windows.releaseFirstForm()
 
     guard case .reply(1, .failure(.refused, _)) = try await read(peer) else {
       return XCTFail("the form was not refused")
@@ -204,6 +206,29 @@ final class QuestionOnlySessionTests: XCTestCase {
 
     XCTAssertEqual(windows.firstForms, 0)
     XCTAssertEqual(windows.askedForms.count, 0)
+  }
+
+  /// Catches a question-only session that lost its tab being told to run from a tab, which the
+  /// first build said before the external sheet existed. It is told its approval ended, and to run
+  /// again.
+  func testAnAskThatLosesItsTabIsToldItsApprovalEnded() async throws {
+    try startHost(helper: AcceptingHelper())
+
+    let peer = try await admittedPeer()
+    let connection = try XCTUnwrap(
+      host.sessions.keys.first.flatMap { host.listener.findConnection($0) })
+
+    host.linkBroken(connection)
+
+    let result = try await call(peer, .openForm(spec: Self.spec))
+
+    guard case .failure(.refused, let text) = result else {
+      return XCTFail("the form was not refused: \(result)")
+    }
+
+    XCTAssertTrue(text.contains("lost its link"), text)
+    XCTAssertTrue(text.contains("Run it again"), text)
+    XCTAssertFalse(text.contains("from a uniterm tab"), text)
   }
 
   /// Catches a denial that does not reach the command. It is told by name, and no form opens.

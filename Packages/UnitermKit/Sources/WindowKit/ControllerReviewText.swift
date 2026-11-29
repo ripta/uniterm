@@ -70,6 +70,8 @@ enum ControllerReviewText {
 
     if review.external, review.requested.contains(where: { $0.kindName == "pane-control" }) {
       lines.append(newWindowLine)
+    } else if review.external, review.isQuestions {
+      lines.append(newWindowFormLine)
     }
 
     if !review.extendsExternal.isEmpty {
@@ -92,6 +94,10 @@ enum ControllerReviewText {
   static let newWindowLine =
     "It starts with no reach, and reaches only the panes it opens. Its first open may make a new "
     + "window."
+
+  /// What a question-only session that starts outside a tab says. Its first form is its first pane.
+  static let newWindowFormLine =
+    "Its first form is its first pane, and may open in a new window."
 
   /// What a trust on a tab run's sheet adds when an approval of the same thing already covers
   /// runs started outside a tab.

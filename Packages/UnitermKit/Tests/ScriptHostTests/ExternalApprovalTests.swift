@@ -64,6 +64,11 @@ final class ExternalApprovalTests: XCTestCase {
 
   private static let pane = #"[{"kind":"pane-control"}]"#
 
+  /// A call a program with no window may make: it opens its first pane in its own window. A listing
+  /// is refused until the program has one, so it cannot stand in for an admitted call.
+  private static let probe = ScriptCall.openPane(
+    kind: "terminal", beside: .ownWindow, axis: nil, directory: nil, access: .remoteControlled)
+
   private static func declaration(name: String = "bot", permissions: String = pane) -> String {
     #"{"header":{"name":"\#(name)"},"permissions":\#(permissions)}"#
   }
@@ -96,7 +101,9 @@ final class ExternalApprovalTests: XCTestCase {
     return peer
   }
 
-  private func send(_ peer: FramedSocket, _ id: UInt32, _ call: ScriptCall = .listWindows) throws {
+  private func send(
+    _ peer: FramedSocket, _ id: UInt32, _ call: ScriptCall = ExternalApprovalTests.probe
+  ) throws {
     try peer.send(ScriptHelperMessage.request(id: id, call: call).frame())
   }
 
@@ -110,9 +117,9 @@ final class ExternalApprovalTests: XCTestCase {
     }
   }
 
-  private func call(_ peer: FramedSocket, _ id: UInt32, _ call: ScriptCall = .listWindows)
-    async throws -> ScriptResult
-  {
+  private func call(
+    _ peer: FramedSocket, _ id: UInt32, _ call: ScriptCall = ExternalApprovalTests.probe
+  ) async throws -> ScriptResult {
     try send(peer, id, call)
 
     return try await reply(peer, id)
@@ -396,7 +403,7 @@ final class ExternalApprovalTests: XCTestCase {
 
     let peer = try await declared()
 
-    try send(peer, 1)
+    try send(peer, 1, .listWindows)
     await waitForReviews(1)
 
     let review = try XCTUnwrap(host.controllerReviews.first)

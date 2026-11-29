@@ -57,8 +57,10 @@ extension ScriptHost {
     }
 
     if sessions[id]?.kind == .questionOnly {
-      return "uniterm ask shows its questions in a uniterm tab, and this one runs in none. Run it "
-        + "from a uniterm tab."
+      return lostLink
+        ? "This uniterm ask lost its link to the uniterm tab it started in, which ended what you "
+          + "approved for it. Run it again."
+        : "uniterm has not approved this uniterm ask. Run it again."
     }
 
     if sessions[id]?.kind == .genericPeer {

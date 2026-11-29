@@ -491,6 +491,7 @@ extension ScriptHost {
     if extendingExternal && !external.isEmpty {
       external = PermissionContainment.merged(external, with: policy.scopes)
     }
+
     let kept = policies.filter { entry in
       entry.selector != policy.selector && !replacing.contains(entry.selector)
     }

@@ -747,11 +747,12 @@ None.
     that said to run it from a tab, on the reasoning that no approval path was settled. M1's check that `uniterm ask`
     from outside uniterm behaves as before, and the removal of Grant Access, say a program that would have waited for
     a grant is external, so the approval path was built (work-queue best guess). The first form of such a session is
-    its first pane, placed as an outside open is, with the window recorded as the program's. The rule that a form never opens a pane by
-    itself held because a form placed by itself would have to decide whose window it is. Here it is the program's own
-    first pane, so one way in still holds. "What an external program may do before its first pane" is amended to say
-    so. Every other call that needs a window stays refused before a first pane. The Questions pane is routed, as every
-    form's is, so no group owns it. The program is tied to it by its window record.
+    its first pane. It is placed as any open with no origin pane is, and its window is recorded as the program's. The
+    rule that a form never opens a pane by itself held because a form placed by itself would have to decide whose
+    window it is. Here it is the program's own first pane, so one way in still holds. "What an external program may do
+    before its first pane" is amended to say so. Every other call that needs a window stays refused before a first
+    pane. The Questions pane is routed, as every form's is, so no group owns it. The program is tied to it by its
+    window record.
   - The undeclared review for a program that talks to the socket directly says so. A script file's review is unchanged.
   - The setting's label changed from "Script files" to "Scripts and programs". The stored key stays `scriptFileMode`.
   - UTERM-004 gained its "Superseded in part by UTERM-069" markers and a log entry. UTERM-054's decision on the source

@@ -700,7 +700,7 @@ final class ControllerConsentTests: XCTestCase {
   func testAnUndeclaredRunOutsideAnyTabGetsTheUndeclaredReviewAndActsAsExternal() async throws {
     TestSessionRoot.remove(from: host)
 
-    let result = try await run(ScriptFixtures.script("list-windows"))
+    let result = try await run(ScriptFixtures.script("open-own-pane"))
 
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertEqual(windows.callers.last?.source, .external(window: nil))

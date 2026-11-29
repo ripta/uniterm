@@ -169,7 +169,7 @@ final class ExternalSourceTests: XCTestCase {
   func testAnApprovedProgramWithNoTabActsAsAnExternalSource() async throws {
     let (peer, connection) = try await externalPeer()
 
-    let reply1 = try await call(peer, 2, .listWindows)
+    let reply1 = try await call(peer, 2, Self.openOwn)
     XCTAssertTrue(isAnswered(reply1))
     XCTAssertEqual(
       windows.callers.last, ScriptCaller(connection: connection, source: .external(window: nil)))
@@ -346,7 +346,7 @@ final class ExternalSourceTests: XCTestCase {
     _ = try await call(peer, 2, .listWindows)
     try admit(connection)
 
-    let reply14 = try await call(peer, 3, .listWindows)
+    let reply14 = try await call(peer, 3, Self.openOwn)
     XCTAssertTrue(isAnswered(reply14))
 
     let caller = try XCTUnwrap(windows.callers.last)

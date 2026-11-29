@@ -100,18 +100,46 @@ final class FakeWindowAPI: ScriptWindowAPI {
     openForms[requester.key] = resolved
   }
 
-  /// How a program's first form is placed: its window, or nil to leave the window layer unable to
-  /// place it. Each call waits for `firstFormWait` first, as the real layer waits for a sheet.
+  /// The window the fake places a program's first form in, or nil to refuse.
   var firstFormWindow: UInt64? = 7
-  var firstFormWait: Duration = .zero
+
+  /// While true, `openFirstForm` waits where the real layer waits for a sheet to leave, until the
+  /// test calls `releaseFirstForm`.
+  var holdsFirstForm = false
+
+  /// True while a first form waits.
+  private(set) var isWaitingForFirstForm = false
+
+  private var firstFormWaiting: CheckedContinuation<Void, Never>?
+  private var firstFormsOpening: Set<UInt64> = []
   private(set) var firstForms = 0
+
+  func releaseFirstForm() {
+    firstFormWaiting?.resume()
+    firstFormWaiting = nil
+  }
 
   func openFirstForm(
     _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) async throws {
-    if firstFormWait > .zero { try await Task.sleep(for: firstFormWait) }
+    guard case .external(nil) = caller.source else {
+      throw ScriptCallError.refused("this program has a window, so its form opens there")
+    }
+
+    guard firstFormsOpening.insert(caller.connection).inserted else {
+      throw ScriptCallError.busy(
+        "This program's first pane is still opening. Wait for it, then ask the next form.")
+    }
+
+    defer { firstFormsOpening.remove(caller.connection) }
+
+    if holdsFirstForm {
+      isWaitingForFirstForm = true
+      await withCheckedContinuation { firstFormWaiting = $0 }
+      isWaitingForFirstForm = false
+    }
 
     try stillAllowed()
 
@@ -149,7 +177,14 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// How many windows `listWindows` reports.
   var windowCount = 2
 
+  /// The real layer refuses every call that needs a window from a program that has none, and
+  /// names opening a pane first. Only opening a pane and a first form take such a program.
+  private func requireWindow(_ caller: ScriptCaller) throws {
+    if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
+  }
+
   func listWindows(caller: ScriptCaller) throws -> ScriptValue {
+    try requireWindow(caller)
     calls.append(.listWindows)
     callers.append(caller)
 
@@ -164,6 +199,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func listPanes(window: UInt64, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue {
+    try requireWindow(caller)
     calls.append(.listPanes(window: window))
     callers.append(caller)
 
@@ -245,6 +281,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     pane target: ScriptTarget, directory: String?, caller: ScriptCaller,
     stillAllowed: @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try requireWindow(caller)
     calls.append(.openTab(pane: target, directory: directory))
     callers.append(caller)
 
@@ -277,6 +314,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func prepareSend(to target: ScriptTarget, caller: ScriptCaller) throws -> ScriptPaneReference {
+    try requireWindow(caller)
     prepared.append(target)
     callers.append(caller)
 
@@ -293,6 +331,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func send(to pane: ScriptPaneReference, file: URL, caller: ScriptCaller) throws -> ScriptValue {
+    try requireWindow(caller)
+
     var info = stat()
     var folder = stat()
 
@@ -322,6 +362,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try requireWindow(caller)
     heldPowers.append(powers())
     calls.append(
       .sendCommand(
@@ -365,6 +406,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
+    try requireWindow(caller)
     heldPowers.append(powers())
     calls.append(.requestLayout(pane: anchor, layout: layout))
     callers.append(caller)

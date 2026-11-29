@@ -264,7 +264,32 @@ final class QuestionsWireUITests: UnitermUITestCase {
     }
 
     runInTerminal(shell, in: app)
-    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    app.menuBars.menuBarItems["Window"].click()
+    app.menuBars.menuItems["Pending Requests\u{2026}"].click()
+
+    let panel = app.windows["pending-requests-window"]
+
+    XCTAssertTrue(panel.appears(timeout: 5), "the Pending Requests panel never opened")
+
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 30), "the review never reached the panel")
+    XCTAssertTrue(waitUntilHittable(row), "the review's row cannot take a click")
+    row.click()
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) {
+        $0.contains("first form is its first pane, and may open in a new window")
+      }, "the sheet never said the first form may open a window")
+
+    panel.buttons["pending-requests-allow-session"].click()
+
+    if panel.buttons[XCUIIdentifierCloseWindow].isHittable {
+      panel.buttons[XCUIIdentifierCloseWindow].click()
+    }
 
     let name = element("questions-requester-name", in: app)
 

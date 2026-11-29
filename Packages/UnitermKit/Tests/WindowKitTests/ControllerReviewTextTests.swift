@@ -19,13 +19,14 @@ final class ControllerReviewTextTests: XCTestCase {
     claim: ReviewClaim? = ReviewClaim(
       path: "/opt/bin/tool", arguments: nil, origin: "Not traced to a uniterm tab"),
     extendsExternal: Set<ControllerReviewChoice> = [], revisesTabOnly: Bool = false,
-    canRemember: Bool = true
+    canRemember: Bool = true, isQuestions: Bool = false
   ) -> ControllerReview {
     ControllerReview(
       id: 1, name: "Sheet", identity: identity, requested: requested, added: requested,
       revises: nil, canRemember: canRemember, notice: nil, waiting: [(7, 4242), (8, 4343)],
       external: external, isDirect: isDirect, revisesTabOnly: revisesTabOnly,
-      extendsExternal: extendsExternal, claims: claim.map { [7: $0] } ?? [:])
+      extendsExternal: extendsExternal, claims: claim.map { [7: $0] } ?? [:],
+      isQuestions: isQuestions)
   }
 
   /// Catches a sheet that leaves out what the user needs to know the program: its path, the oldest
@@ -38,6 +39,18 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertFalse(text.contains("Process: 4343"), text)
     XCTAssertTrue(text.contains("Origin: Not traced to a uniterm tab"), text)
     XCTAssertTrue(text.contains("first open may make a new window"), text)
+  }
+
+  /// Catches a question-only session whose sheet leaves out that its first form is its first pane and
+  /// may open a new window, since it asks for no pane control.
+  func testAQuestionSessionsSheetSaysItsFirstFormMayOpenAWindow() {
+    let asking = ControllerReviewText.summary(
+      Self.review(isDirect: true, requested: [.askUser], canRemember: false, isQuestions: true))
+
+    XCTAssertTrue(asking.contains("first form is its first pane"), asking)
+    XCTAssertTrue(asking.contains("new window"), asking)
+    XCTAssertFalse(
+      ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
   /// Catches a sheet that promises a window to a program that asks for no pane control, which can
