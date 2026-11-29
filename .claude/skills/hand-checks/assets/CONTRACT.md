@@ -41,7 +41,10 @@ bundle/
   "launch": "isolated",
   "setup": ["Run `scripts/launch.sh uterm-005-m2-mixed-content-warning` from the repo root."],
   "steps": ["Numbered steps, one action each."],
-  "expected": ["Observable results the tester can tick yes or no."],
+  "expected": [
+    {"text": "An observable result the tester can tick yes or no, right after step 2.", "step": 2},
+    "A result the tester can only judge once every step is done."
+  ],
   "cleanup": ["Optional."],
   "notes": "Optional. Caveats, known limits, what a fail usually looks like.",
   "fixtures": ["fixtures/uterm-005/mixed.html"]
@@ -61,6 +64,13 @@ bundle/
 - Text fields take a small markdown subset: `` `code` ``, `**bold**`, and `[text](url)`. Nothing else.
 - Steps never say "verify it looks right". Each expected item is something a person can see or hear, stated
   plainly enough that two testers would agree.
+- Attach each expected item to the step after which the tester can see it, as `{"text": ..., "step": N}` with a
+  1-based step number. The runner shows it right under that step, because a later step often clears the evidence
+  away, such as clearing the screen, closing a pane, or quitting the app. An item that spans several steps names the
+  last of them. Leave an item a plain string only when it can be judged only once every step is done, such as
+  "Across every step, ..." or "No crash report appeared".
+- Never reorder or reword the `expected` items of a check carried over from an earlier bundle. Testers' ticks are
+  stored by each item's place in the list, so a reorder moves a tick onto another item. Add a new item at the end.
 - Name every menu item, command, shortcut, and setting exactly as the code spells it. Read the source to get it.
 
 ## scripts/launch.sh
@@ -68,17 +78,23 @@ bundle/
 Testers run it from the root of a uniterm checkout. It never assumes the bundle sits inside the repo.
 
 ```
-<bundle>/scripts/launch.sh <check-id> [--fresh] [--no-build] [--env KEY=VALUE]... [-- <app args>]
+<bundle>/scripts/launch.sh <check-id> [--fresh] [--build] [--env KEY=VALUE]... [-- <app args>]
 ```
 
-- It runs `make build`, which is the Debug configuration. Debug builds honor the isolation variables.
-- It stamps the build (commit, dirty flag, branch, macOS version) into `<bundle>/stamp.js`.
+- It builds once with `make build`, which is the Debug configuration. Debug builds honor the isolation variables.
+  It copies the app to `.build/hand-checks/_app/uniterm.app` with a record of the commit it came from, and every
+  later launch reuses that copy. It builds again only when the copy is missing or the tester passes `--build`.
+  `--no-build` is still accepted, for older guides: it never builds.
+- The copy is the app every check runs. A helper or a step that names the app uses
+  `.build/hand-checks/_app/uniterm.app`, or `$UHC_APP` inside uniterm, never `.build/DerivedData/...`. Another
+  `make build` in the checkout replaces the DerivedData app but never the copy.
+- It stamps the build (the copy's commit, branch, and dirty count, plus the macOS version) into `<bundle>/stamp.js`.
 - For `isolated` and `isolated-persistent`, it sets, under `.build/hand-checks/<check-id>/`:
   `UNITERM_DEFAULTS_PATH`, `UNITERM_TERMINAL_DIR`, `UNITERM_LAYOUT_DIR`, `UNITERM_BROWSER_DIR`,
   `UNITERM_CONTROLLER_RUNS_DIR`, `UNITERM_CONTROLLER_POLICY_DIR`, and `UNITERM_SENT_DIR`. It sets `UNITERM_SCRIPT_DIR`
   to a short folder under `/tmp`. It does not set `UNITERM_BROWSER_STORE`, so the browser store is the real one
   unless a check passes `--env UNITERM_BROWSER_STORE=memory`.
-- It exports `UHC_CHECK=<check-id>`, `UHC_BUNDLE=<bundle path>`, and `UHC_STATE=<state folder>`, and for isolated launches `UHC_SOCKET_DIR=<the /tmp/uhc-* script folder>`, so a shell inside
+- It exports `UHC_CHECK=<check-id>`, `UHC_BUNDLE=<bundle path>`, `UHC_STATE=<state folder>`, `UHC_APP=<the app copy>`, and for isolated launches `UHC_SOCKET_DIR=<the /tmp/uhc-* script folder>`, so a shell inside
   uniterm can reach the fixtures as `$UHC_BUNDLE/fixtures/...`. The app scrubs `UNITERM_` variables from what its
   shells inherit, so helpers must use the `UHC_` names.
 - It writes the app's pid to `<state folder>/app.pid` and to `<bundle>/.last-launch-pid`. A helper that signals the app

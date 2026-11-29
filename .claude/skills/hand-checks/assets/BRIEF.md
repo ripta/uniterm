@@ -6,7 +6,8 @@ Fill in the bracketed parts and send it to one `general-purpose` agent per group
 
 You are writing step-by-step manual test guides ("hand checks") for uniterm, a macOS terminal app at
 `/Users/ripta/projects/uniterm`. Human testers will follow them in the running app and record a verdict in an
-offline HTML runner. Testers build with `make build` from their own clone.
+offline HTML runner. Testers build from their own clone with `scripts/launch.sh`, which builds once and runs every check
+from a copy of that build at `.build/hand-checks/_app/uniterm.app`.
 
 Read the contract first: `[bundle]/CONTRACT.md`. Write every file under `[bundle]`, following it exactly:
 
@@ -34,7 +35,16 @@ Rules:
 - When code and proposal disagree, do not pick one silently. Report it as a candidate bug.
 - If an item is obsolete or provably done, write no check for it, and report it with file and line evidence.
 - Split items into separate checks when they could pass or fail independently.
-- Expected results are things a person can see or hear, stated so that two testers would agree.
+- A person checks only what needs eyes, ears, real hardware, or a real account. When an item's result is file
+  contents, process state, or an exit status, write no hand check for it. Report it as an item for an automated test,
+  with the test you would write.
+- No step asks a person to act within a time limit or to race the app. A helper script does any timed part, in one
+  command, and prints what the person needs to see.
+- Keep the setup to one terminal tab where you can. A helper script that plants state does it in one step.
+- Expected results are things a person can see or hear, stated so that two testers would agree. Attach each one to
+  the step after which the tester sees it, per the contract. Testers tick them as they go, because later steps often
+  clear the evidence away.
+- A helper or step that names the app uses `.build/hand-checks/_app/uniterm.app`, or `$UHC_APP` inside uniterm.
 - Fixtures are synthetic. Ship the generated file and its generator. Keep each under 2 MB.
 - A helper that talks to the app uses `UHC_SOCKET_DIR` and `$UHC_STATE/app.pid`. The socket is `<pid>.sock`. A
   helper that signals the app reads `app.pid`, and never matches processes by name.

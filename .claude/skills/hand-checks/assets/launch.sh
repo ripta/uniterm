@@ -3,7 +3,12 @@
 #
 # Run it from the root of a uniterm checkout:
 #
-#   <bundle>/scripts/launch.sh <check-id> [--fresh] [--no-build] [--env KEY=VALUE]... [-- <app args>]
+#   <bundle>/scripts/launch.sh <check-id> [--fresh] [--build] [--env KEY=VALUE]... [-- <app args>]
+#
+# It builds once and reuses that build for every check. It builds again only when it has no build of its
+# own, or when you pass --build. The build is a copy at .build/hand-checks/_app/uniterm.app in the checkout,
+# so another `make build` in the same checkout never swaps the app under a check. --no-build is still
+# accepted: it refuses to build, and fails when there is no build yet.
 #
 # The check's "launch" field picks the state the app starts with:
 #   isolated             a throwaway state folder, wiped on every launch
@@ -19,7 +24,7 @@ BUNDLE="$(cd "$(dirname "$0")/.." && pwd)"
 REPO="$(pwd)"
 
 usage() {
-  sed -n '4,6p' "$0" | sed 's/^# *//'
+  sed -n '6p' "$0" | sed 's/^# *//'
   exit 2
 }
 
@@ -39,14 +44,15 @@ if [[ ! -f "$CHECK_FILE" ]]; then
 fi
 
 FRESH=0
-BUILD=1
+BUILD=auto
 EXTRA_ENV=()
 APP_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --fresh) FRESH=1 ;;
-    --no-build) BUILD=0 ;;
+    --build) BUILD=always ;;
+    --no-build) BUILD=never ;;
     --env)
       [[ $# -ge 2 && "$2" == *=* ]] || { echo "launch.sh: --env takes KEY=VALUE" >&2; exit 2; }
       EXTRA_ENV+=("$2")
@@ -69,15 +75,47 @@ if [[ "$MODE" == "none" ]]; then
   exit 2
 fi
 
-if [[ $BUILD -eq 1 ]]; then
+BUILT_APP="$REPO/.build/DerivedData/Build/Products/Debug/uniterm.app"
+APP_DIR="$REPO/.build/hand-checks/_app"
+APP="$APP_DIR/uniterm.app/Contents/MacOS/uniterm"
+RECORD="$APP_DIR/build-record"
+
+# The record names the commit the copy was built from, so a stamp never claims a commit the app lacks.
+record_field() {
+  sed -n "s/^$1=//p" "$RECORD" 2>/dev/null
+}
+
+HAVE_BUILD=0
+[[ -x "$APP" && -n "$(record_field commit)" ]] && HAVE_BUILD=1
+
+if [[ "$BUILD" == "always" || ( "$BUILD" == "auto" && $HAVE_BUILD -eq 0 ) ]]; then
   echo "launch.sh: building with make build"
   make build
+
+  mkdir -p "$APP_DIR"
+  rm -rf "$APP_DIR/uniterm.app"
+  ditto "$BUILT_APP" "$APP_DIR/uniterm.app"
+  {
+    echo "commit=$(git -C "$REPO" rev-parse HEAD)"
+    echo "branch=$(git -C "$REPO" rev-parse --abbrev-ref HEAD)"
+    echo "dirty=$(git -C "$REPO" status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
+    echo "time=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$RECORD"
+elif [[ $HAVE_BUILD -eq 0 ]]; then
+  echo "launch.sh: there is no hand-check build yet. Run without --no-build once." >&2
+  exit 1
 fi
 
-APP="$REPO/.build/DerivedData/Build/Products/Debug/uniterm.app/Contents/MacOS/uniterm"
-if [[ ! -x "$APP" ]]; then
-  echo "launch.sh: no Debug build at $APP. Run without --no-build." >&2
-  exit 1
+COMMIT="$(record_field commit)"
+BRANCH="$(record_field branch)"
+DIRTY="$(record_field dirty)"
+BUILT_AT="$(record_field time)"
+
+NOW_COMMIT="$(git -C "$REPO" rev-parse HEAD)"
+NOW_DIRTY="$(git -C "$REPO" status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
+echo "launch.sh: using the build of ${COMMIT:0:12} from $BUILT_AT. Pass --build to rebuild."
+if [[ "$NOW_COMMIT" != "$COMMIT" || "$NOW_DIRTY" != "$DIRTY" ]]; then
+  echo "launch.sh: the checkout has changed since that build. The stamp names the build's commit, not the checkout's."
 fi
 
 json_string() {
@@ -87,9 +125,6 @@ json_string() {
   printf '"%s"' "$s"
 }
 
-COMMIT="$(git -C "$REPO" rev-parse HEAD)"
-BRANCH="$(git -C "$REPO" rev-parse --abbrev-ref HEAD)"
-DIRTY="$(git -C "$REPO" status --porcelain --untracked-files=no | wc -l | tr -d ' ')"
 STAMP_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 {
@@ -98,7 +133,8 @@ STAMP_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '"mode": %s, ' "$(json_string "$MODE")"
   printf '"commit": %s, ' "$(json_string "$COMMIT")"
   printf '"branch": %s, ' "$(json_string "$BRANCH")"
-  printf '"dirtyFiles": %s, ' "$DIRTY"
+  printf '"dirtyFiles": %s, ' "${DIRTY:-0}"
+  printf '"builtAt": %s, ' "$(json_string "$BUILT_AT")"
   printf '"configuration": "Debug", '
   printf '"macos": %s, ' "$(json_string "$(sw_vers -productVersion) ($(sw_vers -buildVersion))")"
   printf '"arch": %s, ' "$(json_string "$(uname -m)")"
@@ -106,10 +142,10 @@ STAMP_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   printf '});\n'
 } >> "$BUNDLE/stamp.js"
 
-echo "launch.sh: stamped ${COMMIT:0:12} on $BRANCH, $DIRTY modified files. Reload the runner to see it."
+echo "launch.sh: stamped ${COMMIT:0:12} on $BRANCH, $DIRTY modified files. The runner picks it up on its own."
 
 STATE="$REPO/.build/hand-checks/$CHECK"
-RUN_ENV=("UHC_CHECK=$CHECK" "UHC_BUNDLE=$BUNDLE" "UHC_STATE=$STATE" "UNITERM_HAND_CHECK=$CHECK")
+RUN_ENV=("UHC_CHECK=$CHECK" "UHC_BUNDLE=$BUNDLE" "UHC_STATE=$STATE" "UHC_APP=$APP_DIR/uniterm.app" "UNITERM_HAND_CHECK=$CHECK")
 
 if [[ "$MODE" == "isolated" || "$MODE" == "isolated-persistent" ]]; then
   if [[ "$MODE" == "isolated" || $FRESH -eq 1 ]]; then

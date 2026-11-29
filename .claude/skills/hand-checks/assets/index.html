@@ -29,6 +29,7 @@
   button, select, input, textarea { font: inherit; color: inherit; }
   button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; cursor: pointer; }
   button:hover { border-color: var(--muted); }
+  button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
   button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, a:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 1px; }
   select, input[type=text], textarea { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
@@ -74,8 +75,23 @@
   .meta { font-size: 13px; color: var(--muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
   ol, ul { padding-left: 22px; margin: 0; }
   li { margin: 4px 0; }
-  .expected label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; }
-  .expected input { margin-top: 4px; }
+  .expected label { display: flex; gap: 8px; align-items: flex-start; margin: 5px 0; cursor: pointer; }
+  /* The global min-width: 0 lets a flex row squeeze a checkbox beside long text down to a dot. */
+  .expected input { flex: none; width: 16px; height: 16px; margin: 4px 0 0; cursor: pointer; }
+  .steps > li { margin: 10px 0; }
+  .step-checks { margin: 6px 0 2px; padding: 4px 10px 4px 12px; border-left: 3px solid var(--accent);
+                 background: var(--panel); border-radius: 0 6px 6px 0; }
+  .step-checks .check-label { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .copy { display: inline-flex; align-items: center; justify-content: center; vertical-align: -4px;
+          width: 26px; height: 22px; padding: 0; margin-left: 3px; border-radius: 5px; color: var(--muted); }
+  .copy:hover { color: var(--ink); }
+  .copy.done { color: var(--pass); border-color: var(--pass); }
+  .copy svg { width: 14px; height: 14px; display: block; }
+  .tick-all { display: flex; gap: 8px; margin-bottom: 4px; }
+  .tick-all button { font-size: 12px; padding: 2px 9px; min-height: 26px; }
+  .launch-stamp { font-size: 13px; margin-top: 6px; }
+  .launch-stamp.waiting { color: var(--muted); }
+  .launch-stamp.ok { color: var(--pass); }
   .notes-box { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
   .launch { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
   .launch code { flex: 1; overflow-x: auto; white-space: nowrap; padding: 6px 8px; }
@@ -130,7 +146,6 @@
     <div id="banner" class="banner" hidden></div>
     <div class="toolbar">
       <span class="stamp" id="stamp"></span>
-      <button type="button" id="reload" title="Reload to pick up a new build stamp. Your results are kept.">Reload stamp</button>
       <button type="button" id="summary">Summary</button>
       <button type="button" id="import">Import results</button>
       <button type="button" id="export">Export results</button>
@@ -211,13 +226,34 @@
     });
   }
 
+  var COPY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5">' +
+    '<rect x="5.5" y="5.5" width="8" height="8.5" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v6A1.5 1.5 0 0 0 4 10.5h.5"/></svg>';
+  var DONE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">' +
+    '<path d="M3 8.5l3.2 3L13 4.5"/></svg>';
+
+  // Every code span in a step gets a copy button, unless the words before it say it is output the app shows. A
+  // stray button on a label costs little. A missing one on a command makes the tester retype it.
+  var OUTPUT_LEAD = new RegExp("(?:^|[\\s(])(?:prints?|printed as|reads|shows|showing|says|lists|lists an|contains|" +
+    "ends(?: with| in)?|starts(?: with)?|titled|named|labeled|like|such as|appears titled|holds|wraps to|moves to|" +
+    "has no|not list|still prints|still reads|keeps showing|produced an|step names|reply has)\\s*$", "i");
+
+  function copyButton(text) {
+    return '<button type="button" class="copy" data-copy="' + esc(text) + '" aria-label="Copy ' + esc(text) + '" title="Copy">' +
+      COPY_ICON + "</button>";
+  }
+
   // The guides use a small markdown subset: `code`, **bold**, and [text](http...) links.
   // `<bundle>` in a guide names this folder. The page knows where it is, so it shows the real path.
-  function inline(s) {
+  // With `copyable`, each command gets a copy button, so a tester never retypes or half-selects one.
+  // A `<bundle>` path is copied as the real, quoted path the page shows.
+  function inline(s, copyable) {
     var parts = String(s).split("<bundle>").join(shellQuote(bundleDir())).split(/(`[^`]*`)/);
-    return parts.map(function (part) {
+    return parts.map(function (part, i) {
       if (part.length > 1 && part[0] === "`" && part[part.length - 1] === "`") {
-        return "<code>" + esc(part.slice(1, -1)) + "</code>";
+        var text = part.slice(1, -1);
+        var code = "<code>" + esc(text) + "</code>";
+        var lead = (parts[i - 1] || "").replace(/\*\*/g, "");
+        return copyable && text.trim() && !OUTPUT_LEAD.test(lead) ? code + copyButton(text) : code;
       }
       var out = esc(part);
       out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -363,8 +399,62 @@
     var text;
     if (s) text = "Build for this check: " + stampText(s);
     else if (stamps.length) text = "No launch of this check stamped yet. Latest build: " + stampText(stamps[stamps.length - 1]);
-    else text = "No build stamped yet. Launch with scripts/launch.sh, then reload the stamp.";
+    else text = "No build stamped yet. Launch a check with scripts/launch.sh.";
     document.getElementById("stamp").textContent = text;
+
+    var inline = document.getElementById("launch-stamp");
+    if (inline) {
+      inline.className = "launch-stamp " + (s ? "ok" : "waiting");
+      inline.textContent = s ? "Launched: " + stampText(s) + "." : "Waiting for a launch of this check. The page picks it up on its own.";
+    }
+
+    var note = document.getElementById("stamp-note");
+    var r = currentId ? resultOf(currentId) : null;
+    if (note) {
+      if (r && r.stamp) note.textContent = "Recorded against " + stampText(r.stamp) + ".";
+      else if (byId[currentId] && byId[currentId].launch !== "none") note.textContent = "No build stamp for this check yet. Launch it with the command above.";
+      else note.textContent = "";
+    }
+    renderWarnings();
+  }
+
+  // launch.sh appends to stamp.js while this page is open. Browsers refuse fetch() on file:// pages, but they
+  // still run a script tag, so the page reloads stamp.js into a fresh list and swaps it in when it grew.
+  var stampPoll = null;
+  function pollStamps() {
+    if (stampPoll || document.hidden) return;
+    var before = window.UHC_STAMPS;
+    window.UHC_STAMPS = [];
+    var tag = document.createElement("script");
+    var finish = function (ok) {
+      var fresh = ok ? window.UHC_STAMPS : [];
+      window.UHC_STAMPS = before;
+      tag.remove();
+      stampPoll = null;
+      if (fresh.length > stamps.length) {
+        stamps = fresh;
+        window.UHC_STAMPS = fresh;
+        adoptStamps();
+        renderStamp();
+      }
+    };
+    tag.onload = function () { finish(true); };
+    tag.onerror = function () { finish(false); };
+    tag.src = "stamp.js?t=" + Date.now();
+    stampPoll = tag;
+    document.head.appendChild(tag);
+  }
+
+  // A result recorded before its check's first launch gets that launch's stamp when it arrives. A result that
+  // already has a stamp keeps it until the tester changes the result.
+  function adoptStamps() {
+    var changed = false;
+    Object.keys(state.results).forEach(function (id) {
+      var r = state.results[id];
+      var s = latestStamp(id);
+      if (r && !r.stamp && s) { r.stamp = s; changed = true; }
+    });
+    if (changed) save();
   }
 
   function section(title, node) {
@@ -374,11 +464,16 @@
     return frag;
   }
 
-  function listNode(tag, items) {
+  function listNode(tag, items, copyable) {
     var node = el(tag);
-    items.forEach(function (t) { node.appendChild(el("li", {}, inline(t))); });
+    items.forEach(function (t) { node.appendChild(el("li", {}, inline(t, copyable))); });
     return node;
   }
+
+  // An expected item is a string, checked once every step is done, or {text, step}, checked right under that
+  // step. Ticks are stored by the item's place in `expected`, so attaching an item to a step keeps old ticks.
+  function expectedText(e) { return typeof e === "string" ? e : e.text; }
+  function expectedStep(e) { return typeof e === "string" ? null : (e.step || null); }
 
   function ensureResult(id) {
     var c = byId[id];
@@ -397,7 +492,13 @@
     save();
   }
 
+  // Re-rendering the check on screen, as a verdict click or a screenshot does, keeps the reader's place.
+  // Only moving to another check starts at the top.
   function show(id) {
+    var main = document.querySelector("main");
+    var same = id === currentId;
+    var keepMain = same ? main.scrollTop : 0;
+    var keepWindow = same ? window.scrollY : null;
     currentId = id;
     if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
     renderList();
@@ -426,33 +527,84 @@
     if (c.notes) box.appendChild(section("Notes", el("div", { class: "notes-box" }, inline(c.notes))));
 
     var setup = el("div");
-    if (c.setup.length) setup.appendChild(listNode("ol", c.setup)); else setup.appendChild(el("p", { text: "None." }));
+    if (c.setup.length) setup.appendChild(listNode("ol", c.setup, true)); else setup.appendChild(el("p", { text: "None." }));
     if (c.launch !== "none") {
-      var cmd = launchCommand(c.id);
-      var launch = el("div", { class: "launch" });
-      launch.appendChild(el("code", { text: cmd }));
-      launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
-      setup.appendChild(launch);
-      setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. It builds, stamps the build, and starts the app." }));
+      // A setup that spells out its own launch, with --env or --fresh, is the command to run. A second, bare
+      // command beside it is one a tester would copy by mistake.
+      var ownLaunch = c.setup.some(function (s) { return s.indexOf("scripts/launch.sh " + c.id) >= 0; });
+      if (!ownLaunch) {
+        var cmd = launchCommand(c.id);
+        var launch = el("div", { class: "launch" });
+        launch.appendChild(el("code", { text: cmd }));
+        launch.appendChild(el("button", { type: "button", onclick: function () { copy(cmd, "Launch command copied. Run it from the uniterm checkout's root."); } }, "Copy"));
+        setup.appendChild(launch);
+      }
+      setup.appendChild(el("div", { id: "launch-stamp", class: "launch-stamp waiting", role: "status" }));
+      setup.appendChild(el("p", { class: "hint", text: "Run the launch command from the root of your uniterm checkout. The first launch builds. Later launches reuse that build until you pass --build." }));
     }
     box.appendChild(section("Setup", setup));
 
-    box.appendChild(section("Steps", listNode("ol", c.steps)));
-
     var r = resultOf(id);
-    var expected = el("div", { class: "expected" });
-    c.expected.forEach(function (t, i) {
+    var boxes = [];
+    var tickRow = el("div", { class: "tick-all" });
+    var tickAll = el("button", { type: "button" }, "Tick all");
+    var untickAll = el("button", { type: "button" }, "Untick all");
+    var syncTickButtons = function () {
+      tickAll.disabled = boxes.every(function (b) { return b.checked; });
+      untickAll.disabled = boxes.every(function (b) { return !b.checked; });
+    };
+    var setAll = function (value) {
+      var res = ensureResult(id);
+      boxes.forEach(function (b, i) { b.checked = value; res.seen[i] = value; });
+      touch(id);
+      syncTickButtons();
+      renderWarnings();
+    };
+    tickAll.addEventListener("click", function () { setAll(true); });
+    untickAll.addEventListener("click", function () { setAll(false); });
+    tickRow.appendChild(tickAll);
+    tickRow.appendChild(untickAll);
+
+    var checkbox = function (t, i) {
       var label = el("label");
       var cb = el("input", { type: "checkbox" });
       cb.checked = !!(r && r.seen && r.seen[i]);
-      cb.addEventListener("change", function () { ensureResult(id).seen[i] = cb.checked; touch(id); });
+      cb.addEventListener("change", function () {
+        ensureResult(id).seen[i] = cb.checked;
+        touch(id);
+        syncTickButtons();
+        renderWarnings();
+      });
+      boxes[i] = cb;
       label.appendChild(cb);
-      label.appendChild(el("span", {}, inline(t)));
-      expected.appendChild(label);
-    });
-    box.appendChild(section("Expected: tick what you saw", expected));
+      label.appendChild(el("span", {}, inline(expectedText(t))));
+      return label;
+    };
 
-    if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup)));
+    var steps = el("div");
+    if (c.expected.length > 1) steps.appendChild(tickRow);
+    var stepList = el("ol", { class: "steps" });
+    c.steps.forEach(function (s, n) {
+      var li = el("li", {}, inline(s, true));
+      var here = el("div", { class: "expected step-checks" });
+      here.appendChild(el("div", { class: "check-label", text: "Check now" }));
+      c.expected.forEach(function (t, i) {
+        if (expectedStep(t) === n + 1) here.appendChild(checkbox(t, i));
+      });
+      if (here.childNodes.length > 1) li.appendChild(here);
+      stepList.appendChild(li);
+    });
+    steps.appendChild(stepList);
+    box.appendChild(section("Steps: tick each result as you see it", steps));
+
+    var atEnd = el("div", { class: "expected" });
+    c.expected.forEach(function (t, i) {
+      if (!expectedStep(t)) atEnd.appendChild(checkbox(t, i));
+    });
+    if (atEnd.childNodes.length) box.appendChild(section("Once every step is done", atEnd));
+    syncTickButtons();
+
+    if (c.cleanup && c.cleanup.length) box.appendChild(section("Cleanup", listNode("ol", c.cleanup, true)));
 
     box.appendChild(verdictPanel(c));
 
@@ -468,7 +620,9 @@
     box.appendChild(nav);
 
     view.appendChild(box);
-    view.parentNode.scrollTop = 0;
+    renderStamp();
+    main.scrollTop = keepMain;
+    if (keepWindow !== null) window.scrollTo(0, keepWindow);
   }
 
   function verdictPanel(c) {
@@ -486,10 +640,10 @@
         if (res.verdict !== "fail") res.failedStep = null;
         touch(id);
         show(id);
-        if (res.verdict && res.verdict !== "pass") {
-          var area = document.getElementById("notes");
-          if (area) area.focus();
-        }
+        var area = document.getElementById("notes");
+        var again = document.querySelector(".verdicts button." + v.key);
+        if (res.verdict && res.verdict !== "pass" && area) area.focus({ preventScroll: true });
+        else if (again) again.focus({ preventScroll: true });
       });
       buttons.appendChild(b);
     });
@@ -548,9 +702,9 @@
     drop.addEventListener("drop", function (e) { e.preventDefault(); drop.classList.remove("over"); addShots(id, e.dataTransfer.files); });
     panel.appendChild(drop);
 
-    var stampNote = el("div", { class: "hint" });
+    var stampNote = el("div", { class: "hint", id: "stamp-note" });
     if (r && r.stamp) stampNote.textContent = "Recorded against " + stampText(r.stamp) + ".";
-    else if (c.launch !== "none") stampNote.textContent = "No build stamp for this check yet. Launch it with the command above, then press Reload stamp.";
+    else if (c.launch !== "none") stampNote.textContent = "No build stamp for this check yet. Launch it with the command above.";
     panel.appendChild(stampNote);
 
     setTimeout(renderWarnings, 0);
@@ -613,6 +767,15 @@
     } else { fallbackCopy(text); done(); }
   }
 
+  document.addEventListener("click", function (e) {
+    var button = e.target.closest && e.target.closest("button.copy");
+    if (!button) return;
+    copy(button.getAttribute("data-copy"), "Copied.");
+    button.classList.add("done");
+    button.innerHTML = DONE_ICON;
+    setTimeout(function () { button.classList.remove("done"); button.innerHTML = COPY_ICON; }, 1500);
+  });
+
   function fallbackCopy(text) {
     var area = el("textarea");
     area.value = text;
@@ -632,7 +795,9 @@
         return {
           id: c.id, proposal: c.proposal, milestone: c.milestone, title: c.title,
           verdict: r.verdict, failedStep: r.failedStep, notes: r.notes,
-          expected: c.expected.map(function (t, i) { return { text: t, seen: !!(r.seen && r.seen[i]) }; }),
+          expected: c.expected.map(function (t, i) {
+            return { text: expectedText(t), step: expectedStep(t), seen: !!(r.seen && r.seen[i]) };
+          }),
           stamp: r.stamp, updated: r.updated, screenshots: r.screenshots
         };
       });
@@ -740,7 +905,9 @@
     if (currentId && list.indexOf(byId[currentId]) < 0) { currentId = null; }
     if (currentId) show(currentId); else if (list.length) show(list[0].id); else { renderList(); emptyView(); }
   });
-  document.getElementById("reload").addEventListener("click", function () { location.reload(); });
+  setInterval(pollStamps, 2000);
+  document.addEventListener("visibilitychange", pollStamps);
+  window.addEventListener("focus", pollStamps);
   document.getElementById("export").addEventListener("click", exportResults);
   document.getElementById("summary").addEventListener("click", showSummary);
   document.getElementById("import").addEventListener("click", function () { document.getElementById("import-file").click(); });

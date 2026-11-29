@@ -16,7 +16,7 @@ REQUIRED = [
     "id", "proposal", "proposalTitle", "milestone", "milestoneTitle", "title", "source",
     "status", "goal", "needs", "launch", "setup", "steps", "expected",
 ]
-LISTS = ["needs", "setup", "steps", "expected", "cleanup", "fixtures"]
+LISTS = ["needs", "setup", "steps", "cleanup", "fixtures"]
 STATUSES = {"no-record", "partial"}
 LAUNCHES = {"isolated", "isolated-persistent", "real", "none"}
 NEEDS = {
@@ -58,6 +58,20 @@ def validate(path, check):
         ):
             problems.append(f"{where}: '{key}' must be a list of strings")
 
+    expected = check.get("expected", [])
+    if not isinstance(expected, list):
+        problems.append(f"{where}: 'expected' must be a list")
+        expected = []
+
+    steps = len(check.get("steps", []))
+    for i, item in enumerate(expected, 1):
+        if isinstance(item, str):
+            continue
+        if not (isinstance(item, dict) and set(item) == {"text", "step"} and isinstance(item["text"], str)):
+            problems.append(f"{where}: expected item {i} must be a string or {{\"text\", \"step\"}}")
+        elif not (isinstance(item["step"], int) and 1 <= item["step"] <= steps):
+            problems.append(f"{where}: expected item {i} names step {item['step']}, and the check has {steps} steps")
+
     if check.get("id") != path.parent.name:
         problems.append(f"{where}: id '{check.get('id')}' does not match its folder")
 
@@ -90,6 +104,24 @@ def bulleted(items):
     return "\n".join(f"- [ ] {item}" for item in items)
 
 
+def step_of(item):
+    return None if isinstance(item, str) else item["step"]
+
+
+def text_of(item):
+    return item if isinstance(item, str) else item["text"]
+
+
+def steps_with_checks(check):
+    lines = []
+
+    for n, step in enumerate(check["steps"], 1):
+        lines.append(f"{n}. {step}")
+        lines += [f"   - [ ] {text_of(e)}" for e in check["expected"] if step_of(e) == n]
+
+    return "\n".join(lines)
+
+
 def guide(check):
     needs = check["needs"]
     needs_text = ", ".join(NEED_LABELS[n] for n in needs) if needs else "nothing beyond a Mac"
@@ -120,12 +152,14 @@ def guide(check):
         "",
         "## Steps",
         "",
-        numbered(check["steps"]),
+        "Tick each result under a step as soon as you see it. A later step can clear it away.",
         "",
-        "## Expected",
-        "",
-        bulleted(check["expected"]),
+        steps_with_checks(check),
     ]
+
+    at_end = [text_of(e) for e in check["expected"] if step_of(e) is None]
+    if at_end:
+        parts += ["", "## Once every step is done", "", bulleted(at_end)]
 
     if check.get("cleanup"):
         parts += ["", "## Cleanup", "", numbered(check["cleanup"])]
