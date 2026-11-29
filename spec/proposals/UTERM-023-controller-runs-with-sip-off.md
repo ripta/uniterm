@@ -1,6 +1,6 @@
 # UTERM-023: Controller Runs with SIP Off
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
 **Updated:** 2026-11-28
 
