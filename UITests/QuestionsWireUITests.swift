@@ -231,4 +231,50 @@ final class QuestionsWireUITests: UnitermUITestCase {
     XCTAssertEqual(try String(contentsOfFile: output, encoding: .utf8), "Ada\n")
     XCTAssertEqual(try String(contentsOfFile: cancelled, encoding: .utf8), "")
   }
+
+  /// Catches `uniterm ask` from outside any tab that is refused, or that opens no form once the user
+  /// allows it. The shell script starts the command in a subshell that its parent leaves, so the
+  /// command runs outside every pane and waits on the external sheet. Allow for This Run lets its
+  /// form open as the program's first pane, the header names the command, and typing and Return
+  /// answer it.
+  func testAnAskOutsideAnyTabWaitsOnTheSheetAndItsFormOpensOnAllow() throws {
+    let command = try bundledCommand()
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+
+    let shell = scratch + "-outside.sh"
+    let output = scratch + "-outside.out"
+    let errors = scratch + "-outside.err"
+    let status = scratch + "-outside.status"
+
+    try write(
+      """
+      (
+        sleep 1
+        "\(command)" ask text --socket "\(testSocket)" "Name?" > "\(output)" 2> "\(errors)"
+        echo "exit=$?" > "\(status)"
+      ) < /dev/null > /dev/null 2>&1 &
+      """, to: shell)
+
+    defer {
+      for path in [shell, output, errors, status] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let name = element("questions-requester-name", in: app)
+
+    XCTAssertTrue(name.appears(timeout: 30), "the form never opened")
+    XCTAssertEqual(name.value as? String, "uniterm ask")
+
+    app.typeText("Ada")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(waitForFile(status), "exit=0\n", (try? String(contentsOfFile: errors)) ?? "")
+    XCTAssertEqual(try String(contentsOfFile: output, encoding: .utf8), "Ada\n")
+  }
 }

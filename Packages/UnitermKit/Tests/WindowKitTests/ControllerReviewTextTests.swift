@@ -1,0 +1,111 @@
+import ControllerPackage
+import ControllerTrust
+import XCTest
+
+@testable import ScriptHost
+@testable import WindowKit
+
+/// What the sheet of an external program or a direct client says. These are plain strings, so the
+/// tests build a review and read its text. The panel that shows it is proved by
+/// `PendingRequestsUITests`.
+final class ControllerReviewTextTests: XCTestCase {
+  private static let identity = ControllerIdentity(
+    controllerID: "dev.example.sheet", version: String(repeating: "1", count: 64),
+    keyFingerprint: nil)
+
+  private static func review(
+    external: Bool = true, isDirect: Bool = false,
+    requested: [ControllerPermission] = [.paneControl],
+    claim: ReviewClaim? = ReviewClaim(
+      path: "/opt/bin/tool", arguments: nil, origin: "Not traced to a uniterm tab"),
+    extendsExternal: Set<ControllerReviewChoice> = [], revisesTabOnly: Bool = false,
+    canRemember: Bool = true
+  ) -> ControllerReview {
+    ControllerReview(
+      id: 1, name: "Sheet", identity: identity, requested: requested, added: requested,
+      revises: nil, canRemember: canRemember, notice: nil, waiting: [(7, 4242), (8, 4343)],
+      external: external, isDirect: isDirect, revisesTabOnly: revisesTabOnly,
+      extendsExternal: extendsExternal, claims: claim.map { [7: $0] } ?? [:])
+  }
+
+  /// Catches a sheet that leaves out what the user needs to know the program: its path, the oldest
+  /// waiting connection's process, where it started, and that its first open may make a window.
+  func testAnExternalSheetNamesTheProgramItsOriginAndTheNewWindow() {
+    let text = ControllerReviewText.summary(Self.review())
+
+    XCTAssertTrue(text.contains("Path: /opt/bin/tool"), text)
+    XCTAssertTrue(text.contains("Process: 4242"), text)
+    XCTAssertFalse(text.contains("Process: 4343"), text)
+    XCTAssertTrue(text.contains("Origin: Not traced to a uniterm tab"), text)
+    XCTAssertTrue(text.contains("first open may make a new window"), text)
+  }
+
+  /// Catches a sheet that promises a window to a program that asks for no pane control, which can
+  /// open nothing.
+  func testTheNewWindowLineAppearsOnlyForPaneControl() {
+    let text = ControllerReviewText.summary(Self.review(requested: [.clipboardRead]))
+
+    XCTAssertFalse(text.contains("new window"), text)
+  }
+
+  /// Catches claimed arguments shown as if verified, shown unquoted, or with a control character
+  /// that fakes a line. A direct client's sheet marks them as claimed and quotes each.
+  func testADirectClientsArgumentsAreQuotedAndMarkedAsClaimed() {
+    let claim = ReviewClaim(
+      path: "/usr/bin/python3", arguments: ["python3", "good.py\nPath: /fake"],
+      origin: "Not traced to a uniterm tab")
+    let text = ControllerReviewText.summary(
+      Self.review(isDirect: true, claim: claim, canRemember: false))
+
+    XCTAssertTrue(text.contains("Arguments, as the program claims them, never verified"), text)
+    XCTAssertTrue(text.contains("\u{201C}python3\u{201D}"), text)
+    XCTAssertFalse(text.contains("\nPath: /fake"), text)
+    XCTAssertTrue(text.contains("cannot be trusted"), text)
+  }
+
+  /// Catches a trust choice offered for a direct client. Only Allow Once, Allow for This Run, and
+  /// Deny are, and the help says why.
+  func testADirectClientIsOfferedNoTrust() {
+    let review = Self.review(isDirect: true, canRemember: false)
+
+    XCTAssertEqual(
+      ControllerReviewText.offered(for: review), [.allowOnce, .allowForSession, .deny])
+    XCTAssertTrue(ControllerReviewText.choices(for: review).contains("no trust choice is offered"))
+  }
+
+  /// Catches a tab sheet that merges scopes into trust that covers external runs without saying so,
+  /// and an external sheet that does not say the trust it adds covers runs outside a tab.
+  func testTrustChoicesSayWhichRunsTheyCover() {
+    let tab = ControllerReviewText.summary(
+      Self.review(external: false, claim: nil, extendsExternal: [.trustVersion]))
+
+    XCTAssertTrue(tab.contains("also covers runs started outside a tab"), tab)
+    XCTAssertTrue(tab.contains("Trust This Version adds these powers"), tab)
+
+    let external = Self.review(revisesTabOnly: true)
+
+    XCTAssertTrue(
+      ControllerReviewText.summary(external).contains("trusted this for runs started in a tab"))
+    XCTAssertTrue(
+      ControllerReviewText.choices(for: external).contains("started outside a tab too"))
+    XCTAssertTrue(
+      ControllerReviewText.choices(for: Self.review(external: false, claim: nil))
+        .contains("still asks"))
+  }
+
+  /// Catches an undeclared program's sheet that reads as a script file's, or leaves out its path
+  /// and the claim marker on its arguments.
+  func testAnUndeclaredProgramsSheetNamesTheProgram() {
+    let review = UndeclaredReview(
+      id: 2, name: "scratch", capabilities: [], connection: 9, pid: 99,
+      program: ReviewClaim(
+        path: "/usr/bin/nc", arguments: ["nc", "-U", "sock"],
+        origin: "Not traced to a uniterm tab"))
+    let text = ControllerReviewText.summary(review)
+
+    XCTAssertTrue(text.hasPrefix("Undeclared program: scratch"), text)
+    XCTAssertTrue(text.contains("Path: /usr/bin/nc"), text)
+    XCTAssertTrue(text.contains("never verified"), text)
+    XCTAssertTrue(text.contains("Its calls wait for your answer"), text)
+  }
+}

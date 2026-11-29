@@ -88,6 +88,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
   ) throws {
     if let formRefusal { throw formRefusal }
 
+    if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
+
     guard openForms[requester.key] == nil else {
       throw ScriptCallError.busy("this requester has a form open")
     }
@@ -96,6 +98,29 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
     openForms[requester.key] = resolved
+  }
+
+  /// How a program's first form is placed: its window, or nil to leave the window layer unable to
+  /// place it. Each call waits for `firstFormWait` first, as the real layer waits for a sheet.
+  var firstFormWindow: UInt64? = 7
+  var firstFormWait: Duration = .zero
+  private(set) var firstForms = 0
+
+  func openFirstForm(
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
+    resolved: @escaping @MainActor (FormOutcome) -> Void
+  ) async throws {
+    if firstFormWait > .zero { try await Task.sleep(for: firstFormWait) }
+
+    try stillAllowed()
+
+    guard let firstFormWindow else { throw ScriptCallError.refused("no window") }
+
+    firstForms += 1
+    askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
+    openForms[requester.key] = resolved
+    windowOpened(firstFormWindow)
   }
 
   /// The user's answer to a requester's open form.

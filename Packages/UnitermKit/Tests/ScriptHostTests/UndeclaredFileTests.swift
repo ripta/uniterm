@@ -193,7 +193,7 @@ final class UndeclaredFileTests: XCTestCase {
       XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path), "code ran")
 
       for fragment in [
-        "strict mode", "(declare-permissions ...)", "ffi", "modules", "Script files",
+        "strict mode", "(declare-permissions ...)", "ffi", "modules", "Scripts and programs",
       ] {
         XCTAssertTrue(run.standardError.contains(fragment), "\(fragment): \(run.standardError)")
       }

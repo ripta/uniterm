@@ -81,3 +81,85 @@ finished. Its base is "Move UTERM-018 M1-M2's finished row to history".
 - In the real app: an external program's first pane lands beside the focus, or in a background window without
   activating uniterm, and the badge shows "Started: …".
 - `caffeinate -dimsu make test-package`: 3766 tests, 10 skipped, 0 failures, in 352 s, after the review fixes.
+
+## UTERM-069 M2
+
+### What was built
+
+- A direct client declares with a new helper message, tag 17, at version 0. It carries the same JSON as a script
+  file's declaration. Its calls wait until the user answers, and a denial refuses each one.
+- An external program is approved on the controller sheet. The sheet shows its path, process, origin line, and, for a
+  direct client, its claimed arguments, quoted and bounded. There is no place picker, and the sheet says the first open
+  may make a new window.
+- External coverage is a list of scopes in the approval's entry, under one new `external` member that is written only
+  when it is not empty. The policy file stays at format 3. A tab trust adds to the list only when its sheet said so.
+- A direct client is never trusted per version. Its Deny and per-call denials are keyed by its code and declared name.
+- Process arguments are read with `KERN_PROCARGS2`.
+- Grant Access, its pane picker, and the panel's grant rows are gone. A program in no tab that no one approved is
+  refused with text that says why.
+- A question-only `uniterm ask` from outside any tab goes through the external sheet, with Allow Once and Allow for
+  This Run. Its first form opens as the program's first pane, with the same placement and recheck as a first open-pane.
+- Strict mode's setting reads "Scripts and programs". Its stored key is unchanged.
+- UTERM-004 carries "Superseded in part by UTERM-069" markers. UTERM-054's source-tab decision was amended in place,
+  since it is not implemented.
+
+### Implementer best guesses
+
+- An empty declaration is admitted with no sheet. It holds no power.
+- A direct client in a tab that declares is reviewed as a tab source, with no trust choice. One that sends a plain
+  begin is admitted as before.
+- A direct client with no readable signature is keyed by its path.
+- A native controller entry whose link breaks is refused with text that says to run it again, since it has no kept
+  artifact to ask from.
+- The Questions pane of an external program's first form is a routed pane, as every form's is. The program's window
+  record ties it to the program, not a group owner.
+
+### Coordinator best guesses
+
+- The first build refused a question-only session from outside a tab. M1's check says `uniterm ask` from outside
+  uniterm behaves as before, and Grant Access's removal makes such a program external. So it now gets an approval path.
+- The rule "A form never opens a pane by itself" is the review's own decision, not the user's. It is amended so an
+  approved question session's first form opens as its first pane. Without that, the approved form could never show.
+
+### Review
+
+- Reviewer:
+  - CONFIRMED, fixed: a declared file never got external coverage, because its lookup did not pass the run's source.
+    The regression test failed on the old code.
+  - CONFIRMED, fixed: the argument reader skipped an empty `argv[0]` wrongly, so the sheet could show environment text
+    as arguments. Tests for `["", "x"]` and `["x", ""]` failed on the old code.
+  - Fixed: a question-only `uniterm ask` from outside a tab was refused, which broke M1's check that it behaves as
+    before. See the coordinator best guesses.
+  - Fixed: held calls had no cap. The cap equals the per-connection in-flight limit, so it adds no new limit. Some drop
+    paths left held calls unanswered. Each now answers them, with tests for an exec, a link break, and a dropped review.
+  - Fixed: UTERM-004 markers carried prose, and some comments ran past 100 columns.
+- adr-impact: no conflicts.
+- A UI failure, "the sheet never said where the program started", was a real bug. A declared file's waiting review was
+  built with no claim, so the sheet left out the origin and path lines. Package tests always set a claim, which is why
+  they missed it.
+
+### Checks
+
+- `make check build`, UI `build-for-testing`, and `proposals.py check` pass. The check reports only the row's finish.
+- `make fmt-check` and `make lint` fail only on the other session's uncommitted files.
+- Touched package classes after the last fix round: 237 tests, 0 failures.
+- `caffeinate -dimsu make test-package`: 3810 tests, 10 skipped, 5 failures in two tests. Neither is this milestone's.
+  - `StatusBarTests/testAWindowThatShowedEverySegmentStillShrinksToItsMinimum` is in a file that another session has
+    uncommitted edits in.
+  - `WebContentProcessTests/testAKillLogsThePidPathAndFailuresButNotAGoneProcess` reads the system log and found no
+    entries. `ProcessReaperTests` failed the same way earlier in this run, with its cause unresolved. M2 does not touch
+    the browser.
+- `make test-app-select UI_TESTS='PendingRequestsUITests FormLayoutUITests ControllerConsentUITests
+  ControllerRunUITests PaneControlUITests QuestionsWireUITests'`: 21 tests, 0 failures, after the last fix.
+  - The run before it failed one test, at `PendingRequestsUITests.swift:151`. That fixture listed windows before it had
+    opened a pane, and the settled M1 rule refuses a listing then. The product was right. The fixture now opens its
+    own pane first, and the assertion is as strict as before.
+  - The package tests missed it because the fake window layer accepts a listing from a program with no window. The
+    row review checks that fake against the real layer.
+  - That earlier run overlapped another session's UI run by about two seconds. Its results are not used.
+
+### Left to the user
+
+- The sheet's wording for an external program and a question session, and the "External" badge, read right.
+- A `uniterm ask` run from cron or a detached shell asks on the sheet, and its form opens beside the focus without
+  activating uniterm.

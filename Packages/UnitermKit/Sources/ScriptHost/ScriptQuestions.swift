@@ -28,8 +28,9 @@ struct FormSlot {
   let connection: UInt64
 
   /// The pane the connection acted for when it opened the form. A wait delivers answers only to a
-  /// caller that still acts for it.
-  let caller: ScriptCaller
+  /// caller that still acts for it. A program with no window gets its window with its first form,
+  /// and the slot then holds the caller that has it.
+  var caller: ScriptCaller
 
   let requester: FormRequester
   let kind: FormRequesterKind
@@ -137,7 +138,7 @@ extension ScriptHost {
 
     switch call {
     case .openForm(let text):
-      connection.reply(id: id, result: openForm(text, on: connection))
+      openForm(text, on: connection) { connection.reply(id: id, result: $0) }
 
     case .waitForm(let handle):
       waitForm(handle, id: id, on: connection)
@@ -150,34 +151,46 @@ extension ScriptHost {
     }
   }
 
-  private func openForm(_ text: String, on connection: ScriptConnection) -> ScriptResult {
+  /// Opens a form, and answers through `reply`. A program that has no window yet answers once its
+  /// first form is placed, since placing it can wait for a sheet to leave.
+  private func openForm(
+    _ text: String, on connection: ScriptConnection, reply: @escaping (ScriptResult) -> Void
+  ) {
     let spec: FormSpec
 
     do {
       spec = try FormSpecReader.decode(Data(text.utf8))
     } catch let error as FormSpecError {
-      return .failure(.badArgument, "the form was refused. \(error)")
+      return reply(.failure(.badArgument, "the form was refused. \(error)"))
     } catch {
-      return .failure(.badArgument, "the form was refused: \(error)")
+      return reply(.failure(.badArgument, "the form was refused: \(error)"))
     }
 
-    guard let windows else { return .failure(.refused, "uniterm has no windows to show a form") }
+    guard let windows else {
+      return reply(.failure(.refused, "uniterm has no windows to show a form"))
+    }
 
     guard let caller = caller(for: connection) else {
-      return .failure(.refused, "uniterm cannot tell which pane this program acts for.")
+      return reply(.failure(.refused, "uniterm cannot tell which pane this program acts for."))
     }
 
     guard forms.hasRoom(for: connection.id) else {
-      return .failure(
-        .busy,
-        "This program holds as many forms as it may. Discard one, then ask again.")
+      return reply(
+        .failure(
+          .busy, "This program holds as many forms as it may. Discard one, then ask again."))
     }
 
     guard let handle = forms.nextHandle() else {
-      return .failure(.failed, "uniterm has no more form handles to give.")
+      return reply(.failure(.failed, "uniterm has no more form handles to give."))
     }
 
     let (requester, kind) = formRequester(for: connection, caller: caller)
+
+    if caller.isExternal, caller.window == nil {
+      return openFirstForm(
+        spec, handle: handle, requester: requester, kind: kind, caller: caller, on: connection,
+        windows: windows, reply: reply)
+    }
 
     do {
       try windows.openForm(spec, requester: requester, caller: caller) {
@@ -185,7 +198,7 @@ extension ScriptHost {
         self?.formResolved(handle, outcome)
       }
     } catch {
-      return Self.failure(error)
+      return reply(Self.failure(error))
     }
 
     forms.insert(
@@ -193,7 +206,51 @@ extension ScriptHost {
         handle: handle, connection: connection.id, caller: caller, requester: requester,
         kind: kind, spec: spec))
 
-    return Self.result(of: .integer(handle))
+    reply(Self.result(of: .integer(handle)))
+  }
+
+  /// A program with no window asks its first form. The form is its first pane, so it lands where
+  /// an open with no origin pane lands and the window becomes the program's. The slot is held while
+  /// the placement waits, so an answer can never arrive for a form no slot names. The program's
+  /// authority is read again before anything opens, and again once the form is placed.
+  private func openFirstForm(
+    _ spec: FormSpec, handle: UInt64, requester: FormRequester, kind: FormRequesterKind,
+    caller: ScriptCaller, on connection: ScriptConnection, windows: any ScriptWindowAPI,
+    reply: @escaping (ScriptResult) -> Void
+  ) {
+    forms.insert(
+      FormSlot(
+        handle: handle, connection: connection.id, caller: caller, requester: requester,
+        kind: kind, spec: spec))
+
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+
+      do {
+        try await windows.openFirstForm(
+          spec, requester: requester, caller: caller,
+          stillAllowed: { try self.requireAuthority(connection) },
+          windowOpened: { self.externalOpened(connection.id, in: $0) },
+          resolved: { [weak self] outcome in self?.formResolved(handle, outcome) })
+      } catch {
+        forms.remove(handle)
+
+        return reply(Self.failure(error))
+      }
+
+      guard !connection.isClosed, forms[handle] != nil, let placed = self.caller(for: connection)
+      else {
+        if let window = externalWindow(of: connection.id) {
+          windows.discardForm(requester: requester.key, window: window)
+        }
+
+        return reply(.failure(.refused, Self.formAuthorityText))
+      }
+
+      forms.update(handle) { $0.caller = placed }
+
+      reply(Self.result(of: .integer(handle)))
+    }
   }
 
   private func waitForm(_ handle: UInt64, id: UInt32, on connection: ScriptConnection) {
@@ -274,16 +331,19 @@ extension ScriptHost {
   /// session root it was bound to, and it gets no answers.
   func formAuthorityHolds(_ slot: FormSlot, on connection: ScriptConnection) -> Bool {
     guard !connection.isClosed, !isRevoked(connection.id), connection.peerGenerationHolds,
-      connection.isBound, connection.validateBinding(registry: sessionRoots),
       caller(for: connection) == slot.caller
     else { return false }
 
-    if grants[connection.id] == nil, let binding = connection.binding {
+    if let binding = connection.binding {
+      guard connection.validateBinding(registry: sessionRoots) else { return false }
+
       let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
 
       guard ProcessAncestry.findRoot(for: peer, in: sessionRoots) == binding.root else {
         return false
       }
+    } else if !isExternalProgram(connection.id) {
+      return false
     }
 
     if sessions[connection.id]?.kind == .controllerRun || sessions[connection.id]?.kind == .fileRun
@@ -394,7 +454,9 @@ extension ScriptHost {
       return
     }
 
-    connection.send(.questionOnlyAdmitted)
+    guard !connection.isBound else { return connection.send(.questionOnlyAdmitted) }
+
+    askAboutQuestionSession(connection)
   }
 
   // MARK: Requesters
@@ -413,8 +475,11 @@ extension ScriptHost {
     let pane = caller.pane.map { "Pane \($0.rawValue)" } ?? "its own window"
 
     if let run = controllerRuns[id] {
-      let isFile = run.identity.artifact == .file
-      let name = Self.label(for: run.identity.controllerID) + (isFile ? " (declared file)" : "")
+      let isFile = run.identity.artifact == .file && !run.isDirectClient
+      let asks = sessions[id]?.kind == .questionOnly
+      let name =
+        Self.label(for: run.identity.controllerID)
+        + (isFile ? " (declared file)" : run.isDirectClient && !asks ? " (direct client)" : "")
 
       return (FormRequester(key: "run:\(id)", name: name), .run)
     }
@@ -432,7 +497,7 @@ extension ScriptHost {
       break
     }
 
-    if grants[id] == nil, let binding = connection.binding {
+    if let binding = connection.binding {
       let key = Self.sessionKey(binding.root, generation: binding.generation)
 
       return (FormRequester(key: key, name: "Terminal session in \(pane)"), .session)
@@ -445,7 +510,7 @@ extension ScriptHost {
     return (
       FormRequester(
         key: "connection:\(id)",
-        name: Self.label(for: "\(program) (PID \(connection.peer.pid)), granted \(pane)")),
+        name: Self.label(for: "\(program) (PID \(connection.peer.pid)), external")),
       .connection
     )
   }

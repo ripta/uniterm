@@ -58,23 +58,6 @@ final class PendingRequestsTests: XCTestCase {
       answer: { _ in })
   }
 
-  /// Catches a request line that puts a program's self-reported name under uniterm's own label with
-  /// no marker, when the system cannot say which executable the program is. It cannot prove that the
-  /// panel's column and the pane alert mark the name too.
-  func testARequestWithNoExecutablePathMarksItsSelfReportedNameUnverified() {
-    let unknown = ScriptHost.PendingRequest(
-      id: 1, pid: 77, executablePath: nil, name: "Trusted Backup", timestamp: Date())
-    let known = ScriptHost.PendingRequest(
-      id: 2, pid: 78, executablePath: "/usr/local/bin/tool", name: "Trusted Backup",
-      timestamp: Date())
-
-    XCTAssertEqual(
-      PendingRequestsIndicator.sentence(for: unknown),
-      "Trusted Backup (unverified script), PID 77, asks for a pane.")
-    XCTAssertEqual(
-      PendingRequestsIndicator.sentence(for: known), "tool, PID 78, asks for a pane.")
-  }
-
   /// Catches a slot without a count, a count that includes a row's repeated operations, an arrival
   /// that posts nothing, and a refresh that posts the same row again. Each new row posts once.
   /// Asking again under the same row, or refreshing with nothing new, posts nothing.

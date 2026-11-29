@@ -4,6 +4,7 @@ import ControllerPackage
 import Foundation
 import PaneModel
 import QuestionForm
+import QuestionsApplet
 import ScriptHost
 import ScriptWire
 import SourceAccess
@@ -89,11 +90,68 @@ public final class WindowScripting: ScriptWindowAPI {
 
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
 
-    guard let asker = caller.pane ?? controller.memberPanes(ofOwner: owner(of: caller)).last else {
-      throw Self.noPaneOpen
-    }
+    let asker = caller.pane ?? controller.memberPanes(ofOwner: owner(of: caller)).last
+
+    // An external program may hold no pane of its own, when its only pane is a Questions pane.
+    guard asker != nil || caller.isExternal else { throw Self.noPaneOpen }
 
     try controller.openForm(spec, requester: requester, asker: asker, resolved: resolved)
+  }
+
+  public func openFirstForm(
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
+    resolved: @escaping @MainActor (FormOutcome) -> Void
+  ) async throws {
+    guard case .external(nil) = caller.source else {
+      throw ScriptCallError.refused("this program has a window, so its form opens there")
+    }
+
+    guard firstOpens.insert(caller.connection).inserted else {
+      throw ScriptCallError.busy(
+        "This program's first pane is still opening. Wait for it, then ask the next form.")
+    }
+
+    defer { firstOpens.remove(caller.connection) }
+
+    await waitForSheetToDetach(from: windows.launchAnchorController?.window)
+
+    try stillAllowed()
+
+    if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled {
+      do {
+        try anchor.controller.openForm(
+          spec, requester: requester, asker: nil, beside: anchor.pane, resolved: resolved)
+
+        windowOpened(anchor.controller.scriptWindowID)
+
+        return
+      } catch {
+        // A refusal means no room beside the focused pane, so the form takes a window of its own.
+        guard error.kind == .refused else { throw error }
+      }
+    }
+
+    let applet = QuestionsApplet()
+    let controller: MainWindowController
+
+    do {
+      controller = try windows.open(routing: applet, makeKey: appIsActive())
+    } catch {
+      applet.close()
+
+      throw ScriptCallError.refused("the window did not open: \(error.localizedDescription)")
+    }
+
+    do {
+      try controller.openForm(spec, requester: requester, asker: nil, resolved: resolved)
+    } catch {
+      controller.window?.close()
+
+      throw error
+    }
+
+    windowOpened(controller.scriptWindowID)
   }
 
   public func discardForm(requester key: String, window: UInt64) {

@@ -96,6 +96,11 @@ public struct ControllerPolicyDocument: Equatable, Sendable {
 /// Each scope is spelled as a descriptor spells the permission, with its kind and scope, and adds
 /// the edition the approval was made at.
 ///
+/// An approval made on the sheet of a run started outside a tab also lists `external`, the scopes
+/// that cover such runs. An approval with none is written without the member, so a build that
+/// does not know the member reads it as before. A build that does not know it keeps an entry that
+/// has it, byte for byte, and grants nothing from it.
+///
 /// The reader is lenient between entries and strict within one. An entry is one this build reads in
 /// full or one it cannot read, whatever the reason: an unknown artifact, selector, or permission
 /// kind, an edition above this build's, a value that fails a check, an unknown field, or a key
@@ -242,7 +247,7 @@ public enum ControllerPolicyFile {
     let value = try StrictJSONReader.parse(Data(bytes), maxBytes: maxBytes)
     let fields = try value.members(
       of: "a policy", required: ["selector", "artifact", "name", "scopes", "approved"],
-      optional: ["versionOf"])
+      optional: ["versionOf", "external"])
 
     let artifactName = try fields["artifact"]!.string("a policy's artifact")
 
@@ -288,8 +293,25 @@ public enum ControllerPolicyFile {
       versionOf = of
     }
 
+    var externalScopes = Set<ControllerPermission>()
+
+    if let listed = fields["external"] {
+      for scope in try listed.array("a policy's external scopes") {
+        let permission = try readScope(scope, editions: editions)
+
+        guard externalScopes.insert(permission).inserted else {
+          throw ControllerPolicyFileError.unreadable("an external scope is listed twice")
+        }
+
+        guard PermissionContainment.uncovered([permission], by: scopes).isEmpty else {
+          throw ControllerPolicyFileError.unreadable("an external scope is not one of the scopes")
+        }
+      }
+    }
+
     return ControllerPolicy(
-      selector: selector, name: name, scopes: scopes, approved: approved, versionOf: versionOf)
+      selector: selector, name: name, scopes: scopes, approved: approved, versionOf: versionOf,
+      externalScopes: externalScopes)
   }
 
   private static func readSelector(
@@ -498,14 +520,24 @@ public enum ControllerPolicyFile {
     members: [ControllerKeptMember] = []
   ) -> Data {
     var rows: [(key: [String], bytes: [UInt8])] = policies.map { policy in
-      let text = JSONText.object(
-        [
-          ("approved", .string(policy.approved)),
-          ("artifact", .string(policy.selector.artifact.rawValue)),
-          ("name", .string(policy.name)),
-          ("scopes", .array(policy.scopes.sorted().map(scopeText))),
-          ("selector", selectorText(policy.selector)),
-        ] + (policy.versionOf.map { [("versionOf", JSONText.string($0))] } ?? []))
+      var fields: [(String, JSONText)] = [
+        ("approved", .string(policy.approved)),
+        ("artifact", .string(policy.selector.artifact.rawValue)),
+      ]
+
+      if policy.coversExternal {
+        fields.append(("external", .array(policy.externalScopes.sorted().map(scopeText))))
+      }
+
+      fields += [
+        ("name", .string(policy.name)),
+        ("scopes", .array(policy.scopes.sorted().map(scopeText))),
+        ("selector", selectorText(policy.selector)),
+      ]
+
+      if let versionOf = policy.versionOf { fields.append(("versionOf", .string(versionOf))) }
+
+      let text = JSONText.object(fields)
 
       return (sortKey(policy), Array(text.rendered(indent: "    ").utf8))
     }

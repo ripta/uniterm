@@ -13,6 +13,38 @@ struct WaitingAdmission {
   let entryHash: Data?
   let entryPath: String?
   let requested: Set<ControllerPermission>
+
+  /// What the review shows of this run beyond its identity.
+  var claim: ReviewClaim?
+
+  /// True when the run started outside any uniterm tab. The review of such a run is its own, and
+  /// only an approval that covers external runs admits it without one.
+  var external = false
+
+  /// True when the run was admitted before and lost its link to its tab. Its program already holds
+  /// its admission message, so none is sent again.
+  var reasked = false
+}
+
+/// What a review shows of one waiting run that its identity does not say. The path and the
+/// origin come from the app. The arguments are only what the process was started with, so the
+/// sheet marks them as claimed.
+public struct ReviewClaim: Sendable, Equatable {
+  /// The program's file: its executable, or the package or script the uniterm command was asked
+  /// to run.
+  public let path: String?
+
+  /// The arguments a direct client was started with, bounded, never verified. Nil for a run
+  /// through uniterm's command, and when the system gave none.
+  public let arguments: [String]?
+
+  public let origin: String
+
+  public init(path: String?, arguments: [String]?, origin: String) {
+    self.path = path
+    self.arguments = arguments
+    self.origin = origin
+  }
 }
 
 /// One startup review: the powers a controller version asks for, shown to the user once. Runs of
@@ -61,12 +93,42 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
 
   public var isSigned: Bool { identity.keyFingerprint != nil }
 
+  /// True when the waiting runs started outside any uniterm tab. Such a review is never shared
+  /// with a run that started in one.
+  public let external: Bool
+
+  /// True for a program that talks to the socket directly. Nothing verifies the code it runs, so
+  /// no trust choice is offered for it.
+  public let isDirect: Bool
+
+  /// True for the session of `uniterm ask`, which runs no code and only asks questions.
+  public let isQuestions: Bool
+
+  /// True when an approval of this controller covers runs started in a tab and none started
+  /// outside one. The review says this run goes beyond it.
+  public let revisesTabOnly: Bool
+
+  /// The trust choices that would add this review's powers to an approval that already covers runs
+  /// started outside a tab, and so would cover such runs with them. The review says so.
+  public let extendsExternal: Set<ControllerReviewChoice>
+
+  /// What each waiting run shows, by connection. The review shows the oldest one's.
+  public internal(set) var claims: [UInt64: ReviewClaim] = [:]
+
   public init(
     id: UInt64, name: String, identity: ControllerIdentity, requested: [ControllerPermission],
     added: [ControllerPermission], revises: ControllerSelector?, canRemember: Bool,
     notice: String?, waiting: [(connection: UInt64, pid: pid_t)], versionOf: String? = nil,
-    older: [ControllerPolicy] = []
+    older: [ControllerPolicy] = [], external: Bool = false, isDirect: Bool = false,
+    revisesTabOnly: Bool = false, extendsExternal: Set<ControllerReviewChoice> = [],
+    claims: [UInt64: ReviewClaim] = [:], isQuestions: Bool = false
   ) {
+    self.isQuestions = isQuestions
+    self.external = external
+    self.isDirect = isDirect
+    self.revisesTabOnly = revisesTabOnly
+    self.extendsExternal = extendsExternal
+    self.claims = claims
     self.id = id
     self.name = name
     self.identity = identity
@@ -88,7 +150,7 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
 }
 
 /// The user's answer to a startup review.
-public enum ControllerReviewChoice: Sendable, Equatable {
+public enum ControllerReviewChoice: Sendable, Equatable, Hashable {
   /// The oldest waiting run starts. Each later use of a power asks on its own.
   case allowOnce
 
@@ -128,6 +190,14 @@ extension ScriptHost {
       power: "startup")
   }
 
+  /// The key of a run's startup denial. A direct client's is its code and its declared name. A
+  /// controller's is its verified version.
+  static func startupKey(_ artifact: RunArtifact) -> PermissionRequests.Key {
+    if case .direct(let client) = artifact { return client.key }
+
+    return startupKey(artifact.identity)
+  }
+
   /// Puts a verified run before the user. A review of the same version and powers that already
   /// waits takes the run too, so a run started again joins the first question.
   func queueReview(_ waiting: WaitingAdmission, trust: TrustLookup) {
@@ -137,28 +207,45 @@ extension ScriptHost {
 
     waitingAdmissions[waiting.connection.id] = waiting
 
+    let isDirect = waiting.artifact.isDirect
+
     if let index = controllerReviews.firstIndex(where: {
-      $0.identity == identity && $0.requested == requested
+      $0.identity == identity && $0.requested == requested && $0.external == waiting.external
+        && $0.isDirect == isDirect
     }) {
       controllerReviews[index].waiting.append(peer)
+      controllerReviews[index].claims[peer.0] = waiting.claim
     } else {
       lastReviewID += 1
+
+      let nearest = trust.nearest
+      let uncovered =
+        waiting.external
+        ? nearest?.uncoveredExternal(waiting.requested) : nearest?.uncovered(waiting.requested)
+
       controllerReviews.append(
         ControllerReview(
           id: lastReviewID, name: waiting.artifact.name,
-          identity: identity, requested: requested,
-          added: trust.nearest.map { $0.uncovered(waiting.requested) } ?? requested,
-          revises: trust.nearest?.selector,
-          canRemember: trust.writable && controllerSettings?.trust != nil,
-          notice: trust.notice, waiting: [peer], versionOf: waiting.artifact.versionOf,
-          older: trust.older))
+          identity: identity, requested: requested, added: uncovered ?? requested,
+          revises: nearest?.selector,
+          canRemember: !isDirect && trust.writable && controllerSettings?.trust != nil,
+          notice: isDirect ? nil : trust.notice, waiting: [peer],
+          versionOf: waiting.artifact.versionOf, older: trust.older, external: waiting.external,
+          isDirect: isDirect,
+          revisesTabOnly: waiting.external && nearest != nil && nearest?.coversExternal == false,
+          extendsExternal: waiting.external ? [] : trust.extendedChoices,
+          claims: waiting.claim.map { [peer.0: $0] } ?? [:],
+          isQuestions: sessions[peer.0]?.kind == .questionOnly))
       resolveReads(ofReview: lastReviewID, requested: requested)
     }
 
-    waiting.connection.send(
-      .controllerReviewing(
-        "\(identity.controllerID) waits for your approval. Choose Window > Pending Requests in "
-          + "uniterm to review what it asks for."))
+    if !waiting.reasked, !isDirect {
+      waiting.connection.send(
+        .controllerReviewing(
+          "\(identity.controllerID) waits for your approval. Choose Window > Pending Requests in "
+            + "uniterm to review what it asks for."))
+    }
+
     pendingChanged()
   }
 
@@ -203,13 +290,20 @@ extension ScriptHost {
         return nil
       }
 
+      let asksOnly = sessions[first.connection]?.kind == .questionOnly
       let standing =
-        choice == .allowOnce
+        choice == .allowOnce && !asksOnly
         ? waiting.requested.filter { $0.capabilityName != nil } : waiting.requested
 
       admitRun(waiting, approval: choice == .allowOnce ? .once : .session, standing: standing)
 
     case .trustVersion, .trustVersionKeepingOlder, .trustIdentity:
+      guard !review.isDirect else {
+        return
+          "A program that talks to the socket directly cannot be trusted. Nothing verifies the "
+          + "code it runs, so only Allow Once and Allow for This Run are offered."
+      }
+
       let selector: ControllerSelector
 
       let isFile = review.identity.artifact == .file
@@ -238,7 +332,9 @@ extension ScriptHost {
       let policy = ControllerPolicy(
         selector: selector, name: review.name, scopes: Set(review.requested),
         approved: ISO8601DateFormatter().string(from: Date()),
-        versionOf: choice == .trustIdentity ? nil : review.versionOf)
+        versionOf: choice == .trustIdentity ? nil : review.versionOf,
+        externalScopes: review.external ? Set(review.requested) : [])
+      let extending = review.extendsExternal.contains(choice)
       // Only the approvals the review named go. A review that named none replaces nothing, so a
       // version trusted after another one asked cannot remove what its own prompt never showed.
       let named =
@@ -258,7 +354,7 @@ extension ScriptHost {
       let outcome = await Task.detached { () -> (String?, [ControllerSelector]) in
         do {
           let change = try store.update { policies in
-            Self.trusting(policy, replacing: named, in: policies)
+            Self.trusting(policy, replacing: named, extendingExternal: extending, in: policies)
           }
 
           return (nil, change.removedSelectors)
@@ -301,15 +397,21 @@ extension ScriptHost {
       let connections = review.waiting.map(\.connection)
 
       removeFromReviews(connections)
+      let artifact = connections.lazy.compactMap { self.waitingAdmissions[$0]?.artifact }.first
+
       permissionRequests.recordDenial(
-        Self.startupKey(review.identity),
-        subject: "\(review.name) (\(review.identity.controllerID))",
-        title: "Start this version")
+        artifact.map(Self.startupKey) ?? Self.startupKey(review.identity),
+        subject: review.isDirect
+          ? "\(review.name) (direct client)" : "\(review.name) (\(review.identity.controllerID))",
+        title: review.isDirect ? "Act as this program" : "Start this version")
 
       for connection in connections {
         guard let waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
 
-        let subject = waiting.artifact.identity.artifact == .file ? "script file" : "controller"
+        let subject =
+          waiting.artifact.isDirect
+          ? "program"
+          : waiting.artifact.identity.artifact == .file ? "script file" : "controller"
 
         waiting.artifact.remove()
         refuseController(
@@ -340,7 +442,11 @@ extension ScriptHost {
     removeFromReviews([id])
     waiting.artifact.remove()
 
-    if let refusal, !waiting.connection.isClosed { refuseController(waiting.connection, refusal) }
+    if let refusal, !waiting.connection.isClosed {
+      refuseController(waiting.connection, refusal)
+    } else {
+      refuseHeldCalls(of: waiting.connection, Self.heldCallsEndedText)
+    }
   }
 }
 
@@ -362,12 +468,28 @@ extension ScriptHost {
   /// The entries for `replacing`, the selectors the prompt named, go too. An entry added after the
   /// prompt was built, or one the prompt never named, stays. A named entry that is already gone is
   /// simply absent.
+  ///
+  /// The scopes that cover runs started outside a tab are the union of what the folded entries
+  /// and the new approval hold, and nothing else. A trust on a tab run's sheet adds its scopes to
+  /// them only when its sheet said it would, which `extendingExternal` carries. So an external
+  /// run never gains a scope that no sheet said covers it, whatever order the sheets are answered
+  /// in.
   nonisolated static func trusting(
-    _ policy: ControllerPolicy, replacing: Set<ControllerSelector>, in policies: [ControllerPolicy]
+    _ policy: ControllerPolicy, replacing: Set<ControllerSelector>,
+    extendingExternal: Bool = false, in policies: [ControllerPolicy]
   ) -> [ControllerPolicy] {
     let same = policies.filter { $0.selector == policy.selector }
     let scopes = same.reduce(into: Set<ControllerPermission>()) {
       $0 = PermissionContainment.merged($0, with: $1.scopes)
+    }
+    var external = same.reduce(into: Set<ControllerPermission>()) {
+      $0 = PermissionContainment.merged($0, with: $1.externalScopes)
+    }
+
+    external = PermissionContainment.merged(external, with: policy.externalScopes)
+
+    if extendingExternal && !external.isEmpty {
+      external = PermissionContainment.merged(external, with: policy.scopes)
     }
     let kept = policies.filter { entry in
       entry.selector != policy.selector && !replacing.contains(entry.selector)
@@ -377,7 +499,7 @@ extension ScriptHost {
       ControllerPolicy(
         selector: policy.selector, name: policy.name,
         scopes: PermissionContainment.merged(scopes, with: policy.scopes),
-        approved: policy.approved, versionOf: policy.versionOf)
+        approved: policy.approved, versionOf: policy.versionOf, externalScopes: external)
     ]
   }
 
@@ -562,11 +684,9 @@ extension ScriptHost {
     changes.notify()
   }
 
-  /// True while anything waits for the user: a program's pane request, a startup review, or a
-  /// permission question.
+  /// True while anything waits for the user: a startup review or a permission question.
   public var hasPendingWork: Bool {
-    !allPendingRequests().isEmpty || !controllerReviews.isEmpty || !undeclaredReviews.isEmpty
-      || permissionRequests.isWaiting
+    !controllerReviews.isEmpty || !undeclaredReviews.isEmpty || permissionRequests.isWaiting
   }
 }
 
@@ -621,9 +741,11 @@ extension ScriptHost {
     guard let power else { return .allowed }
 
     guard run.scopes.contains(power) else {
-      let isFile = run.identity.artifact == .file
-      let subject = isFile ? "script" : "controller"
-      let place = isFile ? "its (declare-permissions ...) form" : "its controller.json"
+      let isFile = run.identity.artifact == .file && !run.isDirectClient
+      let subject = run.isDirectClient ? "program" : isFile ? "script" : "controller"
+      let place =
+        run.isDirectClient
+        ? "its declaration" : isFile ? "its (declare-permissions ...) form" : "its controller.json"
 
       return .refused(
         .failure(
@@ -772,6 +894,11 @@ extension ScriptHost {
   private func denialKey(
     for connection: ScriptConnection, run: ControllerRun?, power: ControllerPermission
   ) -> PermissionRequests.Key? {
+    if let client = directClients[connection.id] {
+      return PermissionRequests.Key(
+        requester: .directClient(code: client.code, name: client.name), power: power.kindName)
+    }
+
     if let run {
       return PermissionRequests.Key(
         requester: .controllerVersion(

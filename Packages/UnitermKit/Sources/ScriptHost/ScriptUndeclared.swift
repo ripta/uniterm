@@ -1,3 +1,4 @@
+import ControllerPackage
 import Foundation
 import Preferences
 import ProcessInspection
@@ -30,12 +31,21 @@ public struct UndeclaredReview: Identifiable, Equatable, Sendable {
   public let connection: UInt64
   public let pid: pid_t
 
-  public init(id: UInt64, name: String, capabilities: [String], connection: UInt64, pid: pid_t) {
+  /// What the review shows of a program that talks to the socket directly and runs in no uniterm
+  /// tab: its path, the arguments it was started with as a claim, and where it started. Nil for a
+  /// script file.
+  public let program: ReviewClaim?
+
+  public init(
+    id: UInt64, name: String, capabilities: [String], connection: UInt64, pid: pid_t,
+    program: ReviewClaim? = nil
+  ) {
     self.id = id
     self.name = name
     self.capabilities = capabilities
     self.connection = connection
     self.pid = pid
+    self.program = program
   }
 }
 
@@ -67,6 +77,10 @@ struct WaitingUndeclared {
   let connection: ScriptConnection
   let request: UndeclaredBegin
   let reviewID: UInt64
+
+  /// True for a program that talks to the socket directly. Its calls wait, and the answer runs or
+  /// refuses them. A script file's command waits for its admission message instead.
+  var holdsCalls = false
 }
 
 extension ScriptHost {
@@ -86,7 +100,7 @@ extension ScriptHost {
     return lead
       + " Begin the file with a (declare-permissions ...) form. A script that needs ffi or "
       + "modules cannot declare them, and can run only undeclared in unsafe mode. To allow "
-      + "that, choose Unsafe for \"Script files\" in Settings."
+      + "that, choose Unsafe for \"Scripts and programs\" in Settings."
   }
 
   // MARK: Beginning
@@ -95,11 +109,13 @@ extension ScriptHost {
   enum Begin {
     case plain(String)
     case undeclared(UndeclaredBegin)
+    case declared(FileDeclaration)
 
     var name: String {
       switch self {
       case .plain(let name): return name
       case .undeclared(let begin): return begin.name
+      case .declared(let declaration): return declaration.name ?? "program"
       }
     }
   }
@@ -136,6 +152,7 @@ extension ScriptHost {
       switch begin {
       case .plain(let name): plainBegun(connection, name: name, as: kind)
       case .undeclared(let request): undeclaredBegun(connection, request, as: kind)
+      case .declared(let declaration): declaredBegun(connection, declaration, as: kind)
       }
     }
 
@@ -143,7 +160,8 @@ extension ScriptHost {
   }
 
   /// A plain begin from the bundled command is refused, since the command says whether its file
-  /// declares anything. Any other program keeps the admission it has always had.
+  /// declares anything. Any other program keeps the admission it has always had, and one that
+  /// runs in no uniterm tab is an external program that declared nothing.
   private func plainBegun(_ connection: ScriptConnection, name: String, as kind: SessionKind) {
     if kind == .bundledRun {
       connection.close()
@@ -157,6 +175,7 @@ extension ScriptHost {
     watchPeer(of: connection)
     bindConnection(connection)
     adoptNativeRun(connection)
+    gateUndeclaredProgram(connection)
   }
 
   /// Opens the session of an undeclared file. A program that is not the command keeps the
@@ -172,6 +191,7 @@ extension ScriptHost {
       bindConnection(connection)
       adoptNativeRun(connection)
       connection.send(.undeclaredAdmitted)
+      gateUndeclaredProgram(connection)
 
       return
     }
@@ -292,7 +312,12 @@ extension ScriptHost {
       clipboardGrants[id] = [.clipboardRead, .clipboardWrite]
     }
 
-    waiting.connection.send(.undeclaredAdmitted)
+    if waiting.holdsCalls {
+      releaseHeldCalls(of: waiting.connection)
+    } else if directClients[id] == nil {
+      waiting.connection.send(.undeclaredAdmitted)
+    }
+
     controllersChanged()
   }
 
@@ -344,6 +369,10 @@ extension ScriptHost {
     undeclaredReviews.removeAll { $0.id == waiting.reviewID }
     pendingChanged()
 
-    if let refusal, !waiting.connection.isClosed { refuseController(waiting.connection, refusal) }
+    if let refusal, !waiting.connection.isClosed {
+      refuseController(waiting.connection, refusal)
+    } else {
+      refuseHeldCalls(of: waiting.connection, Self.heldCallsEndedText)
+    }
   }
 }

@@ -4,11 +4,13 @@ import ControllerTrust
 import PaneModel
 import ScriptHost
 
-/// The panel that lists programs asking for a pane, exec drivers asking to run, and the grants
-/// the user has made for either.
+/// The panel that lists the reviews of controllers and programs that asked to run, exec drivers
+/// asking to run, the permission questions programs asked, and the grants the user has made for
+/// drivers.
 ///
-/// A program outside every uniterm pane has no pane access. The user grants one connection one
-/// pane here, denies it, or revokes a grant. Nothing here lasts past the connection.
+/// A program that runs in no uniterm tab is an external program. It is approved here like any
+/// other controller, on a review that names the program, and it starts with no reach. There is no
+/// pane to choose for it.
 ///
 /// A driver launch shows every input it binds: its argv, its directory, its environment values,
 /// and its pane. Allow Once runs exactly those inputs once. Allow in This Pane also lets later
@@ -24,8 +26,6 @@ import ScriptHost
 @MainActor
 public final class PendingRequestsWindowController: NSWindowController {
   private enum Row {
-    case request(ScriptHost.PendingRequest)
-    case grant(ScriptHost.ExplicitGrant)
     case launch(ExecLaunchAuthority.Request)
     case launchGrant(ExecLaunchAuthority.Grant)
     case review(ControllerReview)
@@ -37,8 +37,6 @@ public final class PendingRequestsWindowController: NSWindowController {
     /// What the row is about, which stays the same while its contents change.
     var identity: RowIdentity {
       switch self {
-      case .request(let request): return .request(request.id)
-      case .grant(let grant): return .grant(grant.connection)
       case .launch(let request): return .launch(request.id)
       case .launchGrant(let grant): return .launchGrant(grant.id)
       case .review(let review): return .review(review.id)
@@ -51,8 +49,6 @@ public final class PendingRequestsWindowController: NSWindowController {
   }
 
   private enum RowIdentity: Equatable {
-    case request(UInt64)
-    case grant(UInt64)
     case launch(UInt64)
     case launchGrant(UInt64)
     case review(UInt64)
@@ -66,7 +62,6 @@ public final class PendingRequestsWindowController: NSWindowController {
   private let windows: WindowSet
   private let tableView = NSTableView()
   private let detail = NSTextField(wrappingLabelWithString: "")
-  private let grantButton = NSButton(title: "Grant Access\u{2026}", target: nil, action: nil)
   private let allowOnceButton = NSButton(title: "Allow Once", target: nil, action: nil)
   private let allowInPaneButton = NSButton(title: "Allow in This Pane", target: nil, action: nil)
   private let denyButton = NSButton(title: "Deny", target: nil, action: nil)
@@ -129,8 +124,7 @@ public final class PendingRequestsWindowController: NSWindowController {
 
     let heading = NSTextField(
       labelWithString:
-        "Programs that asked to act for a pane, controllers and drivers that asked to run, and "
-        + "permissions programs asked for:")
+        "Controllers, programs, and drivers that asked to run, and permissions programs asked for:")
 
     heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
@@ -158,8 +152,6 @@ public final class PendingRequestsWindowController: NSWindowController {
     detail.isSelectable = true
     detail.setAccessibilityIdentifier("pending-requests-detail")
 
-    grantButton.target = self
-    grantButton.action = #selector(grantPressed)
     allowOnceButton.target = self
     allowOnceButton.action = #selector(allowOncePressed)
     allowOnceButton.setAccessibilityIdentifier("pending-requests-allow-once")
@@ -191,8 +183,8 @@ public final class PendingRequestsWindowController: NSWindowController {
     replaceOlderCheckbox.isHidden = true
 
     let buttons = NSStackView(views: [
-      helpButton, grantButton, allowOnceButton, allowInPaneButton, sessionButton,
-      trustVersionButton, trustIdentityButton, denyButton, NSView(), askAgainButton, revokeButton,
+      helpButton, allowOnceButton, allowInPaneButton, sessionButton, trustVersionButton,
+      trustIdentityButton, denyButton, NSView(), askAgainButton, revokeButton,
     ])
 
     // The row holds more buttons than fit at once. A hidden button must take no room. The row
@@ -248,9 +240,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     rows =
       (scriptHost?.controllerReviews.map(Row.review) ?? [])
       + (scriptHost?.undeclaredReviews.map(Row.undeclaredReview) ?? [])
-      + (scriptHost?.allPendingRequests().map(Row.request) ?? [])
       + launches.requests.map(Row.launch) + permissions.rows.map(Row.question)
-      + (scriptHost?.allGrants().map(Row.grant) ?? [])
       + (scriptHost?.allUndeclaredRuns().map(Row.undeclaredRun) ?? [])
       + launches.grants.map(Row.launchGrant)
       + permissions.denials.map(Row.denial)
@@ -296,13 +286,10 @@ public final class PendingRequestsWindowController: NSWindowController {
     let shown: [NSButton]
 
     switch row {
-    case .request:
-      shown = [grantButton, denyButton]
-
     case .launch:
       shown = [allowOnceButton, allowInPaneButton, denyButton]
 
-    case .grant, .launchGrant:
+    case .launchGrant:
       shown = [revokeButton]
 
     case .review(let review):
@@ -358,8 +345,8 @@ public final class PendingRequestsWindowController: NSWindowController {
 
   private var allButtons: [NSButton] {
     [
-      helpButton, grantButton, allowOnceButton, allowInPaneButton, sessionButton,
-      trustVersionButton, trustIdentityButton, denyButton, askAgainButton, revokeButton,
+      helpButton, allowOnceButton, allowInPaneButton, sessionButton, trustVersionButton,
+      trustIdentityButton, denyButton, askAgainButton, revokeButton,
     ]
   }
 
@@ -393,8 +380,6 @@ public final class PendingRequestsWindowController: NSWindowController {
         "You denied \(denial.subject): \(denial.title). Later requests are refused without "
         + "asking until you choose Ask Again."
 
-    case .request, .grant:
-      return ""
     }
   }
 
@@ -541,15 +526,8 @@ public final class PendingRequestsWindowController: NSWindowController {
     launches.decide(request.id, .allowInPane)
   }
 
-  @objc private func grantPressed() {
-    guard case .request(let request) = selectedRow else { return }
-
-    askForPane(for: request)
-  }
-
   @objc private func denyPressed() {
     switch selectedRow {
-    case .request(let request): scriptHost?.denyRequest(connection: request.id)
     case .launch(let request): launches.decide(request.id, .deny)
     case .question(let question): permissions.decide(question.id, .deny)
     case .review(let review): answer(review, .deny)
@@ -560,101 +538,10 @@ public final class PendingRequestsWindowController: NSWindowController {
 
   @objc private func revokePressed() {
     switch selectedRow {
-    case .grant(let grant): scriptHost?.revokeGrant(connection: grant.connection)
     case .undeclaredRun(let run): scriptHost?.revokeUndeclaredRun(connection: run.connection)
     case .launchGrant(let grant): launches.revokeGrant(grant.id)
     default: break
     }
-  }
-
-  /// The panes a grant can name: those that run a recorded session, in window order.
-  private func grantablePanes() -> [(title: String, window: UInt64, pane: NodeID)] {
-    guard let scriptHost else { return [] }
-
-    return windows.controllers.flatMap { controller in
-      controller.paneIDs.compactMap { pane in
-        guard let applet = controller.paneArea.applet(for: pane),
-          scriptHost.sessionRoot(window: controller.scriptWindowID, pane: pane) != nil
-        else { return nil }
-
-        let windowTitle = controller.window?.title ?? "Window"
-
-        return ("\(windowTitle): \(applet.title)", controller.scriptWindowID, pane)
-      }
-    }
-  }
-
-  private func askForPane(for request: ScriptHost.PendingRequest) {
-    guard let window else { return }
-
-    let program = request.programLabel
-    let panes = grantablePanes()
-    let alert = NSAlert()
-
-    guard !panes.isEmpty else {
-      alert.messageText = "No pane can be granted"
-      alert.informativeText = "Only a terminal or REPL pane with a running session can be granted."
-      alert.addButton(withTitle: "OK")
-      alert.beginSheetModal(for: window)
-
-      return
-    }
-
-    let popup = NSPopUpButton()
-
-    popup.setAccessibilityIdentifier("pending-requests-pane")
-
-    for (index, pane) in panes.enumerated() {
-      popup.addItem(withTitle: pane.title)
-      popup.lastItem?.tag = index
-    }
-
-    popup.sizeToFit()
-
-    alert.messageText = "Let this program act for a pane?"
-    alert.informativeText =
-      "\(program), process \(request.pid), may then act for the pane you choose, in that pane's "
-      + "window only. The grant ends when the program disconnects or exits, when the pane's "
-      + "session ends, when the window closes, or when you revoke it."
-    alert.accessoryView = popup
-    alert.addButton(withTitle: "Grant")
-    alert.addButton(withTitle: "Cancel")
-
-    alert.beginSheetModal(for: window) { [weak self] response in
-      guard response == .alertFirstButtonReturn, let self,
-        panes.indices.contains(popup.selectedTag())
-      else { return }
-
-      let pane = panes[popup.selectedTag()]
-
-      guard let scriptHost = self.scriptHost else { return }
-
-      self.report(
-        scriptHost.grantAccess(connection: request.id, window: pane.window, pane: pane.pane))
-    }
-  }
-
-  private func report(_ result: ScriptHost.GrantResult) {
-    guard let window else { return }
-
-    let alert = NSAlert()
-
-    switch result {
-    case .granted:
-      return
-
-    case .connectionClosed:
-      alert.messageText = "The program has gone"
-      alert.informativeText = "It disconnected or exited before the grant, so nothing was granted."
-
-    case .failed(let reason):
-      alert.messageText = "Nothing was granted"
-      alert.informativeText = reason
-    }
-
-    alert.alertStyle = .warning
-    alert.addButton(withTitle: "OK")
-    alert.beginSheetModal(for: window)
   }
 }
 
@@ -677,12 +564,6 @@ extension PendingRequestsWindowController: NSTableViewDataSource, NSTableViewDel
     guard rows.indices.contains(row) else { return nil }
 
     switch (rows[row], tableColumn?.identifier.rawValue) {
-    case (.request(let request), "program"): return request.programLabel
-    case (.request(let request), "pid"): return String(request.pid)
-    case (.request, "status"): return "Waiting"
-    case (.grant(let grant), "program"): return grant.executablePath ?? "unknown"
-    case (.grant(let grant), "pid"): return String(grant.pid)
-    case (.grant(let grant), "status"): return "Granted \(paneTitle(grant))"
     case (.launch(let request), "program"): return request.launch.declaration.executable
     case (.launch, "pid"): return "\u{2014}"
     case (.launch(let request), "status"):
@@ -718,13 +599,5 @@ extension PendingRequestsWindowController: NSTableViewDataSource, NSTableViewDel
 
   public func tableViewSelectionDidChange(_ notification: Notification) {
     updateButtons()
-  }
-
-  private func paneTitle(_ grant: ScriptHost.ExplicitGrant) -> String {
-    guard let controller = windows.controller(forScriptWindow: grant.window),
-      let applet = controller.paneArea.applet(for: grant.pane)
-    else { return "a closed pane" }
-
-    return "\(controller.window?.title ?? "Window"): \(applet.title)"
   }
 }

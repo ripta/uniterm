@@ -249,6 +249,35 @@ final class ScriptStrictDecodeTests: XCTestCase {
     XCTAssertFalse(ScriptHelperMessage.identity(codeDirectoryHash: hash).declaresRole)
   }
 
+  /// Catches a declaration that reads as another message, takes a reused tag, or is read loosely.
+  /// The declaration has its own tag, 17, and declares a role. A decoder that does not know the tag
+  /// refuses it by name with text that says to update uniterm. The next unused tag stands in for
+  /// it here, since this build knows 17. Bytes after the text are refused by name.
+  func testTheDeclarationHasItsOwnTagAndAnUnknownTagIsRefusedByName() throws {
+    let json = #"{"permissions":[]}"#
+    let message = ScriptHelperMessage.directDeclaration(json)
+    let (type, body) = try Self.parts(message.frame())
+
+    XCTAssertEqual(type, 17)
+    XCTAssertEqual(try ScriptHelperMessage.decode(type: type, body: body), message)
+    XCTAssertTrue(message.declaresRole)
+
+    for reused in 1...16 {
+      XCTAssertNotEqual(UInt8(reused), type)
+    }
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 17, body: body + Data([0]))) {
+      self.assertAdvises(self.text($0))
+    }
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 18, body: body)) {
+      let said = self.text($0)
+
+      XCTAssertTrue(said.contains("tag 18"), said)
+      self.assertAdvises(said)
+    }
+  }
+
   /// Catches a retired tag that is read, or one that is refused without its name. Each entry of
   /// the shipped table is sent as a message. The table is empty today, so the second half of the
   /// test builds a table of its own to prove the refusal itself, and it fails when the mechanism

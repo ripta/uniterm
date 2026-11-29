@@ -8,13 +8,39 @@ import SourceAccess
 enum ControllerReviewText {
   /// Everything the review shows: who asks, what is new, and every requested power.
   static func summary(_ review: ControllerReview) -> String {
-    let subject = review.identity.artifact == .file ? "Script file" : "Controller"
-    var lines = [
-      "\(subject): \(LaunchApprovalText.escaped(review.name)) (\(review.identity.controllerID))",
-      "Version: \(review.identity.version)",
-      review.identity.keyFingerprint.map { "Signed by key: \($0)" }
-        ?? "Unsigned: only this exact version can be trusted.",
-    ]
+    var lines: [String]
+
+    if review.isQuestions {
+      lines = [
+        "Questions: \(LaunchApprovalText.escaped(review.name)) runs in no uniterm tab",
+        "It only shows you questions and reads your answers. Allow Once and Allow for This Run "
+          + "both let its questions through, and neither is remembered.",
+      ]
+    } else if review.isDirect {
+      lines = [
+        "Program: \(LaunchApprovalText.escaped(review.name)), which talks to uniterm directly",
+        "Executable code: \(review.identity.version)",
+        "Nothing verifies which code it runs, so it cannot be trusted. Only this run can be "
+          + "allowed.",
+      ]
+    } else {
+      let subject = review.identity.artifact == .file ? "Script file" : "Controller"
+
+      lines = [
+        "\(subject): \(LaunchApprovalText.escaped(review.name)) (\(review.identity.controllerID))",
+        "Version: \(review.identity.version)",
+        review.identity.keyFingerprint.map { "Signed by key: \($0)" }
+          ?? "Unsigned: only this exact version can be trusted.",
+      ]
+    }
+
+    lines += whereLines(for: review)
+
+    if review.revisesTabOnly {
+      lines.append(
+        "You trusted this for runs started in a tab. This run started outside one, so it asks "
+          + "again.")
+    }
 
     if review.revises != nil, !review.added.isEmpty {
       lines.append("New since you trusted it:")
@@ -42,6 +68,14 @@ enum ControllerReviewText {
       lines += replacementLines(for: review)
     }
 
+    if review.external, review.requested.contains(where: { $0.kindName == "pane-control" }) {
+      lines.append(newWindowLine)
+    }
+
+    if !review.extendsExternal.isEmpty {
+      lines.append(extendsExternalLine(review.extendsExternal))
+    }
+
     if review.waiting.count > 1 {
       lines.append(
         "\(review.waiting.count) runs wait. Allow Once and Allow for This Run start the "
@@ -51,6 +85,52 @@ enum ControllerReviewText {
     if let notice = review.notice { lines.append(notice) }
 
     return lines.joined(separator: "\n")
+  }
+
+  /// What a program that starts outside a tab may do first, said once on its sheet. The one
+  /// approval covers the window.
+  static let newWindowLine =
+    "It starts with no reach, and reaches only the panes it opens. Its first open may make a new "
+    + "window."
+
+  /// What a trust on a tab run's sheet adds when an approval of the same thing already covers
+  /// runs started outside a tab.
+  static func extendsExternalLine(_ choices: Set<ControllerReviewChoice>) -> String {
+    let names = [
+      (ControllerReviewChoice.trustVersion, "Trust This Version"),
+      (.trustIdentity, "Trust This Identity"),
+    ].filter { choices.contains($0.0) }.map(\.1)
+
+    return "An earlier trust of this also covers runs started outside a tab. "
+      + names.joined(separator: " and ") + " adds these powers to it, so they cover such runs too."
+  }
+
+  /// The lines that say where the oldest waiting run is from: its path, process, and where it
+  /// started. A direct client's arguments are shown as a claim, quoted and bounded, since nothing
+  /// verifies them.
+  static func whereLines(for review: ControllerReview) -> [String] {
+    guard review.external || review.isDirect, let first = review.waiting.first else { return [] }
+
+    var lines: [String] = []
+    let claim = review.claims[first.connection]
+
+    if let path = claim?.path { lines.append("Path: \(LaunchApprovalText.escaped(path))") }
+
+    lines.append("Process: \(first.pid)")
+
+    if let origin = claim?.origin, !origin.isEmpty {
+      lines.append("Origin: \(LaunchApprovalText.escaped(origin))")
+    }
+
+    if let arguments = claim?.arguments {
+      let quoted = arguments.map { "\u{201C}\(LaunchApprovalText.escaped($0))\u{201D}" }
+
+      lines.append(
+        "Arguments, as the program claims them, never verified: "
+          + (quoted.isEmpty ? "none" : quoted.joined(separator: " ")))
+    }
+
+    return lines
   }
 
   /// What Trust This Version replaces. It names every older approval it removes, and says that a
@@ -145,8 +225,19 @@ enum ControllerReviewText {
     ]
     let shown = offered(for: review)
 
+    if review.isDirect {
+      sentences.append(
+        "Nothing verifies the code a program that talks to uniterm directly runs, so no trust "
+          + "choice is offered. Each run asks again.")
+    }
+
     if shown.contains(.trustVersion) {
-      sentences.append("Trust This Version remembers them for this exact verified version.")
+      sentences.append(
+        review.external
+          ? "Trust This Version remembers them for this exact verified version, and for runs "
+            + "started outside a tab too."
+          : "Trust This Version remembers them for runs of this exact verified version started "
+            + "in a tab. A run started outside a tab still asks.")
     }
 
     if shown.contains(.trustVersionKeepingOlder) {
@@ -160,7 +251,9 @@ enum ControllerReviewText {
 
       sentences.append(
         "Trust This Identity remembers them for every version this key signs under this "
-          + "\(subject) ID.")
+          + "\(subject) ID"
+          + (review.external
+            ? ", for runs started outside a tab too." : ", for runs started in a tab."))
     }
 
     if shown.contains(.trustVersion) || shown.contains(.trustIdentity) {
@@ -179,6 +272,36 @@ enum ControllerReviewText {
       ? "  no --allow capabilities"
       : review.capabilities.map { "  --allow \(LaunchApprovalText.escaped($0))" }
         .joined(separator: "\n")
+
+    if let program = review.program {
+      var lines = [
+        "Undeclared program: \(LaunchApprovalText.escaped(review.name)), which talks to uniterm "
+          + "directly",
+        "It declares nothing, so uniterm cannot tell what it will do. A program that declares its "
+          + "permissions with the declaration message is reviewable.",
+      ]
+
+      if let path = program.path { lines.append("Path: \(LaunchApprovalText.escaped(path))") }
+
+      lines.append("Process: \(review.pid)")
+
+      if !program.origin.isEmpty {
+        lines.append("Origin: \(LaunchApprovalText.escaped(program.origin))")
+      }
+
+      if let arguments = program.arguments {
+        let quoted = arguments.map { "\u{201C}\(LaunchApprovalText.escaped($0))\u{201D}" }
+
+        lines.append(
+          "Arguments, as the program claims them, never verified: "
+            + (quoted.isEmpty ? "none" : quoted.joined(separator: " ")))
+      }
+
+      lines.append(newWindowLine)
+      lines.append("Each choice lasts this run only. Its calls wait for your answer.")
+
+      return lines.joined(separator: "\n")
+    }
 
     return [
       "Undeclared script file: \(LaunchApprovalText.escaped(review.name))",

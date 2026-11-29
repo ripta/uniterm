@@ -2,6 +2,8 @@ import Darwin
 import ProcessInspection
 import XCTest
 
+@testable import ProcessInspection
+
 /// What the process readers report for a live process, a missing one, and one that has exited but
 /// was not yet collected. Every liveness check in the script host rests on these answers.
 final class ProcessInspectionTests: XCTestCase {
@@ -88,5 +90,58 @@ final class ProcessInspectionTests: XCTestCase {
   func testAProcessThatDoesNotExistHasNoNameAndNoChildren() {
     XCTAssertNil(ProcessInspection.name(of: 999_999))
     XCTAssertEqual(ProcessInspection.children(of: 999_999), [])
+  }
+
+  /// Catches a reader that takes the environment for arguments, or reads past a count the bytes
+  /// cannot hold. Only the first `argc` strings after the executable path are arguments.
+  func testTheArgumentLayoutYieldsOnlyTheCountedArguments() {
+    var bytes = withUnsafeBytes(of: Int32(2)) { Array($0) }
+
+    bytes += Array("/usr/bin/python3".utf8) + [UInt8](repeating: 0, count: 8)
+    bytes += Array("python3".utf8) + [0] + Array("good.py".utf8) + [0]
+    bytes += Array("SECRET=1".utf8) + [0]
+
+    XCTAssertEqual(ProcessInspection.parseArguments(bytes), ["python3", "good.py"])
+
+    var short = withUnsafeBytes(of: Int32(5)) { Array($0) }
+
+    short += Array("/bin/x".utf8) + [0, 0] + Array("x".utf8) + [0]
+
+    XCTAssertNil(ProcessInspection.parseArguments(short))
+    XCTAssertNil(ProcessInspection.parseArguments([1, 0]))
+  }
+
+  /// Catches an empty first argument skipped as padding, which would shift every argument and read
+  /// the first environment variable as an argument. The padding is the path and its terminator
+  /// rounded up to 8 bytes, and nothing more. A trailing empty argument is kept too.
+  func testAnEmptyArgumentIsAnArgumentAndNeverPadding() {
+    func layout(path: String, _ arguments: [String], environment: [String]) -> [UInt8] {
+      var bytes = withUnsafeBytes(of: Int32(arguments.count)) { Array($0) }
+      let used = path.utf8.count + 1
+
+      bytes += Array(path.utf8) + [UInt8](repeating: 0, count: (used + 7) / 8 * 8 - used + 1)
+
+      for text in arguments + environment { bytes += Array(text.utf8) + [0] }
+
+      return bytes
+    }
+
+    for path in ["/bin/sleep", "/bin/x", "/usr/bin/true", "/a/seven7", "/a/eight88"] {
+      XCTAssertEqual(
+        ProcessInspection.parseArguments(layout(path: path, ["", "x"], environment: ["SECRET=1"])),
+        ["", "x"], path)
+      XCTAssertEqual(
+        ProcessInspection.parseArguments(layout(path: path, ["x", ""], environment: ["SECRET=1"])),
+        ["x", ""], path)
+    }
+  }
+
+  /// Catches a reader that cannot read a live process the way the sheet needs. The test process's
+  /// own arguments name its own executable first.
+  func testTheArgumentsOfALiveProcessAreRead() throws {
+    let arguments = try XCTUnwrap(ProcessInspection.arguments(of: getpid()))
+
+    XCTAssertFalse(arguments.isEmpty)
+    XCTAssertNil(ProcessInspection.arguments(of: 999_999))
   }
 }

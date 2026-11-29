@@ -244,11 +244,13 @@ from cron, ssh, or launchd, can run a trusted controller and get its standing po
 - B. Remembered trust covers external runs too, and the risk is accepted.
 - C. A trusted version records whether it may run as external, and the sheet asks that once.
 
-Decision: D, added by the review. A remembered policy records which source kinds it covers. Every policy that exists
-before this change, and every Trust This Version chosen on a tab run, covers tab runs only. The first external run of a
-trusted version shows the sheet, and choosing Trust This Version there adds external coverage. The coverage is part of
-the approval's own entry in `policy.json`, so revoking the approval removes it, and it applies to whatever the entry's
-selector matches, a version or an identity. (autonomous, addition) Amended 2026-11-26; see Decision Log.
+Decision: D, added by the review. A remembered policy records which scopes cover a run started outside a tab. Every
+policy that exists before this change, and every Trust This Version chosen on a tab run, covers tab runs only. The first
+external run of a trusted version shows the sheet, and choosing Trust This Version there adds external coverage. The
+coverage is part of the approval's own entry in `policy.json`, so revoking the approval removes it, and it applies to
+whatever the entry's selector matches, a version or an identity. A trust on a tab run's sheet adds its scopes to the
+external coverage only when that sheet said it would. (autonomous, addition) Amended 2026-11-26 and 2026-11-28; see
+Decision Log.
 
 Rationale: today Grant Access gates a trusted controller started outside a tab, since every call it makes is refused
 until the user grants a pane (`ScriptHost.swift:666-682`). Widening existing policies to external runs would increase
@@ -381,11 +383,14 @@ Original question, added by the review: an external program's calls need a windo
 
 Decision: until its first pane opens, an external program may make only calls that need no window, such as the
 clipboard under its declared permissions. Every call that needs a window, such as a form, a status post, a listing, or
-a send, is refused with text that says to open a pane first. A form never opens a pane by itself. (autonomous)
+a send, is refused with text that says to open a pane first. A form never opens a pane by itself, with one
+exception: the first form of a question-only session, which is that program's first pane. (autonomous) Amended
+2026-11-28; see Decision Log.
 
 Rationale: a form or status post placed by itself would open a window the program never asked for, and would have to
 decide whether that window is the program's. Requiring the program to open its pane first keeps one way in, and the
-window and lifetime decisions apply unchanged.
+window and lifetime decisions apply unchanged. A question-only session runs no code and opens no pane, so its first
+form is its first pane, and the form lands as any open with no origin pane does. One way in still holds.
 
 ### How a direct client is reviewed again
 
@@ -486,8 +491,9 @@ None.
 - An external program's open never activates uniterm, and a new window it makes is not made key while uniterm is
   inactive
 - A run whose link breaks, by re-parenting or a closed session, asks again, and its earlier run approval and its
-  per-connection pending requests admit nothing. M1 asks through the existing review, and M2's sheet completes it.
-  Amended 2026-11-28; see Decision Log
+  per-connection pending requests admit nothing. M1 asks through the existing review, and M2's sheet completes it for
+  a Janet run, a declared file, and a direct client. A native controller entry whose link breaks is refused with text
+  that says to run it again. Amended 2026-11-28; see Decision Log
 - An open right after the program's own approval sheet closes lands beside the focused pane, not in a new window
 - An external program's panes and badge read "External" with its name, never as the user's shell
 - Each program's origin is recorded and shown, and no authority check reads it
@@ -531,7 +537,7 @@ None.
 
 ### M2: Approval on the controller sheet, and Grant Access removed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - An external program that declares nothing is refused under strict mode, with text that says to declare its
   permissions
@@ -576,6 +582,52 @@ None.
   rows
 - Strict mode's setting and its refusal text describe programs, not only script files
 - UTERM-004 and UTERM-054 record the change
+
+**As built:**
+
+- The declaration message is a new helper message, tag 17, at version 0. It carries the JSON a script file's
+  declaration takes: an optional name and the permissions. The app answers it with no message of its own. The program's
+  calls wait until the user answers, and each is answered with a refusal when the user denies it. A declaration that
+  names a Janet capability is refused, since a direct client has none.
+- A direct client is a kind of run artifact whose identity is its executable's code hash, or its path when the code
+  has no readable signature, and its declared name. It is never looked up in the policy file, so no approval can cover
+  it, and the host refuses a trust choice for it when the sheet is answered. Its Deny and its per-call denials are
+  kept under its own requester kind, keyed by that code and name, never by the connection.
+- A program that runs in no tab and sends a plain begin gets its calls refused by name in strict mode. In unsafe mode
+  its calls wait for the undeclared review, which then names its path, process, origin, and claimed arguments. The
+  gate also runs for a plain client whose link to its tab breaks. That one is refused for the call in hand, since the
+  call cannot be held, and the review waits for the next. The calls that wait are bounded, and every way the review
+  ends answers each one.
+- The sheet of an external run shows the program's path, the oldest waiting connection's process, the origin line, and
+  for a direct client its claimed arguments, bounded and quoted. An external run and a tab run of one version never
+  share a review. The source is read on the main actor when the run is decided, so a run that lost its tab while the
+  policy file was read is not covered by a lookup made for the other source.
+- External coverage is a list of scopes in the approval's entry, written as one new member, `external`, only when it is
+  not empty. Every listed scope is also one of the entry's scopes, or the entry is one this build cannot read. The
+  policy file stays at format 3. A tab trust adds to the list only when its sheet said it would, so no order of
+  answers gives an external run a scope no sheet said covers it.
+- A Janet run, a declared file, and a direct client keep the artifact they were verified from. When their link to the
+  tab breaks they go back through the same sheet as external. Their program is not sent a second admission message.
+- Grant Access, its pane picker, and the waiting-request and grant rows of the panel are gone, with their host
+  state. The panel keeps reviews, undeclared reviews, questions, launch requests, and denials. A program in no tab
+  that no one approved is refused with text that says why. A question-only session from outside a tab goes through
+  the external sheet as a program that asks only to ask questions. It is offered Allow Once and Allow for This Run,
+  and either lets its questions through. Its first form is its first pane. It lands beside the focused pane of the
+  window that was key last, or in a new window shown without being made key, with the same authority check after a
+  sheet wait that a first open-pane has. Nothing activates uniterm. The window becomes the program's, and later forms
+  land there. The Questions pane is a routed pane, as every form's is, so no group owns it. The program's window
+  record carries the badge, the end with the window, and the lifetime rules. Every other call that needs a window
+  stays refused before a first pane.
+- A wait on a form by an approved external program ended at once, because the check that the wait still held asked
+  for a tab binding the program never had. This was a bug of M1. It is fixed, and a test fails on the old check.
+- An older build keeps an entry that has the `external` member unread, byte for byte, and grants nothing from it. A
+  newer build reads an entry with no `external` member as covering tab runs only.
+- The setting that says how a program that declares nothing is treated reads "Scripts and programs". Its stored key is
+  unchanged.
+- UI tests that cover the changes: `PendingRequestsUITests`, `FormLayoutUITests`, `ControllerConsentUITests`,
+  `ControllerRunUITests`, `PaneControlUITests`, and `QuestionsWireUITests`. They passed, except that one fixture of
+  `PendingRequestsUITests` listed windows before it had opened a pane, which an external program may not do. The
+  fixture now opens its own pane first and then lists.
 
 ## Decision Log
 
@@ -676,6 +728,35 @@ None.
   - The record does not list the program's panes. Its groups in the window layer are the one list.
   - A program whose session closed while it still runs is external and asks again. Before, it was refused until it
     reconnected.
+- 2026-11-28: M2 built (autonomous, work-queue best guesses).
+  - External coverage is a list of scopes, not a flag. "Whether remembered trust covers a run started outside a tab"
+    said a policy records which source kinds it covers. A flag lets a tab sheet widen what covers external runs in a
+    way no sheet said, when a review that was built before the coverage was added is answered after it. A list of the
+    covered scopes makes the rule structural. The decision text now says so. Nothing marked as the user's was reworded.
+  - M1's check that a link break asks again now says what M2 built it for. A Janet run, a declared file, and a direct
+    client ask again on the sheet. A native entry's connection has no kept artifact to ask from, so it is refused with
+    text that says to run it again.
+  - An empty declaration is admitted with no sheet, as a controller that asks for nothing is. It holds no power, so it
+    can do nothing.
+  - A direct client in a tab that declares is reviewed as a tab source, with no trust choice. A direct client in a tab
+    that sends a plain begin is admitted as before.
+  - A direct client's Deny is kept under a requester of its own, since the key pairs an executable's code with a name
+    and no existing requester kind does. An executable with no readable signature is keyed by its path.
+  - A question-only session started from outside a tab goes through the external sheet as a program that asks only
+    to ask questions, with Allow Once and Allow for This Run and no trust choice. The first build refused it with text
+    that said to run it from a tab, on the reasoning that no approval path was settled. M1's check that `uniterm ask`
+    from outside uniterm behaves as before, and the removal of Grant Access, say a program that would have waited for
+    a grant is external, so the approval path was built (work-queue best guess). The first form of such a session is
+    its first pane, placed as an outside open is, with the window recorded as the program's. The rule that a form never opens a pane by
+    itself held because a form placed by itself would have to decide whose window it is. Here it is the program's own
+    first pane, so one way in still holds. "What an external program may do before its first pane" is amended to say
+    so. Every other call that needs a window stays refused before a first pane. The Questions pane is routed, as every
+    form's is, so no group owns it. The program is tied to it by its window record.
+  - The undeclared review for a program that talks to the socket directly says so. A script file's review is unchanged.
+  - The setting's label changed from "Script files" to "Scripts and programs". The stored key stays `scriptFileMode`.
+  - UTERM-004 gained its "Superseded in part by UTERM-069" markers and a log entry. UTERM-054's decision on the source
+    tab was amended in place, since it is not implemented.
+  - UTERM-064 still names Grant Access in its text. It was left alone.
 
 ## References
 

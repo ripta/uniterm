@@ -803,6 +803,13 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// `questionOnlyAdmitted` or `controllerRefused`, and no call is answered before that.
   case questionBegin
 
+  /// Declares the connection a program that talks to the socket directly, in place of `begin`. It
+  /// carries the program's name and the permissions it wants, as the JSON text a script file's
+  /// declaration takes. The app holds the program's calls until the user answers, and refuses the
+  /// connection by name when the user denies it. A direct client in no uniterm tab must send this
+  /// first. The bundled command never does.
+  case directDeclaration(String)
+
   /// The frame type of the one call that carries content.
   static let sendType: UInt8 = 4
 
@@ -811,7 +818,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   public var declaresRole: Bool {
     switch self {
     case .begin, .attach, .controllerBegin, .fileBegin, .undeclaredBegin, .openBegin,
-      .questionBegin:
+      .questionBegin, .directDeclaration:
       return true
 
     default:
@@ -846,6 +853,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .openBegin: return 14
     case .questionBegin: return 15
     case .identity: return 16
+    case .directDeclaration: return 17
     }
   }
 
@@ -870,7 +878,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
       body.put(string: begin.path, limit: ScriptProtocol.maxDirectoryBytes)
       body.put(capabilities: begin.capabilities)
 
-    case .fileDeclaration(let json):
+    case .fileDeclaration(let json), .directDeclaration(let json):
       let bytes = Data(json.utf8.prefix(ScriptProtocol.maxDeclarationBytes))
 
       body.put(UInt32(bytes.count))
@@ -947,6 +955,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case 14: return "open begin"
     case 15: return "question begin"
     case 16: return "identity"
+    case 17: return "declaration"
     default: return "tag \(type)"
     }
   }
@@ -1067,6 +1076,10 @@ public enum ScriptHelperMessage: Equatable, Sendable {
       }
 
       message = .identity(codeDirectoryHash: try reader.bytes(count: count))
+
+    case 17:
+      message = .directDeclaration(
+        try reader.json(limit: ScriptProtocol.maxDeclarationBytes, what: "the declaration is"))
 
     default: throw retired.refusal(messageTag: type, from: .helper)
     }

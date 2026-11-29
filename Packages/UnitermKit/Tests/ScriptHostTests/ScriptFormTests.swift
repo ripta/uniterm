@@ -550,9 +550,9 @@ final class ScriptFormTests: XCTestCase {
 
   // MARK: Callers
 
-  /// Catches a caller bound to no pane opening a form. It is refused as other calls are, with a
-  /// pending request for the user, and once granted a pane its form opens in that pane's window.
-  func testACallerBoundToNoPaneIsRefusedThenGrantedAPane() async throws {
+  /// Catches a caller bound to no pane opening a form. It runs in no uniterm tab and declared
+  /// nothing, so strict mode refuses it by name, and nothing waits for the user.
+  func testACallerBoundToNoPaneIsRefusedByName() async throws {
     TestSessionRoot.remove(from: host)
 
     let peer = try await connect()
@@ -560,25 +560,38 @@ final class ScriptFormTests: XCTestCase {
     let (kind, text) = try XCTUnwrap(failure(result))
 
     XCTAssertEqual(kind, .refused)
-    XCTAssertTrue(text.contains("not running in a uniterm pane"), text)
+    XCTAssertTrue(text.contains("declaration message"), text)
     XCTAssertTrue(windows.askedForms.isEmpty)
+    XCTAssertFalse(host.hasPendingWork)
+  }
 
-    let pending = try XCTUnwrap(host.allPendingRequests().first)
+  /// Catches an approved external program whose form never reaches the user, or whose wait is
+  /// ended at once because the wait asks for a tab binding the program never had. The form is the
+  /// program's, named as an external connection and never as a terminal session.
+  func testAnApprovedExternalProgramsFormIsOpenedAndItsWaitIsAnswered() async throws {
+    TestSessionRoot.remove(from: host)
 
-    TestSessionRoot.record(in: host, window: 3, pane: NodeID(rawValue: 4))
+    let peer = try await connect()
 
-    XCTAssertEqual(
-      host.grantAccess(connection: pending.id, window: 3, pane: NodeID(rawValue: 4)), .granted)
+    _ = try await call(peer, 1, .postStatus(level: .info, text: "begin"))
 
-    _ = try await openForm(peer, id: 2)
+    let connection = try XCTUnwrap(host.listener.findConnection(1))
 
+    try admitRun(
+      connection: connection.id, artifact: .file, id: "outside.janet", scopes: [.askUser],
+      standing: [.askUser], sourceRoot: nil)
+
+    let handle = try await openForm(peer, id: 2)
     let asked = try XCTUnwrap(windows.askedForms.first)
 
-    XCTAssertEqual(asked.caller.window, 3)
-    XCTAssertEqual(asked.caller.pane, NodeID(rawValue: 4))
-    XCTAssertTrue(asked.requester.key.hasPrefix("connection:"), asked.requester.key)
-    XCTAssertTrue(asked.requester.name.contains("granted Pane 4"), asked.requester.name)
-    XCTAssertFalse(asked.requester.name.contains("Terminal session"), asked.requester.name)
+    XCTAssertEqual(asked.requester.key, "run:\(connection.id)")
+
+    windows.resolveForm(requester: asked.requester.key, with: submitted)
+
+    let fields = try record(try await call(peer, 3, .waitForm(form: handle)))
+
+    XCTAssertEqual(fields["action"], .string("ok"))
+    XCTAssertEqual(fields["answers"], .record(["name": .string("Ada")]))
   }
 
   /// Catches the prompt that the proposal rules out for a bare caller, and its absence for another
@@ -650,7 +663,7 @@ final class ScriptFormTests: XCTestCase {
 
   private func admitRun(
     connection: UInt64, artifact: ControllerArtifact, id: String, scopes: Set<ControllerPermission>,
-    standing: Set<ControllerPermission>
+    standing: Set<ControllerPermission>, sourceRoot: ProcessIdentity? = TestSessionRoot.identity
   ) throws {
     let found = try XCTUnwrap(host.listener.findConnection(connection))
     let token = try XCTUnwrap(found.peer.token)
@@ -660,8 +673,9 @@ final class ScriptFormTests: XCTestCase {
         controllerID: id, version: "version", keyFingerprint: nil, artifact: artifact),
       name: "a name that proves nothing", entryKind: .janet, entryPath: "main.janet",
       scopes: scopes, approval: .session, standing: standing, pid: getpid(),
-      generation: token.pidVersion, connection: connection, sourceRoot: TestSessionRoot.identity,
-      window: 1, pane: NodeID(rawValue: 1), snapshot: directory)
+      generation: token.pidVersion, connection: connection, sourceRoot: sourceRoot,
+      window: sourceRoot == nil ? nil : 1, pane: sourceRoot == nil ? nil : NodeID(rawValue: 1),
+      snapshot: directory)
   }
 
   /// Catches a run that never declared the power opening a form, and a message that does not say

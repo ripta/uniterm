@@ -98,13 +98,17 @@ extension ScriptHost {
     return programOrigin(of: id).line
   }
 
-  /// True when the connection acts as an external program now: an admitted run that began with no
-  /// tab to bind to, and whose window, if it has one, is still open.
+  /// True when the connection acts as an external program now: an approved run or program that
+  /// has no tab to bind to, and whose window, if it has one, is still open.
   public func isExternalProgram(_ id: UInt64) -> Bool {
     guard let connection = findConnection(id), !connection.isClosed, !connection.isBound,
-      grants[id] == nil, let run = controllerRuns[id], run.sourceRoot == nil,
       !revokedControllers.contains(id)
     else { return false }
+
+    let approved = controllerRuns[id]?.sourceRoot == nil && controllerRuns[id] != nil
+    let undeclared = undeclaredRuns[id] != nil
+
+    guard approved || undeclared else { return false }
 
     return externals[id]?.ended != true
   }
@@ -153,6 +157,8 @@ extension ScriptHost {
   /// is external from here, and asks again. Its origin stays the tab it started in.
   func linkBroken(_ connection: ScriptConnection) {
     let id = connection.id
+    let kept = runArtifacts[id]
+    let scopes = controllerRuns[id]?.scopes
 
     if var origin = origins[id], origin.attachment == .attached {
       origin.attachment = .detached
@@ -161,10 +167,12 @@ extension ScriptHost {
 
     connection.unbind()
     controllerRuns[id] = nil
+    runArtifacts[id] = nil
     dropWaitingAdmission(id)
     dropPendingDeclaration(id)
     dropUndeclared(id)
     authorityEnded(id)
+    askAgainAsExternal(connection, kept: kept, scopes: scopes)
   }
 
   /// Records where a program started, once its binding is known. A tab that an external program

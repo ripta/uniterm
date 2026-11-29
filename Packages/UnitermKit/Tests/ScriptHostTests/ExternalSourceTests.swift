@@ -13,11 +13,10 @@ import XCTest
 
 /// The source a program acts from, and what the host does with an external one. A raw peer from the
 /// test process plays the program. The test process is no session root's descendant until a test
-/// records it as one, so a peer starts unbound, which is an external program waiting for the user.
+/// records it as one, so a peer starts unbound, which is an external program.
 ///
 /// These prove the host's bookkeeping and what each call is told. The window layer's own tests
-/// prove what the calls do to windows. The approval sheet is not built here: a run is put in the
-/// table the way an admitted one lands there.
+/// prove what the calls do to windows, and `ExternalApprovalTests` prove the sheet's answers.
 @MainActor
 final class ExternalSourceTests: XCTestCase {
   private var directory: URL!
@@ -47,6 +46,16 @@ final class ExternalSourceTests: XCTestCase {
   }
 
   // MARK: Helpers
+
+  /// The user's answer to a review. The panel reports a failure, so the tests expect none.
+  private func answer(
+    _ id: UInt64, _ choice: ControllerReviewChoice, file: StaticString = #filePath,
+    line: UInt = #line
+  ) async {
+    let failure = await host.decideReview(id, choice)
+
+    XCTAssertNil(failure, file: file, line: line)
+  }
 
   private func connect(name: String = "outside") async throws -> FramedSocket {
     let peer = try ScriptFixtures.connectPeer(path: host.instanceAddress)
@@ -111,17 +120,24 @@ final class ExternalSourceTests: XCTestCase {
       pane: nil, snapshot: directory)
   }
 
-  /// A connected peer, admitted as external.
+  /// A program that declared pane control, and that the user allowed for its run.
   private func externalPeer() async throws -> (peer: FramedSocket, connection: UInt64) {
-    let peer = try await connect()
+    let peer = try await ScriptFixtures.openPeer(host: host)
 
-    _ = try await call(peer, 1, .postStatus(level: .info, text: "begin"))
+    peers.append(peer)
 
-    let connection = try XCTUnwrap(host.allPendingRequests().first?.id)
+    try peer.send(
+      ScriptHelperMessage.directDeclaration(
+        #"{"header":{"name":"Outside"},"permissions":[{"kind":"pane-control"}]}"#
+      ).frame())
 
-    try admit(connection)
+    expect(await waitUntil { self.host.controllerReviews.count == 1 })
 
-    return (peer, connection)
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    await answer(review.id, .allowForSession)
+
+    return (peer, try XCTUnwrap(review.waiting.first).connection)
   }
 
   private static let openOwn = ScriptCall.openPane(
@@ -129,16 +145,21 @@ final class ExternalSourceTests: XCTestCase {
 
   // MARK: Waiting
 
-  /// Catches an unapproved program that acts. It waits in the existing review, and no call of
-  /// its reaches the window layer.
+  /// Catches an unapproved program that acts. It waits on the sheet, and no call of its reaches
+  /// the window layer.
   func testAnExternalProgramMakesNoEffectBeforeItIsApproved() async throws {
-    let peer = try await connect()
+    let peer = try await ScriptFixtures.openPeer(host: host)
 
-    let result = try await call(peer, 1, Self.openOwn)
+    peers.append(peer)
 
-    XCTAssertNotNil(refusal(result))
+    try peer.send(
+      ScriptHelperMessage.directDeclaration(
+        #"{"permissions":[{"kind":"pane-control"}]}"#
+      ).frame())
+    try peer.send(ScriptHelperMessage.request(id: 1, call: Self.openOwn).frame())
+
+    expect(await waitUntil { self.host.controllerReviews.count == 1 })
     XCTAssertEqual(windows.calls, [])
-    XCTAssertEqual(host.allPendingRequests().count, 1)
   }
 
   // MARK: The source of a call
@@ -300,9 +321,8 @@ final class ExternalSourceTests: XCTestCase {
     let reply13 = try await call(peer, 2, .listWindows)
     let text = try XCTUnwrap(refusal(reply13))
 
-    XCTAssertTrue(text.contains("Pending Requests"), text)
+    XCTAssertTrue(text.contains("lost its link"), text)
     XCTAssertNil(host.controllerRun(connection: connection), "the earlier approval admits nothing")
-    XCTAssertEqual(host.allPendingRequests().map(\.id), [connection])
     XCTAssertEqual(
       host.programOrigin(of: connection).line,
       "Started in tab \u{2018}build\u{2019}, no longer attached")
@@ -361,9 +381,9 @@ final class ExternalSourceTests: XCTestCase {
     let reply15 = try await call(child, 1, .listWindows)
     let text = try XCTUnwrap(refusal(reply15))
 
-    XCTAssertTrue(text.contains("Pending Requests"), text)
+    XCTAssertTrue(text.contains("declaration message"), text)
 
-    let id = try XCTUnwrap(host.allPendingRequests().first { $0.id != owner }?.id)
+    let id = try XCTUnwrap(host.origins.keys.first { $0 != owner })
 
     XCTAssertEqual(
       host.programOrigin(of: id).line,

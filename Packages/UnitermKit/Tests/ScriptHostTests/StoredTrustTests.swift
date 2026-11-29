@@ -390,4 +390,122 @@ final class StoredTrustTests: XCTestCase {
     XCTAssertEqual(Set(store.read().policies.map(\.selector.value)), [Self.older, Self.current])
     XCTAssertFalse(host.isRevoked(9))
   }
+
+  // MARK: Runs started outside a tab
+
+  /// Catches an approval made for tab runs admitting a run that started outside a tab. The entry
+  /// covers the tab run, names itself the nearest for the external one, and covers nothing for it.
+  func testAnApprovalMadeOnATabSheetNeverCoversAnExternalRun() throws {
+    try store.update { _ in [Self.package(Self.current)] }
+
+    let tab = ScriptHost.lookUp([.paneControl], for: Self.run, in: store)
+    let external = ScriptHost.lookUp([.paneControl], for: Self.run, external: true, in: store)
+
+    XCTAssertNotNil(tab.covering)
+    XCTAssertNil(external.covering)
+    XCTAssertEqual(external.nearest?.coversExternal, false)
+    XCTAssertTrue(external.external)
+  }
+
+  /// Catches external coverage that covers more than the scopes a sheet said covered it, or that a
+  /// tab run needs. The external run is covered only for the external scopes, and the tab run
+  /// for every scope of the entry.
+  func testExternalCoverageCoversOnlyItsOwnScopes() throws {
+    try store.update { _ in
+      [
+        ControllerPolicy(
+          selector: .version(controllerID: Self.id, version: Self.current), name: "Stored",
+          scopes: [.paneControl, .clipboardRead], approved: "2026-11-11T10:00:00Z",
+          externalScopes: [.paneControl])
+      ]
+    }
+
+    let paneOnly = ScriptHost.lookUp([.paneControl], for: Self.run, external: true, in: store)
+    let both = ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, external: true, in: store)
+    let tab = ScriptHost.lookUp(
+      [.paneControl, .clipboardRead], for: Self.run, in: store)
+
+    XCTAssertNotNil(paneOnly.covering)
+    XCTAssertNil(both.covering)
+    XCTAssertNotNil(tab.covering)
+    XCTAssertEqual(tab.extendedChoices, [.trustVersion, .trustVersionKeepingOlder])
+  }
+
+  /// Catches a trusted identity whose external coverage stops at the versions that were trusted
+  /// when it was made. The identity entry covers every version its key signs, for external runs
+  /// too.
+  func testAnIdentitysExternalCoverageCoversItsNewVersions() throws {
+    let key = String(repeating: "e", count: 64)
+
+    try store.update { _ in
+      [
+        ControllerPolicy(
+          selector: .identity(controllerID: Self.id, keyFingerprint: key), name: "Key",
+          scopes: [.paneControl], approved: "2026-11-11T10:00:00Z",
+          externalScopes: [.paneControl])
+      ]
+    }
+
+    let signed = ControllerIdentity(
+      controllerID: Self.id, version: String(repeating: "7", count: 64), keyFingerprint: key)
+
+    XCTAssertNotNil(
+      ScriptHost.lookUp([.paneControl], for: signed, external: true, in: store).covering)
+  }
+
+  /// Catches an external run that gains a standing scope no sheet said covers it. A trust on a tab
+  /// sheet that did not say it extends external coverage leaves the external scopes alone, whatever
+  /// was added to the entry since the sheet was built. Two entries for one selector fold to the
+  /// union of their external scopes, and nothing else.
+  func testATabTrustNeverWidensExternalCoverageUnlessItsSheetSaidSo() {
+    let covering = ControllerPolicy(
+      selector: .version(controllerID: Self.id, version: Self.current), name: "Stored",
+      scopes: [.paneControl], approved: "2026-11-11T10:00:00Z", externalScopes: [.paneControl])
+    let tabTrust = ControllerPolicy(
+      selector: covering.selector, name: "Stored", scopes: [.clipboardRead],
+      approved: "2026-11-20T10:00:00Z")
+
+    let unsaid = ScriptHost.trusting(tabTrust, replacing: [], in: [covering])
+
+    XCTAssertEqual(unsaid.first?.scopes, [.paneControl, .clipboardRead])
+    XCTAssertEqual(unsaid.first?.externalScopes, [.paneControl], "an unsaid scope became external")
+
+    let said = ScriptHost.trusting(tabTrust, replacing: [], extendingExternal: true, in: [covering])
+
+    XCTAssertEqual(said.first?.externalScopes, [.paneControl, .clipboardRead])
+
+    let none = ControllerPolicy(
+      selector: covering.selector, name: "Stored", scopes: [.paneControl],
+      approved: "2026-11-11T10:00:00Z")
+    let none2 = ScriptHost.trusting(tabTrust, replacing: [], extendingExternal: true, in: [none])
+
+    XCTAssertEqual(none2.first?.externalScopes, [], "a sheet cannot extend coverage that is gone")
+
+    let folded = ScriptHost.trusting(
+      tabTrust, replacing: [],
+      in: [
+        covering,
+        ControllerPolicy(
+          selector: covering.selector, name: "Stored", scopes: [.askUser],
+          approved: "2026-11-12T10:00:00Z", externalScopes: [.askUser]),
+      ])
+
+    XCTAssertEqual(folded.count, 1)
+    XCTAssertEqual(folded.first?.externalScopes, [.paneControl, .askUser])
+  }
+
+  /// Catches a trust on an external run's sheet that writes no external coverage, so the next
+  /// external run asks again, or that adds the scopes to the entry's tab coverage only.
+  func testATrustOnAnExternalSheetAddsExternalCoverage() {
+    let existing = Self.package(Self.current, scopes: [.paneControl])
+    let external = ControllerPolicy(
+      selector: existing.selector, name: "Stored", scopes: [.clipboardRead],
+      approved: "2026-11-20T10:00:00Z", externalScopes: [.clipboardRead])
+
+    let after = ScriptHost.trusting(external, replacing: [], in: [existing])
+
+    XCTAssertEqual(after.first?.scopes, [.paneControl, .clipboardRead])
+    XCTAssertEqual(after.first?.externalScopes, [.clipboardRead])
+  }
 }

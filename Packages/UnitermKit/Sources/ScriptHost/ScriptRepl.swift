@@ -626,7 +626,6 @@ extension ScriptHost {
     }
 
     connection.bind(to: channelRoot, generation: generation)
-    forget(connection: connection.id)
 
     boundRepls[connection.id] = channel
     sessions[connection.id, default: Session()].name = "repl"

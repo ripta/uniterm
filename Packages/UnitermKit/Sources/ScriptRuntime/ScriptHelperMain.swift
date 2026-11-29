@@ -87,8 +87,9 @@ public enum ScriptHelperMain {
       shows them for review, then runs its own copy of the file with no import of any other file.
       Each --allow must name a capability the declaration lists.
 
-      A file that declares nothing is refused while uniterm's Script files setting is Strict, which
-      is the default. In Unsafe mode, uniterm asks you about it each time before it runs.
+      A file that declares nothing is refused while uniterm's Scripts and programs setting is
+      Strict, which is the default. In Unsafe mode, uniterm asks you about it each time before it
+      runs.
 
         --allow CAPABILITY  let the script use a capability. Repeat it to allow more. The
                             names are Janet's own, and each is denied by default.

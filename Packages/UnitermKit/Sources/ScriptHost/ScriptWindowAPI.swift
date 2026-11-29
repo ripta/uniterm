@@ -217,6 +217,19 @@ public protocol ScriptWindowAPI: AnyObject {
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws
 
+  /// Shows the first form of a program that has no window, which is its first pane. The form lands
+  /// where any open with no origin pane lands: beside the focused pane of the window that was key
+  /// last, or in a new window when none is open or there is no room. A new window is shown without
+  /// being made key, and nothing activates uniterm. `stillAllowed` is read again after the wait
+  /// for a sheet to leave and before anything opens, so a program revoked meanwhile opens
+  /// nothing. `windowOpened` runs with the window before this returns. A program that has a window
+  /// opens its forms with `openForm`, which lands them there.
+  func openFirstForm(
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
+    resolved: @escaping @MainActor (FormOutcome) -> Void
+  ) async throws
+
   /// The requester let go of its form. A form still open ends with nothing submitted, and its tab
   /// stays and says so until the requester's next form reuses it or the user closes it.
   func discardForm(requester key: String, window: UInt64)

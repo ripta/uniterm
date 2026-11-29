@@ -92,13 +92,23 @@ public struct ControllerPolicy: Hashable, Sendable {
   /// none.
   public let versionOf: String?
 
+  /// The scopes that also cover a run started outside any uniterm tab. A run of a version this
+  /// approval names that starts in a tab is covered by `scopes`. One that starts outside a tab is
+  /// covered only by these, so the user's trust of a tab run never widens to an external run
+  /// unless a sheet said so. Every one is also in `scopes`. Empty for an approval made on a tab
+  /// run's sheet.
+  public let externalScopes: Set<ControllerPermission>
+
   public init(
     selector: ControllerSelector, name: String, scopes: Set<ControllerPermission>,
-    approved: String, versionOf: String? = nil
+    approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
     self.selector = selector
     self.name = name
     self.scopes = scopes
+    self.externalScopes = externalScopes.filter {
+      PermissionContainment.uncovered([$0], by: scopes).isEmpty
+    }
     self.approved = approved
     self.versionOf = versionOf.flatMap {
       selector.kindName == "version" && Self.isPlainVersionOf($0) ? $0 : nil
@@ -113,9 +123,18 @@ public struct ControllerPolicy: Hashable, Sendable {
       && !text.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
   }
 
-  /// The permissions of `requested` this policy does not cover. Empty means covered.
+  /// The permissions of `requested` this policy does not cover for a run started in a tab. Empty
+  /// means covered.
   public func uncovered(_ requested: Set<ControllerPermission>) -> [ControllerPermission] {
     PermissionContainment.uncovered(requested, by: scopes)
+  }
+
+  /// True when some scope covers runs started outside a tab.
+  public var coversExternal: Bool { !externalScopes.isEmpty }
+
+  /// The permissions of `requested` this policy does not cover for a run started outside a tab.
+  public func uncoveredExternal(_ requested: Set<ControllerPermission>) -> [ControllerPermission] {
+    PermissionContainment.uncovered(requested, by: externalScopes)
   }
 }
 

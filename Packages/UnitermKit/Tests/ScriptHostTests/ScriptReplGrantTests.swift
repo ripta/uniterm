@@ -243,10 +243,7 @@ final class ScriptReplGrantTests: XCTestCase {
       return XCTFail("the attach never completed")
     }
 
-    XCTAssertEqual(host.allPendingRequests(), [], "a request waits for a bound REPL connection")
-
-    guard case .failed = host.grantAccess(connection: connection, window: 1, pane: otherPane)
-    else { return XCTFail("a bound REPL connection was granted another pane") }
+    XCTAssertFalse(host.hasPendingWork, "something waits for a bound REPL connection")
 
     XCTAssertEqual(host.listener.findConnection(connection)?.binding?.root, testRoot)
 

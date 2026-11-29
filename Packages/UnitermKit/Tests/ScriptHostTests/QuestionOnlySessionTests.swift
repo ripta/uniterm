@@ -133,6 +133,117 @@ final class QuestionOnlySessionTests: XCTestCase {
     try await assertAdmittedWithNoReview(in: .unsafe)
   }
 
+  // MARK: Outside any tab
+
+  /// A question-only begin from a command that runs in no tab, waiting on the sheet.
+  private func askOutsideAnyTab() async throws -> (peer: FramedSocket, review: ControllerReview) {
+    try startHost(helper: AcceptingHelper())
+    TestSessionRoot.remove(from: host)
+
+    let peer = try await connect()
+
+    try peer.send(ScriptHelperMessage.questionBegin.frame())
+    expect(await waitUntil { self.host.controllerReviews.count == 1 }, "no review appeared")
+
+    return (peer, try XCTUnwrap(host.controllerReviews.first))
+  }
+
+  /// Catches `uniterm ask` from outside any tab running with no answer, or approved with a trust
+  /// choice. It waits on the external sheet, which offers Allow Once and Allow for This Run only,
+  /// and either one lets its questions through.
+  func testAnAskOutsideAnyTabWaitsOnTheSheetAndAllowLetsItsQuestionsThrough() async throws {
+    let (peer, review) = try await askOutsideAnyTab()
+
+    XCTAssertTrue(review.isQuestions)
+    XCTAssertTrue(review.external)
+    XCTAssertFalse(review.canRemember)
+    XCTAssertEqual(review.requested, [.askUser])
+    XCTAssertEqual(windows.askedForms.count, 0)
+
+    let failure = await host.decideReview(review.id, .allowOnce)
+
+    XCTAssertNil(failure)
+
+    guard case .questionOnlyAdmitted = try await read(peer) else {
+      return XCTFail("the session was not admitted after the answer")
+    }
+
+    let result = try await call(peer, .openForm(spec: Self.spec))
+
+    guard case .ok = result else { return XCTFail("the form was refused: \(result)") }
+
+    XCTAssertEqual(windows.askedForms.count, 1)
+    XCTAssertEqual(windows.firstForms, 1, "the form was not placed as the program's first pane")
+    XCTAssertEqual(windows.askedForms.first?.requester.name, "uniterm ask")
+
+    let connection = try XCTUnwrap(host.allControllerRuns().first).connection
+
+    XCTAssertEqual(host.externalWindow(of: connection), 7)
+  }
+
+  /// Catches a revoke during the wait for the form's first placement that still opens the form.
+  func testARevokeWhileTheFirstFormIsPlacedOpensNothing() async throws {
+    let (peer, review) = try await askOutsideAnyTab()
+    let failure = await host.decideReview(review.id, .allowForSession)
+
+    XCTAssertNil(failure)
+
+    guard case .questionOnlyAdmitted = try await read(peer) else {
+      return XCTFail("the session was not admitted")
+    }
+
+    windows.firstFormWait = .milliseconds(300)
+
+    try peer.send(ScriptHelperMessage.request(id: 1, call: .openForm(spec: Self.spec)).frame())
+
+    host.revokeControllers(Set(host.allControllerRuns().map(\.connection)))
+
+    guard case .reply(1, .failure(.refused, _)) = try await read(peer) else {
+      return XCTFail("the form was not refused")
+    }
+
+    XCTAssertEqual(windows.firstForms, 0)
+    XCTAssertEqual(windows.askedForms.count, 0)
+  }
+
+  /// Catches a denial that does not reach the command. It is told by name, and no form opens.
+  func testADeniedAskOutsideAnyTabIsToldSo() async throws {
+    let (peer, review) = try await askOutsideAnyTab()
+    let failure = await host.decideReview(review.id, .deny)
+
+    XCTAssertNil(failure)
+
+    guard case .controllerRefused(let text) = try await read(peer) else {
+      return XCTFail("the denial never reached the command")
+    }
+
+    XCTAssertTrue(text.contains("denied"), text)
+    XCTAssertEqual(windows.askedForms.count, 0)
+  }
+
+  /// Catches a revoke that leaves an approved ask able to open forms.
+  func testRevokingAnApprovedAskOutsideAnyTabRefusesItsNextForm() async throws {
+    let (peer, review) = try await askOutsideAnyTab()
+    let failure = await host.decideReview(review.id, .allowForSession)
+
+    XCTAssertNil(failure)
+
+    guard case .questionOnlyAdmitted = try await read(peer) else {
+      return XCTFail("the session was not admitted")
+    }
+
+    host.revokeControllers(Set(host.allControllerRuns().map(\.connection)))
+
+    let result = try await call(peer, .openForm(spec: Self.spec))
+
+    guard case .failure(.refused, let text) = result else {
+      return XCTFail("the form was not refused: \(result)")
+    }
+
+    XCTAssertTrue(text.contains("revoked"), text)
+    XCTAssertEqual(windows.askedForms.count, 0)
+  }
+
   /// Catches a question-only session whose header claims a verified script. The command runs no
   /// script code, so it is a bare terminal-session caller, named by its pane.
   func testTheHeaderNamesATerminalSessionInThePane() async throws {

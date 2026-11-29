@@ -36,12 +36,12 @@ extension MainWindowController {
   /// Nothing changes when the form is refused. The new pane is placed only when no Questions pane
   /// exists, and then the form cannot be refused as busy.
   func openForm(
-    _ spec: FormSpec, requester: FormRequester, asker: NodeID,
+    _ spec: FormSpec, requester: FormRequester, asker: NodeID?, beside: NodeID? = nil,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws(ScriptCallError) {
     let asking = QuestionsRequester(
       key: requester.key, name: requester.name,
-      askingPane: .open(label: Self.paneLabel(asker)))
+      askingPane: asker.map { .open(label: Self.paneLabel($0)) } ?? .none)
 
     let applet: QuestionsApplet
     let hostPane: NodeID
@@ -52,7 +52,9 @@ extension MainWindowController {
     } else {
       let created = QuestionsApplet()
 
-      guard let placed = placeRouted(created, beside: asker) else {
+      guard let anchor = asker ?? beside ?? largestPane(),
+        let placed = placeRouted(created, beside: anchor)
+      else {
         created.close()
 
         throw .refused(
@@ -85,7 +87,7 @@ extension MainWindowController {
       break
     }
 
-    askers[requester.key] = asker
+    if let asker { askers[requester.key] = asker }
 
     paneArea.focus(hostPane)
 
