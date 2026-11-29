@@ -496,6 +496,111 @@ final class BrowserRemoteTests: XCTestCase {
     XCTAssertEqual(harness.applet.tabs.count, 2)
   }
 
+  // MARK: Capabilities
+
+  /// Every name this proposal lists. This build implements none yet, so a test that needs a
+  /// reported set injects some, and the key-fit check reads all of them.
+  private static let proposedNames: Set<String> = [
+    "browser/events", "browser/run-script", "browser/inject-script", "browser/frames",
+    "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+    "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+  ]
+
+  private func available(_ result: Result<JSONValue, AppletCommandError>) throws -> Set<String> {
+    guard case .object(let fields) = try result.get(),
+      case .object(let names)? = fields["available"]
+    else {
+      XCTFail("capabilities answered \(result)")
+      return []
+    }
+
+    for (name, value) in names { XCTAssertEqual(value, .bool(true), name) }
+
+    return Set(names.keys)
+  }
+
+  /// Catches a capabilities command that reports a feature this build does not implement, which a
+  /// script would trust and send, or one that needs a permission or a tab. It names the pane,
+  /// holds no power, and answers at once. Each milestone that builds a feature adds its names.
+  func testCapabilitiesAnswersWhatThisBuildImplementsWithNoPowerAndNoTab() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let result = send(harness, "capabilities", holding: [])
+
+    XCTAssertEqual(try available(result), BrowserCapabilities.shipped.names)
+    XCTAssertEqual(try available(result), [], "this build implements no named capability yet")
+    XCTAssertEqual(
+      harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
+    XCTAssertEqual(harness.applet.commandSchema.command(named: "capabilities")?.arguments, .empty)
+  }
+
+  /// Catches a capabilities command that takes arguments, or one aimed at a tab. It takes none,
+  /// and a pane command refuses a tab.
+  func testCapabilitiesTakesNoArguments() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    XCTAssertEqual(
+      code(send(harness, "capabilities", ["url": .string("x")], holding: [])), .badArgument)
+    XCTAssertEqual(harness.applet.tabs.count, 1)
+  }
+
+  /// Catches a reply that waits on WebKit or a script. The applet answers from state it holds, so
+  /// the reply is immediate and arrives with a page load never answered and a held page script
+  /// running. A pending reply is the only way a command can wait.
+  func testCapabilitiesNeverWaitsOnWebKit() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    _ = try open(harness, "/never-answered")
+
+    var result: Result<JSONValue, AppletCommandError>?
+
+    dispatcher.submit(
+      AppletCommandSubmission(
+        appletType: BrowserApplet.descriptionTypeID, schemaVersion: AppletSchemaVersion(0, 0),
+        name: "capabilities", arguments: .object([:])),
+      to: harness.applet, authority: { nil }, caller: { .none }, reply: { result = $0 })
+
+    let bodies = turns
+    turns = []
+    for body in bodies { body() }
+
+    XCTAssertEqual(
+      try available(try XCTUnwrap(result)), BrowserCapabilities.shipped.names)
+    XCTAssertEqual(dispatcher.pendingCount, 0, "no reply is held for later")
+    XCTAssertEqual(harness.applet.commandSchema.command(named: "capabilities")?.mayWait, false)
+  }
+
+  /// Catches a reply built from anything but the applet's capability set. A pane whose set lacks
+  /// two names reports the rest, with no test-only switch.
+  func testCapabilitiesReportsTheAppletsOwnSet() async throws {
+    var services = BrowserServices.testing()
+
+    services.capabilities = AppletCapabilitySet(
+      Self.proposedNames.subtracting(["browser/pdf", "browser/find"]))
+
+    let harness = try await make(services: services)
+    defer { harness.stop() }
+
+    XCTAssertEqual(
+      try available(send(harness, "capabilities", holding: [])),
+      Self.proposedNames.subtracting(["browser/pdf", "browser/find"]))
+  }
+
+  /// Catches a name that cannot be a script record's key. A record key is nonempty printable ASCII
+  /// of at most 32 bytes, and a record holds at most 64 fields, with room for UTERM-020's names.
+  func testEveryCapabilityNameFitsARecordKey() {
+    for name in Self.proposedNames {
+      XCTAssertTrue((1...32).contains(name.utf8.count), name)
+      XCTAssertTrue(name.utf8.allSatisfy { $0 > 0x20 && $0 < 0x7F }, name)
+      XCTAssertTrue(name.hasPrefix("browser/"), name)
+    }
+
+    XCTAssertLessThanOrEqual(Self.proposedNames.count, 32)
+  }
+
   // MARK: Moves
 
   /// Catches a navigate, reload, back, or forward that does not act on the controller's tab, and
@@ -821,12 +926,19 @@ final class BrowserRemoteTests: XCTestCase {
 
     XCTAssertEqual(
       schema.commands.map(\.name),
-      ["open", "navigate", "reload", "back", "forward", "select", "read"])
+      ["open", "navigate", "reload", "back", "forward", "select", "read", "capabilities"])
 
     for command in schema.commands {
       XCTAssertFalse(command.summary.isEmpty, command.name)
-      XCTAssertNotNil(command.permission, command.name)
-      XCTAssertEqual(command.permission == .browserRead, command.name == "read", command.name)
+
+      if command.name == "capabilities" {
+        XCTAssertNil(command.permission, "the capabilities command needs no power")
+        XCTAssertTrue(command.actsOnPane)
+      } else {
+        XCTAssertNotNil(command.permission, command.name)
+        XCTAssertEqual(command.permission == .browserRead, command.name == "read", command.name)
+      }
+
       XCTAssertFalse(command.mayWait, command.name)
 
       guard case .object(let fields) = command.example else {

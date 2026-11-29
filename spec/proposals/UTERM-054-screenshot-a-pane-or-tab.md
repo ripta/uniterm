@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-11-28
+**Updated:** 2026-11-29
 
 ## Dependencies
 
@@ -217,9 +217,10 @@ capture never exists as a separate kind. The amendment moves the browser snapsho
 reply shape, and changes UTERM-019's rule that next-events is the only command that waits. `:browser/snapshot` leaves
 UTERM-019's capability set, since the host capture takes both the viewport and the full page. PDF output and find in
 page stay browser commands under the pane capture power. UTERM-019 M1 has not shipped, so no browser capture kind
-exists and no approval needs an edition move. The power's review text names PDF output and find in page from its first
-edition, even when it ships before UTERM-019 M4 adds them, so an approval never gains a meaning it did not consent to,
-under ADR-14 P10. Amended 2026-11-28; see Decision Log.
+exists and no approval needs an edition move. The power joins the descriptor at edition 0 in UTERM-019 M1, with review
+text that says no command grants it yet. M5 here moves it to edition 1 with the capture text, and UTERM-019 M4 moves it
+to edition 2 with PDF output and find in page. Each move asks an earlier approval again, under ADR-14 P10. Amended
+2026-11-29; see Decision Log.
 (autonomous)
 
 - The power's bound under ADR-14 P15 is its targets, settled in "Which panes a program may capture", plus the result
@@ -919,8 +920,10 @@ adds.
 - A program's capture of a pane outside its allowed targets is refused
 - Pane close and run end free a completed capture result that was never read, under ADR-11
 - A program's reply says when its image was clamped
-- The descriptor format gains the capture kind, unless UTERM-019 M1 added it. Its review text names what a capture of
-  the source pane reveals, and the browser's PDF output and find in page
+- The descriptor format gains the capture kind, unless UTERM-019 M1 added it at edition 0. This milestone moves it to
+  edition 1, and its review text names what a capture of the source pane reveals and nothing about PDF output or find in
+  page. An approval made at edition 0 asks again. UTERM-019 M4 moves it to edition 2 with PDF output and find in page.
+  Amended 2026-11-29; see Decision Log.
 - A script's capture of its own questions tab works or returns a named refusal
 - A refusal before the capture starts shows nothing to the user
 - A program's running capture shows the pending state and can be cancelled
@@ -1255,6 +1258,20 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   pane and no tab, and that a content or full-page capture names a tab, moved here as a new check. M1 built what it
   rests on: identities for panes and tabs, a command to an applet with tabs naming a tab, and a command that acts on the
   pane naming the pane. (autonomous)
+- 2026-11-29: Amended for UTERM-019 M1, which added the `pane-capture` name. (autonomous)
+  - Amended "How a program's capture power relates to browser capture". It said "The power's review text names PDF
+    output and find in page from its first edition, even when it ships before UTERM-019 M4 adds them, so an approval
+    never gains a meaning it did not consent to, under ADR-14 P10." UTERM-019's "Widened browser read and browser
+    navigation", which the user decided, says each build's review text describes only what that build grants. The
+    decision text now gives the power edition 0 with a sheet that says no command grants it, edition 1 at M5 with the
+    capture text, and edition 2 at UTERM-019 M4 with PDF output and find in page. A later bullet below quotes the text
+    that this replaced.
+  - Amended M5's check "Its review text names what a capture of the source pane reveals, and the browser's PDF output
+    and find in page". It now says the kind joins at edition 0 with text that says no command grants it, M5 moves it to
+    edition 1 with the capture text, and UTERM-019 M4 moves it to edition 2 with PDF output and find in page. The
+    decision text changed the same way. It had said the text "names only what a capture grants in the build", which is
+    nothing until M5 builds the call.
+  - The name was added by UTERM-019 M1, so M5 here reuses it, as its check says.
 
 ## References
 

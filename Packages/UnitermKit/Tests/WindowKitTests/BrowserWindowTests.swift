@@ -208,6 +208,92 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertEqual(error?.kind, .notFound)
   }
 
+  /// Catches a held permission at an edition other than the build's that still unlocks a command.
+  /// What the build means by a kind is its own edition's meaning, so a permission held at another
+  /// edition holds no power here.
+  func testAPermissionHeldAtAnotherEditionUnlocksNoCommand() {
+    let other: Set<ControllerPermission> = [
+      ControllerPermission(.browserNavigation, edition: 1),
+      ControllerPermission(.browserRead, edition: 1),
+    ]
+
+    XCTAssertEqual(WindowScripting.appletPermissions(other), [])
+    XCTAssertEqual(
+      WindowScripting.appletPermissions([.browserNavigation, .browserRead]),
+      [.browserNavigation, .browserRead])
+  }
+
+  /// Catches a capabilities reply that does not reach a script as a record keyed by capability,
+  /// one that needs a power, or one that cannot be encoded for the wire. The caller holds only
+  /// pane control. A set with names reaches the wire as a record of keywords.
+  func testCapabilitiesReachAScriptAsARecordKeyedByCapabilityWithNoBrowserPower() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, _) = try await openBrowser(fixture, controller, first)
+
+    let reply = try await command(
+      fixture, controller, pane, "capabilities", holding: [.paneControl])
+
+    guard case .record(let fields) = reply, case .record(let names)? = fields["available"] else {
+      return XCTFail("capabilities answered \(reply)")
+    }
+
+    XCTAssertEqual(Set(names.keys), [], "this build implements no named capability yet")
+    XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")
+
+    let decoded = try ScriptValue.decode(try reply.encoded())
+
+    XCTAssertEqual(decoded, reply)
+  }
+
+  /// Catches a capability name a script record cannot hold. Each name this proposal lists is a key
+  /// the wire accepts, and a reply holding all of them stays inside the record's field limit.
+  func testEveryListedCapabilityNameEncodesAsARecordKey() throws {
+    let names = [
+      "browser/events", "browser/run-script", "browser/inject-script", "browser/frames",
+      "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+      "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+    ]
+    let reply = ScriptValue.record([
+      "available": .record(Dictionary(uniqueKeysWithValues: names.map { ($0, .bool(true)) }))
+    ])
+
+    XCTAssertEqual(try ScriptValue.decode(try reply.encoded()), reply)
+  }
+
+  /// Catches a command of a new power that runs for a controller holding only browser navigation
+  /// and browser read. Each is refused as a missing permission, by name, and none reaches the
+  /// applet.
+  func testAControllerHoldingOnlyNavigationAndReadIsRefusedEveryNewPowersCommand() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let panes = try await layOut(
+      fixture, controller, anchor: first.paneID,
+      node: #"{"open":"fixture-powered","control":"remote-controlled"}"#, holding: both)
+    let node = try XCTUnwrap(panes.last)
+    let reference = ScriptPaneReference(window: controller.scriptWindowID, pane: node.rawValue)
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: node) as? PoweredFixture)
+
+    let older: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
+
+    for (name, power) in [
+      ("script", "browser-script"), ("input", "browser-input"),
+      ("cookies", "browser-cookies"), ("capture", "pane-capture"),
+    ] {
+      let error = await failure {
+        try await fixture.scripting.sendCommand(
+          to: fixture.windows.target(reference), appletType: "fixture-powered",
+          schemaVersion: ScriptSchemaVersion(major: 0), command: name, arguments: "{}",
+          caller: fixture.caller, powers: { older }, stillAllowed: {})
+      }
+
+      XCTAssertEqual(error?.kind, .refused, name)
+      XCTAssertTrue(error?.text.contains(power) ?? false, error?.text ?? name)
+    }
+
+    XCTAssertEqual(applet.performed, 0)
+  }
+
   /// Catches a command that runs without its power, with a message that does not say what to do,
   /// and a power that unlocks the other kind's commands.
   func testACommandWithoutItsPowerIsRefusedWithTheNameOfThePower() async throws {
@@ -247,7 +333,7 @@ final class BrowserWindowTests: XCTestCase {
 
     for (code, kind) in [
       ("permission-missing", ScriptFailureKind.refused), ("not-owned", .refused),
-      ("busy", .busy),
+      ("busy", .busy), ("unsupported-capability", .unsupported),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(

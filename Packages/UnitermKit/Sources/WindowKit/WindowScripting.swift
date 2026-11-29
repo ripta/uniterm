@@ -813,8 +813,8 @@ public final class WindowScripting: ScriptWindowAPI {
 
   private static func kind(of code: AppletCommandError.Code) -> ScriptFailureKind {
     switch code {
-    case .unsupportedApplet, .unsupportedVersion: return .unsupported
     case .unknownCommand, .badArgument: return .badArgument
+    case .unsupportedApplet, .unsupportedVersion, .unsupportedCapability: return .unsupported
     case .refused, .permissionMissing, .notOwned: return .refused
     case .busy: return .busy
     case .notFound: return .notFound
@@ -830,8 +830,19 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   /// The browser powers among the permissions a caller holds, by the permission's name.
+  ///
+  /// A permission held at an edition other than the running build's holds no power, since the
+  /// build's meaning for the kind is what grants a command.
   static func appletPermissions(_ held: Set<ControllerPermission>) -> Set<AppletCommandPermission> {
-    Set(held.compactMap { AppletCommandPermission(rawValue: $0.kindName) })
+    Set(
+      held.compactMap { permission in
+        guard
+          permission.edition
+            == ControllerPermissionEditions.current.edition(of: permission.kindName)
+        else { return nil }
+
+        return AppletCommandPermission(rawValue: permission.kindName)
+      })
   }
 
   /// The controller permission that grants a command's power.
@@ -839,6 +850,10 @@ public final class WindowScripting: ScriptWindowAPI {
     switch power {
     case .browserNavigation: return .browserNavigation
     case .browserRead: return .browserRead
+    case .browserScript: return .browserScript
+    case .browserInput: return .browserInput
+    case .browserCookies: return .browserCookies
+    case .paneCapture: return .paneCapture
     }
   }
 

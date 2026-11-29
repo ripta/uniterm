@@ -1996,6 +1996,63 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
 }
 
 /*
+ * The browser helpers, which `(import uniterm/browser)` finds as a built-in module. The source
+ * runs in a scope that sees the core environment and `send-command`, as `uniterm/send-command`
+ * does, so a helper holds no host access of its own.
+ */
+static const char *const browser_helper_names[] = {"capabilities"};
+
+static const char browser_helper_source[] =
+    "(defn capabilities\n"
+    "  \"(browser/capabilities pane)\\n\\nReturns the capabilities this build of the browser has, as a "
+    "struct keyed by capability, such as {:browser/run-script true}. The pane is a browser "
+    "pane identity. A uniterm that predates the browser capabilities refuses the command as "
+    ":bad-argument, which reads as an empty set, so a script can check before it relies on "
+    "something. Any other failure is raised as it came.\"\n"
+    "  [pane]\n"
+    "  (def outcome (protect (send-command pane :browser [0 0] :capabilities)))\n"
+    "  (cond\n"
+    "    (outcome 0) (get (outcome 1) :available {})\n"
+    "    (and (struct? (outcome 1)) (= ((outcome 1) :kind) :bad-argument)) {}\n"
+    "    (error (outcome 1))))\n";
+
+static void register_browser_module(JanetTable *env, JanetTable *uniterm_module) {
+    JanetTable *module = janet_table(0);
+    JanetTable *scope = janet_table(0);
+    Janet ignored;
+
+    janet_gcroot(janet_wrap_table(module));
+    janet_gcroot(janet_wrap_table(scope));
+
+    scope->proto = env;
+    janet_table_put(scope, janet_csymbolv("send-command"),
+                    janet_table_get(uniterm_module, janet_csymbolv("send-command")));
+
+    if (helper_gc_stress) janet_collect();
+
+    if (janet_dostring(scope, browser_helper_source, "uniterm-browser-module", &ignored) != 0) {
+        janet_gcunroot(janet_wrap_table(scope));
+        janet_gcunroot(janet_wrap_table(module));
+        janet_panic("the uniterm/browser module's helpers did not install");
+    }
+
+    for (size_t index = 0; index < sizeof(browser_helper_names) / sizeof(browser_helper_names[0]);
+         index++) {
+        Janet name = janet_csymbolv(browser_helper_names[index]);
+
+        janet_table_put(module, name, janet_table_get(scope, name));
+    }
+
+    Janet cache_binding = janet_table_get(env, janet_csymbolv("module/cache"));
+    Janet cache_value = janet_table_get(janet_unwrap_table(cache_binding), janet_ckeywordv("value"));
+
+    janet_table_put(janet_unwrap_table(cache_value), janet_cstringv("uniterm/browser"),
+                    janet_wrap_table(module));
+    janet_gcunroot(janet_wrap_table(scope));
+    janet_gcunroot(janet_wrap_table(module));
+}
+
+/*
  * Makes `(import uniterm)` find the module without a file. Janet's import checks the module cache
  * before it looks for a path, so a table placed there is the module.
  */
@@ -2011,6 +2068,9 @@ static void register_module(JanetTable *env) {
 
     janet_table_put(janet_unwrap_table(cache_value), janet_cstringv("uniterm"),
                     janet_wrap_table(module));
+
+    register_browser_module(env, module);
+
     janet_gcunroot(janet_wrap_table(module));
 }
 
@@ -2368,7 +2428,8 @@ static int package_join(const char *base, const char *relative, char *out, size_
 }
 
 /*
- * The one module path. `uniterm` is the bundled module. A path that starts with ./ or ../ is a
+ * The one module path. `uniterm` and `uniterm/browser` are the bundled modules, and a packaged file
+ * of either name is never read, since only a path that starts with ./ or ../ names a file. A path that starts with ./ or ../ is a
  * file of the package, as `<path>.janet` or `<path>/init.janet`. Anything else, such as a bare
  * name Janet would look for on its system path or an absolute path, finds nothing.
  */
@@ -2378,6 +2439,8 @@ static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
     const char *path = (const char *)janet_getstring(argv, 0);
 
     if (strcmp(path, "uniterm") == 0) return janet_cstringv("uniterm");
+
+    if (strcmp(path, "uniterm/browser") == 0) return janet_cstringv("uniterm/browser");
 
     if (strncmp(path, "./", 2) != 0 && strncmp(path, "../", 3) != 0) return janet_wrap_nil();
 

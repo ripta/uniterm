@@ -108,6 +108,18 @@ public enum ControllerPermissionReader {
       case "browser-read":
         permissionValue = .browserRead
 
+      case "browser-script":
+        permissionValue = .browserScript
+
+      case "browser-input":
+        permissionValue = .browserInput
+
+      case "browser-cookies":
+        permissionValue = .browserCookies
+
+      case "pane-capture":
+        permissionValue = .paneCapture
+
       case "ask-user":
         permissionValue = .askUser
 

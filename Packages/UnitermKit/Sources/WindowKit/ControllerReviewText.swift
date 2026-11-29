@@ -64,6 +64,22 @@ enum ControllerReviewText {
       lines.append(browserReadShowsAddresses)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-script" }) {
+      lines.append(grantsNothingYet("Browser script"))
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-input" }) {
+      lines.append(grantsNothingYet("Browser input"))
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-cookies" }) {
+      lines.append(grantsNothingYet("Browser cookies"))
+    }
+
+    if review.requested.contains(where: { $0.kindName == "pane-capture" }) {
+      lines.append(grantsNothingYet("Pane capture"))
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -198,6 +214,15 @@ enum ControllerReviewText {
   /// What a review that asks for browser read says. An address can carry a token.
   static let browserReadShowsAddresses =
     "Browser read returns the addresses of tabs it opened. An address may carry a token."
+
+  /// What a review that asks for browser script, browser input, browser cookies, or pane capture says
+  /// in a build with no command that uses it. The sheet names no power the build lacks, so an approval made
+  /// now never covers the commands a later build adds. The milestone that builds a kind's commands
+  /// moves its edition and gives its sheet the full text.
+  static func grantsNothingYet(_ kind: String) -> String {
+    "\(kind) grants nothing in this uniterm, since no command uses it yet. A later uniterm that "
+      + "adds one asks you again before this approval covers it."
+  }
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

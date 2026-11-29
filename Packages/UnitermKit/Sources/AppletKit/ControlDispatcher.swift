@@ -233,6 +233,10 @@ public final class ControlDispatcher {
       return .failure(refusal)
     }
 
+    if let refusal = Self.missingCapability(of: declared, in: handler.capabilities) {
+      return .failure(refusal)
+    }
+
     let fields: [String: JSONValue]
 
     switch submission.arguments {
@@ -389,6 +393,19 @@ public final class ControlDispatcher {
       .permissionMissing,
       "the \(command?.name ?? "") command needs the \(needed.rawValue) permission. The "
         + "controller must declare it, and the user must have approved it")
+  }
+
+  /// The refusal for a command whose capability the applet's set lacks, or nil. It names the
+  /// capability. Nothing ran. A listed capability that cannot run now is the applet's `failed`.
+  static func missingCapability(
+    of command: AppletMessageSchema?, in set: AppletCapabilitySet
+  ) -> AppletCommandError? {
+    guard let needed = command?.capability, !set.contains(needed) else { return nil }
+
+    return AppletCommandError(
+      .unsupportedCapability,
+      "the \(command?.name ?? "") command needs the \(needed) capability, which this build of the "
+        + "applet does not have")
   }
 
   // MARK: Reads

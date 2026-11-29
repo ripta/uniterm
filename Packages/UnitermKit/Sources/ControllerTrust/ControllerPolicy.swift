@@ -270,6 +270,18 @@ extension ControllerPermission {
     case .browserRead:
       text = "Read the addresses and titles of the browser tabs it opened"
 
+    case .browserScript:
+      text = "Browser script, which no command in this uniterm uses yet, so it grants nothing now"
+
+    case .browserInput:
+      text = "Browser input, which no command in this uniterm uses yet, so it grants nothing now"
+
+    case .browserCookies:
+      text = "Browser cookies, which no command in this uniterm uses yet, so it grants nothing now"
+
+    case .paneCapture:
+      text = "Pane capture, which no command in this uniterm uses yet, so it grants nothing now"
+
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
 

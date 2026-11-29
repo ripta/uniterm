@@ -15,6 +15,8 @@ import BrowserModel
 extension BrowserApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
+  public var capabilities: AppletCapabilitySet { services.capabilities }
+
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
@@ -55,6 +57,9 @@ extension BrowserApplet: AppletCommandHandling {
       if let index = tabs.firstIndex(where: { $0 === owned }) { selectTab(at: index) }
 
       return .immediate(.object([:]))
+
+    case "capabilities":
+      return .immediate(capabilities.reply)
 
     case "read":
       let owned = try ownedTab(of: command)
@@ -241,10 +246,13 @@ extension BrowserApplet: AppletCommandHandling {
 
   // MARK: Schema
 
-  /// The browser's remote commands, at schema 1.0.
+  /// The browser's remote commands, at schema 0.0.
   ///
-  /// Open and the tab commands need browser navigation, and read needs browser read. Every
-  /// command answers at once. The commands after open act on the tab the command's target names.
+  /// Open and the tab commands need browser navigation, and read needs browser read. The
+  /// capabilities command needs no power and names the pane.
+  ///
+  /// Every command answers at once. The commands after open act on the tab the command's target
+  /// names.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: BrowserDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
@@ -287,6 +295,11 @@ extension BrowserApplet: AppletCommandHandling {
         summary:
           "Answers with the address and title of a tab this controller opened. An address may carry a token.",
         example: .object([:]), requires: .browserRead),
+      AppletMessageSchema(
+        name: "capabilities",
+        summary:
+          "Answers with the capabilities this build of the browser has, as a record keyed by capability name. Needs no permission and takes no arguments. Names the pane.",
+        example: .object([:]), actsOnPane: true),
     ],
     events: [])
 

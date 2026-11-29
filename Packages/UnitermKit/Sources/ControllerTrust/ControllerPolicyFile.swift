@@ -418,6 +418,18 @@ public enum ControllerPolicyFile {
     case "browser-read":
       permission = .browserRead
 
+    case "browser-script":
+      permission = .browserScript
+
+    case "browser-input":
+      permission = .browserInput
+
+    case "browser-cookies":
+      permission = .browserCookies
+
+    case "pane-capture":
+      permission = .paneCapture
+
     case "ask-user":
       permission = .askUser
 
@@ -642,7 +654,7 @@ public enum ControllerPolicyFile {
 
     switch permission.kind {
     case .paneControl, .clipboardRead, .clipboardWrite, .browserNavigation, .browserRead,
-      .askUser:
+      .browserScript, .browserInput, .browserCookies, .paneCapture, .askUser:
       break
 
     case .capability(let name):

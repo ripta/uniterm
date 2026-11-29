@@ -23,10 +23,10 @@ was dropped. Another session's uncommitted history fix had held the rebase until
 | UTERM-064 M1 (carry-over) | M1 | DONE; row reviewed; UTERM-064 implemented |
 | Paused run's final review (carry-over) | | DONE |
 | UTERM-047 M1-M2 | M1, M2 | DONE; row reviewed; UTERM-047 implemented |
-| UTERM-070 M1-M5 | M1 | IN PROGRESS |
-| UTERM-070 M1-M5 | M2, M3, M4 | QUEUED |
-| UTERM-070 M1-M5 | M5 | not built; the user's check, split to its own row |
-| UTERM-019 M1-M2 | M1, M2 | QUEUED |
+| UTERM-070 M1-M5 | M1, M2, M3, M4 | DONE; row reviewed; split, M1-M4 moved to history |
+| UTERM-070 M5 | M5 | not built; the user's check, queued as its own row |
+| UTERM-019 M1-M2 | M1 | IN PROGRESS |
+| UTERM-019 M1-M2 | M2 | QUEUED |
 | UTERM-019 M3 | M3 | QUEUED |
 | UTERM-054 M5 | M5 | QUEUED |
 | UTERM-019 M4-M6 | M4, M5, M6 | QUEUED |

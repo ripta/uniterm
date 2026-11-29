@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-11
-**Updated:** 2026-11-28
+**Updated:** 2026-11-29
 
 ## Dependencies
 
@@ -79,7 +79,7 @@ boundary matters more, not less.
 ### Permissions
 
 Decision: three new typed permissions, separate from M8's browser navigation and browser read and from each other. A
-fourth power, pane capture, is UTERM-054's. Amended 2026-11-28; see Decision Log.
+fourth power, pane capture, is UTERM-054's. Amended 2026-11-29; see Decision Log.
 
 - Browser script covers running JavaScript, injecting scripts, answering page dialogs, and the dialog opened and
   script finished events.
@@ -90,7 +90,9 @@ fourth power, pane capture, is UTERM-054's. Amended 2026-11-28; see Decision Log
 - Navigation and frame events fall under browser read, since they carry URLs. User agent, zoom, and print-media
   emulation fall under browser navigation. A controller approved for either before it grew is asked again. See "Widened
   browser read and browser navigation".
-- Each permission's approval review states its meaning. Browser script says a script can read and change anything the
+- Each permission's approval review states what the build grants, per "Widened browser read and browser navigation".
+  Until the milestone that builds a kind's commands, its review says it grants nothing in that build. That milestone
+  moves the kind to edition 1 with its full text. Browser script then says a script can read and change anything the
   page shows, signed in as the user. Browser cookies says it returns session cookies, including HttpOnly ones.
 - An approval stored before these permissions existed cannot cover them, per ADR-09.
 
@@ -260,6 +262,12 @@ before it can use the new parts. An approval made before covers only UTERM-005 M
 pane capture power. Dialog and script events go under browser script. Amended 2026-11-28; see Decision Log.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** a kind means what the running build's edition says, and the sheet names what an approval covers
+from now on, even where this build cannot act on it yet. A kind then moves its edition only for a meaning added after
+its first edition, and no milestone from M2 to M4 asks the user again for a part its sheet already named. Recommended by
+the UTERM-019 M1 implementer (autonomous). The user has not answered. The decision's text stands, and M1 to M6 follow
+it. The recommended reading would also cover browser script, browser input, browser cookies, and pane capture. Their
+sheets would name the full meaning from edition 0, and M3, M5, and M6 here and M5 of UTERM-054 would not move them.
 
 - Browser read still covers URLs and titles. It also covers these page events: navigation started, committed, finished,
   and failed, server redirect, content process terminated, and frame appeared. Browser script also unlocks frame
@@ -345,7 +353,8 @@ capability returns a new applet code, `unsupported-capability`, carried on the e
   UTERM-020's to define.
 - The message names the capability. Janet sees `:unsupported`, as it does for a wrong applet type or schema version.
   The script already knows which type and version it sent.
-- Any caller that may command the pane may call the capabilities command. It needs no browser permission.
+- Any caller that may command the pane may call the capabilities command. It needs no browser permission. It names the
+  pane, not a tab, since a script asks before it opens one. Amended 2026-11-29; see Decision Log.
 - Skew: the browser schema is at 0.0, per UTERM-063, so new commands and new reply keys land in place with no bump. An
   older script's message is read with its old meaning or refused by name, never reinterpreted. A script on a build
   without this proposal gets `:bad-argument` from the capabilities command, and nothing runs. The shipped helpers read
@@ -672,14 +681,16 @@ descriptor refuses any kind it does not know, so M8 must change it somehow. Rais
 
 Decision: the descriptor's rules live in their owner, UTERM-004 "Verified artifact and run binding". UTERM-063 sets the
 format to 0 and has each permission named by kind alone. UTERM-005 M8 adds browser navigation and browser read by name.
-This proposal's M1 adds the three new names. (addition) Amended 2026-11-28; see Decision Log.
+This proposal's M1 adds the three new names. (addition) Amended 2026-11-29; see Decision Log.
 
 - UTERM-004 holds the name table, the refusal rules, and the edition each approval records. UTERM-063 M1 built them.
 - UTERM-005 M8 adds browser navigation and browser read to the table by name. Its checks require that a descriptor
   naming only those two kinds loads.
-- This proposal's M1 adds browser script, browser input, and browser cookies by name, and moves the editions of browser
-  navigation and browser read. It also adds the pane capture power by name, as `pane-capture`, unless UTERM-054 M5 has
-  added it first. Whichever ships first owns the code, and the other reuses it.
+- This proposal's M1 adds browser script, browser input, and browser cookies by name. It also adds the pane capture
+  power by name, as `pane-capture`, unless UTERM-054 M5 has added it first. Whichever ships first owns the code, and the
+  other reuses it. M2 moves the edition of browser read when it adds events and frames. M4 moves the edition of browser
+  navigation when it adds page settings. UTERM-054 M5 moves the edition of pane capture when it builds capture, and M4
+  moves it again when it adds PDF output and find in page.
 
 Rationale: M8 must change the descriptor, since it refuses any kind it does not know. Pointing accepted M8 at this
 draft's text would let shipped builds read a descriptor no accepted document defines. Writing the rules into UTERM-004,
@@ -836,11 +847,12 @@ None.
 
 ### M1: Capabilities and permissions
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
-- A capabilities command returns every capability in this proposal, each reported as available
+- A capabilities command returns every capability this build implements, each reported as available. A name appears
+  only once its command works. Amended 2026-11-29; see Decision Log.
 - The reply comes from startup state, and a test shows it never waits on WebKit
 - A command whose capability is off returns a structured error that names it, and the helper keeps running. The
   test turns a capability off through the applet's capability set, with no test-only switch
@@ -848,18 +860,49 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 - A listed capability that cannot run now returns `failed`, never `unsupported-capability`
 - The shipped helpers read `:bad-argument` from the capabilities command as an empty set
 - The capabilities command needs no browser permission and takes no arguments
-- Browser script, browser input, and browser cookies are typed permissions with review text. The pane capture power
-  joins the descriptor by name with its review text, unless UTERM-054 M5 added it first, and PDF output and find in page
-  need it. Its review text names them from its first edition, so an approval never gains PDF or find later
-- A controller holding only browser read and browser navigation as they were before this proposal grew them gets a
-  structured error from every command in this proposal except capabilities
+- Browser script, browser input, and browser cookies are typed permissions at edition 0, and their review text says
+  this build grants no command for them yet. The pane capture power joins the descriptor by name at edition 0 with the
+  same text, unless UTERM-054 M5 added it first. PDF output and find in page need it. UTERM-054 M5 moves it to edition 1
+  with its capture text, and M4 here moves it to edition 2 with PDF output and find in page. Amended 2026-11-29; see
+  Decision Log.
+- A controller holding only browser read and browser navigation gets a structured error from a command that needs
+  browser script, browser input, browser cookies, or pane capture, and a permission held at an edition other than the
+  build's holds no power. Amended 2026-11-29; see Decision Log.
 - An approval stored before these permissions existed covers none of them
 - This proposal's three permission names and the pane capture name join the descriptor by name alone. A permission that
   names a version refuses the whole descriptor at load
-- Browser read and browser navigation grow, and an approval made before that asks the user again before it covers the
-  new parts
+- Browser read and browser navigation keep edition 0, since M1 adds no part to either, and their review text names
+  only what they grant now. Each moves its edition in the milestone that adds a part, and an approval made before asks
+  the user again then. Amended 2026-11-29; see Decision Log.
 - Each command is gated on its own permission alone. Browser script with only the older browser read still runs
   run-script
+
+**As built:**
+
+- A command's schema now names an optional capability. Shared dispatch refuses a command whose capability the
+  applet's set lacks, after the permission check, so a caller with no power learns nothing about the set. The applet
+  holds the set, which the host passes in with the browser's other services at startup. No browser command declares a
+  capability yet, so the refusal and the `failed` rule are proved on the powered fixture applet. M2 and later declare
+  theirs, and prove each against the browser.
+- The capabilities command names the pane, not a tab, since a script asks before it opens one. It answers at once from
+  the stored set. The reply is `{:available {...}}`, and a name the set lacks is absent, never false. The set is empty
+  in M1, since no named feature works yet. Each later milestone adds its names, so a script that trusts the reply never
+  sends a command that nothing answers.
+- The shipped helpers are a built-in `uniterm/browser` module with one helper, `capabilities`. It is registered beside
+  `uniterm`, from the same place, and M2 adds the event helpers to it. A controller package's loader resolved only
+  `uniterm`, so the import failed there. The loader now resolves the new module by name, and a packaged file of that
+  name is never read. The lint reads the module's imports and counts a helper call as a sent command, so a file that
+  declares pane control and only calls `capabilities` is no longer flagged as never using it.
+- The pane capture name is `pane-capture`, added here, so UTERM-054 M5 reuses it. Every kind is at edition 0, and the
+  review text of browser read and browser navigation names only what each grants in this build. The parts that later
+  milestones add join the text with an edition bump then. See the Decision Log. Browser script, browser input, browser
+  cookies, and pane capture grant no command in this build, so their sheets say so. The milestone that builds each
+  kind's commands gives it edition 1 with its full text, and M4 gives pane capture edition 2 for PDF output and find in
+  page.
+- A permission held at an edition other than the build's holds no command power, in addition to asking again. See the
+  Decision Log.
+- The UI class `ControllerConsentUITests` shows the sheet's text, and `BrowserRemoteUITests` and `MarkerUITests`
+  declare the two browser kinds. They were built but not run here.
 
 ### M2: Page events
 
@@ -893,6 +936,9 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 - `wait-for` on a kind the caller's permissions hide fails clearly instead of running to its deadline
 - An `each-event` handler that calls `wait-for` on the same reader neither loses nor repeats events
 - A tab the controller did not open has no buffer
+- Browser read moves to edition 1 with the events and frames it grows into, and its review text names them. An approval
+  made at edition 0 asks the user again before it covers them. Amended 2026-11-29; see Decision Log.
+- The capabilities command reports `browser/events` and `browser/frames` once their commands work, and no name before.
 
 ### M3: Page JavaScript and dialogs
 
@@ -990,6 +1036,11 @@ Amended 2026-11-28; see Decision Log.
   menu or the palette
 - A pop-up opened by a scripted document during the run is rebuilt or marked like the others
 - A relaunch and an undo run none of the controller's injected scripts
+- The capabilities command reports `browser/run-script`, `browser/inject-script`, and `browser/dialogs` once their
+  commands work, and no name before.
+- Browser script moves to edition 1 with its commands and events, and its review text names running script, answering
+  dialogs, and reading and changing the page signed in as the user. An approval made at edition 0 asks the user again
+  before it covers them. Amended 2026-11-29; see Decision Log.
 
 ### M4: Capture and page settings
 
@@ -1010,6 +1061,12 @@ full-page route and its clamp.
 - PDF encoding happens off the main thread
 - Find in page returns a handle, and its match result arrives under it. The check records whether find moves the scroll
   position or shows a highlight
+- Browser navigation moves to edition 1 with user agent, zoom, and print-media emulation. Pane capture moves to edition
+  2 with PDF output and find in page, after UTERM-054 M5 moved it to edition 1 for capture. Each review text names its
+  new parts, and an approval made at an earlier edition asks the user again before it covers them. Amended 2026-11-29;
+  see Decision Log.
+- The capabilities command reports `browser/pdf`, `browser/find`, and `browser/page-settings` once their commands work,
+  and no name before.
 
 ### M5: Cookies
 
@@ -1022,6 +1079,10 @@ full-page route and its clamp.
   browser input
 - A cookie write with a parent `Domain=` attribute follows RFC 6265 domain matching, and cannot reach an origin the
   tabs have not loaded
+- The capabilities command reports `browser/cookie-store` once its commands work, and no name before.
+- Browser cookies moves to edition 1 with its commands, and its review text says it returns session cookies, HttpOnly
+  ones included. An approval made at edition 0 asks the user again before it covers them. Amended 2026-11-29; see
+  Decision Log.
 
 ### M6: Trusted input
 
@@ -1040,6 +1101,11 @@ Amended 2026-11-27; see Decision Log.
 - A synthesized click counts as the user's click for uniterm's own gates on downloads, pop-ups, and links to other
   apps, as in any tab
 - A synthesized Cmd-W, Cmd-T, or other window key never reaches the window or the app menu
+- The capabilities command reports `browser/pointer-input` and `browser/key-input` once their commands work, and no name
+  before.
+- Browser input moves to edition 1 with its commands, and its review text names synthesized mouse, key, and scroll
+  input and the powers user activation unlocks. An approval made at edition 0 asks the user again before it covers
+  them. Amended 2026-11-29; see Decision Log.
 
 ## Decision Log
 
@@ -1342,6 +1408,71 @@ Amended 2026-11-27; see Decision Log.
     isolated controller world". UTERM-054's capture reads it in its own `uniterm.capture` world.
   - Amended the off-screen paint risk. It said a failure "falls back to the main frame, or to rasterized PDF output".
     The paint question is answered, so only the held frame keeps a fallback.
+
+- 2026-11-29: From M1. (autonomous)
+  - Amended "Capability names and the unavailable error". The bullet said "Any caller that may command the pane may call
+    the capabilities command. It needs no browser permission." It did not say whether the command names a pane or a
+    tab. It now says the pane, since a tab command needs an owned tab and a script asks before it opens one. This is a
+    choice the text left open, not a change of meaning.
+  - M1 builds the `uniterm/browser` module with `capabilities` alone, so its check on the shipped helpers has something
+    to test. "Helper names" lists the whole module, and M2 adds the rest. Nothing in the text changed.
+  - Shared dispatch checks a command's capability after its permission. A caller with no power gets
+    `permission-missing`, never `unsupported-capability`, so the second answer reveals nothing about the build to a caller
+    that may not use the command. (autonomous, addition)
+  - A permission held at an edition other than the build's holds no command power. Before, the window mapped a held
+    permission to a command power by its kind name alone. Every held permission comes from a run admitted at the current
+    edition, so no run reaches this today. It makes a stale permission hold nothing at the command boundary, and not
+    only at the approval. (autonomous, addition)
+  - Honored "Widened browser read and browser navigation", which the user decided on 2026-11-27 and which says "Each
+    build's review text describes only what that build grants". M1's first build had named parts that no milestone had
+    built, and moved browser read and browser navigation to edition 1. Every kind now stays at edition 0 in M1, and
+    the text of browser read and browser navigation names only what each grants now. The decision's text
+    is unchanged. A `**Pending override:**` line beside it recommends the other reading: a kind means what the running
+    build's edition says, and a sheet names what the approval covers from now on, even where the build cannot act on it
+    yet, which avoids a re-ask at M2 to M4. The user has not answered. (autonomous)
+  - Amended M1's check "Browser script, browser input, and browser cookies are typed permissions with review text. The
+    pane capture power joins the descriptor by name with its review text, unless UTERM-054 M5 added it first, and PDF
+    output and find in page need it. Its review text names them from its first edition, so an approval never gains PDF
+    or find later". It now says the text names what a capture grants in this build, and that PDF output and find in page
+    join it with an edition bump in M4. M4 carries the bump. (autonomous)
+  - Amended M1's check "A controller holding only browser read and browser navigation as they were before this
+    proposal grew them gets a structured error from every command in this proposal except capabilities". M1 grows
+    neither kind, so "as they were before" named nothing. It now says such a controller gets a structured error from a
+    command that needs another power, and that a permission held at another edition holds no power. (autonomous)
+  - Amended M1's check "Browser read and browser navigation grow, and an approval made before that asks the user again
+    before it covers the new parts". M1 grows neither. Browser read moves to edition 1 in M2, with events and frames, and
+    browser navigation moves to edition 1 in M4, with page settings. Each milestone gained that check. An approval made
+    before each asks the user again then. (autonomous)
+  - Amended "Who builds the permission descriptor rules". It said M1 "moves the editions of browser navigation and
+    browser read". M2 and M4 move them when they add parts, and M4 moves the pane capture power's edition too.
+    (autonomous)
+  - Amended M1's check "A capabilities command returns every capability in this proposal, each reported as available".
+    A script that trusts the reply sends the command next, and M1 implements none of the named features, so the reply
+    would claim what nothing answers. The check says "every capability this build implements", and M1's set is empty.
+    M2 to M6 each gained a check that the reply reports their names once their commands work. "A listed capability that
+    cannot run now returns `failed`" is unchanged. (autonomous)
+  - The import of `uniterm/browser` failed in a controller package, since the package loader resolved only the
+    `uniterm` module. The loader now resolves the browser module by name, and a packaged `uniterm/browser.janet` is never
+    read. The lint now reads the module's imports and counts a helper call as a sent command. M2 still owns the check
+    that its helpers load before the sandbox applies. (autonomous)
+  - Applied the same decision to browser script, browser input, and browser cookies, which have no command in M1. A
+    first sheet that described them would let an approval made now cover the commands M3, M5, and M6 add, with no
+    re-ask. Their sheets now say this build grants no command for them. M3 moves browser script to edition 1, M5 moves
+    browser cookies, and M6 moves browser input, each with its full text. Amended M1's check, which said "Browser script,
+    browser input, and browser cookies are typed permissions with review text", and the "Permissions" bullet, which said
+    "Each permission's approval review states its meaning. Browser script says a script can read and change anything
+    the page shows, signed in as the user. Browser cookies says it returns session cookies, including HttpOnly ones."
+    The Pending override line notes that its reading would cover these kinds too. (autonomous)
+  - Applied the same decision to pane capture, which no command grants in M1. UTERM-054 builds the capture calls and M4
+    here builds PDF output and find. Its sheet now says this build grants nothing for it, at edition 0. UTERM-054 M5
+    moves it to edition 1 with the capture text, and M4 here moves it to edition 2 with PDF output and find in page, so
+    each move asks again. Amended M1's check, which said "The pane capture power joins the descriptor by name with
+    review text that names what a capture grants in this build, unless UTERM-054 M5 added it first. PDF output and find
+    in page need it, and join its text with an edition bump in M4", and M4's check, which said "pane capture moves to
+    edition 1 with PDF output and find in page". The Pending override line notes that its reading covers pane capture
+    too. (autonomous)
+  - The permission rule behind these edits is ADR-14 P10: a change in a permission's meaning cannot widen an existing
+    approval, so a kind's edition moves when its meaning grows.
 
 ## References
 

@@ -9,8 +9,20 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// Opening browser tabs and moving them. That is network access signed in as the user.
   case browserNavigation = "browser-navigation"
 
-  /// Reading the addresses and titles of browser tabs.
+  /// Reading the addresses and titles of browser tabs, and the page events that carry addresses.
   case browserRead = "browser-read"
+
+  /// Running script in a browser tab, answering its dialogs, and the events that carry dialogs.
+  case browserScript = "browser-script"
+
+  /// Sending mouse, key, and scroll input to a browser tab.
+  case browserInput = "browser-input"
+
+  /// Reading and writing a browser tab's cookies.
+  case browserCookies = "browser-cookies"
+
+  /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
+  case paneCapture = "pane-capture"
 }
 
 /// Names one caller's grant over a pane, and nothing else about the caller. An applet that keeps

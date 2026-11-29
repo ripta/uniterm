@@ -210,6 +210,10 @@ enum ScriptLint {
   struct Walker {
     let moduleFunctions: [String]
     var prefixes: [String] = []
+
+    /// The prefixes the `uniterm/browser` module's helpers are named by. Each helper sends a
+    /// command, so a call of one counts as a sent command.
+    var browserPrefixes: [String] = []
     var scopes: [Set<String>] = [[]]
     var macroDepth = 0
     var uses: [Use] = []
@@ -236,7 +240,8 @@ enum ScriptLint {
         if head.text == "quote" { return }
 
         if let imported = importedPrefixes(form) {
-          prefixes.append(contentsOf: imported)
+          prefixes.append(contentsOf: imported.uniterm)
+          browserPrefixes.append(contentsOf: imported.browser)
 
           return
         }
@@ -245,21 +250,26 @@ enum ScriptLint {
       for child in form.children { collectImports(child) }
     }
 
-    /// The prefixes a module form gives the `uniterm` module, or nil when the form is not an
-    /// import. An import of another module gives an empty list. A path that is not a literal, or
-    /// an import whose prefix is given two ways, is recorded as a dynamic finding by the walk.
-    private func importedPrefixes(_ form: Form) -> [String]? {
+    /// The prefixes a module form gives the `uniterm` module and the `uniterm/browser` module, or
+    /// nil when the form is not an import. An import of another module gives empty lists. A path
+    /// that is not a literal, or an import whose prefix is given two ways, is recorded as a dynamic
+    /// finding by the walk.
+    private func importedPrefixes(_ form: Form) -> (uniterm: [String], browser: [String])? {
       let head = form.children[0].text
       let arguments = Array(form.children.dropFirst())
 
       switch head {
       case "use":
-        return arguments.contains { Self.moduleName($0) == "uniterm" } ? [""] : []
+        let names = arguments.compactMap { Self.moduleName($0) }
+
+        return (
+          names.contains("uniterm") ? [""] : [], names.contains("uniterm/browser") ? [""] : []
+        )
 
       case "import", "import*":
         guard let path = arguments.first, let name = Self.moduleName(path, in: head),
-          name == "uniterm"
-        else { return [] }
+          name == "uniterm" || name == "uniterm/browser"
+        else { return ([], []) }
 
         var alias: String?
         var prefix: String?
@@ -279,9 +289,11 @@ enum ScriptLint {
           index += 2
         }
 
-        if alias != nil, prefix != nil { return [] }
+        if alias != nil, prefix != nil { return ([], []) }
 
-        return [prefix ?? alias ?? "uniterm/"]
+        if name == "uniterm/browser" { return ([], [prefix ?? alias ?? "browser/"]) }
+
+        return ([prefix ?? alias ?? "uniterm/"], [])
 
       default:
         return nil
@@ -451,7 +463,7 @@ enum ScriptLint {
         return
       }
 
-      if name == "uniterm" {
+      if name == "uniterm" || name == "uniterm/browser" {
         var hasAlias = false
         var hasPrefix = false
 
@@ -462,12 +474,12 @@ enum ScriptLint {
           if argument.text == "prefix" { hasPrefix = true }
 
           if let value, value.kind != .symbol, value.kind != .string {
-            noteDynamic("an import of uniterm whose name or prefix is computed", at: value)
+            noteDynamic("an import of a uniterm module whose name or prefix is computed", at: value)
           }
         }
 
         if hasAlias && hasPrefix {
-          noteDynamic("an import of uniterm with both :as and :prefix", at: form)
+          noteDynamic("an import of a uniterm module with both :as and :prefix", at: form)
         }
       }
     }
@@ -701,6 +713,9 @@ enum ScriptLint {
       }
     }
 
+    /// The helpers of the `uniterm/browser` module. Each sends one browser command.
+    static let browserHelpers: Set<String> = ["capabilities"]
+
     private enum Lookup {
       case function(String)
       case unknown
@@ -712,6 +727,14 @@ enum ScriptLint {
         let function = String(name.dropFirst(prefix.count))
 
         if moduleFunctions.contains(function) { return .function(function) }
+
+        if !prefix.isEmpty, !function.isEmpty { return .unknown }
+      }
+
+      for prefix in browserPrefixes where name.hasPrefix(prefix) {
+        let function = String(name.dropFirst(prefix.count))
+
+        if Self.browserHelpers.contains(function) { return .function("send-command") }
 
         if !prefix.isEmpty, !function.isEmpty { return .unknown }
       }
@@ -791,7 +814,9 @@ enum ScriptLint {
           let isUsed =
             switch kind {
             case "host-launch": usesLayout
-            case "path-read", "browser-read": usesCommand
+            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
+              "pane-capture":
+              usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)
             }

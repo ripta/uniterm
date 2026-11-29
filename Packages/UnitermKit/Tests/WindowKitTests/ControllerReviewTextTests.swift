@@ -53,6 +53,37 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
+  /// Catches a sheet that describes a power this build does not have. Browser script, browser
+  /// input, browser cookies, and pane capture have no command yet, so each sheet says it grants
+  /// nothing and names none of what the kind will do. An approval made now then never covers the
+  /// commands a later build adds.
+  func testTheNewPowersEachAddAnExplanatoryLine() {
+    func text(_ power: ControllerPermission) -> String {
+      ControllerReviewText.summary(Self.review(requested: [power]))
+    }
+
+    for (power, name, later) in [
+      (
+        ControllerPermission.browserScript, "Browser script", ["signed in", "dialog", "JavaScript"]
+      ),
+      (.browserInput, "Browser input", ["click", "scroll", "keystroke"]),
+      (.browserCookies, "Browser cookies", ["HttpOnly", "session"]),
+      (.paneCapture, "Pane capture", ["terminal output", "PDF", "find", "earlier commands"]),
+    ] {
+      let sheet = text(power)
+
+      XCTAssertTrue(sheet.contains(ControllerReviewText.grantsNothingYet(name)), sheet)
+      XCTAssertTrue(sheet.contains("grants nothing"), sheet)
+
+      for word in later {
+        XCTAssertFalse(sheet.lowercased().contains(word.lowercased()), "\(name): \(sheet)")
+      }
+    }
+
+    XCTAssertFalse(text(.paneControl).contains("Pane capture"))
+    XCTAssertFalse(text(.browserRead).contains("Browser script"))
+  }
+
   /// Catches a sheet that promises a window to a program that asks for no pane control, which can
   /// open nothing.
   func testTheNewWindowLineAppearsOnlyForPaneControl() {

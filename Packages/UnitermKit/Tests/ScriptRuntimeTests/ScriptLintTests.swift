@@ -326,6 +326,66 @@ final class ScriptLintTests: XCTestCase {
     XCTAssertTrue(idle[0].message.contains("path-read"))
   }
 
+  // MARK: The browser module
+
+  /// Catches a call of the `uniterm/browser` module that the lint does not count as a sent command.
+  /// Its `capabilities` helper sends a command to a pane, so a file that declares pane control and
+  /// only calls it uses the power, and a file that calls it without declaring pane control needs
+  /// it. Each way to name the module resolves, and a module of another name or an import of
+  /// `uniterm` alone binds no `browser/` prefix.
+  func testTheBrowserModulesHelperCountsAsASentCommand() {
+    let declared = declaration(["pane-control"])
+    let cases = [
+      Case(
+        name: "declared and used",
+        source: declared + "(import uniterm/browser)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/capabilities p)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/capabilities needs pane-control"]),
+      Case(
+        name: "an alias",
+        source: declared + "(import uniterm/browser :as b)\n(b/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a prefix string",
+        source: declared + "(import uniterm/browser :prefix \"web-\")\n(web-capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "use",
+        source: declared + "(use uniterm/browser)\n(capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a string module name",
+        source: declared + "(import \"uniterm/browser\" :as b)\n(b/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "declared and never called",
+        source: declared + "(import uniterm/browser)\n",
+        kinds: [.unusedPower], fragments: ["pane-control but never uses it"]),
+      Case(
+        name: "importing uniterm alone binds no browser prefix",
+        source: "(declare-permissions)\n(import uniterm)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "another module's browser prefix",
+        source: "(declare-permissions)\n(import json :as browser)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+    ]
+
+    for item in cases {
+      let found = findings(item.source)
+
+      XCTAssertEqual(found.map(\.kind), item.kinds, "\(item.name): \(summary(found))")
+
+      for fragment in item.fragments {
+        XCTAssertTrue(
+          found.contains { $0.message.contains(fragment) }, "\(item.name): \(summary(found))")
+      }
+    }
+  }
+
   // MARK: Asking
 
   /// Catches a form call that needs no declaration, a declared ask power reported unused in a file

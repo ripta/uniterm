@@ -100,6 +100,22 @@ final class DeclaredScriptTests: XCTestCase {
         "(declare-permissions {:kind :browser-navigation :directories [\"/tmp\"]})"))
   }
 
+  /// Catches a new power refused on the way from Janet, or one that takes a version or a field.
+  func testTheNewPowersAreDeclaredByKindAlone() throws {
+    let declared = try declaration(
+      """
+      (declare-permissions {:kind :browser-script} {:kind :browser-input}
+        {:kind :browser-cookies} {:kind :pane-capture})
+      """)
+
+    XCTAssertEqual(
+      declared.permissions, [.browserScript, .browserInput, .browserCookies, .paneCapture])
+
+    for kind in ["browser-script", "browser-input", "browser-cookies", "pane-capture"] {
+      XCTAssertThrowsError(try declaration("(declare-permissions {:kind :\(kind) :version 0})"))
+    }
+  }
+
   /// Catches the ask power refused or changed on the way from Janet: it reads at edition 0 and
   /// takes no field.
   func testAnAskUserDeclarationIsReadAtEditionZeroAndTakesNoField() throws {

@@ -135,6 +135,29 @@ public final class PendingReply {
   }
 }
 
+/// What an applet can do in this build, by name. The applet computes it once, at startup, from
+/// what it knows without asking anything that can wait. A name is namespaced by applet type and
+/// named for a feature. Names are append-only: one never changes meaning.
+public struct AppletCapabilitySet: Sendable, Equatable {
+  public let names: Set<String>
+
+  public init(_ names: Set<String>) {
+    self.names = names
+  }
+
+  public func contains(_ name: String) -> Bool { names.contains(name) }
+
+  /// The set as a capabilities reply carries it: a record keyed by capability, each value true.
+  /// Only record keys reach a script as keywords, so a list of names would arrive as strings.
+  public var reply: JSONValue {
+    .object([
+      "available": .object(Dictionary(uniqueKeysWithValues: names.map { ($0, .bool(true)) }))
+    ])
+  }
+
+  public static let none = AppletCapabilitySet([])
+}
+
 /// The applet contract's command and event hook. An applet that adopts it publishes its command
 /// and event schemas, runs the commands shared dispatch delivers, and emits its events through its
 /// outlet. An applet that does not adopt it refuses every command.
@@ -152,6 +175,15 @@ public protocol AppletCommandHandling: Applet {
 
   /// Where the applet emits its events. The applet owns it, and closes it when it closes.
   var events: AppletEventOutlet { get }
+
+  /// What this build of the applet can do. A command that declares a capability the set lacks is
+  /// refused before the applet sees it. An applet that declares no capability on any command needs
+  /// no set.
+  var capabilities: AppletCapabilitySet { get }
+}
+
+extension AppletCommandHandling {
+  public var capabilities: AppletCapabilitySet { .none }
 }
 
 /// Takes the events an applet emits. An attached exec driver is the only sink, since remote

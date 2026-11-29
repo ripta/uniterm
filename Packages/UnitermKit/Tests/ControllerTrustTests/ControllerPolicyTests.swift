@@ -614,6 +614,98 @@ final class ControllerPolicyTests: XCTestCase {
       [.browserNavigation, .browserRead])
   }
 
+  /// Catches a new power lost in the file, covered by another power, or one that covers another.
+  /// ADR-09 keeps each of browser script, browser input, browser cookies, and pane capture its
+  /// own power, and an approval stored before they existed holds none of them.
+  func testTheFourNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
+    let powers: [ControllerPermission] = [
+      .browserScript, .browserInput, .browserCookies, .paneCapture,
+    ]
+    let policies = [Self.policy(Set(powers))]
+    let bytes = ControllerPolicyFile.encode(policies)
+    let text = String(decoding: bytes, as: UTF8.self)
+
+    XCTAssertEqual(try ControllerPolicyFile.decode(bytes), policies)
+
+    for name in ["browser-script", "browser-input", "browser-cookies", "pane-capture"] {
+      XCTAssertTrue(text.contains("\"\(name)\""), name)
+    }
+
+    for power in powers {
+      for other in powers where other != power {
+        XCTAssertEqual(PermissionContainment.uncovered([power], by: [other]), [power])
+      }
+
+      XCTAssertEqual(PermissionContainment.uncovered([power], by: [power]), [])
+      XCTAssertEqual(
+        PermissionContainment.uncovered([power], by: [.browserRead, .browserNavigation]), [power])
+    }
+
+    let before = [Self.policy([.paneControl, .browserNavigation, .browserRead])]
+    let decoded = try ControllerPolicyFile.decode(ControllerPolicyFile.encode(before))
+
+    XCTAssertEqual(decoded[0].uncovered(Set(powers)), powers.sorted())
+  }
+
+  /// Catches review text that hides what a new power grants, or text that names a part no build
+  /// grants yet. Browser read and browser navigation name only what they grant now. Browser
+  /// script, browser input, browser cookies, and pane capture grant no command yet, and say so.
+  /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
+  func testTheDisplayTextNamesOnlyWhatABuildGrants() {
+    for (permission, later) in [
+      (ControllerPermission.browserNavigation, ["user agent", "zoom", "print"]),
+      (.browserRead, ["event", "frame"]),
+    ] {
+      let text = permission.displayText.lowercased()
+
+      for word in later {
+        XCTAssertFalse(text.contains(word.lowercased()), "\(permission.kindName): \(text)")
+      }
+    }
+
+    for (permission, later) in [
+      (ControllerPermission.browserScript, ["signed in", "dialog", "script in"]),
+      (.browserInput, ["mouse", "key", "scroll"]),
+      (.browserCookies, ["httponly", "session", "read and write"]),
+      (.paneCapture, ["pdf", "find", "search", "shows"]),
+    ] {
+      let text = permission.displayText.lowercased()
+
+      XCTAssertTrue(text.contains("grants nothing now"), text)
+
+      for word in later {
+        XCTAssertFalse(text.contains(word), "\(permission.kindName): \(text)")
+      }
+    }
+
+  }
+
+  /// Catches an approval that a later growth of a browser kind does not ask again about. Browser
+  /// navigation and browser read are at edition 0 in this build, and an approval stored at 0 covers
+  /// them. When a milestone adds a part and moves the kind to edition 1, the same stored approval
+  /// covers neither, so the user is asked again before the new part. This build moves neither.
+  func testAnApprovalAskedAgainWhenALaterGrowthMovesABrowserKindsEdition() throws {
+    let stored: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
+    let decoded = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([Self.policy(stored)]))
+
+    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 0)
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 0)
+    XCTAssertEqual(decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead]), [])
+
+    let grown: Set<ControllerPermission> = [
+      .paneControl, ControllerPermission(.browserNavigation, edition: 1),
+      ControllerPermission(.browserRead, edition: 1),
+    ]
+
+    XCTAssertEqual(
+      decoded[0].uncovered(grown),
+      [
+        ControllerPermission(.browserNavigation, edition: 1),
+        ControllerPermission(.browserRead, edition: 1),
+      ])
+  }
+
   /// Catches a path-reading scope that an older build would read. A build that lacks the kind
   /// keeps the entry unread: it grants nothing, and a save writes the entry back as it was. The
   /// test stands in for that build by naming a kind this one lacks. The current file differs from

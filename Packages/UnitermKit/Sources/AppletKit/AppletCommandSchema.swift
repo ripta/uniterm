@@ -80,6 +80,10 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// none.
   public let permission: AppletCommandPermission?
 
+  /// The capability this command needs, by its name in the applet's capability set. Shared dispatch
+  /// refuses the command with `unsupported-capability` when the set lacks it. Nil needs none.
+  public let capability: String?
+
   /// The minor version that added this command or event. An event newer than a driver's minor is
   /// never sent to that driver, since the driver could not know to ignore it.
   public let addedInMinor: Int
@@ -92,8 +96,8 @@ public struct AppletMessageSchema: Sendable, Equatable {
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
     example: JSONValue = .object([:]), mayWait: Bool = false,
-    requires permission: AppletCommandPermission? = nil, since minor: Int = 0,
-    actsOnPane: Bool = false
+    requires permission: AppletCommandPermission? = nil, capability: String? = nil,
+    since minor: Int = 0, actsOnPane: Bool = false
   ) {
     precondition(minor >= 0, "a message cannot be added before minor 0")
 
@@ -103,6 +107,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     self.example = example
     self.mayWait = mayWait
     self.permission = permission
+    self.capability = capability
     addedInMinor = minor
     self.actsOnPane = actsOnPane
   }
@@ -235,6 +240,10 @@ public struct AppletCommandError: Error, Sendable, Equatable {
 
     /// The command names a tab the caller did not open.
     case notOwned = "not-owned"
+
+    /// The command needs a capability that is not in the applet's capability set, so nothing ran.
+    /// It travels on the wire kind `unsupported`.
+    case unsupportedCapability = "unsupported-capability"
   }
 
   public let code: Code

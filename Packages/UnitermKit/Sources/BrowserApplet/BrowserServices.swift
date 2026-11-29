@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import BrowserModel
 import OSLog
 import Preferences
@@ -57,13 +58,19 @@ public struct BrowserServices {
   /// How a tab decides that a reload or navigation got no answer from a hung content process.
   public var hang: HangPolicy
 
+  /// What the browser can do in this build, computed once at startup. It never waits on WebKit or
+  /// on a script, so a capabilities command answers at once. A feature that public WebKit API
+  /// cannot support in this build is left out of it.
+  public var capabilities: AppletCapabilitySet
+
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,
     downloadFiles: DownloadFileOperations = .live,
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
     downloadCancelGrace: Duration = .seconds(30),
-    clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live
+    clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
+    capabilities: AppletCapabilitySet = BrowserCapabilities.shipped
   ) {
     self.searchEngine = searchEngine
     self.hsts = hsts
@@ -74,6 +81,7 @@ public struct BrowserServices {
     self.downloadCancelGrace = downloadCancelGrace
     self.clock = clock
     self.hang = hang
+    self.capabilities = capabilities
   }
 }
 
