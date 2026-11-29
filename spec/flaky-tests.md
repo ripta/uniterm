@@ -870,6 +870,23 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   30-second bound, with no keyboard or launcher effect.
 - Status: unresolved.
 
+### `WindowSlotUITests.testBothWindowSlotsAtEachEdgeForReview`
+
+- Seen: 2026-11-29, once, in the CI `app (2)` shard job of PR #150, attempt 1 of run 46246492394. Its head was "Let
+  programs name places by identities they were given", which does not touch the status bar or its slots. It ran first
+  in its class, after `WindowChromeUITests.testWindowDragsByTopEdge`. The shard ran `QuestionsWireUITests
+  ReplCapabilityUITests ReplUITests ScriptOpenUITests ScriptRunUITests ShortcutOwnershipUITests StatusBarUITests
+  TabsUITests TerminalLinkUITests TerminalUITests TextViewerUITests WindowChromeUITests WindowSlotUITests
+  WindowsUITests`.
+- Evidence: `WindowSlotUITests.swift:271` failed with "(58.0, 661.0, 688.0, 16.0) runs into (109.0, 664.0, 18.0,
+  10.0), light, bottom". The message area spanned nearly the whole bar, and the layout slot sat inside it. The frames
+  were read about 0.9 s after the Bottom radio button was clicked and Settings closed.
+- Evidence: the rerun of the failed jobs, attempt 2, passed it. A local `make test-app-select
+  UI_TESTS='WindowSlotUITests'` on the same head passed all 3 tests.
+- Suspected cause: the test reads the slot frames before the bar finishes laying out at its new edge. That would be a
+  missing completion signal. It is not confirmed.
+- Status: unresolved.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
