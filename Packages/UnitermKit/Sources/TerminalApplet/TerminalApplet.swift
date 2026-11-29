@@ -24,7 +24,7 @@ private final class TerminalContainerView: NSView {
 /// each has its own tty. Program mode runs one program in one tab and opens no others. The tab bar
 /// shows only while there is more than one tab.
 @MainActor
-public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning {
+public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning, QuitSettling {
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
@@ -550,6 +550,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       recordClosed(tab, at: index)
       removeTab(at: index)
     }
+  }
+
+  /// A quit closes no terminal view, so the close-time drop count of each live tab is taken here.
+  /// Each tab pulls one counter and posts at most one history row. The work is bounded by the
+  /// number of tabs.
+  public func settleForQuit() {
+    for tab in tabs { tab.session?.reportNotificationDrops() }
   }
 
   /// Saves each shell tab's scrollback, so the next launch shows it above the tab's first prompt.

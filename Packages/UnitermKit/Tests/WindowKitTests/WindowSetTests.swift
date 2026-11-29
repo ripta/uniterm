@@ -368,6 +368,49 @@ final class WindowSetTests: XCTestCase {
     }
   }
 
+  /// Catches a session end that never reaches its source, or reaches another window's. The end
+  /// goes to the window that holds the source while another window is active. A window that does
+  /// not exist ends nothing. An ended source's producer posts nothing more, and another window's
+  /// source of the same key keeps posting.
+  func testEndingAScriptSourceReachesOnlyItsOwnWindow() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+
+    func producer(in controller: MainWindowController) -> StatusProducer? {
+      let request = ScriptSourceRequest(
+        key: "session:1:2:3", name: "Terminal session in Pane 1", window: controller.scriptWindowID,
+        pane: 1)
+
+      guard case .issued(let producer) = fixture.windows.requestProducer(for: request) else {
+        return nil
+      }
+
+      return producer
+    }
+
+    let mine = try XCTUnwrap(producer(in: first))
+    let theirs = try XCTUnwrap(producer(in: second))
+
+    fixture.windows.endScriptSource(window: 9_999, key: "session:1:2:3")
+    mine.post(level: .info, text: "still mine")
+
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["still mine"], "an unknown window ended the source")
+
+    fixture.windows.endScriptSource(window: first.scriptWindowID, key: "session:1:2:3")
+    mine.post(level: .info, text: "late")
+    theirs.post(level: .info, text: "other window")
+
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["still mine"], "the end never reached the source")
+    XCTAssertEqual(
+      second.statusCenter.history.map(\.text), ["other window"],
+      "the end reached another window's source")
+  }
+
   /// Catches a pane action that reaches another window's panes.
   ///
   /// The window controller owns the action and acts on its own tree, so a split in the first leaves

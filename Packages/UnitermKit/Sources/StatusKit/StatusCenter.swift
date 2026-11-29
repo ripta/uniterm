@@ -200,12 +200,16 @@ public final class StatusCenter {
   /// How many script sources the center remembers. Tests read it.
   var scriptSourceCount: Int { scriptSources.count }
 
+  /// Forgetting a source ends its queue state too. A later end of its session finds no source, so
+  /// nothing else would drop its held lines or record its limited stretch.
   private func forgetOldestScriptSources() {
     while scriptSources.count > queue.policy.scriptSourceLimit {
       guard let oldest = scriptSources.min(by: { $0.value.used < $1.value.used }) else { return }
 
       scriptSources[oldest.key] = nil
       liveScriptIDs.remove(oldest.value.id)
+
+      if queue.endSource(.script(oldest.value.id), at: clock.now) { didChange() }
     }
   }
 

@@ -184,6 +184,38 @@ final class StatusCenterTests: XCTestCase {
     XCTAssertEqual(count, 3, "a close with nothing queued is not a change")
   }
 
+  /// Catches a pane close that adds the held-back row and tells no observer. The held line of the
+  /// limited source already showed, so nothing leaves the queue, yet the history gained a row that
+  /// an open history must show.
+  func testClosingThePaneOfALimitedSourceNotifiesWhenOnlyTheCountIsRecorded() {
+    let clock = ManualClock()
+    let scheduler = ManualScheduler()
+    let center = StatusCenter(clock: clock, scheduler: scheduler.schedule)
+    let producer = center.scriptSource(key: "session:1", name: "s", pane: 4)
+
+    for step in 0..<24 {
+      clock.now = 0.5 * Double(step)
+      producer.post(level: .info, text: "tick \(step)")
+    }
+
+    for step in 1...40 where center.display?.message.text != "tick 23" {
+      clock.now = 12 + 1.5 * Double(step)
+      scheduler.fireLast()
+    }
+
+    XCTAssertEqual(center.display?.message.text, "tick 23", "the held line never showed")
+    XCTAssertFalse(center.history.contains { $0.text.contains("held back") })
+    XCTAssertEqual(center.queue.pendingCount, 0)
+
+    var calls = 0
+    center.addObserver { calls += 1 }
+
+    center.paneClosed(id: 4)
+
+    XCTAssertTrue(center.history.contains { $0.text.contains("held back") })
+    XCTAssertEqual(calls, 1, "an open history was not told about the new row")
+  }
+
   func testObserversHearEveryChange() {
     let clock = ManualClock()
     let scheduler = ManualScheduler()
@@ -308,6 +340,39 @@ final class StatusCenterTests: XCTestCase {
 
     XCTAssertEqual(center.scriptSourceCount, 3)
     XCTAssertNotEqual(center.scriptSource(key: "k0", name: "s", pane: nil).source.key, oldest)
+  }
+
+  /// Catches a source the center forgets for room that keeps its queue state. Its held line would
+  /// keep taking turns, and its stretch would never be recorded, since a later end of the session
+  /// finds no source to end. Forgetting it ends it: the held line leaves the bar's queue and the
+  /// count lands in the history.
+  func testForgettingALimitedSourceEndsItsQueueState() {
+    var policy = StatusPolicy()
+    policy.scriptSourceLimit = 2
+
+    let clock = ManualClock()
+    let scheduler = ManualScheduler()
+    let center = StatusCenter(policy: policy, clock: clock, scheduler: scheduler.schedule)
+    let noisy = center.scriptSource(key: "noisy", name: "s", pane: nil)
+
+    for step in 0..<24 {
+      clock.now = 0.5 * Double(step)
+      noisy.post(level: .info, text: "tick \(step)")
+    }
+
+    clock.now = 12
+    XCTAssertGreaterThan(center.queue.pendingCount, 0, "the source holds nothing")
+
+    _ = center.scriptSource(key: "b", name: "s", pane: nil)
+    _ = center.scriptSource(key: "c", name: "s", pane: nil)
+
+    center.endScriptSource(key: "noisy")
+
+    XCTAssertEqual(center.queue.pendingCount, 0, "a forgotten source's held line still waits")
+    XCTAssertTrue(
+      center.history.contains { $0.source == noisy.source && $0.text.contains("held back") },
+      "the forgotten source's stretch was never recorded")
+    XCTAssertEqual(center.queue.budgetedSourceCount, 0)
   }
 
   /// Catches a forgotten source that keeps posting through an old producer.

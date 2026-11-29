@@ -262,12 +262,15 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
 
   static func clamped(_ count: UInt64) -> Int { count > UInt64(Int.max) ? Int.max : Int(count) }
 
-  func close() {
+  /// Reports every notification this terminal lost that no drop report has carried yet. It covers
+  /// the drops, the notifications still in libghostty's mailbox, and the ones already queued on the
+  /// main queue. The count is taken, so a second call reports only what is new.
+  ///
+  /// It must run while the surface is still in libghostty's list and the handler is set. After
+  /// either is gone, a drop report has nowhere to go.
+  func reportNotificationDrops() {
     guard let surface else { return }
 
-    // The count is taken before the surface leaves libghostty's list and before the handler is
-    // cleared. After either, a drop report has nowhere to go. It covers the drops, the
-    // notifications still in libghostty's mailbox, and the ones already queued on the main queue.
     let queued = notificationsHandedOver.withLock { value -> Int in
       defer { value = 0 }
       return value
@@ -279,6 +282,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     if total.partialValue > 0 {
       onEvent?(.notificationsDropped(count: total.overflow ? Int.max : total.partialValue))
     }
+  }
+
+  func close() {
+    guard let surface else { return }
+
+    reportNotificationDrops()
 
     self.surface = nil
     onEvent = nil

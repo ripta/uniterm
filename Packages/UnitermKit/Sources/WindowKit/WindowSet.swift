@@ -415,6 +415,14 @@ public final class WindowSet {
   /// SIGKILL. ADR-08 lets the main thread wait this long because the bound is fixed.
   public static let driverQuitGrace: TimeInterval = 0.5
 
+  /// Lets every applet that settles accounts at quit do so, in every window. It runs before the
+  /// script host stops, so what an applet posts still reaches the status history.
+  public func settleAppletsForQuit() {
+    for controller in controllers {
+      for applet in controller.paneArea.applets { (applet as? any QuitSettling)?.settleForQuit() }
+    }
+  }
+
   /// Ends every running exec driver as the app quits. Each group gets SIGTERM at once, then one
   /// shared wait of at most `driverQuitGrace`, then SIGKILL for every group still there. The
   /// delayed SIGKILL of an ordinary close would never run, since the app exits first.

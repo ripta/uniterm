@@ -566,6 +566,30 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     XCTAssertEqual(tally.notes.count + tally.dropped, 300)
   }
 
+  /// Catches a quit that loses a flooding terminal's count. A quit closes no terminal view, so the
+  /// count is pulled while the session stays open. A later close reports nothing already reported.
+  func testAQuitPullReportsTheWholeCountOnceAndKeepsTheSessionOpen() async throws {
+    let session = try startShell()
+    let tally = Tally()
+    session.onEvent = { tally.take($0) }
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run(Self.flood(300), in: session)
+    try await waitUntil("the flood to end") { self.screen(session).contains(Self.floodDone) }
+
+    session.reportNotificationDrops()
+
+    XCTAssertEqual(tally.notes.count + tally.dropped, 300)
+
+    let reported = tally.dropped
+
+    session.reportNotificationDrops()
+    session.close()
+    sessions.removeAll { $0 === session }
+
+    XCTAssertEqual(tally.dropped, reported)
+  }
+
   /// Catches an OSC 52 clipboard read that is answered before the user decides. The request waits.
   /// While it waits, the program receives nothing. An allowed request then sends the clipboard, and
   /// a denied one sends none of it.

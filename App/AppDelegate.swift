@@ -777,6 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    windowSet?.settleAppletsForQuit()
     windowSet?.endDriversForQuit()
     scriptHost?.stop()
     layoutPersistence?.saveForQuit()

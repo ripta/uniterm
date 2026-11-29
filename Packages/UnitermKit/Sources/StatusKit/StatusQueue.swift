@@ -184,7 +184,8 @@ public struct StatusQueue: Sendable {
   /// Drops the queued messages that a closed pane posted, and those of the sources traced to it.
   /// They stay in the history. A message of that pane that is already on the bar stays until its
   /// normal turn ends, since the user may not have read it yet. The pane's sources end, so a
-  /// limited stretch of one is recorded. Returns true when something left the queue.
+  /// limited stretch of one is recorded. Returns true when something left the queue or the history
+  /// gained a row, since either changes what an observer shows.
   @discardableResult
   public mutating func removePending(fromPane id: UInt64, at now: TimeInterval) -> Bool {
     latest = max(latest, now)
@@ -197,17 +198,19 @@ public struct StatusQueue: Sendable {
 
     pending.removeAll { $0.message.source.owningPaneID == id }
 
+    var recorded = false
+
     for (key, budget) in budgets where budget.source.owningPaneID == id {
-      endBudget(key, at: now)
+      if endBudget(key, at: now) { recorded = true }
     }
 
-    return pending.count != before
+    return pending.count != before || recorded
   }
 
   /// Ends a source that will post no more, such as a session whose shell was replaced or an applet
   /// that retired. Its held entries leave the queue and stay in the history, a limited stretch is
   /// recorded, and its budget is forgotten. A waiting line that is within budget stays for its
-  /// turn. Returns true when something left the queue.
+  /// turn. Returns true when something left the queue or the history gained a row.
   @discardableResult
   public mutating func endSource(_ key: StatusSourceKey, at now: TimeInterval) -> Bool {
     latest = max(latest, now)
@@ -220,9 +223,10 @@ public struct StatusQueue: Sendable {
 
     let kept = pending.filter { $0.key != key || isReady($0, at: now) }
     pending = kept
-    endBudget(key, at: now)
 
-    return pending.count != before
+    let recorded = endBudget(key, at: now)
+
+    return pending.count != before || recorded
   }
 
   /// Acknowledges the records the user was shown. Returns true when an unseen record cleared.
@@ -546,10 +550,12 @@ public struct StatusQueue: Sendable {
     }
   }
 
-  private mutating func endBudget(_ key: StatusSourceKey, at now: TimeInterval) {
-    guard let budget = budgets.removeValue(forKey: key) else { return }
+  /// Returns true when it recorded the stretch's row.
+  @discardableResult
+  private mutating func endBudget(_ key: StatusSourceKey, at now: TimeInterval) -> Bool {
+    guard let budget = budgets.removeValue(forKey: key) else { return false }
 
-    guard let held = budget.stretch, held > 0 else { return }
+    guard let held = budget.stretch, held > 0 else { return false }
 
     let noun = held == 1 ? "post was" : "posts were"
 
@@ -557,6 +563,8 @@ public struct StatusQueue: Sendable {
       level: .info, source: budget.source,
       text: "\(held) \(noun) held back and never got a turn on the bar. The history keeps them.",
       at: now, raisesSignal: false)
+
+    return true
   }
 
   // MARK: Waiting bounds

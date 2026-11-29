@@ -216,3 +216,50 @@ The new tests each take under 0.1 seconds. The 10- and 20-minute clock simulatio
 ### Left to the user
 
 - How the limit notice and a held line read on a real bar with a looping script.
+
+## Row review
+
+The range runs from "Rewrite ADR-02 into principles, and restore UTERM-061's decisions with pending overrides" to
+"Share the status bar fairly between sources, and budget each one's turns". "Say when a change needs the full UI
+suite" in that range is another session's. The fixes are in "Record a terminal's drop count at quit, and end an
+evicted status source at once".
+
+- Reviewer: nothing blocking.
+  - Fixed, the complete option: M1's check says a terminal flooding until the app quits still gets its whole drop
+    count. M1 had left the quit case out, in its As built only. A quit now asks each terminal applet to pull every
+    live tab's count before teardown, so the check holds as written. The applet's quit-save event reaches only a
+    window that saves the layout, so a separate quit hook carries it. `testAQuitRecordsEveryLiveTabsDropCountOnce`
+    failed with the hook stubbed, and passes. So does
+    `testAQuitPullReportsTheWholeCountOnceAndKeepsTheSessionOpen`.
+  - CONFIRMED, fixed: a pane close that only recorded a held-back row told no observer, so an open history missed it.
+    `testClosingThePaneOfALimitedSourceNotifiesWhenOnlyTheCountIsRecorded` failed first.
+  - PLAUSIBLE, confirmed and fixed: a source the center forgot at its 256 limit kept its held line, budget, and stretch
+    in the queue. Its session's end never reached them. Forgetting now ends them.
+    `testForgettingALimitedSourceEndsItsQueueState` failed three ways first.
+  - Fixed: nothing tested routing a session's end to its own window.
+    `testEndingAScriptSourceReachesOnlyItsOwnWindow` failed with the routing stubbed. It checks producers, not stretch
+    rows, since the window set's centers take no injected clock.
+  - Fixed: long proposal lines rewrapped.
+  - Traced, not confirmed: a stretch that ends on a timer always reaches observers, since every wake notifies.
+- adr-impact: no conflicts with ADR-01, ADR-07, ADR-08, ADR-11, ADR-13, or ADR-14. ADVISORY: proposed ADR-15 says a
+  program's action is not delayed. The budget delays posts under ADR-14 P15, as the proposal's risks say. No ADR
+  candidates.
+
+### Checks
+
+- `make fmt-select`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package` passes after the fixes.
+- Full `caffeinate -dimsu make test-app` on the M2 tree, before the fixes: 281 tests, 2 failures, in 31 minutes.
+  - `testFocusMessageHistoryDrivesARowCursorWithRealKeys` lost its cursor row mid-class. The trace found no M2 cause:
+    the test posts too little to start a stretch. Any status change while the history is open drops the cursor. Filed
+    as `20261129-history-cursor-lost-on-a-status-change`, and logged in `spec/flaky-tests.md`.
+  - `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`: "Return left the launcher".
+    The row touches only the pending-request status line on that path. Logged as a potential flake.
+- Scoped `MessageHistoryUITests`, `StatusBarUITests`, and `TerminalUITests` after the fixes: 22 tests, 1 failure.
+  `testTheLossStripCountsWhatRetentionDropped` never saw its first two notes finish. Alone it passed. Its failures
+  in this run are logged as a potential flake, with the posting path traced clear of the budget.
+
+### Found along the way
+
+- `20261129-history-cursor-lost-on-a-status-change`, filed, needs a design call on where the cursor goes when its row
+  leaves the filter.

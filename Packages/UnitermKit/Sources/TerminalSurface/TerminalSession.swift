@@ -279,11 +279,18 @@ public protocol TerminalSession: AnyObject {
   func captureFrame(
     completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void)
 
+  /// Reports the notifications this session lost and no report has carried yet, as one
+  /// `notificationsDropped` event. The app calls it as it quits, where no terminal view closes. A
+  /// second call reports only what is new. A session with no bound has nothing to report.
+  func reportNotificationDrops()
+
   /// Hangs up the child and releases the session. The session is unusable afterwards.
   func close()
 }
 
 extension TerminalSession {
+  public func reportNotificationDrops() {}
+
   /// A session that cannot read its frame back says so, on a later turn of the main actor, so the
   /// completion never runs before the call returns. The libghostty session overrides this.
   public func captureFrame(

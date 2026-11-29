@@ -480,9 +480,10 @@ The libghostty trace, at the pinned commit with the four earlier patches applied
   count holds the drops, the notifications still in the mailbox, and the ones libghostty already handed to the main
   queue that the view had not yet received. It is exact as of the close request. A notification that arrives between
   the request and the end of the read thread has nothing left to receive it.
-- A quit does not close a view. The app ends with its windows still open and no terminal session closed, so no
-  close-time count is taken at a quit. That loses nothing a person can see, since the status history is not persisted
-  and the process is ending. The check's wording about a quit therefore holds only for a tab or pane close.
+- A quit does not close a view, so the app pulls the count itself. As the app terminates, the window set asks each
+  applet that settles accounts at quit, and the terminal applet takes each live tab's close-time count through the same
+  call the close uses. Each tab posts at most one history row, and a later close reports only what is new. This holds
+  for a tab close, a pane close, and a quit.
 
 What the work added beyond the checks:
 
@@ -504,8 +505,8 @@ What the work added beyond the checks:
 
 On the check about a connection the user granted a pane: no code path grants a connection a pane. Only process
 ancestry and a REPL bind a connection, so the check holds vacuously. An approved external program is a separate
-class, and a package test pins that it posts as a source of its own, with the label its form requester gives it, and never as a
-terminal session. A pending override on the decision records the corrected wording.
+class, and a package test pins that it posts as a source of its own, with the label its form requester gives it, and
+never as a terminal session. A pending override on the decision records the corrected wording.
 
 Test-first record. The checks that say they fail on today's code were run against a libghostty built with the old
 app-wide limit restored and the new bound set so high it never fires, with the new C symbols present so the tests
@@ -618,16 +619,16 @@ shown line past its idle timeout. The queue's next wake is the earliest of the d
 refill that makes a held entry ready, and the end of a limited stretch, so a held post on an idle bar still shows. A
 source whose buckets are whole keeps no state.
 
-A limited stretch starts at the first post that has to wait. The queue then posts one notice from the host at info, naming
-the source by its full history label, which includes the session and pane for a session source. The notice takes a turn
-like any host line, so it can show before the held post does. The stretch ends when both buckets are whole. The queue
-then records the count of posts that never got a turn as an info row under the source itself, and forgets the source's
-state. The count covers posts from the first held one on. It includes posts that a newer post replaced, that a higher
-level turned away, that left with the source or its pane, and held errors that the waiting bound moved into the
+A limited stretch starts at the first post that has to wait. The queue then posts one notice from the host at info,
+naming the source by its full history label, which includes the session and pane for a session source. The notice takes
+a turn like any host line, so it can show before the held post does. The stretch ends when both buckets are whole. The
+queue then records the count of posts that never got a turn as an info row under the source itself, and forgets the
+source's state. The count covers posts from the first held one on. It includes posts that a newer post replaced, that a
+higher level turned away, that left with the source or its pane, and held errors that the waiting bound moved into the
 cross-source tally. A repeat of text that is waiting counts, since it shares the waiting line's turn and never gets one
 of its own. A repeat of the line on the bar does not count, since that text showed. The count leaves out errors folded
-into a shown error, which the bar counts as more errors. Posts from before the stretch that a newer post replaced are not counted, since the source
-was not limited then.
+into a shown error, which the bar counts as more errors. Posts from before the stretch that a newer post replaced are
+not counted, since the source was not limited then.
 
 A source ends when its pane closes, when its applet retires, or when its terminal session ends. The session case is
 new: the script host tells the status center of the window that holds the session's pane, with the same key the source
@@ -638,8 +639,8 @@ its sources' waiting lines, as before.
 
 Each kind of program-driven host line now has one bound of one line per 30 seconds, counting what it folded: "Pending
 request" lines, and every refusal that reaches the host's refusal handler. The bound is a small value type in the status
-module, held by the window set and read against an injected clock. The Pending Requests window, the slot's count, and the
-log still show every request and refusal.
+module, held by the window set and read against an injected clock. The Pending Requests window, the slot's count, and
+the log still show every request and refusal.
 
 The turn count, the buckets, and the stretch notice need no real time. Every check on timings runs against a fake clock:
 six lines 2 seconds apart are never limited, a lone source posting every 5 seconds holds the bar exactly half the time
@@ -652,8 +653,8 @@ Left to the user, or open:
   notice is still waiting or has just taken the bar. The notice then gets its dwell of 1.5 seconds first, so the held
   post shows at most 1.5 seconds after the refill. This happens only for the post that starts a stretch, since the
   notice is posted once.
-- A script source that the center forgets at its limit of 256 keeps its budget until the buckets are whole, at most 60
-  seconds. The center does not end it.
+- A script source that the center forgets at its limit of 256 ends in the queue too. Its held lines leave the queue and
+  its limited stretch is recorded, since a later end of its session finds no source to end.
 
 ## Decision Log
 
@@ -834,18 +835,23 @@ Left to the user, or open:
   "Post a session's lines to its pane's window" decides for M2. M1 needed it, so that a pane close drops the right
   lines. The notification bound is a bucket of 4 refilled every 250 ms with at most 4 in flight.
 - 2026-11-29 (autonomous, work-queue best guess): M2 amended one check. "The held-back count, the posts that never got
-  a turn, including those a held post of a higher level turned away, is recorded when the stretch ends, or when the source
-  ends while limited, even when the source posts nothing more" now adds "A stretch that held back none records nothing."
-  Before: a row was always recorded, even for zero. A held post can show with nothing replaced or turned away, and a
-  row that says "0 posts were held back" tells the user nothing. The check's other words stand. The count is a history-only info row under the limited source, where M1 put a
-  terminal's drop count, and not a host line.
+  a turn, including those a held post of a higher level turned away, is recorded when the stretch ends, or when the
+  source ends while limited, even when the source posts nothing more" now adds "A stretch that held back none records
+  nothing." Before: a row was always recorded, even for zero. A held post can show with nothing replaced or turned away,
+  and a row that says "0 posts were held back" tells the user nothing. The check's other words stand. The count is a
+  history-only info row under the limited source, where M1 put a terminal's drop count, and not a host line.
 - 2026-11-29 (autonomous, work-queue best guess): M2 built the cross-source error tally as one host-source error line
   that is not a history record. The decision text says errors past the bound "are counted in one tally across sources,
-  which uniterm shows as a single line from its own source". The line's own history row would add an unseen error that no
-  program posted. The errors it counts keep their records and unseen marks.
-- 2026-11-29 (autonomous, work-queue best guess): Past the waiting bound, M2 tallies another source's errors before it drops
-  the host's own non-error lines. "Share the bar fairly between sources" says the host's lines leave last. Tallying loses
-  no line, since the history keeps every error, and dropping a host line loses a reply to the user's own action.
+  which uniterm shows as a single line from its own source". The line's own history row would add an unseen error that
+  no program posted. The errors it counts keep their records and unseen marks.
+- 2026-11-29 (autonomous, work-queue best guess): Past the waiting bound, M2 tallies another source's errors before it
+  drops the host's own non-error lines. "Share the bar fairly between sources" says the host's lines leave last.
+  Tallying loses no line, since the history keeps every error, and dropping a host line loses a reply to the user's own
+  action.
+- 2026-11-29 (autonomous, work-queue best guess): The row review corrected three built behaviors. A quit now takes each
+  live terminal's close-time drop count, so the M1 check about a quit holds as written. Forgetting a script source at
+  the limit of 256 now ends its queue state, where M2 had left its budget to run out. A pane close or a source end that
+  only records a held-back row now tells observers, so an open history shows the row.
 
 ## References
 
