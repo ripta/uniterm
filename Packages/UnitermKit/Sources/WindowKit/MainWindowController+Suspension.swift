@@ -45,7 +45,7 @@ extension MainWindowController {
       {
         found.append(
           SpawnedController(
-            target: .driver(pane), name: "\(attachment.program) (driver)",
+            target: .driver(pane), name: Self.driverName(of: attachment),
             suspension: channel.suspension))
       }
     }
@@ -213,7 +213,7 @@ extension MainWindowController {
     }
 
     if let attachment = execAttachments[pane], attachment.channel != nil {
-      add("\(attachment.program) (driver)", .driver(pane))
+      add(Self.driverName(of: attachment), .driver(pane))
     }
 
     for owner in controllers(of: pane).sorted() {

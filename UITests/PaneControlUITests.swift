@@ -34,6 +34,34 @@ final class PaneControlUITests: UnitermUITestCase {
     XCTAssertTrue(waitUntilGone(badge), "the badge stayed after a disconnect")
   }
 
+  /// Catches a pane-wide revoke that still reads "Revoke Controller" in the badge or the File menu,
+  /// and a per-controller item on a pane no controller acts from. The badge and the menu name
+  /// Revoke All Controllers, and the badge lists no one-controller item without a controller. A
+  /// real controller's items are proved in the package tests, since a UI test cannot start one
+  /// here.
+  func testTheRevokeItemsReadRevokeAllControllersAndListNoControllerWhenThereIsNone() {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    terminal.click()
+    enableRemoteControl(pane: 1, in: app)
+
+    XCTAssertTrue(app.menuBars.menuItems["Revoke All Controllers"].exists)
+    XCTAssertFalse(app.menuBars.menuItems["Revoke Controller"].exists)
+
+    window.buttons["pane-control-1"].click()
+
+    let revokeAll = app.menuItems["pane-control-revoke"]
+
+    XCTAssertTrue(revokeAll.appears(timeout: 5), "the badge showed no menu")
+    XCTAssertEqual(revokeAll.title, "Revoke All Controllers")
+    XCTAssertFalse(revokeAll.isEnabled, "Revoke All Controllers was on with no controller")
+    XCTAssertFalse(app.menuItems["pane-control-revoke-0"].exists)
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   /// Waits until the element exists and takes up room on screen. A screenshot of an element with an
   /// empty frame fails.
   private func hasFrame(_ element: XCUIElement, timeout: TimeInterval) -> Bool {

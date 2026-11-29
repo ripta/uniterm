@@ -59,6 +59,10 @@ class FakeApplet: Applet {
 
   var selectedTabIndex = 0
 
+  /// The grant each tab belongs to, as a browser's tabs do. While any is set, a tab carries the
+  /// authority marker of its own grant instead of the one-tab marker.
+  var tabOwners: [AppletTabID: AppletCaller] = [:]
+
   /// The first tab shows the applet's title, and the rest show their own or a numbered name.
   var publishedTabs: AppletTabList {
     let tabs = tabIDs.enumerated().map { index, id in
@@ -67,6 +71,14 @@ class FakeApplet: Applet {
         ? tabTitles[index] : (index == 0 ? self.title : "\(self.title) \(index + 1)")
       var tab = authority.applyingChip(
         to: AppletTab(id: id, title: title, details: tabDetails[index] ?? []))
+
+      if !tabOwners.isEmpty {
+        if let marker = authority.marker(forTabOwnedBy: tabOwners[id]) {
+          tab.markers.insert(marker)
+        }
+
+        return tab
+      }
 
       guard tabIDs.count == 1 else { return tab }
 
@@ -154,6 +166,29 @@ class FakeApplet: Applet {
     return .closed
   }
 
+  /// Every set the host asked the applet to close by ID, oldest first.
+  var closeTabsRequests: [[AppletTabID]] = []
+
+  func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
+    closeTabsRequests.append(ids)
+
+    if let tabCloseOverride { return tabCloseOverride }
+
+    let doomed = Set(ids).intersection(tabIDs)
+
+    guard !doomed.isEmpty else { return .declined }
+
+    guard doomed.count < tabCount else { return .nothingToClose }
+
+    tabsClosed += doomed.count
+
+    let kept = tabIDs.indices.filter { !doomed.contains(tabIDs[$0]) }
+    tabTitles = tabTitles.enumerated().filter { kept.contains($0.offset) }.map(\.element)
+    tabIDs = kept.map { tabIDs[$0] }
+    selectedTabIndex = min(selectedTabIndex, tabCount - 1)
+    return .closed
+  }
+
   struct ClosedTab: Equatable {
     let stamp: UInt64
     let title: String
@@ -206,12 +241,19 @@ class FakeApplet: Applet {
   /// Every marker action the host asked the fake to perform, oldest first.
   var performedMarkerActions: [AppletMarkerAction] = []
 
+  /// The tab each marker action was aimed at, oldest first.
+  var performedMarkerTabs: [AppletTabID] = []
+
+  /// What the fake answers a marker action. False says the tab no longer offers it.
+  var performsMarkerActions = false
+
   func performMarkerAction(
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID
   ) -> Bool {
     performedMarkerActions.append(action)
+    performedMarkerTabs.append(tab)
 
-    return false
+    return performsMarkerActions
   }
 
   /// Every badge reach the host reported, oldest first.

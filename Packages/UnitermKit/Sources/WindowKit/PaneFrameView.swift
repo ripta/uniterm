@@ -17,8 +17,20 @@ struct PaneControlMark: Equatable {
   var inUnownedGroup: Bool
 
   /// What pane chrome calls each controller with authority over the pane, the ones acting from it
-  /// included. Revoke Controller ends all of them.
+  /// included. Revoke All Controllers ends all of them.
   var controllers: [String] = []
+
+  /// One controller the user may revoke alone, with what its revoke reaches. The reach is the
+  /// item's subtitle, so the user sees what a revoke ends before choosing it.
+  struct Revocation: Equatable {
+    let owner: GroupOwner
+    let name: String
+    let reach: String
+  }
+
+  /// The controllers with authority over the pane, one per revoke item beside Revoke All
+  /// Controllers.
+  var revocations: [Revocation] = []
 
   /// The control the pane had when the layout was saved. It is inactive until the user enables it.
   var savedIntent: PaneAccessMode?
@@ -60,7 +72,7 @@ struct PaneControlMark: Equatable {
   var adoptions: [Adoption] = []
 
   /// The badge shows only on a pane that is not in the default state. A controller acting from the
-  /// pane keeps it out of that state, so Revoke Controller stays in pane chrome after the user
+  /// pane keeps it out of that state, so Revoke All Controllers stays in pane chrome after the user
   /// disconnects the pane.
   var isShown: Bool {
     access != .disconnected || driver != .none || owner != nil || inUnownedGroup
@@ -127,6 +139,9 @@ enum PaneControlAction: Equatable {
   case disconnect
   case revoke
 
+  /// Ends one controller's authority and leaves the pane's other controllers in place.
+  case revokeOne(GroupOwner)
+
   /// Stops one controller uniterm started.
   case suspend(SuspendTarget)
 
@@ -135,6 +150,36 @@ enum PaneControlAction: Equatable {
 
   /// Gives the unowned group the pane is a member of to a live controller.
   case adopt(GroupOwner)
+}
+
+/// The view under a pane's markers. It takes the clicks the markers do not, so the gaps between
+/// them behave as the markers do. It is not an accessibility element, since each marker is one.
+@MainActor
+final class PaneMarkerCluster: NSView {
+  var onMenu: ((NSEvent?) -> Bool)?
+
+  override var isFlipped: Bool { true }
+
+  override var mouseDownCanMoveWindow: Bool { false }
+
+  init() {
+    super.init(frame: .zero)
+
+    setAccessibilityElement(false)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) { _ = onMenu?(event) }
+  }
+
+  override func rightMouseDown(with event: NSEvent) {
+    _ = onMenu?(event)
+  }
 }
 
 /// Hosts one applet's view inside a pane. A gutter around the applet holds the focus marker.
@@ -172,6 +217,29 @@ final class PaneFrameView: NSView {
   }
 
   private var markerViews: [AppletMarkerView] = []
+
+  /// A transparent view under the pane's markers and across their gaps. A right-click or
+  /// Control-click anywhere on it opens the tab's menu, and a left-click on it goes nowhere, so
+  /// none of them reaches the applet beneath.
+  private let markerCluster = PaneMarkerCluster()
+
+  /// Builds the menu of the pane's one tab as it opens. Nil when the window offers none.
+  var tabMenu: (() -> NSMenu?)?
+
+  /// How a menu reaches the screen. A test replaces it, since a pop-up menu runs its own loop.
+  var presentMenu: (NSMenu, NSEvent?, NSView) -> Void = { menu, event, view in
+    AppletContextMenu.present(menu, event: event, from: view)
+  }
+
+  /// Opens the tab menu at the event, or under the cluster when VoiceOver asks. False when the
+  /// window has no menu to offer.
+  @discardableResult
+  func showTabMenu(_ event: NSEvent?) -> Bool {
+    guard !markerViews.isEmpty, let menu = tabMenu?() else { return false }
+
+    presentMenu(menu, event, markerCluster)
+    return true
+  }
 
   var askingMark: PaneAskingMark? {
     didSet {
@@ -247,6 +315,10 @@ final class PaneFrameView: NSView {
     controlBadge.setAccessibilityLabel("Pane control")
     controlBadge.isHidden = true
     addSubview(controlBadge)
+
+    markerCluster.isHidden = true
+    markerCluster.onMenu = { [weak self] event in self?.showTabMenu(event) ?? false }
+    addSubview(markerCluster)
 
     askingBadge.image = NSImage(
       systemSymbolName: "questionmark.bubble.fill", accessibilityDescription: "Asking")
@@ -409,6 +481,12 @@ final class PaneFrameView: NSView {
       edge = view.frame.minX - gap
     }
 
+    markerCluster.isHidden = markerViews.isEmpty
+
+    if let first = markerViews.first {
+      markerCluster.frame = markerViews.dropFirst().reduce(first.frame) { $0.union($1.frame) }
+    }
+
     var asking = corner
 
     if !controlBadge.isHidden || !markerViews.isEmpty { asking.origin.x = edge - Self.badgeSize }
@@ -425,6 +503,7 @@ final class PaneFrameView: NSView {
       let view = AppletMarkerView(paneMarkers[markerViews.count], palette: palette)
 
       view.forwardsClicks = false
+      view.onContextMenu = { [weak self] event in self?.showTabMenu(event) ?? false }
       view.wantsLayer = true
       view.layer?.cornerRadius = 4
       addSubview(view)
@@ -493,7 +572,7 @@ final class PaneFrameView: NSView {
     let actions: [(String, PaneControlAction, Bool, String)] = [
       ("Enable Remote Control", .enable, mark?.enableAvailable == true, "enable"),
       ("Disconnect", .disconnect, mark?.access == .remoteControlled, "disconnect"),
-      ("Revoke Controller", .revoke, mark?.revokeAvailable == true, "revoke"),
+      ("Revoke All Controllers", .revoke, mark?.revokeAvailable == true, "revoke"),
     ]
 
     menu.autoenablesItems = false
@@ -505,6 +584,20 @@ final class PaneFrameView: NSView {
       item.target = self
       item.representedObject = action
       item.isEnabled = enabled
+      menu.addItem(item)
+    }
+
+    let revocations = mark?.revocations ?? []
+
+    for (index, revocation) in revocations.enumerated() {
+      let item = NSMenuItem(
+        title: "Revoke \(revocation.name)", action: #selector(runControlAction(_:)),
+        keyEquivalent: "")
+
+      item.subtitle = revocation.reach
+      item.setAccessibilityIdentifier("pane-control-revoke-\(index)")
+      item.target = self
+      item.representedObject = PaneControlAction.revokeOne(revocation.owner)
       menu.addItem(item)
     }
 

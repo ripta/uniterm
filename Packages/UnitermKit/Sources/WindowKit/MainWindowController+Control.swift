@@ -141,6 +141,13 @@ extension MainWindowController {
   /// enter it. An applet that takes neither commands nor sent content gets no owners. A driver's
   /// own pane gets none for the driver, since it commands the pane through its attached channel.
   private func grantedOwners(for pane: NodeID, applet placed: (any Applet)?) -> Set<AppletCaller> {
+    Set(grantedOwnerSet(for: pane, applet: placed).map { AppletCaller(grant: $0.description) })
+  }
+
+  /// The owners `grantedOwners` names, as the window knows them. The tab menu resolves a marker's
+  /// published grants against this set, so a grant that ended since the applet was told never
+  /// shows in a menu.
+  func grantedOwnerSet(for pane: NodeID, applet placed: (any Applet)? = nil) -> Set<GroupOwner> {
     guard control(of: pane).access == .remoteControlled,
       let applet = placed ?? paneArea.applet(for: pane), Self.takesCommandsOrContent(applet)
     else { return [] }
@@ -167,7 +174,7 @@ extension MainWindowController {
       }
     }
 
-    return Set(owners.map { AppletCaller(grant: $0.description) })
+    return owners
   }
 
   /// True when the owner holds a group in this window.
@@ -180,9 +187,15 @@ extension MainWindowController {
   /// checks its commands pass: its own pane is remote-controlled, or it owns a group. The tab is
   /// the one its session root runs in.
   func controllingTabs(in pane: NodeID) -> [AppletTabID: [String]] {
+    controllingOwners(in: pane).mapValues { $0.map(controllerName) }
+  }
+
+  /// The controllers behind `controllingTabs(in:)`, by owner, in the order it names them. The chip
+  /// and the tab menu's chip items both come from this one computation, so they never disagree.
+  func controllingOwners(in pane: NodeID) -> [AppletTabID: [GroupOwner]] {
     guard let controllerAuthority else { return [:] }
 
-    var names: [AppletTabID: [String]] = [:]
+    var owners: [AppletTabID: [GroupOwner]] = [:]
 
     for id in controllerAuthority.controllers(actingFrom: scriptWindowID, pane: pane).sorted() {
       guard let root = controllerAuthority.controllerSessionRoot(id),
@@ -193,20 +206,25 @@ extension MainWindowController {
 
       guard control(of: pane).access == .remoteControlled || ownsGroup(owner) else { continue }
 
-      names[tab, default: []].append(controllerName(owner))
+      owners[tab, default: []].append(owner)
     }
 
-    return names
+    return owners
   }
 
   /// The names of the exec driver attached to the pane, while it is attached, not revoked, and
   /// owns a group.
   func driverNames(for pane: NodeID) -> [String] {
+    driverOwner(for: pane).map { [controllerName($0)] } ?? []
+  }
+
+  /// The exec driver attached to the pane, while it is attached, not revoked, and owns a group.
+  func driverOwner(for pane: NodeID) -> GroupOwner? {
     guard let attachment = execAttachments[pane], let owner = attachment.owner,
       !attachment.revoked, ownsGroup(owner)
-    else { return [] }
+    else { return nil }
 
-    return [controllerName(owner)]
+    return owner
   }
 
   /// True when the applet accepts a controller's command or content for its tab. It handles
@@ -270,6 +288,33 @@ extension MainWindowController {
 
     guard !owners.isEmpty else { return }
 
+    end(owners, revokedFrom: pane)
+  }
+
+  /// True when `owner` is still a controller the pane's badge would name.
+  func canRevokeController(owner: GroupOwner, of pane: NodeID?) -> Bool {
+    guard let pane, contains(pane: pane) else { return false }
+
+    return controllers(of: pane).contains(owner)
+  }
+
+  /// Ends one controller's authority, as `revokeController(_:)` ends each controller of the pane.
+  /// Every other controller of the pane keeps its grant, its groups, and its waiting work. When the
+  /// owner is no longer a controller of the pane, nothing changes and a notice says so.
+  func revokeController(owner: GroupOwner, of pane: NodeID?) {
+    guard let pane, canRevokeController(owner: owner, of: pane) else {
+      return postControllerGone()
+    }
+
+    end([owner], revokedFrom: pane)
+  }
+
+  func postControllerGone() {
+    statusCenter.post(
+      level: .warning, text: "That controller has already ended. Nothing was revoked.")
+  }
+
+  private func end(_ owners: Set<GroupOwner>, revokedFrom pane: NodeID) {
     let connections = Set(owners.compactMap(\.connection))
 
     controllerAuthority?.revokeControllers(connections)
@@ -332,6 +377,7 @@ extension MainWindowController {
     case .enable: enableRemoteControl(pane)
     case .disconnect: disconnect(pane)
     case .revoke: revokeController(pane)
+    case .revokeOne(let owner): revokeController(owner: owner, of: pane)
     case .suspend(let target): suspend(target)
     case .resume(let target): resume(target)
     case .adopt(let owner): adoptGroup(of: pane, by: owner)
@@ -389,6 +435,7 @@ extension MainWindowController {
 
     mark.controllers = controllers(of: pane).sorted().map(controllerName)
     mark.controllerLines = controllerLines(for: pane)
+    mark.revocations = revocations(for: pane)
 
     if unownedGroup(of: pane) != nil {
       mark.adoptions = adoptionCandidates().map {
@@ -397,6 +444,36 @@ extension MainWindowController {
     }
 
     return mark
+  }
+
+  /// One revoke entry per controller of the pane, in the order the badge lists them. The badge's
+  /// items and the palette's entries both come from this, so they name the same controllers.
+  func revocations(for pane: NodeID) -> [PaneControlMark.Revocation] {
+    controllers(of: pane).sorted().map {
+      PaneControlMark.Revocation(
+        owner: $0, name: controllerName($0), reach: revocationReach(of: $0, from: pane))
+    }
+  }
+
+  /// What a one-controller revoke ends, in words. A driver is named by its applet type and this
+  /// window, since its owner number is unique only within its window. In its own pane the revoke
+  /// keeps the channel the user attached. Elsewhere, as for a connection, its grant ends in every
+  /// window. A driver always has an attachment while it owns a group or a grant, so the type-less
+  /// wording is only a guard.
+  func revocationReach(of owner: GroupOwner, from pane: NodeID) -> String {
+    guard owner.kind == .driver else { return "Its grant ends in every window." }
+
+    let attachment = execAttachments.first { $0.value.owner == owner }
+    let type = attachment.flatMap { paneArea.applet(for: $0.key) }.flatMap { applet in
+      appletTypes.first { $0.typeID == applet.typeID }?.displayName
+    }
+    let place = type.map { "\($0) driver in this window." } ?? "Driver in this window."
+
+    if attachment?.key == pane {
+      return "\(place) Ends its groups and grants. It keeps driving this pane."
+    }
+
+    return "\(place) Its grant ends in every window."
   }
 
   /// What pane chrome calls an owner: a connection's script and PID, or a driver's program.
@@ -408,7 +485,16 @@ extension MainWindowController {
     case .driver:
       let attachment = execAttachments.values.first { $0.owner == owner }
 
-      return attachment.map { "\($0.program) (driver)" } ?? "\(owner)"
+      return attachment.map { Self.driverName(of: $0) } ?? "\(owner)"
     }
+  }
+
+  /// What the host calls a driver's run: its program and its owner number, which is unique within
+  /// the window. Two drivers of one program read differently, since a title cannot tell them
+  /// apart. A run that has not started has no number yet.
+  static func driverName(of attachment: ExecAttachment) -> String {
+    guard let owner = attachment.owner else { return "\(attachment.program) (driver)" }
+
+    return "\(attachment.program) (driver \(owner.id))"
   }
 }

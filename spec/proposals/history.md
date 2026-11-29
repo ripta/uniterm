@@ -45,3 +45,4 @@
 | UTERM-043 M1 | None | Split from M2: M1 builds only on today's control code. M2 checks it against newer features |
 | UTERM-041 M1-M2 | None | |
 | UTERM-023 M1 | None | Fixes `20261115-loader-variables-reach-hardened-command-with-sip-off`. Placed first among the runnable rows so every later run path starts with a clean loader environment |
+| UTERM-042 M1-M3 | UTERM-041 M2 | M2 builds on UTERM-041 M1's tab bar and markers. M3 builds on its chip. M1 needs neither |

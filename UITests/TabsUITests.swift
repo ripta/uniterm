@@ -203,6 +203,40 @@ final class TabsUITests: UnitermUITestCase {
     XCTAssertTrue(waitForGone(tab(1, in: app)), "confirming left the tab open")
   }
 
+  /// Catches a right-click that selects the tab it opens, a menu that lacks the closes, and a Close
+  /// Other Tabs that closes the tab the menu is on. Three tabs idle at a prompt, with the third
+  /// selected. A right-click on the first opens its menu and leaves the third selected. Close Other
+  /// Tabs keeps the first, so the bar goes, and the terminal that shows is the first tab's.
+  func testARightClickOnABackgroundTabOpensItsMenuAndCloseOtherTabsKeepsIt() {
+    let app = launchApp()
+    let window = app.windows["main-window"]
+    let terminal = waitForTerminal(in: app)
+
+    app.typeText("echo \"KEEP:$((6*7)):\"\n")
+    XCTAssertTrue(waitFor(terminal, timeout: 20) { $0.contains("KEEP:42:") })
+
+    _ = openTab(in: app)
+    _ = openTab(in: app)
+    XCTAssertTrue(waitForValue("selected", of: tab(2, in: app)))
+
+    tab(0, in: app).rightClick()
+
+    let others = app.menuItems["Close Other Tabs"]
+
+    XCTAssertTrue(others.appears(timeout: 5), "a right-click on a tab opened no menu")
+    XCTAssertTrue(app.menuItems["Close Tab"].exists)
+    XCTAssertTrue(app.menuItems["Close Tabs to the Right"].isEnabled)
+    XCTAssertEqual(tab(2, in: app).value as? String, "selected", "the right-click selected a tab")
+
+    others.click()
+
+    XCTAssertTrue(waitForGone(tab(1, in: app)), "Close Other Tabs left a tab")
+    XCTAssertTrue(waitForGone(tab(2, in: app)))
+    XCTAssertTrue(
+      waitFor(window.textViews["terminal"], timeout: 10) { $0.contains("KEEP:42:") },
+      "the tab the menu was on is not the one left")
+  }
+
   /// Catches program mode that grows tabs. A pane opened in program mode runs the program, has no
   /// tab bar, and the New Tab item is disabled while it has focus.
   func testProgramModeHasNoNewTab() {

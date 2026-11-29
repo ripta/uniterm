@@ -8,6 +8,14 @@ enum PaletteEntryID: Hashable, Sendable {
   case command(CommandID)
   case tab(pane: NodeID, tab: AppletTabID)
 
+  /// Revokes one controller of a pane. It holds the owner, never the name, so two controllers of
+  /// one name stay apart and a controller that ended is found gone.
+  case revoke(pane: NodeID, owner: GroupOwner)
+
+  /// Goes to a tab a controller runs in, or a tab it can act on. The link holds the controller and
+  /// the tab the offer was made on, so a controller that ended is found gone when chosen.
+  case goTo(GoToLink)
+
   /// A hint that completes a filter's keyword, such as `applet:`.
   case filterKeyword(PaletteFilter.Category)
 

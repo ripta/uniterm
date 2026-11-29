@@ -523,6 +523,8 @@ public final class WindowSet {
 
   private func register(_ controller: MainWindowController) {
     controller.scriptWindowID = windowIDs.next()
+    controller.windowSet = self
+    controller.raiseWindow = { [weak self] in self?.bringForward($0) }
     controller.controllerAuthority = controllerAuthority
     controller.launchAuthority = launchAuthority
     controller.permissionRequests = permissionRequests

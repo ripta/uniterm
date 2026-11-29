@@ -125,6 +125,21 @@ final class CommandPaletteUITests: UnitermUITestCase {
       "Split Right did not open a pane")
   }
 
+  /// Catches a palette that still lists the pane-wide revoke as "Revoke Controller". The command
+  /// keeps its ID and reads "Revoke All Controllers", and it shows dimmed with no controller.
+  func testThePaneWideRevokeCommandReadsRevokeAllControllers() {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("revoke")
+
+    XCTAssertTrue(
+      suggestion("Revoke All Controllers", in: app).appears(timeout: 5),
+      "the palette did not list Revoke All Controllers")
+    XCTAssertFalse(suggestion("Revoke Controller", in: app).exists)
+  }
+
   /// Catches Cmd-W that closes the pane, and so the window, while the field has focus.
   func testCommandWInTheFieldDismissesAndClosesNothing() {
     let app = launchApp()
@@ -384,5 +399,36 @@ final class CommandPaletteUITests: UnitermUITestCase {
       "the closed tab stayed after the query changed")
     XCTAssertTrue(palette(in: app).exists)
     keepScreenshot("hold-3-after-edit", of: app)
+  }
+
+  /// Catches tab commands that the palette leaves out or runs on another tab. With three tabs and
+  /// the middle one selected, Close Tabs to the Right closes one tab and Close Other Tabs closes the
+  /// other, leaving the selected tab's shell.
+  func testTheTabClosesAreCommandsOnTheSelectedTab() {
+    let app = launchApp()
+    let terminal = waitForTerminal(in: app)
+
+    app.typeText("echo \"FIRST:$((6*7)):\"\n")
+    XCTAssertTrue(waitFor(terminal, timeout: 20) { $0.contains("FIRST:42:") })
+
+    openTab(in: app)
+    openTab(in: app)
+    app.typeKey("2", modifierFlags: .command)
+    XCTAssertTrue(waitFor(tab(1, in: app), timeout: 10) { $0 == "selected" })
+
+    showPalette(in: app)
+    app.typeText("close tabs to the right")
+    XCTAssertTrue(suggestion("Close Tabs to the Right", in: app).appears(timeout: 5))
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(tab(2, in: app)), "the tab to the right stayed")
+    XCTAssertTrue(tab(1, in: app).exists)
+
+    showPalette(in: app)
+    app.typeText("close other tabs")
+    XCTAssertTrue(suggestion("Close Other Tabs", in: app).appears(timeout: 5))
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(tab(1, in: app)), "Close Other Tabs left a tab")
   }
 }

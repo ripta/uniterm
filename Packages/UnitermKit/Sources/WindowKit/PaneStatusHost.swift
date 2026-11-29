@@ -80,6 +80,10 @@ final class PaneStatusHost: AppletHost {
     window?.applet(applet, in: pane, sessionEnded: tab, pid: pid, started: started)
   }
 
+  func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? {
+    window?.tabMenu(for: pane, tab: tab)
+  }
+
   func applet(_ applet: any Applet, open file: URL) {
     window?.applet(applet, in: pane, open: file)
   }

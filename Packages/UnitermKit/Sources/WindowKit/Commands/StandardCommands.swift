@@ -87,6 +87,18 @@ enum StandardCommands {
           context.controller?.closeTabOrPane(context.pane)
         }
       ),
+      tabCommand(
+        .closeOtherTabs, "Close Other Tabs",
+        isAvailable: { $0.controller?.canCloseOtherTabs($0.pane) == true },
+        run: { $0.controller?.closeOtherTabs($0.pane) }),
+      tabCommand(
+        .closeTabsToTheRight, "Close Tabs to the Right",
+        isAvailable: { $0.controller?.canCloseTabsToTheRight($0.pane) == true },
+        run: { $0.controller?.closeTabsToTheRight($0.pane) }),
+      tabCommand(
+        .rebuildTab, "Rebuild Tab",
+        isAvailable: { $0.controller?.canRebuildSelectedTab($0.pane) == true },
+        run: { $0.controller?.rebuildSelectedTab($0.pane) }),
       Command(
         .reopenClosed, "Reopen Closed Tab or Pane", scope: .window,
         key: KeyChord("t", commandShift), menu: MenuPlacement(.file, section: 2),
@@ -106,7 +118,7 @@ enum StandardCommands {
         isAvailable: { $0.controller?.canDisconnect($0.pane) == true },
         run: { $0.controller?.disconnect($0.pane) }),
       control(
-        .revokeController, "Revoke Controller",
+        .revokeController, "Revoke All Controllers",
         isAvailable: { $0.controller?.canRevokeController($0.pane) == true },
         run: { $0.controller?.revokeController($0.pane) }),
       control(
@@ -125,6 +137,16 @@ enum StandardCommands {
       focus(.focusPaneUp, "Focus Pane Up", arrow(NSUpArrowFunctionKey), .toward(.up), 3),
       focus(.focusPaneDown, "Focus Pane Down", arrow(NSDownArrowFunctionKey), .toward(.down), 3),
     ]
+  }
+
+  /// An action on the target pane's selected tab. It is a palette command only: it has no key and
+  /// no menu item, since the tab's own menu is the mouse's way to it.
+  private static func tabCommand(
+    _ id: CommandID, _ title: String, isAvailable: @escaping @MainActor (CommandContext) -> Bool,
+    run: @escaping @MainActor (CommandContext) -> Void
+  ) -> Command {
+    Command(
+      id, title, scope: .pane, isAvailable: { $0.actionsEnabled && isAvailable($0) }, run: run)
   }
 
   /// The control actions have no key, so no input an applet takes can trigger them. They stay

@@ -16,7 +16,7 @@ import Theme
     public let segments: [AppletSegment] = []
     public let isRunningSomething = false
     public weak var host: (any AppletHost)?
-    public let publishedTabs: AppletTabList
+    public private(set) var publishedTabs: AppletTabList
     public let events = AppletEventOutlet()
 
     let stack = NSStackView()
@@ -54,6 +54,23 @@ import Theme
     }
 
     public var title: String { heading.stringValue }
+
+    /// Adds a tab, so a test can give the fixture a tab bar. The first tab stays selected.
+    public func addTab(title: String) {
+      publishedTabs = AppletTabList(
+        first: publishedTabs.first,
+        rest: Array(publishedTabs.all.dropFirst()) + [AppletTab(id: .make(), title: title)],
+        selected: publishedTabs.selected)
+    }
+
+    /// Selects the tab at an index, as the user's click would.
+    public func selectTab(at index: Int) {
+      guard publishedTabs.all.indices.contains(index) else { return }
+
+      publishedTabs = AppletTabList(
+        first: publishedTabs.first, rest: Array(publishedTabs.all.dropFirst()),
+        selected: publishedTabs.all[index].id)
+    }
 
     /// A label the UI tests read by its identifier.
     func label(_ name: String) -> NSTextField {

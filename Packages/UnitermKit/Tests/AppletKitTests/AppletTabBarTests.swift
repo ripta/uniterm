@@ -590,6 +590,151 @@ extension AppletTabBarTests {
         \.kind),
       [.authority, .chip])
   }
+
+  // MARK: Tab menu
+
+  private func mouse(_ type: NSEvent.EventType, flags: NSEvent.ModifierFlags = []) throws
+    -> NSEvent
+  {
+    try XCTUnwrap(
+      NSEvent.mouseEvent(
+        with: type, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+  }
+
+  private struct Opened {
+    let bar: AppletTabBar
+    let list: [AppletTab]
+    let selects: Selections
+    let presented: Menus
+  }
+
+  @MainActor
+  private final class Selections {
+    var indexes: [Int] = []
+  }
+
+  @MainActor
+  private final class Menus {
+    var shown: [NSMenu] = []
+    var asked: [AppletTabID] = []
+  }
+
+  private func menuBar(markers: [Int: [AppletMarker]] = [:], offering: NSMenu? = NSMenu()) -> Opened
+  {
+    let list = tabs(3, markers: markers)
+    let bar = makeBar(width: 400, tabs: list, selected: 0)
+    let selects = Selections()
+    let presented = Menus()
+
+    bar.onSelect = { selects.indexes.append($0) }
+    bar.onMenu = {
+      presented.asked.append($0)
+      return offering
+    }
+    bar.presenter = { menu, _, _ in presented.shown.append(menu) }
+
+    return Opened(bar: bar, list: list, selects: selects, presented: presented)
+  }
+
+  /// Catches a right-click that selects the tab it opens the menu on, or one that opens the menu
+  /// of another tab. The click is on a background tab. The bar asks for that tab's menu by ID, and
+  /// the selection stays put.
+  func testARightClickOpensTheTabsMenuByIDWithoutSelectingIt() throws {
+    let opened = menuBar()
+
+    opened.bar.tabItem(at: 2).rightMouseDown(with: try mouse(.rightMouseDown))
+
+    XCTAssertEqual(opened.presented.asked, [opened.list[2].id])
+    XCTAssertEqual(opened.presented.shown.count, 1)
+    XCTAssertEqual(opened.selects.indexes, [])
+  }
+
+  /// Catches a Control-click that selects the tab. On a Mac it is a right-click, so it opens the
+  /// menu and selects nothing, and a plain click still selects.
+  func testAControlClickOpensTheMenuAndAPlainClickSelects() throws {
+    let opened = menuBar()
+
+    opened.bar.tabItem(at: 1).mouseDown(with: try mouse(.leftMouseDown, flags: .control))
+
+    XCTAssertEqual(opened.presented.asked, [opened.list[1].id])
+    XCTAssertEqual(opened.selects.indexes, [])
+
+    opened.bar.tabItem(at: 1).mouseDown(with: try mouse(.leftMouseDown))
+
+    XCTAssertEqual(opened.selects.indexes, [1])
+    XCTAssertEqual(opened.presented.shown.count, 1)
+  }
+
+  /// Catches a tab whose menu VoiceOver cannot reach. The show-menu action opens the same menu on
+  /// the same tab with no event, and selects nothing.
+  func testShowMenuOpensTheTabsMenuWithoutSelecting() {
+    let opened = menuBar()
+
+    XCTAssertTrue(opened.bar.tabItem(at: 1).accessibilityPerformShowMenu())
+    XCTAssertEqual(opened.presented.asked, [opened.list[1].id])
+    XCTAssertEqual(opened.selects.indexes, [])
+  }
+
+  /// Catches a right-click that does nothing useful when the host has no menu. The click opens
+  /// nothing, and show-menu says it did nothing.
+  func testAHostWithNoMenuOpensNothing() throws {
+    let opened = menuBar(offering: nil)
+
+    opened.bar.tabItem(at: 0).rightMouseDown(with: try mouse(.rightMouseDown))
+
+    XCTAssertEqual(opened.presented.shown.count, 0)
+    XCTAssertFalse(opened.bar.tabItem(at: 0).accessibilityPerformShowMenu())
+  }
+
+  /// Catches a marker in a tab that behaves differently from the tab. A right-click or a
+  /// Control-click on the marker opens its tab's menu. A left-click selects the tab and opens
+  /// nothing, the run-end marker included.
+  func testAMarkerInATabOpensTheTabsMenuAndALeftClickSelectsTheTab() throws {
+    let marker = AppletMarker(kind: .runEnded, actions: [.rebuildTab])
+    let opened = menuBar(markers: [1: [marker]])
+    let view = try XCTUnwrap(opened.bar.tabItem(at: 1).markerViews.first)
+
+    view.rightMouseDown(with: try mouse(.rightMouseDown))
+    view.mouseDown(with: try mouse(.leftMouseDown, flags: .control))
+
+    XCTAssertEqual(opened.presented.asked, [opened.list[1].id, opened.list[1].id])
+    XCTAssertEqual(opened.selects.indexes, [])
+
+    view.mouseDown(with: try mouse(.leftMouseDown))
+
+    XCTAssertEqual(opened.presented.shown.count, 2, "a left-click opened a menu")
+    XCTAssertTrue(view.accessibilityPerformShowMenu())
+  }
+
+  /// Catches a VoiceOver menu that hangs from the tab's top edge. The tab's y axis runs up, so
+  /// its bottom is `minY`. A view whose axis runs down has its bottom at `maxY`.
+  func testAMenuWithNoClickHangsFromTheViewsBottomEdge() {
+    let bar = makeBar(width: 400, tabs: tabs(2))
+    let item = bar.tabItem(at: 0)
+
+    XCTAssertFalse(item.isFlipped)
+    XCTAssertEqual(AppletContextMenu.anchor(under: item), NSPoint(x: 0, y: item.bounds.minY))
+    XCTAssertEqual(AppletContextMenu.anchor(under: bar), NSPoint(x: 0, y: bar.bounds.maxY))
+  }
+
+  /// Catches a close button whose own click is taken for the tab's. The button still closes its
+  /// tab and opens no menu.
+  func testTheCloseButtonStillClosesItsTab() throws {
+    let opened = menuBar()
+    var closed: [Int] = []
+
+    opened.bar.onClose = { closed.append($0) }
+    opened.bar.update(tabs: opened.list, selected: 0, canOpenTab: false)
+
+    let button = try XCTUnwrap(
+      opened.bar.tabItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
+
+    button.performClick(nil)
+
+    XCTAssertEqual(closed, [2])
+    XCTAssertEqual(opened.presented.shown.count, 0)
+  }
 }
 
 extension NSView {

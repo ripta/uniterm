@@ -257,8 +257,13 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
     content.tabBar.onClose = { [weak self] index in
       guard let self, self.tabs.indices.contains(index) else { return }
 
-      let target = self.tabs[index]
-      Task { @MainActor [weak self] in _ = await self?.closeTab(target) }
+      let id = self.tabs[index].id
+      Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
+    }
+    content.tabBar.onMenu = { [weak self] id in
+      guard let self else { return nil }
+
+      return self.host?.applet(self, menuForTab: id)
     }
     content.tabBar.onNew = { [weak self] in self?.openTab() }
     content.dialogView.onAnswer = { [weak self] dialog, answer in
@@ -341,6 +346,7 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
     content.onLoadOverHTTP = {}
     content.tabBar.onSelect = nil
     content.tabBar.onClose = nil
+    content.tabBar.onMenu = nil
     content.tabBar.onNew = nil
     content.dialogView.onAnswer = { _, _ in }
     content.dialogView.onStop = { _ in }
@@ -698,50 +704,70 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
     await closeTab(at: selectedIndex)
   }
 
+  public func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
+    await closeTabs(tabs.filter { ids.contains($0.id) })
+  }
+
   /// Closes a tab. It asks first when the tab holds edited input or a download, whether or not it
   /// is selected, and closing then cancels the download. A tab with nothing to lose closes at
   /// once. The last tab never closes here, since that is a pane close, and the window asks about
   /// what it holds.
   ///
   /// A close that waits for an answer holds the pane's one question. A second request meanwhile is
-  /// declined. The tab is looked up again after the answer, since it may have closed meanwhile.
+  /// refused and says so. The tabs are looked up again after the answer, since they may have
+  /// closed meanwhile.
   func closeTab(at index: Int) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
     guard tabs.indices.contains(index) else { return .declined }
 
-    return await closeTab(tabs[index])
+    return await closeTabs([tabs[index]])
   }
 
-  /// Closes `target` wherever it sits when the close runs. A caller that hops before closing
-  /// resolves the tab first, since the tabs may shift before the hop lands.
-  private func closeTab(_ target: BrowserTab) async -> TabCloseResult {
+  /// Closes `targets` wherever they sit when the close runs, with one question for the set. A
+  /// caller that hops before closing resolves the tabs first, since they may shift before the hop
+  /// lands. The tabs go from the right, so each records the index a reopen puts it back at.
+  private func closeTabs(_ targets: [BrowserTab]) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
-    guard !closed, tabs.contains(where: { $0 === target }), !isQuestionUp else {
-      return .declined
+    let live = targets.filter { target in tabs.contains { $0 === target } }
+
+    guard !closed, !live.isEmpty else { return .declined }
+
+    guard live.count < tabs.count else { return .nothingToClose }
+
+    guard !isQuestionUp else {
+      alerts.deliver(.info, AppletTabClosing.questionPendingNotice, from: self, to: host)
+      return .questionPending
     }
 
-    if let detail = closeDetail(for: target) {
+    let reasons = live.compactMap(closeReason(for:))
+
+    if let request = AppletTabClosing.confirmation(for: reasons, closing: live.count) {
       guard let host else { return .declined }
 
       isQuestionUp = true
       defer { isQuestionUp = false }
 
-      let request = AppletConfirmation(
-        title: "Close this tab?", detail: detail, confirmTitle: "Close Tab",
-        cancelTitle: "Cancel")
-
       guard await host.applet(self, confirm: request), !closed else { return .declined }
     }
 
-    guard let current = tabs.firstIndex(where: { $0 === target }) else { return .closed }
+    let remaining = live.filter { target in tabs.contains { $0 === target } }
 
-    guard tabs.count > 1 else { return .nothingToClose }
+    guard tabs.count > 1, remaining.count < tabs.count else { return .nothingToClose }
 
-    recordClosed(target, at: current)
-    removeTab(at: current)
+    let indexes = AppletTabClosing.closingIndexes(of: remaining.map(\.id), among: tabs, id: \.id)
+
+    for index in indexes {
+      recordClosed(tabs[index], at: index)
+      removeTab(at: index)
+    }
+
     return .closed
+  }
+
+  private func closeReason(for tab: BrowserTab) -> AppletTabCloseReason? {
+    closeDetail(for: tab).map { AppletTabCloseReason(tab: tab.id, sentence: $0) }
   }
 
   /// What a close of `tab` would lose, in words for the question, or nil when it loses nothing.
