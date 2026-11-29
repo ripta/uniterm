@@ -9,8 +9,8 @@ import XCTest
 @testable import BrowserApplet
 
 /// New windows against a real web view. A script run through `evaluateJavaScript` counts as a user
-/// gesture for WebKit, so `window.open` from the tests is allowed, and a page script that opens a
-/// window at load, with no gesture, is blocked by WebKit's own default.
+/// gesture for WebKit, so `window.open` from the tests is allowed. A page's own script at load runs
+/// with no gesture, and the browser's preference blocks its `window.open`.
 @MainActor
 final class BrowserPopupTests: XCTestCase {
   private nonisolated static let handler: FixtureServer.Handler = { request in
@@ -42,6 +42,11 @@ final class BrowserPopupTests: XCTestCase {
 
     case "/plain":
       return Pages.page("Plain")
+
+    case "/popup-at-load":
+      return Pages.page(
+        "AtLoad",
+        "<script>document.title = window.open('/popup') ? 'AtLoadOpened' : 'AtLoadBlocked';</script>")
 
     case "/redirect-ftp":
       return .redirect(to: "ftp://files.example.invalid/x", status: 302)
@@ -119,10 +124,10 @@ final class BrowserPopupTests: XCTestCase {
   }
 
   /// Catches the browser letting a script open windows by itself. WKWebView on macOS allows it
-  /// unless `javaScriptCanOpenWindowsAutomatically` is false, which is not WebKit's default there. A
-  /// test cannot make a script run without a gesture, since `evaluateJavaScript` and
-  /// `callAsyncJavaScript` both carry one, and a gesture lapses only after a second of real time.
-  /// The test pins the preference on a tab's web view and on a pop-up's.
+  /// unless `javaScriptCanOpenWindowsAutomatically` is false, which is not WebKit's default there.
+  /// `evaluateJavaScript` and `callAsyncJavaScript` both carry a gesture, so this test pins the
+  /// preference on a tab's web view and on a pop-up's. The block itself is proved by a page's own
+  /// script at load, in `testAWindowOpenAtLoadWithNoGestureOpensNothing`.
   func testTheBrowserPinsTheWindowOpenPreferenceThatBlocksAScriptWithNoGesture() async throws {
     let harness = try await make()
     defer { harness.stop() }
@@ -136,6 +141,21 @@ final class BrowserPopupTests: XCTestCase {
     XCTAssertTrue(harness.tab.isPopup)
     XCTAssertFalse(
       harness.tab.webView.configuration.preferences.javaScriptCanOpenWindowsAutomatically)
+  }
+
+  /// Catches a page that opens a tab from its own script at load, with no gesture. The page is a
+  /// load the test asks for, not a script it runs, so WebKit carries no gesture into the page's
+  /// inline script. The call returns null, the pane keeps one tab, and the server never sees the
+  /// pop-up's address. A browser that leaves `javaScriptCanOpenWindowsAutomatically` at the macOS
+  /// default opens the tab.
+  func testAWindowOpenAtLoadWithNoGestureOpensNothing() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    await harness.load("/popup-at-load", expecting: "AtLoadBlocked")
+
+    XCTAssertEqual(harness.applet.tabCount, 1)
+    XCTAssertEqual(harness.count("GET", "/popup"), 0)
   }
 
   /// Catches a page that opens tabs without end. WebKit lets a script that holds a gesture open as

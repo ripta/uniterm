@@ -39,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   #if DEBUG
     private var questionsTestHook: QuestionsTestHook?
+    private var browserTestHook: BrowserTestHook?
   #endif
 
   /// Opens that arrived before the coordinator existed. Launch Services can deliver the event of a
@@ -342,12 +343,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// in memory and never reaches the developer's real store. The app's bundle identifier scopes the
   /// real store, and a UI test runs under the same one. Only debug builds honor it, for the same
   /// reason as the other folders.
-  private func browserStoreIsInMemory() -> Bool {
+  ///
+  /// A UUID instead names a throwaway persistent store, so a test can quit and relaunch over data
+  /// that outlives the process and still never touch the real store. WebKit keeps that store under
+  /// the app's container, and nothing removes it.
+  private func makeBrowserWebsiteData(services: BrowserServices) -> BrowserWebsiteData {
     #if DEBUG
-      return debugEnvironment["UNITERM_BROWSER_STORE"] == "memory"
-    #else
-      return false
+      let value = debugEnvironment["UNITERM_BROWSER_STORE"]
+
+      if value == "memory" { return .live(services: services, inMemory: true) }
+
+      if let value, let identifier = UUID(uuidString: value) {
+        return .live(services: services, identifier: identifier)
+      }
     #endif
+
+    return .live(services: services)
+  }
+
+  /// UI tests set `UNITERM_DOWNLOADS_DIR` so a download lands in a scratch folder and never in the
+  /// developer's Downloads folder. Only debug builds honor it. Nil means the user's Downloads folder.
+  private func browserDownloadsDirectory() -> URL? {
+    #if DEBUG
+      if let path = debugEnvironment["UNITERM_DOWNLOADS_DIR"] {
+        return URL(fileURLWithPath: path, isDirectory: true)
+      }
+    #endif
+
+    return nil
   }
 
   /// UI tests set `UNITERM_LAYOUT_DEBOUNCE` to a long delay in seconds, so only the save on quit can
@@ -440,12 +463,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // Every browser pane, new or restored, gets these. The engine is read at each search, so a
     // change in Settings applies to the next search in every open pane.
-    let browserServices = BrowserServices.live(
+    var browserServices = BrowserServices.live(
       searchEngine: { settings.value(of: .searchEngine) }, directory: browserDirectory())
 
+    if let downloads = browserDownloadsDirectory() {
+      browserServices.downloadsDirectory = { downloads }
+    }
+
     // Every browser pane shares this store. It is never WebKit's default store.
-    let websiteData = BrowserWebsiteData.live(
-      services: browserServices, inMemory: browserStoreIsInMemory())
+    let websiteData = makeBrowserWebsiteData(services: browserServices)
     browserWebsiteData = websiteData
 
     // The closures read the script host when they run. A REPL restored at launch asks for its
@@ -675,6 +701,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     startQuestionsTestHook(windows: windows)
+    startBrowserTestHook(windows: windows)
+  }
+
+  /// UI tests set `UNITERM_TEST_BROWSER_DIR` to end a browser page's content process from a file,
+  /// since the sandboxed test runner cannot signal the app's processes. Only debug builds honor it.
+  private func startBrowserTestHook(windows: WindowSet) {
+    #if DEBUG
+      guard let path = debugEnvironment["UNITERM_TEST_BROWSER_DIR"] else { return }
+
+      let hook = BrowserTestHook(directory: URL(fileURLWithPath: path), windows: windows)
+
+      browserTestHook = hook
+      hook.start()
+    #endif
   }
 
   /// UI tests set `UNITERM_TEST_QUESTIONS_DIR` to open forms in the Questions pane from files, so a

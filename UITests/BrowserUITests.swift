@@ -330,9 +330,9 @@ final class BrowserUITests: UnitermUITestCase {
   }
 
   /// Catches a Browser menu with no Reveal Latest Download, and one that offers it with nothing
-  /// downloaded. A new pane has no finished download, so the item is there and disabled. No UI test
-  /// downloads a file, since that would write to the user's Downloads folder. The enabled case, the
-  /// reveal, and a moved file are proved by the package tests with an injected folder and reveal.
+  /// downloaded. A new pane has no finished download, so the item is there and disabled. The enabled
+  /// case, the reveal, and a moved file are proved by the package tests with an injected folder and
+  /// reveal, since a reveal in a UI test would activate Finder.
   func testRevealLatestDownloadIsInTheBrowserMenuAndDisabledWithNoDownload() {
     let app = launchApp()
     _ = openBrowser(in: app)
