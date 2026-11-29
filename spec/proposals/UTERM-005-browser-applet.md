@@ -825,6 +825,8 @@ None.
   refusal, which is what the check proves. Its expected wording was stale: UTERM-018 moved the hand-off question to the
   window's router, which now asks "Open this link in Maps?" with "No pane in this window opens it." The check moves
   to a UI test, since a UI test's click goes through the window server.
+- On 2026-11-28 both M4 hand checks became UI tests in `BrowserPageUITests`: a real click on an app link asks first, and
+  Return on a focused app link is refused.
 
 ### M5: Website data, restore, and reopen
 
@@ -917,6 +919,8 @@ None.
   the row. `BrowserLazyRestoreTests` owns that contract, in the error view's visible text, which names the address.
 - Left to the user. Whether the profile button's placement is right, and whether logins survive a real relaunch.
   Reaching `forIdentifier:` store data across two launches needs a persistent store that the UI tests avoid.
+- On 2026-11-28 the login check became `BrowserPageUITests/testASiteLoginSurvivesAQuitAndARelaunch`, over a throwaway
+  persistent store a debug-only `UNITERM_BROWSER_STORE` UUID names.
 
 ### M6: Pop-ups, downloads, and running work
 
@@ -1096,6 +1100,10 @@ None.
 - Left to the user. A real sign-in against a real provider. How the download segment looks and reads in the status bar, and
   the Download Linked File item. Sound that stops on detach and stays stopped. The UI test for the Browser menu's Reveal item is
   built and not run, and no UI test reaches the context menu.
+- On 2026-11-28 the blocked load-time pop-up became `BrowserPopupTests/testAWindowOpenAtLoadWithNoGestureOpensNothing`.
+  Download Linked File became a UI test, which found that it saves nothing: filed as
+  `spec/bugs/20261128-download-linked-file-saves-nothing.md` and held as an expected failure. The download segment's
+  look became a screenshot review. The VoiceOver and real sign-in checks stay hand checks.
 
 ### M7: Web content failure
 
@@ -1216,6 +1224,8 @@ None.
   direct call to the delegate method proves the handler. A memory kill by the system and a content process that a user
   kills from Activity Monitor take the same path as the signal, and no test reaches them. The message's look and
   placement are left to the user, and so is how Reload and the stopped tab read with VoiceOver and in a narrow pane.
+- On 2026-11-28 the stopped-page message's look, wide and narrow, became a screenshot review. A debug-only hook ends the
+  page's content process for the test. The VoiceOver check stays a hand check.
 
 ### M8: Remote control
 

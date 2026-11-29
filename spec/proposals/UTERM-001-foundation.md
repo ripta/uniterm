@@ -1006,6 +1006,9 @@ Log.
   others asked a person to read file and process state across three terminal tabs. UI tests in `LayoutUITests` now prove
   the crash guard, the restore after a crash, and the second instance, so those three are no longer hand checks. The
   placeholder pane's look and the unplugged display stay hand checks, cut down to what needs eyes or a second display.
+- On 2026-11-28 the placeholder hand check became a screenshot review, taken by `PlaceholderPaneReviewUITests`. A click
+  on a placeholder does not move the focus. That is filed as `spec/bugs/20261128-placeholder-pane-ignores-clicks.md` and
+  held in the test as an expected failure.
 
 ### M9: User visual check
 

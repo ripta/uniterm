@@ -575,6 +575,9 @@ None.
 - Left to the user: how smooth pinching and panning feel, and whether the detail at 1:1 matches Preview. Left to the run
   coordinator: the region path against the signed, sandboxed helper, and the UI tests. No test moves a window between
   two real displays. The HDR tile path has no real gain-map file.
+- On 2026-11-28 the Actual Size detail check became
+  `ImageViewerUITests/testActualSizeDrawsOneImagePixelToOneDevicePixel`, which compares device pixels with the source
+  chart. Panning and pinching by trackpad stay hand checks.
 
 ### M4: Control
 
@@ -627,6 +630,9 @@ Amended 2026-11-17; see Decision Log.
   code holds no branch for either viewer, so the text viewer's window tests (`TextViewerRemoteWindowTests` and
   `PathReadWindowTests`) cover the dispatch path the two share. Only the `image-viewer` entry in the window's type
   table, and an image pane's remote-control switch, are proved by the UI test alone.
+- On 2026-11-28 the script-driven pane check became a screenshot review, taken by
+  `ImageViewerUITests/testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`, which also asserts the replies and
+  the hand input.
 
 ### M5: Exec driver reads
 

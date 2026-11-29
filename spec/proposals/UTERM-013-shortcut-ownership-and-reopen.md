@@ -470,6 +470,9 @@ Residuals: the UI tests that drive Cmd-Shift-T through the real key route and a 
 session. The unit tests cover the walk, the ordering, and the failure paths over fake applets and a fake engine. A tab
 reopened in a pane that is not yet started gets its session when the pane starts, and a failure there posts through the
 pane's usual start error.
+- On 2026-11-28 the Undo remap check became `ShortcutOwnershipUITests/testARemapOfUndoUndoesOnceTheItemReadsUndoAgain`.
+  It confirmed that a remap of Undo does not match while the item reads Undo Typing, filed as
+  `spec/bugs/20261128-undo-remap-stops-matching-while-retitled.md` and held as an expected failure.
 
 ## Decision Log
 

@@ -521,6 +521,10 @@ Settings switch, a remap, and a status bar click. A split pane under the overlay
 - On 2026-11-28 user02 could not run the hand check `uterm-002-m3-split-under-overlay`. Its steps needed the window's
   dimensions, which a tester cannot read. What it proves is pane sizes, divider movement, and where clicks and typing
   land, so it moves to a UI test.
+- On 2026-11-28 `uterm-002-m3-split-under-overlay` became
+  `DockedPaletteUITests/testADockedPaletteOverASplitResizesNothingAndHandsClicksToThePaneUnderIt`. It found that Split
+  Down moves the untouched neighbor by 3 points, filed as `spec/bugs/20261128-split-down-nudges-the-neighbor-pane.md`
+  and held as an expected failure.
 
 ## Decision Log
 
