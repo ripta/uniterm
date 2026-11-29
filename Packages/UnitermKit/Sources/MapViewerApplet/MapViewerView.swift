@@ -577,6 +577,34 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     if (notification.object as? NSPopover) === editor?.popover { editor = nil }
   }
 
+  // MARK: Capture
+
+  /// The markers on screen now, single pins and clusters. A screenshot draws each over the map's
+  /// image, since MapKit's own drawing of the map does not include its annotation views.
+  var visibleMarkers: [MapMarkerView] {
+    var found: [MapMarkerView] = []
+
+    func collect(_ view: NSView) {
+      if let marker = view as? MapMarkerView, !marker.isHiddenOrHasHiddenAncestor,
+        marker.alphaValue > 0, !(marker.layer?.isHidden ?? false)
+      {
+        found.append(marker)
+      }
+
+      view.subviews.forEach(collect)
+    }
+
+    collect(mapView)
+
+    return found
+  }
+
+  /// The views that sit over the map and above its markers: the place search, and the box that
+  /// explains a failed file.
+  var viewsOverMap: [NSView] {
+    [placeSearch, explanation.isHidden ? nil : explanation].compactMap { $0 }
+  }
+
   // MARK: Pin list
 
   var showsPinList: Bool { pinList != nil }

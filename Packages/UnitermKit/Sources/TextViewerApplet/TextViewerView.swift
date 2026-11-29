@@ -138,6 +138,9 @@ final class TextViewerView: NSView {
   let findBar = FindBarView()
   let sidebar = ContentsSidebarView()
 
+  /// The tab's content: the document or the message, without the find bar and the sidebar.
+  var documentArea: NSView { bodyHost }
+
   /// Holds the document views and the message. The find bar sits above it and the sidebar beside it.
   private let bodyHost = BodyHostView()
   private let mainColumn = NSStackView()

@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import LayoutKit
 import PaneModel
+import ScriptHost
 
 // MARK: Pane control
 
@@ -210,6 +211,19 @@ extension MainWindowController {
     }
 
     return owners
+  }
+
+  /// The tab a program acts for in `pane`, from the root of its session: the tab whose session
+  /// started that process, as the applet reported it. A root with no record, a root that belongs to
+  /// another pane, a tab that has since closed, and a root whose session ended map to no tab. A
+  /// program that runs in no tab of the pane, such as an external one, has none.
+  func sourceTab(ofSessionRoot root: ProcessIdentity, in pane: NodeID) -> AppletTabID? {
+    guard let entry = sessionTabs[root], entry.pane == pane,
+      let applet = paneArea.applet(for: pane),
+      applet.publishedTabs.all.contains(where: { $0.id == entry.tab })
+    else { return nil }
+
+    return entry.tab
   }
 
   /// The names of the exec driver attached to the pane, while it is attached, not revoked, and

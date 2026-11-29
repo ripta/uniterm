@@ -69,6 +69,25 @@ final class FakeSession: TerminalSession {
   var scrollback: String?
   func scrollbackText() -> String? { scrollback }
 
+  /// What `captureFrame` gives, and how many times it was asked. A test sets `holdsFrames` to
+  /// finish the requests itself, in any order.
+  var frameResult: Result<TerminalFrame, TerminalFrameFailure> = .failure(.empty)
+  var frameRequests = 0
+  var holdsFrames = false
+  var heldFrames: [@MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void] = []
+
+  func captureFrame(
+    completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void
+  ) {
+    frameRequests += 1
+
+    if holdsFrames {
+      heldFrames.append(completion)
+    } else {
+      completion(frameResult)
+    }
+  }
+
   func close() { closed = true }
 }
 

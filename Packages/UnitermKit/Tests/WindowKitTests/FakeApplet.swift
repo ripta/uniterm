@@ -125,6 +125,9 @@ class FakeApplet: Applet {
 
   /// The directory each tab opened through the tab-opening capability was asked to start in.
   var openedTabDirectories: [String?] = []
+
+  /// The caller each `openTab(startingIn:for:)` was given, in order. Nil is the user's own open.
+  var openedTabCallers: [AppletCaller?] = []
   var openedTabs = 0
   var tabsClosed = 0
 
@@ -407,7 +410,8 @@ extension FakeApplet {
 extension CommandRegistry {
   /// A registry with the fake applet's commands, for windows whose panes are fake applets.
   static func testing() -> CommandRegistry {
-    let registry = CommandRegistry()
+    let registry = CommandRegistry(
+      screenshots: ScreenshotService(pasteboard: NSPasteboard.withUniqueName()))
     registry.register(FakeApplet.commandSet)
     return registry
   }
@@ -451,10 +455,11 @@ extension AppletHost {
 }
 
 extension FakeApplet: TabOpening {
-  func openTab(startingIn directory: String?) -> AppletTabID? {
+  func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
     guard canOpenTab else { return nil }
 
     openedTabDirectories.append(directory)
+    openedTabCallers.append(caller)
     openTab()
 
     return tabID(tabCount - 1)

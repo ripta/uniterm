@@ -566,21 +566,22 @@ Original question:
 Whether a snapshot can cover the whole page. Candidates: `takeSnapshot` with a large rect, scroll-and-stitch, or PDF
 only.
 
-Decision: a full-page snapshot uses `takeSnapshot` with a rect covering the content size. UTERM-054 M2 proves it. If
-WebKit leaves the off-screen part blank, a full-page image comes from rasterizing `createPDF` output instead.
-(autonomous) Amended 2026-11-28; see Decision Log.
+Decision: a full-page snapshot rasterizes `createPDF` output of a rect covering the content size. UTERM-054 M2 built
+and proved it on macOS 26. `takeSnapshot` with a rect past the viewport leaves the off-screen part blank, so it serves
+the viewport only. (autonomous) Amended 2026-11-28; see Decision Log.
 
 - The route is UTERM-054's. Its host capture takes the full page for the user, scripts, and controllers. UTERM-054 M2
   builds the route and its clamp, since this proposal's M4 builds no snapshot command.
-- The content size is read in the isolated controller world.
+- The content size is read in a content world of the capture's own, `uniterm.capture`. It is not the page's world, and
+  it is not the controller world, since a capture holds no run-script power.
 - A page that scrolls an inner container gets its viewport, and lazy content off-screen shows as placeholders. The
   command's documentation says so.
 - Pixel area is clamped before rendering, so a page cannot force a huge bitmap past the per-result byte cap.
 - Scroll-and-stitch is not used. It changes the page under the pane capture power and needs the input power.
 
-Rationale: both routes produce a full-page image without moving the page. Scroll-and-stitch fires scroll events,
-triggers lazy loading, and repeats sticky headers. Leaving full-page images to PDF would give image callers only the
-viewport. Converged in 1 pass.
+Rationale: the PDF route produces a full-page image without moving the page, and it draws fixed, transformed, and
+canvas layers where the page puts them. Scroll-and-stitch fires scroll events, triggers lazy loading, and repeats
+sticky headers. `takeSnapshot` gives image callers only the viewport. Converged in 1 pass.
 
 ### Helper names
 
@@ -809,8 +810,9 @@ None.
   each command to work there or return a structured error, and UTERM-054 settles the capture's own states. Amended
   2026-11-28; see Decision Log.
 - **WebKit may not target a held frame, or paint off-screen content** — likelihood: medium, impact: medium.
-  Mitigation: M3's first check and UTERM-054 M2's first check prove each one. A failure falls back to the main frame,
-  or to rasterized PDF output, and is recorded. Amended 2026-11-28; see Decision Log.
+  Mitigation: M3's first check proves the held frame, and UTERM-054 M2 proved off-screen paint. `takeSnapshot` left the
+  off-screen part blank, so full-page images come from rasterized PDF output. A failed held frame falls back to the main
+  frame, and is recorded. Amended 2026-11-28; see Decision Log.
 - **More scripted tabs keep a marker instead of a rebuild** — likelihood: high, impact: low. Unsent input and
   post-result pages are spared from either source, so a form the controller submitted keeps its scripted page behind
   the marker. Accepted by the user on 2026-11-21. The tab's menu offers a rebuild. The earlier risk of unreliable input
@@ -1331,6 +1333,15 @@ Amended 2026-11-27; see Decision Log.
     moved to UTERM-054 M2. M4 keeps PDF output and find in page, and checks that they need the pane capture power.
   - PDF output, find in page, and cookie results keep their own browser read-result, since they are applet results
     read under a per-tab handle. Exec drivers' browser snapshot moves to UTERM-055.
+
+- 2026-11-28: From UTERM-054 M2, which proved the full-page route. (autonomous)
+  - Amended "Full-page snapshot". It said "a full-page snapshot uses `takeSnapshot` with a rect covering the content
+    size. UTERM-054 M2 proves it. If WebKit leaves the off-screen part blank, a full-page image comes from
+    rasterizing `createPDF` output instead." A spike on macOS 26 showed `takeSnapshot` leaves it blank, so the PDF is
+    the route. Its rationale said "both routes produce a full-page image". The content-size bullet said "read in the
+    isolated controller world". UTERM-054's capture reads it in its own `uniterm.capture` world.
+  - Amended the off-screen paint risk. It said a failure "falls back to the main frame, or to rasterized PDF output".
+    The paint question is answered, so only the held frame keeps a fallback.
 
 ## References
 

@@ -24,13 +24,13 @@ private final class TerminalContainerView: NSView {
 /// each has its own tty. Program mode runs one program in one tab and opens no others. The tab bar
 /// shows only while there is more than one tab.
 @MainActor
-public final class TerminalApplet: Applet, TabOpening, InputOwning {
+public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning {
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
   /// One tab: a session, and what the applet knows about it.
   @MainActor
-  private final class Tab {
+  final class Tab {
     /// Names the tab to the palette. A restored tab is a new tab, so it gets a new ID.
     let id = AppletTabID.make()
     let launch: TerminalLaunch
@@ -110,11 +110,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
 
   /// Holds every session's view. Each one fills it through its autoresizing mask, so AppKit sizes
   /// every live session, hidden ones included, and a resize never walks the tab list.
-  private let sessionArea = NSView()
+  let sessionArea = NSView()
 
   private let tabBar = AppletTabBar()
   private let runPrompt = TerminalRunPrompt()
-  private let linkPreview = TerminalLinkPreview()
+  let linkPreview = TerminalLinkPreview()
   private let engine: any TerminalEngine
   private let mode: TerminalDescription.Mode
   private let commandLine: String?
@@ -125,7 +125,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
   /// Where shell tabs keep their scrollback from a quit to the next launch. Nil keeps none.
   private let scrollbackStore: ScrollbackStore?
 
-  private var tabs: [Tab]
+  private(set) var tabs: [Tab]
   private var selectedIndex: Int
 
   /// The tab and the session view that showed as of the last refresh. A refresh hides only that
@@ -169,6 +169,15 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
   /// What the host last said about who acts for the pane. A terminal takes neither commands nor
   /// sent content, so only the tabs a controller acts for matter here.
   private var authority = PaneAuthority.none
+
+  /// The program that opened each tab, or that a layout opened the pane's first tab for. A tab the
+  /// user opened has no entry. A program's capture reaches only the tabs it owns and the tab it
+  /// acts for. The entries end with the grant, with any change of the pane's control, and with the
+  /// tab.
+  var tabOwners: [AppletTabID: AppletCaller] = [:]
+
+  /// The generation of the control the owners were recorded under.
+  private var controlGeneration: UInt64?
 
   private var clipboardPolicy: TerminalClipboardPolicy {
     TerminalClipboardPolicy(controlled: control.isControlled, generation: control.generation)
@@ -340,7 +349,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
 
   // MARK: Applet
 
-  private var selectedTab: Tab? {
+  var selectedTab: Tab? {
     tabs.indices.contains(selectedIndex) ? tabs[selectedIndex] : nil
   }
 
@@ -463,6 +472,11 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
   public func controlDidChange(_ control: PaneControl) {
     self.control = control
 
+    if control.generation != controlGeneration {
+      controlGeneration = control.generation
+      tabOwners.removeAll()
+    }
+
     for tab in tabs {
       tab.session?.setClipboardPolicy(clipboardPolicy)
     }
@@ -474,6 +488,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
     self.authority = authority
     tabBar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: canOpenTab)
     host?.appletTabsDidChange(self)
+  }
+
+  public func adoptFirstTab(for caller: AppletCaller) {
+    guard let first = tabs.first else { return }
+
+    tabOwners[first.id] = caller
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
   }
 
   /// True while the selected tab shows its command and waits for the user to run it.
@@ -557,18 +581,19 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
   /// Program mode runs its one program in its one tab and never opens another.
   public var canOpenTab: Bool { mode == .shell }
 
-  /// Opens a shell as `openTab(startingIn:)` does, with no directory named.
+  /// Opens a shell as `openTab(startingIn:for:)` does, with no directory named and no caller.
   public func openTab() {
-    openTab(startingIn: nil)
+    openTab(startingIn: nil, for: nil)
   }
 
   /// Opens a shell right after the selected tab and selects it. The shell starts in the directory
   /// the caller names, which the caller has checked. With none named, it starts in the directory
   /// the selected tab last reported. A directory that does not exist locally, as after an ssh
   /// login, is not reported, so the shell starts in the home directory then. The tab's ID is nil
-  /// when the applet cannot open a tab, or its session did not start.
+  /// when the applet cannot open a tab, or its session did not start. A program's tab is owned by
+  /// that program.
   @discardableResult
-  public func openTab(startingIn directory: String?) -> AppletTabID? {
+  public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
     guard canOpenTab else { return nil }
 
     let launch = TerminalLaunch.loginShell(
@@ -587,6 +612,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
     let position = min(selectedIndex + 1, tabs.count)
     tabs.insert(tab, at: position)
     selectedIndex = position
+    tabOwners[tab.id] = caller
 
     refreshTabs()
     updateSegments()
@@ -773,6 +799,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning {
   private func removeTab(at index: Int) {
     let hadFocus = hasFocus
     let tab = tabs.remove(at: index)
+    tabOwners[tab.id] = nil
 
     if let identity = tab.processIdentity {
       host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)

@@ -87,6 +87,9 @@ public final class CommandRegistry {
   private var index: [CommandID: Int] = [:]
   private let hooks: AppCommandHooks
 
+  /// The screenshot commands' captures, clipboard order, and save. One serves every window.
+  let screenshots: ScreenshotService
+
   /// The applet types that registered commands, in registration order.
   private(set) var appletSets: [AppletCommandSet] = []
 
@@ -108,8 +111,11 @@ public final class CommandRegistry {
   /// The IDs of recently run commands, newest first.
   private(set) var recency: [CommandID] = []
 
-  public init(app: AppCommandHooks = AppCommandHooks()) {
+  public init(
+    app: AppCommandHooks = AppCommandHooks(), screenshots: ScreenshotService = ScreenshotService()
+  ) {
     hooks = app
+    self.screenshots = screenshots
     commands = []
 
     add(StandardCommands.make(app: app))

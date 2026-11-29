@@ -268,6 +268,35 @@ final class ControllingChipTests: XCTestCase {
       rig.host.controllers(actingFrom: rig.controller.scriptWindowID, pane: rig.pane), [])
   }
 
+  /// Catches a source tab that a program keeps after it is gone. The tab comes from the session the
+  /// applet reported, in the pane the program runs in. A root that never started, a root of another
+  /// pane, a session that ended, and a tab that closed with no report each map to no tab, so a later
+  /// capture cannot reach a tab by a stale root.
+  func testASessionRootMapsToItsTabOnlyWhileTheSessionAndTheTabLive() async throws {
+    let rig = try makeRig(tabCount: 2)
+    let first = ProcessIdentity(pid: getppid(), started: 11)
+    let second = ProcessIdentity(pid: getppid(), started: 12)
+    let spare = try await rig.fixture.openOwned(beside: rig.reference)
+
+    XCTAssertNil(rig.controller.sourceTab(ofSessionRoot: first, in: rig.pane))
+
+    rig.startSession(in: rig.tabs[0], identity: first)
+    rig.startSession(in: rig.tabs[1], identity: second)
+
+    XCTAssertEqual(rig.controller.sourceTab(ofSessionRoot: first, in: rig.pane), rig.tabs[0])
+    XCTAssertEqual(rig.controller.sourceTab(ofSessionRoot: second, in: rig.pane), rig.tabs[1])
+    XCTAssertNil(rig.controller.sourceTab(ofSessionRoot: first, in: spare), "another pane's root")
+
+    rig.endSession(in: rig.tabs[0], identity: first)
+
+    XCTAssertNil(rig.controller.sourceTab(ofSessionRoot: first, in: rig.pane))
+
+    rig.applet.tabCount = 1
+
+    XCTAssertNil(
+      rig.controller.sourceTab(ofSessionRoot: second, in: rig.pane), "the tab closed unreported")
+  }
+
   /// Catches a session record that outlives its pane. A session whose end its applet never reports
   /// leaves an entry, and a pane that closes must drop it. A window's entries go with its
   /// controller, which holds them. The record is kept for another pane only while it runs.

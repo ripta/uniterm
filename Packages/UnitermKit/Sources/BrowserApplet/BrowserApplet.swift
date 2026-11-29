@@ -54,6 +54,10 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
   /// The JavaScript dialogs the pane's pages raised that the user has not answered.
   let dialogs = PageDialogs()
 
+  /// How a capture reaches WebKit. A test replaces it to stand in for a snapshot that never
+  /// completes.
+  var webCapture = WebPageCapture.live
+
   /// The most tabs scripts may have open at once in one pane before the pane asks. WebKit lets a
   /// script that holds a user gesture open as many windows as it asks for, and each is a web view
   /// and a content process. A tab the user asked for, with a real click or a menu choice, neither
@@ -632,9 +636,10 @@ public final class BrowserApplet: Applet, TabOpening, CallerOwning, BrowserTabDe
   /// A browser tab has no directory, so one named by a caller is refused before this runs.
   public var tabsStartInDirectory: Bool { false }
 
-  /// Opens a blank tab as `openTab()` does. The directory is not used.
+  /// Opens a blank tab as `openTab()` does. The directory is not used. The caller is not recorded,
+  /// since a program opens a browser tab through the browser's own command, which names the owner.
   @discardableResult
-  public func openTab(startingIn directory: String?) -> AppletTabID? {
+  public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
     guard !closed else { return nil }
 
     let opened = BrowserTab(

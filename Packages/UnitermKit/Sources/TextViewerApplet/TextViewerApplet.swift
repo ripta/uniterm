@@ -55,6 +55,9 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   let content: TextViewerView
   let finder: FindCoordinator
 
+  /// How a Markdown capture reaches WebKit. A test replaces it.
+  var webCapture = WebPageCapture.live
+
   /// The remote commands' results, and the waits on them.
   let remote = TextViewerRemote()
 

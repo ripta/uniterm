@@ -264,8 +264,53 @@ public protocol TerminalSession: AnyObject {
   /// screen. Nil when there is no text.
   func scrollbackText() -> String?
 
+  /// Draws the session's current frame and hands it back. It returns before the frame is done. The
+  /// completion runs once on the main actor.
+  ///
+  /// The frame is current, not the last one shown. The terminal brings its cells up to date and
+  /// draws again, so a session that is hidden, or whose output changed while it was hidden, gives
+  /// what the screen would show. A session with no size gives `empty`. The image is in pixels, at
+  /// the view's backing scale.
+  func captureFrame(
+    completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void)
+
   /// Hangs up the child and releases the session. The session is unusable afterwards.
   func close()
+}
+
+extension TerminalSession {
+  /// A session that cannot read its frame back says so, on a later turn of the main actor, so the
+  /// completion never runs before the call returns. The libghostty session overrides this.
+  public func captureFrame(
+    completion: @escaping @MainActor (Result<TerminalFrame, TerminalFrameFailure>) -> Void
+  ) {
+    DispatchQueue.main.async { MainActor.assumeIsolated { completion(.failure(.unsupported)) } }
+  }
+}
+
+/// One drawn frame of a terminal session.
+public struct TerminalFrame: @unchecked Sendable {
+  /// BGRA pixels in the display's color space. The image is immutable.
+  public let image: CGImage
+
+  public init(image: CGImage) {
+    self.image = image
+  }
+}
+
+/// Why a session gave no frame.
+public enum TerminalFrameFailure: Error, Sendable, Equatable {
+  /// The session has no size, no display, or is gone, so there is nothing to draw.
+  case empty
+
+  /// The draw failed, or the session closed before it finished.
+  case failed
+
+  /// The frame would hold more pixels than a capture may.
+  case tooLarge
+
+  /// The session cannot read its frame back.
+  case unsupported
 }
 
 /// Owns the engine and makes sessions.

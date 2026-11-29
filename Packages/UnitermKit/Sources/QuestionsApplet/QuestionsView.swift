@@ -25,6 +25,14 @@ final class QuestionsView: NSView {
 
   override var acceptsFirstResponder: Bool { true }
 
+  /// The tab's content as an image: the selected tab's form, or the empty state while no question
+  /// is open. The tab bar is the applet's chrome.
+  func contentImage(scale: CGFloat) -> Result<CGImage, CaptureFailure> {
+    guard let panel else { return ViewCapture.image(of: self, scale: scale) }
+
+    return ViewCapture.image(of: panel, scale: scale)
+  }
+
   override init(frame: NSRect) {
     super.init(frame: frame)
 

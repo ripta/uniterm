@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import AtomicFile
 import FileWatching
 import GeoData
 import PlaceSearch
@@ -88,7 +89,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// load or a clear ends it.
   private var fileFailure: String?
   private var resolvedNotice: String?
-  private var tileFailure: String?
+  private(set) var tileFailure: String?
 
   /// The file's bytes as the user has edited them. Nil before any file or pin.
   private(set) var document: Data?
@@ -152,7 +153,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// Writes a file's bytes to disk. Tests replace it to land an edit while a write is in flight.
   var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> =
-    MapViewerApplet.atomicWrite
+    FileReplacement.write
 
   /// Reads the file for Save's check and the change check. Tests replace it to hold the read open.
   var readOnDisk: @Sendable (String) async -> (url: URL, bytes: Data?) =
@@ -1128,42 +1129,6 @@ extension MapViewerApplet {
 
         continuation.resume(returning: (url, try? Data(contentsOf: url)))
       }
-    }
-  }
-
-  /// Writes beside the file, then swaps the new file in. A failure leaves the old file whole. The
-  /// swap keeps the old file's permissions and other metadata.
-  ///
-  /// It runs on a dispatch queue for the same reason as the read: a write parked on a mount that
-  /// never answers must not hold a pool thread.
-  nonisolated static func atomicWrite(_ bytes: Data, to url: URL) async -> Result<Void, any Error> {
-    await withCheckedContinuation { continuation in
-      DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(returning: writeReplacing(bytes, at: url))
-      }
-    }
-  }
-
-  private nonisolated static func writeReplacing(_ bytes: Data, at url: URL) -> Result<
-    Void, any Error
-  > {
-    let manager = FileManager.default
-    let temporary = url.deletingLastPathComponent().appendingPathComponent(
-      ".\(url.lastPathComponent).uniterm-\(UUID().uuidString)")
-
-    do {
-      try bytes.write(to: temporary, options: .withoutOverwriting)
-
-      if manager.fileExists(atPath: url.path) {
-        _ = try manager.replaceItemAt(url, withItemAt: temporary)
-      } else {
-        try manager.moveItem(at: temporary, to: url)
-      }
-
-      return .success(())
-    } catch {
-      try? manager.removeItem(at: temporary)
-      return .failure(error)
     }
   }
 

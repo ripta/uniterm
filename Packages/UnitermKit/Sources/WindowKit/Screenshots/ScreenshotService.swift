@@ -1,0 +1,312 @@
+import AppKit
+import AppletKit
+import AtomicFile
+import PaneModel
+
+/// What a save panel is asked to show: the suggested file name and the folder it opens in.
+public struct ScreenshotSaveRequest: Sendable, Equatable {
+  public var name: String
+  public var directory: URL
+
+  public init(name: String, directory: URL) {
+    self.name = name
+    self.directory = directory
+  }
+}
+
+/// Shows a save panel and returns the file the user chose, or nil when the user cancelled. The
+/// window is the one the panel hangs from as a sheet, and nil runs it as a modal. The panel is
+/// injected so a UI test answers it without the system's panel.
+public typealias ScreenshotSavePicker =
+  @MainActor (_ request: ScreenshotSaveRequest, _ window: NSWindow?) async -> URL?
+
+/// The system's save panel for a PNG.
+public enum SystemScreenshotPanel {
+  @MainActor
+  public static func pick(_ request: ScreenshotSaveRequest, over window: NSWindow?) async -> URL? {
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = request.name
+    panel.allowedContentTypes = [.png]
+    panel.canCreateDirectories = true
+    panel.directoryURL = request.directory
+
+    let response: NSApplication.ModalResponse
+
+    if let window, window.isVisible {
+      response = await panel.beginSheetModal(for: window)
+    } else {
+      response = panel.runModal()
+    }
+
+    return response == .OK ? panel.url : nil
+  }
+}
+
+/// How a capture ended, after the PNG is encoded.
+enum ScreenshotOutcome {
+  case png(Data, isClamped: Bool)
+  case failed(CaptureFailure)
+}
+
+/// The host's side of a screenshot: the one capture of a pane at a time, its time bound and cancel,
+/// the PNG encode off the main thread, the clipboard, and the file save.
+///
+/// A capture starts on the main thread and returns. The applet draws on the main thread, as AppKit
+/// requires, and the PNG encodes on another. Every capture holds a sequence number. A result that
+/// arrives after the time bound or a cancel finds its number retired, and nothing reaches the
+/// pasteboard, a file, or a later capture.
+///
+/// One service serves every window, so the clipboard's order is the app's, and a Copy in one
+/// window never lands over a later Copy in another.
+@MainActor
+public final class ScreenshotService {
+  public typealias Schedule =
+    @MainActor (_ delay: TimeInterval, _ action: @escaping @MainActor () -> Void) ->
+    @MainActor ()
+    -> Void
+
+  /// A pane of one window.
+  struct Key: Hashable {
+    let window: ObjectIdentifier
+    let pane: NodeID
+  }
+
+  enum Start {
+    case started
+    case busy
+  }
+
+  /// How long a capture has, from its start to the encoded PNG. Internal, and no setting.
+  public static let defaultTimeBound: TimeInterval = 10
+
+  static let defaultSchedule: Schedule = { delay, action in
+    let task = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(delay))
+      guard !Task.isCancelled else { return }
+
+      action()
+    }
+
+    return { task.cancel() }
+  }
+
+  let pasteboard: NSPasteboard
+  let savePicker: ScreenshotSavePicker
+  let timeBound: TimeInterval
+  var now: @MainActor () -> Date = { Date() }
+  var schedule: Schedule = ScreenshotService.defaultSchedule
+  var location: @Sendable () -> String? = ScreenshotNaming.systemLocation
+  var isFolder: (String) -> Bool = ScreenshotNaming.isFolder
+  var desktop =
+    FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
+    ?? FileManager.default.homeDirectoryForCurrentUser
+  var timeZone = TimeZone.current
+  var encode: @Sendable (CapturedImage) -> Data? = PNGEncoding.encode
+  var writeFile: @Sendable (Data, URL) async -> Result<Void, any Error> = FileReplacement.write
+
+  /// Tells the user a save failed, naming the file. A test replaces it, and the default raises an
+  /// alert, since the user chose the file.
+  var alertWriteFailure: @MainActor (_ message: String, _ detail: String, NSWindow?) -> Void =
+    ScreenshotService.runAlert
+
+  private struct Pending {
+    let sequence: Int
+    let cancelTimer: @MainActor () -> Void
+    let pendingChanged: @MainActor (Bool) -> Void
+    let finish: @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
+  }
+
+  private var pending: [Key: Pending] = [:]
+  private var counter = 0
+
+  /// The sequence numbers of the Copy commands that are running, and so may still write.
+  private var copying: Set<Int> = []
+
+  /// The sequence of the Copy that last wrote the clipboard.
+  private var lastWritten = 0
+
+  /// A finished Copy that waits for a later Copy to end. A Copy that finishes while a later one is
+  /// pending must not land over it. If the later one writes, this is dropped. If the later one ends
+  /// without writing, this writes, so a failed Copy never erases an earlier success.
+  private struct HeldCopy {
+    let png: Data
+    let sequence: Int
+    let written: @MainActor () -> Void
+  }
+
+  private var held: HeldCopy?
+
+  public init(
+    pasteboard: NSPasteboard = .general,
+    savePicker: @escaping ScreenshotSavePicker = SystemScreenshotPanel.pick,
+    timeBound: TimeInterval = ScreenshotService.defaultTimeBound
+  ) {
+    self.pasteboard = pasteboard
+    self.savePicker = savePicker
+    self.timeBound = timeBound
+  }
+
+  func isPending(_ key: Key) -> Bool { pending[key] != nil }
+
+  // MARK: Capture
+
+  /// Starts a capture of `applet`, unless one of the same pane is pending. `finish` runs once with
+  /// the PNG or the failure, and the capture's sequence number. A cancel or the time bound ends the
+  /// capture with a failure of its own, and its late result is dropped.
+  ///
+  /// A capture that `copies` takes a place in the clipboard's order, so the Copy the user ran last
+  /// owns the clipboard. A refused capture takes none.
+  func begin(
+    _ key: Key, applet: any PaneCapturing, request: CaptureRequest, copies: Bool = false,
+    pendingChanged: @escaping @MainActor (Bool) -> Void,
+    finish: @escaping @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
+  ) -> Start {
+    guard pending[key] == nil else { return .busy }
+
+    counter += 1
+
+    let sequence = counter
+    let cancelTimer = schedule(timeBound) { [weak self] in
+      self?.end(key, sequence: sequence, with: .failed(CaptureFailure(.timedOut)))
+    }
+
+    pending[key] = Pending(
+      sequence: sequence, cancelTimer: cancelTimer, pendingChanged: pendingChanged, finish: finish)
+    if copies { copying.insert(sequence) }
+
+    pendingChanged(true)
+
+    applet.capture(request) { [weak self] result in
+      self?.captured(key, sequence: sequence, result: result)
+    }
+
+    return .started
+  }
+
+  /// Cancels the pending capture of a pane. A result that comes later is dropped.
+  @discardableResult
+  func cancel(_ key: Key) -> Bool {
+    guard let entry = pending[key] else { return false }
+
+    end(key, sequence: entry.sequence, with: .failed(CaptureFailure(.cancelled)))
+    return true
+  }
+
+  private func captured(_ key: Key, sequence: Int, result: CaptureResult) {
+    guard pending[key]?.sequence == sequence else { return }
+
+    switch result {
+    case .failure(let failure):
+      end(key, sequence: sequence, with: .failed(failure))
+
+    case .success(let capture):
+      let encode = encode
+
+      Task { [weak self] in
+        let data = await Task.detached(priority: .userInitiated) { encode(capture) }.value
+
+        self?.end(
+          key, sequence: sequence,
+          with: data.map { .png($0, isClamped: capture.isClamped) }
+            ?? .failed(CaptureFailure(.renderFailed)))
+      }
+    }
+  }
+
+  private func end(_ key: Key, sequence: Int, with outcome: ScreenshotOutcome) {
+    guard let entry = pending[key], entry.sequence == sequence else { return }
+
+    pending[key] = nil
+    copying.remove(sequence)
+    entry.cancelTimer()
+    entry.pendingChanged(false)
+    entry.finish(outcome, sequence)
+    releaseHeldCopy()
+  }
+
+  // MARK: Copy
+
+  /// Offers a finished Copy's PNG to the clipboard. It writes at once unless a later Copy is still
+  /// running, which holds it, or a later Copy already wrote, which drops it. `written` runs when
+  /// the PNG reaches the pasteboard, now or after the hold.
+  func deliverCopy(_ png: Data, sequence: Int, written: @escaping @MainActor () -> Void) {
+    guard sequence > lastWritten else { return }
+
+    guard !copying.contains(where: { $0 > sequence }) else {
+      if held.map({ $0.sequence < sequence }) ?? true {
+        held = HeldCopy(png: png, sequence: sequence, written: written)
+      }
+
+      return
+    }
+
+    write(HeldCopy(png: png, sequence: sequence, written: written))
+  }
+
+  private func write(_ copy: HeldCopy) {
+    pasteboard.clearContents()
+
+    guard pasteboard.setData(copy.png, forType: .png) else { return }
+
+    lastWritten = copy.sequence
+
+    if let held, held.sequence < copy.sequence { self.held = nil }
+
+    copy.written()
+  }
+
+  private func releaseHeldCopy() {
+    guard let waiting = held, !copying.contains(where: { $0 > waiting.sequence }) else { return }
+
+    held = nil
+
+    if waiting.sequence > lastWritten { write(waiting) }
+  }
+
+  // MARK: Save
+
+  func saveRequest(title: String, fallback: String) -> ScreenshotSaveRequest {
+    ScreenshotSaveRequest(
+      name: ScreenshotNaming.fileName(
+        title: title, fallback: fallback, date: now(), timeZone: timeZone),
+      directory: ScreenshotNaming.folder(
+        location: location(), desktop: desktop, isFolder: isFolder))
+  }
+
+  /// Asks where to save, then writes the PNG off the main thread. A failed write raises an alert
+  /// that names the file, and the earlier file stays. Returns the saved file, or nil when the user
+  /// cancelled or the write failed.
+  @discardableResult
+  func save(
+    _ png: Data, request: ScreenshotSaveRequest, over window: NSWindow?
+  ) async -> URL? {
+    guard let url = await savePicker(request, window) else { return nil }
+
+    switch await writeFile(png, url) {
+    case .success:
+      return url
+
+    case .failure(let error):
+      alertWriteFailure(
+        "\u{201C}\(url.lastPathComponent)\u{201D} could not be saved.",
+        "\(error.localizedDescription) Any earlier file of that name is unchanged.", window)
+
+      return nil
+    }
+  }
+
+  private static let runAlert: @MainActor (String, String, NSWindow?) -> Void = {
+    message, detail, window in
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = message
+    alert.informativeText = detail
+    alert.addButton(withTitle: "OK")
+
+    if let window, window.isVisible {
+      alert.beginSheetModal(for: window)
+    } else {
+      alert.runModal()
+    }
+  }
+}

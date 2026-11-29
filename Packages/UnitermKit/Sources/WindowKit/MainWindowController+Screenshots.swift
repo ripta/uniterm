@@ -1,0 +1,131 @@
+import AppKit
+import AppletKit
+import PaneModel
+
+/// What a screenshot command does with the capture.
+enum ScreenshotAction {
+  case copy
+  case save
+}
+
+extension MainWindowController {
+  /// The applet of a pane when it can capture. Nil for an applet that has no screenshot.
+  func capturingApplet(in pane: NodeID) -> (any PaneCapturing)? {
+    paneArea.applet(for: pane) as? any PaneCapturing
+  }
+
+  /// Captures the pane or its selected tab, and copies the PNG or saves it. A second capture of the
+  /// same pane while one is pending is refused with a notice. Nothing here moves the keyboard
+  /// focus.
+  func takeScreenshot(of pane: NodeID, target: CaptureTarget, action: ScreenshotAction) {
+    guard let applet = capturingApplet(in: pane) else {
+      postCommandUnavailable(for: "Screenshot")
+      return
+    }
+
+    let service = commands.screenshots
+    let key = ScreenshotService.Key(window: ObjectIdentifier(self), pane: pane)
+    let name = screenshotName(of: applet, target: target)
+    let fallback = appletTypes.first { $0.typeID == applet.typeID }?.displayName ?? applet.typeID
+    let saveRequest = action == .save ? service.saveRequest(title: name, fallback: fallback) : nil
+    let frame = paneArea.paneView(for: pane)
+
+    frame?.onCancelCapture = { [weak self] in self?.cancelScreenshot(of: pane) }
+
+    let request = CaptureRequest(
+      target: target, state: screenshotState(of: applet),
+      scale: window?.backingScaleFactor ?? 2)
+
+    let started = service.begin(
+      key, applet: applet, request: request, copies: action == .copy,
+      pendingChanged: { [weak self] pending in
+        self?.paneArea.paneView(for: pane)?.capturePending = pending
+      },
+      finish: { [weak self] outcome, sequence in
+        self?.finishScreenshot(
+          outcome, sequence: sequence, name: name, action: action, saveRequest: saveRequest)
+      })
+
+    if started == .busy {
+      statusCenter.post(
+        level: .info,
+        text: "A screenshot of \u{201C}\(name)\u{201D} is already being taken. Cancel it first.")
+    }
+  }
+
+  func cancelScreenshot(of pane: NodeID) {
+    commands.screenshots.cancel(
+      ScreenshotService.Key(window: ObjectIdentifier(self), pane: pane))
+  }
+
+  private func finishScreenshot(
+    _ outcome: ScreenshotOutcome, sequence: Int, name: String, action: ScreenshotAction,
+    saveRequest: ScreenshotSaveRequest?
+  ) {
+    let service = commands.screenshots
+
+    switch outcome {
+    case .failed(let failure):
+      guard failure.reason != .cancelled else { return }
+
+      statusCenter.post(
+        level: .warning, text: "No screenshot of \u{201C}\(name)\u{201D}: \(failure.message)")
+
+    case .png(let data, let isClamped):
+      switch action {
+      case .copy:
+        service.deliverCopy(data, sequence: sequence) { [weak self] in
+          self?.postScreenshotDone(
+            "Copied a screenshot of \u{201C}\(name)\u{201D}.", isClamped: isClamped)
+        }
+
+      case .save:
+        guard let saveRequest else { return }
+
+        Task { [weak self] in
+          guard let self else { return }
+
+          if let url = await service.save(data, request: saveRequest, over: window) {
+            postScreenshotDone(
+              "Saved a screenshot as \u{201C}\(url.lastPathComponent)\u{201D}.",
+              isClamped: isClamped)
+          }
+        }
+      }
+    }
+  }
+
+  /// Says a screenshot is done. An image that was cut to fit the size limit says so, as a warning,
+  /// so a cut page never reads as a plain success.
+  private func postScreenshotDone(_ text: String, isClamped: Bool) {
+    guard isClamped else {
+      statusCenter.post(level: .info, text: text)
+      return
+    }
+
+    let cut =
+      "The page was too large to capture whole, so the image stops where the limit was reached."
+
+    statusCenter.post(level: .warning, text: "\(text) \(cut)")
+  }
+
+  /// The title a capture is named by: the selected tab's for a tab or full page capture, and the
+  /// pane's for a pane capture.
+  private func screenshotName(of applet: any Applet, target: CaptureTarget) -> String {
+    guard target != .pane else { return applet.title }
+
+    let tabs = applet.publishedTabs
+
+    return tabs.all.first { $0.id == tabs.selected }?.title ?? applet.title
+  }
+
+  private func screenshotState(of applet: any Applet) -> CaptureViewState {
+    let view = applet.view
+
+    if window?.isMiniaturized == true { return .minimized }
+
+    if view.window == nil || view.isHiddenOrHasHiddenAncestor { return .hidden }
+
+    return .showing
+  }
+}
