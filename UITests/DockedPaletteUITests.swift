@@ -167,7 +167,9 @@ final class DockedPaletteUITests: UnitermUITestCase {
       """)
 
     let app = launchApp(
-      settings: ["paletteMode": "docked", "paletteDockEdge": "bottom", "statusBarPosition": "bottom"])
+      settings: [
+        "paletteMode": "docked", "paletteDockEdge": "bottom", "statusBarPosition": "bottom",
+      ])
     let window = mainWindow(in: app)
     let left = window.groups["pane-1"]
     let upper = window.groups["pane-2"]
@@ -245,7 +247,9 @@ final class DockedPaletteUITests: UnitermUITestCase {
     app.typeText("split down")
 
     let row = app.descendants(matching: .any).matching(identifier: "command-palette-row")
-      .element(matching: NSPredicate(format: "label == %@ AND value BEGINSWITH %@", "Split Down", "Command"))
+      .element(
+        matching: NSPredicate(
+          format: "label == %@ AND value BEGINSWITH %@", "Split Down", "Command"))
 
     XCTAssertTrue(row.appears(timeout: 5), "no Split Down row")
     row.click()
@@ -303,7 +307,8 @@ final class DockedPaletteUITests: UnitermUITestCase {
     XCTAssertTrue(
       shown.contains(CGPoint(x: divider.frame.midX, y: pressY)),
       "the results \(shown) no longer cover the divider")
-    overDivider.press(forDuration: 0.3, thenDragTo: overDivider.withOffset(CGVector(dx: 120, dy: 0)))
+    overDivider.press(
+      forDuration: 0.3, thenDragTo: overDivider.withOffset(CGVector(dx: 120, dy: 0)))
 
     XCTAssertEqual(settledFrames(), settled, "a drag on the results moved the divider or a pane")
   }

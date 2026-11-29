@@ -197,7 +197,8 @@ class UnitermUITestCase: XCTestCase {
 
     // A test that relaunches over site data names a throwaway persistent store by a UUID. Every
     // other test keeps the store in memory, so none reaches the developer's real store.
-    app.launchEnvironment["UNITERM_BROWSER_STORE"] = environment["UNITERM_BROWSER_STORE"] ?? "memory"
+    app.launchEnvironment["UNITERM_BROWSER_STORE"] =
+      environment["UNITERM_BROWSER_STORE"] ?? "memory"
     app.launchEnvironment["UNITERM_SCRIPT_DIR"] = scriptDirectory
     app.launchEnvironment["UNITERM_CONTROLLER_RUNS_DIR"] = scratch + "-controller-runs"
     app.launchEnvironment["UNITERM_CONTROLLER_POLICY_DIR"] = scratch + "-controller-policy"

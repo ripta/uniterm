@@ -46,7 +46,8 @@ final class BrowserPopupTests: XCTestCase {
     case "/popup-at-load":
       return Pages.page(
         "AtLoad",
-        "<script>document.title = window.open('/popup') ? 'AtLoadOpened' : 'AtLoadBlocked';</script>")
+        "<script>document.title = window.open('/popup') ? 'AtLoadOpened' : 'AtLoadBlocked';</script>"
+      )
 
     case "/redirect-ftp":
       return .redirect(to: "ftp://files.example.invalid/x", status: 302)

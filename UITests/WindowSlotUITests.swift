@@ -64,7 +64,8 @@ final class WindowSlotUITests: UnitermUITestCase {
     pending.click()
 
     let panel = app.windows["pending-requests-window"]
-    XCTAssertTrue(panel.appears(timeout: 5), "a click on the narrow pending slot did not open the panel")
+    XCTAssertTrue(
+      panel.appears(timeout: 5), "a click on the narrow pending slot did not open the panel")
 
     let rows = panel.tables["pending-requests-table"].tableRows
     XCTAssertTrue(rows.firstMatch.appears(timeout: 10), "the panel lists no request")

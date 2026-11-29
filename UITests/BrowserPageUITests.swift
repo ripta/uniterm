@@ -291,7 +291,8 @@ final class BrowserPageUITests: UnitermUITestCase {
     XCTAssertTrue(menu.menuItems["Open Link in New Tab"].exists, "the menu has no new tab item")
     XCTAssertEqual(
       menu.menuItems.matching(NSPredicate(format: "title CONTAINS %@", "New Window")).count, 0,
-      "the page's menu still offers a new window: \(menu.menuItems.allElementsBoundByIndex.map(\.title))")
+      "the page's menu still offers a new window: \(menu.menuItems.allElementsBoundByIndex.map(\.title))"
+    )
 
     download.click()
 
