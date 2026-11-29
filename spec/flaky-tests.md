@@ -928,6 +928,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: passed alone on the same tree. The run's changes do not touch the Questions wire.
 - Status: unresolved.
 
+### UTERM-019 M3 scoped runs with the screen in use (several browser and consent tests)
+
+- Seen: 2026-11-29, in two local scoped runs of `ControllerConsentUITests`, `BrowserRemoteUITests`, `MarkerUITests`,
+  `BrowserUITests`, and `BrowserPageUITests` during the UTERM-019 M3 work-queue run. The first had 5 failures and
+  the second 7, a different set each time.
+- Evidence: Obsidian, WezTerm, Chrome, and Messages were frontmost at many test starts. The messages were input
+  failures: "the page was never requested", a click at an infinite point, a synthesis time-out, and a review that
+  never showed.
+- Checked: every failing test passed alone right after, 17 tests in all.
+- Status: cause found. The screen was in use during the runs.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
