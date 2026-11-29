@@ -1077,8 +1077,12 @@ public final class WindowScripting: ScriptWindowAPI {
     case .place(let text):
       guard let place = identities.place(of: text) else { throw Self.noSuchPlace }
 
+      // A kind error says the place exists, so it answers only after the reach check passes.
+
       switch place {
-      case .window:
+      case .window(let window):
+        guard window == caller.window else { throw Self.noSuchPlace }
+
         let wanted = need == .pane ? "a pane" : "a tab"
 
         throw ScriptCallError.badArgument(
@@ -1092,12 +1096,14 @@ public final class WindowScripting: ScriptWindowAPI {
       case .tab(let window, let pane, let tab):
         guard window == caller.window else { throw Self.noSuchPlace }
 
+        let reached = try reach(pane, tab: tab, in: controller, for: caller, needing: need)
+
         guard need == .command else {
           throw ScriptCallError.badArgument(
             "The identity names a tab, and this call takes a pane. Find the pane with find-panes.")
         }
 
-        return try reach(pane, tab: tab, in: controller, for: caller, needing: need)
+        return reached
       }
     }
   }

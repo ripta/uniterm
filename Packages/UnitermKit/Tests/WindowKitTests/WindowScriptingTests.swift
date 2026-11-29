@@ -1232,6 +1232,28 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertFalse(identities.contains(freshIdentity), "a closed tab's identity was reused")
   }
 
+  /// Catches a kind error that answers before the reach check. A program holding the identity of
+  /// another window must get the one error for a place that is not open, not a text that says the
+  /// place exists and is a window. Its own window's identity is the caller's to know, so it keeps
+  /// the kind error.
+  func testAnotherWindowsIdentityAnswersAsAPlaceThatIsNotOpen() async throws {
+    let fixture = makeFixture()
+    let (_, pane) = try fixture.openWindow()
+    let (_, elsewhere) = try fixture.openWindow()
+
+    await assertError(.notFound, "No place with that identity") {
+      _ = try fixture.scripting.prepareSend(
+        to: .place(fixture.windowIdentity(elsewhere.window)), caller: fixture.caller)
+      return 0
+    }
+
+    await assertError(.badArgument, "names a window") {
+      _ = try fixture.scripting.prepareSend(
+        to: .place(fixture.windowIdentity(pane.window)), caller: fixture.caller)
+      return 0
+    }
+  }
+
   /// Catches a closed pane whose tab identities keep naming something. A controller that opens,
   /// lists, and closes panes all day would grow the table without bound. The closed pane's
   /// identities must name nothing, the open pane's must still resolve, and a later tab must get an

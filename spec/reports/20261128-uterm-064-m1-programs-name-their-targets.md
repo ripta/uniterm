@@ -94,4 +94,48 @@ UTERM-063 M2 was already DONE. Its base is "Mark UTERM-069 implemented and move 
 
 ## Paused
 
-The user asked to pause after this milestone. The row review, UTERM-064's finish, and UTERM-047 M1-M2 have not run.
+The user asked to pause after this milestone. The row review, UTERM-064's finish, and UTERM-047 M1-M2 had not run.
+
+## Row review
+
+The row review ran in the next run, a `/work-queue next 6` started on 2026-11-28. Its state is in
+[the UTERM-047 M1-M2 report](20261128-uterm-047-m1-m2-rate-limit-status-per-source.md). The range is the one commit
+"Let programs name places by identities they were given". The fixes are in "Refuse a place a program cannot reach
+before saying what kind it is".
+
+- Reviewer: no CONFIRMED defect, and no regression of the milestone review's fixes.
+  - Fixed: two As built bullets were false. The own-tab success path has a package test, and the UI classes ran.
+  - Fixed: UTERM-061's M1 checks still named the scripts' `{:nearest}` rule, which this milestone retired. UTERM-061 is
+    amended in place, as a run best guess. One amended check now says a nearest-ordered find with no source pane is
+    refused by name, as `MainWindowController+Find.swift` does. If the scripts' clause in UTERM-061's first decision was
+    the user's, it needs a Pending override instead. Its Decision Log says so.
+  - Fixed: the As built's "the viewers' answers are UTERM-062's" narrowed M1's coverage with no record. A Decision Log
+    entry now gives the reason. The user's decision text is unchanged.
+  - Fixed: the user's 2026-11-28 edit to "Finding an identity to name" had no Amended marker. Its log entry now
+    restates the old example.
+  - Fixed: UTERM-069's supersession marker left a 160-column line. Rewrapped.
+  - PLAUSIBLE, confirmed by trace and fixed: a program holding a window identity for another window got "names a
+    window", and a tab identity it could not reach got "names a tab, and this call takes a pane". Both told it the
+    place existed. The settled rule gives one answer for "not open" and "not yours". The regression test
+    `testAnotherWindowsIdentityAnswersAsAPlaceThatIsNotOpen` failed on the unfixed code with that `badArgument`, and
+    passes after. The tab-branch reorder has no test of its own, since it needs a fixture with partial authority.
+  - PLAUSIBLE, confirmed: "a real exec driver's first layout names its own pane" was not left to the user.
+    `ExecLayoutTests.testADriverHasOneLayoutInPreparationAtATime` runs the real `driver.pl`, which reads its pane
+    identity from the hello and lays out `@own`.
+  - PLAUSIBLE, confirmed: a REPL find was reachable by a UI test.
+    `ReplUITests/testAFindQueryTypedInTheReplAnswersAndARetiredKeyIsRefusedByName` now covers it.
+- adr-impact: no conflicts. The ADR-02 paragraph matches the text the user approved on 2026-11-27. The scheme's
+  "opaque, never built from parts" property is stated in no ADR. The user declined an ADR for it on 2026-11-27, so it
+  is not raised again.
+
+### Checks
+
+- `make fmt-select` on the changed Swift files, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package-select PACKAGE_TESTS=WindowScriptingTests` passes. The class took about 10
+  seconds with its build. The new test took 0.09 seconds.
+- `caffeinate -dimsu make test-app-select` on the new REPL test passes, in 6.5 seconds.
+- `proposals.py check` reports only UTERM-064's finish.
+
+### Left to the user
+
+- Nothing. Both checks the milestone left to the user are covered by tests now.

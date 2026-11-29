@@ -149,6 +149,27 @@ final class ReplUITests: UnitermUITestCase {
       "the listing through the host API never printed")
   }
 
+  /// Catches a find query that never reaches the app from a typed REPL form. The REPL's own pane
+  /// is the one pane it may act on, so a query for its applet type finds exactly it. A query in
+  /// the retired boolean spelling is refused with the text that names the replacement.
+  func testAFindQueryTypedInTheReplAnswersAndARetiredKeyIsRefusedByName() {
+    let app = launchApp()
+    let (_, terminal) = openRepl(in: app)
+
+    enableRemoteControl(pane: 2, in: app)
+    terminal.click()
+
+    app.typeText("(length (uniterm/find-panes {:applet :repl}))\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { self.hasLine("1", in: $0) },
+      "the find query through the host API never printed one pane")
+
+    app.typeText("(uniterm/find-panes {:mine true})\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { $0.contains("retired") },
+      "the retired :mine key was not refused by name")
+  }
+
   /// Catches a close that asks about a REPL sitting at its prompt. Cmd-W closes the pane at once,
   /// with no sheet.
   func testClosingAtAnIdlePromptDoesNotAsk() {
