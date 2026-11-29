@@ -318,6 +318,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.updateMinimumSize()
       self?.updateCommandPaletteInPlace()
       self?.commands.menu?.sync()
+
+      if self?.historyVisible == true {
+        self?.showHistory()
+      }
     }
     paneArea.onLayoutChange = { [weak self] in
       self?.onLayoutChange?()

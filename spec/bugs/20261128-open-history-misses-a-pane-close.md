@@ -1,7 +1,8 @@
 # An open message history keeps a closed pane marked open
 
-**Status:** open
+**Status:** fixed 2026-11-28
 **Estimate:** small; no open design decisions. The cause is confirmed.
+**Fixed:** 2026-11-28
 
 ## Observed
 
@@ -54,3 +55,9 @@ reads `, closed` and the pane's rows have a disabled Focus Pane control, with no
 as the probe did. The existing `testTheFilterListsPanesByIDAndKeepsClosedPanes` passes only because it posts a
 pending message first, so it does not catch this. Once the fix lands, remove the `XCTExpectFailure` wrap in
 `UITests/MessageHistoryUITests.swift`.
+
+## Fix note
+
+The pane area's tree-change hook in `MainWindowController` now rebuilds an open history. It covers every removal path, since the hook fires after the tree closes the pane. An open history marks a closed pane `, closed` and disables its Focus Pane control with no later post.
+
+Files: `Packages/UnitermKit/Sources/WindowKit/MainWindowController.swift`, `Packages/UnitermKit/Tests/WindowKitTests/HistoryPanelTests.swift` (`testAnOpenHistoryMarksAPaneClosedWhenNothingOfItIsPending`), `UITests/MessageHistoryUITests.swift` (the expected-failure wrap is gone).

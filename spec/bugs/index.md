@@ -87,6 +87,6 @@
 | [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | A long request pushes the Pending Requests panel's buttons off the screen | open |
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
 | [20261128-placeholder-pane-ignores-clicks](20261128-placeholder-pane-ignores-clicks.md) | A click on a placeholder pane leaves the keyboard in another pane | open |
-| [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | open |
+| [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
 | [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open, not confirmed outside one UI test |
 | [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | open, not confirmed |

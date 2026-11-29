@@ -133,22 +133,12 @@ final class MessageHistoryUITests: UnitermUITestCase {
       "the closed pane's rows left the history")
     let control = closedRow.element.buttons["history-focus-pane"]
 
-    // The open history does not learn of the close. Drop the wrapper once the bug is fixed: a
-    // strict expected failure fails when its block no longer fails. The base class stops at the
-    // first failure, so the expected one must not end the test.
-    continueAfterFailure = true
-    XCTExpectFailure(
-      "An open history keeps a closed pane marked open. See "
-        + "spec/bugs/20261128-open-history-misses-a-pane-close.md"
-    ) {
-      let closedTitles = filterTitles(in: window, of: app)
-      XCTAssertTrue(
-        closedTitles.contains { $0.hasSuffix("(pane 2), closed") },
-        "the filter does not mark pane 2 closed: \(closedTitles)")
-      XCTAssertFalse(control.isEnabled, "a closed pane's Focus Pane control is enabled")
-      XCTAssertEqual(control.label, "Pane 2 is closed")
-    }
-    continueAfterFailure = false
+    let closedTitles = filterTitles(in: window, of: app)
+    XCTAssertTrue(
+      closedTitles.contains { $0.hasSuffix("(pane 2), closed") },
+      "the filter does not mark pane 2 closed: \(closedTitles)")
+    XCTAssertFalse(control.isEnabled, "a closed pane's Focus Pane control is enabled")
+    XCTAssertEqual(control.label, "Pane 2 is closed")
 
     control.click()
 
