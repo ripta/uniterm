@@ -50,14 +50,45 @@ public final class ExecDriverChannel: AppletEventSink {
     }
   }
 
+  /// What the window tells the channel about the places a driver names. The channel never reads
+  /// an identity itself, so it asks.
+  public struct Places: Sendable {
+    /// The tab of the driver's own pane that an identity names, or nil for any other text.
+    public var resolveTab: @MainActor (String) -> AppletTabID?
+
+    /// Names the places in a reply: a tab the applet reports by its own ID gets its identity, and
+    /// the reply carries the pane's identity beside it.
+    public var describe: @MainActor (JSONValue) -> JSONValue
+
+    public init(
+      resolveTab: @escaping @MainActor (String) -> AppletTabID?,
+      describe: @escaping @MainActor (JSONValue) -> JSONValue
+    ) {
+      self.resolveTab = resolveTab
+      self.describe = describe
+    }
+
+    /// Names no place, for a test of the wire alone.
+    public static let none = Places(resolveTab: { _ in nil }, describe: { $0 })
+  }
+
+  /// What the answer to a place no one may name says. It is the same for a place that is not open
+  /// and a place the driver may not reach.
+  public static let noSuchPlace =
+    "No place with that identity is open, or this driver may not reach it."
+
   /// What a driver asks of its window beyond its own applet. The window answers each one, and
   /// checks the driver's authority itself.
   public enum HostRequest: Sendable, Equatable {
     /// A layout for the driver's subtree, anchored at its own pane.
     case layout(JSONValue)
 
-    /// A command for a member of a group the driver owns.
-    case command(pane: UInt64, AppletCommandSubmission)
+    /// A command for a member of a group the driver owns, by the identities of the pane and the
+    /// tab.
+    case command(pane: String, tab: String?, AppletCommandSubmission)
+
+    /// A search for the tabs or panes the driver may name.
+    case find(ExecFindQuery)
 
     /// A read of the clipboard. The reply is `{"text": ...}`, with null for no text.
     case clipboardRead
@@ -95,6 +126,8 @@ public final class ExecDriverChannel: AppletEventSink {
   private let onEnd: @MainActor (End) -> Void
   private let killGrace: DispatchTimeInterval
   private let host: HostHandler?
+  private let paneIdentity: String
+  private let places: Places
 
   private var transport: ExecTransport?
   private var exitStatus: Int32?
@@ -105,13 +138,18 @@ public final class ExecDriverChannel: AppletEventSink {
 
   /// `authority` is the window's check that this driver still drives the pane. The channel adds
   /// its own: a channel that has ended commands nothing. `host` answers the driver's layout
-  /// requests and its commands to other panes, and nil refuses them.
+  /// requests, its finds, and its commands to other panes, and nil refuses them. `paneIdentity` is
+  /// the identity of the driver's own pane, which the hello carries. A command that names it acts
+  /// on the driver's own applet under `authority` alone.
   public init(
     launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
-    dispatcher: ControlDispatcher, authority: @escaping ControlDispatcher.Authority,
-    producer: StatusProducer?, killGrace: DispatchTimeInterval = .seconds(2),
-    host: HostHandler? = nil, onEnd: @escaping @MainActor (End) -> Void
+    paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
+    authority: @escaping ControlDispatcher.Authority, producer: StatusProducer?,
+    killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
+    onEnd: @escaping @MainActor (End) -> Void
   ) {
+    self.paneIdentity = paneIdentity
+    self.places = places
     self.launch = launch
     self.environment = environment
     self.applet = applet
@@ -216,7 +254,7 @@ public final class ExecDriverChannel: AppletEventSink {
       ExecWire.frame(
         .hello(
           protocolVersion: ExecProtocol.version, appletType: schema.appletType,
-          schemaVersion: schema.version)))
+          schemaVersion: schema.version, paneID: paneIdentity)))
   }
 
   /// Ends the channel: authority at once, the child on other threads.
@@ -330,20 +368,29 @@ public final class ExecDriverChannel: AppletEventSink {
     case (.connected, .hello), (.connected, .helloOfAnotherVersion):
       end(.failed("it sent a second hello"))
 
-    case (.greeting, .command), (.greeting, .paneCommand), (.greeting, .layout),
+    case (.greeting, .command), (.greeting, .find), (.greeting, .layout),
       (.greeting, .clipboardRead), (.greeting, .clipboardWrite):
       end(.failed("it sent a command before its hello"))
 
-    case (.connected, .command(let id, let name, let arguments)):
-      run(id: id, name: name, arguments: arguments)
-
     case (
-      .connected, .paneCommand(let id, let pane, let type, let version, let name, let arguments)
+      .connected,
+      .command(let id, let pane, let tab, let type, let version, let name, let arguments)
     ):
-      let submission = AppletCommandSubmission(
-        appletType: type, schemaVersion: version, name: name, arguments: arguments)
+      guard pane == paneIdentity else {
+        let submission = AppletCommandSubmission(
+          appletType: type, schemaVersion: version, name: name, arguments: arguments)
 
-      ask(.command(pane: pane, submission), id: id)
+        ask(.command(pane: pane, tab: tab, submission), id: id)
+
+        return
+      }
+
+      runOwn(
+        id: id, tab: tab, appletType: type, schemaVersion: version, name: name,
+        arguments: arguments)
+
+    case (.connected, .find(let id, let query)):
+      ask(.find(query), id: id)
 
     case (.connected, .layout(let id, let layout)):
       ask(.layout(layout), id: id)
@@ -407,15 +454,56 @@ public final class ExecDriverChannel: AppletEventSink {
     end(.refused(text))
   }
 
-  private func run(id: JSONValue, name: String, arguments: JSONValue) {
+  /// A command that names the driver's own pane. It needs the authority of the driver's run and no
+  /// more, so it works after the user disconnects the pane or revokes the run. The command names
+  /// the applet and schema version it was written for, and each must be the ones its hello named.
+  private func runOwn(
+    id: JSONValue, tab named: String?, appletType: String, schemaVersion: AppletSchemaVersion,
+    name: String, arguments: JSONValue
+  ) {
     guard let applet else {
       end(.closed)
       return
     }
 
+    guard appletType == schema.appletType else {
+      return answer(
+        id: id,
+        with: .failure(
+          AppletCommandError(
+            .unsupportedApplet,
+            "The command names the applet \(appletType), and the driver's hello named "
+              + "\(schema.appletType).")))
+    }
+
+    guard schemaVersion == (driverSchemaVersion ?? schema.version) else {
+      return answer(
+        id: id,
+        with: .failure(
+          AppletCommandError(
+            .unsupportedVersion,
+            "The command names schema version \(schemaVersion), and the driver's hello named "
+              + "\(driverSchemaVersion ?? schema.version).")))
+    }
+
+    var tab: AppletTabID?
+
+    if let named {
+      guard let resolved = places.resolveTab(named) else {
+        return answer(
+          id: id, with: .failure(AppletCommandError(.notFound, Self.noSuchPlace)))
+      }
+
+      tab = resolved
+    }
+
+    if let refusal = schema.targetRefusal(for: name, in: applet, tab: tab) {
+      return answer(id: id, with: .failure(AppletCommandError(.badArgument, refusal)))
+    }
+
     let submission = AppletCommandSubmission(
-      appletType: schema.appletType, schemaVersion: driverSchemaVersion ?? schema.version,
-      name: name, arguments: arguments)
+      appletType: schema.appletType, schemaVersion: schemaVersion, name: name,
+      arguments: arguments)
 
     dispatcher.submit(
       submission, to: applet,
@@ -426,7 +514,12 @@ public final class ExecDriverChannel: AppletEventSink {
 
         return authority()
       },
-      reply: { [weak self] in self?.answer(id: id, with: $0) })
+      tab: tab,
+      reply: { [weak self] result in
+        guard let self else { return }
+
+        answer(id: id, with: result.map { places.describe($0) })
+      })
   }
 
   /// Hands a request beyond the driver's own applet to the window. The window checks the

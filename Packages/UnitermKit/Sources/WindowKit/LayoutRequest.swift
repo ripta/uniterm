@@ -10,10 +10,12 @@ import ScriptWire
 /// `uniterm/request-layout`, and an exec driver in a `layout` message.
 ///
 /// A node is one of three objects. `{"split": "row", "children": [...]}` is a split, with two or
-/// more children. `{"pane": 3}` is a pane already open in the caller's window, and may name that
-/// window as `"window"`. `{"open": "fixture-notes"}` is a new pane, with `"control"` of
-/// `"disconnected"` or `"remote-controlled"`, an absolute `"directory"`, an `"exec"` declaration
-/// of `"argv"`, `"directory"`, and `"environment-keys"`, and for a browser a `"url"` as options.
+/// more children. `{"pane-id": "p:..."}` is a pane already open in the caller's window, named by
+/// the identity an earlier answer or a find gave. A node with the keys `"pane"` or `"window"`,
+/// which named a pane by number, is refused by name. `{"open": "fixture-notes"}` is a new pane,
+/// with `"control"` of `"disconnected"` or `"remote-controlled"`, an absolute `"directory"`, an
+/// `"exec"` declaration of `"argv"`, `"directory"`, and `"environment-keys"`, and for a browser a
+/// `"url"` as options.
 /// Any node may take a positive `"weight"`, which is relative to its siblings and defaults to 1.
 /// A key outside these is refused, so a misspelled option never goes unnoticed.
 ///
@@ -60,18 +62,22 @@ struct LayoutRequest: Equatable {
   /// The most splits one path through a layout may cross.
   static let maxDepth = 6
 
+  @MainActor
   static func parse(
-    _ value: JSONValue, window: UInt64, declarations: [AppletTypeDeclaration]
+    _ value: JSONValue, window: UInt64, declarations: [AppletTypeDeclaration],
+    identities: PlaceIdentities
   ) throws(ScriptCallError) -> LayoutRequest {
-    var reader = Reader(window: window, declarations: declarations)
+    var reader = Reader(window: window, declarations: declarations, identities: identities)
     let plan = try reader.node(value, depth: 0, at: "the layout")
 
     return LayoutRequest(plan: plan, panes: reader.panes)
   }
 
   /// Reads JSON text, as a script sends it.
+  @MainActor
   static func parse(
-    _ text: String, window: UInt64, declarations: [AppletTypeDeclaration]
+    _ text: String, window: UInt64, declarations: [AppletTypeDeclaration],
+    identities: PlaceIdentities
   ) throws(ScriptCallError) -> LayoutRequest {
     let value: JSONValue
 
@@ -81,7 +87,7 @@ struct LayoutRequest: Equatable {
       throw .badArgument("the layout is not a JSON object")
     }
 
-    return try parse(value, window: window, declarations: declarations)
+    return try parse(value, window: window, declarations: declarations, identities: identities)
   }
 
   /// The applet choice for a kind a script names: a built-in one, or a type the window declares
@@ -98,15 +104,20 @@ struct LayoutRequest: Equatable {
     return .hosted(typeID: kind)
   }
 
+  @MainActor
   private struct Reader {
     let window: UInt64
     let declarations: [AppletTypeDeclaration]
+    let identities: PlaceIdentities
     var panes: [NewPane] = []
     var leaves = 0
 
-    init(window: UInt64, declarations: [AppletTypeDeclaration]) {
+    init(
+      window: UInt64, declarations: [AppletTypeDeclaration], identities: PlaceIdentities
+    ) {
       self.window = window
       self.declarations = declarations
+      self.identities = identities
     }
 
     mutating func node(_ value: JSONValue, depth: Int, at path: String) throws(ScriptCallError)
@@ -116,10 +127,16 @@ struct LayoutRequest: Equatable {
         throw .badArgument("\(path) is not an object")
       }
 
-      let forms = ["split", "pane", "open"].filter { fields[$0] != nil }
+      if fields["pane"] != nil || fields["window"] != nil {
+        throw .badArgument(
+          "\(path) names a pane by number with pane or window, which uniterm retired. Name the "
+            + "pane with pane-id, the identity an earlier answer or a find gave")
+      }
+
+      let forms = ["split", "pane-id", "open"].filter { fields[$0] != nil }
 
       guard forms.count == 1, let form = forms.first else {
-        throw .badArgument("\(path) must hold exactly one of split, pane, or open")
+        throw .badArgument("\(path) must hold exactly one of split, pane-id, or open")
       }
 
       switch form {
@@ -127,8 +144,8 @@ struct LayoutRequest: Equatable {
         try only(fields, ["split", "children", "weight"], at: path)
         return try split(fields, depth: depth, at: path)
 
-      case "pane":
-        try only(fields, ["pane", "window", "weight"], at: path)
+      case "pane-id":
+        try only(fields, ["pane-id", "weight"], at: path)
         try countLeaf(at: path)
         return .existing(try existing(fields, at: path))
 
@@ -189,24 +206,20 @@ struct LayoutRequest: Equatable {
       }
     }
 
-    /// A pane the caller names. Another window's pane is out of reach, and answers as one that is
-    /// not open.
+    /// A pane the caller names by identity. A pane of another window is out of reach, and answers as
+    /// one that is not open, the same as an identity that names nothing.
     private func existing(_ fields: [String: JSONValue], at path: String) throws(ScriptCallError)
       -> NodeID
     {
-      if let named = fields["window"] {
-        guard let id = Self.id(named) else {
-          throw .badArgument("\(path)'s window must be a whole number")
-        }
-
-        guard id == window else { throw .notFound("the window is not open") }
+      guard case .string(let text)? = fields["pane-id"], text.utf8.count <= 64 else {
+        throw .badArgument("\(path)'s pane-id must be a pane identity")
       }
 
-      guard let pane = fields["pane"].flatMap(Self.id), pane > 0 else {
-        throw .badArgument("\(path)'s pane must be a whole number above 0")
+      guard case .pane(let named, let pane)? = identities.place(of: text), named == window else {
+        throw WindowScripting.noSuchPlace
       }
 
-      return NodeID(rawValue: pane)
+      return pane
     }
 
     private func newPane(_ fields: [String: JSONValue], at path: String) throws(ScriptCallError)
@@ -353,15 +366,6 @@ struct LayoutRequest: Equatable {
         throw .badArgument(
           "\(path) has the unknown key \(unknown.prefix(32)). Its keys are \(names)")
       }
-    }
-
-    /// A whole number a script can hold exactly.
-    private static func id(_ value: JSONValue) -> UInt64? {
-      guard case .number(let number) = value, number.isFinite, number >= 0,
-        number == number.rounded(), number <= Double(ScriptProtocol.maxID)
-      else { return nil }
-
-      return UInt64(number)
     }
   }
 }

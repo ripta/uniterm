@@ -5,12 +5,12 @@
   (assert (not ok) (string label " was accepted"))
   (assert (string/find needle (string message)) (string label " failed with: " message)))
 
-(def pane {:window 7 :pane 1})
+(def pane "p:1")
 
 (refuses "no argument" "arity" (fn [] (uniterm/send)))
 (refuses "no content" "arity" (fn [] (uniterm/send pane "a.txt")))
-(refuses "a bad pane" "must be a struct" (fn [] (uniterm/send 1 "a.txt" "x")))
-(refuses "a negative pane" "negative" (fn [] (uniterm/send {:window 7 :pane -2} "a.txt" "x")))
+(refuses "a bad pane" "identity string" (fn [] (uniterm/send 1 "a.txt" "x")))
+(refuses "an old pane reference" "no longer names a place" (fn [] (uniterm/send {:window 7 :pane 1} "a.txt" "x")))
 (refuses "a keyword name" "must be a string" (fn [] (uniterm/send pane :csv "x")))
 (refuses "an empty name" "empty" (fn [] (uniterm/send pane "" "x")))
 (refuses "a path as a name" "not a path" (fn [] (uniterm/send pane "dir/a.txt" "x")))

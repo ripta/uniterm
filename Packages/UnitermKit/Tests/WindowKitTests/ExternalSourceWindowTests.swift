@@ -91,13 +91,14 @@ final class ExternalSourceWindowTests: XCTestCase {
       kind: "terminal", beside: .ownWindow, axis: axis, directory: nil, access: access,
       caller: caller(), stillAllowed: stillAllowed, windowOpened: { opened = $0 })
 
-    guard case .record(let fields) = reply, case .integer(let window)? = fields["window"],
-      case .integer(let pane)? = fields["pane"]
+    guard case .record(let fields) = reply, case .string(let text)? = fields["window-id"],
+      case .window(let window)? = windows.placeIdentities.place(of: text),
+      let pane = windows.pane(of: fields["pane-id"])
     else { throw ScriptCallError.failed("no pane in \(reply)") }
 
     XCTAssertEqual(opened, window, "the window is recorded before the call returns")
 
-    return (window, NodeID(rawValue: pane))
+    return (window, pane)
   }
 
   private func openLater(window: UInt64, axis: ScriptAxis? = nil) async throws -> NodeID {
@@ -105,11 +106,11 @@ final class ExternalSourceWindowTests: XCTestCase {
       kind: "terminal", beside: .ownWindow, axis: axis, directory: nil, access: .remoteControlled,
       caller: caller(window: window), stillAllowed: {}, windowOpened: { _ in })
 
-    guard case .record(let fields) = reply, case .integer(let pane)? = fields["pane"] else {
+    guard case .record(let fields) = reply, let pane = windows.pane(of: fields["pane-id"]) else {
       throw ScriptCallError.failed("no pane in \(reply)")
     }
 
-    return NodeID(rawValue: pane)
+    return pane
   }
 
   private func expect(
@@ -367,23 +368,23 @@ final class ExternalSourceWindowTests: XCTestCase {
     let userPane = user.paneIDs[0]
     let (window, own) = try await openFirst()
 
-    let listing = try scripting.listPanes(window: window, caller: caller(window: window))
+    let listing = try scripting.listPanes(
+      window: windows.windowIdentity(window), caller: caller(window: window))
 
     guard case .array(let rows) = listing else { return XCTFail("\(listing)") }
 
-    let panes = rows.compactMap { row -> UInt64? in
-      guard case .record(let fields) = row, case .integer(let pane)? = fields["pane"] else {
-        return nil
-      }
+    let panes = rows.compactMap { row -> NodeID? in
+      guard case .record(let fields) = row else { return nil }
 
-      return pane
+      return windows.pane(of: fields["pane-id"])
     }
 
-    XCTAssertEqual(panes, [own.rawValue])
+    XCTAssertEqual(panes, [own])
 
-    await expect(.notFound, "not open") {
+    await expect(.notFound, "No place with that identity") {
       try await self.scripting.openTab(
-        pane: .pane(ScriptPaneReference(window: window, pane: userPane.rawValue)), directory: nil,
+        pane: windows.target(ScriptPaneReference(window: window, pane: userPane.rawValue)),
+        directory: nil,
         caller: self.caller(window: window), stillAllowed: {})
     }
 
@@ -391,7 +392,8 @@ final class ExternalSourceWindowTests: XCTestCase {
 
     await expect(.refused, "disconnected") {
       try await self.scripting.openTab(
-        pane: .pane(ScriptPaneReference(window: window, pane: own.rawValue)), directory: nil,
+        pane: windows.target(ScriptPaneReference(window: window, pane: own.rawValue)),
+        directory: nil,
         caller: self.caller(window: window), stillAllowed: {})
     }
   }
@@ -403,9 +405,9 @@ final class ExternalSourceWindowTests: XCTestCase {
     let (window, own) = try await openFirst()
     let elsewhere = try windows.open()
 
-    await expect(.notFound, "not open") {
+    await expect(.notFound, "No place with that identity") {
       try await self.scripting.openTab(
-        pane: .pane(
+        pane: windows.target(
           ScriptPaneReference(window: elsewhere.scriptWindowID, pane: own.rawValue)),
         directory: nil, caller: self.caller(window: window), stillAllowed: {})
     }
@@ -423,11 +425,11 @@ final class ExternalSourceWindowTests: XCTestCase {
       try self.scripting.listWindows(caller: self.caller())
     }
     await expect(.refused, "Open a pane first") {
-      try self.scripting.listPanes(window: 1, caller: self.caller())
+      try self.scripting.listPanes(window: self.windows.windowIdentity(1), caller: self.caller())
     }
     await expect(.refused, "Open a pane first") {
       try await self.scripting.openTab(
-        pane: .pane(ScriptPaneReference(window: 1, pane: 1)), directory: nil,
+        pane: windows.target(ScriptPaneReference(window: 1, pane: 1)), directory: nil,
         caller: self.caller(), stillAllowed: {})
     }
 
@@ -439,10 +441,10 @@ final class ExternalSourceWindowTests: XCTestCase {
   func testAnOpenThatNamesAPaneIsRefusedWithTheOwnWindowForm() async throws {
     let user = try windows.open()
 
-    let named = ScriptTarget.pane(
+    let named = windows.target(
       ScriptPaneReference(window: user.scriptWindowID, pane: user.paneIDs[0].rawValue))
 
-    for target in [named, .nearest(kind: "terminal")] {
+    for target in [named, ScriptTarget.ownTab] {
       await expect(.refused, "own-window") {
         try await self.scripting.openPane(
           kind: "terminal", beside: target, axis: nil, directory: nil, access: .disconnected,
@@ -478,8 +480,9 @@ final class ExternalSourceWindowTests: XCTestCase {
     let (window, own) = try await openFirst()
 
     let reply = try await scripting.requestLayout(
-      anchor: .pane(ScriptPaneReference(window: window, pane: own.rawValue)),
-      layout: #"{"split":"row","children":[{"pane":\#(own.rawValue)},{"open":"fake"}]}"#,
+      anchor: windows.target(ScriptPaneReference(window: window, pane: own.rawValue)),
+      layout:
+        #"{"split":"row","children":[{"pane-id":"\#(windows.paneIdentity(own, in: window))"},{"open":"fake"}]}"#,
       caller: caller(window: window), stillAllowed: {})
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"] else {

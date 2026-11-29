@@ -30,13 +30,13 @@ final class PaneControlTests: XCTestCase {
     return fields
   }
 
-  private func listedPanes(_ value: ScriptValue) -> [UInt64] {
+  private func listedPanes(_ value: ScriptValue, _ fixture: ScriptingFixture) -> [UInt64] {
     guard case .array(let entries) = value else { return [] }
 
     return entries.compactMap {
-      guard case .integer(let pane)? = fields($0)["pane"] else { return nil }
+      guard let pane = fixture.pane(of: fields($0)["pane-id"]) else { return nil }
 
-      return pane
+      return pane.rawValue
     }
   }
 
@@ -225,7 +225,7 @@ final class PaneControlTests: XCTestCase {
     }
 
     XCTAssertEqual(entries.count, 1)
-    XCTAssertEqual(Set(entry.keys), ["window", "pane", "control"])
+    XCTAssertEqual(Set(entry.keys), ["window-id", "pane-id", "control"])
     XCTAssertEqual(entry["control"], .string("disconnected"))
 
     await expectError(.refused, "Enable Remote Control") {
@@ -234,10 +234,6 @@ final class PaneControlTests: XCTestCase {
 
     await expectError(.refused, "Enable Remote Control") {
       try await fixture.openPane(kind: "terminal", beside: pane, axis: nil, directory: nil)
-    }
-
-    await expectError(.refused, "Enable Remote Control") {
-      try await fixture.openPane(kind: "terminal", target: .nearest(kind: "fake"))
     }
 
     XCTAssertEqual(controller.paneIDs.count, 1)
@@ -260,7 +256,8 @@ final class PaneControlTests: XCTestCase {
 
     controller.disconnect(pane.pane.node)
 
-    XCTAssertEqual(listedPanes(try fixture.listPanes(window: pane.window)), [member.rawValue])
+    XCTAssertEqual(
+      listedPanes(try fixture.listPanes(window: pane.window), fixture), [member.rawValue])
 
     _ = try await fixture.openTab(pane: reference(controller, member), directory: nil)
 
@@ -291,23 +288,23 @@ final class PaneControlTests: XCTestCase {
     let theirs = try await fixture.openOwned(beside: reference(controller, first), as: second)
 
     for target in [pane.pane.node, sibling, user] {
-      await expectError(.notFound, "not open") {
+      await expectError(.notFound, "No place with that identity") {
         try fixture.prepareSend(to: self.reference(controller, target), as: second)
       }
     }
 
     XCTAssertEqual(
-      Set(listedPanes(try fixture.listPanes(window: pane.window, as: second))),
+      Set(listedPanes(try fixture.listPanes(window: pane.window, as: second), fixture)),
       [first.rawValue, theirs.rawValue])
     XCTAssertEqual(
-      Set(listedPanes(try fixture.listPanes(window: pane.window))),
+      Set(listedPanes(try fixture.listPanes(window: pane.window), fixture)),
       [pane.pane, first.rawValue, sibling.rawValue])
 
-    await expectError(.notFound, "not open") {
+    await expectError(.notFound, "No place with that identity") {
       try fixture.prepareSend(to: self.reference(controller, theirs))
     }
 
-    await expectError(.notFound, "window is not open") {
+    await expectError(.notFound, "No place with that identity") {
       try fixture.prepareSend(to: ScriptPaneReference(window: pane.window + 1, pane: pane.pane))
     }
   }
@@ -434,14 +431,15 @@ final class PaneControlTests: XCTestCase {
 
   // MARK: Nearest
 
-  /// Catches a nearest pick that ranks before it filters, breaks a tie by anything but the shared
-  /// tie rule, or opens a pane when nothing matches.
+  /// Catches a find that ranks before it filters, breaks a tie by anything but the shared tie
+  /// rule, opens a pane when nothing matches, or returns a pane the caller's next call would
+  /// refuse. The nearest order is the pane model's, and the find lists only the panes the caller
+  /// may address, so proximity grants nothing.
   ///
   /// The user splits a viewer off the source, so it is the nearest viewer by edges. It is not the
-  /// caller's, so the first member wins, and the two members tie on distance. The tie rule and
-  /// reading order agree here. `NearestOrderTests` pins the rule on trees where they part. Each
-  /// pick is made again when the call runs.
-  func testNearestFiltersByAuthorityThenRanksByTreeDistanceAndNeverOpens() async throws {
+  /// caller's, so it is left out, and the two members tie on distance. The tie rule and reading
+  /// order agree here. `NearestOrderTests` pins the rule on trees where they part.
+  func testFindFiltersByAuthorityThenRanksByTreeDistanceAndNeverOpens() async throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
 
@@ -464,31 +462,50 @@ final class PaneControlTests: XCTestCase {
 
     let caller = fixture.caller
 
-    XCTAssertEqual(fixture.scripting.nearest("viewer", to: caller, in: controller), first)
+    func found(_ query: ScriptFindQuery) throws -> [UInt64] {
+      listedPanes(try fixture.scripting.find(query, caller: caller, access: .none), fixture)
+    }
 
-    let sent = try fixture.scripting.prepareSend(to: .nearest(kind: "viewer"), caller: caller)
+    let nearest = ScriptFindQuery(subject: .panes, applet: "viewer", order: .nearest)
+
+    XCTAssertEqual(try found(nearest), [first.rawValue, second.rawValue])
+    XCTAssertEqual(
+      try found(ScriptFindQuery(subject: .panes, applet: "viewer", order: .last)),
+      [second.rawValue, first.rawValue], "last reverses first")
+
+    let sent = try fixture.prepareSend(
+      to: ScriptPaneReference(window: pane.window, pane: try XCTUnwrap(try found(nearest).first)))
 
     XCTAssertEqual(sent.pane, first.rawValue)
 
     controller.disconnect(first)
 
-    XCTAssertEqual(fixture.scripting.nearest("viewer", to: caller, in: controller), second)
+    XCTAssertEqual(try found(nearest), [second.rawValue])
 
     controller.disconnect(second)
 
     let made = fixture.made.count
     let panes = controller.paneIDs.count
 
-    await expectError(.notFound, "no viewer pane") {
-      try fixture.scripting.prepareSend(to: .nearest(kind: "viewer"), caller: caller)
-    }
-
-    await expectError(.notFound, "no viewer pane") {
-      try await fixture.openPane(kind: "terminal", target: .nearest(kind: "viewer"))
-    }
-
+    XCTAssertEqual(try found(nearest), [], "a find opens nothing and finds nothing to name")
     XCTAssertEqual(fixture.made.count, made)
     XCTAssertEqual(controller.paneIDs.count, panes)
+  }
+
+  /// Catches a nearest order measured from nowhere. A caller with no source pane has no origin, so
+  /// it is refused by name and told to order by first or last, which it may.
+  func testNearestIsRefusedForACallerWithNoSourcePane() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+
+    _ = try await fixture.openOwned(beside: pane)
+
+    let external = ScriptCaller(connection: 1, source: .external(window: controller.scriptWindowID))
+
+    await expectError(.refused, "first or last") {
+      try fixture.scripting.find(
+        ScriptFindQuery(subject: .panes, order: .nearest), caller: external, access: .none)
+    }
   }
 
   // MARK: Saved layouts

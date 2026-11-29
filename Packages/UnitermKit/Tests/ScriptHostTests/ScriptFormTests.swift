@@ -108,7 +108,8 @@ final class ScriptFormTests: XCTestCase {
 
   private func handle(of result: ScriptResult) throws -> UInt64 {
     guard case .ok(let payload) = result,
-      case .integer(let handle) = try ScriptValue.decode(payload)
+      case .record(let fields) = try ScriptValue.decode(payload),
+      case .integer(let handle)? = fields["form"]
     else { throw Unexpected(text: "the call did not return a handle: \(result)") }
 
     return handle

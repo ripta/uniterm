@@ -449,7 +449,7 @@ None.
   the no-origin anchor
 - The distance metric lives in the pane model, and UTERM-004's nearest rule can call the same code
 - When UTERM-061 M1 has already built the shared metric and tie rule, this milestone reuses them and builds no second
-  copy, and the scripts' nearest-pane rule calls them
+  copy, and the find query's nearest ordering calls them. Amended 2026-11-28; see Decision Log.
 - In a flat row [A|B|C] with origin C and capable panes A and B, the open goes to B, and moving a divider never
   changes the pick
 - In the tree H[A, V[O, H[C, D]]] with origin O and capable panes A and C, the open goes to C
@@ -784,6 +784,9 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   take it, and refuses it by name otherwise. A program's file open with no capable named pane still asks for a new pane
   beside it, as placement. The M1 As built bullets on the entry point and the caller were corrected, and the M2 bullet
   on the window's routing now says the caller is the request's. (autonomous)
+- 2026-11-28: Amended M1's check "the scripts' nearest-pane rule calls them". UTERM-064 removed the `{:nearest kind}`
+  target, so no script call picks a place when it arrives. The find query's nearest ordering calls the shared function
+  in its place, from the caller's source pane, among the panes the caller may address. (autonomous)
 
 ## References
 

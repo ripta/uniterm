@@ -67,6 +67,12 @@ public enum ScriptProtocol {
   /// The longest applet kind a script may name, in UTF-8 bytes.
   public static let maxKindBytes = 32
 
+  /// The longest identity of a window, a pane, or a tab, in UTF-8 bytes.
+  public static let maxIdentityTextBytes = 64
+
+  /// The longest title a find may match, in UTF-8 bytes.
+  public static let maxFindTitleBytes = 256
+
   /// The longest applet command name a script may send, in UTF-8 bytes.
   public static let maxCommandNameBytes = 64
 
@@ -137,32 +143,34 @@ public enum ScriptAxis: UInt8, Sendable, Equatable, CaseIterable {
   case column = 2
 }
 
-/// How a script names a pane, or one tab of it. Every number is an exact integer that fits in a
-/// Janet number. The app finds the window, pane, and tab only while they are open in this launch.
+/// A pane as the host resolved it from an identity. It never crosses the wire.
+/// A program names a place only by an opaque identity, and the window layer turns that into this.
 public struct ScriptPaneReference: Sendable, Equatable {
   public var window: UInt64
   public var pane: UInt64
-  public var tab: UInt64?
 
-  public init(window: UInt64, pane: UInt64, tab: UInt64? = nil) {
+  public init(window: UInt64, pane: UInt64) {
     self.window = window
     self.pane = pane
-    self.tab = tab
   }
 }
 
-/// The pane a call acts on: one a script names, or the nearest pane of an applet type to the
-/// caller's own pane. The app resolves a nearest target when it runs the call, among the panes the
-/// caller may control, and never opens one when none matches.
+/// The place a call acts on. A program holds no selector that uniterm resolves when the call
+/// arrives. It names a place by an identity it was given, or by one of two aliases for its own
+/// source.
 public enum ScriptTarget: Sendable, Equatable {
-  case pane(ScriptPaneReference)
-
-  /// The kind is an applet type, such as `browser`.
-  case nearest(kind: String)
+  /// An identity of a window, a pane, or a tab, as an earlier answer or a find gave it. The text
+  /// is opaque. The app finds the place only while it is open in this launch, and a call checks
+  /// that the identity names the kind of place it needs.
+  case place(String)
 
   /// The caller's own window, for a program that has no source pane. It names where a new pane
   /// opens, so only an open of a pane takes it. A caller with a source pane is refused it by name.
   case ownWindow
+
+  /// The caller's own source tab, such as the terminal tab a script runs in. A program with no
+  /// source tab is refused it by name.
+  case ownTab
 }
 
 /// The access a pane a script opens starts with. A script can enable control only on a pane it
@@ -175,34 +183,21 @@ public enum ScriptPaneAccess: UInt8, Sendable, Equatable, CaseIterable {
 extension ByteWriter {
   mutating func put(target: ScriptTarget) {
     switch target {
-    case .pane(let reference):
-      put(UInt8(0))
-      put(reference: reference)
-
-    case .nearest(let kind):
-      put(UInt8(1))
-      put(string: kind, limit: ScriptProtocol.maxKindBytes)
-
     case .ownWindow:
       put(UInt8(2))
+
+    case .place(let identity):
+      put(UInt8(3))
+      put(string: identity, limit: ScriptProtocol.maxIdentityTextBytes)
+
+    case .ownTab:
+      put(UInt8(4))
     }
   }
 
   mutating func put(id: UInt64) {
     put(UInt32(truncatingIfNeeded: id >> 32))
     put(UInt32(truncatingIfNeeded: id))
-  }
-
-  mutating func put(reference: ScriptPaneReference) {
-    put(id: reference.window)
-    put(id: reference.pane)
-
-    if let tab = reference.tab {
-      put(UInt8(1))
-      put(id: tab)
-    } else {
-      put(UInt8(0))
-    }
   }
 
   /// The `--allow` names of a begin, at most `ControllerBegin.maxCapabilities` of them.
@@ -241,27 +236,14 @@ extension ByteReader {
     return value
   }
 
-  mutating func reference() throws -> ScriptPaneReference {
-    let window = try id()
-    let pane = try id()
-
-    let flag = try u8()
-
-    switch flag {
-    case 0: return ScriptPaneReference(window: window, pane: pane)
-    case 1: return ScriptPaneReference(window: window, pane: pane, tab: try id())
-    default: throw ScriptRetiredNames.unknownValue("a tab flag", flag)
-    }
-  }
-
-  mutating func target() throws -> ScriptTarget {
+  mutating func target(retired: ScriptRetiredNames = .current) throws -> ScriptTarget {
     let form = try u8()
 
     switch form {
-    case 0: return .pane(try reference())
-    case 1: return .nearest(kind: try string(limit: ScriptProtocol.maxKindBytes))
     case 2: return .ownWindow
-    default: throw ScriptRetiredNames.unknownValue("a target form", form)
+    case 3: return .place(try string(limit: ScriptProtocol.maxIdentityTextBytes))
+    case 4: return .ownTab
+    default: throw retired.refusal(targetForm: form)
     }
   }
 
@@ -343,12 +325,97 @@ public struct ScriptSchemaVersion: Equatable, Sendable {
   }
 }
 
+/// A search over the places a program may name. It returns identities, which the program names in
+/// its later calls. Nothing in it picks a place when a later call arrives.
+public struct ScriptFindQuery: Equatable, Sendable {
+  /// What the search returns: tabs, each with the pane that holds it, or panes.
+  public enum Subject: UInt8, Sendable, Equatable, CaseIterable {
+    case tabs = 1
+    case panes = 2
+  }
+
+  /// Who owns the place: the caller, another program, or the user.
+  public enum Owner: UInt8, Sendable, Equatable, CaseIterable {
+    case caller = 1
+    case otherProgram = 2
+    case user = 3
+  }
+
+  /// How the results are ordered. Nearest measures from the caller's source pane.
+  public enum Order: UInt8, Sendable, Equatable, CaseIterable {
+    case first = 1
+    case last = 2
+    case nearest = 3
+  }
+
+  public var subject: Subject
+  public var applet: String?
+  public var owner: Owner?
+  public var title: String?
+  public var order: Order
+
+  public init(
+    subject: Subject, applet: String? = nil, owner: Owner? = nil, title: String? = nil,
+    order: Order = .first
+  ) {
+    self.subject = subject
+    self.applet = applet
+    self.owner = owner
+    self.title = title
+    self.order = order
+  }
+}
+
+extension ByteWriter {
+  mutating func put(find query: ScriptFindQuery) {
+    put(query.subject.rawValue)
+    put(optional: query.applet, limit: ScriptProtocol.maxKindBytes)
+    put(query.owner?.rawValue ?? 0)
+    put(optional: query.title, limit: ScriptProtocol.maxFindTitleBytes)
+    put(query.order.rawValue)
+  }
+}
+
+extension ByteReader {
+  mutating func find() throws -> ScriptFindQuery {
+    let subjectByte = try u8()
+
+    guard let subject = ScriptFindQuery.Subject(rawValue: subjectByte) else {
+      throw ScriptRetiredNames.unknownValue("a find subject", subjectByte)
+    }
+
+    let applet = try optionalString(limit: ScriptProtocol.maxKindBytes)
+    let ownerByte = try u8()
+
+    guard ownerByte == 0 || ScriptFindQuery.Owner(rawValue: ownerByte) != nil else {
+      throw ScriptRetiredNames.unknownValue("a find owner", ownerByte)
+    }
+
+    let title = try optionalString(limit: ScriptProtocol.maxFindTitleBytes)
+
+    guard title?.isEmpty != true else {
+      throw WireError.badValue("a find title is empty, which matches nothing")
+    }
+
+    let orderByte = try u8()
+
+    guard let order = ScriptFindQuery.Order(rawValue: orderByte) else {
+      throw ScriptRetiredNames.unknownValue("a find order", orderByte)
+    }
+
+    return ScriptFindQuery(
+      subject: subject, applet: applet, owner: ScriptFindQuery.Owner(rawValue: ownerByte),
+      title: title, order: order)
+  }
+}
+
 /// A host function call. Each case is one function, named on the wire by a 16-bit code that never
 /// changes meaning. A new function takes a new code and keeps the others.
 public enum ScriptCall: Equatable, Sendable {
   case postStatus(level: ScriptStatusLevel, text: String)
   case listWindows
-  case listPanes(window: UInt64)
+  /// The panes of a window, which an identity names. A window number names none.
+  case listPanes(window: String)
   case openPane(
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
     access: ScriptPaneAccess)
@@ -384,11 +451,14 @@ public enum ScriptCall: Equatable, Sendable {
   /// Frees a form's handle. A form still open closes as ended.
   case discardForm(form: UInt64)
 
+  /// Finds the tabs or panes the caller may name, and answers with their identities.
+  case find(ScriptFindQuery)
+
   var code: UInt16 {
     switch self {
     case .postStatus: return 1
     case .listWindows: return 2
-    case .listPanes: return 3
+    case .listPanes: return 14
     case .openPane: return 4
     case .openTab: return 5
     case .send: return 6
@@ -399,6 +469,7 @@ public enum ScriptCall: Equatable, Sendable {
     case .openForm: return 11
     case .waitForm: return 12
     case .discardForm: return 13
+    case .find: return 15
     }
   }
 
@@ -417,7 +488,7 @@ public enum ScriptCall: Equatable, Sendable {
       break
 
     case .listPanes(let window):
-      body.put(id: window)
+      body.put(string: window, limit: ScriptProtocol.maxIdentityTextBytes)
 
     case .openPane(let kind, let beside, let axis, let directory, let access):
       body.put(string: kind, limit: ScriptProtocol.maxKindBytes)
@@ -468,6 +539,9 @@ public enum ScriptCall: Equatable, Sendable {
 
     case .waitForm(let form), .discardForm(let form):
       body.put(id: form)
+
+    case .find(let query):
+      body.put(find: query)
     }
   }
 
@@ -491,12 +565,15 @@ public enum ScriptCall: Equatable, Sendable {
     case 2:
       return .listWindows
 
-    case 3:
-      return .listPanes(window: try reader.id())
+    case 14:
+      return .listPanes(window: try reader.string(limit: ScriptProtocol.maxIdentityTextBytes))
+
+    case 15:
+      return .find(try reader.find())
 
     case 4:
       let kind = try reader.string(limit: ScriptProtocol.maxKindBytes)
-      let beside = try reader.target()
+      let beside = try reader.target(retired: retired)
       let axisByte = try reader.u8()
 
       guard axisByte == 0 || ScriptAxis(rawValue: axisByte) != nil else {
@@ -516,11 +593,11 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 5:
       return .openTab(
-        pane: try reader.target(),
+        pane: try reader.target(retired: retired),
         directory: try reader.optionalString(limit: ScriptProtocol.maxDirectoryBytes))
 
     case 6:
-      let pane = try reader.target()
+      let pane = try reader.target(retired: retired)
       let name = try reader.string(limit: ScriptProtocol.maxFileNameBytes)
       // The content is the rest of the body by design. Its size is the field's own bound.
       let content = reader.rest()
@@ -532,7 +609,7 @@ public enum ScriptCall: Equatable, Sendable {
       return .send(pane: pane, name: name, content: content)
 
     case 7:
-      let pane = try reader.target()
+      let pane = try reader.target(retired: retired)
       let type = try reader.string(limit: ScriptProtocol.maxKindBytes)
       let major = try reader.u32()
       let minor = try reader.u32()
@@ -552,7 +629,7 @@ public enum ScriptCall: Equatable, Sendable {
         arguments: arguments)
 
     case 8:
-      let pane = try reader.target()
+      let pane = try reader.target(retired: retired)
       let layout = try reader.json(limit: ScriptProtocol.maxLayoutBytes, what: "the layout is")
 
       return .requestLayout(pane: pane, layout: layout)

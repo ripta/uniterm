@@ -482,3 +482,13 @@ final class WindowEntryView: NSView {
     if window != nil, sizeOnEntry == nil { sizeOnEntry = frame.size }
   }
 }
+
+/// Every tab of a fake belongs to whoever asks, until a test gives tabs owners. Then a program's
+/// scope is the tabs it owns, as a browser's is.
+extension FakeApplet: TabScoping {
+  func tabScope(of caller: CaptureCaller) -> Set<AppletTabID> {
+    guard !tabOwners.isEmpty, let identity = caller.identity else { return Set(tabIDs) }
+
+    return Set(tabOwners.filter { $0.value == identity }.keys)
+  }
+}

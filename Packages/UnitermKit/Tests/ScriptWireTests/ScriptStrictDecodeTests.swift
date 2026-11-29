@@ -279,7 +279,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
   }
 
   /// Catches a retired tag that is read, or one that is refused without its name. Each entry of
-  /// the shipped table is sent as a message. The table is empty today, so the second half of the
+  /// the shipped table is sent as a message. The second half of the
   /// test builds a table of its own to prove the refusal itself, and it fails when the mechanism
   /// stops naming what it retires.
   func testEveryRetiredNameIsRefusedByNameAndTheMechanismWorks() throws {
@@ -313,6 +313,24 @@ final class ScriptStrictDecodeTests: XCTestCase {
         XCTAssertTrue(self.text($0).contains("\"\(retired.name)\""))
       }
     }
+
+    for retired in shipped.targets {
+      var body = ByteWriter()
+      body.put(UInt32(1))
+      body.put(UInt16(5))
+      body.put(retired.tag)
+      body.put(string: "x", limit: 8)
+
+      XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: body.bytes)) {
+        let said = self.text($0)
+
+        XCTAssertTrue(said.contains(retired.name), said)
+        XCTAssertTrue(said.contains("retired"), said)
+        XCTAssertTrue(said.contains("find-tabs"), said)
+      }
+    }
+
+    XCTAssertEqual(Set(shipped.targets.map(\.tag)), [0, 1], "a window number and nearest")
 
     let synthetic = ScriptRetiredNames(
       messages: [

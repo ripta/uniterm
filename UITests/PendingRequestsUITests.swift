@@ -31,7 +31,7 @@ final class PendingRequestsUITests: UnitermUITestCase {
       (import uniterm)
 
       (def made
-        (uniterm/open-pane :terminal {:own-window true} :control :remote-controlled))
+        (uniterm/open-pane :terminal :own-window :control :remote-controlled))
       (def windows (uniterm/list-windows))
 
       (print "opened " (length windows))

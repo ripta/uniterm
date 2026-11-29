@@ -46,14 +46,13 @@ final class ScriptRunUITests: UnitermUITestCase {
       (import uniterm)
 
       (def windows (uniterm/list-windows))
-      (def window ((windows 0) :window))
-      (def panes (uniterm/list-panes (windows 0)))
-      (def made (uniterm/open-pane :terminal {:window window :pane ((panes 0) :pane)}))
+      (def panes (uniterm/list-panes ((windows 0) :window-id)))
+      (def made (uniterm/open-pane :terminal ((panes 0) :pane-id)))
 
       (uniterm/post-status :info "status from a ui test script")
       (print "windows " (length windows))
       (print "panes " (length panes))
-      (print "opened " (made :pane))
+      (print "opened " (string/has-prefix? "p:" (made :pane-id)))
       (print "args " (string/join (slice (dyn :args) 1) " "))
       """, to: fixture)
 
@@ -88,7 +87,7 @@ final class ScriptRunUITests: UnitermUITestCase {
 
     XCTAssertEqual(
       printed.split(separator: "\n").map(String.init),
-      ["windows 1", "panes 1", "opened 2", "args one two"])
+      ["windows 1", "panes 1", "opened true", "args one two"])
 
     XCTAssertTrue(window.groups["pane-2"].appears(timeout: 10), "the pane never opened")
 

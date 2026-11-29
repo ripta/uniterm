@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-26
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -22,7 +22,7 @@
   which named the anchor, and its omitted `tab`, which named the selected tab.
 - UTERM-028, UTERM-055 — each says it adds nothing to the exec hello. The hello now carries the driver's pane identity,
   and the exec wire carries the find query.
-- ADR-02 — needs the amendment in "Tab identities are never reused".
+- ADR-02 — carries the amendment in "Tab identities are never reused". Amended 2026-11-28; see Decision Log.
 - ADR-16 (proposed) — its Consequences say "Listing places does not say who made them". The owner field in the pane
   listing changes that.
 - UTERM-004, UTERM-061 — the `{:nearest kind}` target comes from UTERM-004's nearest rule. UTERM-061 says that if it
@@ -81,10 +81,11 @@ Decision: commands take only an identity. A program gets one in two more ways, b
   lifetime.
 - A query that returns tab identities, searching only the tabs within the caller's reach, in any applet. It filters by
   applet type, by owner, which is the caller, another program, or the user, and by title. It orders by first, last, or
-  nearest by the shared nearest-pane metric. For example: `(first (find-tabs {:applet :browser :mine true :nearest
-  true}))`.
+  nearest by the shared nearest-pane metric. For example: `(first (find-tabs {:applet :browser :owner :me :order
+  :nearest}))`.
 
-The pane listing says who owns each tab. The user chose this on 2026-11-26. (addition)
+The pane listing says who owns each tab. The user chose this on 2026-11-26, and changed the example on 2026-11-28.
+(addition)
 
 Rationale: a selector inside a command resolves when the command arrives, after the user may have opened or closed
 tabs. Finding first and then naming fixes the target when the program chose it.
@@ -258,7 +259,7 @@ None.
 
 ### M1: Programs name their targets
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Every program command to a pane or a tab names it, in every applet, and a command naming none is refused
 - Every operation that opens or fills a pane or a tab answers with its identity, including `send`. A place made after
@@ -289,14 +290,37 @@ None.
 - A window is named by an opaque identity too, `list-panes` included, and an old program's window number is refused by
   name
 - A layout body or exec frame that carries today's numeric `pane` or `window` key is refused by name
-- A pane capture (`"of":"pane"`) names a pane and no tab, and one that names a tab is refused by name. A content or
-  full-page capture that names no tab is refused by name
+- The capture-call half of this rule moves to the milestone that builds the capture calls. A pane capture
+  (`"of":"pane"`) names a pane and no tab, and one that names a tab is refused by name. A content or full-page capture
+  that names no tab is refused by name. UTERM-054 M5 builds the ScriptWire capture call, and UTERM-055 builds the exec
+  capture frame. M1 builds what they rest on: a command to an applet with tabs names a tab, and a command that acts on
+  the pane as a whole, such as the browser's `open`, names the pane. Amended 2026-11-28; see Decision Log.
 - A driver's `command` naming its own pane carries `applet` and `schema`, and a value that differs from the hello's is
   refused by name
 - The title filter matches only titles the caller may see
 - A driver's pane results include its own pane after Disconnect, as its tab results do
 - A disconnected pane the caller may address keeps its own refusal text, since it reveals nothing the caller lacks
 - ADR-02 carries the amendment the user approved on 2026-11-27
+
+**As built:**
+
+- An identity is a letter for the kind of place and 128 random bits, kept in a table the window set owns. It encodes no
+  number, so a program cannot read a window or a pane out of it. See the Decision Log for why it is not a counter.
+- The find query is spelled with `:owner` and `:order`, as the user settled. The booleans `:mine`, `:nearest`, and `:last`
+  are refused by name. See the Decision Log.
+- The find query's pane results use the caller's reach, the same filter the other calls apply. The user's own opens
+  keep the filter that leaves out the panes in a controller's group. See the Decision Log.
+- A command's reply is rewritten only where it names a tab by the applet's own ID. The browser's `open` answers with the
+  tab, pane, and window identities. No other reply gains keys. The viewers' answers are UTERM-062's.
+- The check on a retired viewer tab identity holds for the one-tab viewers through the same host path as every other
+  tab. Viewer tabs beyond one wait for UTERM-062.
+- The own-tab alias is refused by name for an external program and for a call that takes a pane. Its positive path, which
+  needs a live session root, has no package test here.
+- The browser's `tab` argument is removed. See the Decision Log.
+- A driver's `layout` frame is refused by name when its body does not place the driver's own pane.
+- The UI test scripts moved to identities, and read the new panes from the screen, since a program can no longer print a
+  pane's number. They were built with `build-for-testing` and not run.
+- Closed the exec first-layout bug, `20261127-exec-driver-cannot-name-its-pane-for-a-first-layout`.
 
 ## Decision Log
 
@@ -334,6 +358,58 @@ None.
   amendment text still waits for the user's approval, and M1 waits with it.
 - 2026-11-27: The user approved the ADR-02 amendment text. M1 applies it.
 - 2026-11-27: Scheduled as M1 in queue.md, after UTERM-069 M1-M2 and before UTERM-019 M1-M2.
+- 2026-11-28: identity form: a letter for the kind of place and 128 random bits in hex, mapped to
+  the place by a table per launch, in place of the planned `t:<epoch>.<serial>`. A counter in an identity lets a program
+  build the next one from parts, which "Identities are opaque" forbids. A random identity also needs no epoch to tell
+  launches apart, since an earlier launch's text is not in the table. The identity of a closed pane or window is
+  dropped from the table. Non-reuse holds by 128 bits of randomness, not by construction, and the table redraws a value
+  it already holds. If wrong: swap the draw in the table for a counter. (autonomous)
+- 2026-11-28: Find query spelling, first built. The user's example then read `:mine true :nearest true`, and it worked
+  as written, with `:owner` and `:last true` added for what two booleans cannot say. A `**Pending override:**` line
+  recommended `:owner` and `:order`. The user settled it in the entry below. Two Janet functions, `find-tabs` and
+  `find-panes`, share one wire call, and the exec wire spells the same query in JSON keys `owner` and `order`.
+  (autonomous)
+- 2026-11-28: alias convention: an alias is the keyword `:own-` and the kind of place, as in
+  `:own-tab` and `:own-window`, passed where an identity goes. UTERM-069's `{:own-window true}` struct is retired in
+  place, and its wire tag 2 is kept. The struct form is refused by name, with the other retired target structs. The
+  exec wire has no alias, and an `own-` text there is refused by name. (autonomous)
+- 2026-11-28: reach versus the user's walk: the find query keeps the panes the caller may address
+  by authority, which is the filter "How a program gets a pane's identity" names. The user's own opens keep the filter
+  that leaves out the panes in a controller's group, since a controller's panes are not where the user's file lands.
+  The two filters answer different questions, so they stay apart. If wrong: one shared filter would let a script's
+  nearest search land in the user's panes or the reverse. (autonomous)
+- 2026-11-28: tab scope for applets with neither a tab-scope rule nor tab owners: a pane the
+  caller's group owns gives the caller all its tabs, and any other pane gives none. A terminal and the REPL answer by
+  their own rule, and the browser answers by its tab owners. UTERM-062's per-tab owners for the viewers replace this
+  fallback. (autonomous)
+- 2026-11-28: commands to an applet with tabs: an applet that conforms to the tab-opening
+  contract is commanded through a tab. A command whose schema says it acts on the pane, which only the browser's `open`
+  does, is sent to the pane. An applet with one tab takes either. A mismatch is refused by name with the same error kind
+  for every applet. A place that is not open and one the caller may not reach answer with one text on both wires, and a
+  tab outside the caller's scope answers as not open, in place of the browser's own not-owned refusal. (autonomous)
+- 2026-11-28: Amended "M1" of this proposal, the pane-capture check. It said: "A pane capture (`"of":"pane"`) names a
+  pane and no tab, and one that names a tab is refused by name. A content or full-page capture that names no tab is
+  refused by name". No capture call exists in the code. UTERM-054 M5 builds the ScriptWire call and UTERM-055 builds the
+  exec frame, so the check moves with them. Their milestones must carry it. The coordinator carries the text to them,
+  since this milestone may edit only this proposal. (autonomous)
+- 2026-11-28: Amended "Impacts", the ADR-02 line. It said ADR-02 "needs the amendment in 'Tab identities are never
+  reused'". M1 applied the text the user approved on 2026-11-27, as a paragraph in ADR-02's Decision and a line in its
+  Amendments. ADR-02 still holds its Decision and Rationale in the older form. The rewrite into principles with handles
+  waits, since the user approved only the added paragraph, and a rewrite of the accepted ADR's text needs the user's
+  review. (autonomous)
+- 2026-11-28: Marked the frozen proposals this work supersedes in part: UTERM-004, for the `{:nearest kind}` target, and
+  UTERM-069, for the `{:own-window true}` form. UTERM-063 needs nothing, since its retired-name mechanism is unchanged.
+  UTERM-018, UTERM-054, and UTERM-055 were amended in place. (autonomous)
+- 2026-11-28: The browser's `tab` argument, which took the applet's own tab text, is removed from its schema, with the
+  branch that read it. A program names a tab by identity, in a script's target or a driver's `tab-id`, and the window
+  resolves it. No program is handed the applet's tab text any more. (autonomous)
+- 2026-11-28: A driver's `layout` frame that does not place the driver's own pane is refused by name, before the tree's
+  own rule for a first layout. The check "A `command` or `layout` frame that names no pane is refused" holds as
+  written. (autonomous)
+- 2026-11-28: The user replaced the find query's booleans with `:owner` (`:me`, `:other`, or `:user`) and `:order`
+  (`:first`, `:last`, or `:nearest`), as the pending override recommended. The example now reads
+  `(first (find-tabs {:applet :browser :owner :me :order :nearest}))`. The shim refuses `:mine`, `:nearest`, and `:last`
+  by name, with text that names the replacement.
 
 ## References
 
@@ -341,3 +417,4 @@ None.
 - [ADR-16](../adr/ADR-16-a-program-can-name-what-it-made.md) (proposed): a program can name what it made
 - UTERM-062: "What a program addresses in a viewer pane"
 - UTERM-063: wires at version 0
+- [Scripting conventions](../../docs/scripting.md)

@@ -252,7 +252,7 @@ final class ControllerConsentTests: XCTestCase {
   // MARK: Browser powers
 
   private static let browserCommand = """
-    (def pane {:window 1 :pane 1})
+    (def pane "p:1")
     (print (get (protect (uniterm/send-command pane :fixture-slides 0 :status)) 0))
     """
 

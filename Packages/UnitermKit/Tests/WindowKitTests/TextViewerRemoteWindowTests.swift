@@ -195,8 +195,16 @@ final class TextViewerRemoteWindowTests: XCTestCase {
 
     XCTAssertEqual(
       try fixture.scripting.send(
-        to: reference, file: file, caller: fixture.caller(controller, pane)),
-      .null)
+        to: fixture.windows.target(reference), file: file,
+        caller: fixture.caller(controller, pane)),
+      .record([
+        "window-id": .string(fixture.windows.windowIdentity(controller.scriptWindowID)),
+        "pane-id": .string(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)),
+        "tab-id": .string(
+          fixture.windows.placeIdentities.tab(
+            try XCTUnwrap(controller.paneArea.applet(for: pane)).publishedTabs.selected, in: pane,
+            of: controller.scriptWindowID)),
+      ]))
 
     var text = ""
 
@@ -228,18 +236,19 @@ final class TextViewerRemoteWindowTests: XCTestCase {
       let opened = await settled("the open") {
         try await fixture.scripting.openPane(
           kind: "text-viewer",
-          beside: .pane(
+          beside: fixture.windows.target(
             ScriptPaneReference(window: controller.scriptWindowID, pane: first.rawValue)),
           axis: .row, directory: nil, access: .remoteControlled, caller: caller)
       }
 
-      guard case .record(let fields)? = try opened?.get(), case .integer(let id)? = fields["pane"]
+      guard case .record(let fields)? = try opened?.get(),
+        let id = fixture.windows.pane(of: fields["pane-id"])
       else { return XCTFail("the open did not name a pane") }
 
       let viewer = try XCTUnwrap(
-        controller.paneArea.applet(for: NodeID(rawValue: id)) as? TextViewerApplet)
-      let target = ScriptTarget.pane(
-        ScriptPaneReference(window: controller.scriptWindowID, pane: id))
+        controller.paneArea.applet(for: id) as? TextViewerApplet)
+      let target = fixture.windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: id.rawValue))
 
       let shown = await settled("the show") {
         try await fixture.scripting.sendCommand(

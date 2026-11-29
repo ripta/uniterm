@@ -49,8 +49,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The ID scripts name this window by. The set that opened the window assigns it.
   public internal(set) var scriptWindowID: UInt64 = 0
 
-  /// The numbers scripts name this window's tabs by.
-  var scriptTabNumbers = ScriptTabNumbers()
+  /// The identities programs name places by. The set that opened the window shares its own, so an
+  /// identity names the same place in every window.
+  var placeIdentities = PlaceIdentities()
 
   private struct HostEntry {
     weak var applet: (any Applet)?
@@ -1215,7 +1216,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     askerPaneClosed(pane)
     applet.close()
     paneControls.forget(pane)
-    scriptTabNumbers.forget(pane: pane)
+    placeIdentities.forget(pane: pane, in: scriptWindowID)
     sessionTabs = sessionTabs.filter { $0.value.pane != pane }
     statusCenter.paneClosed(id: pane.rawValue)
     refreshControlMarks()
@@ -1238,7 +1239,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     askerPaneClosed(pane)
     applet.close()
     paneControls.forget(pane)
-    scriptTabNumbers.forget(pane: pane)
+    placeIdentities.forget(pane: pane, in: scriptWindowID)
     sessionTabs = sessionTabs.filter { $0.value.pane != pane }
     statusCenter.paneClosed(id: pane.rawValue)
     refreshControlMarks()

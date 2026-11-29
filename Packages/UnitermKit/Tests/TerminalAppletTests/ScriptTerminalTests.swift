@@ -29,6 +29,12 @@ final class ScriptTerminalTests: XCTestCase {
     testDefaults.discard()
   }
 
+  /// The target that names a pane of the set, by the identity the set gives it.
+  private func target(_ pane: ScriptPaneReference) -> ScriptTarget {
+    .place(
+      windows!.placeIdentities.pane(NodeID(rawValue: pane.pane), in: pane.window))
+  }
+
   private var caller = ScriptCaller(connection: 1, window: 0, pane: NodeID(rawValue: 0))
 
   private func scripting(engine: FakeEngine) throws
@@ -91,19 +97,17 @@ final class ScriptTerminalTests: XCTestCase {
     let (scripting, pane, applet) = try scripting(engine: engine)
 
     let reply = try await scripting.openTab(
-      pane: .pane(pane), directory: "/synthetic/tab", caller: caller)
+      pane: target(pane), directory: "/synthetic/tab", caller: caller)
 
     XCTAssertEqual(
       engine.sessions.map { $0.launch.workingDirectory }, [NSHomeDirectory(), "/synthetic/tab"])
     XCTAssertEqual(applet.tabCount, 2)
 
-    guard case .record(let fields) = reply, case .integer(let number)? = fields["tab"] else {
-      return XCTFail("the reply is not a tab reference: \(reply)")
-    }
+    guard case .record(let fields) = reply, case .string(let identity)? = fields["tab-id"],
+      case .tab(_, _, let tab)? = windows?.placeIdentities.place(of: identity)
+    else { return XCTFail("the reply does not name a tab: \(reply)") }
 
-    let controller = try XCTUnwrap(windows?.controller(forScriptWindow: pane.window))
-
-    XCTAssertEqual(controller.scriptTabNumbers.tab(for: number), applet.publishedTabs.selected)
+    XCTAssertEqual(tab, applet.publishedTabs.selected)
   }
 
   /// Catches a tab that starts in the working directory of whatever runs the script. With no
@@ -117,7 +121,7 @@ final class ScriptTerminalTests: XCTestCase {
 
     XCTAssertEqual(applet.currentDirectory, "/synthetic/reported")
 
-    _ = try await scripting.openTab(pane: .pane(pane), directory: nil, caller: caller)
+    _ = try await scripting.openTab(pane: target(pane), directory: nil, caller: caller)
 
     XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")
     XCTAssertNotEqual(
@@ -142,7 +146,7 @@ final class ScriptTerminalTests: XCTestCase {
     XCTAssertEqual(applet.tabCount, 1)
 
     do {
-      _ = try await scripting.openTab(pane: .pane(programPane), directory: nil, caller: caller)
+      _ = try await scripting.openTab(pane: target(programPane), directory: nil, caller: caller)
       XCTFail("a program terminal opened a tab")
     } catch let error as ScriptCallError {
       XCTAssertEqual(error.kind, .refused)
@@ -163,7 +167,7 @@ final class ScriptTerminalTests: XCTestCase {
     XCTAssertTrue(owner is any InputOwning)
 
     do {
-      _ = try scripting.prepareSend(to: .pane(pane), caller: caller)
+      _ = try scripting.prepareSend(to: target(pane), caller: caller)
       XCTFail("a send to a terminal was prepared")
     } catch let error as ScriptCallError {
       XCTAssertEqual(error.kind, .refused)
@@ -181,7 +185,7 @@ final class ScriptTerminalTests: XCTestCase {
     engine.sessions[0].onEvent?(.workingDirectoryChanged("/synthetic/reported"))
 
     _ = try await scripting.openPane(
-      kind: "terminal", beside: .pane(pane), axis: nil, directory: nil, access: .disconnected,
+      kind: "terminal", beside: target(pane), axis: nil, directory: nil, access: .disconnected,
       caller: caller)
 
     XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")

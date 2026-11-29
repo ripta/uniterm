@@ -960,7 +960,8 @@ final class ReplAppletTests: XCTestCase {
     XCTAssertTrue((controller.paneArea.applet(for: pane) as Any) is any InputOwning)
 
     do {
-      _ = try scripting.prepareSend(to: .pane(reference), caller: caller)
+      _ = try scripting.prepareSend(
+        to: .place(set.placeIdentities.pane(pane, in: reference.window)), caller: caller)
       XCTFail("a send to a REPL pane was prepared")
     } catch let error as ScriptCallError {
       XCTAssertEqual(error.kind, .refused)

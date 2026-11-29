@@ -1,9 +1,9 @@
 (import uniterm)
 
-(def tab (uniterm/open-tab {:window 7 :pane 1}))
+(def tab (uniterm/open-tab "p:1"))
 
-(assert (= (tab :window) 7) "the tab names its window")
-(assert (= (tab :pane) 1) "the tab names its pane")
-(assert (= (tab :tab) 5) "the tab has its own number")
+(assert (= (tab :window-id) "w:7") "the tab names its window")
+(assert (= (tab :pane-id) "p:1@7") "the tab names its pane")
+(assert (= (tab :tab-id) "t:5") "the tab has its own identity")
 
-(uniterm/open-tab {:window 7 :pane 1} :directory "/synthetic/tab")
+(uniterm/open-tab "p:1" :directory "/synthetic/tab")

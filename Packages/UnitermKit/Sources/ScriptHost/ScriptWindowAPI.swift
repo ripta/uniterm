@@ -123,8 +123,9 @@ public struct FormRequester: Equatable, Sendable {
 ///
 /// Every function that names a target checks the caller's authority over it. A caller reaches only
 /// its own window. It may address its own pane while that pane is remote-controlled, and the
-/// members of groups it owns while they are. A target outside that scope throws `notFound`, the
-/// same as one that is not open, so it gives away no data. A caller whose own pane is
+/// members of groups it owns while they are. A call that acts on a tab also needs the tab to be in
+/// the caller's tab scope. A target outside that scope throws the same `notFound` as one that is
+/// not open, with the same text, so it gives away no data. A caller whose own pane is
 /// disconnected and that owns no group gets a refusal that says how the user enables the pane. A
 /// caller that owns a group is not refused that way. It keeps its remote-controlled members, and a
 /// target outside its scope is not found.
@@ -133,10 +134,16 @@ public protocol ScriptWindowAPI: AnyObject {
   /// The caller's own window, with the pane it acts for and that pane's control.
   func listWindows(caller: ScriptCaller) throws -> ScriptValue
 
-  /// The panes of the caller's window that the caller may address, or nil for any other window.
-  /// A pane whose source is a user's file outside `access` is listed with no title, tab title, or
-  /// directory, since each can come from the file.
-  func listPanes(window: UInt64, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue
+  /// The panes of the caller's window that the caller may address, or nil for any other window. The
+  /// window is an identity. A pane whose source is a user's file outside `access` is listed with
+  /// no title, tab title, or directory, since each can come from the file.
+  func listPanes(window: String, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue
+
+  /// Finds the tabs or panes the caller may name, and answers with their identities. A tab result
+  /// is a tab within the caller's tab scope, and a pane result is a pane the caller may address
+  /// at pane level. A title the caller may not see matches nothing.
+  func find(_ query: ScriptFindQuery, caller: ScriptCaller, access: ReadAccess) throws
+    -> ScriptValue
 
   /// Splits `beside` and starts the applet `kind` in the new pane, in the caller's group. The
   /// directory is where the new pane starts, or nil for the one the pane beside it reports. The
@@ -173,9 +180,10 @@ public protocol ScriptWindowAPI: AnyObject {
   /// behind. The answer names the pane `send` then takes.
   func prepareSend(to target: ScriptTarget, caller: ScriptCaller) throws -> ScriptPaneReference
 
-  /// Hands a file the app wrote to the pane's applet, which reads it like any file it opens. The
-  /// host calls it right after `prepareSend`, with nothing suspended between them.
-  func send(to pane: ScriptPaneReference, file: URL, caller: ScriptCaller) throws -> ScriptValue
+  /// Hands a file the app wrote to the applet of the target, which reads it like any file it
+  /// opens. The host calls it right after `prepareSend`, with nothing suspended between them. The
+  /// answer names the pane and tab the content fills.
+  func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws -> ScriptValue
 
   /// Sends one applet command to a pane through the window's shared dispatch, and returns the
   /// applet's reply. The arguments are JSON text. The command waits its turn in the queue, and
@@ -211,11 +219,11 @@ public protocol ScriptWindowAPI: AnyObject {
   ///
   /// `resolved` runs once, on the main actor, when the form ends, and never from inside this call.
   /// A requester that has an open form, and a pane that holds as many forms as it may, throw
-  /// `busy`. Nothing changes then.
+  /// `busy`. Nothing changes then. The answer names the pane and tab the form fills.
   func openForm(
     _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
     resolved: @escaping @MainActor (FormOutcome) -> Void
-  ) throws
+  ) throws -> ScriptValue
 
   /// Shows the first form of a program that has no window, which is its first pane. The form lands
   /// where any open with no origin pane lands: beside the focused pane of the window that was key
@@ -228,7 +236,7 @@ public protocol ScriptWindowAPI: AnyObject {
     _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
-  ) async throws
+  ) async throws -> ScriptValue
 
   /// The requester let go of its form. A form still open ends with nothing submitted, and its tab
   /// stays and says so until the requester's next form reuses it or the user closes it.

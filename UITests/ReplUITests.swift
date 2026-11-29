@@ -143,7 +143,7 @@ final class ReplUITests: UnitermUITestCase {
       waitFor(message, timeout: 20) { $0.contains("hi from the repl") },
       "the status bar never showed the REPL's message")
 
-    app.typeText("(length (uniterm/list-panes (first (uniterm/list-windows))))\n")
+    app.typeText("(length (uniterm/list-panes ((first (uniterm/list-windows)) :window-id)))\n")
     XCTAssertTrue(
       waitFor(terminal, timeout: 20) { self.hasLine("1", in: $0) },
       "the listing through the host API never printed")
@@ -270,8 +270,8 @@ final class ReplUITests: UnitermUITestCase {
 
   /// Catches a history that does not survive close and undo, a restore that runs a saved line, and
   /// a restored REPL that cannot recall. The user enables the REPL's pane, and the first line opens
-  /// a pane beside it through the host API. A repeat would make a fourth. After Cmd-W and Cmd-Shift-T the REPL is back with a fresh helper,
-  /// no pane was opened again, and Up Arrow recalls the newest line.
+  /// a pane beside it through the host API. A repeat would make a fourth. After Cmd-W and Cmd-Shift-T the
+  /// REPL is back with a fresh helper, no pane was opened again, and Up Arrow recalls the newest line.
   func testHistorySurvivesCloseAndUndoWithoutRunningAgain() throws {
     let app = launchApp()
     let (window, terminal) = openRepl(in: app)
@@ -280,7 +280,7 @@ final class ReplUITests: UnitermUITestCase {
     terminal.click()
 
     app.typeText(
-      "(uniterm/open-pane :text-viewer (first (uniterm/list-panes (first (uniterm/list-windows)))))\n"
+      "(uniterm/open-pane :text-viewer ((first (uniterm/list-panes ((first (uniterm/list-windows)) :window-id))) :pane-id))\n"
     )
     XCTAssertTrue(waitForPaneCount(3, in: window), "the script's pane never opened")
 
@@ -312,7 +312,7 @@ final class ReplUITests: UnitermUITestCase {
     // The editor draws one row and scrolls it to keep the cursor at the line's end. A pane
     // narrower than the recalled line shows its tail, so the check looks for the tail.
     XCTAssertTrue(
-      waitFor(restored, timeout: 20) { $0.contains("windows)))))") },
+      waitFor(restored, timeout: 20) { $0.contains(":pane-id))") },
       "Up Arrow did not recall the older line")
     XCTAssertTrue(waitForPaneCount(3, in: window), "recalling a line ran it")
   }

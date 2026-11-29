@@ -3,6 +3,7 @@ import AppletKit
 import DefaultsTestSupport
 import PaneModel
 import Preferences
+import ProcessInspection
 import ScriptHost
 import ScriptWire
 import XCTest
@@ -139,8 +140,34 @@ final class ScriptingFixture {
   }
 
   func listPanes(window: UInt64, as who: ScriptCaller? = nil) throws -> ScriptValue {
-    try scripting.listPanes(window: window, caller: who ?? caller)
+    try scripting.listPanes(window: windowIdentity(window), caller: who ?? caller)
   }
+
+  /// The identity a program names a window by. A window number that is not open has one too, which
+  /// names nothing.
+  func windowIdentity(_ window: UInt64) -> String { windows.windowIdentity(window) }
+
+  /// The target that names a pane, by the identity the set gives it.
+  func target(_ pane: ScriptPaneReference) -> ScriptTarget { windows.target(pane) }
+
+  /// A layout leaf that names a pane already open, by its identity. The pane is in the caller's
+  /// window unless a test names another.
+  func leaf(_ pane: NodeID, in window: UInt64? = nil) -> String {
+    let identity = windows.paneIdentity(pane, in: window ?? caller.window ?? 0)
+
+    return #"{"pane-id":"\#(identity)"}"#
+  }
+
+  /// The target that names a tab of a pane.
+  func target(_ pane: ScriptPaneReference, tab: AppletTabID) -> ScriptTarget {
+    windows.target(window: pane.window, pane: NodeID(rawValue: pane.pane), tab: tab)
+  }
+
+  /// The pane an identity in a reply names, or nil for one that names no pane.
+  func pane(of identity: ScriptValue?) -> NodeID? { windows.pane(of: identity) }
+
+  /// The tab an identity in a reply names, or nil for one that names no tab.
+  func tab(of identity: ScriptValue?) -> AppletTabID? { windows.tab(of: identity) }
 
   func openPane(
     kind: String, beside: ScriptPaneReference, axis: ScriptAxis?, directory: String?,
@@ -148,7 +175,7 @@ final class ScriptingFixture {
     stillAllowed: @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     try await openPane(
-      kind: kind, target: .pane(beside), axis: axis, directory: directory, access: access, as: who,
+      kind: kind, target: target(beside), axis: axis, directory: directory, access: access, as: who,
       stillAllowed: stillAllowed)
   }
 
@@ -167,20 +194,31 @@ final class ScriptingFixture {
     stillAllowed: @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     try await scripting.openTab(
-      pane: .pane(pane), directory: directory, caller: who ?? caller, stillAllowed: stillAllowed)
+      pane: target(pane), directory: directory, caller: who ?? caller, stillAllowed: stillAllowed)
   }
 
   @discardableResult
   func prepareSend(to pane: ScriptPaneReference, as who: ScriptCaller? = nil) throws
     -> ScriptPaneReference
   {
-    try scripting.prepareSend(to: .pane(pane), caller: who ?? caller)
+    try scripting.prepareSend(to: sendTarget(pane), caller: who ?? caller)
   }
 
   func send(to pane: ScriptPaneReference, file: URL, as who: ScriptCaller? = nil) throws
     -> ScriptValue
   {
-    try scripting.send(to: pane, file: file, caller: who ?? caller)
+    try scripting.send(to: sendTarget(pane), file: file, caller: who ?? caller)
+  }
+
+  /// What a send names. An applet with tabs is sent to through its selected tab, and any other
+  /// through its pane.
+  private func sendTarget(_ pane: ScriptPaneReference) -> ScriptTarget {
+    guard let controller = windows.controller(forScriptWindow: pane.window),
+      let applet = controller.paneArea.applet(for: NodeID(rawValue: pane.pane)),
+      applet is any TabOpening
+    else { return target(pane) }
+
+    return target(pane, tab: applet.publishedTabs.selected)
   }
 
   /// Opens a pane the caller owns, remote-controlled, beside `pane`, and returns its ID.
@@ -191,11 +229,11 @@ final class ScriptingFixture {
       kind: "terminal", beside: pane, axis: nil, directory: nil, access: .remoteControlled,
       as: who)
 
-    guard case .record(let fields) = reply, case .integer(let id)? = fields["pane"] else {
+    guard case .record(let fields) = reply, let owned = self.pane(of: fields["pane-id"]) else {
       throw ScriptCallError.failed("no pane in \(reply)")
     }
 
-    return NodeID(rawValue: id)
+    return owned
   }
 }
 
@@ -263,8 +301,10 @@ final class WindowScriptingTests: XCTestCase {
 
     let entry = try record(listed[0])
 
-    XCTAssertEqual(entry["window"], .integer(first.scriptWindowID))
-    XCTAssertEqual(entry["pane"], .integer(pane.pane))
+    XCTAssertEqual(entry["window-id"], .string(fixture.windowIdentity(first.scriptWindowID)))
+    XCTAssertEqual(fixture.pane(of: entry["pane-id"]), NodeID(rawValue: pane.pane))
+    XCTAssertNil(entry["window"], "a number rides under a key that now names an identity")
+    XCTAssertNil(entry["pane"])
     XCTAssertEqual(entry["control"], .string("remote-controlled"))
     XCTAssertEqual(entry["title"], .string("Synthetic first"))
     XCTAssertNotNil(entry["key"])
@@ -298,8 +338,9 @@ final class WindowScriptingTests: XCTestCase {
 
     let first = try record(panes[0])
 
-    XCTAssertEqual(first["pane"], .integer(pane.pane))
-    XCTAssertEqual(first["window"], .integer(pane.window))
+    XCTAssertEqual(fixture.pane(of: first["pane-id"]), NodeID(rawValue: pane.pane))
+    XCTAssertEqual(first["window-id"], .string(fixture.windowIdentity(pane.window)))
+    XCTAssertEqual(first["owner"], .string("user"))
     XCTAssertEqual(first["applet"], .string("fake"))
     XCTAssertEqual(first["control"], .string("remote-controlled"))
     XCTAssertEqual(first["title"], .string("Synthetic title"))
@@ -312,7 +353,8 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try record(tabs[1])["selected"], .bool(false))
 
     XCTAssertNil(try record(panes[1])["directory"])
-    XCTAssertEqual(try record(panes[1])["pane"], .integer(second.rawValue))
+    XCTAssertEqual(fixture.pane(of: try record(panes[1])["pane-id"]), second)
+    XCTAssertEqual(try record(panes[1])["owner"], .string("me"))
 
     let again = try array(try fixture.listPanes(window: pane.window))
     let againTabs = try array(try XCTUnwrap(try record(again[0])["tabs"]))
@@ -356,10 +398,13 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(fixture.choices.last, .dataViewer)
     XCTAssertEqual(controller.paneIDs.count, 2)
 
-    guard case .integer(let id)? = created["pane"] else { return XCTFail("no pane in \(created)") }
+    guard let id = fixture.pane(of: created["pane-id"]) else {
+      return XCTFail("no pane in \(created)")
+    }
 
-    XCTAssertTrue(controller.contains(pane: NodeID(rawValue: id)))
-    XCTAssertEqual(created["window"], .integer(pane.window))
+    XCTAssertTrue(controller.contains(pane: id))
+    XCTAssertEqual(created["window-id"], .string(fixture.windowIdentity(pane.window)))
+    XCTAssertNotNil(fixture.tab(of: created["tab-id"]), "the new pane names its first tab")
   }
 
   /// Catches a pane that starts in the working directory of whatever runs the script, or that
@@ -546,7 +591,7 @@ final class WindowScriptingTests: XCTestCase {
       return applet
     }
 
-    let (controller, pane) = try fixture.openWindow()
+    let (_, pane) = try fixture.openWindow()
     let applet = try XCTUnwrap(fixture.made.first)
 
     let named = try record(
@@ -555,16 +600,17 @@ final class WindowScriptingTests: XCTestCase {
 
     XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/tab", "/synthetic/pane"])
     XCTAssertEqual(applet.tabCount, 3)
-    XCTAssertEqual(named["window"], .integer(pane.window))
-    XCTAssertEqual(named["pane"], .integer(pane.pane))
+    XCTAssertEqual(named["window-id"], .string(fixture.windowIdentity(pane.window)))
+    XCTAssertEqual(fixture.pane(of: named["pane-id"]), NodeID(rawValue: pane.pane))
 
-    guard case .integer(let number)? = named["tab"], case .integer(let other)? = plain["tab"]
-    else { return XCTFail("a tab reference has no tab number") }
+    guard case .string(let first)? = named["tab-id"], case .string(let other)? = plain["tab-id"]
+    else { return XCTFail("a tab answer has no tab identity") }
 
-    XCTAssertNotEqual(number, other)
+    XCTAssertNotEqual(first, other)
     XCTAssertEqual(
-      controller.scriptTabNumbers.tab(for: number), applet.tabID(1),
-      "the first new tab's number names another tab")
+      fixture.tab(of: named["tab-id"]), applet.tabID(1),
+      "the first new tab's identity names another tab")
+    XCTAssertNil(named["tab"], "a number rides under a key that now names an identity")
   }
 
   /// Catches a tab whose start is left to the applet while the pane reports a directory. The host
@@ -642,7 +688,13 @@ final class WindowScriptingTests: XCTestCase {
     let file = URL(fileURLWithPath: "/private/synthetic/spool/report.csv")
 
     try fixture.prepareSend(to: pane)
-    XCTAssertEqual(try fixture.send(to: pane, file: file), .null)
+
+    guard case .record(let filled) = try fixture.send(to: pane, file: file) else {
+      return XCTFail("a send answered nothing")
+    }
+
+    XCTAssertEqual(fixture.pane(of: filled["pane-id"]), NodeID(rawValue: pane.pane))
+    XCTAssertEqual(fixture.tab(of: filled["tab-id"]), applet.tabID(0), "a send names its tab")
 
     XCTAssertEqual(applet.replacedSources.map(\.file), [file])
     XCTAssertEqual(applet.replacedSources.map(\.start), ["/synthetic/viewer"])
@@ -850,6 +902,144 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(fixture.made.count, made)
   }
 
+  // MARK: Find
+
+  /// Catches a find that returns a tab the caller's next command would refuse, a pane once for each
+  /// of its tabs, or a tab with no pane. The caller's pane holds a tab the user opened, and the
+  /// pane the caller made holds a tab it owns beside one the user opened. A tab result names its
+  /// pane and is within the caller's tab scope. A pane result is listed once.
+  func testFindReturnsTheTabsTheCallerMayNameAndEachPaneOnce() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      applet.tabCount = 2
+      applet.title = "Synthetic"
+      return applet
+    }
+
+    let (controller, pane) = try fixture.openWindow()
+    let source = try XCTUnwrap(fixture.made.first)
+    let owned = try await fixture.openOwned(beside: pane)
+    let member = try XCTUnwrap(controller.paneArea.applet(for: owned) as? FakeApplet)
+    let grant = AppletCaller(grant: "connection \(fixture.caller.connection)")
+
+    source.tabOwners = [source.tabID(0): AppletCaller(grant: "connection 99")]
+    member.tabOwners = [member.tabID(0): grant]
+
+    func tabs(_ query: ScriptFindQuery) throws -> [[String: ScriptValue]] {
+      try array(try fixture.scripting.find(query, caller: fixture.caller, access: .none))
+        .map { try record($0) }
+    }
+
+    let mine = try tabs(ScriptFindQuery(subject: .tabs))
+
+    XCTAssertFalse(
+      mine.contains { fixture.pane(of: $0["pane-id"]) == NodeID(rawValue: pane.pane) },
+      "a tab of the user's pane is outside the scope of a caller that runs in no tab of it")
+    XCTAssertEqual(mine.count, 1)
+    XCTAssertEqual(fixture.pane(of: mine[0]["pane-id"]), owned)
+    XCTAssertEqual(fixture.tab(of: mine[0]["tab-id"]), member.tabID(0))
+    XCTAssertEqual(mine[0]["owner"], .string("me"))
+    XCTAssertEqual(mine[0]["window-id"], .string(fixture.windowIdentity(pane.window)))
+
+    XCTAssertEqual(try tabs(ScriptFindQuery(subject: .tabs, owner: .user)).count, 0)
+    XCTAssertEqual(try tabs(ScriptFindQuery(subject: .tabs, owner: .otherProgram)).count, 0)
+    XCTAssertEqual(try tabs(ScriptFindQuery(subject: .tabs, applet: "viewer")).count, 0)
+    XCTAssertEqual(try tabs(ScriptFindQuery(subject: .tabs, title: "Synthetic")).count, 1)
+    XCTAssertEqual(try tabs(ScriptFindQuery(subject: .tabs, title: "nowhere")).count, 0)
+
+    let panes = try tabs(ScriptFindQuery(subject: .panes))
+
+    XCTAssertEqual(
+      panes.compactMap { fixture.pane(of: $0["pane-id"]) }.sorted { $0.rawValue < $1.rawValue },
+      [NodeID(rawValue: pane.pane), owned].sorted { $0.rawValue < $1.rawValue },
+      "each pane the caller may address is listed once, though one holds two tabs")
+    XCTAssertTrue(panes.allSatisfy { $0["tab-id"] == nil })
+  }
+
+  /// Catches a command that names a pane where an applet with tabs needs a tab, a command that acts
+  /// on a pane given a tab, and an own-tab alias that a program with no tab holds. Each is refused
+  /// by name before the applet hears of it.
+  func testAnAppletWithTabsIsCommandedThroughATabAndAnExternalProgramHasNoOwnTab() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      return applet
+    }
+
+    let (controller, pane) = try fixture.openWindow()
+    let owned = try await fixture.openOwned(beside: pane)
+    let ownedReference = ScriptPaneReference(window: pane.window, pane: owned.rawValue)
+
+    await assertError(.badArgument, "has tabs") {
+      _ = try fixture.scripting.prepareSend(
+        to: fixture.target(ownedReference), caller: fixture.caller)
+      return 0
+    }
+
+    await assertError(.refused, "takes a pane") {
+      try await fixture.scripting.openTab(pane: .ownTab, directory: nil, caller: fixture.caller)
+    }
+
+    let external = ScriptCaller(
+      connection: fixture.caller.connection, source: .external(window: pane.window))
+
+    await assertError(.refused, "no tab it can name") {
+      _ = try fixture.scripting.prepareSend(to: .ownTab, caller: external)
+      return 0
+    }
+
+    XCTAssertTrue(controller.paneIDs.contains(owned))
+  }
+
+  /// Catches an own-tab alias that names the wrong tab or none. A script that runs in the pane's
+  /// second tab names that tab by the alias, and a send through it fills that tab. Once the applet
+  /// scopes the caller's tabs to others, the same alias is refused as a place that is not open.
+  func testOwnTabResolvesToTheTabTheScriptRunsInAndStaysInsideTheScope() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.tabCount = 2
+      return applet
+    }
+
+    let (controller, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    let root = ProcessIdentity(pid: 4242, started: 1)
+    let source = NodeID(rawValue: pane.pane)
+
+    controller.sessionTabs[root] = (source, applet.tabID(1))
+
+    let caller = ScriptCaller(
+      connection: fixture.caller.connection, window: pane.window, pane: source, root: root)
+    let file = URL(fileURLWithPath: "/private/synthetic/spool/own.csv")
+
+    guard
+      case .record(let filled) = try fixture.scripting.send(
+        to: .ownTab, file: file, caller: caller)
+    else { return XCTFail("a send answered nothing") }
+
+    XCTAssertEqual(fixture.tab(of: filled["tab-id"]), applet.tabID(1))
+    XCTAssertEqual(fixture.pane(of: filled["pane-id"]), source)
+    XCTAssertEqual(applet.replacedSources.map(\.file), [file])
+
+    applet.tabOwners = [applet.tabID(0): AppletCaller(grant: "connection 99")]
+
+    await assertError(.notFound, "No place with that identity") {
+      _ = try fixture.scripting.prepareSend(to: .ownTab, caller: caller)
+      return 0
+    }
+
+    controller.sessionTabs[root] = nil
+
+    await assertError(.refused, "no tab it can name") {
+      _ = try fixture.scripting.prepareSend(to: .ownTab, caller: caller)
+      return 0
+    }
+  }
+
   // MARK: Reported text
 
   /// Catches program text that reaches a script with C1 controls or bidirectional overrides, which
@@ -883,10 +1073,10 @@ final class WindowScriptingTests: XCTestCase {
 
   // MARK: Stale references
 
-  /// Catches a reference from an earlier launch that lands on a pane of this one. Pane IDs restart
-  /// at the same numbers in every launch, so only the window ID can tell the launches apart. The
-  /// second launch holds a pane with the same number, and the old reference must still name nothing.
-  func testAReferenceFromAnEarlierLaunchResolvesToNothing() async throws {
+  /// Catches an identity from an earlier launch that lands on a pane of this one. Pane numbers
+  /// restart at the same values in every launch, so only the identity can tell the launches apart.
+  /// The second launch holds a pane with the same number, and the old identity must name nothing.
+  func testAnIdentityFromAnEarlierLaunchResolvesToNothing() async throws {
     let earlier = makeFixture(windowIDs: WindowIDSource(draw: { 0x1111 }))
     let later = makeFixture(windowIDs: WindowIDSource(draw: { 0x2222 }))
 
@@ -896,66 +1086,96 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(old.pane, current.pane, "the fixture must reuse the pane number")
     XCTAssertNotEqual(old.window, current.window)
 
+    let stale = earlier.target(old)
+
     await assertError(.notFound) {
-      try await later.openPane(kind: "terminal", beside: old, axis: nil, directory: nil)
+      try await later.scripting.openPane(
+        kind: "terminal", beside: stale, axis: nil, directory: nil, access: .disconnected,
+        caller: later.caller)
     }
 
     await assertError(.notFound) {
-      try await later.openTab(pane: old, directory: nil)
+      try await later.scripting.openTab(pane: stale, directory: nil, caller: later.caller)
     }
 
     await assertError(.notFound) {
-      try later.prepareSend(to: old)
+      _ = try later.scripting.prepareSend(to: stale, caller: later.caller)
       return 0
     }
 
-    XCTAssertEqual(try later.listPanes(window: old.window), .null)
-    XCTAssertEqual(later.made.count, 1, "an earlier launch's reference opened something")
+    XCTAssertEqual(
+      try later.scripting.listPanes(
+        window: earlier.windowIdentity(old.window), caller: later.caller),
+      .null)
+    XCTAssertEqual(later.made.count, 1, "an earlier launch's identity opened something")
   }
 
-  /// Catches a reference to a closed pane, a closed window, or an ID that was never issued that
-  /// resolves to anything, and an ID at the edges of the range that traps.
-  func testReferencesToWhatIsNotOpenNameNothing() async throws {
+  /// Catches an identity of a closed pane, a closed window, or a place that was never given out
+  /// that resolves to anything. Every one gets the one answer a place the caller may not reach
+  /// gets, so the answer says nothing about which places are open.
+  func testIdentitiesOfWhatIsNotOpenNameNothingAndAnswerAlike() async throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let created = try record(
       try await fixture.openPane(
         kind: "terminal", beside: pane, axis: nil, directory: nil))
 
-    guard case .integer(let closedID)? = created["pane"] else { return XCTFail("no pane ID") }
+    let closedID = try XCTUnwrap(fixture.pane(of: created["pane-id"]))
 
-    controller.closePane(NodeID(rawValue: closedID), appletEnded: true)
+    controller.closePane(closedID, appletEnded: true)
 
-    let closed = ScriptPaneReference(window: pane.window, pane: closedID)
+    let closed = ScriptPaneReference(window: pane.window, pane: closedID.rawValue)
+    let never = ScriptTarget.place("p:never-given-out")
 
-    await assertError(.notFound, "pane is not open") {
-      try await fixture.openTab(pane: closed, directory: nil)
+    var answers: Set<String> = []
+
+    func note(_ error: ScriptCallError) {
+      XCTAssertEqual(error.kind, .notFound)
+      answers.insert(error.text)
+    }
+
+    for target in [fixture.target(closed), never] {
+      do {
+        _ = try await fixture.scripting.openTab(
+          pane: target, directory: nil, caller: fixture.caller)
+        XCTFail("a place that is not open took a tab")
+      } catch let error as ScriptCallError {
+        note(error)
+      }
     }
 
     let edges: [UInt64] = [0, ScriptProtocol.maxID, ScriptProtocol.maxID + 1, UInt64.max]
 
     for edge in edges {
-      await assertError(.notFound) {
-        try await fixture.openTab(
-          pane: ScriptPaneReference(window: pane.window, pane: edge), directory: nil)
-      }
-
-      await assertError(.notFound, "window is not open") {
-        try await fixture.openTab(
-          pane: ScriptPaneReference(window: edge, pane: pane.pane), directory: nil)
+      for reference in [
+        ScriptPaneReference(window: pane.window, pane: edge),
+        ScriptPaneReference(window: edge, pane: pane.pane),
+      ] {
+        do {
+          _ = try await fixture.openTab(pane: reference, directory: nil)
+          XCTFail("a place that is not open took a tab")
+        } catch let error as ScriptCallError {
+          note(error)
+        }
       }
     }
 
     controller.window?.close()
 
-    await assertError(.notFound, "window is not open") {
-      try await fixture.openTab(pane: pane, directory: nil)
+    do {
+      _ = try await fixture.openTab(pane: pane, directory: nil)
+      XCTFail("a closed window took a tab")
+    } catch let error as ScriptCallError {
+      note(error)
     }
+
+    XCTAssertEqual(answers.count, 1, "the answers differ: \(answers)")
   }
 
-  /// Catches a tab reference that names a tab it should not: a number that was never issued, a tab
-  /// that closed, and a tab of another pane.
-  func testATabReferenceNamesOnlyAnOpenTabOfThatPane() async throws {
+  /// Catches a tab identity that names a tab it should not: one never issued, a tab that closed,
+  /// and a tab of another pane. Each is refused as a place that is not open, and a tab opened later
+  /// gets an identity never issued before.
+  func testATabIdentityNamesOnlyAnOpenTabOfThatPane() async throws {
     let fixture = makeFixture()
     fixture.make = {
       let applet = FakeApplet()
@@ -970,48 +1190,56 @@ final class WindowScriptingTests: XCTestCase {
 
     let listed = try array(try fixture.listPanes(window: pane.window))
     let tabs = try array(try XCTUnwrap(try record(listed[0])["tabs"]))
-    let numbers = try tabs.map { entry -> UInt64 in
-      guard case .integer(let number)? = try record(entry)["tab"] else { return 0 }
-      return number
+    let identities = try tabs.map { entry -> String in
+      guard case .string(let text)? = try record(entry)["tab-id"] else { return "" }
+      return text
     }
 
-    func reference(tab: UInt64?, in paneID: UInt64 = pane.pane) -> ScriptPaneReference {
-      ScriptPaneReference(window: pane.window, pane: paneID, tab: tab)
+    let first = try XCTUnwrap(fixture.tab(of: .string(identities[0])))
+    let second = try XCTUnwrap(fixture.tab(of: .string(identities[1])))
+
+    XCTAssertNoThrow(
+      try fixture.scripting.prepareSend(to: .place(identities[0]), caller: fixture.caller))
+
+    await assertError(.notFound, "No place with that identity") {
+      _ = try fixture.scripting.prepareSend(
+        to: fixture.target(pane, tab: AppletTabID.make()), caller: fixture.caller)
+      return 0
     }
 
-    XCTAssertNoThrow(try fixture.prepareSend(to: reference(tab: numbers[0])))
-
-    await assertError(.notFound, "tab is not open") {
-      try await fixture.openTab(pane: reference(tab: 9999), directory: nil)
-    }
-
-    await assertError(.notFound, "tab is not open") {
-      try await fixture.openTab(
-        pane: reference(tab: numbers[0], in: other.rawValue), directory: nil)
+    await assertError(.notFound, "No place with that identity") {
+      _ = try fixture.scripting.prepareSend(
+        to: fixture.target(
+          ScriptPaneReference(window: pane.window, pane: other.rawValue), tab: first),
+        caller: fixture.caller)
+      return 0
     }
 
     applet.removeTab(at: 1)
 
-    await assertError(.notFound, "tab is not open") {
-      try await fixture.openTab(pane: reference(tab: numbers[1]), directory: nil)
+    await assertError(.notFound, "No place with that identity") {
+      _ = try fixture.scripting.prepareSend(
+        to: fixture.target(pane, tab: second), caller: fixture.caller)
+      return 0
     }
 
-    let fresh = try record(
-      try await fixture.openTab(pane: reference(tab: nil), directory: nil))
+    let fresh = try record(try await fixture.openTab(pane: pane, directory: nil))
 
-    guard case .integer(let freshNumber)? = fresh["tab"] else { return XCTFail("no tab number") }
+    guard case .string(let freshIdentity)? = fresh["tab-id"] else {
+      return XCTFail("no tab identity")
+    }
 
-    XCTAssertFalse(numbers.contains(freshNumber), "a closed tab's number was reused")
+    XCTAssertFalse(identities.contains(freshIdentity), "a closed tab's identity was reused")
   }
 
-  /// Catches a closed pane whose tabs keep their script numbers for the window's life. A controller
-  /// that opens, lists, and closes panes all day would grow the window's numbers without bound. The
-  /// closed pane's numbers must name nothing, the open pane's must still resolve, and a later tab
-  /// must get a number never issued before.
+  /// Catches a closed pane whose tab identities keep naming something. A controller that opens,
+  /// lists, and closes panes all day would grow the table without bound. The closed pane's
+  /// identities must name nothing, the open pane's must still resolve, and a later tab must get an
+  /// identity never issued before.
   ///
   /// It cannot prove the drop for a tab that closes in a pane that stays open, which this test
   /// leaves alone.
-  func testClosingAPaneDropsItsTabNumbers() async throws {
+  func testClosingAPaneDropsItsTabIdentities() async throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let source = try XCTUnwrap(fixture.made.first)
@@ -1019,21 +1247,23 @@ final class WindowScriptingTests: XCTestCase {
     let member = try XCTUnwrap(fixture.made.last)
     member.tabCount = 3
 
-    func numbers(of paneID: UInt64) throws -> [UInt64] {
+    func identities(of paneID: NodeID) throws -> [String] {
       let listed = try array(try fixture.listPanes(window: pane.window))
 
       guard
-        let entry = try listed.first(where: { try record($0)["pane"] == .integer(paneID) })
+        let entry = try listed.first(where: {
+          fixture.pane(of: try record($0)["pane-id"]) == paneID
+        })
       else { return [] }
 
       return try array(try XCTUnwrap(try record(entry)["tabs"])).map { tab in
-        guard case .integer(let number)? = try record(tab)["tab"] else { return 0 }
-        return number
+        guard case .string(let text)? = try record(tab)["tab-id"] else { return "" }
+        return text
       }
     }
 
-    let kept = try numbers(of: pane.pane)
-    let dropped = try numbers(of: closing.rawValue)
+    let kept = try identities(of: NodeID(rawValue: pane.pane))
+    let dropped = try identities(of: closing)
 
     XCTAssertEqual(dropped.count, 3)
 
@@ -1041,16 +1271,17 @@ final class WindowScriptingTests: XCTestCase {
 
     XCTAssertFalse(controller.paneIDs.contains(closing))
     XCTAssertEqual(
-      dropped.map { controller.scriptTabNumbers.tab(for: $0) }, [nil, nil, nil],
-      "a closed pane's tab numbers still name its tabs")
-    XCTAssertEqual(kept.map { controller.scriptTabNumbers.tab(for: $0) }, [source.tabID(0)])
+      dropped.map { fixture.tab(of: .string($0)) }, [nil, nil, nil],
+      "a closed pane's tab identities still name its tabs")
+    XCTAssertEqual(kept.map { fixture.tab(of: .string($0)) }, [source.tabID(0)])
 
     source.openTab()
 
-    let later = try numbers(of: pane.pane)
+    let later = try identities(of: NodeID(rawValue: pane.pane))
 
     XCTAssertEqual(later.first, kept.first)
-    XCTAssertGreaterThan(try XCTUnwrap(later.last), try XCTUnwrap(dropped.max()))
+    XCTAssertFalse(dropped.contains(try XCTUnwrap(later.last)))
+    XCTAssertFalse(kept.contains(try XCTUnwrap(later.last)))
   }
 }
 

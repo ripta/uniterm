@@ -84,22 +84,23 @@ final class BrowserRemoteUITests: UnitermUITestCase {
       (import uniterm)
 
       (def me (get (uniterm/list-windows) 0))
-      (def source {:window (me :window) :pane (me :pane)})
+      (def source (me :pane-id))
 
       (def layout
         (uniterm/request-layout
           source
           {:split :row
-           :children [{:pane (me :pane)}
+           :children [{:pane-id (me :pane-id)}
                       {:open :browser :control :remote-controlled
                        :url "http://127.0.0.1:__PORT__/seeded"}]}))
 
-      (def [_ browser] (layout :panes))
+      (def [_ placed] (layout :panes))
+      (def browser (placed :pane-id))
       (def opened
         (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:__PORT__/second"}))
-      (def page (uniterm/send-command opened :browser 0 :read {}))
+      (def page (uniterm/send-command (opened :tab-id) :browser 0 :read {}))
 
-      (print (browser :pane) " " (page :url))
+      (print (page :url))
       """, to: template)
 
     try write(
@@ -154,12 +155,16 @@ final class BrowserRemoteUITests: UnitermUITestCase {
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .split(separator: " ").map(String.init)
 
-    XCTAssertEqual(printed.count, 2, "the script printed \(printed)")
-
-    let pane = printed[0]
-
+    XCTAssertEqual(printed.count, 1, "the script printed \(printed)")
     XCTAssertEqual(
-      printed[1], "http://127.0.0.1:\(port)/second", "read did not answer with the tab")
+      printed[0], "http://127.0.0.1:\(port)/second", "read did not answer with the tab")
+
+    let members = window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'"))
+
+    XCTAssertTrue(members.firstMatch.waitForExistence(timeout: 40), "the layout opened no pane")
+
+    let pane = String(members.firstMatch.identifier.dropFirst("pane-".count))
 
     let seen = (try? String(contentsOfFile: requests, encoding: .utf8)) ?? ""
     let paths = seen.split(separator: "\n").map(String.init)

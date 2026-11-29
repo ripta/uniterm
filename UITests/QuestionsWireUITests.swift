@@ -37,9 +37,10 @@ final class QuestionsWireUITests: UnitermUITestCase {
 
       (import uniterm)
 
-      (def form
+      (def opened
         (uniterm/open-form
           `{"title": "Wire", "items": [{"id": "name", "text": "Name?", "type": "string"}]}`))
+      (def form (opened :form))
       (def result (uniterm/wait-form form))
 
       (uniterm/discard-form form)

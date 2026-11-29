@@ -3,7 +3,7 @@
 #
 #   driver.pl MODE TYPE SCHEMA [ARGUMENTS...]
 #
-# TYPE and SCHEMA go into the driver's hello. SCHEMA is "major.minor". MODE picks how the driver behaves or misbehaves, so
+# TYPE and SCHEMA go into the driver's hello and into every command it sends. SCHEMA is "major.minor". MODE picks how the driver behaves or misbehaves, so
 # each test names the one behavior it proves.
 use strict;
 use warnings;
@@ -21,6 +21,10 @@ my $protocol = 0;
 
 sub send_message { print $json->encode($_[0]), "\n"; }
 
+# The identity of the driver's own pane, from the app's hello. A driver names its pane by it in
+# every command and every layout. Until the hello is read, a placeholder stands in.
+my $own_pane = "p:before-the-hello";
+
 sub hello {
     my ($protocol, $schema_version) = @_;
     my ($major, $minor) = split /\./, $schema_version;
@@ -28,10 +32,14 @@ sub hello {
                   schema => [$major + 0, ($minor // 0) + 0]});
 }
 
+# A command for the driver's own pane. It names the pane, the applet type, and the schema version,
+# as every command does.
 sub command {
     my ($name, $arguments) = @_;
+    my ($major, $minor) = split /\./, $schema;
     send_message({type => "command", id => $next_id++, name => $name,
-                  arguments => $arguments // {}});
+                  "pane-id" => $own_pane, applet => $type,
+                  schema => [$major + 0, ($minor // 0) + 0], arguments => $arguments // {}});
 }
 
 # Sends a message a test wrote out whole, such as a layout or a command to another pane. It gets
@@ -45,18 +53,46 @@ sub request {
 sub read_app_hello {
     my $line = <STDIN>;
     return undef unless defined $line;
-    return $json->decode($line);
+    my $hello = $json->decode($line);
+    $own_pane = $hello->{"pane-id"} if defined $hello->{"pane-id"};
+    return $hello;
+}
+
+# Replaces each "@own" string under a message with the driver's own pane identity.
+sub resolve_own {
+    my ($node) = @_;
+    if (ref $node eq "HASH") {
+        for my $key (keys %$node) {
+            if (defined $node->{$key} && !ref $node->{$key} && $node->{$key} eq "\@own") {
+                $node->{$key} = $own_pane;
+            } else {
+                resolve_own($node->{$key});
+            }
+        }
+    } elsif (ref $node eq "ARRAY") {
+        for my $item (@$node) {
+            if (defined $item && !ref $item && $item eq "\@own") {
+                $item = $own_pane;
+            } else {
+                resolve_own($item);
+            }
+        }
+    }
 }
 
 # Messages held for the user's Next, oldest first. Each press sends the next one.
 my @on_advance;
 
-# Replaces each {"pane": "leafN"} under a layout with the pane at leaf N of an earlier reply.
+# Replaces each {"pane-id": "leafN"} under a layout with the pane identity at leaf N of an earlier
+# reply, and a "tab-id" of "leafN" with the identity of that leaf's first tab.
 sub resolve_leaves {
     my ($node, $panes) = @_;
     if (ref $node eq "HASH") {
-        if (defined $node->{pane} && $node->{pane} =~ /^leaf(\d+)$/) {
-            $node->{pane} = $panes->[$1];
+        if (defined $node->{"pane-id"} && $node->{"pane-id"} =~ /^leaf(\d+)$/) {
+            $node->{"pane-id"} = $panes->[$1]{"pane-id"};
+        }
+        if (defined $node->{"tab-id"} && $node->{"tab-id"} =~ /^leaf(\d+)$/) {
+            $node->{"tab-id"} = $panes->[$1]{"tab-id"};
         }
         resolve_leaves($_, $panes) for values %$node;
     } elsif (ref $node eq "ARRAY") {
@@ -81,6 +117,11 @@ sub serve {
             print STDERR "clipboard text: " . ($message->{result}{text} // "(none)") . "\n";
         }
 
+        if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+            && exists $message->{result}{results}) {
+            print STDERR "found: " . $json->encode($message->{result}{results}) . "\n";
+        }
+
         if ($message->{type} eq "event" && $message->{name} eq "advance-requested") {
             command("show-slide", {index => $message->{data}{from} + 1});
             request(shift @on_advance) if @on_advance;
@@ -102,6 +143,7 @@ if ($mode eq "script") {
     hello($protocol, $schema);
     print STDERR "driver ready\n";
     for my $message (map { $json->decode($_) } @rest) {
+        resolve_own($message);
         if (defined $message->{type}) {
             request($message);
         } else {
@@ -118,7 +160,9 @@ if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);
     my $id = $next_id;
-    request({type => "layout", layout => $json->decode($layout)});
+    my $body = $json->decode($layout);
+    resolve_own($body);
+    request({type => "layout", layout => $body});
     my $panes;
     while (my $line = <STDIN>) {
         my $message = $json->decode($line);
@@ -138,9 +182,10 @@ if ($mode eq "script") {
             my $message;
             if (defined $command->{type}) {
                 resolve_leaves($command, $panes);
+                resolve_own($command);
                 $message = $command;
             } else {
-                $message = {%$command, type => "command", pane => $panes->[$leaf]};
+                $message = {%$command, type => "command", "pane-id" => $panes->[$leaf]{"pane-id"}};
             }
             if ($later) {
                 push @on_advance, $message;

@@ -53,6 +53,12 @@ public enum ExecProtocol {
   /// The longest command or applet type name, in UTF-8 bytes.
   public static let maxNameBytes = 64
 
+  /// The longest identity of a pane or a tab, in UTF-8 bytes.
+  public static let maxIdentityBytes = 64
+
+  /// The longest title a find may match, in UTF-8 bytes.
+  public static let maxTitleBytes = 256
+
   /// The longest refusal text a driver may send, in UTF-8 bytes. Longer text is cut.
   public static let maxRefusalBytes = 512
 
@@ -76,9 +82,12 @@ public struct ExecRetiredName: Equatable, Sendable {
 
 /// The names the exec wire retired while it stays at version 0. A change of meaning never reuses
 /// a message type or a key. The changed thing takes a new name, and its old name is added here.
-/// The list starts empty.
 public enum ExecRetired {
-  public static let names: [ExecRetiredName] = []
+  /// A command named its pane by number in `pane`. A pane is named by the identity the hello and
+  /// every answer carry, under `pane-id`.
+  public static let names: [ExecRetiredName] = [
+    ExecRetiredName(messageType: "command", key: "pane")
+  ]
 }
 
 /// Why the wire failed. Each one closes the channel, and the pane shows the text.
@@ -127,15 +136,16 @@ public enum ExecDriverMessage: Sendable, Equatable {
   /// reach the check of a schema version, whatever version the schemas are at.
   case helloOfAnotherVersion(protocolVersion: Int)
 
-  /// A command for the applet. The ID is the driver's own, and the reply carries it back.
-  case command(id: JSONValue, name: String, arguments: JSONValue)
+  /// A command for the applet of a pane. The ID is the driver's own, and the reply carries it
+  /// back. The pane is an identity: the driver's own, which its hello carried, or another pane of
+  /// a group the driver owns. A command to an applet with tabs also names a tab. The command names
+  /// the applet type and schema version it was written for, as a remote command does.
+  case command(
+    id: JSONValue, pane: String, tab: String?, appletType: String,
+    schemaVersion: AppletSchemaVersion, name: String, arguments: JSONValue)
 
-  /// A command for another pane: a member of a group the driver owns. It names the applet type
-  /// and schema version it was written for, as a remote command does.
-  case paneCommand(
-    id: JSONValue, pane: UInt64, appletType: String, schemaVersion: AppletSchemaVersion,
-    name: String,
-    arguments: JSONValue)
+  /// A search for the tabs or panes the driver may name. It returns identities.
+  case find(id: JSONValue, query: ExecFindQuery)
 
   /// A layout for the driver's own subtree, anchored at its pane. The window reads the layout.
   case layout(id: JSONValue, layout: JSONValue)
@@ -151,9 +161,36 @@ public enum ExecDriverMessage: Sendable, Equatable {
   case refusal(String)
 }
 
+/// A find as a driver writes it. It names no place, and returns identities.
+public struct ExecFindQuery: Sendable, Equatable {
+  public enum Subject: String, Sendable { case tabs, panes }
+  public enum Owner: String, Sendable { case me, other, user }
+  public enum Order: String, Sendable { case first, last, nearest }
+
+  public var subject: Subject
+  public var applet: String?
+  public var owner: Owner?
+  public var title: String?
+  public var order: Order
+
+  public init(
+    subject: Subject, applet: String? = nil, owner: Owner? = nil, title: String? = nil,
+    order: Order = .first
+  ) {
+    self.subject = subject
+    self.applet = applet
+    self.owner = owner
+    self.title = title
+    self.order = order
+  }
+}
+
 /// A message to a driver.
 public enum ExecAppMessage: Sendable, Equatable {
-  case hello(protocolVersion: Int, appletType: String, schemaVersion: AppletSchemaVersion)
+  /// The hello names the driver's own pane by its identity, which the driver names in its commands
+  /// and compares with the identities its finds return.
+  case hello(
+    protocolVersion: Int, appletType: String, schemaVersion: AppletSchemaVersion, paneID: String)
   case event(name: String, data: JSONValue)
   case reply(id: JSONValue, result: JSONValue)
   case error(id: JSONValue?, code: String, message: String)
@@ -166,10 +203,10 @@ public enum ExecWire {
     let object: [String: JSONValue]
 
     switch message {
-    case .hello(let version, let type, let schema):
+    case .hello(let version, let type, let schema, let paneID):
       object = [
         "type": .string("hello"), "protocol": .number(Double(version)),
-        "applet": .string(type),
+        "applet": .string(type), "pane-id": .string(paneID),
         "schema": .array([.number(Double(schema.major)), .number(Double(schema.minor))]),
       ]
 
@@ -238,12 +275,9 @@ public enum ExecWire {
         schemaVersion: try schemaVersion(fields["schema"]))
 
     case "command":
-      let isPaneCommand = fields["pane"] != nil
-      let known: Set<String> =
-        isPaneCommand
-        ? ["id", "name", "arguments", "pane", "applet", "schema"] : ["id", "name", "arguments"]
-
-      try refuseUnknownKeys(of: fields, in: "command", known: known, retired)
+      try refuseUnknownKeys(
+        of: fields, in: "command",
+        known: ["id", "name", "arguments", "pane-id", "tab-id", "applet", "schema"], retired)
 
       let arguments = fields["arguments"] ?? .object([:])
 
@@ -252,14 +286,28 @@ public enum ExecWire {
       let id = try requestID(fields["id"])
       let command = try name(fields["name"], "name")
 
-      guard let target = fields["pane"] else {
-        return .command(id: id, name: command, arguments: arguments)
+      guard let target = fields["pane-id"] else {
+        throw .unrecognized(
+          "a \"command\" message that names no pane, which this uniterm refuses. Name the pane "
+            + "with pane-id, the identity the app's hello carries")
       }
 
-      return .paneCommand(
-        id: id, pane: try paneID(target), appletType: try name(fields["applet"], "applet"),
+      var tab: String?
+
+      if let named = fields["tab-id"] { tab = try identity(named, "tab-id") }
+
+      return .command(
+        id: id, pane: try identity(target, "pane-id"), tab: tab,
+        appletType: try name(fields["applet"], "applet"),
         schemaVersion: try schemaVersion(fields["schema"]), name: command,
         arguments: arguments)
+
+    case "find":
+      try refuseUnknownKeys(
+        of: fields, in: "find", known: ["id", "subject", "applet", "owner", "title", "order"],
+        retired)
+
+      return .find(id: try requestID(fields["id"]), query: try findQuery(fields))
 
     case "layout":
       try refuseUnknownKeys(of: fields, in: "layout", known: ["id", "layout"], retired)
@@ -363,13 +411,61 @@ public enum ExecWire {
     return text
   }
 
-  /// A pane ID is a whole number above 0 that a double holds exactly.
-  private static func paneID(_ value: JSONValue) throws(ExecWireError) -> UInt64 {
-    guard case .number(let number) = value, number.isFinite, number == number.rounded(),
-      number >= 1, number <= 9_007_199_254_740_991
-    else { throw .malformed("its pane is not a pane ID") }
+  /// An identity is the text an earlier answer or the hello gave. A whole number is no identity.
+  private static func identity(_ value: JSONValue, _ field: String) throws(ExecWireError)
+    -> String
+  {
+    guard case .string(let text) = value, !text.isEmpty,
+      text.utf8.count <= ExecProtocol.maxIdentityBytes
+    else { throw .malformed("its \(field) is not an identity") }
 
-    return UInt64(number)
+    guard !text.hasPrefix("own-") else {
+      throw .unrecognized(
+        "the alias \"\(text.prefix(32))\" in a \"\(field)\", which a driver does not hold. It names "
+          + "its own pane by the pane-id its hello carries, and finds a tab with a find")
+    }
+
+    return text
+  }
+
+  private static func findQuery(_ fields: [String: JSONValue]) throws(ExecWireError)
+    -> ExecFindQuery
+  {
+    guard case .string(let subjectText)? = fields["subject"],
+      let subject = ExecFindQuery.Subject(rawValue: subjectText)
+    else { throw .malformed("its subject is not tabs or panes") }
+
+    var query = ExecFindQuery(subject: subject)
+
+    if let value = fields["applet"] { query.applet = try name(value, "applet") }
+
+    if let value = fields["owner"] {
+      guard case .string(let text) = value, let owner = ExecFindQuery.Owner(rawValue: text) else {
+        throw .malformed("its owner is not me, other, or user")
+      }
+
+      query.owner = owner
+    }
+
+    if let value = fields["title"] {
+      guard case .string(let text) = value, !text.isEmpty,
+        text.utf8.count <= ExecProtocol.maxTitleBytes
+      else {
+        throw .malformed("its title is not text of 1 to \(ExecProtocol.maxTitleBytes) bytes")
+      }
+
+      query.title = text
+    }
+
+    if let value = fields["order"] {
+      guard case .string(let text) = value, let order = ExecFindQuery.Order(rawValue: text) else {
+        throw .malformed("its order is not first, last, or nearest")
+      }
+
+      query.order = order
+    }
+
+    return query
   }
 
   /// A request ID is a whole number or a short string, as the driver chose it.

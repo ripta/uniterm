@@ -154,7 +154,8 @@ final class ExecPaneFixture {
     stillAllowed: @escaping @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     try await scripting.sendCommand(
-      to: .pane(ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
+      to: windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: type, schemaVersion: version, command: name, arguments: arguments,
       caller: caller(controller, pane), stillAllowed: stillAllowed)
   }

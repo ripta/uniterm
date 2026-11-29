@@ -47,8 +47,9 @@ final class ExecStrictDecodeTests: XCTestCase {
       ("command", #"{"type":"command","id":1,"name":"x","tab":1}"#),
       (
         "command",
-        #"{"type":"command","id":1,"name":"x","pane":2,"applet":"a","schema":[0,0],"tab":1}"#
+        #"{"type":"command","id":1,"name":"x","pane-id":"p:2","applet":"a","schema":[0,0],"tab":1}"#
       ),
+      ("find", #"{"type":"find","id":1,"subject":"tabs","tab":1}"#),
       ("layout", #"{"type":"layout","id":1,"layout":{},"tab":1}"#),
       ("clipboard-read", #"{"type":"clipboard-read","id":1,"tab":1}"#),
       ("clipboard-write", #"{"type":"clipboard-write","id":1,"text":"t","tab":1}"#),
@@ -63,13 +64,14 @@ final class ExecStrictDecodeTests: XCTestCase {
     }
   }
 
-  /// Catches a command that takes the applet or schema of a pane command without naming the pane.
-  /// Those keys only mean something with `pane`, so without it they are unknown, and the command
-  /// must not run on the driver's own pane.
-  func testAppletAndSchemaWithoutAPaneAreUnknownKeys() {
+  /// Catches a command that names no pane being read as one for the driver's own pane. The
+  /// applet and schema keys do not make it one. It is refused by name, and the text says how to
+  /// name the pane.
+  func testACommandThatNamesNoPaneIsRefusedByName() {
     let text = refusal(#"{"type":"command","id":1,"name":"x","applet":"a","schema":[0,0]}"#)
 
-    XCTAssertTrue(text.contains("the key \"applet\""), text)
+    XCTAssertTrue(text.contains("names no pane"), text)
+    XCTAssertTrue(text.contains("pane-id"), text)
   }
 
   /// Catches a type that is read as another or as nothing.
@@ -147,7 +149,7 @@ final class ExecStrictDecodeTests: XCTestCase {
   /// Catches a message that is still live under a name the table retired.
   func testNoRetiredTypeIsLive() {
     let live: Set<String> = [
-      "hello", "command", "layout", "clipboard-read", "clipboard-write", "error",
+      "hello", "command", "find", "layout", "clipboard-read", "clipboard-write", "error",
     ]
 
     for name in ExecRetired.names where name.key == nil {

@@ -384,7 +384,7 @@ final class QuestionOnlySessionTests: XCTestCase {
 
     for forbidden: ScriptCall in [
       .postStatus(level: .info, text: "x"), .listWindows, .readClipboard,
-      .requestLayout(pane: .nearest(kind: "terminal"), layout: "{}"),
+      .requestLayout(pane: .ownTab, layout: "{}"),
     ] {
       let intruder = try await admittedPeerFromAnotherHostSession()
 

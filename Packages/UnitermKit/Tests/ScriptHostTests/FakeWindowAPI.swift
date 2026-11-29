@@ -9,9 +9,10 @@ import XCTest
 
 @testable import ScriptHost
 
-/// A stand-in for the window layer, with fixed answers keyed by the IDs a fixture script passes.
-/// Window 7 is open, pane 404 is closed, and pane 403 is one that refuses. A nearest target names
-/// pane 2.
+/// A stand-in for the window layer, with fixed answers keyed by the identities a fixture script
+/// passes. The fake reads its own identity text: `w:7` is a window, `p:3` is pane 3 of window 7,
+/// `p:3@9` is pane 3 of window 9, and `t:5` is tab 5 of pane 1. Window 7 is open, pane 404 is
+/// closed, and pane 403 is one that refuses. The own-tab and own-window aliases name pane 2.
 ///
 /// It stands in for the layer only to prove how a script's call travels through the helper, the
 /// wire, and the host. The window layer's own tests prove what the calls do to real windows.
@@ -85,7 +86,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   func openForm(
     _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
     resolved: @escaping @MainActor (FormOutcome) -> Void
-  ) throws {
+  ) throws -> ScriptValue {
     if let formRefusal { throw formRefusal }
 
     if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
@@ -98,6 +99,19 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
     openForms[requester.key] = resolved
+
+    return Self.placed(window: 7, pane: 30, tab: 31)
+  }
+
+  /// The identities of a pane the fake puts a form in.
+  static func placed(window: UInt64, pane: UInt64, tab: UInt64? = nil) -> ScriptValue {
+    var fields: [String: ScriptValue] = [
+      "window-id": .string("w:\(window)"), "pane-id": .string("p:\(pane)@\(window)"),
+    ]
+
+    if let tab { fields["tab-id"] = .string("t:\(tab)") }
+
+    return .record(fields)
   }
 
   /// The window the fake places a program's first form in, or nil to refuse.
@@ -123,7 +137,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
-  ) async throws {
+  ) async throws -> ScriptValue {
     guard case .external(nil) = caller.source else {
       throw ScriptCallError.refused("this program has a window, so its form opens there")
     }
@@ -149,6 +163,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
     askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
     openForms[requester.key] = resolved
     windowOpened(firstFormWindow)
+
+    return Self.placed(window: firstFormWindow, pane: 30, tab: 31)
   }
 
   /// The user's answer to a requester's open form.
@@ -191,37 +207,69 @@ final class FakeWindowAPI: ScriptWindowAPI {
     return .array(
       (0..<windowCount).map { index in
         .record([
-          "window": .integer(ScriptProtocol.maxID - UInt64(index)),
+          "window-id": .string("w:\(ScriptProtocol.maxID - UInt64(index))"),
           "title": .string("Synthetic \(index)"),
           "key": .bool(index == 0),
         ])
       })
   }
 
-  func listPanes(window: UInt64, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue {
+  func listPanes(window: String, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue {
     try requireWindow(caller)
     calls.append(.listPanes(window: window))
     callers.append(caller)
 
-    guard window == 7 else { return .null }
+    guard window == "w:7" else { return .null }
 
     func tab(_ number: UInt64) -> ScriptValue {
       .record([
-        "window": .integer(7), "pane": .integer(1), "tab": .integer(number),
+        "window-id": .string("w:7"), "pane-id": .string("p:1"), "tab-id": .string("t:\(number)"),
         "title": .string("tab \(number)"), "selected": .bool(number == 1),
+        "owner": .string("user"),
       ])
     }
 
     return .array([
       .record([
-        "window": .integer(7), "pane": .integer(1), "applet": .string("terminal"),
-        "title": .string("Synthetic"), "focused": .bool(true),
+        "window-id": .string("w:7"), "pane-id": .string("p:1"), "applet": .string("terminal"),
+        "title": .string("Synthetic"), "focused": .bool(true), "owner": .string("user"),
         "directory": .string("/synthetic/work"), "tabs": .array([tab(1), tab(2)]),
       ]),
       .record([
-        "window": .integer(7), "pane": .integer(2), "applet": .string("browser"),
-        "title": .string("Page"), "focused": .bool(false), "tabs": .array([tab(3)]),
+        "window-id": .string("w:7"), "pane-id": .string("p:2"), "applet": .string("browser"),
+        "title": .string("Page"), "focused": .bool(false), "owner": .string("me"),
+        "tabs": .array([tab(3)]),
       ]),
+    ])
+  }
+
+  /// Every find that reached the app, oldest first.
+  private(set) var finds: [ScriptFindQuery] = []
+
+  /// A find answers one tab or one pane, so a test sees the shape the script reads.
+  func find(_ query: ScriptFindQuery, caller: ScriptCaller, access: ReadAccess) throws
+    -> ScriptValue
+  {
+    try requireWindow(caller)
+    calls.append(.find(query))
+    finds.append(query)
+    callers.append(caller)
+
+    if query.subject == .tabs {
+      return .array([
+        .record([
+          "window-id": .string("w:7"), "pane-id": .string("p:2"), "tab-id": .string("t:3"),
+          "applet": .string("browser"), "title": .string("Page"), "owner": .string("me"),
+          "selected": .bool(true),
+        ])
+      ])
+    }
+
+    return .array([
+      .record([
+        "window-id": .string("w:7"), "pane-id": .string("p:2"), "applet": .string("browser"),
+        "title": .string("Page"), "owner": .string("me"), "control": .string("remote-controlled"),
+      ])
     ])
   }
 
@@ -274,7 +322,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     if caller.isExternal { windowOpened(beside.window) }
 
-    return .record(["window": .integer(beside.window), "pane": .integer(99)])
+    return Self.placed(window: beside.window, pane: 99, tab: 100)
   }
 
   func openTab(
@@ -296,20 +344,29 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     opened += 1
 
-    return .record([
-      "window": .integer(pane.window), "pane": .integer(pane.pane), "tab": .integer(5),
-    ])
+    return Self.placed(window: pane.window, pane: pane.pane, tab: 5)
   }
 
   func isOpen(_ pane: ScriptPaneReference) -> Bool {
     pane.window == 7 && pane.pane != 404 && !closedPanes.contains(pane.pane)
   }
 
-  /// A nearest target stands for pane 2 of window 7.
+  /// An alias stands for pane 2 of window 7. An identity is read as the class comment says.
   static func reference(_ target: ScriptTarget) -> ScriptPaneReference {
     switch target {
-    case .pane(let reference): return reference
-    case .nearest, .ownWindow: return ScriptPaneReference(window: 7, pane: 2)
+    case .ownTab, .ownWindow: return ScriptPaneReference(window: 7, pane: 2)
+
+    case .place(let text):
+      let body = text.dropFirst(2)
+      let parts = body.split(separator: "@")
+      let number = UInt64(parts.first ?? "") ?? 0
+      let window = parts.count > 1 ? UInt64(parts[1]) ?? 0 : 7
+
+      switch text.first {
+      case "t": return ScriptPaneReference(window: window, pane: 1)
+      case "w": return ScriptPaneReference(window: number, pane: 1)
+      default: return ScriptPaneReference(window: window, pane: number)
+      }
     }
   }
 
@@ -330,8 +387,10 @@ final class FakeWindowAPI: ScriptWindowAPI {
     return pane
   }
 
-  func send(to pane: ScriptPaneReference, file: URL, caller: ScriptCaller) throws -> ScriptValue {
+  func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws -> ScriptValue {
     try requireWindow(caller)
+
+    let pane = Self.reference(target)
 
     var info = stat()
     var folder = stat()
@@ -349,7 +408,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     if pane.pane == 6 { closedPanes.insert(6) }
 
-    return .null
+    return Self.placed(window: pane.window, pane: pane.pane, tab: 1)
   }
 
   /// Stands in for shared dispatch. A chart type or any schema version but 0.0 is unsupported,
@@ -426,22 +485,28 @@ final class FakeWindowAPI: ScriptWindowAPI {
     try await directoryCheck(stillAllowed: stillAllowed)
 
     func reference(_ id: UInt64) -> ScriptValue {
-      .record(["window": .integer(pane.window), "pane": .integer(id)])
+      Self.placed(window: pane.window, pane: id, tab: id + 100)
     }
 
     return .record([
-      "window": .integer(pane.window),
+      "window-id": .string("w:\(pane.window)"),
       "panes": .array([reference(pane.pane), reference(20), reference(21)]),
     ])
   }
 
   private func check(_ pane: ScriptPaneReference) throws {
-    guard pane.window == 7 else { throw ScriptCallError.notFound("the window is not open") }
+    guard pane.window == 7 else { throw WindowSide.noSuchPlace }
 
     switch pane.pane {
-    case 404: throw ScriptCallError.notFound("the pane is not open in that window")
+    case 404: throw WindowSide.noSuchPlace
     case 403: throw ScriptCallError.refused("the pane has no room to split")
     default: break
     }
   }
+}
+
+/// What the window layer answers for a place that is not open, in the fake's own words.
+private enum WindowSide {
+  static let noSuchPlace = ScriptCallError.notFound(
+    "No place with that identity is open, or this program may not reach it.")
 }

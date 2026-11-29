@@ -26,12 +26,13 @@ final class TextViewerScriptTests: XCTestCase {
     (def me (get (uniterm/list-windows) 0))
     (def layout
       (uniterm/request-layout
-        {:window (me :window) :pane (me :pane)}
+        (me :pane-id)
         {:split :row
-         :children [{:pane (me :pane)}
+         :children [{:pane-id (me :pane-id)}
                     {:open :text-viewer :control :remote-controlled :weight 2}]}))
 
-    (def [_ viewer] (layout :panes))
+    (def [_ placed] (layout :panes))
+    (def viewer (placed :pane-id))
 
     (defn send [name arguments]
       (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))

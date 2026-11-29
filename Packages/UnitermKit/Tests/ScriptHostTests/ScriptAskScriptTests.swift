@@ -157,7 +157,8 @@ final class ScriptAskScriptTests: XCTestCase {
             names.append("open")
             try? socket.send(
               ScriptAppMessage.reply(
-                id: id, result: .ok((try? ScriptValue.integer(4).encoded()) ?? Data())
+                id: id,
+                result: .ok((try? ScriptValue.record(["form": .integer(4)]).encoded()) ?? Data())
               ).frame())
 
           case .waitForm:
@@ -231,7 +232,8 @@ final class ScriptAskScriptTests: XCTestCase {
     try send(1, .openForm(spec: #"{"items": [{"id": "a", "text": "x", "type": "string"}]}"#))
 
     guard case .ok(let payload) = try await reply(1),
-      case .integer(let handle) = try ScriptValue.decode(payload)
+      case .record(let opened) = try ScriptValue.decode(payload),
+      case .integer(let handle)? = opened["form"]
     else { return XCTFail("the form did not open") }
 
     try send(2, .waitForm(form: handle))

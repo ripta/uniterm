@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import PaneModel
 import QuestionForm
 import QuestionsApplet
@@ -35,10 +36,11 @@ extension MainWindowController {
   ///
   /// Nothing changes when the form is refused. The new pane is placed only when no Questions pane
   /// exists, and then the form cannot be refused as busy.
+  @discardableResult
   func openForm(
     _ spec: FormSpec, requester: FormRequester, asker: NodeID?, beside: NodeID? = nil,
     resolved: @escaping @MainActor (FormOutcome) -> Void
-  ) throws(ScriptCallError) {
+  ) throws(ScriptCallError) -> (pane: NodeID, tab: AppletTabID) {
     let asking = QuestionsRequester(
       key: requester.key, name: requester.name,
       askingPane: asker.map { .open(label: Self.paneLabel($0)) } ?? .none)
@@ -83,15 +85,15 @@ extension MainWindowController {
     case .busy(.unavailable):
       throw .refused("the Questions pane closed")
 
-    case .opened:
-      break
+    case .opened(let tab, _):
+      if let asker { askers[requester.key] = asker }
+
+      paneArea.focus(hostPane)
+
+      refreshControlMarks()
+
+      return (hostPane, tab)
     }
-
-    if let asker { askers[requester.key] = asker }
-
-    paneArea.focus(hostPane)
-
-    refreshControlMarks()
   }
 
   /// The requester let go of its form. An open form ends, and its tab stays.

@@ -361,6 +361,9 @@ public final class WindowSet {
     return controller
   }
 
+  /// The identities programs name windows, panes, and tabs by, for every window.
+  let placeIdentities = PlaceIdentities()
+
   /// The open window a script's ID names. An ID from another launch, or of a window that closed,
   /// names nothing.
   func controller(forScriptWindow id: UInt64) -> MainWindowController? {
@@ -537,6 +540,7 @@ public final class WindowSet {
 
   private func register(_ controller: MainWindowController) {
     controller.scriptWindowID = windowIDs.next()
+    controller.placeIdentities = placeIdentities
     controller.windowSet = self
     controller.raiseWindow = { [weak self] in self?.bringForward($0) }
     controller.controllerAuthority = controllerAuthority
@@ -646,6 +650,7 @@ public final class WindowSet {
     controllers.removeAll { $0 === controller }
     refreshSuspendedSlot()
     onScriptWindowClosed?(controller.scriptWindowID)
+    placeIdentities.forget(window: controller.scriptWindowID)
     launchAuthority.windowClosed(controller.scriptWindowID)
 
     let window = controller.scriptWindowID

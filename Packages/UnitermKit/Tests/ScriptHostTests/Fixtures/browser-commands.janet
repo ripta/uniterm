@@ -3,8 +3,8 @@
 # the script goes on.
 (import uniterm)
 
-(def pane {:window 7 :pane 1})
-(def tab {:window 7 :pane 1 :tab 3})
+(def pane "p:1")
+(def tab "t:3")
 
 (defn attempt [label target command arguments]
   (def [ok result] (protect (uniterm/send-command target :browser 0 command arguments)))

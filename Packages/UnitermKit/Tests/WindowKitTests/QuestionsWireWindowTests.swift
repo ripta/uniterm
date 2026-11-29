@@ -84,7 +84,8 @@ final class QuestionsWireWindowTests: XCTestCase {
       ScriptHelperMessage.request(id: 1, call: .openForm(spec: spec)).frame())
 
     guard case .ok(let payload) = try await reply(1),
-      case .integer(let handle) = try ScriptValue.decode(payload)
+      case .record(let opened) = try ScriptValue.decode(payload),
+      case .integer(let handle)? = opened["form"]
     else { return XCTFail("the form did not open") }
 
     let found = try XCTUnwrap(controller.questionsPane())

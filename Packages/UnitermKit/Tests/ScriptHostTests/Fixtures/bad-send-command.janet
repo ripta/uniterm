@@ -5,13 +5,14 @@
   (assert (not ok) (string label " was accepted"))
   (assert (string/find needle (string message)) (string label " failed with: " message)))
 
-(def pane {:window 7 :pane 1})
+(def pane "p:1")
 
 (defn deep [levels] (if (= levels 0) 1 {:a (deep (- levels 1))}))
 
 (refuses "no argument" "arity" (fn [] (uniterm/send-command)))
 (refuses "too many" "arity" (fn [] (uniterm/send-command pane :fixture-slides 0 :status {} {})))
-(refuses "a bad pane" "must be a struct" (fn [] (uniterm/send-command 1 :fixture-slides 0 :status)))
+(refuses "a bad pane" "identity string" (fn [] (uniterm/send-command 1 :fixture-slides 0 :status)))
+(refuses "an old pane reference" "no longer names a place" (fn [] (uniterm/send-command {:window 7 :pane 1} :fixture-slides 0 :status)))
 (refuses "a string type" "keyword" (fn [] (uniterm/send-command pane "fixture-slides" 1 :status)))
 (refuses "a path type" "not a path" (fn [] (uniterm/send-command pane :a/b 1 :status)))
 (refuses "a negative version" "whole number" (fn [] (uniterm/send-command pane :fixture-slides -1 :status)))

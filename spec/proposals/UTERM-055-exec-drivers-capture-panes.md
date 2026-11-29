@@ -328,6 +328,9 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
   and held captures never count against the Pending Requests panel's rows
 - A driver's failure notice names the driver as pane chrome does, by executable and process ID
 - A capture of a member pane needs the member to be remote-controlled and owned by this run
+- A capture frame names a pane, by the identity the exec hello and finds return, and no omitted `pane` stands for the
+  driver's own. A pane capture (`"of":"pane"`) names a pane and no tab, and one that names a tab is refused by name. A
+  content or full-page capture that names no tab is refused by name. Amended 2026-11-28; see Decision Log.
 - A capture of the anchor needs the capture power, and is refused after Revoke while the driver's own applet commands
   and events keep working
 - A driver holding only the capture power is listed at its anchor, Revoke ends the power, and run start and run end
@@ -449,6 +452,9 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
   version 5 JSON" and offered "their own field set in the version 5 style". There is no exec version 5, since the exec
   wire stays at 0 and UTERM-028's command frames land in place. Both phrases now name UTERM-028's command frames. The
   rest of the proposal was read and already says the frames land in place at version 0.
+- 2026-11-28: Amended M1's capture check. UTERM-064 M1 found no capture frame in the code, so its check that a pane
+  capture names a pane and no tab, and that a content or full-page capture names a tab, moved here. A driver's frames
+  now name their pane by identity, so the omitted `pane` that named the anchor is gone. (autonomous)
 
 ## References
 
