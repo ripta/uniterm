@@ -1,0 +1,640 @@
+import AppKit
+import XCTest
+
+/// The expanded message history in the real app, with rows from two terminal panes and from a
+/// script.
+///
+/// A pane row comes from the terminal's own desktop notification, OSC 9, which the terminal posts
+/// as one info row. libghostty takes at most one notification a second, so the shell waits 1.5
+/// seconds between them. A script row comes from a Janet file that the bundled command runs from
+/// the second pane, with remote control on so the run is bound to that pane. Its declaration asks
+/// for no power, so it runs without a review. A declared file's run is named by its declaration, so
+/// the history names its source `Synthetic Poster (script N)`, with a new N for each run.
+///
+/// The table builds only the rows in view, about nine. Every row a test reads is among the
+/// newest few, or is reached through the pane filter.
+///
+/// The package tests drive the panel's logic: retention, the loss summary, the filter, Focus
+/// Pane, and the key loop's views. These prove that real clicks and keys reach them, that the
+/// keyboard lands where the user expects, and keep the panel's look for a person.
+@MainActor
+final class MessageHistoryUITests: UnitermUITestCase {
+  private static let filterCheck = "uterm-017-m2-history-filter-focus-pane"
+  private static let lossCheck = "uterm-017-m2-history-loss-strip"
+
+  /// The source of the poster script's rows, as a pattern. The name is the poster's declared name.
+  private static let poster = #"Synthetic Poster \(script \d+\)"#
+
+  /// 198 characters, under the terminal's 200-character limit for a notification, so `end`
+  /// survives.
+  private static let longText =
+    "long " + String(repeating: "word ", count: 38) + "end"
+
+  // MARK: Filter and Focus Pane
+
+  /// Catches rows out of order or missing their level and source, a Focus Pane control on a
+  /// script row or missing from a pane row, a filter menu that lists a script or misses a pane, a
+  /// filter that keeps other sources' rows, a filter menu that takes the keyboard, a long row cut
+  /// short in its accessible text, a Focus Pane click that does not move the keyboard or that
+  /// closes the history, and a closed pane's control that still acts.
+  ///
+  /// It keeps the expanded history in Light and Dark for a person to judge.
+  func testTheFilterMenuAndFocusPaneWorkOnRealRows() throws {
+    let app = launchApp(settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    try postNotes("pane one note", count: 2, in: app)
+
+    try openRemoteControlledPane(in: app)
+    try postNotes("pane two note", count: 2, in: app)
+    try post(.warning, count: 1, in: app)
+    try post(.error, count: 1, in: app)
+    try postNotes(Self.longText, count: 1, numbered: false, in: app)
+
+    clickTerminal(1, in: window)
+    openHistory(in: app)
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.filterCheck, name: "light-history")
+    chooseAppearance("Dark", in: app)
+    reopenHistoryIfClosed(in: app)
+    settleForScreenshot()
+    keepForReview(window, check: Self.filterCheck, name: "dark-history")
+    chooseAppearance("Light", in: app)
+    reopenHistoryIfClosed(in: app)
+
+    let lines = shownLines(in: window)
+    assertOrder(
+      [
+        #"^info  .+ \(pane 2\): \#(Self.longText)$"#,
+        #"^error  \#(Self.poster): test post error 1 of 1$"#,
+        #"^warning  \#(Self.poster): test post warning 1 of 1$"#,
+        #"^info  .+ \(pane 2\): pane two note 2$"#,
+        #"^info  .+ \(pane 2\): pane two note 1$"#,
+        #"^info  .+ \(pane 1\): pane one note 2$"#,
+      ], in: lines)
+
+    for row in shownRows(in: window) {
+      let fromPane = row.text.range(of: #"\(pane \d+\): "#, options: .regularExpression) != nil
+      XCTAssertEqual(
+        row.element.buttons["history-focus-pane"].exists, fromPane,
+        "the row '\(row.text)' has the wrong Focus Pane control")
+    }
+
+    clickTerminal(1, in: window)
+
+    let titles = filterTitles(in: window, of: app)
+    XCTAssertEqual(titles.count, 3, "the filter lists \(titles)")
+    XCTAssertEqual(titles.first, "All")
+    XCTAssertTrue(titles.contains { $0.hasSuffix("(pane 1)") }, "no pane 1 entry in \(titles)")
+    XCTAssertTrue(titles.contains { $0.hasSuffix("(pane 2)") }, "no pane 2 entry in \(titles)")
+    XCTAssertFalse(titles.contains { $0.contains("script") }, "the filter lists a script")
+
+    chooseFilter(endingWith: "(pane 2)", in: window)
+
+    let filtered = shownLines(in: window)
+    XCTAssertFalse(filtered.isEmpty, "the pane 2 filter shows nothing")
+    for line in filtered {
+      XCTAssertTrue(line.contains("(pane 2): "), "the pane 2 filter shows '\(line)'")
+    }
+
+    app.typeText("xyz")
+    XCTAssertTrue(
+      waitFor(terminal(1, in: window), timeout: 5) { $0.contains("xyz") },
+      "the filter menu took the keyboard. \(focusReport(app))")
+
+    chooseFilter(endingWith: "All", in: window)
+    XCTAssertTrue(
+      shownLines(in: window).contains { $0.hasSuffix(": " + Self.longText) },
+      "the long row lost its full text")
+
+    let paneTwo = try XCTUnwrap(
+      shownRows(in: window).first { $0.text.hasSuffix("pane two note 2") },
+      "no pane two row to focus")
+    paneTwo.element.buttons["history-focus-pane"].click()
+
+    app.typeText("abc")
+    XCTAssertTrue(
+      waitFor(terminal(2, in: window), timeout: 5) { $0.contains("abc") },
+      "Focus Pane did not give pane 2 the keyboard. \(focusReport(app))")
+    XCTAssertTrue(window.groups["status-history"].exists, "Focus Pane closed the history")
+
+    app.typeKey("w", modifierFlags: .command)
+
+    if window.sheets.firstMatch.appears(timeout: 2) {
+      app.typeKey(.return, modifierFlags: [])
+    }
+
+    XCTAssertTrue(waitUntilGone(window.groups["pane-2"], timeout: 15), "pane 2 never closed")
+
+    let closedRow = try XCTUnwrap(
+      shownRows(in: window).first { $0.text.hasSuffix("pane two note 2") },
+      "the closed pane's rows left the history")
+    let control = closedRow.element.buttons["history-focus-pane"]
+
+    // The open history does not learn of the close. Drop the wrapper once the bug is fixed: a
+    // strict expected failure fails when its block no longer fails. The base class stops at the
+    // first failure, so the expected one must not end the test.
+    continueAfterFailure = true
+    XCTExpectFailure(
+      "An open history keeps a closed pane marked open. See "
+        + "spec/bugs/20261128-open-history-misses-a-pane-close.md"
+    ) {
+      let closedTitles = filterTitles(in: window, of: app)
+      XCTAssertTrue(
+        closedTitles.contains { $0.hasSuffix("(pane 2), closed") },
+        "the filter does not mark pane 2 closed: \(closedTitles)")
+      XCTAssertFalse(control.isEnabled, "a closed pane's Focus Pane control is enabled")
+      XCTAssertEqual(control.label, "Pane 2 is closed")
+    }
+    continueAfterFailure = false
+
+    control.click()
+
+    XCTAssertEqual(
+      window.groups.matching(NSPredicate(format: "identifier BEGINSWITH 'pane-'")).count, 1,
+      "Focus Pane on a closed pane opened a pane")
+  }
+
+  // MARK: Keyboard
+
+  /// Catches a Focus Message History command that does not put the cursor on the newest row,
+  /// Return on a script row that moves anything, arrows that do not move the cursor, Escape that
+  /// does not give the pane its keyboard back or that closes the history, and Return on a pane row
+  /// that does not focus that pane.
+  func testFocusMessageHistoryDrivesARowCursorWithRealKeys() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    try postNotes("pane one note", count: 2, in: app)
+
+    try openRemoteControlledPane(in: app)
+    try postNotes("pane two note", count: 2, in: app)
+    try post(.warning, count: 2, in: app)
+
+    clickTerminal(1, in: window)
+    focusMessageHistory(in: app)
+
+    let lines = shownLines(in: window)
+    assertOrder(
+      [
+        #"^warning  \#(Self.poster): test post warning 2 of 2$"#,
+        #"^warning  \#(Self.poster): test post warning 1 of 2$"#,
+        #"^info  .+ \(pane 2\): pane two note 2$"#,
+      ], in: lines)
+
+    XCTAssertGreaterThan(lines.count, 2)
+    XCTAssertNotNil(
+      lines[2].range(of: #"\(pane 2\): pane two note 2$"#, options: .regularExpression),
+      "the third row is '\(lines[2])', not pane two's newest note")
+    XCTAssertEqual(cursorLine(in: window), lines[0], "the cursor did not start on the newest row")
+    XCTAssertTrue(hasFocus(table(in: window)), "the history did not take the keyboard")
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(cursorLine(in: window), lines[0], "Return on a script row moved the cursor")
+    XCTAssertTrue(hasFocus(table(in: window)), "Return on a script row left the history")
+
+    for _ in 0..<3 { app.typeKey(.downArrow, modifierFlags: []) }
+    app.typeKey(.upArrow, modifierFlags: [])
+    XCTAssertEqual(cursorLine(in: window), lines[2], "the arrows moved the cursor wrong")
+
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeText("one")
+    XCTAssertTrue(
+      waitFor(terminal(1, in: window), timeout: 5) { $0.contains("one") },
+      "Escape did not give pane 1 the keyboard. \(focusReport(app))")
+    XCTAssertTrue(window.groups["status-history"].exists, "Escape closed the history")
+    XCTAssertNil(cursorLine(in: window), "Escape left the cursor showing")
+
+    focusMessageHistory(in: app)
+    app.typeKey(.downArrow, modifierFlags: [])
+    app.typeKey(.downArrow, modifierFlags: [])
+    XCTAssertEqual(cursorLine(in: window), lines[2])
+
+    app.typeKey(.return, modifierFlags: [])
+    app.typeText("two")
+    XCTAssertTrue(
+      waitFor(terminal(2, in: window), timeout: 5) { $0.contains("two") },
+      "Return on a pane row did not give that pane the keyboard. \(focusReport(app))")
+    XCTAssertTrue(window.groups["status-history"].exists, "Return closed the history")
+    XCTAssertNil(cursorLine(in: window), "Return left the cursor showing")
+  }
+
+  /// Catches a Tab loop that skips the filter menu or the loss strip's Acknowledge, Space that
+  /// does not press Acknowledge, a dimmed Acknowledge that Tab still stops on, and Escape that
+  /// does not give the pane its keyboard back. 110 errors posted while the history is closed drop
+  /// 10, which stay unseen, so Acknowledge starts enabled.
+  ///
+  /// Tab reaches a menu or a button only with the system's Keyboard navigation setting on. A test
+  /// may not change that setting, and a launch argument does not change it for one app, so the
+  /// test skips when it is off.
+  func testTabLoopsThroughTheFilterAndAcknowledge() throws {
+    guard NSApplication.shared.isFullKeyboardAccessEnabled else {
+      throw XCTSkip("Keyboard navigation is off in System Settings, so Tab skips menus and buttons")
+    }
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try post(.error, count: 110, in: app)
+
+    focusMessageHistory(in: app)
+
+    let filter = window.popUpButtons["history-filter"]
+    let acknowledge = window.buttons["history-loss-acknowledge"]
+    let loss = window.staticTexts["history-loss"]
+
+    XCTAssertTrue(hasFocus(table(in: window)), "the history did not take the keyboard")
+    XCTAssertEqual(
+      loss.value as? String,
+      "The history dropped 10 errors to stay within its limits. It held 10 unseen errors.")
+    XCTAssertTrue(acknowledge.isEnabled, "Acknowledge starts dimmed")
+
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(waitForFocus(filter), "the first Tab missed the filter. \(focusReport(app))")
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(waitForFocus(acknowledge), "the second Tab missed Acknowledge")
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(waitForFocus(table(in: window)), "the third Tab did not return to the list")
+
+    app.typeKey(.tab, modifierFlags: [])
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(waitForFocus(acknowledge))
+    app.typeKey(.space, modifierFlags: [])
+
+    XCTAssertTrue(
+      waitFor(loss, timeout: 5) {
+        $0 == "The history dropped 10 errors to stay within its limits."
+      }, "Space did not acknowledge the loss")
+    XCTAssertFalse(acknowledge.isEnabled, "Acknowledge stayed enabled")
+
+    // Acknowledge dims while it holds the keyboard, so where the next Tab starts is AppKit's
+    // choice. The guide tabs until the list has the cursor again. The keyboard must stay in the
+    // history on the way, since only Escape gives it back.
+    for _ in 0..<3 where !hasFocus(table(in: window)) {
+      app.typeKey(.tab, modifierFlags: [])
+      XCTAssertTrue(
+        waitForFocus(table(in: window)) || hasFocus(filter),
+        "Tab from the dimmed Acknowledge left the history. \(focusReport(app))")
+    }
+
+    XCTAssertTrue(
+      waitForFocus(table(in: window)), "Tab never came back to the list. \(focusReport(app))")
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(waitForFocus(filter), "Tab from the list missed the filter")
+    app.typeKey(.tab, modifierFlags: [])
+    XCTAssertTrue(
+      waitForFocus(table(in: window)), "Tab stopped on the dimmed Acknowledge instead of the list")
+
+    app.typeKey(.escape, modifierFlags: [])
+    app.typeText("three")
+    XCTAssertTrue(
+      waitFor(terminal(1, in: window), timeout: 5) { $0.contains("three") },
+      "Escape did not give the pane its keyboard back. \(focusReport(app))")
+  }
+
+  // MARK: Loss strip
+
+  /// Catches a loss strip with the wrong counts, an info flood that evicts another pane's rows, an
+  /// Acknowledge that is enabled with nothing unseen or dimmed with dropped unseen errors, and an
+  /// Acknowledge that does not clear the unseen sentence. The expected counts come from the
+  /// retention rule: 400 rows that are not errors and 100 errors, with the oldest rows of the
+  /// most represented source dropped first.
+  ///
+  /// It keeps the strip after an info flood and after an error flood, in Light, for a person to
+  /// judge. `testTheLossStripCountsWhatRetentionDroppedInDark` does the same in Dark.
+  ///
+  /// With 500 rows in the history each accessibility query takes about a second, and walking the
+  /// rows one by one takes minutes. So after the floods the counts come from the strip's text, and
+  /// rows are read only through single queries. The test gets the suite's 120-second ceiling. Each appearance is its own launch, since switching it in
+  /// Settings cost about 13 seconds a time.
+  func testTheLossStripCountsWhatRetentionDropped() throws {
+    try checkLossStrip(appearance: "light")
+  }
+
+  /// As `testTheLossStripCountsWhatRetentionDropped`, in Dark.
+  func testTheLossStripCountsWhatRetentionDroppedInDark() throws {
+    try checkLossStrip(appearance: "dark")
+  }
+
+  private func checkLossStrip(appearance: String) throws {
+    executionTimeAllowance = 120
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+    let loss = window.staticTexts["history-loss"]
+    let acknowledge = window.buttons["history-loss-acknowledge"]
+
+    _ = waitForTerminal(in: app)
+    try postNotes("pane one note", count: 2, in: app)
+
+    try openRemoteControlledPane(in: app)
+    try postNotes("pane two note", count: 2, in: app)
+
+    openHistory(in: app)
+
+    let before = shownLines(in: window)
+    let others = before.filter { !$0.hasPrefix("error  ") }.count
+    XCTAssertLessThan(before.count, 8, "too many rows to count in view: \(before)")
+    XCTAssertFalse(loss.exists, "a loss strip shows before anything was dropped")
+
+    toggleHistory(in: app)
+    clickTerminal(2, in: window)
+    try post(.info, count: 450, in: app)
+    openHistory(in: app)
+    _ = loss.appears(timeout: 5)
+    settleForScreenshot()
+    keepForReview(window, check: Self.lossCheck, name: "\(appearance)-info-flood")
+
+    let othersDropped = others + 450 - 400
+    let infoText = "The history dropped \(othersDropped) other messages to stay within its limits."
+
+    XCTAssertTrue(
+      waitFor(loss, timeout: 5) { $0 == infoText },
+      "the strip reads '\(loss.value as? String ?? "nothing")', expected '\(infoText)'")
+    XCTAssertFalse(acknowledge.isEnabled, "Acknowledge is enabled with nothing unseen")
+
+    for (pane, note) in [("(pane 1)", "pane one note"), ("(pane 2)", "pane two note")] {
+      chooseFilter(endingWith: pane, in: window)
+      XCTAssertEqual(
+        rows(containing: note, in: window).count, 2,
+        "the info flood dropped a row of \(pane)")
+    }
+
+    chooseFilter(endingWith: "All", in: window)
+
+    toggleHistory(in: app)
+    clickTerminal(2, in: window)
+    try post(.error, count: 150, in: app)
+    openHistory(in: app)
+    _ = loss.appears(timeout: 5)
+    settleForScreenshot()
+    keepForReview(window, check: Self.lossCheck, name: "\(appearance)-error-flood")
+
+    let errorText =
+      "The history dropped 50 errors and \(othersDropped) other messages to stay within its "
+      + "limits."
+
+    XCTAssertTrue(
+      waitFor(loss, timeout: 5) { $0 == errorText + " It held 50 unseen errors." },
+      "the strip reads '\(loss.value as? String ?? "nothing")'")
+    XCTAssertTrue(acknowledge.isEnabled, "Acknowledge is dimmed with dropped unseen errors")
+    let newest = window.staticTexts.matching(identifier: "history-row").firstMatch.value as? String
+    XCTAssertNotNil(
+      newest?.range(
+        of: #"^error  \#(Self.poster): test post error 150 of 150$"#, options: .regularExpression),
+      "the newest row reads '\(newest ?? "nothing")', not the last error")
+
+    acknowledge.click()
+
+    XCTAssertTrue(
+      waitFor(loss, timeout: 5) { $0 == errorText }, "Acknowledge left the unseen sentence")
+    XCTAssertFalse(acknowledge.isEnabled, "Acknowledge stayed enabled")
+  }
+
+  // MARK: Posting
+
+  private enum Level: String {
+    case info, warning, error
+  }
+
+  /// Posts `count` distinct messages at `level` from a script that the focused pane's terminal
+  /// runs. Each reads `test post <level> <n> of <count>`. The pane must have remote control on.
+  private func post(_ level: Level, count: Int, in app: XCUIApplication) throws {
+    let command = try bundledCommand()
+    let name = "post-\(level.rawValue)-\(count)"
+    let fixture = scratch + "-\(name).janet"
+    let shell = scratch + "-\(name).sh"
+    let status = scratch + "-\(name).status"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Poster"})
+
+      (import uniterm)
+
+      (def args (dyn :args))
+      (def level-name (get args 1))
+      (def total (scan-number (get args 2)))
+      (def level ({"info" :info "warning" :warning "error" :error} level-name))
+
+      (for i 0 total
+        (uniterm/post-status level (string "test post " level-name " " (+ i 1) " of " total)))
+
+      (print "posted " total)
+      """, to: fixture)
+
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run --socket "\(testSocket)" "\(fixture)" \(level.rawValue) \(count) > "\(status).out" 2> "\(status).err"
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      echo "exit=$code" > "\(status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [fixture, shell, status, status + ".out", status + ".err"] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    let result = try XCTUnwrap(waitForFile(status), "the shell never finished posting")
+    let errors = (try? String(contentsOfFile: status + ".err", encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", "posting \(count) \(level.rawValue) failed: \(errors)")
+  }
+
+  /// Posts `count` OSC 9 notifications from the focused pane's terminal, so each is one info row
+  /// from that pane. A numbered note ends with its number.
+  private func postNotes(
+    _ text: String, count: Int, numbered: Bool = true, in app: XCUIApplication
+  ) throws {
+    let name = "notes-\(UUID().uuidString.prefix(8))"
+    let shell = scratch + "-\(name).sh"
+    let status = scratch + "-\(name).status"
+    let format = numbered ? "\(text) %d" : text
+
+    try write(
+      """
+      i=1
+      while [ $i -le \(count) ]; do
+        printf '\\033]9;\(format)\\a' $i
+        sleep 1.5
+        i=$((i + 1))
+      done
+      echo done > "\(status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [shell, status] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    XCTAssertNotNil(waitForFile(status, timeout: 30), "the shell never finished its notes")
+  }
+
+  /// Splits right into a new terminal, pane 2, and turns remote control on for it.
+  private func openRemoteControlledPane(in app: XCUIApplication) throws {
+    let window = mainWindow(in: app)
+
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(
+      waitFor(terminal(2, in: window), timeout: 40) { $0.contains("% ") },
+      "pane 2's shell never showed a prompt")
+
+    enableRemoteControl(pane: 2, in: app)
+  }
+
+  // MARK: The panel
+
+  private func openHistory(in app: XCUIApplication) {
+    let history = mainWindow(in: app).groups["status-history"]
+
+    if !history.exists { toggleHistory(in: app) }
+
+    XCTAssertTrue(history.appears(timeout: 5), "the history never opened")
+    XCTAssertTrue(
+      mainWindow(in: app).staticTexts.matching(identifier: "history-row").firstMatch.appears(
+        timeout: 5), "the history shows no rows")
+  }
+
+  private func toggleHistory(in app: XCUIApplication) {
+    app.typeKey("m", modifierFlags: [.command, .shift])
+  }
+
+  private func reopenHistoryIfClosed(in app: XCUIApplication) {
+    if !mainWindow(in: app).groups["status-history"].exists { openHistory(in: app) }
+  }
+
+  private func focusMessageHistory(in app: XCUIApplication) {
+    app.menuBars.menuBarItems["View"].click()
+    app.menuBars.menuItems["Focus Message History"].click()
+
+    XCTAssertTrue(
+      mainWindow(in: app).groups["status-history"].appears(timeout: 5),
+      "Focus Message History did not open the history")
+  }
+
+  private func table(in window: XCUIElement) -> XCUIElement {
+    window.tables["history-table"]
+  }
+
+  /// The rows the table has built, top to bottom, each with its text.
+  private func shownRows(in window: XCUIElement) -> [(text: String, element: XCUIElement)] {
+    table(in: window).tableRows.allElementsBoundByIndex.compactMap { row in
+      let label = row.staticTexts["history-row"]
+
+      guard label.exists, let text = label.value as? String else { return nil }
+
+      return (text, row)
+    }
+  }
+
+  /// The rows whose text holds `text`, through one query. A full history has 500 rows, and
+  /// walking them one by one takes minutes, so the tests that flood it read rows only this way.
+  private func rows(containing text: String, in window: XCUIElement) -> XCUIElementQuery {
+    window.staticTexts.matching(identifier: "history-row")
+      .matching(NSPredicate(format: "value CONTAINS %@", text))
+  }
+
+  private func shownLines(in window: XCUIElement) -> [String] {
+    shownRows(in: window).map(\.text)
+  }
+
+  /// The text of the row under the cursor, or nil when no row is selected.
+  private func cursorLine(in window: XCUIElement) -> String? {
+    let selected = table(in: window).tableRows.matching(NSPredicate(format: "selected == true"))
+      .firstMatch
+
+    guard selected.exists else { return nil }
+
+    return selected.staticTexts["history-row"].value as? String
+  }
+
+  /// Each pattern matches a row, in this order from the top. Other rows may sit between them.
+  private func assertOrder(
+    _ patterns: [String], in lines: [String], file: StaticString = #filePath, line: UInt = #line
+  ) {
+    var from = 0
+
+    for pattern in patterns {
+      guard
+        let found = lines[from...].firstIndex(where: {
+          $0.range(of: pattern, options: .regularExpression) != nil
+        })
+      else {
+        XCTFail("no row matches \(pattern) after row \(from) in \(lines)", file: file, line: line)
+        return
+      }
+
+      from = found + 1
+    }
+  }
+
+  /// The titles of the filter menu's items. The menu opens and closes again.
+  private func filterTitles(in window: XCUIElement, of app: XCUIApplication) -> [String] {
+    let filter = window.popUpButtons["history-filter"]
+
+    filter.click()
+
+    let items = filter.menuItems
+    XCTAssertTrue(items.firstMatch.appears(timeout: 5), "the filter menu never opened")
+
+    let titles = items.allElementsBoundByIndex.map(\.title)
+
+    app.typeKey(.escape, modifierFlags: [])
+    _ = items.firstMatch.disappears(timeout: 5)
+
+    return titles
+  }
+
+  /// Opens the filter menu and chooses the item whose title ends with `suffix`.
+  private func chooseFilter(endingWith suffix: String, in window: XCUIElement) {
+    let filter = window.popUpButtons["history-filter"]
+
+    filter.click()
+
+    let item = filter.menuItems.matching(NSPredicate(format: "title ENDSWITH %@", suffix))
+      .firstMatch
+
+    XCTAssertTrue(item.appears(timeout: 5), "the filter menu has no item ending '\(suffix)'")
+    item.click()
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { (filter.value as? String)?.hasSuffix(suffix) == true },
+      "the filter never showed '\(suffix)'")
+  }
+
+  private func terminal(_ pane: Int, in window: XCUIElement) -> XCUIElement {
+    window.groups["pane-\(pane)"].textViews["terminal"]
+  }
+
+  /// Clicks near the top of a pane's terminal. The history floats over the bottom of the pane
+  /// area, so a click at the middle of a short window could land on it.
+  private func clickTerminal(_ pane: Int, in window: XCUIElement) {
+    terminal(pane, in: window).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+      .click()
+  }
+
+  /// XCTest on macOS exposes keyboard focus only to a query predicate.
+  private func hasFocus(_ element: XCUIElement) -> Bool {
+    NSPredicate(format: "hasKeyboardFocus == true").evaluate(with: element)
+  }
+
+  private func waitForFocus(_ element: XCUIElement) -> Bool {
+    pollUntil(timeout: 3) { element.exists && hasFocus(element) }
+  }
+}
