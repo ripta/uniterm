@@ -14,42 +14,6 @@ import XCTest
 /// rules, ownership, and the refusals one by one. The capture holds synthetic pages only.
 @MainActor
 final class BrowserRemoteUITests: UnitermUITestCase {
-  /// Answers every request with a page titled by its path, and appends each path to a log. It
-  /// writes its port to a file once it listens.
-  private static let server = #"""
-    use strict;
-    use warnings;
-    use IO::Socket::INET;
-
-    $SIG{PIPE} = 'IGNORE';
-
-    my ($portfile, $log) = @ARGV;
-    my $listener = IO::Socket::INET->new(
-      Listen => 16, LocalAddr => '127.0.0.1', LocalPort => 0, Proto => 'tcp', ReuseAddr => 1
-    ) or die "no listener: $!";
-
-    open my $out, '>', "$portfile.tmp" or die;
-    print $out $listener->sockport;
-    close $out;
-    rename "$portfile.tmp", $portfile;
-
-    while (my $client = $listener->accept) {
-      my $line = <$client>;
-      while (my $header = <$client>) { last if $header =~ /^\r?\n$/; }
-      if (defined $line && $line =~ m{^\S+\s+(\S+)}) {
-        my $path = $1;
-        open my $fh, '>>', $log or die;
-        print $fh "$path\n";
-        close $fh;
-        my $title = ucfirst(substr($path, 1));
-        my $body = "<title>$title</title><body>$title</body>";
-        print $client "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n"
-          . "Content-Length: " . length($body) . "\r\nConnection: close\r\n\r\n$body";
-      }
-      close $client;
-    }
-    """#
-
   /// Catches a seed that loads nothing, an opened tab that never loads, a read that does not
   /// answer with the tab's address, and a control badge that covers the profile button or the
   /// tab bar.
@@ -73,7 +37,7 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     let portFile = scratch + "-browser.port"
     let requests = scratch + "-browser.requests"
 
-    try write(Self.server, to: server)
+    try write(RequestLogServer.script, to: server)
     try write(
       """
       (declare-permissions {:name "Synthetic Browser Controller"}
