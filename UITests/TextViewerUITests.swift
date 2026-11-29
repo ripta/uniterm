@@ -753,14 +753,14 @@ final class TextViewerUITests: UnitermUITestCase {
     XCTAssertTrue(
       window.descendants(matching: .any)["text-viewer-markdown"].appears(timeout: 20),
       "the notes did not render as Markdown")
-    let markdown = window.descendants(matching: .any)["text-viewer-markdown"].firstMatch
 
+    // A program's split is the same split the user makes, so the new pane takes the focus and its
+    // applet the keyboard. The viewer takes it once its page shows. That the show, the scroll, and
+    // the find move no keyboard is a package test's, with a probe that holds the keyboard throughout.
     let focused = NSPredicate(format: "hasKeyboardFocus == true")
 
     XCTAssertFalse(
-      focused.evaluate(with: markdown), "the script's find moved the keyboard into the page")
-    XCTAssertTrue(
-      focused.evaluate(with: terminal), "the keyboard did not stay in the terminal")
+      focused.evaluate(with: terminal), "the terminal kept the keyboard from the pane the script opened")
     attachScreenshot("text viewer, notes sent by a script", of: window, in: app)
   }
 
