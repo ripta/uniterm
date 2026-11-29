@@ -702,6 +702,9 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   is a unit test with a different symptom. The `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
   entry is the nearest wheel failure.
 - Status: unresolved.
+- Seen again: 2026-11-29, in the full local `make test-app` run of 281 tests for the UTERM-070 row review. This time
+  the image half failed, at `ImageViewerUITests.swift:547`: "a scroll of +100 left the center green at 127". UTERM-070
+  M2 had reworked the image viewer's loading, though not its scrolling. Rerun alone on the same tree, it passed.
 
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
@@ -916,6 +919,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   was not logged".
 - Checked: the test passes alone, three times out of three. Reading the log store under the full suite's load is the
   suspect, not confirmed.
+- Status: unresolved.
+
+### `QuestionsWireUITests.testADeclaredScriptAsksAFormAndReceivesTheAnswer`
+
+- Seen: 2026-11-29, once, in the full local `make test-app` run of 281 tests for the UTERM-070 row review.
+- Evidence: `UnitermUITestCase.swift:297`, "Failed to synthesize event: Timed out while synthesizing event."
+- Checked: passed alone on the same tree. The run's changes do not touch the Questions wire.
 - Status: unresolved.
 
 ## Fixed
