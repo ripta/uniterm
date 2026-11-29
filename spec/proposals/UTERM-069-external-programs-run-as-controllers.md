@@ -1,6 +1,6 @@
 # UTERM-069: External Programs Run as Controllers with an External Source
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
 **Updated:** 2026-11-28
 
