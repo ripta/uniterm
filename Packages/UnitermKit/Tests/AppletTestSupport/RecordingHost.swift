@@ -110,6 +110,25 @@ public final class RecordingHost: AppletHost {
     openedFiles.append(file)
   }
 
+  /// The links the applet asked the pane to open, in order, with the request each came in.
+  public private(set) var requests: [LinkRequest] = []
+  public var openedLinks: [URL] { requests.map(\.url) }
+  public var linkOutcome = LinkOpenOutcome.opened
+
+  /// When set, a link waits here until a test answers it, as a question the window asks would.
+  public var holdsLinks = false
+  public var pendingLink: CheckedContinuation<LinkOpenOutcome, Never>?
+
+  public func applet(_ applet: any Applet, openLink request: LinkRequest) async -> LinkOpenOutcome {
+    requests.append(request)
+
+    if holdsLinks {
+      return await withCheckedContinuation { pendingLink = $0 }
+    }
+
+    return linkOutcome
+  }
+
   public func issueCloseStamp() -> UInt64 {
     lastStamp += 1
     return lastStamp

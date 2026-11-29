@@ -23,20 +23,4 @@ public enum AppHandoff {
   public static func opensWithoutAsking(_ url: URL) -> Bool {
     url.scheme?.lowercased() == "mailto"
   }
-
-  public static func question(appName: String, url: URL) -> (title: String, detail: String) {
-    (
-      title: "Open \(appName)?",
-      detail:
-        "The address \u{201C}\(AddressDisplay.bounded(url.absoluteString))\u{201D} opens "
-        + "\(appName), outside the browser. Open it only if you expect that."
-    )
-  }
-
-  public static func noAppMessage(for url: URL) -> String {
-    let scheme = url.scheme?.lowercased() ?? "unknown"
-
-    return
-      "Did not open \(AddressDisplay.bounded(url.absoluteString)). No app handles \(scheme): addresses."
-  }
 }

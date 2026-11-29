@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-08
-**Updated:** 2026-11-27
+**Updated:** 2026-11-28
 
 ## Dependencies
 
@@ -260,9 +260,10 @@ A plain click on a link navigates the tab today. A Ctrl-click or Cmd-click asks 
 from the browser itself. Open: whether a modifier should skip the origin and send the link elsewhere, such as the
 default browser.
 
-Decision: no modifier skips the origin. A plain click navigates the tab. A Cmd-click opens a new tab in the same pane,
-which the walk serves from the origin. Nothing in a browser pane sends a link to the default browser. Ctrl-click opens
-the context menu on macOS, so it is not a new-tab gesture. The question's premise was corrected.
+Decision: no modifier skips the origin. A plain click navigates the tab. A Cmd-click opens a new tab in the same pane.
+The browser opens that tab itself, since the walk would pick the origin. Nothing in a browser pane sends a link to the
+default browser. Ctrl-click opens the context menu on macOS, so it is not a new-tab gesture. The question's premise
+was corrected. Amended 2026-11-28; see Decision Log.
 
 Rationale: one walk for every open, with no second mode. Cmd-Shift-click already means a new foreground tab in
 Safari, so taking it over breaks a convention users rely on. A context-menu item "Open Link in Default Browser" would
@@ -433,7 +434,7 @@ None.
 
 ### M1: The walk and the capability contract
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Each applet declares what it opens, and the walk checks the origin pane first, then the window's other panes in
   order of distance, without asking any pane
@@ -458,9 +459,37 @@ None.
 - A file resolves its winning applet through `FileRouter` unchanged, and a saved per-type choice is honored even when
   a pane of another applet is nearer
 
+**As built:**
+
+- The walk is `OpenWalk` in the window kit, and `RoutedOpener.route(_:from:caller:lifetime:)` is its entry point. It
+  answers with a destination pane, a new pane for a file, a hand-off to macOS, a cancel, or a refusal. A new pane
+  carries the origin as checked after the last wait. Delivery is the caller's. The window's link delivery calls it, from
+  M2. Finder and File > Open keep the old placement, and M3 and later still wait on UTERM-062. Amended 2026-11-28; see
+  Decision Log.
+- The caller is the user or a program. A user whose origin is gone starts at the focused pane of the window that was
+  key last. A program whose pane is gone is refused by name before any path is looked at, and never takes the user's
+  focus, as ADR-16 P3 requires. A program's open also never hands a link to macOS.
+- A program's open never walks. `OpenWalk.programDestination` takes only the pane the program names, and only when its
+  applet is the winning type. A file also needs an applet that takes a file as its source. Otherwise a URL open is
+  refused by name, and a file open asks for a new pane beside the program's pane, which is placement and not a walk. A
+  program's open never reaches a pane the user made by position, as ADR-14 requires. `userCandidates` serves the
+  user's walk alone. Amended 2026-11-28; see Decision Log.
+- `MainWindowController.userCandidates(appletTypeID:in:)` holds the controller-owned-group filter, so the walk and
+  UTERM-061's palette share it.
+- The pane model's `nearestOrder(from:)` and `nearest(from:among:)` hold the metric and the tie rule once. They return
+  nil for an origin outside the tree, and each caller names its fallback. The walk falls back to reading order, and the
+  scripts' `{:nearest kind}` takes its first candidate. UTERM-061 M1 had not built them first, so it reuses these.
+- The scripts' nearest pick calls them. The test that pinned reading-order ties still passes, since the tie rule and
+  reading order agree on its tree. `NearestOrderTests` pins the trees where they part.
+- The router's hand-off seam is its own `SystemHandoff`, since the window kit cannot reach the browser's `URLOpening`,
+  which M2 removes.
+- The browser declares `http` and `https` at the owner rank. It is static data, and M2 wires delivery with the new-tab
+  entry point. A catalog test checks that the shipped schemes pass the audit and resolve to the browser.
+- UTERM-004 records the tie rule as superseded in part; see its Decision Log.
+
 ### M2: Links from the text viewer and the browser
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A web link clicked in a PDF, an RTF or Word document, or Markdown opens as a new tab in the nearest browser pane in
   the window
@@ -475,6 +504,47 @@ None.
 - A document link with a scheme other than `http`, `https`, or `mailto`, and a browser link to `file:`, are still
   refused before the walk
 - UTERM-007's and UTERM-005's proposals record that their link hand-offs now go through the walk
+
+**As built:**
+
+- The host call is `applet(_:openLink:)` on `AppletHost`. It takes a request with the address, the caller, and a lifetime. It
+  is async and answers `opened`, `cancelled`, or `refused`.
+  It is named apart from the file call, since two overloads of one name made a file click in an async task pick the
+  link call. A host with no router refuses with a message. `PaneStatusHost` binds it to its pane, so an applet cannot
+  claim another origin.
+- The window routes the link as the request's caller, the user's for a click, from the clicked pane. A pane route goes to the pane's applet through the
+  new `URLTabOpening` contract in the applet kit, and the pane takes focus. A hand-off to macOS and a cancel answer as
+  such. A `newPane` route cannot come from a link, so it is refused with a message.
+- `BrowserApplet.openLink(_:)` opens a tab after the selected one, selects it, loads it, and takes the keyboard only
+  when the pane held it. The address meets the page scheme rule, and a refused scheme posts and opens nothing. The tab
+  uses the pane's one website data store, restores like any tab, and never counts toward the page tab limit.
+- A Cmd-click that WebKit delivers as a navigation is cancelled and opened with `openLink`. It needs the real mouse-up
+  gate, a main-frame link, a target frame, the command modifier, and an `http` or `https` address. A Cmd-click delivered
+  as a new window still goes through the existing window path. A scripted click carrying the modifier is not a user
+  click, so it navigates as before. A link in a subframe, a navigation with no target frame, and a `file:` link open no
+  tab from this gate.
+- The browser's hand-off keeps its guards: the real mouse-up, the selected tab, and one hand-off at a time per tab. It
+  then calls the host. The window asks, with its own question naming the app, except for `mailto:`. `URLOpening`,
+  `WorkspaceURLOpener`, the browser's `opener` service, and the browser's own app question are gone. The text viewer's
+  link handler delivers through the host. Its scheme filter still runs first.
+- The window's hand-off question can end before the user answers. A caller passes a lifetime with its request. The
+  browser ends it when the tab stops, closes, or loads another page, and when the pane closes. The text viewer ends it
+  when the pane closes or shows another document. The question ends as a cancel, and the router checks the lifetime
+  again before it opens the app, so a late yes opens nothing. Questions on one window ask one at a time. A queued one
+  whose lifetime ended never shows.
+- A request carries its caller. A controller's navigate, the remote `open` command, and a layout seed are a program's,
+  so they are refused when no pane opens them and never reach another app. The seed is a program's, since only a
+  program's layout request makes one. Restoring a saved layout builds the pane from its description and uses neither.
+  A user's click or typed address is the user's.
+- A Cmd-click in a background tab, a pane that closed, and a link no pane can take each post one warning. A pane or
+  window that is gone has no status bar to post to, so a link to a pane whose window is gone is dropped.
+- The window posts a refused hand-off to its own status, not to the pane's. The pane marks a typed address invalid.
+  A refusal of a user's click reaches the bar as a turn from the window, so it never takes the lesser signal a restored
+  tab's own notices use. The browser test that pinned the pane's own refusal now pins that the click goes to the window
+  as the user's and that the pane posts nothing of its own.
+- The router's question and the browser's old question differ in words. The router's names the app and shortens the
+  address, and says no pane in the window opens it.
+- UTERM-005 and UTERM-007 are implemented, so each records the change as superseded in part, with a Decision Log entry.
 
 ### M3: Files from Finder and File > Open
 
@@ -699,6 +769,21 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   in a versioned schema under UTERM-004's admission, so an unsupported version is refused before any effect". Nothing
   carries a version at 0, so it now says the message lands in place and an unreadable request is refused by name. The
   Summary's "UTERM-004's versioned meanings and admission" now reads "meanings and admission".
+- 2026-11-28: Amended "Plain clicks and modifier clicks in the browser". It said a Cmd-click "opens a new tab in the same
+  pane, which the walk serves from the origin". M2 opens the tab from the browser itself for a Cmd-click that WebKit
+  delivers as a navigation, since the origin always wins and the walk would only return the pane that asked. The user's
+  click in any other applet goes through the walk. A Cmd-click delivered as a new window keeps WebKit's own window
+  path, which already opens a tab in the same pane. (work-queue best guess)
+- 2026-11-28: M2 review. The router's hand-off question is tied to its origin. A late yes after a tab stop, or after
+  the pane closed, opens nothing, and questions on one window ask in turn. A controller's or layout seed's address for
+  another app is refused, since a program's open never hands off to macOS under "Scripts and controllers". (work-queue
+  best guess)
+- 2026-11-28: M1-M2 row review. M1's As built said a program's open runs the walk over panes outside controller-owned
+  groups, so it could land in a pane the user made. That broke ADR-14 and the "Scripts and controllers" decision, which
+  says a program's open never walks. The route now sends a program's open only to the pane it names, when that pane can
+  take it, and refuses it by name otherwise. A program's file open with no capable named pane still asks for a new pane
+  beside it, as placement. The M1 As built bullets on the entry point and the caller were corrected, and the M2 bullet
+  on the window's routing now says the caller is the request's. (autonomous)
 
 ## References
 

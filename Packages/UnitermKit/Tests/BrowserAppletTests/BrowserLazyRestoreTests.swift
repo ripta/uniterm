@@ -216,9 +216,10 @@ final class BrowserLazyRestoreTests: XCTestCase {
   }
 
   /// Catches a restore origin that outlives the restore load. The user's real click on a link in a
-  /// restored tab is a user action, so its refusal takes a turn on the bar. Before the fix it
-  /// arrived as the lesser unseen signal, as the restore's own notices do.
-  func testARefusalAfterARealClickInARestoredTabReachesTheBar() async throws {
+  /// restored tab is a user action, so it goes to the window as the user's. The window refuses a
+  /// scheme no app handles and posts that as a turn on the bar, so the pane posts nothing of its
+  /// own, and in particular nothing as the lesser unseen signal the restore's notices use.
+  func testARealClickInARestoredTabGoesToTheWindowAsTheUsersAndPostsNoDemotedNotice() async throws {
     let server = try await FixtureServer.start { request in
       Pages.page("Link", "<a id=l href=\"ftp://example.invalid/x\">x</a>")
     }
@@ -234,13 +235,19 @@ final class BrowserLazyRestoreTests: XCTestCase {
       applet.title == "Link" && !applet.tab.isLoading
     }
 
+    harness.host.recording.linkOutcome = .refused
+    harness.host.recording.forgetSent()
     harness.tab.noteMouseUp()
     await harness.run("document.getElementById('l').click()")
-    await harness.host.until("the refusal is delivered") {
-      harness.posts.count + harness.host.recording.attentions.count == 1
+    await harness.host.until("the window is asked") {
+      !harness.host.recording.openedLinks.isEmpty && !harness.tab.isAskingToOpenApp
     }
 
-    XCTAssertEqual(harness.posts.count, 1, "the refusal never took a turn on the bar")
+    let request = try XCTUnwrap(harness.host.recording.requests.first)
+
+    XCTAssertEqual(request.caller, .user)
+    XCTAssertEqual(request.url.absoluteString, "ftp://example.invalid/x")
     XCTAssertTrue(harness.host.recording.attentions.isEmpty)
+    XCTAssertTrue(harness.posts.isEmpty, "the refusal is the window's to post")
   }
 }

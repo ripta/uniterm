@@ -23,20 +23,4 @@ final class AppHandoffTests: XCTestCase {
     XCTAssertFalse(AppHandoff.opensWithoutAsking(try XCTUnwrap(URL(string: "ssh://host"))))
     XCTAssertFalse(AppHandoff.opensWithoutAsking(try XCTUnwrap(URL(string: "tel:1"))))
   }
-
-  /// Catches a question that does not name both the app and the address, and one that lets a long
-  /// address push the app's name out of sight.
-  func testTheQuestionNamesTheAppAndTheAddress() throws {
-    let url = try XCTUnwrap(URL(string: "ssh://host.example"))
-    let question = AppHandoff.question(appName: "Terminal", url: url)
-
-    XCTAssertEqual(question.title, "Open Terminal?")
-    XCTAssertTrue(question.detail.contains("ssh://host.example"))
-    XCTAssertTrue(question.detail.contains("Terminal"))
-
-    let long = try XCTUnwrap(
-      URL(string: "ssh://host.example/" + String(repeating: "a", count: 500)))
-
-    XCTAssertLessThan(AppHandoff.question(appName: "Terminal", url: long).detail.count, 400)
-  }
 }

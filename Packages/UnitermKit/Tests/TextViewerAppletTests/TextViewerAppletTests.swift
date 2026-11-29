@@ -561,11 +561,9 @@ final class TextViewerAppletTests: XCTestCase {
   // MARK: Links
 
   /// Catches a link that opens through a scheme other than http, https, or mailto.
-  func testOnlyWebAndMailLinksOpen() {
-    let opener = RecordingOpener()
-    let applet = Harness.applet(opener: opener)
+  func testOnlyWebAndMailLinksOpen() async {
     let host = RecordingHost()
-    applet.host = host
+    let applet = Harness.applet(host: host)
 
     let handler = applet.content.textView.delegate as? LinkHandler
 
@@ -582,7 +580,10 @@ final class TextViewerAppletTests: XCTestCase {
       handler?.handle(URL(string: text))
     }
 
-    XCTAssertEqual(opener.opened.count, 4)
+    let opened = await Harness.eventually { host.openedLinks.count >= 4 }
+
+    XCTAssertTrue(opened)
+    XCTAssertEqual(host.openedLinks.count, 4)
     XCTAssertEqual(LinkPolicy.url(from: "https://example.com")?.scheme, "https")
     XCTAssertNil(LinkPolicy.url(from: 7))
   }

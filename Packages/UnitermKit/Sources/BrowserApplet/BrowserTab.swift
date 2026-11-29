@@ -27,6 +27,10 @@ protocol BrowserTabDelegate: AnyObject {
   /// The user followed a link to an address that names another app.
   func tab(_ tab: BrowserTab, handOff url: URL)
 
+  /// The user Cmd-clicked a web link, and WebKit delivered it as a navigation. The applet opens it
+  /// as a new tab in the same pane.
+  func tab(_ tab: BrowserTab, openInNewTab url: URL)
+
   /// A page asked for a new window. The applet answers with the tab it built from `configuration`,
   /// or nil to refuse. WebKit needs the web view back before this returns. `byUser` is true when
   /// the user's own click on a link, or choice from the context menu, asked for it.
@@ -226,6 +230,24 @@ final class BrowserTab: NSObject {
 
   /// Whether a question about opening another app is waiting. A tab holds at most one.
   var isAskingToOpenApp = false
+
+  /// The origin of the hand-off the tab is waiting on. It ends when the page the link came from
+  /// goes away: the tab stops, closes, or loads another page. The window then ends its question.
+  private(set) var handOffLifetime: LinkLifetime?
+
+  /// Starts the lifetime of a new hand-off.
+  func beginHandOff() -> LinkLifetime {
+    let lifetime = LinkLifetime()
+
+    handOffLifetime = lifetime
+
+    return lifetime
+  }
+
+  func endHandOff() {
+    handOffLifetime?.end()
+    handOffLifetime = nil
+  }
 
   /// The note of a real mouse-up in this tab's web view, taken by the next link decision.
   private var gesture = LinkGesture()
@@ -433,6 +455,7 @@ final class BrowserTab: NSObject {
     let existed = isMaterialized
     let held = restoredState
 
+    endHandOff()
     loadState = .loading(error: nil, history: nil)
     gate.resetForLoad()
     lastRequested = url
@@ -562,6 +585,8 @@ final class BrowserTab: NSObject {
   func close() {
     isClosed = true
 
+    endHandOff()
+
     hangRecovery.cancel()
     gate.cancelPending()
     resetDownloads()
@@ -642,6 +667,7 @@ final class BrowserTab: NSObject {
     windowGesture = LinkGesture()
     generation &+= 1
 
+    endHandOff()
     historyChanged()
   }
 
@@ -882,6 +908,20 @@ extension BrowserTab: WKNavigationDelegate {
     if followedByUser {
       loadOrigin = .user
       windowGesture.noteMouseUp(at: clock())
+    }
+
+    // A Cmd-click that WebKit delivers as a navigation, not as a new window, opens a tab in this
+    // pane. The real mouse-up gate has already decided the click is the user's, so a page's own
+    // script click carrying the modifier never opens one.
+    if followedByUser, isMainFrame, navigationAction.targetFrame != nil,
+      navigationAction.modifierFlags.contains(.command), Self.isWebAddress(url)
+    {
+      _ = windowGesture.consume(at: clock())
+
+      gate.cancelledAddress = url.absoluteString
+      decisionHandler(.cancel)
+      delegate?.tab(self, openInNewTab: url)
+      return
     }
 
     let byUserAction = userNavigation.decideAction(
@@ -1172,6 +1212,12 @@ extension BrowserTab: WKNavigationDelegate {
     decisionHandler(.cancel)
   }
 
+  private static func isWebAddress(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased() else { return false }
+
+    return scheme == "http" || scheme == "https"
+  }
+
   private static func unattendedHandOff(_ url: URL) -> String {
     "Did not open \(AddressDisplay.bounded(url.absoluteString)). A page can open another app only "
       + "from a click on its link, and this was not one."
@@ -1184,6 +1230,7 @@ extension BrowserTab: WKNavigationDelegate {
     hangRecovery.sawLife()
 
     userNavigation.started()
+    endHandOff()
 
     guard let page = errorPage else { return }
 

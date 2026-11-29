@@ -132,8 +132,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private var palette = ThemePalette.latte
   private var pageObserver: (any NSObjectProtocol)?
   private let links: LinkHandler
+
+  /// The origin of every link question the window asks for this pane. It ends when the pane closes
+  /// or shows another document, so an answer never opens a link from a document that is gone.
+  private var linkLifetime = LinkLifetime()
   private let settings: DocumentHelperSettings
-  private let opener: any URLOpening
 
   /// The message the pane shows now, for tests.
   private(set) var messageText: String?
@@ -153,8 +156,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     startDirectory: String?, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      startDirectory: startDirectory, settings: .bundled, opener: WorkspaceURLOpener(),
-      picker: picker)
+      startDirectory: startDirectory, settings: .bundled, picker: picker)
   }
 
   /// Restores a pane from its description. The file is found and read when the pane starts, so
@@ -163,11 +165,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoring description: AppletDescription, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     try self.init(
-      restoring: description, settings: .bundled, opener: WorkspaceURLOpener(), picker: picker)
+      restoring: description, settings: .bundled, picker: picker)
   }
 
   init(
-    startDirectory: String?, settings: DocumentHelperSettings, opener: any URLOpening,
+    startDirectory: String?, settings: DocumentHelperSettings,
     picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     record = TextViewerDescription(startDirectory: startDirectory)
@@ -175,11 +177,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoreWaitsForStart = false
     describesFromRecord = false
     self.settings = settings
-    self.opener = opener
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
-    links = LinkHandler(opener: opener)
+    links = LinkHandler()
     publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
@@ -189,7 +190,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   init(
     restoring description: AppletDescription, settings: DocumentHelperSettings,
-    opener: any URLOpening, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     record = try TextViewerDescription.decode(description)
     openPicker = picker
@@ -199,11 +200,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     restoreWaitsForStart = record.path != nil || restoredInline != nil
     describesFromRecord = true
     self.settings = settings
-    self.opener = opener
 
     content = TextViewerView()
     finder = FindCoordinator(content: content)
-    links = LinkHandler(opener: opener)
+    links = LinkHandler()
     publishedTabs = AppletTabList(first: AppletTab(id: .make(), title: Self.untitled))
 
     wire()
@@ -282,6 +282,16 @@ public final class TextViewerApplet: Applet, SourceReplacing {
         from: self, to: host)
     }
 
+    links.onOpen = { [weak self] url in
+      guard let self else { return }
+
+      guard let host else { return }
+
+      let request = LinkRequest(url: url, lifetime: linkLifetime)
+
+      Task { @MainActor in _ = await host.applet(self, openLink: request) }
+    }
+
     content.pdfView.onRefusedAction = { [weak self] _ in
       guard let self else { return }
 
@@ -312,6 +322,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     replace(with: file, startDirectory: startDirectory, sentByProgram: true)
   }
 
+  private func endLinkQuestions() {
+    linkLifetime.end()
+    linkLifetime = LinkLifetime()
+  }
+
   private func replace(with file: URL, startDirectory: String, sentByProgram: Bool) {
     self.sentByProgram = sentByProgram
 
@@ -332,6 +347,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   ) {
     startLoad(origin: origin)
     record.inlineContent = false
+
+    if !reloading { endLinkQuestions() }
 
     if !reloading {
       unwatch()
@@ -397,6 +414,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// load still running is superseded, so a late file load or reload never replaces the text.
   func showInline(_ text: String, anchor: TextViewerAnchor?) {
     startLoad(origin: .user)
+    endLinkQuestions()
     unwatch()
     fileGone = false
     keepsRender = false
@@ -1302,6 +1320,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   public func close() {
     closed = true
+    linkLifetime.end()
     sourceSwap.cancel()
     remote.close()
     events.close()
@@ -1474,15 +1493,14 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   }
 }
 
-/// Answers the link clicks of the text view and the PDF view. Only the safe schemes open.
+/// Answers the link clicks of the text view and the PDF view. Only the safe schemes open, and the
+/// window decides where they go.
 @MainActor
 final class LinkHandler: NSObject, NSTextViewDelegate, @preconcurrency PDFViewDelegate {
-  private let opener: any URLOpening
   var onRefused: ((URL) -> Void)?
 
-  init(opener: any URLOpening) {
-    self.opener = opener
-  }
+  /// Gives an openable link to the pane's host. The pane sets it as it wires itself.
+  var onOpen: ((URL) -> Void)?
 
   func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
     handle(LinkPolicy.url(from: link))
@@ -1502,6 +1520,6 @@ final class LinkHandler: NSObject, NSTextViewDelegate, @preconcurrency PDFViewDe
       return
     }
 
-    _ = opener.open(url)
+    onOpen?(url)
   }
 }

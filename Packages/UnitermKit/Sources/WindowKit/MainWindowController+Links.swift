@@ -1,0 +1,65 @@
+import AppKit
+import AppletKit
+import PaneModel
+
+extension MainWindowController {
+  /// A link a pane asks to open. The open walks outward from that pane, and the pane that takes
+  /// the link takes focus, as a routed file's pane does. The pane already applied its own filter,
+  /// so the walk never widens what a source may open.
+  ///
+  /// A user's click or typed address may end in another app. A program's open, such as a
+  /// controller's navigate, never does, and the router refuses it when no pane opens it.
+  func applet(
+    _ applet: any Applet, in pane: NodeID, openLink request: LinkRequest
+  ) async -> LinkOpenOutcome {
+    let link = request.url
+
+    guard let routedOpener else {
+      statusCenter.post(level: .warning, text: "uniterm cannot open links from this pane.")
+      return .refused
+    }
+
+    let caller: OpenCaller = request.caller == .user ? .user : .program
+
+    let route = await routedOpener.route(
+      link, from: RouteAnchor(controller: self, pane: pane), caller: caller,
+      lifetime: request.lifetime)
+
+    switch route {
+    case .pane(let destination):
+      return destination.controller.deliver(link, to: destination.pane)
+
+    case .handedToSystem:
+      return .opened
+
+    case .cancelled:
+      return .cancelled
+
+    case .refused:
+      return .refused
+
+    case .newPane:
+      // A link names a web or mail address, so no walk of one asks for a new pane. A file address
+      // that reached here would open nothing, and the user hears so.
+      statusCenter.post(level: .warning, text: "uniterm did not open \(link.absoluteString).")
+      return .refused
+    }
+  }
+
+  /// Gives `link` to the pane the walk chose, and moves focus there. A pane that closed since the
+  /// walk, or whose applet cannot take a link, refuses with a message.
+  private func deliver(_ link: URL, to pane: NodeID) -> LinkOpenOutcome {
+    guard contains(pane: pane),
+      let receiver = paneArea.applet(for: pane) as? any URLTabOpening
+    else {
+      statusCenter.post(level: .warning, text: "No pane could take the link.")
+      return .refused
+    }
+
+    guard receiver.openLink(link) else { return .refused }
+
+    paneArea.focus(pane, keyboard: !isPaletteVisible)
+
+    return .opened
+  }
+}

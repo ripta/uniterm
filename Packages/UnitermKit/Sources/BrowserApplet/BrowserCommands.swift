@@ -4,11 +4,12 @@ import BrowserModel
 
 extension BrowserApplet {
   /// The browser opens no file. `file:` never loads, and the text viewer owns local files, so the
-  /// router sends nothing here and the app declares no document type for it. A controller may
-  /// drive it, and no exec driver may, since an exec driver's event stream would hand it the
-  /// user's later browsing.
+  /// router sends nothing here and the app declares no document type for it. It opens web links,
+  /// each as a new tab. A controller may drive it, and no exec driver may, since an exec
+  /// driver's event stream would hand it the user's later browsing.
   public nonisolated static let typeDeclaration = AppletTypeDeclaration(
     typeID: BrowserDescription.typeID, displayName: "Browser", symbolName: "safari", opens: [],
+    schemes: [OpenedScheme("http", rank: .owner), OpenedScheme("https", rank: .owner)],
     controlSupport: [.disconnected, .remoteControlled])
 
   /// The browser's own commands. Back and Forward sit in the applet menu with no key, since Cmd-[

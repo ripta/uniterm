@@ -40,7 +40,7 @@ final class BrowserScreenshotTests: XCTestCase {
       dataStore: .nonPersistent(),
       services: BrowserServices(
         searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
-        reveal: Reveal(), opener: Opener()))
+        reveal: Reveal()))
 
     let pane = try controller.paneArea.split(controller.focusedPane, .row, adding: applet)
 
@@ -180,10 +180,4 @@ final class BrowserScreenshotTests: XCTestCase {
 @MainActor
 private final class Reveal: FileRevealing {
   func reveal(_ url: URL) {}
-}
-
-@MainActor
-private final class Opener: URLOpening {
-  func applicationName(toOpen url: URL) -> String? { nil }
-  func open(_ url: URL) -> Bool { false }
 }

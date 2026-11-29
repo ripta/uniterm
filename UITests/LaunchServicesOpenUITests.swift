@@ -24,11 +24,18 @@ final class LaunchServicesOpenUITests: UnitermUITestCase {
     return (folder, name)
   }
 
-  /// Hands the folder to the app under test. The app is found by its bundle identifier among the
-  /// running applications, so Launch Services sends the event to this instance.
+  /// Hands the folder to the app under test. The instance is the one running from the bundle the
+  /// tests launch. Another uniterm can run with the same bundle identifier, such as one a hand check
+  /// started, and the first match by identifier would send the event there.
   private func sendOpen(of folder: URL) throws {
+    let expected = try appBundleURL().standardizedFileURL.resolvingSymlinksInPath()
+
     let running = try XCTUnwrap(
-      NSRunningApplication.runningApplications(withBundleIdentifier: "dev.uniterm.app").first)
+      NSRunningApplication.runningApplications(withBundleIdentifier: "dev.uniterm.app")
+        .filter { $0.bundleURL?.standardizedFileURL.resolvingSymlinksInPath() == expected }
+        .max { ($0.launchDate ?? .distantPast) < ($1.launchDate ?? .distantPast) },
+      "the app under test is not running from \(expected.path)")
+
     let appURL = try XCTUnwrap(running.bundleURL)
 
     let handed = expectation(description: "the open was handed to Launch Services")

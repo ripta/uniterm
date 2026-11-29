@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 
 /// A question the window asks before it ends something that undo cannot bring back.
 public struct CloseConfirmation: Sendable, Equatable {
@@ -47,6 +48,22 @@ public enum CloseDialog {
   /// the default button, so a stray Return keeps what is running.
   @MainActor
   public static let present: CloseConfirmer = { request, window in
+    await ask(request, window, lifetime: nil)
+  }
+
+  /// Asks as `present` does, and ends the question as a cancel when the lifetime ends. A lifetime
+  /// that already ended asks nothing.
+  @MainActor
+  public static let presentEnding: HandoffConfirmer = { request, window, lifetime in
+    await ask(request, window, lifetime: lifetime)
+  }
+
+  @MainActor
+  private static func ask(
+    _ request: CloseConfirmation, _ window: NSWindow?, lifetime: LinkLifetime?
+  ) async -> Bool {
+    if lifetime?.hasEnded == true { return false }
+
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = request.title
@@ -60,10 +77,19 @@ public enum CloseDialog {
     alert.window.setAccessibilityIdentifier("close-confirmation")
 
     let response: NSApplication.ModalResponse
+
     if let window, window.isVisible {
+      let handler = lifetime?.onEnd { [weak window] in
+        window?.endSheet(alert.window, returnCode: .alertFirstButtonReturn)
+      }
+
       response = await alert.beginSheetModal(for: window)
+      lifetime?.removeHandler(handler)
     } else {
+      let handler = lifetime?.onEnd { NSApp.abortModal() }
+
       response = alert.runModal()
+      lifetime?.removeHandler(handler)
     }
 
     return response == .alertSecondButtonReturn

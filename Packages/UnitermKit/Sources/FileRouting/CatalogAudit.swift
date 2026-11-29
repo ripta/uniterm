@@ -16,6 +16,16 @@ public enum CatalogProblem: Sendable, Equatable {
   /// An applet declares `public.directory`. It must declare `public.folder`, so a package is not
   /// taken for a folder.
   case declaresDirectory(applet: String)
+
+  /// Two applets claim the same URL scheme at the same rank, so only a tiebreak could pick one.
+  case sameRankSchemeClaim(scheme: String, rank: OpenRank, applets: [String])
+
+  /// A scheme a router could never read. It must start with a lowercase letter. It may hold only
+  /// lowercase letters, digits, `+`, `-`, and `.`.
+  ///
+  /// `file` is never a scheme here. A `file:` URL is matched as a file, so a claim on it would
+  /// never be read.
+  case malformedScheme(scheme: String, applet: String)
 }
 
 public enum CatalogAudit {
@@ -64,6 +74,70 @@ public enum CatalogAudit {
       }
     }
 
+    problems.append(contentsOf: schemeProblems(in: declarations))
+
     return problems
+  }
+
+  private static func schemeProblems(in declarations: [AppletTypeDeclaration]) -> [CatalogProblem] {
+    var problems: [CatalogProblem] = []
+    var claimants: [String: [String]] = [:]
+
+    for declaration in declarations {
+      for opened in declaration.schemes {
+        claimants["\(opened.scheme)\u{0}\(opened.rank.rawValue)", default: []]
+          .append(declaration.typeID)
+
+        if !isWellFormed(opened.scheme) {
+          problems.append(.malformedScheme(scheme: opened.scheme, applet: declaration.typeID))
+        }
+      }
+    }
+
+    for declaration in declarations {
+      for opened in declaration.schemes {
+        let key = "\(opened.scheme)\u{0}\(opened.rank.rawValue)"
+
+        guard let applets = claimants[key], Set(applets).count > 1,
+          applets.first == declaration.typeID
+        else { continue }
+
+        problems.append(
+          .sameRankSchemeClaim(scheme: opened.scheme, rank: opened.rank, applets: applets.sorted()))
+      }
+    }
+
+    return problems
+  }
+
+  private static func isWellFormed(_ scheme: String) -> Bool {
+    guard scheme != "file", let first = scheme.unicodeScalars.first,
+      ("a"..."z").contains(first)
+    else { return false }
+
+    return scheme.unicodeScalars.allSatisfy {
+      ("a"..."z").contains($0) || ("0"..."9").contains($0) || "+-.".unicodeScalars.contains($0)
+    }
+  }
+}
+
+/// Picks the applet type that opens a URL scheme. Rank alone decides: an owner beats an alternate.
+/// Two claims at the top rank are a catalog fault a test catches, so at run time the first
+/// declared wins.
+public enum SchemeRouter {
+  public static func appletTypeID(
+    forScheme scheme: String, in declarations: [AppletTypeDeclaration]
+  ) -> String? {
+    let lowered = scheme.lowercased()
+
+    for rank in [OpenRank.owner, .alternate] {
+      let match = declarations.first { declaration in
+        declaration.schemes.contains { $0.scheme == lowered && $0.rank == rank }
+      }
+
+      if let match { return match.typeID }
+    }
+
+    return nil
   }
 }

@@ -27,20 +27,6 @@ final class Scratch {
   }
 }
 
-/// Records the links a pane opens, and opens nothing.
-@MainActor
-final class RecordingOpener: URLOpening {
-  private(set) var opened: [URL] = []
-
-  func applicationName(toOpen url: URL) -> String? { "Test" }
-
-  func open(_ url: URL) -> Bool {
-    opened.append(url)
-
-    return true
-  }
-}
-
 @MainActor
 enum Harness {
   /// Settings that point a pane at the unsandboxed helper SwiftPM builds beside the tests. The
@@ -65,24 +51,25 @@ enum Harness {
 
   static func applet(
     startDirectory: String? = nil, settings: DocumentHelperSettings = settings(),
-    opener: RecordingOpener = RecordingOpener(), watching: WatchPolicy = silentWatch
+    host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) -> TextViewerApplet {
-    let applet = TextViewerApplet(
-      startDirectory: startDirectory, settings: settings, opener: opener)
+    let applet = TextViewerApplet(startDirectory: startDirectory, settings: settings)
 
     applet.watchPolicy = watching
+    applet.host = host
 
     return applet
   }
 
   static func restored(
     _ description: TextViewerDescription, settings: DocumentHelperSettings = settings(),
-    opener: RecordingOpener = RecordingOpener(), watching: WatchPolicy = silentWatch
+    host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description.appletDescription(), settings: settings, opener: opener)
+      restoring: description.appletDescription(), settings: settings)
 
     applet.watchPolicy = watching
+    applet.host = host
 
     return applet
   }
@@ -90,12 +77,13 @@ enum Harness {
   /// Rebuilds a pane from the description another pane described, undo-only part included.
   static func restoredDescription(
     _ description: AppletDescription, settings: DocumentHelperSettings = settings(),
-    opener: RecordingOpener = RecordingOpener(), watching: WatchPolicy = silentWatch
+    host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description, settings: settings, opener: opener)
+      restoring: description, settings: settings)
 
     applet.watchPolicy = watching
+    applet.host = host
 
     return applet
   }

@@ -254,6 +254,15 @@ extension MainWindowController {
     paneArea.tree.enclosingGroups(of: pane).last { $0.members.contains(pane) }?.owner
   }
 
+  /// The panes of one applet type that the user's own opens and commands may land in, in the order
+  /// given. A pane inside a group a controller owns is never one. Every walk over the window's
+  /// panes for a user filters through here, so they agree on what a controller's group keeps out.
+  func userCandidates(appletTypeID: String, in order: [NodeID]) -> [NodeID] {
+    order.filter { pane in
+      paneArea.applet(for: pane)?.typeID == appletTypeID && owner(of: pane) == nil
+    }
+  }
+
   /// Lets programs the trust rules allow drive the pane. Only the user does this, and only on a
   /// pane whose applet type supports it.
   ///

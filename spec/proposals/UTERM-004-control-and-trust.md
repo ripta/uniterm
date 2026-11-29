@@ -377,7 +377,7 @@ Rank by shortest edge distance from the source pane in the current normalized pa
 transparent. Break ties by reading order, then stable pane ID. This is tree distance, not physical screen distance.
 Explicit references remain available when the caller needs a fixed target. A script names a nearest target as
 `{:nearest kind}` wherever a pane reference goes, and the caller's own pane counts as a candidate. Amended 2026-11-10;
-see Decision Log.
+see Decision Log. Superseded in part by UTERM-018; see Decision Log.
 
 Resolve and revalidate at dispatch. No match returns a structured not-found error. It never falls back to an
 unauthorized pane or creates one implicitly. Creating a pane or layout is a separate explicit request.
@@ -1687,6 +1687,9 @@ Superseded in part by UTERM-036; see Decision Log.
   such a command "refuses a run while a `DYLD_` variable is set". The command now starts clean: a `DYLD_` key in its
   process environment makes it re-exec itself once without the key, for every mode and on every Mac. The run proceeds,
   and a key that survives the re-exec, or a re-exec that fails, refuses the run.
+- 2026-11-28: Superseded in part by UTERM-018. Ties in the nearest rule no longer break by reading order, then stable
+  pane ID. UTERM-018 settled a tie rule, and its M1 built it once in the pane model for the scripts' `{:nearest kind}`
+  and the open walk. A deeper shared split wins, then the closest child index there, then reading order, then pane ID.
 
 ## References
 
