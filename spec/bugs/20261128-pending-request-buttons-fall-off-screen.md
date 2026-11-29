@@ -1,7 +1,12 @@
 # A long request pushes the Pending Requests panel's buttons off the screen
 
 **Status:** open
-**Estimate:** small; no open design decisions. The fix is the scroll-view option, and the clamp is not needed.
+**Estimate:** medium; one non-trivial decision and one scope question, named by the 2026-11-28 sweep's design check.
+The scroll view over the clamp still holds. The non-trivial decision is how the detail scrolls. One way keeps the
+wrapping label as a scroll view's document view, so its static-text role and every UI query stay. The other way is a
+read-only text view, as in `ValuePopover`, which changes the role VoiceOver reads and breaks 13
+`staticTexts["pending-requests-detail"]` queries in 6 UI test files. The scope question is whether
+`ControllersWindowController`'s detail label, with the same unbounded shape, gets the same fix.
 
 ## Observed
 
