@@ -28,21 +28,24 @@ final class PresentationTests: XCTestCase {
     (import uniterm)
 
     (def me (get (uniterm/list-windows) 0))
-    (def source {:window (me :window) :pane (me :pane)})
+    (def source (me :pane-id))
 
     (def layout
       (uniterm/request-layout
         source
         {:split :row
-         :children [{:pane (me :pane)}
+         :children [{:pane-id (me :pane-id)}
                     {:open :fixture-slides :control :remote-controlled :weight 2}
                     {:split :column
                      :children [{:open :fixture-notes :control :remote-controlled}
                                 {:open :fixture-chart :control :remote-controlled}]}]}))
 
-    (def [_ slides notes chart] (layout :panes))
+    (def [_ slides-pane notes-pane chart-pane] (layout :panes))
+    (def slides (slides-pane :pane-id))
+    (def notes (notes-pane :pane-id))
+    (def chart (chart-pane :pane-id))
 
-    (assert (= (length (uniterm/list-panes source)) 4) "the script cannot reach its panes")
+    (assert (= (length (uniterm/list-panes (me :window-id))) 4) "the script cannot reach its panes")
 
     (uniterm/send-command slides :fixture-slides 0 :set-deck {:titles ["Intro" "Results"]})
     (uniterm/send-command slides :fixture-slides 0 :show-slide {:index 1})

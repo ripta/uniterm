@@ -38,7 +38,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let who = caller ?? fixture.caller
     let spec = try FormSpecReader.decode(Data(Self.spec.utf8))
 
-    try fixture.scripting.openForm(
+    _ = try fixture.scripting.openForm(
       spec, requester: FormRequester(key: key, name: "Requester \(key)"), caller: who
     ) { heard.outcomes.append($0) }
 
@@ -314,8 +314,8 @@ final class QuestionsPlacementTests: XCTestCase {
 
   // MARK: Owned groups
 
-  private func presentation(_ source: NodeID) -> String {
-    #"{"split":"row","children":[{"pane":\#(source.rawValue)},"#
+  private func presentation(_ fixture: ScriptingFixture, _ source: NodeID) -> String {
+    #"{"split":"row","children":[\#(fixture.leaf(source)),"#
       + #"{"open":"terminal","control":"remote-controlled"}]}"#
   }
 
@@ -323,7 +323,8 @@ final class QuestionsPlacementTests: XCTestCase {
     _ fixture: ScriptingFixture, _ layout: String, from anchor: NodeID, as who: ScriptCaller
   ) async throws {
     _ = try await fixture.scripting.requestLayout(
-      anchor: .pane(ScriptPaneReference(window: who.window!, pane: anchor.rawValue)),
+      anchor: fixture.windows.target(
+        ScriptPaneReference(window: who.window!, pane: anchor.rawValue)),
       layout: layout, caller: who, stillAllowed: {})
   }
 
@@ -337,7 +338,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let source = NodeID(rawValue: pane.pane)
     let owner = fixture.caller
 
-    try await layOut(fixture, presentation(source), from: source, as: owner)
+    try await layOut(fixture, presentation(fixture, source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
     let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
@@ -348,7 +349,7 @@ final class QuestionsPlacementTests: XCTestCase {
       try await layOut(
         fixture,
         #"{"split":"column","children":["#
-          + #"{"pane":\#(source.rawValue)},{"pane":\#(member.rawValue)}]}"#,
+          + #"\#(fixture.leaf(source)),\#(fixture.leaf(member))]}"#,
         from: source, as: owner)
       XCTFail("the owner's layout changed a group that holds the Questions pane")
     } catch let error as ScriptCallError {
@@ -373,7 +374,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let source = NodeID(rawValue: pane.pane)
     let owner = fixture.caller
 
-    try await layOut(fixture, presentation(source), from: source, as: owner)
+    try await layOut(fixture, presentation(fixture, source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
     let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
@@ -381,7 +382,7 @@ final class QuestionsPlacementTests: XCTestCase {
     _ = try ask(fixture, as: "a", from: asker)
 
     let twice =
-      #"{"split":"column","children":[{"pane":\#(source.rawValue)},{"pane":\#(source.rawValue)}]}"#
+      #"{"split":"column","children":[\#(fixture.leaf(source)),\#(fixture.leaf(source))]}"#
 
     do {
       try await layOut(fixture, twice, from: source, as: owner)
@@ -402,7 +403,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let source = NodeID(rawValue: pane.pane)
     let owner = fixture.caller
 
-    try await layOut(fixture, presentation(source), from: source, as: owner)
+    try await layOut(fixture, presentation(fixture, source), from: source, as: owner)
 
     let member = try XCTUnwrap(controller.paneArea.tree.paneIDs.first { $0 != source })
     let asker = ScriptCaller(connection: 2, window: owner.window!, pane: member)
@@ -411,7 +412,7 @@ final class QuestionsPlacementTests: XCTestCase {
     controller.discardForm(requester: "a")
 
     let again =
-      #"{"split":"column","children":[{"pane":\#(source.rawValue)},{"pane":\#(member.rawValue)}]}"#
+      #"{"split":"column","children":[\#(fixture.leaf(source)),\#(fixture.leaf(member))]}"#
 
     do {
       try await layOut(fixture, again, from: source, as: owner)
@@ -439,7 +440,7 @@ final class QuestionsPlacementTests: XCTestCase {
     let heard = try ask(fixture, as: "a", from: asker)
     let found = try questions(in: controller)
 
-    try await layOut(fixture, presentation(source), from: source, as: fixture.caller)
+    try await layOut(fixture, presentation(fixture, source), from: source, as: fixture.caller)
 
     let after = try questions(in: controller)
 

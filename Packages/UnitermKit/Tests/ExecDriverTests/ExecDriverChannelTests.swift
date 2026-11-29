@@ -57,8 +57,9 @@ final class ExecDriverChannelTests: XCTestCase {
       declaration: declaration, environment: values, home: environment.home)
 
     let channel = ExecDriverChannel(
-      launch: launch, environment: environment, applet: other ?? applet, dispatcher: dispatcher,
-      authority: { nil }, producer: center.issueProducer(kind: .applet, name: "driver"),
+      launch: launch, environment: environment, applet: other ?? applet,
+      paneIdentity: Self.paneIdentity, dispatcher: dispatcher, authority: { nil },
+      producer: center.issueProducer(kind: .applet, name: "driver"),
       killGrace: killGrace, host: host, onEnd: { [weak self] end in self?.ended.append(end) })
 
     channels.append(channel)
@@ -87,6 +88,8 @@ final class ExecDriverChannelTests: XCTestCase {
     #"{"name":"\#(name)","arguments":\#(arguments)}"#
   }
 
+  private static let paneIdentity = "p:own-pane"
+
   private var historyTexts: [String] { center.history.map(\.text) }
 
   /// Catches a driver whose commands never reach the applet, events that never reach the driver,
@@ -111,6 +114,65 @@ final class ExecDriverChannelTests: XCTestCase {
       historyTexts.contains("got reply") && historyTexts.contains("got event advance-requested")
         && historyTexts.contains("got event slide-shown")
     }
+  }
+
+  /// Catches a hello that leaves out the driver's pane identity, which leaves a driver with no way
+  /// to name its own pane. The driver logs what the hello carried and then commands its pane by
+  /// it, so the identity the channel sent is the one it accepts.
+  func testTheHelloCarriesThePaneIdentityTheDriverCommandsItsPaneBy() async throws {
+    _ = try start("script", [command("set-deck", #"{"titles":["One"]}"#)])
+
+    await waitUntil("the deck shows") { applet.titles == ["One"] }
+  }
+
+  /// Catches a command to the driver's own pane that names another applet or schema version than
+  /// the driver's hello did. It is refused by name, and the applet is left alone.
+  func testAnOwnPaneCommandThatDiffersFromTheHelloIsRefusedByName() async throws {
+    let wrongApplet =
+      #"{"type":"command","pane-id":"@own","applet":"fixture-notes","schema":[0,0],"name":"set-deck","arguments":{"titles":["no"]}}"#
+    let wrongSchema =
+      #"{"type":"command","pane-id":"@own","applet":"\#(SlidesFixture.typeID)","schema":[0,1],"name":"set-deck","arguments":{"titles":["no"]}}"#
+
+    _ = try start("script", [wrongApplet, wrongSchema])
+
+    await waitUntil("both refusals reach the driver") {
+      historyTexts.filter { $0 == "got error unsupported-applet" }.count == 1
+        && historyTexts.filter { $0 == "got error unsupported-version" }.count == 1
+    }
+
+    XCTAssertEqual(applet.titles, [])
+  }
+
+  /// Catches a tab identity that still names a tab after it is gone, or one the driver was never
+  /// given. A bare channel resolves no tab, as a window does for a tab that closed or that it never
+  /// issued, so the command fails as a place that is not open and the applet is left alone.
+  func testACommandNamingATabThatIsNotOpenFailsAsNotFound() async throws {
+    let gone =
+      #"{"type":"command","pane-id":"@own","tab-id":"t:closed","applet":"\#(SlidesFixture.typeID)","schema":[0,0],"name":"set-deck","arguments":{"titles":["no"]}}"#
+
+    _ = try start("script", [gone])
+
+    await waitUntil("the refusal reaches the driver") {
+      historyTexts.contains("got error not-found")
+    }
+
+    XCTAssertEqual(applet.titles, [])
+  }
+
+  /// Catches a command that names a pane the driver was never given being run on its own pane.
+  /// Another pane's identity goes to the window, which a bare channel does not have, so the driver
+  /// gets a refusal, and its own applet is untouched.
+  func testACommandToAnotherPaneNeverReachesTheDriversOwnApplet() async throws {
+    let other =
+      #"{"type":"command","pane-id":"p:another","applet":"\#(SlidesFixture.typeID)","schema":[0,0],"name":"set-deck","arguments":{"titles":["no"]}}"#
+
+    _ = try start("script", [other])
+
+    await waitUntil("the refusal reaches the driver") {
+      historyTexts.contains("got error refused")
+    }
+
+    XCTAssertEqual(applet.titles, [])
   }
 
   /// Catches stderr that takes a turn on the status bar, that gets a level from its words, or a

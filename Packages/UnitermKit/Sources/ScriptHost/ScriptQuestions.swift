@@ -192,8 +192,10 @@ extension ScriptHost {
         windows: windows, reply: reply)
     }
 
+    let placed: ScriptValue
+
     do {
-      try windows.openForm(spec, requester: requester, caller: caller) {
+      placed = try windows.openForm(spec, requester: requester, caller: caller) {
         [weak self] outcome in
         self?.formResolved(handle, outcome)
       }
@@ -206,7 +208,7 @@ extension ScriptHost {
         handle: handle, connection: connection.id, caller: caller, requester: requester,
         kind: kind, spec: spec))
 
-    reply(Self.result(of: .integer(handle)))
+    reply(Self.result(of: Self.formAnswer(handle: handle, placed: placed)))
   }
 
   /// A program with no window asks its first form. The form is its first pane, so it lands where
@@ -226,8 +228,10 @@ extension ScriptHost {
     Task { @MainActor [weak self] in
       guard let self else { return }
 
+      let shown: ScriptValue
+
       do {
-        try await windows.openFirstForm(
+        shown = try await windows.openFirstForm(
           spec, requester: requester, caller: caller,
           stillAllowed: { try self.requireAuthority(connection) },
           windowOpened: { self.externalOpened(connection.id, in: $0) },
@@ -238,7 +242,8 @@ extension ScriptHost {
         return reply(Self.failure(error))
       }
 
-      guard !connection.isClosed, forms[handle] != nil, let placed = self.caller(for: connection)
+      guard !connection.isClosed, forms[handle] != nil,
+        let placedCaller = self.caller(for: connection)
       else {
         if let window = externalWindow(of: connection.id) {
           windows.discardForm(requester: requester.key, window: window)
@@ -247,10 +252,22 @@ extension ScriptHost {
         return reply(.failure(.refused, Self.formAuthorityText))
       }
 
-      forms.update(handle) { $0.caller = placed }
+      forms.update(handle) { $0.caller = placedCaller }
 
-      reply(Self.result(of: .integer(handle)))
+      reply(Self.result(of: Self.formAnswer(handle: handle, placed: shown)))
     }
+  }
+
+  /// What `open-form` answers: the handle the program waits on, and the pane and tab the form
+  /// fills.
+  static func formAnswer(handle: UInt64, placed: ScriptValue) -> ScriptValue {
+    var fields: [String: ScriptValue] = [:]
+
+    if case .record(let known) = placed { fields = known }
+
+    fields["form"] = .integer(handle)
+
+    return .record(fields)
   }
 
   private func waitForm(_ handle: UInt64, id: UInt32, on connection: ScriptConnection) {

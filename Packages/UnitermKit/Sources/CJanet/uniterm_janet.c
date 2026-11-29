@@ -255,7 +255,7 @@ static Janet cfun_post_status(int32_t argc, Janet *argv) {
 
 enum {
     CALL_LIST_WINDOWS = 2,
-    CALL_LIST_PANES = 3,
+    CALL_LIST_PANES = 14,
     CALL_OPEN_PANE = 4,
     CALL_OPEN_TAB = 5,
     CALL_SEND = 6,
@@ -265,7 +265,8 @@ enum {
     CALL_WRITE_CLIPBOARD = 10,
     CALL_OPEN_FORM = 11,
     CALL_WAIT_FORM = 12,
-    CALL_DISCARD_FORM = 13
+    CALL_DISCARD_FORM = 13,
+    CALL_FIND = 15
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -358,99 +359,55 @@ static uint64_t checked_id(Janet value, const char *what) {
     return (uint64_t)number;
 }
 
-static void require_reference(Janet reference) {
-    if (!janet_checktype(reference, JANET_STRUCT) && !janet_checktype(reference, JANET_TABLE)) {
-        janet_panic("a reference must be a struct or a table such as {:window 1 :pane 2}");
-    }
-}
-
-static uint64_t required_id(Janet reference, const char *key) {
-    Janet value = janet_get(reference, janet_ckeywordv(key));
-
-    if (janet_checktype(value, JANET_NIL)) janet_panicf("the reference has no :%s", key);
-
-    char what[32];
-
-    snprintf(what, sizeof(what), "the :%s", key);
-
-    return checked_id(value, what);
-}
-
-static uint64_t window_of(Janet reference) {
-    require_reference(reference);
-
-    return required_id(reference, "window");
-}
-
-/*
- * A pane reference holds a window and a pane. It may hold a tab too, as a tab reference does. Keys
- * beyond these are ignored, so a script may pass a reference it got from a longer one.
- */
-static void put_pane_reference(JanetBuffer *buffer, Janet reference) {
-    require_reference(reference);
-
-    put_id(buffer, required_id(reference, "window"));
-    put_id(buffer, required_id(reference, "pane"));
-
-    Janet tab = janet_get(reference, janet_ckeywordv("tab"));
-
-    if (janet_checktype(tab, JANET_NIL)) {
-        put_u8(buffer, 0);
-    } else {
-        put_u8(buffer, 1);
-        put_id(buffer, checked_id(tab, "the :tab"));
-    }
-}
-
 static void check_text(JanetString text, const char *what, int32_t limit, int forbid_slash);
 static void put_text(JanetBuffer *buffer, JanetString text);
 
 /*
- * A target is a pane reference, {:nearest kind} for the nearest pane of an applet type to the
- * caller's own pane, or {:own-window true} for the caller's own window. The app picks the nearest
- * pane among those the caller may control, in the caller's window, so a nearest target names no
- * window. The own-window form names where a program with no pane of its own opens its panes.
+ * A program names a place by an identity it was given, which is a string it never builds or reads
+ * apart. The two aliases are keywords. A struct or table is the old form that named a window, a
+ * pane, a tab, or the nearest pane by number or kind, which uniterm retired, so it is refused by
+ * name instead of being sent.
  */
-static void put_target(JanetBuffer *buffer, Janet reference) {
-    require_reference(reference);
+static JanetString identity_text(Janet value, const char *what) {
+    if (!janet_checktype(value, JANET_STRING)) {
+        janet_panicf("%s must be an identity string that a call or a find answered", what);
+    }
 
-    Janet own_window = janet_get(reference, janet_ckeywordv("own-window"));
+    JanetString text = janet_unwrap_string(value);
 
-    if (!janet_checktype(own_window, JANET_NIL)) {
-        if (!janet_truthy(own_window)) janet_panic("the :own-window form must be true");
+    check_text(text, what, UNITERM_JANET_MAX_IDENTITY_TEXT_BYTES, 0);
 
-        if (!janet_checktype(janet_get(reference, janet_ckeywordv("window")), JANET_NIL) ||
-            !janet_checktype(janet_get(reference, janet_ckeywordv("pane")), JANET_NIL) ||
-            !janet_checktype(janet_get(reference, janet_ckeywordv("nearest")), JANET_NIL)) {
-            janet_panic("an :own-window target names no :window, :pane, or :nearest");
+    return text;
+}
+
+static void refuse_retired_target(void) {
+    janet_panic("a struct such as {:window 1 :pane 2}, {:nearest kind}, or {:own-window true} no "
+                "longer names a place. Name an identity string from an earlier answer, or from "
+                "find-tabs or find-panes. The aliases are the keywords :own-tab and :own-window");
+}
+
+/*
+ * A target is an identity string, :own-tab for the caller's own source tab, or :own-window for
+ * the caller's own window. The app never picks a place when the call arrives, so no nearest form
+ * exists. A program with no source pane of its own opens its first pane in its own window.
+ */
+static void put_target(JanetBuffer *buffer, Janet target) {
+    if (janet_checktype(target, JANET_KEYWORD)) {
+        if (janet_keyeq(target, "own-window")) {
+            put_u8(buffer, 2);
+        } else if (janet_keyeq(target, "own-tab")) {
+            put_u8(buffer, 4);
+        } else {
+            janet_panic("the only aliases are :own-tab and :own-window");
         }
 
-        put_u8(buffer, 2);
         return;
     }
 
-    Janet nearest = janet_get(reference, janet_ckeywordv("nearest"));
+    if (janet_checktypes(target, JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) refuse_retired_target();
 
-    if (janet_checktype(nearest, JANET_NIL)) {
-        put_u8(buffer, 0);
-        put_pane_reference(buffer, reference);
-        return;
-    }
-
-    if (!janet_checktype(janet_get(reference, janet_ckeywordv("window")), JANET_NIL) ||
-        !janet_checktype(janet_get(reference, janet_ckeywordv("pane")), JANET_NIL)) {
-        janet_panic("a :nearest target names no :window or :pane");
-    }
-
-    if (!janet_checktype(nearest, JANET_KEYWORD)) {
-        janet_panic("the :nearest kind must be a keyword such as :browser");
-    }
-
-    JanetString kind = janet_unwrap_keyword(nearest);
-
-    check_text(kind, "the :nearest kind", UNITERM_JANET_MAX_KIND_BYTES, 1);
-    put_u8(buffer, 1);
-    put_text(buffer, kind);
+    put_u8(buffer, 3);
+    put_text(buffer, identity_text(target, "the place"));
 }
 
 static void check_text(JanetString text, const char *what, int32_t limit, int forbid_slash) {
@@ -865,9 +822,139 @@ static Janet cfun_list_panes(int32_t argc, Janet *argv) {
     JanetBuffer *request = janet_buffer(16);
 
     put_u16(request, CALL_LIST_PANES);
-    put_id(request, window_of(argv[0]));
+
+    if (janet_checktypes(argv[0], JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) refuse_retired_target();
+
+    put_text(request, identity_text(argv[0], "the window"));
 
     return invoke(request);
+}
+
+/*
+ * A find query is a struct or table with the optional keys :applet, :owner, :title, and :order.
+ * The applet is a keyword such as :browser. The owner is :me, :other, or :user. The title is text
+ * that a title must hold. The order is :first, the default, :last, or :nearest, which measures
+ * from the caller's own pane. The app checks what the query means, and returns identities the
+ * program names in its later calls.
+ */
+static Janet find_call(int32_t argc, Janet *argv, uint8_t subject) {
+    janet_arity(argc, 0, 1);
+
+    Janet query = argc > 0 ? argv[0] : janet_wrap_nil();
+
+    if (!janet_checktype(query, JANET_NIL) &&
+        !janet_checktypes(query, JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) {
+        janet_panic("the query must be a struct or a table such as "
+                    "{:applet :browser :owner :me :order :nearest}");
+    }
+
+    Janet applet = janet_wrap_nil();
+    Janet owner = janet_wrap_nil();
+    Janet title = janet_wrap_nil();
+    Janet order = janet_wrap_nil();
+
+    if (!janet_checktype(query, JANET_NIL)) {
+        const JanetKV *entries;
+        int32_t capacity;
+
+        if (janet_checktype(query, JANET_STRUCT)) {
+            entries = janet_unwrap_struct(query);
+            capacity = janet_struct_capacity(entries);
+        } else {
+            JanetTable *table = janet_unwrap_table(query);
+
+            entries = table->data;
+            capacity = table->capacity;
+        }
+
+        for (int32_t index = 0; index < capacity; index++) {
+            if (janet_checktype(entries[index].key, JANET_NIL)) continue;
+
+            Janet key = entries[index].key;
+            Janet value = entries[index].value;
+
+            if (janet_keyeq(key, "applet")) {
+                applet = value;
+            } else if (janet_keyeq(key, "owner")) {
+                owner = value;
+            } else if (janet_keyeq(key, "title")) {
+                title = value;
+            } else if (janet_keyeq(key, "order")) {
+                order = value;
+            } else if (janet_keyeq(key, "mine")) {
+                janet_panic("the :mine key is retired. Write :owner :me");
+            } else if (janet_keyeq(key, "nearest")) {
+                janet_panic("the :nearest key is retired. Write :order :nearest");
+            } else if (janet_keyeq(key, "last")) {
+                janet_panic("the :last key is retired. Write :order :last");
+            } else {
+                janet_panic("the query keys are :applet, :owner, :title, and :order");
+            }
+        }
+    }
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_FIND);
+    put_u8(request, subject);
+
+    if (janet_checktype(applet, JANET_NIL)) {
+        put_u8(request, 0);
+    } else {
+        if (!janet_checktype(applet, JANET_KEYWORD)) {
+            janet_panic("the :applet must be a keyword such as :browser");
+        }
+
+        JanetString kind = janet_unwrap_keyword(applet);
+
+        check_text(kind, "the :applet", UNITERM_JANET_MAX_KIND_BYTES, 1);
+        put_u8(request, 1);
+        put_text(request, kind);
+    }
+
+    if (janet_checktype(owner, JANET_NIL)) {
+        put_u8(request, 0);
+    } else if (janet_keyeq(owner, "me")) {
+        put_u8(request, 1);
+    } else if (janet_keyeq(owner, "other")) {
+        put_u8(request, 2);
+    } else if (janet_keyeq(owner, "user")) {
+        put_u8(request, 3);
+    } else {
+        janet_panic("the :owner must be :me, :other, or :user");
+    }
+
+    if (janet_checktype(title, JANET_NIL)) {
+        put_u8(request, 0);
+    } else {
+        if (!janet_checktype(title, JANET_STRING)) janet_panic("the :title must be a string");
+
+        JanetString text = janet_unwrap_string(title);
+
+        check_text(text, "the :title", UNITERM_JANET_MAX_FIND_TITLE_BYTES, 0);
+        put_u8(request, 1);
+        put_text(request, text);
+    }
+
+    if (janet_checktype(order, JANET_NIL) || janet_keyeq(order, "first")) {
+        put_u8(request, 1);
+    } else if (janet_keyeq(order, "last")) {
+        put_u8(request, 2);
+    } else if (janet_keyeq(order, "nearest")) {
+        put_u8(request, 3);
+    } else {
+        janet_panic("the :order must be :first, :last, or :nearest");
+    }
+
+    return invoke(request);
+}
+
+static Janet cfun_find_tabs(int32_t argc, Janet *argv) {
+    return find_call(argc, argv, 1);
+}
+
+static Janet cfun_find_panes(int32_t argc, Janet *argv) {
+    return find_call(argc, argv, 2);
 }
 
 static Janet cfun_open_pane(int32_t argc, Janet *argv) {
@@ -1242,7 +1329,7 @@ static Janet cfun_send_command(int32_t argc, Janet *argv) {
 
 /*
  * A layout is a struct or table the app reads as JSON: {:split :row :children [...]} for a split,
- * {:pane id} for a pane already open, and {:open kind ...} for a new one. The shim checks only
+ * {:pane-id id} for a pane already open, and {:open kind ...} for a new one. The shim checks only
  * that it is data it can write. The app checks its meaning, since the app trusts no helper.
  */
 static Janet cfun_request_layout(int32_t argc, Janet *argv) {
@@ -1635,7 +1722,12 @@ static Janet cfun_ask(int32_t argc, Janet *argv) {
     put_u32(request, (uint32_t)json->count);
     janet_buffer_push_bytes(request, json->data, json->count);
 
-    uint64_t handle = checked_id(invoke_call(request, 1), "the form");
+    Janet opened = invoke_call(request, 1);
+
+    if (!janet_checktype(opened, JANET_STRUCT)) form_refuse("the app did not answer with a form");
+
+    Janet form = janet_struct_get(janet_unwrap_struct(opened), janet_ckeywordv("form"));
+    uint64_t handle = checked_id(form, "the form");
     JanetTryState state;
     Janet result = janet_wrap_nil();
 
@@ -1676,44 +1768,63 @@ static const JanetReg uniterm_cfuns[] = {
      ":info, :warning, or :error."},
     {"list-windows", cfun_list_windows,
      "(uniterm/list-windows)\n\nReturns the script's own window as an array of one "
-     "{:window id :pane id :control mode}, with :title and :key when its pane is "
+     "{:window-id id :pane-id id :control mode}, with :title and :key when its pane is "
      "remote-controlled. A script outside any pane gets an error."},
     {"list-panes", cfun_list_panes,
-     "(uniterm/list-panes window)\n\nReturns the panes the script may control in its own window "
-     "as an array of structs with :window, :pane, :applet, :control, :title, :focused, :tabs, and "
-     ":directory when the applet reports one. Returns nil for any other window."},
+     "(uniterm/list-panes window-id)\n\nReturns the panes the script may control in its own "
+     "window as an array of structs with :window-id, :pane-id, :applet, :control, :owner, :title, "
+     ":focused, :tabs, and :directory when the applet reports one. Each tab is a struct of "
+     ":window-id, :pane-id, :tab-id, :title, :owner, and :selected. Returns nil for any other "
+     "window."},
+    {"find-tabs", cfun_find_tabs,
+     "(uniterm/find-tabs &opt query)\n\nReturns the tabs the script may act on, as an array of "
+     "structs with :window-id, :pane-id, :tab-id, :applet, :title, :owner, and :selected. The "
+     "query is a struct with the optional keys :applet, a keyword such as :browser, :owner, one "
+     "of :me, :other, or :user, :title, text that a title holds, and :order, one of :first, "
+     ":last, or :nearest. :nearest measures from the script's own pane. The identities name the "
+     "same tab until it closes."},
+    {"find-panes", cfun_find_panes,
+     "(uniterm/find-panes &opt query)\n\nReturns the panes the script may open a tab in, open "
+     "a pane beside, or lay out from, as an array of structs with :window-id, :pane-id, :applet, "
+     ":title, :owner, and :control. A pane is listed once, however many tabs it holds. The query "
+     "is the one find-tabs takes."},
     {"open-pane", cfun_open_pane,
      "(uniterm/open-pane kind pane &named axis control directory)\n\nSplits a pane the script "
      "may control and starts an applet in the new one, in the script's group. The kind is "
-     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, or :browser. The axis "
-     "is :row or :column. The control is :disconnected, the default, or :remote-controlled. The "
-     "directory is an absolute path, and defaults to the one the pane reports. The pane may be "
-     "{:nearest kind}, or {:own-window true} for a program that runs in no uniterm tab, which "
-     "opens beside its own newest pane. Returns the new pane's reference."},
+     ":terminal, :data-viewer, :map-viewer, :image-viewer, :text-viewer, or :browser. The pane is "
+     "a pane identity, or :own-window for a program that runs in no uniterm tab, which opens "
+     "beside its own newest pane. The axis is :row or :column. The control is :disconnected, the "
+     "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
+     "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
+     "first tab."},
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
-     "returns the tab's reference. The directory is an absolute path, and defaults to the one the "
-     "pane reports. The pane may be {:nearest kind}."},
+     "returns {:window-id id :pane-id id :tab-id id}. The pane is a pane identity. The directory "
+     "is an absolute path, and defaults to the one the pane reports."},
     {"send", cfun_send,
-     "(uniterm/send pane name content)\n\nSends content to a viewer pane. The name is a file "
+     "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "
-     "The pane of a terminal refuses it. The pane may be {:nearest kind}, such as "
-     "{:nearest :data-viewer}."},
+     "The pane of a terminal refuses it. The place is a tab identity, or a pane identity for a "
+     "pane whose applet has one tab. Returns {:window-id id :pane-id id :tab-id id} for what it "
+     "filled."},
     {"send-command", cfun_send_command,
-     "(uniterm/send-command pane applet-type schema-version command &opt arguments)\n\nSends one "
-     "command to the applet of a pane the script may control, and returns the applet's reply. "
-     "The applet type and the command schema version are the ones the script was written for. "
+     "(uniterm/send-command place applet-type schema-version command &opt arguments)\n\nSends "
+     "one command to the applet of a pane the script may control, and returns the applet's reply. "
+     "The place is a tab identity, or :own-tab, for an applet with tabs, and a pane identity for "
+     "an applet with one tab. The applet type and the command schema version are the ones the "
+     "script was written for. "
      "The version is a [major minor] tuple, or a whole number n, which means [n 0]. The applet "
      "takes its own major and any minor up to its own, and refuses the rest. The command is a "
      "keyword or a string, and the arguments a struct or a table. A failure raises a struct of "
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
-     ":failed, or :reply-lost when the command ran and its reply could not reach the script. The "
-     "pane may be {:nearest kind}."},
+     ":failed, or :reply-lost when the command ran and its reply could not reach the script. A "
+     "place that is not open and a place the script may not reach fail the same way."},
     {"request-layout", cfun_request_layout,
-     "(uniterm/request-layout pane layout)\n\nLays out the script's own subtree, starting from a "
-     "pane the script may control, and returns {:window id :panes [...]} with one reference for "
-     "each leaf of the layout, in order. A split is {:split :row or :column :children [...]}, an "
-     "open pane is {:pane id}, and a new pane is {:open kind} with :control, :directory, and :exec "
+     "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
+     "from a pane the script may control, and returns {:window-id id :panes [...]} with one "
+     "struct of :window-id, :pane-id, and :tab-id for each leaf of the layout, in order. A "
+     "split is {:split :row or :column :children [...]}, an open pane is {:pane-id id}, and a new pane is "
+     "{:open kind} with :control, :directory, and :exec "
      "{:argv [...] :directory path :environment-keys [...]} as options. Any node may take "
      ":weight. The first layout holds the starting pane and new panes, and wraps them in a group "
      "the script owns. A later one from the same pane places every pane of that group once. A "
@@ -1732,7 +1843,8 @@ static const JanetReg uniterm_cfuns[] = {
      "approves it in uniterm, and the call waits until the user answers. A failure raises a struct "
      "of :kind and :message, as uniterm/read-clipboard does, and leaves the clipboard as it was."},
     {"open-form", cfun_open_form,
-     "(uniterm/open-form spec)\n\nShows a form to the user and returns its handle at once. The "
+     "(uniterm/open-form spec)\n\nShows a form to the user and returns {:form handle :window-id "
+     "id :pane-id id :tab-id id} at once. The "
      "spec is the form's JSON text, at most 32 KiB, which uniterm reads strictly. Asking is a "
      "permission of its own, :ask-user, which gives no pane control. A failure raises a struct of "
      ":kind and :message, where :kind is :bad-argument for a spec uniterm refuses, :busy while "

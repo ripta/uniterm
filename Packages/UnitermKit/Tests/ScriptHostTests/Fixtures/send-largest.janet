@@ -1,3 +1,3 @@
 (import uniterm)
 
-(uniterm/send {:window 7 :pane 1} "largest.bin" (string/repeat "x" 1048576))
+(uniterm/send "p:1" "largest.bin" (string/repeat "x" 1048576))

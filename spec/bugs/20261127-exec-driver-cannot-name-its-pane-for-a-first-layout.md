@@ -1,7 +1,7 @@
 # An exec driver cannot make its first layout, since nothing tells it its pane's number
 
-**Status:** proposed. [UTERM-064](../proposals/UTERM-064-programs-name-what-they-act-on.md) settles the design in "The
-own-tab alias for a caller with no source tab": the exec hello carries the driver's pane identity.
+**Status:** fixed 2026-11-28
+**Fixed:** 2026-11-28
 **Estimate:** small once UTERM-064 lands; the design call is settled there.
 
 ## Observed
@@ -30,3 +30,8 @@ first layout unless the user puts the pane's number in its arguments by hand.
 
 UTERM-064's settled decision: the exec hello carries the identity of the driver's pane, and the driver's `layout` and
 `command` frames name their pane by it.
+
+Fixed by UTERM-064 M1, in the commit that moves the driver and fixtures to pane identities. The app's hello carries a
+`pane-id`, and a driver names its own pane by it in every `command` and in the body of a first `layout`. The exec tests
+no longer write a pane's raw value into a frame. `driver.pl` reads the hello's `pane-id` and places `"@own"` leaves
+with it, which a real driver can do.

@@ -131,16 +131,17 @@ final class MarkerUITests: UnitermUITestCase {
       (def me (get (uniterm/list-windows) 0))
       (def layout
         (uniterm/request-layout
-          {:window (me :window) :pane (me :pane)}
+          (me :pane-id)
           {:split :row
-           :children [{:pane (me :pane)}
+           :children [{:pane-id (me :pane-id)}
                       {:open :browser :control :remote-controlled
                        :url "http://127.0.0.1:__PORT__/seeded"}]}))
 
-      (def [_ browser] (layout :panes))
+      (def [_ placed] (layout :panes))
+      (def browser (placed :pane-id))
       (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:__PORT__/second"})
 
-      (print (browser :pane))
+      (print browser)
       (flush)
       (os/sleep 180)
       """, to: template)
@@ -209,14 +210,14 @@ final class MarkerUITests: UnitermUITestCase {
         (def me (get (uniterm/list-windows) 0))
         (def layout
           (uniterm/request-layout
-            {:window (me :window) :pane (me :pane)}
+            (me :pane-id)
             {:split :row
-             :children [{:pane (me :pane)}
+             :children [{:pane-id (me :pane-id)}
                         {:open :text-viewer :control :remote-controlled :weight 2}]}))
 
         (def [_ viewer] (layout :panes))
 
-        (print (viewer :pane))
+        (print (viewer :pane-id))
         (flush)
         (os/sleep 180)
         """, named: "viewer-marker", in: app)
@@ -270,7 +271,7 @@ final class MarkerUITests: UnitermUITestCase {
 
         (def me (get (uniterm/list-windows) 0))
 
-        (print (me :pane))
+        (print (me :pane-id))
         (flush)
         (os/sleep 180)
         """, named: "chip", in: app)
@@ -537,16 +538,17 @@ final class MarkerUITests: UnitermUITestCase {
       (def me (get (uniterm/list-windows) 0))
       (def layout
         (uniterm/request-layout
-          {:window (me :window) :pane (me :pane)}
+          (me :pane-id)
           {:split :row
-           :children [{:pane (me :pane)}
+           :children [{:pane-id (me :pane-id)}
                       {:open :browser :control :remote-controlled
                        :url "http://127.0.0.1:__PORT__/seeded"}]}))
 
-      (def [_ browser] (layout :panes))
+      (def [_ placed] (layout :panes))
+      (def browser (placed :pane-id))
       (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:__PORT__/second"})
 
-      (print (browser :pane))
+      (print browser)
       (flush)
       (os/sleep 180)
       """, to: template)

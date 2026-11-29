@@ -84,10 +84,16 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// never sent to that driver, since the driver could not know to ignore it.
   public let addedInMinor: Int
 
+  /// True for a command that acts on the pane as a whole, such as the browser's open, which makes a
+  /// tab. A caller names the pane for it. Every other command of an applet with tabs acts on one
+  /// tab, and its caller names that tab.
+  public let actsOnPane: Bool
+
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
     example: JSONValue = .object([:]), mayWait: Bool = false,
-    requires permission: AppletCommandPermission? = nil, since minor: Int = 0
+    requires permission: AppletCommandPermission? = nil, since minor: Int = 0,
+    actsOnPane: Bool = false
   ) {
     precondition(minor >= 0, "a message cannot be added before minor 0")
 
@@ -98,6 +104,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     self.mayWait = mayWait
     self.permission = permission
     addedInMinor = minor
+    self.actsOnPane = actsOnPane
   }
 
   /// The event `data` as a caller written for `version` may receive it. Nil when the event came
@@ -173,6 +180,28 @@ public struct AppletCommandSchema: Sendable, Equatable {
 
   public func event(named name: String) -> AppletMessageSchema? {
     events.first { $0.name == name }
+  }
+}
+
+extension AppletCommandSchema {
+  /// Why a command may not go to a place named this way, or nil when it may. An applet that opens
+  /// tabs is commanded through a tab, and a command that acts on the pane as a whole is sent to the
+  /// pane. An applet with one tab takes either. A command the schema does not know is left to
+  /// dispatch to refuse. The text never names a place.
+  @MainActor
+  public func targetRefusal(for command: String, in applet: any Applet, tab: AppletTabID?)
+    -> String?
+  {
+    guard let schema = self.command(named: command) else { return nil }
+
+    if schema.actsOnPane {
+      return tab == nil
+        ? nil : "The \(command) command acts on a pane, so name the pane, not a tab."
+    }
+
+    guard tab == nil, applet is any TabOpening else { return nil }
+
+    return "This pane's applet has tabs, so the \(command) command names one. Find a tab to name."
   }
 }
 

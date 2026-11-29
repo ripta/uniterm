@@ -39,16 +39,16 @@ final class LayoutRequestTests: XCTestCase {
     let target = ScriptPaneReference(
       window: caller.window!, pane: (anchor ?? caller.pane!).rawValue)
     let reply = try await fixture.scripting.requestLayout(
-      anchor: .pane(target), layout: layout, caller: caller, stillAllowed: stillAllowed)
+      anchor: fixture.target(target), layout: layout, caller: caller, stillAllowed: stillAllowed)
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"] else {
       throw ScriptCallError.failed("no panes in \(reply)")
     }
 
     return panes.compactMap {
-      guard case .record(let pane) = $0, case .integer(let id)? = pane["pane"] else { return nil }
+      guard case .record(let pane) = $0 else { return nil }
 
-      return NodeID(rawValue: id)
+      return fixture.pane(of: pane["pane-id"])
     }
   }
 
@@ -71,8 +71,8 @@ final class LayoutRequestTests: XCTestCase {
   }
 
   /// The source beside a column of two new terminals, the second remote-controlled.
-  private func presentation(_ source: NodeID) -> String {
-    #"{"split":"row","children":[{"pane":\#(source.rawValue)},"#
+  private func presentation(_ fixture: ScriptingFixture, _ source: NodeID) -> String {
+    #"{"split":"row","children":[\#(fixture.leaf(source)),"#
       + #"{"split":"column","weight":2,"children":[{"open":"terminal"},"#
       + #"{"open":"terminal","control":"remote-controlled"}]}]}"#
   }
@@ -89,7 +89,7 @@ final class LayoutRequestTests: XCTestCase {
     let source = NodeID(rawValue: pane.pane)
     let sourceApplet = try XCTUnwrap(controller.paneArea.applet(for: source))
 
-    let panes = try await layOut(fixture, presentation(source))
+    let panes = try await layOut(fixture, presentation(fixture, source))
 
     XCTAssertEqual(panes.first, source)
     XCTAssertEqual(controller.paneIDs, panes)
@@ -122,7 +122,7 @@ final class LayoutRequestTests: XCTestCase {
     let (controller, pane) = try fixture.openWindow()
 
     _ = try XCTUnwrap(controller.openPane(.dataViewer, axis: .column, from: controller.focusedPane))
-    _ = try await layOut(fixture, presentation(NodeID(rawValue: pane.pane)))
+    _ = try await layOut(fixture, presentation(fixture, NodeID(rawValue: pane.pane)))
 
     let file = Data(
       """
@@ -172,15 +172,16 @@ final class LayoutRequestTests: XCTestCase {
     let made = fixture.made.count
 
     for (placed, kind) in [
-      (#"{"pane":\#(user.rawValue)}"#, ScriptFailureKind.notFound),
-      (#"{"pane":\#(theirs.rawValue)}"#, .notFound),
-      (#"{"pane":\#(member.rawValue)}"#, .refused),
-      (#"{"window":\#(other.scriptWindowID),"pane":1}"#, .notFound),
+      (#"\#(fixture.leaf(user))"#, ScriptFailureKind.notFound),
+      (#"\#(fixture.leaf(theirs))"#, .notFound),
+      (#"\#(fixture.leaf(member))"#, .refused),
+      (fixture.leaf(NodeID(rawValue: 1), in: other.scriptWindowID), .notFound),
+      (#"{"pane":1}"#, .badArgument), (#"{"pane-id":"p:never-given-out"}"#, .notFound),
     ] {
       await expectError(kind) {
         try await self.layOut(
           fixture,
-          #"{"split":"row","children":[{"pane":\#(source.rawValue)},\#(placed),{"open":"terminal"}]}"#
+          #"{"split":"row","children":[\#(fixture.leaf(source)),\#(placed),{"open":"terminal"}]}"#
         )
       }
     }
@@ -190,7 +191,7 @@ final class LayoutRequestTests: XCTestCase {
     await expectError(.refused, "does not own") {
       try await self.layOut(
         fixture,
-        #"{"split":"row","children":[{"pane":\#(source.rawValue)},{"open":"terminal"},"#
+        #"{"split":"row","children":[\#(fixture.leaf(source)),{"open":"terminal"},"#
           + #"{"open":"terminal"}]}"#)
     }
 
@@ -204,7 +205,7 @@ final class LayoutRequestTests: XCTestCase {
   func testABadLayoutIsRefusedBeforeAnythingIsBuilt() async throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
-    let source = #"{"pane":\#(pane.pane)}"#
+    let source = #"\#(fixture.leaf(NodeID(rawValue: pane.pane)))"#
     let many = Array(repeating: #"{"open":"terminal"}"#, count: LayoutRequest.maxLeaves)
 
     let layouts: [(String, ScriptFailureKind, String)] = [
@@ -231,7 +232,12 @@ final class LayoutRequestTests: XCTestCase {
         #"{"split":"row","children":[\#(source),\#(many.joined(separator: ","))]}"#, .badArgument,
         "more than \(LayoutRequest.maxLeaves) panes"
       ),
-      (#"{"pane":\#(pane.pane),"open":"terminal"}"#, .badArgument, "exactly one"),
+      (
+        #"{"pane-id":"\#(fixture.windows.paneIdentity(NodeID(rawValue: pane.pane), in: pane.window))","open":"terminal"}"#,
+        .badArgument, "exactly one"
+      ),
+      (#"{"pane":\#(pane.pane),"open":"terminal"}"#, .badArgument, "retired"),
+      (#"{"window":\#(pane.window),"pane-id":"p:x"}"#, .badArgument, "retired"),
     ]
 
     for (layout, kind, fragment) in layouts {
@@ -252,7 +258,7 @@ final class LayoutRequestTests: XCTestCase {
     controller.window?.contentView?.layoutSubtreeIfNeeded()
 
     func nested(_ levels: Int) -> String {
-      guard levels > 0 else { return #"{"pane":\#(pane.pane)}"# }
+      guard levels > 0 else { return #"\#(fixture.leaf(NodeID(rawValue: pane.pane)))"# }
 
       let axis = levels.isMultiple(of: 2) ? "column" : "row"
 
@@ -278,7 +284,7 @@ final class LayoutRequestTests: XCTestCase {
     let fixture = makeFixture(directoryExists: gate.check)
     let (_, pane) = try fixture.openWindow()
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.pane)},"#
+      #"{"split":"row","children":[\#(fixture.leaf(NodeID(rawValue: pane.pane))),"#
       + #"{"open":"terminal","directory":"/synthetic"}]}"#
 
     let first = Task { @MainActor in try await self.layOut(fixture, layout) }
@@ -309,7 +315,7 @@ final class LayoutRequestTests: XCTestCase {
     let source = NodeID(rawValue: pane.pane)
     let spare = try XCTUnwrap(controller.openPane(.dataViewer, axis: .row, from: source))
     let layout =
-      #"{"split":"row","children":[{"pane":\#(source.rawValue)},"#
+      #"{"split":"row","children":[\#(fixture.leaf(source)),"#
       + #"{"open":"terminal","directory":"/synthetic"}]}"#
 
     var revoked = false
@@ -369,12 +375,12 @@ final class LayoutRequestTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let source = NodeID(rawValue: pane.pane)
-    let panes = try await layOut(fixture, presentation(source))
+    let panes = try await layOut(fixture, presentation(fixture, source))
     let applets = panes.map { controller.paneArea.applet(for: $0) }
 
     let swapped =
-      #"{"split":"column","children":[{"pane":\#(panes[2].rawValue)},"#
-      + #"{"pane":\#(source.rawValue)},{"pane":\#(panes[1].rawValue)}]}"#
+      #"{"split":"column","children":[\#(fixture.leaf(panes[2])),"#
+      + #"\#(fixture.leaf(source)),\#(fixture.leaf(panes[1]))]}"#
 
     controller.enableRemoteControl(panes[1])
     controller.paneArea.focus(source)
@@ -406,13 +412,13 @@ final class LayoutRequestTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let source = NodeID(rawValue: pane.pane)
-    let outer = try await layOut(fixture, presentation(source))
+    let outer = try await layOut(fixture, presentation(fixture, source))
     let member = outer[2]
     let second = ScriptCaller(connection: 2, window: pane.window, pane: member)
 
     let inner = try await layOut(
       fixture,
-      #"{"split":"row","children":[{"pane":\#(member.rawValue)},"#
+      #"{"split":"row","children":[\#(fixture.leaf(member)),"#
         + #"{"open":"terminal","control":"remote-controlled"}]}"#,
       as: second)
 
@@ -440,7 +446,7 @@ final class LayoutRequestTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let source = NodeID(rawValue: pane.pane)
-    let panes = try await layOut(fixture, presentation(source))
+    let panes = try await layOut(fixture, presentation(fixture, source))
     let closed = panes[2]
 
     controller.closePane(closed, appletEnded: true)
@@ -558,11 +564,13 @@ final class LayoutRequestTests: XCTestCase {
 
 /// The browser seed a layout reads. The window's tests prove the seed's authority and what a
 /// seeded pane does. These prove only what the request reads, with no window.
+@MainActor
 final class LayoutSeedParseTests: XCTestCase {
   private let declarations = [BrowserApplet.typeDeclaration]
 
   private func parse(_ node: String) throws -> LayoutRequest {
-    try LayoutRequest.parse(node, window: 1, declarations: declarations)
+    try LayoutRequest.parse(
+      node, window: 1, declarations: declarations, identities: PlaceIdentities())
   }
 
   /// Catches a seed that is resolved at parse time, which would hand the pane a URL where the

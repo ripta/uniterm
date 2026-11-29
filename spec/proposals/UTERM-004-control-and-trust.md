@@ -379,7 +379,8 @@ Rank by shortest edge distance from the source pane in the current normalized pa
 transparent. Break ties by reading order, then stable pane ID. This is tree distance, not physical screen distance.
 Explicit references remain available when the caller needs a fixed target. A script names a nearest target as
 `{:nearest kind}` wherever a pane reference goes, and the caller's own pane counts as a candidate. Amended 2026-11-10;
-see Decision Log. Superseded in part by UTERM-018; see Decision Log.
+see Decision Log. Superseded in part by UTERM-018; see Decision Log. Superseded in part by UTERM-064; see Decision
+Log.
 
 Resolve and revalidate at dispatch. No match returns a structured not-found error. It never falls back to an
 unauthorized pane or creates one implicitly. Creating a pane or layout is a separate explicit request.
@@ -1706,6 +1707,11 @@ Superseded in part by UTERM-036; see Decision Log.
   pane picker, the waiting-request rows, and the live-grant rows of the Pending Requests panel are gone. A program that
   lost its ancestry asks again as an external program. Everything else this proposal settled about identity, ancestry,
   and remembered trust stands.
+- 2026-11-28: Superseded in part by UTERM-064. A script no longer names a nearest target as `{:nearest kind}`, and no
+  call picks a place when it arrives. The shim refuses the form by name, and ScriptWire's target tag 1 is retired. A
+  script asks a find query for the nearest pane or tab, which orders by the pane model's shared rule and searches only
+  the places the caller may address, then names the identity it gets back. The rule, its filter, and the tie order
+  stand.
 
 ## References
 

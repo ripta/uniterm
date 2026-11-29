@@ -42,9 +42,11 @@ enum ScriptAskOutput {
     return .answered(action: action, answers: answers)
   }
 
-  /// The handle `open-form` returns.
+  /// The handle in what `open-form` returns, which also names the form's pane and tab.
   static func handle(of payload: Data) throws -> UInt64 {
-    guard case .integer(let handle) = try ScriptValue.decode(payload) else {
+    guard case .record(let fields) = try ScriptValue.decode(payload),
+      case .integer(let handle)? = fields["form"]
+    else {
       throw Unreadable(text: "uniterm sent a form handle that is not a number")
     }
 

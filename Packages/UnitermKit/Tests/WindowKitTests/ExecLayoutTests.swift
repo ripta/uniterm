@@ -47,7 +47,7 @@ final class ExecLayoutTests: XCTestCase {
   /// commands go to the notes and the chart once the layout is published.
   private func presentation(_ pane: NodeID) -> [String] {
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},{"split":"column","children":["#
+      #"{"split":"row","children":[{"pane-id":"@own"},{"split":"column","children":["#
       + #"{"open":"fixture-notes","control":"remote-controlled"},"#
       + #"{"open":"fixture-chart","control":"remote-controlled"}]}]}"#
 
@@ -56,6 +56,40 @@ final class ExecLayoutTests: XCTestCase {
       #"{"leaf":1,"applet":"fixture-notes","schema":[0,0],"name":"set-notes","arguments":{"text":"Hi"}}"#,
       #"{"leaf":2,"applet":"fixture-chart","schema":[0,0],"name":"set-series","arguments":{"values":[3,1]}}"#,
     ]
+  }
+
+  /// Catches a driver that cannot find its own pane or the tabs of it, which leaves it no way to
+  /// name a tab it did not open. The pane is disconnected, so the driver owns no group and may not
+  /// act beyond itself. It still finds its own pane, as it still commands it, and every tab of that
+  /// pane, whoever opened it. The results hold the identities the hello carried and no number.
+  func testADisconnectedDriverFindsItsOwnPaneAndItsTabs() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let panes = #"{"type":"find","subject":"panes"}"#
+    let tabs = #"{"type":"find","subject":"tabs"}"#
+
+    try controller.declareExecDriver(fixture.declaration("script", [panes, tabs]), for: pane)
+    controller.runExecDriver(pane)
+
+    let authority = fixture.windows.launchAuthority
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    let identity = fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)
+
+    await waitUntil("the driver hears both answers") {
+      history(controller).filter { $0.hasPrefix("found: ") }.count == 2
+    }
+
+    let found = history(controller).filter { $0.hasPrefix("found: ") }
+
+    XCTAssertTrue(found[0].contains(#""pane-id":"\#(identity)""#), found[0])
+    XCTAssertTrue(found[0].contains(#""control":"disconnected""#), found[0])
+    XCTAssertFalse(found[0].contains(#""tab-id""#), "a pane result names no tab: \(found[0])")
+    XCTAssertTrue(found[1].contains(#""pane-id":"\#(identity)""#), found[1])
+    XCTAssertTrue(found[1].contains(#""tab-id":"t:"#), found[1])
+    XCTAssertTrue(found[1].contains(#""owner":"user""#), found[1])
   }
 
   private func startDriver(
@@ -147,14 +181,41 @@ final class ExecLayoutTests: XCTestCase {
     }
   }
 
+  /// Catches a layout frame that names no pane of the driver's own. It is refused by name and
+  /// builds nothing, and the text says to place the pane by the identity the hello carried.
+  func testALayoutThatNamesNoPaneOfTheDriversOwnIsRefusedByName() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let layout = #"{"type":"layout","layout":{"open":"fixture-notes"}}"#
+
+    controller.enableRemoteControl(pane)
+    try controller.declareExecDriver(fixture.declaration("script", [layout]), for: pane)
+    controller.runExecDriver(pane)
+
+    let authority = fixture.windows.launchAuthority
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    await waitUntil("the driver hears the refusal") {
+      history(controller).contains {
+        $0.contains("error message:") && $0.contains("names no pane of the driver's own")
+      }
+    }
+
+    XCTAssertEqual(controller.paneIDs, [pane])
+  }
+
   /// Catches a disconnected driver that owns no group and is answered as if the pane were missing.
   /// It still hears that the user must enable remote control.
   func testADisconnectedDriverWithNoGroupIsToldToEnableRemoteControl() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
+    let other = try XCTUnwrap(controller.openPane(.dataViewer, axis: .row))
+    let otherIdentity = fixture.windows.paneIdentity(other, in: controller.scriptWindowID)
     let command =
-      #"{"type":"command","pane":\#(pane.rawValue),"applet":"fixture-notes","schema":[0,0],"#
+      #"{"type":"command","pane-id":"\#(otherIdentity)","applet":"fixture-notes","schema":[0,0],"#
       + #""name":"clear"}"#
 
     try controller.declareExecDriver(fixture.declaration("script", [command]), for: pane)
@@ -338,7 +399,7 @@ final class ExecLayoutTests: XCTestCase {
       controller.enableRemoteControl(pane)
 
       let layout =
-        #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+        #"{"split":"row","children":[{"pane-id":"@own"},"#
         + #"{"open":"fixture-notes","control":"remote-controlled"}]}"#
 
       try startDriver(fixture, controller, pane, [layout])
@@ -383,7 +444,7 @@ final class ExecLayoutTests: XCTestCase {
   ) async throws -> (pane: NodeID, member: NodeID) {
     let pane = controller.focusedPane
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"text-viewer","control":"remote-controlled"}]}"#
 
     controller.enableRemoteControl(pane)
@@ -592,7 +653,7 @@ final class ExecLayoutTests: XCTestCase {
     }
 
     try await assertMarkerAgreesWithTheCommand(
-      state: "a member the run no longer owns", refusal: "not open in that window"
+      state: "a member the run no longer owns", refusal: "No place with that identity"
     ) { controller, _, owner in controller.ownerEnded(owner) }
   }
 
@@ -666,9 +727,9 @@ final class ExecLayoutTests: XCTestCase {
     let controller = try fixture.openWindow()
     let gate = DirectoryGate()
     let relayout = later(
-      #"{"split":"row","children":[{"pane":"leaf0"},{"pane":"leaf1"},{"pane":"leaf2"},"#
+      #"{"split":"row","children":[{"pane-id":"leaf0"},{"pane-id":"leaf1"},{"pane-id":"leaf2"},"#
         + #"{"open":"fixture-notes","directory":"/synthetic"}]}"#)
-    let fresh = later(#"{"split":"row","children":[{"pane":"leaf0"},{"open":"fixture-chart"}]}"#)
+    let fresh = later(#"{"split":"row","children":[{"pane-id":"leaf0"},{"open":"fixture-chart"}]}"#)
 
     let (pane, members) = try await presented(fixture, controller, later: [relayout, fresh])
     let slides = try XCTUnwrap(fixture.slides(controller, pane))
@@ -709,7 +770,7 @@ final class ExecLayoutTests: XCTestCase {
     let spare = try XCTUnwrap(controller.openPane(.dataViewer, axis: .column, from: pane))
     let gate = DirectoryGate()
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-notes","directory":"/synthetic"}]}"#
 
     controller.directoryExists = gate.check
@@ -758,7 +819,7 @@ final class ExecLayoutTests: XCTestCase {
     let pane = controller.focusedPane
     let gate = DirectoryGate()
     let layout =
-      #"{"type":"layout","layout":{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"type":"layout","layout":{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-notes","directory":"/synthetic"}]}}"#
 
     controller.directoryExists = gate.check
@@ -809,17 +870,19 @@ final class ExecLayoutTests: XCTestCase {
     controller.enableRemoteControl(pane)
 
     let reply = try await fixture.scripting.requestLayout(
-      anchor: .pane(ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
+      anchor: fixture.windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       layout:
-        #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+        #"{"split":"row","children":[{"pane-id":"\#(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID))"},"#
         + #"{"open":"fixture-notes","exec":{"argv":[\#(argv)]}}]}"#,
       caller: caller, stillAllowed: {})
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"],
-      case .record(let created)? = panes.last, case .integer(let id)? = created["pane"]
+      case .record(let created)? = panes.last,
+      let id = fixture.windows.pane(of: created["pane-id"])
     else { return XCTFail("no new pane in \(reply)") }
 
-    let member = NodeID(rawValue: id)
+    let member = id
 
     XCTAssertEqual(controller.execStatus(of: member)?.action, "Run")
     XCTAssertNil(controller.execAttachments[member]?.channel)

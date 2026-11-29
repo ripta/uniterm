@@ -85,7 +85,7 @@ final class ScriptAskJanetTests: XCTestCase {
   private func host(waiting result: Reply = .value(ScriptAskJanetTests.submitted)) -> Host {
     Host { call in
       switch call {
-      case .openForm: return .value(.integer(5))
+      case .openForm: return .value(.record(["form": .integer(5)]))
       case .waitForm: return result
       default: return .value(.null)
       }
@@ -355,7 +355,7 @@ final class ScriptAskJanetTests: XCTestCase {
   func testADiscardThatFailsDoesNotHideTheWaitsFailure() {
     let host = Host { call in
       switch call {
-      case .openForm: return .value(.integer(5))
+      case .openForm: return .value(.record(["form": .integer(5)]))
       case .waitForm: return .failure(.ended, "the wait ended")
       default: return .failure(.notFound, "no such handle")
       }
@@ -372,7 +372,7 @@ final class ScriptAskJanetTests: XCTestCase {
 
     let again = Host { call in
       switch call {
-      case .openForm: return .value(.integer(5))
+      case .openForm: return .value(.record(["form": .integer(5)]))
       case .waitForm: return .value(ScriptAskJanetTests.submitted)
       default: return .failure(.notFound, "no such handle")
       }

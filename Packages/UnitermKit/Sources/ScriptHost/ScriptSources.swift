@@ -230,11 +230,22 @@ extension ScriptHost {
 
     case .openTab(let pane, _), .send(let pane, _, _), .sendCommand(let pane, _, _, _, _),
       .requestLayout(let pane, _):
-      guard pane == .ownWindow else { return nil }
+      switch pane {
+      case .ownWindow:
+        refusal =
+          "The own-window target names where a new pane opens, so only open-pane takes it. Name a "
+          + "pane this program may control."
 
-      refusal =
-        "The own-window target names where a new pane opens, so only open-pane takes it. Name a "
-        + "pane this program may control."
+      case .ownTab:
+        guard caller(for: connection)?.isExternal == true else { return nil }
+
+        refusal =
+          "The own-tab target names the tab a program runs in. This program runs in no uniterm "
+          + "tab, so find a tab to name with find-tabs."
+
+      case .place:
+        return nil
+      }
 
     default:
       return nil

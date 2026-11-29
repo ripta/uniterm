@@ -20,7 +20,7 @@ final class ScriptHostAPITests: XCTestCase {
   private var windows: FakeWindowAPI!
   private var sentRoot: URL!
 
-  private let pane = ScriptPaneReference(window: 7, pane: 1)
+  private let pane = ScriptTarget.place("p:1")
 
   override func setUp() async throws {
     directory = try ScriptFixtures.makeSocketDirectory()
@@ -62,8 +62,23 @@ final class ScriptHostAPITests: XCTestCase {
       windows.calls,
       [
         .listWindows,
-        .listPanes(window: 7), .listPanes(window: 7), .listPanes(window: 7),
-        .listPanes(window: 8), .listPanes(window: 9_007_199_254_740_991),
+        .listPanes(window: "w:7"), .listPanes(window: "w:7"), .listPanes(window: "w:8"),
+      ])
+  }
+
+  /// Catches a find that loses its subject, applet, owner, title, or order on the way, and a result
+  /// that does not reach the script as identities.
+  func testFindCarriesItsQueryToTheAppAndReturnsIdentities() async throws {
+    try await run("find")
+
+    XCTAssertEqual(
+      windows.finds,
+      [
+        ScriptFindQuery(subject: .tabs, applet: "browser", owner: .caller, order: .nearest),
+        ScriptFindQuery(subject: .panes, title: "Page", order: .last),
+        ScriptFindQuery(subject: .tabs), ScriptFindQuery(subject: .tabs),
+        ScriptFindQuery(subject: .tabs, owner: .otherProgram),
+        ScriptFindQuery(subject: .panes, owner: .user),
       ])
   }
 
@@ -77,18 +92,17 @@ final class ScriptHostAPITests: XCTestCase {
       windows.calls,
       [
         .openPane(
-          kind: "terminal", beside: .pane(pane), axis: nil, directory: nil, access: .disconnected),
+          kind: "terminal", beside: pane, axis: nil, directory: nil, access: .disconnected),
         .openPane(
-          kind: "data-viewer", beside: .pane(ScriptPaneReference(window: 7, pane: 1, tab: 2)),
-          axis: .column, directory: "/synthetic/work", access: .disconnected),
+          kind: "data-viewer", beside: pane, axis: .column, directory: "/synthetic/work",
+          access: .disconnected),
         .openPane(
-          kind: "browser", beside: .pane(pane), axis: .row, directory: nil, access: .disconnected),
+          kind: "browser", beside: pane, axis: .row, directory: nil, access: .disconnected),
         .openPane(
-          kind: "map-viewer", beside: .nearest(kind: "data-viewer"), axis: nil, directory: nil,
+          kind: "map-viewer", beside: .place("p:2"), axis: nil, directory: nil,
           access: .remoteControlled),
         .openPane(
-          kind: "text-viewer", beside: .pane(pane), axis: nil, directory: nil,
-          access: .disconnected),
+          kind: "text-viewer", beside: pane, axis: nil, directory: nil, access: .disconnected),
       ])
   }
 
@@ -108,8 +122,8 @@ final class ScriptHostAPITests: XCTestCase {
     XCTAssertEqual(
       windows.calls,
       [
-        .openTab(pane: .pane(pane), directory: nil),
-        .openTab(pane: .pane(pane), directory: "/synthetic/tab"),
+        .openTab(pane: pane, directory: nil),
+        .openTab(pane: pane, directory: "/synthetic/tab"),
       ])
   }
 
@@ -196,7 +210,7 @@ final class ScriptHostAPITests: XCTestCase {
     }
 
     XCTAssertEqual(sent.count, 11)
-    XCTAssertEqual(sent.map(\.0).first, .pane(pane))
+    XCTAssertEqual(sent.map(\.0).first, pane)
     XCTAssertEqual(
       sent.map(\.1),
       [
@@ -212,7 +226,7 @@ final class ScriptHostAPITests: XCTestCase {
         ScriptSchemaVersion(major: 2), ScriptSchemaVersion(major: 0, minor: 1),
         ScriptSchemaVersion(major: 0), ScriptSchemaVersion(major: 0), ScriptSchemaVersion(major: 0),
       ])
-    XCTAssertEqual(sent[1].0, .nearest(kind: "fixture-slides"))
+    XCTAssertEqual(sent[1].0, .ownTab)
     XCTAssertEqual(sent[1].3, "status")
     XCTAssertEqual(sent[1].4, "{}")
     XCTAssertEqual(sent[2].4, "{}")
@@ -240,16 +254,15 @@ final class ScriptHostAPITests: XCTestCase {
     XCTAssertEqual(
       sent.map(\.0),
       [
-        .pane(pane), .nearest(kind: "fixture-slides"), .pane(pane), .pane(pane),
-        .pane(ScriptPaneReference(window: 7, pane: 404)),
+        pane, .place("p:2"), pane, pane, .place("p:404"),
       ])
-    XCTAssertEqual(sent[1].1, #"{"pane":2}"#)
+    XCTAssertEqual(sent[1].1, #"{"pane-id":"p:2"}"#)
 
     let layout = try JSONSerialization.jsonObject(with: Data(sent[0].1.utf8)) as? NSDictionary
     let expected: NSDictionary = [
       "split": "row",
       "children": [
-        ["pane": 1, "weight": 2],
+        ["pane-id": "p:1", "weight": 2],
         [
           "split": "column",
           "children": [
@@ -271,7 +284,7 @@ final class ScriptHostAPITests: XCTestCase {
   func testEveryFunctionRejectsBadArgumentsBeforeTheAppHearsOfThem() async throws {
     for fixture in [
       "bad-list-panes", "bad-open-pane", "bad-open-tab", "bad-send", "bad-send-command",
-      "bad-request-layout",
+      "bad-request-layout", "bad-find",
     ] {
       try await run(fixture)
     }

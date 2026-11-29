@@ -484,7 +484,7 @@ None.
 - Before its first pane, an external program's calls that need a window are refused with text that says to open a pane
   first
 - An external native controller built before this change, whose open names its own pane, is refused with text that
-  names the own-window form
+  names the own-window form. Superseded in part by UTERM-064; see Decision Log.
 - A run started by an external program's host launch is checked for whether it binds to a tab, and does not gain
   tab-only trust through it
 - A program that wants a layout first opens one pane, then lays out from it
@@ -514,7 +514,7 @@ None.
   tab loses its approval when its link breaks, and the program then waits as an unbound one. A program whose session
   closed while it still runs does the same. One whose process is gone still gets the closed-session refusal.
 - The own-window target is tag 2 of the target form. Janet scripts name it `{:own-window true}`. UTERM-064 M1 sets the
-  alias naming. The host refuses it by name for a tab source and for every call but opening a pane, before any question
+  alias naming. Superseded in part by UTERM-064; see Decision Log. The host refuses it by name for a tab source and for every call but opening a pane, before any question
   to the user. An external program that names a pane or a nearest kind to open beside is told to name its window.
 - An external program's group wraps only the pane it opened and has no source pane. A group that wrapped the pane it split
   would claim the user's pane. A later open lands beside the program's newest pane still open, or splits the window's
@@ -758,6 +758,10 @@ None.
   - UTERM-004 gained its "Superseded in part by UTERM-069" markers and a log entry. UTERM-054's decision on the source
     tab was amended in place, since it is not implemented.
   - UTERM-064 still names Grant Access in its text. It was left alone.
+- 2026-11-28: Superseded in part by UTERM-064. Janet scripts write the own-window target as the keyword `:own-window`,
+  in place of the struct `{:own-window true}`, which the shim now refuses by name with the other retired target
+  structs. The wire form stays tag 2, and the host's refusals stand. A native controller that names a pane or a nearest
+  kind to open beside is refused as before, and ScriptWire's retired target forms 0 and 1 are named in the refusal.
 
 ## References
 

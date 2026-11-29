@@ -19,26 +19,31 @@ M7, and UTERM-045 M4 are held for this run.
 | UTERM-054 M6 | M6 | DONE |
 | UTERM-054 M1-M4 | M1, M2, M3, M4 | DONE |
 | UTERM-018 M1-M2 | M1, M2 | DONE |
-| UTERM-069 M1-M2 | M1, M2 | M1 DONE, M2 DONE, row finished |
-| UTERM-064 M1 | M1 | QUEUED |
-| UTERM-047 M1-M2 | M1, M2 | QUEUED |
+| UTERM-069 M1-M2 | M1, M2 | DONE; UTERM-069 implemented |
+| UTERM-064 M1 | M1 | DONE; row review not run, paused by the user |
+| UTERM-047 M1-M2 | M1, M2 | QUEUED; paused by the user |
 
 Row reports: [UTERM-042 M1-M3](20261128-uterm-042-m1-m3-actions-for-tabs-and-markers.md),
 [UTERM-054 M6](20261128-uterm-054-m6-amend-uterm-019.md),
 [UTERM-054 M1-M4](20261128-uterm-054-m1-m4-screenshot-a-pane-or-tab.md),
 [UTERM-018 M1-M2](20261128-uterm-018-m1-m2-open-in-nearest-capable-pane.md),
-[UTERM-069 M1-M2](20261128-uterm-069-m1-m2-external-programs-run-as-controllers.md).
+[UTERM-069 M1-M2](20261128-uterm-069-m1-m2-external-programs-run-as-controllers.md),
+[UTERM-064 M1](20261128-uterm-064-m1-programs-name-their-targets.md).
 
 Base of each row: UTERM-023 M1 starts at the run's base. UTERM-042 M1-M3 starts at "Move UTERM-023 M1's finished row
 to history". UTERM-054 M6 starts at "Mark UTERM-042 implemented and move its row to history". UTERM-054 M1-M4 starts at "Move UTERM-054
 M6's finished row to history". UTERM-018 M1-M2 starts at "Move UTERM-054 M1-M4's finished row to history". UTERM-069 M1-M2 starts at "Move UTERM-018
-M1-M2's finished row to history".
+M1-M2's finished row to history". UTERM-064 M1 starts at "Mark UTERM-069 implemented and move its finished row to
+history".
 
 ## Run incidents
 
 - The UTERM-054 M1 commit stalled for about seven hours. One command chained a long `git add` with `git commit`, and it
   went to a permission prompt that waited for the user, who was away. Staging in small batches with a separate commit
   went through at once. Every later commit was made that way.
+- Two other sessions share this checkout and commit to `agent/petunia` during the run. Their commits fall between this
+  run's, so a row's range is not contiguous. Row reviews cover this run's commits by name. Their uncommitted files are
+  left out of every commit here. Two UI runs overlapped one of theirs by a few seconds, and those results were not used.
 
 ## Best guesses from the plan
 

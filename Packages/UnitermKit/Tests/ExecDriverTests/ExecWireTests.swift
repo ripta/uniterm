@@ -40,16 +40,21 @@ final class ExecWireTests: XCTestCase {
       "not json", "[1]", #"{"type":"hello"}"#, #"{"type":"unheard"}"#,
       #"{"type":"command","id":1.5,"name":"x"}"#, #"{"type":"command","id":1,"name":""}"#,
       #"{"type":"command","id":1,"name":"x","arguments":[1]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3}"#,
-      #"{"type":"command","id":1,"name":"x","pane":0,"applet":"a","schema":[1,0]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":2.5,"applet":"a","schema":[1,0]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":"3","applet":"a","schema":[1,0]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":1}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":[1]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":[1,0,0]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":[1,-1]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":[1.5,0]}"#,
-      #"{"type":"command","id":1,"name":"x","pane":3,"applet":"a","schema":"1.0"}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1"}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"","applet":"a","schema":[1,0]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":3,"applet":"a","schema":[1,0]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","tab-id":4,"applet":"a","schema":[1,0]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":1}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":[1]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":[1,0,0]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":[1,-1]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":[1.5,0]}"#,
+      #"{"type":"command","id":1,"name":"x","pane-id":"p:1","applet":"a","schema":"1.0"}"#,
+      #"{"type":"find","id":1}"#, #"{"type":"find","id":1,"subject":"windows"}"#,
+      #"{"type":"find","id":1,"subject":"tabs","owner":"nobody"}"#,
+      #"{"type":"find","id":1,"subject":"tabs","order":"closest"}"#,
+      #"{"type":"find","id":1,"subject":"tabs","title":3}"#,
+      #"{"type":"find","id":1,"subject":"tabs","title":""}"#,
       #"{"type":"layout","id":1}"#, #"{"type":"layout","id":1,"layout":[1]}"#,
       #"{"type":"layout","layout":{}}"#,
       #"{"type":"clipboard-read"}"#, #"{"type":"clipboard-write","id":1}"#,
@@ -63,23 +68,29 @@ final class ExecWireTests: XCTestCase {
     }
 
     XCTAssertEqual(
-      try ExecWire.decode(Data(#"{"type":"command","id":"r1","name":"status"}"#.utf8)),
-      .command(id: .string("r1"), name: "status", arguments: .object([:])))
-
-    XCTAssertEqual(
       try ExecWire.decode(
         Data(
-          #"{"type":"command","id":2,"name":"clear","pane":9,"applet":"fixture-notes","schema":[1,0]}"#
+          #"{"type":"command","id":2,"name":"clear","pane-id":"p:9","tab-id":"t:3","applet":"fixture-notes","schema":[1,0]}"#
             .utf8)),
-      .paneCommand(
-        id: .number(2), pane: 9, appletType: "fixture-notes",
+      .command(
+        id: .number(2), pane: "p:9", tab: "t:3", appletType: "fixture-notes",
         schemaVersion: AppletSchemaVersion(1, 0),
         name: "clear",
         arguments: .object([:])))
 
     XCTAssertEqual(
-      try ExecWire.decode(Data(#"{"type":"layout","id":3,"layout":{"pane":1}}"#.utf8)),
-      .layout(id: .number(3), layout: .object(["pane": .number(1)])))
+      try ExecWire.decode(
+        Data(
+          #"{"type":"find","id":5,"subject":"tabs","applet":"browser","owner":"me","title":"x","order":"nearest"}"#
+            .utf8)),
+      .find(
+        id: .number(5),
+        query: ExecFindQuery(
+          subject: .tabs, applet: "browser", owner: .me, title: "x", order: .nearest)))
+
+    XCTAssertEqual(
+      try ExecWire.decode(Data(#"{"type":"layout","id":3,"layout":{"pane-id":"p:1"}}"#.utf8)),
+      .layout(id: .number(3), layout: .object(["pane-id": .string("p:1")])))
 
     XCTAssertEqual(
       try ExecWire.decode(Data(#"{"type":"clipboard-read","id":4}"#.utf8)),
@@ -88,6 +99,60 @@ final class ExecWireTests: XCTestCase {
     XCTAssertEqual(
       try ExecWire.decode(Data(#"{"type":"clipboard-write","id":"w","text":"a\nb"}"#.utf8)),
       .clipboardWrite(id: .string("w"), text: "a\nb"))
+  }
+
+  /// Catches a driver from before the identities, whose command names its pane by number or names
+  /// none. Each is refused by name, so it is told to rebuild and never has a number read as a place.
+  /// A command that names no pane is not read as one for the driver's own pane.
+  func testACommandWithAPaneNumberOrNoPaneIsRefusedByName() {
+    for line in [
+      #"{"type":"command","id":1,"name":"x","pane":9,"applet":"a","schema":[1,0]}"#,
+      #"{"type":"command","id":1,"name":"x"}"#,
+    ] {
+      XCTAssertThrowsError(try ExecWire.decode(Data(line.utf8)), line) {
+        guard case .unrecognized(let text)? = $0 as? ExecWireError else {
+          return XCTFail("not refused by name: \($0)")
+        }
+
+        XCTAssertTrue(text.contains("pane"), text)
+      }
+    }
+  }
+
+  /// Catches an alias on the exec wire, which only a script holds. A driver names its own pane by
+  /// the identity its hello carried, so an alias is refused by name and never read as an identity.
+  func testAnAliasIsRefusedByNameForADriver() {
+    for alias in ["own-tab", "own-window"] {
+      for key in ["pane-id", "tab-id"] {
+        let pane = key == "pane-id" ? alias : "p:1"
+        let tab = key == "tab-id" ? #","tab-id":"\#(alias)""# : ""
+        let line =
+          #"{"type":"command","id":1,"name":"x","pane-id":"\#(pane)"\#(tab),"applet":"a","schema":[1,0]}"#
+
+        XCTAssertThrowsError(try ExecWire.decode(Data(line.utf8)), line) {
+          guard case .unrecognized(let text)? = $0 as? ExecWireError else {
+            return XCTFail("not refused by name: \($0)")
+          }
+
+          XCTAssertTrue(text.contains(alias), text)
+        }
+      }
+    }
+  }
+
+  /// Catches the app's hello without the driver's pane identity, which leaves a driver unable to
+  /// name its own pane in its first layout or command.
+  func testTheAppHelloCarriesTheDriversPaneIdentity() throws {
+    let frame = ExecWire.frame(
+      .hello(
+        protocolVersion: ExecProtocol.version, appletType: "fixture-notes",
+        schemaVersion: AppletSchemaVersion(1, 0), paneID: "p:abc"))
+
+    let object = try JSONDecoder().decode(JSONValue.self, from: frame)
+
+    guard case .object(let fields) = object else { return XCTFail("not an object") }
+
+    XCTAssertEqual(fields["pane-id"], .string("p:abc"))
   }
 
   /// Catches a hello from another protocol that fails as a malformed line, or that carries a

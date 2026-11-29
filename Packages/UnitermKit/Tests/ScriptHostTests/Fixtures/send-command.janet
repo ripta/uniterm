@@ -1,6 +1,6 @@
 (import uniterm)
 
-(def pane {:window 7 :pane 1})
+(def pane "p:1")
 
 (def reply
   (uniterm/send-command pane :fixture-slides 0 :show-slide
@@ -10,7 +10,7 @@
 (assert (= (reply :command) "show-slide") (string "the reply named " (reply :command)))
 (assert (= (reply :offset) -1.5) "a fractional, negative number did not reach the script")
 
-(uniterm/send-command {:nearest :fixture-slides} :fixture-slides 0 "status")
+(uniterm/send-command :own-tab :fixture-slides 0 "status")
 (uniterm/send-command pane :fixture-slides 0 :status @{})
 (uniterm/send-command pane :fixture-slides [0 0] :status)
 (uniterm/send-command pane :fixture-slides @[0 0] :status)
@@ -28,6 +28,6 @@
 (fails-with :unsupported (fn [] (uniterm/send-command pane :fixture-slides [0 1] :status)))
 (fails-with :refused (fn [] (uniterm/send-command pane :fixture-slides 0 :explode)))
 (fails-with :reply-lost (fn [] (uniterm/send-command pane :fixture-slides 0 :huge-reply)))
-(fails-with :not-found (fn [] (uniterm/send-command {:window 7 :pane 404} :fixture-slides 0 :status)))
+(fails-with :not-found (fn [] (uniterm/send-command "p:404" :fixture-slides 0 :status)))
 
 (assert (= (length (uniterm/list-windows)) 2) "the app still answers")

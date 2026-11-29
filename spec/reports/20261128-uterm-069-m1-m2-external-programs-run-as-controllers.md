@@ -190,7 +190,8 @@ finished. Its base is "Move UTERM-018 M1-M2's finished row to history".
     `TextViewerUITests/testAScriptShowsNotesInATextViewerThenScrollsAndFinds` come from another session's commit, "Keep
     a routed text viewer pane's focus through its file's load". A text viewer that a script opens now takes the
     keyboard. With only that commit's text viewer view reverted, both pass. Both fail as committed, in three runs. The
-    owning session was told. This run did not change that file.
+    owning session was told, and fixed both in "Keep a text viewer from taking the keyboard nobody asked it to take".
+    This run did not change that file.
   - `DockedPaletteUITests`, `MapViewerUITests`, `MessageHistoryUITests`, and `PlaceholderPaneReviewUITests` failed in
     files another session had uncommitted edits in.
   - `ControllerConsentUITests` failed to launch the app, with RunningBoard error 5. `ScriptOpenUITests` failed once.

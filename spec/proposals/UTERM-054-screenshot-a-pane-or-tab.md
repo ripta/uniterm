@@ -926,6 +926,10 @@ adds.
 - A program's running capture shows the pending state and can be cancelled
 - A controller retrying a failing capture posts at most one notice per pane per run, names itself in it, and each reply
   carries the error
+- A pane capture (`"of":"pane"`) names a pane and no tab, and one that names a tab is refused by name. A content or
+  full-page capture that names no tab is refused by name. The call takes the tab as an identity, as UTERM-064 M1 builds
+  it, and a pane capture shows the pane as the user sees it, its selected tab included, under the tab scope. Amended
+  2026-11-28; see Decision Log.
 
 ### M6: Amend UTERM-019
 
@@ -1247,6 +1251,10 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   decision said the source tab comes from the tab whose session the binding's root belongs to, as if a grant could
   also bind a root. The only binding left is the one ancestry finds, and a program that runs in no tab is external
   and has none. The tab-scope rule and the checks are unchanged. (autonomous, work-queue best guess)
+- 2026-11-28: Amended M5. UTERM-064 M1 found no capture call in the code, so its check that a pane capture names a
+  pane and no tab, and that a content or full-page capture names a tab, moved here as a new check. M1 built what it
+  rests on: identities for panes and tabs, a command to an applet with tabs naming a tab, and a command that acts on the
+  pane naming the pane. (autonomous)
 
 ## References
 

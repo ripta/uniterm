@@ -43,7 +43,7 @@ final class BrowserDriverTests: XCTestCase {
 
   private func powered(_ pane: NodeID, commands: Int) -> [String] {
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-powered","control":"remote-controlled"}]}"#
     let go = #"{"leaf":1,"applet":"fixture-powered","schema":[0,0],"name":"go","arguments":{}}"#
 
@@ -127,7 +127,7 @@ final class BrowserDriverTests: XCTestCase {
     controller.enableRemoteControl(pane)
 
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"browser","control":"remote-controlled","url":"https://example.com/"}]}"#
 
     try startDriver(fixture, controller, pane, [layout])
@@ -154,7 +154,7 @@ final class BrowserDriverTests: XCTestCase {
     controller.enableRemoteControl(pane)
 
     let layout =
-      #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"browser","control":"remote-controlled","url":"https://example.com/"}]}"#
 
     try startDriver(fixture, controller, pane, [layout])

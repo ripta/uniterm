@@ -484,7 +484,7 @@ final class ScriptAskRunTests: XCTestCase {
 
       guard case .request(let id, .openForm)? = next() else { return false }
 
-      let handle = (try? ScriptValue.integer(1).encoded()) ?? Data()
+      let handle = (try? ScriptValue.record(["form": .integer(1)]).encoded()) ?? Data()
 
       try? socket.send(ScriptAppMessage.reply(id: id, result: .ok(handle)).frame())
 
@@ -569,7 +569,7 @@ final class ScriptAskRunTests: XCTestCase {
 
         switch call {
         case .openForm:
-          result = .ok((try? ScriptValue.integer(9).encoded()) ?? Data())
+          result = .ok((try? ScriptValue.record(["form": .integer(9)]).encoded()) ?? Data())
 
         case .waitForm:
           result = .ok(

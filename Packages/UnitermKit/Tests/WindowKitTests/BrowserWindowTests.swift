@@ -74,26 +74,27 @@ final class BrowserWindowTests: XCTestCase {
     let reply = try await fixture.openPane(
       kind: "browser", beside: pane, axis: nil, directory: nil, access: access)
 
-    guard case .record(let fields) = reply, case .integer(let id)? = fields["pane"],
-      let applet = controller.paneArea.applet(for: NodeID(rawValue: id)) as? BrowserApplet
+    guard case .record(let fields) = reply, let id = fixture.pane(of: fields["pane-id"]),
+      let applet = controller.paneArea.applet(for: id) as? BrowserApplet
     else { throw ScriptCallError.failed("no browser pane in \(reply)") }
 
-    return (NodeID(rawValue: id), applet)
+    return (id, applet)
   }
 
   private func command(
     _ fixture: ScriptingFixture, _ controller: MainWindowController, _ pane: NodeID,
-    _ name: String, _ arguments: String = "{}", tab: UInt64? = nil, as caller: ScriptCaller? = nil,
+    _ name: String, _ arguments: String = "{}", tab: String? = nil, as caller: ScriptCaller? = nil,
     holding powers: Set<ControllerPermission>? = nil
   ) async throws -> ScriptValue {
-    var reference = ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)
-
-    reference.tab = tab
+    let target =
+      tab.map { ScriptTarget.place($0) }
+      ?? fixture.windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
 
     let held = powers ?? both
 
     return try await fixture.scripting.sendCommand(
-      to: .pane(reference), appletType: "browser", schemaVersion: ScriptSchemaVersion(major: 0),
+      to: target, appletType: "browser", schemaVersion: ScriptSchemaVersion(major: 0),
       command: name, arguments: arguments, caller: caller ?? fixture.caller,
       powers: { held }, stillAllowed: {})
   }
@@ -133,8 +134,8 @@ final class BrowserWindowTests: XCTestCase {
   // MARK: Commands
 
   /// Catches a reply to open that a script cannot use to address the tab, an owner that is not the
-  /// caller's connection, and a read that works for another connection. The reply is a full
-  /// reference, and the next command names the tab by its number.
+  /// caller's connection, and a read that works for another connection. The reply names the
+  /// window, pane, and tab by identity, and the next command names the tab by its identity.
   func testOpenAnswersAReferenceTheNextCommandUsesAndOnlyTheOpenerMayRead() async throws {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
@@ -142,12 +143,13 @@ final class BrowserWindowTests: XCTestCase {
 
     let reply = try await command(fixture, controller, pane, "open", url("/a"))
 
-    guard case .record(let fields) = reply, case .integer(let tab)? = fields["tab"],
-      case .integer(let window)? = fields["window"], case .integer(let named)? = fields["pane"]
+    guard case .record(let fields) = reply, case .string(let tab)? = fields["tab-id"],
+      case .string(let window)? = fields["window-id"]
     else { return XCTFail("open answered \(reply)") }
 
-    XCTAssertEqual(window, controller.scriptWindowID)
-    XCTAssertEqual(named, pane.rawValue)
+    XCTAssertEqual(window, fixture.windowIdentity(controller.scriptWindowID))
+    XCTAssertEqual(fixture.pane(of: fields["pane-id"]), pane)
+    XCTAssertNil(fields["tab"], "the applet's own tab text reached the script")
 
     await eventually("the page loads") {
       applet.title == "A" || applet.tabCount == 2
@@ -165,8 +167,10 @@ final class BrowserWindowTests: XCTestCase {
       try await self.command(fixture, controller, pane, "read", tab: tab, as: stranger)
     }
 
-    XCTAssertEqual(error?.kind, .refused)
-    XCTAssertTrue(error?.text.contains("did not open that tab") ?? false, error?.text ?? "")
+    XCTAssertEqual(error?.kind, .notFound)
+    XCTAssertEqual(
+      error?.text, WindowScripting.noSuchPlace.text, "a tab it may not name answers as one not open"
+    )
   }
 
   /// Catches a grant that ends and leaves its tabs owned. A controller that acts from the browser
@@ -181,7 +185,7 @@ final class BrowserWindowTests: XCTestCase {
     let reply = try await command(
       fixture, controller, pane, "open", url("/a"), as: own)
 
-    guard case .record(let fields) = reply, case .integer(let tab)? = fields["tab"] else {
+    guard case .record(let fields) = reply, case .string(let tab)? = fields["tab-id"] else {
       return XCTFail("open answered \(reply)")
     }
 
@@ -201,7 +205,7 @@ final class BrowserWindowTests: XCTestCase {
       try await self.command(fixture, controller, pane, "read", tab: tab, as: own)
     }
 
-    XCTAssertEqual(error?.kind, .refused)
+    XCTAssertEqual(error?.kind, .notFound)
   }
 
   /// Catches a command that runs without its power, with a message that does not say what to do,
@@ -247,7 +251,7 @@ final class BrowserWindowTests: XCTestCase {
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(
-          to: .pane(reference), appletType: "fixture-powered",
+          to: fixture.windows.target(reference), appletType: "fixture-powered",
           schemaVersion: ScriptSchemaVersion(major: 0), command: "fail",
           arguments: #"{"code":"\#(code)"}"#, caller: fixture.caller, powers: { [] },
           stillAllowed: {})
@@ -283,7 +287,7 @@ final class BrowserWindowTests: XCTestCase {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
     let (pane, _) = try await openBrowser(fixture, controller, first)
-    let target = ScriptTarget.pane(
+    let target = fixture.windows.target(
       ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
     let caller = fixture.caller
 
@@ -300,12 +304,13 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertNil(power("scroll"), "an unknown command needs no power to be refused")
 
     let anchor = target
+    let paneIdentity = fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)
     let withURL = #"{"open":"browser","control":"remote-controlled","url":"https://example.com"}"#
     let plain = #"{"open":"browser","control":"remote-controlled"}"#
 
     func layoutPower(_ node: String) -> ControllerPermission? {
       let layout =
-        #"{"split":"row","children":[{"pane":\#(pane.rawValue)},\#(node)]}"#
+        #"{"split":"row","children":[{"pane-id":"\#(paneIdentity)"},\#(node)]}"#
 
       return fixture.scripting.extraPower(
         for: .requestLayout(pane: anchor, layout: layout), caller: caller)
@@ -321,9 +326,10 @@ final class BrowserWindowTests: XCTestCase {
     _ fixture: ScriptingFixture, _ controller: MainWindowController, anchor: NodeID, node: String,
     holding powers: Set<ControllerPermission>
   ) async throws -> [NodeID] {
-    let layout = #"{"split":"row","children":[{"pane":\#(anchor.rawValue)},\#(node)]}"#
+    let identity = fixture.windows.paneIdentity(anchor, in: controller.scriptWindowID)
+    let layout = #"{"split":"row","children":[{"pane-id":"\#(identity)"},\#(node)]}"#
     let reply = try await fixture.scripting.requestLayout(
-      anchor: .pane(
+      anchor: fixture.windows.target(
         ScriptPaneReference(window: controller.scriptWindowID, pane: anchor.rawValue)),
       layout: layout, caller: fixture.caller, powers: { powers }, stillAllowed: {})
 
@@ -332,9 +338,9 @@ final class BrowserWindowTests: XCTestCase {
     }
 
     return panes.compactMap {
-      guard case .record(let pane) = $0, case .integer(let id)? = pane["pane"] else { return nil }
+      guard case .record(let pane) = $0 else { return nil }
 
-      return NodeID(rawValue: id)
+      return fixture.pane(of: pane["pane-id"])
     }
   }
 

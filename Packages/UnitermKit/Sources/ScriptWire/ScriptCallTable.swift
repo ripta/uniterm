@@ -28,6 +28,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case openForm
   case waitForm
   case discardForm
+  case find
 
   /// The name of the function in the `uniterm` module, without a prefix.
   public var janetName: String {
@@ -45,6 +46,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .openForm: return "open-form"
     case .waitForm: return "wait-form"
     case .discardForm: return "discard-form"
+    case .find: return "find-tabs"
     }
   }
 
@@ -55,7 +57,8 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .readClipboard: return .clipboardRead
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
-    case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout:
+    case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout,
+      .find:
       return .paneControl
     }
   }
@@ -82,6 +85,7 @@ extension ScriptCall {
     case .openForm: return .openForm
     case .waitForm: return .waitForm
     case .discardForm: return .discardForm
+    case .find: return .find
     }
   }
 }
@@ -90,7 +94,8 @@ extension ScriptCall {
 /// calls of the power named here, so the script lint counts a use of it as a use of that power.
 ///
 /// They are written in Janet over the typed calls above. A form's helpers open the form, wait for
-/// it, and discard it, so each needs `ask-user` and nothing else.
+/// it, and discard it, so each needs `ask-user` and nothing else. `find-panes` is the one find call
+/// with its other subject, so it needs the power `find-tabs` needs.
 public enum ScriptHelperFunctions {
   /// The function names, without a prefix, and the power each needs.
   public static let powers: [String: ScriptCallPower] = [
@@ -101,6 +106,7 @@ public enum ScriptHelperFunctions {
     "ask-number": .askUser,
     "ask-color": .askUser,
     "ask-file": .askUser,
+    "find-panes": .paneControl,
   ]
 
   public static func power(of janetName: String) -> ScriptCallPower? { powers[janetName] }

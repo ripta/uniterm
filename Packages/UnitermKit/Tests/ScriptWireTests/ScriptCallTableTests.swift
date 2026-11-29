@@ -11,7 +11,6 @@ final class ScriptCallTableTests: XCTestCase {
     let expected: [UInt16: (name: String, power: ScriptCallPower?)] = [
       1: ("post-status", nil),
       2: ("list-windows", .paneControl),
-      3: ("list-panes", .paneControl),
       4: ("open-pane", .paneControl),
       5: ("open-tab", .paneControl),
       6: ("send", .paneControl),
@@ -22,6 +21,8 @@ final class ScriptCallTableTests: XCTestCase {
       11: ("open-form", .askUser),
       12: ("wait-form", .askUser),
       13: ("discard-form", .askUser),
+      14: ("list-panes", .paneControl),
+      15: ("find-tabs", .paneControl),
     ]
     let samples = ScriptCodecTests.calls + [.postStatus(level: .info, text: "")]
     var seen: Set<UInt16> = []

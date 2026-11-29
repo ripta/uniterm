@@ -36,16 +36,36 @@ public struct ScriptRetiredNames: Equatable, Sendable {
     }
   }
 
-  public var messages: [Message]
-  public var calls: [Call]
+  /// A target form of a call, named by the byte that leads it.
+  public struct Target: Equatable, Sendable {
+    public let tag: UInt8
+    public let name: String
 
-  public init(messages: [Message] = [], calls: [Call] = []) {
-    self.messages = messages
-    self.calls = calls
+    public init(tag: UInt8, name: String) {
+      self.tag = tag
+      self.name = name
+    }
   }
 
-  /// The names this build retired. The list starts empty.
-  public static let current = ScriptRetiredNames()
+  public var messages: [Message]
+  public var calls: [Call]
+  public var targets: [Target]
+
+  public init(messages: [Message] = [], calls: [Call] = [], targets: [Target] = []) {
+    self.messages = messages
+    self.calls = calls
+    self.targets = targets
+  }
+
+  /// The names this build retired. A program's window, pane, and tab numbers are gone, and so is
+  /// the target that picked the nearest pane when its call arrived. A program names a place by an
+  /// identity it was given, which it finds with a query.
+  public static let current = ScriptRetiredNames(
+    calls: [Call(tag: 3, name: "list-panes with a window number")],
+    targets: [
+      Target(tag: 0, name: "a pane reference of window, pane, and tab numbers"),
+      Target(tag: 1, name: "the nearest pane of an applet type"),
+    ])
 
   /// What to do when a program and this uniterm disagree. It never picks a side by comparing
   /// numbers, since a program from before the reset names a version above this one.
@@ -76,6 +96,17 @@ public struct ScriptRetiredNames: Equatable, Sendable {
     return .notRecognized(
       "The program sent a call with tag \(tag), which this ScriptWire does not know. "
         + Self.advice)
+  }
+
+  func refusal(targetForm tag: UInt8) -> WireError {
+    if let retired = targets.first(where: { $0.tag == tag }) {
+      return .notRecognized(
+        "The program named a place by \(retired.name) (target form \(tag)), which this ScriptWire "
+          + "retired. Name a place by an identity it was given, or find one with find-tabs or "
+          + "find-panes. \(Self.advice)")
+    }
+
+    return Self.unknownValue("a target form", tag)
   }
 
   /// A fixed-form field that holds a value this build does not know, such as an enumerated byte.

@@ -24,13 +24,14 @@ final class ExecFrameFuzzTests: XCTestCase {
 
   private static let corpus: [String] = [
     #"{"type":"hello","protocol":2,"applet":"fixture-slides","schema":[1,0]}"#,
-    #"{"type":"command","id":1,"name":"set-deck","arguments":{"titles":["a","b\nc"]}}"#,
-    #"{"type":"command","id":"x-2","name":"show-slide","arguments":{"index":1}}"#,
+    #"{"type":"command","id":1,"pane-id":"p:1","applet":"fixture-slides","schema":[1,0],"name":"set-deck","arguments":{"titles":["a","b\nc"]}}"#,
+    #"{"type":"command","id":"x-2","pane-id":"p:1","tab-id":"t:2","applet":"fixture-slides","schema":[1,0],"name":"show-slide","arguments":{"index":1}}"#,
+    #"{"type":"find","id":6,"subject":"panes","owner":"me","order":"nearest"}"#,
     #"{"type":"error","error":{"code":"unsupported-version","message":"synthetic"}}"#,
-    #"{"type":"command","id":3,"name":"set-series","arguments":{"values":[1.5,-2,4e3,[[{}]]]}}"#,
-    #"{"type":"command","id":4,"pane":7,"applet":"fixture-notes","schema":[1,0],"name":"clear"}"#,
+    #"{"type":"command","id":3,"pane-id":"p:1","applet":"a","schema":[1,0],"name":"set-series","arguments":{"values":[1.5,-2,4e3,[[{}]]]}}"#,
+    #"{"type":"command","id":4,"pane-id":"p:7","applet":"fixture-notes","schema":[1,0],"name":"clear"}"#,
     #"{"type":"hello","protocol":4,"applet":"fixture-notes","schema":{"major":1,"minor":0},"x":1}"#,
-    #"{"type":"layout","id":5,"layout":{"split":"row","children":[{"pane":1},{"open":"x"}]}}"#,
+    #"{"type":"layout","id":5,"layout":{"split":"row","children":[{"pane-id":"p:1"},{"open":"x"}]}}"#,
   ]
 
   /// Catches a mutated stream that traps the reader or the decoder, or a reader that holds or

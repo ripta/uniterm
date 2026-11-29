@@ -363,22 +363,23 @@ final class ConsentWindowTests: XCTestCase {
 
     let reply = try await bounded("the layout is answered") {
       try await fixture.scripting.requestLayout(
-        anchor: .pane(
+        anchor: fixture.windows.target(
           ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
         layout:
-          #"{"split":"row","children":[{"pane":\#(pane.rawValue)},"#
+          #"{"split":"row","children":[{"pane-id":"\#(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID))"},"#
           + #"{"open":"fixture-notes","exec":{"argv":[\#(argv)]}}]}"#,
         caller: fixture.caller(controller, pane), stillAllowed: {})
     }
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"],
-      case .record(let created)? = panes.last, case .integer(let id)? = created["pane"]
+      case .record(let created)? = panes.last,
+      let id = fixture.windows.pane(of: created["pane-id"])
     else {
       XCTFail("no new pane in \(reply)")
       throw ScriptCallError.notFound("no new pane")
     }
 
-    return NodeID(rawValue: id)
+    return id
   }
 
   /// Catches a remembered policy reaching a launch through a path, and not through the live run
@@ -467,10 +468,10 @@ final class ConsentWindowTests: XCTestCase {
 
     let reply = try await bounded("the layout is answered") {
       try await fixture.scripting.requestLayout(
-        anchor: .pane(
+        anchor: fixture.windows.target(
           ScriptPaneReference(window: controller.scriptWindowID, pane: anchor.rawValue)),
         layout:
-          #"{"split":"row","children":[{"pane":\#(anchor.rawValue)},"#
+          #"{"split":"row","children":[{"pane-id":"\#(fixture.windows.paneIdentity(anchor, in: controller.scriptWindowID))"},"#
           + #"{"open":"fixture-notes","exec":{"argv":[\#(argv)]}}]}"#,
         caller: ScriptCaller(
           connection: connection, window: controller.scriptWindowID, pane: anchor),
@@ -478,13 +479,14 @@ final class ConsentWindowTests: XCTestCase {
     }
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"],
-      case .record(let created)? = panes.last, case .integer(let id)? = created["pane"]
+      case .record(let created)? = panes.last,
+      let id = fixture.windows.pane(of: created["pane-id"])
     else {
       XCTFail("no new pane in \(reply)")
       throw ScriptCallError.notFound("no new pane")
     }
 
-    return NodeID(rawValue: id)
+    return id
   }
 
   /// Two owners with nested groups, each with an exec pane whose launch waits for the user. The

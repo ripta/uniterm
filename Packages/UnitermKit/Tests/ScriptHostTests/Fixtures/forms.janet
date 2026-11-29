@@ -10,9 +10,12 @@
   (assert (= (failure :kind) kind) (string "the kind was " (failure :kind)))
   (assert (string? (failure :message)) "the error has no message"))
 
-(def form (uniterm/open-form spec))
+(def opened (uniterm/open-form spec))
+(def form (opened :form))
 
 (assert (number? form) "the handle is not a number")
+(assert (= (opened :pane-id) "p:30@7") "the form's pane is named")
+(assert (= (opened :tab-id) "t:31") "the form's tab is named")
 
 # One form at a time, so a second is busy and the script goes on.
 (fails-with :busy (fn [] (uniterm/open-form spec)))
@@ -25,7 +28,7 @@
 (fails-with :not-found (fn [] (uniterm/discard-form form)))
 
 # The next form opens, and a wait on a form nobody answered would block, so it is left open.
-(assert (number? (uniterm/open-form spec)) "the next form did not open")
+(assert (number? ((uniterm/open-form spec) :form)) "the next form did not open")
 
 # Arguments are checked before the app hears of the call.
 (assert (not (first (protect (uniterm/open-form 5)))) "a number was a spec")

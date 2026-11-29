@@ -37,26 +37,29 @@ final class PresentationUITests: UnitermUITestCase {
       (import uniterm)
 
       (def me (get (uniterm/list-windows) 0))
-      (def source {:window (me :window) :pane (me :pane)})
+      (def source (me :pane-id))
 
       (def layout
         (uniterm/request-layout
           source
           {:split :row
-           :children [{:pane (me :pane)}
+           :children [{:pane-id (me :pane-id)}
                       {:open :fixture-slides :control :remote-controlled :weight 2}
                       {:split :column
                        :children [{:open :fixture-notes :control :remote-controlled}
                                   {:open :fixture-chart :control :remote-controlled}]}]}))
 
-      (def [_ slides notes chart] (layout :panes))
+      (def [_ slides-pane notes-pane chart-pane] (layout :panes))
+      (def slides (slides-pane :pane-id))
+      (def notes (notes-pane :pane-id))
+      (def chart (chart-pane :pane-id))
 
       (uniterm/send-command slides :fixture-slides 0 :set-deck {:titles ["Intro" "Results"]})
       (uniterm/send-command slides :fixture-slides 0 :show-slide {:index 1})
       (uniterm/send-command notes :fixture-notes 0 :set-notes {:text "Mention the deadline."})
       (uniterm/send-command chart :fixture-chart 0 :set-series {:values [1.5 -2 4]})
       (uniterm/send-command chart :fixture-chart 0 :select-point {:index 2})
-      (print (string/join (map |(string ($ :pane)) [slides notes chart]) " "))
+      (print "presented")
       """, to: script)
 
     try write(
@@ -87,10 +90,22 @@ final class PresentationUITests: UnitermUITestCase {
 
     XCTAssertEqual(result, "exit=0\n", errorText)
 
-    let panes = try String(contentsOfFile: status + ".panes", encoding: .utf8)
-      .split(whereSeparator: \.isWhitespace).map(String.init)
+    XCTAssertEqual(
+      try String(contentsOfFile: status + ".panes", encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      "presented")
 
-    XCTAssertEqual(panes.count, 3, "the script printed \(panes)")
+    let members = window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'"))
+
+    XCTAssertTrue(
+      members.element(boundBy: 2).waitForExistence(timeout: 40), "the layout opened fewer panes")
+
+    let panes = (0..<members.count).map {
+      String(members.element(boundBy: $0).identifier.dropFirst("pane-".count))
+    }
+
+    XCTAssertEqual(panes.count, 3, "the layout opened \(panes)")
 
     let title = window.staticTexts["fixture-slides-title"]
     let notes = window.staticTexts["fixture-notes-text"]

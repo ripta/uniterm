@@ -29,12 +29,13 @@ final class MapFrameBudgetTests: XCTestCase {
   /// and every byte of every text field escaped.
   private func frame(pins: Int) -> Data {
     let number = "-1.2345678901234567e-300"
+    let identity = "p:" + String(repeating: "f", count: ExecProtocol.maxIdentityBytes - 2)
     let pin =
       "{\"id\":\(escapedControls(64)),\"coordinate\":{\"latitude\":\(number),\"longitude\":\(number)},"
       + "\"label\":\(escapedControls(128)),\"accent\":\"rosewater\",\"glyph\":\(escapedControls(64))}"
     let list = Array(repeating: pin, count: pins).joined(separator: ",")
     let text =
-      "{\"type\":\"command\",\"id\":\(escapedControls(64)),\"pane\":9007199254740991,"
+      "{\"type\":\"command\",\"id\":\(escapedControls(64)),\"pane-id\":\"\(identity)\",\"tab-id\":\"\(identity)\","
       + "\"applet\":\"map-viewer\",\"schema\":[2147483647,2147483647],\"name\":\"set-layer\","
       + "\"arguments\":{\"layer\":\(escapedControls(64)),\"pins\":[\(list)]}}"
 
@@ -57,7 +58,7 @@ final class MapFrameBudgetTests: XCTestCase {
     XCTAssertEqual(frames.count, 1)
 
     guard
-      case .paneCommand(_, _, let type, _, let name, let arguments) = try ExecWire.decode(
+      case .command(_, _, _, let type, _, let name, let arguments) = try ExecWire.decode(
         try XCTUnwrap(frames.first))
     else { return XCTFail("not a pane command") }
 

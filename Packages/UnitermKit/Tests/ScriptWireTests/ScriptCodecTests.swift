@@ -11,14 +11,20 @@ final class ScriptCodecTests: XCTestCase {
   /// One of each call, with and without its optional parts, and an ID at the top of the range.
   static let calls: [ScriptCall] = {
     let top = ScriptProtocol.maxID
-    let pane = ScriptTarget.pane(ScriptPaneReference(window: top, pane: 3))
-    let tab = ScriptTarget.pane(ScriptPaneReference(window: 1, pane: 2, tab: top))
-    let nearest = ScriptTarget.nearest(kind: "data-viewer")
+    let pane = ScriptTarget.place("p:0000000000000003" + String(repeating: "f", count: 16))
+    let tab = ScriptTarget.place("t:" + String(repeating: "0", count: 31) + "9")
+    let nearest = ScriptTarget.ownTab
 
     return [
       .listWindows,
-      .listPanes(window: 0),
-      .listPanes(window: top),
+      .listPanes(window: "w:0"),
+      .listPanes(window: "w:" + String(repeating: "f", count: 32)),
+      .find(ScriptFindQuery(subject: .tabs)),
+      .find(
+        ScriptFindQuery(
+          subject: .panes, applet: "browser", owner: .otherProgram, title: "docs", order: .nearest)),
+      .find(ScriptFindQuery(subject: .tabs, owner: .caller, order: .last)),
+      .find(ScriptFindQuery(subject: .panes, owner: .user)),
       .openPane(kind: "terminal", beside: pane, axis: nil, directory: nil, access: .disconnected),
       .openPane(
         kind: "data-viewer", beside: tab, axis: .row, directory: "/synthetic/dir",
@@ -50,7 +56,8 @@ final class ScriptCodecTests: XCTestCase {
         schemaVersion: ScriptSchemaVersion(major: 1, minor: 7),
         command: "clear", arguments: "{}"),
       .requestLayout(
-        pane: pane, layout: #"{"split":"row","children":[{"pane":3},{"open":"fixture-notes"}]}"#),
+        pane: pane,
+        layout: #"{"split":"row","children":[{"pane-id":"p:3"},{"open":"fixture-notes"}]}"#),
       .requestLayout(pane: nearest, layout: "{}"),
       .readClipboard,
       .writeClipboard(text: ""),
@@ -402,7 +409,7 @@ extension ScriptCodecTests {
   /// every other call has, or an ordinary call that rides in the large frame, which would let any
   /// call make the reader allocate a megabyte.
   func testOnlyASendHasTheLargeFrame() throws {
-    let pane = ScriptTarget.pane(ScriptPaneReference(window: 1, pane: 2))
+    let pane = ScriptTarget.place("p:2")
     let send = ScriptHelperMessage.request(
       id: 1, call: .send(pane: pane, name: "a.txt", content: Data("x".utf8)))
     let other = ScriptHelperMessage.request(id: 1, call: .listWindows)
@@ -428,7 +435,7 @@ extension ScriptCodecTests {
   /// Catches content past the limit that the decoder still carries, and the largest content that
   /// it refuses.
   func testSentContentIsHeldToItsLimit() throws {
-    let pane = ScriptTarget.pane(ScriptPaneReference(window: 1, pane: 2))
+    let pane = ScriptTarget.place("p:2")
     let largest = Data(repeating: 0x61, count: ScriptProtocol.maxSendBytes)
 
     let message = ScriptHelperMessage.request(
@@ -462,7 +469,7 @@ extension ScriptCodecTests {
     for id in [ScriptProtocol.maxID + 1, UInt64.max] {
       var body = ByteWriter()
       body.put(UInt32(1))
-      body.put(UInt16(3))
+      body.put(UInt16(12))
       body.put(id: id)
 
       XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: body.bytes), "\(id)") {
@@ -479,7 +486,7 @@ extension ScriptCodecTests {
     axis.put(UInt32(1))
     axis.put(UInt16(4))
     axis.put(string: "terminal", limit: 32)
-    axis.put(target: .pane(ScriptPaneReference(window: 1, pane: 2)))
+    axis.put(target: .place("p:2"))
     axis.put(UInt8(3))
     axis.put(UInt8(0))
     axis.put(UInt8(0))
@@ -490,38 +497,41 @@ extension ScriptCodecTests {
       XCTAssertTrue(text.contains("split axis 3"), text)
     }
 
-    var flag = ByteWriter()
-    flag.put(UInt32(1))
-    flag.put(UInt16(5))
-    flag.put(UInt8(0))
-    flag.put(id: 1)
-    flag.put(id: 2)
-    flag.put(UInt8(2))
-    flag.put(UInt8(0))
+    for (tag, name) in [(UInt8(0), "pane reference"), (UInt8(1), "nearest pane")] {
+      var retired = ByteWriter()
+      retired.put(UInt32(1))
+      retired.put(UInt16(5))
+      retired.put(tag)
+      retired.put(id: 1)
+      retired.put(id: 2)
+      retired.put(UInt8(0))
+      retired.put(UInt8(0))
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: flag.bytes)) {
-      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+      XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: retired.bytes)) {
+        guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
 
-      XCTAssertTrue(text.contains("tab flag 2"), text)
+        XCTAssertTrue(text.contains("retired"), text)
+        XCTAssertTrue(text.contains(name), text)
+      }
     }
 
     var form = ByteWriter()
     form.put(UInt32(1))
     form.put(UInt16(5))
-    form.put(UInt8(3))
+    form.put(UInt8(9))
     form.put(UInt8(0))
 
     XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: form.bytes)) {
       guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
 
-      XCTAssertTrue(text.contains("target form 3"), text)
+      XCTAssertTrue(text.contains("target form 9"), text)
     }
 
     var access = ByteWriter()
     access.put(UInt32(1))
     access.put(UInt16(4))
     access.put(string: "terminal", limit: 32)
-    access.put(target: .nearest(kind: "terminal"))
+    access.put(target: .ownTab)
     access.put(UInt8(0))
     access.put(UInt8(0))
     access.put(UInt8(2))
@@ -561,6 +571,28 @@ extension ScriptCodecTests {
     }
   }
 
+  /// Catches a find with an empty title, which would match nothing and read as a filter. The shim
+  /// refuses it, and the app does not trust the shim, so the decoder refuses it too.
+  func testAFindWithAnEmptyTitleIsRefusedWhenDecoded() throws {
+    var writer = ByteWriter()
+
+    writer.put(UInt16(15))
+    writer.put(UInt8(1))
+    writer.put(UInt8(0))
+    writer.put(UInt8(0))
+    writer.put(UInt8(1))
+    writer.put(string: "", limit: ScriptProtocol.maxFindTitleBytes)
+    writer.put(UInt8(1))
+
+    var reader = ByteReader(writer.bytes)
+
+    XCTAssertThrowsError(try ScriptCall.decode(from: &reader)) {
+      guard case WireError.badValue(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(text.contains("title"), text)
+    }
+  }
+
   /// Catches a send-command whose arguments pass the bound, or whose schema major or minor is
   /// past the largest a script can name, being read as a call.
   func testSendCommandBoundsAreRefusedWhenDecoded() throws {
@@ -568,7 +600,7 @@ extension ScriptCodecTests {
       var writer = ByteWriter()
 
       writer.put(UInt16(7))
-      writer.put(target: .nearest(kind: "fixture-slides"))
+      writer.put(target: .ownTab)
       writer.put(string: "fixture-slides", limit: ScriptProtocol.maxKindBytes)
       writer.put(major)
       writer.put(minor)
@@ -593,7 +625,7 @@ extension ScriptCodecTests {
     var body = ByteWriter()
 
     body.put(UInt16(7))
-    body.put(target: .nearest(kind: "fixture-slides"))
+    body.put(target: .ownTab)
     body.put(string: "fixture-slides", limit: ScriptProtocol.maxKindBytes)
     body.put(UInt32(1))
     body.put(UInt32(0))
@@ -613,7 +645,7 @@ extension ScriptCodecTests {
       var body = ByteWriter()
 
       body.put(UInt16(8))
-      body.put(target: .nearest(kind: "terminal"))
+      body.put(target: .ownTab)
       body.put(UInt32(declared))
       body.put(raw: Data(repeating: 0x20, count: actual))
 

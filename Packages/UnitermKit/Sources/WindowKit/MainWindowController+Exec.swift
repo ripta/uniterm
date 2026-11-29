@@ -292,8 +292,20 @@ extension MainWindowController {
       }
     }
 
+    let places = ExecDriverChannel.Places(
+      resolveTab: { [weak self] text in
+        guard let self, case .tab(scriptWindowID, pane, let tab)? = placeIdentities.place(of: text),
+          paneArea.applet(for: pane)?.publishedTabs.contains(tab) == true
+        else { return nil }
+
+        return tab
+      },
+      describe: { [weak self] value in self?.referencingPlaces(in: value, pane: pane) ?? value })
+
     let channel = ExecDriverChannel(
-      launch: launch, environment: environment, applet: applet, dispatcher: dispatcher,
+      launch: launch, environment: environment, applet: applet,
+      paneIdentity: placeIdentities.pane(pane, in: scriptWindowID), places: places,
+      dispatcher: dispatcher,
       authority: {
         drives() ? nil : AppletCommandError(.refused, "the driver no longer drives this pane")
       },
@@ -308,6 +320,9 @@ extension MainWindowController {
         case .clipboardRead, .clipboardWrite:
           return driverAskedClipboard(
             request, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
+
+        case .find(let query):
+          return driverFound(query, from: pane, as: owner, reply: reply)
 
         case .layout, .command:
           break
@@ -414,9 +429,19 @@ extension MainWindowController {
       let parsed: LayoutRequest
 
       do {
-        parsed = try LayoutRequest.parse(layout, window: scriptWindowID, declarations: appletTypes)
+        parsed = try LayoutRequest.parse(
+          layout, window: scriptWindowID, declarations: appletTypes, identities: placeIdentities)
       } catch {
         return reply(.failure(Self.driverFailure(error)))
+      }
+
+      guard parsed.plan.existingPanes.contains(pane) else {
+        return reply(
+          .failure(
+            AppletCommandError(
+              .badArgument,
+              "The layout names no pane of the driver's own. Place the driver's own pane with the "
+                + "pane-id its hello carried.")))
       }
 
       let power = ControllerPermission.browserNavigation
@@ -449,8 +474,15 @@ extension MainWindowController {
     case .clipboardRead, .clipboardWrite:
       reply(.failure(AppletCommandError(.failed, "the clipboard is answered elsewhere")))
 
-    case .command(let target, let submission):
-      let member = NodeID(rawValue: target)
+    case .find:
+      reply(.failure(AppletCommandError(.failed, "a find is answered elsewhere")))
+
+    case .command(let target, let tabIdentity, let submission):
+      guard case .pane(scriptWindowID, let member)? = placeIdentities.place(of: target) else {
+        return reply(.failure(AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
+      }
+
+      var tab: AppletTabID?
 
       let authority: ControlDispatcher.Authority = { [weak self] in
         guard let self else { return AppletCommandError(.refused, "uniterm is quitting") }
@@ -461,7 +493,7 @@ extension MainWindowController {
 
         switch driverMemberRefusal(member, as: owner) {
         case .notMember:
-          return AppletCommandError(.notFound, "the pane is not open in that window")
+          return AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)
 
         case .disconnected:
           return AppletCommandError(
@@ -474,9 +506,31 @@ extension MainWindowController {
 
       guard authority() == nil, let applet = paneArea.applet(for: member) else {
         return reply(
-          .failure(
-            authority() ?? AppletCommandError(.notFound, "the pane is not open in that window")))
+          .failure(authority() ?? AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
       }
+
+      let finder = driverFinder(from: pane, as: owner)
+
+      if let tabIdentity {
+        guard
+          case .tab(scriptWindowID, member, let named)? = placeIdentities.place(of: tabIdentity),
+          applet.publishedTabs.contains(named),
+          tabScope(of: applet, in: member, for: finder).contains(named)
+        else {
+          return reply(.failure(AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
+        }
+
+        tab = named
+      }
+
+      if let handler = applet as? any AppletCommandHandling,
+        let refusal = handler.commandSchema.targetRefusal(
+          for: submission.name, in: applet, tab: tab)
+      {
+        return reply(.failure(AppletCommandError(.badArgument, refusal)))
+      }
+
+      let named = tab
 
       let generation = control(of: member).generation
       let grant = AppletCaller(grant: owner.description)
@@ -506,7 +560,12 @@ extension MainWindowController {
               identity: grant,
               permissions: WindowScripting.appletPermissions(held.union(once)))
           },
-          reply: reply)
+          tab: named,
+          reply: { [weak self] result in
+            guard let self else { return reply(result) }
+
+            reply(result.map { referencingPlaces(in: $0, pane: member) })
+          })
       }
 
       guard
@@ -570,8 +629,20 @@ extension MainWindowController {
         reply(
           .success(
             .object([
-              "window": .number(Double(scriptWindowID)),
-              "panes": .array(panes.map { .number(Double($0.rawValue)) }),
+              "window-id": .string(placeIdentities.window(scriptWindowID)),
+              "panes": .array(
+                panes.map { pane in
+                  var fields: [String: JSONValue] = [
+                    "pane-id": .string(placeIdentities.pane(pane, in: scriptWindowID))
+                  ]
+
+                  if let tab = paneArea.applet(for: pane)?.publishedTabs.all.first?.id {
+                    fields["tab-id"] = .string(
+                      placeIdentities.tab(tab, in: pane, of: scriptWindowID))
+                  }
+
+                  return .object(fields)
+                }),
             ])))
       } catch {
         reply(.failure(Self.driverFailure(error)))
@@ -633,7 +704,7 @@ extension MainWindowController {
         clipboard.writeText(text)
         reply(.success(.object([:])))
 
-      case .layout, .command:
+      case .layout, .command, .find:
         reply(.failure(AppletCommandError(.failed, "not a clipboard request")))
       }
     }
@@ -729,8 +800,38 @@ extension MainWindowController {
 
       return sourceRefusal(pane, doing: "command other panes")
 
-    case .clipboardRead, .clipboardWrite:
+    case .clipboardRead, .clipboardWrite, .find:
       return nil
+    }
+  }
+
+  /// What a find needs to know of a driver: it drives every tab of its own pane, which it may
+  /// address however the user set its control, and it may address the remote-controlled members of
+  /// the groups it owns while it keeps its standing.
+  private func driverFinder(from pane: NodeID, as owner: GroupOwner) -> PlaceFinder {
+    PlaceFinder(
+      grant: AppletCaller(grant: owner.description), owner: owner, sourcePane: pane,
+      sourceTab: nil, drivesAllTabsOfSourcePane: true,
+      mayAddress: { [weak self] candidate in
+        guard let self else { return false }
+
+        return candidate == pane ? contains(pane: pane) : driverMayAddress(candidate, as: owner)
+      })
+  }
+
+  /// Answers a driver's find with the identities it may name. A driver may always find its own
+  /// pane, the way it may always command it.
+  private func driverFound(
+    _ query: ExecFindQuery, from pane: NodeID, as owner: GroupOwner,
+    reply: @escaping ControlDispatcher.Reply
+  ) {
+    do {
+      let results = try find(
+        PlaceQuery(query), for: driverFinder(from: pane, as: owner), access: .none)
+
+      reply(.success(.object(["results": .array(results.map(\.json))])))
+    } catch {
+      reply(.failure(Self.driverFailure(error)))
     }
   }
 

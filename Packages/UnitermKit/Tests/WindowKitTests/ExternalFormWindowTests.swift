@@ -80,7 +80,7 @@ final class ExternalFormWindowTests: XCTestCase {
   ) async throws -> UInt64? {
     var opened: UInt64?
 
-    try await scripting.openFirstForm(
+    _ = try await scripting.openFirstForm(
       Self.spec, requester: requester, caller: caller(), stillAllowed: stillAllowed,
       windowOpened: { opened = $0 }, resolved: { _ in })
 
@@ -158,7 +158,7 @@ final class ExternalFormWindowTests: XCTestCase {
     let first = try await openFirstForm()
     let other = FormRequester(key: "run:6", name: "another")
 
-    try scripting.openForm(
+    _ = try scripting.openForm(
       Self.spec, requester: other, caller: caller(window: first), resolved: { _ in })
 
     XCTAssertEqual(user.paneIDs.count, 2)

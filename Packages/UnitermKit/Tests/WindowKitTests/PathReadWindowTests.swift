@@ -65,7 +65,8 @@ final class PathReadWindowTests: XCTestCase {
       connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane)
 
     return try await fixture.scripting.sendCommand(
-      to: .pane(ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
+      to: fixture.windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
       command: "read-file", arguments: #"{"path":\#(try Self.json(path))}"#, caller: caller,
       access: access, stillAllowed: {})
@@ -141,11 +142,13 @@ final class PathReadWindowTests: XCTestCase {
     let caller = ScriptCaller(connection: 1, window: window, pane: controller.focusedPane)
 
     func fields(_ access: ReadAccess) throws -> [String: ScriptValue] {
-      let listed = try fixture.scripting.listPanes(window: window, caller: caller, access: access)
+      let listed = try fixture.scripting.listPanes(
+        window: fixture.windows.windowIdentity(window), caller: caller, access: access)
 
       guard case .array(let panes) = listed else { throw XCTSkip("no list") }
 
-      for case .record(let record) in panes where record["pane"] == .integer(pane.rawValue) {
+      for case .record(let record) in panes
+      where fixture.windows.pane(of: record["pane-id"]) == pane {
         return record
       }
 
@@ -180,6 +183,44 @@ final class PathReadWindowTests: XCTestCase {
       try fields(ReadAccess(scope: nil, controllerSentRoot: base.path + "/sent"))["title"],
       .string("Paths fixture"), "content the caller sent is its own")
     XCTAssertEqual(try fields(.none)["title"], .string(""))
+  }
+
+  /// Catches a find whose title filter reads a title the caller may not see. A query for the name of
+  /// a user's file outside the scope would then say whether the file is open. The pane is still
+  /// found by any other filter, with an empty title, and the title matches once the file is inside
+  /// the scope.
+  func testAFindNeverMatchesATitleOfAFileOutsideTheScope() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, applet) = try pathsPane(controller)
+    let caller = ScriptCaller(
+      connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane)
+
+    func titles(_ access: ReadAccess, matching title: String?) throws -> [String] {
+      let query = ScriptFindQuery(subject: .panes, applet: PathsFixture.typeID, title: title)
+
+      guard
+        case .array(let found) = try fixture.scripting.find(query, caller: caller, access: access)
+      else { return [] }
+
+      return found.compactMap {
+        guard case .record(let record) = $0, fixture.windows.pane(of: record["pane-id"]) == pane,
+          case .string(let text)? = record["title"]
+        else { return nil }
+
+        return text
+      }
+    }
+
+    applet.userFileSource = base.path + "/outside/s.txt"
+
+    XCTAssertEqual(try titles(ReadAccess(scope: scope), matching: "Paths fixture"), [])
+    XCTAssertEqual(try titles(ReadAccess(scope: scope), matching: nil), [""])
+
+    applet.userFileSource = base.path + "/scope/a.txt"
+
+    XCTAssertEqual(
+      try titles(ReadAccess(scope: scope), matching: "Paths fixture"), ["Paths fixture"])
   }
 
   /// Catches a run that declared the power and was allowed once being told nothing useful. Its
@@ -228,7 +269,8 @@ final class PathReadWindowTests: XCTestCase {
     let access = ReadAccess(scope: scope)
 
     let value = try await fixture.scripting.sendCommand(
-      to: .pane(ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
+      to: fixture.windows.target(
+        ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
       command: "read-folder", arguments: #"{"path":\#(try Self.json(base.path + "/scope"))}"#,
       caller: caller, access: { access }, stillAllowed: {})
@@ -277,7 +319,7 @@ final class PathReadWindowTests: XCTestCase {
 
     func read(connection: UInt64) async throws -> ScriptValue {
       try await scripting.sendCommand(
-        to: .pane(ScriptPaneReference(window: window, pane: pane.rawValue)),
+        to: fixture.windows.target(ScriptPaneReference(window: window, pane: pane.rawValue)),
         appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
         command: "read-file", arguments: #"{"path":\#(try Self.json(path))}"#,
         caller: ScriptCaller(connection: connection, window: window, pane: controller.focusedPane),

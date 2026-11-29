@@ -584,6 +584,12 @@ public final class ScriptHost {
           access: readAccess(for: connection.id))
       }
 
+    case .find(let query):
+      return answer {
+        try requireWindows().find(
+          query, caller: try requireCaller(connection), access: readAccess(for: connection.id))
+      }
+
     case .openPane, .openTab, .sendCommand, .requestLayout, .readClipboard, .writeClipboard,
       .openForm, .waitForm, .discardForm:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
@@ -1008,7 +1014,7 @@ public final class ScriptHost {
     let reply: ScriptValue
 
     do {
-      reply = try windows.send(to: pane, file: file, caller: caller)
+      reply = try windows.send(to: target, file: file, caller: caller)
     } catch {
       sentContent.discard(file, size: content.count)
 

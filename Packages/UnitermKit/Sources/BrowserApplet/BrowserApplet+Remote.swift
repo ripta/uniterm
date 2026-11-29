@@ -137,40 +137,17 @@ extension BrowserApplet: AppletCommandHandling {
     return tab
   }
 
-  /// The tab a command names, through its target or its `tab` argument. A script names it in the
-  /// target. An exec driver has no target for a tab, so it passes the reference `open` answered.
+  /// The tab a command names. A program names it by identity, in the target of a script's call or
+  /// in the `tab-id` of a driver's frame, and the window resolves it before the command arrives.
   private func namedTab(of command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletTabID
   {
-    var argument: AppletTabID?
-
-    if case .string(let text)? = command.arguments["tab"] {
-      guard let parsed = AppletTabID(reply: text) else {
-        throw AppletCommandError(.badArgument, "the tab is not a tab reference")
-      }
-
-      argument = parsed
-    }
-
-    switch (command.tab, argument) {
-    case (let target?, let named?):
-      guard target == named else {
-        throw AppletCommandError(
-          .badArgument, "the target and the tab argument name different tabs")
-      }
-
-      return target
-
-    case (let target?, nil):
-      return target
-
-    case (nil, let named?):
-      return named
-
-    case (nil, nil):
+    guard let tab = command.tab else {
       throw AppletCommandError(
         .badArgument, "the \(command.name) command acts on one tab, so it must name one")
     }
+
+    return tab
   }
 
   /// The text of an address argument. Whatever the typed-address path would refuse is refused
@@ -232,6 +209,10 @@ extension BrowserApplet: AppletCommandHandling {
     refresh()
   }
 
+  public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
+    tabOwners[tab]
+  }
+
   public func grantDidEnd(_ caller: AppletCaller) {
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
 
@@ -270,56 +251,46 @@ extension BrowserApplet: AppletCommandHandling {
       AppletMessageSchema(
         name: "open",
         summary:
-          "Opens a tab as the New Tab command does, selects it, and loads the address as if it were typed into the address bar. Answers with the tab's reference.",
+          "Opens a tab as the New Tab command does, selects it, and loads the address as if it were typed into the address bar. Names the pane, since it makes a tab. Answers with the tab's identity.",
         arguments: urlArguments,
         example: .object(["url": .string("https://example.com/")]),
-        requires: .browserNavigation),
+        requires: .browserNavigation, actsOnPane: true),
       AppletMessageSchema(
         name: "navigate",
         summary:
           "Loads an address in a tab this controller opened, as if it were typed into the address bar. Text that is not an address searches, and an address for another app asks first.",
-        arguments: navigateArguments,
+        arguments: urlArguments,
         example: .object(["url": .string("https://example.com/next")]),
         requires: .browserNavigation),
       AppletMessageSchema(
         name: "reload",
         summary:
           "Reloads a tab this controller opened, as the Reload button does. A page that came from a form asks the user first.",
-        arguments: tabArguments, requires: .browserNavigation),
+        requires: .browserNavigation),
       AppletMessageSchema(
         name: "back",
         summary:
           "Goes back one page in a tab this controller opened, as the Back button does. A page that came from a form asks the user first.",
-        arguments: tabArguments, requires: .browserNavigation),
+        requires: .browserNavigation),
       AppletMessageSchema(
         name: "forward",
         summary:
           "Goes forward one page in a tab this controller opened, as the Forward button does. A page that came from a form asks the user first.",
-        arguments: tabArguments, requires: .browserNavigation),
+        requires: .browserNavigation),
       AppletMessageSchema(
         name: "select",
         summary:
           "Shows a tab this controller opened, as a click on its tab does.",
-        arguments: tabArguments, requires: .browserNavigation),
+        requires: .browserNavigation),
       AppletMessageSchema(
         name: "read",
         summary:
           "Answers with the address and title of a tab this controller opened. An address may carry a token.",
-        arguments: tabArguments, example: .object([:]), requires: .browserRead),
+        example: .object([:]), requires: .browserRead),
     ],
     events: [])
 
   private nonisolated static let urlArguments = AppletObjectSchema([
     "url": .init(.string(maxBytes: 8192))
-  ])
-
-  private nonisolated static let tabArgument = AppletValueSchema.string(maxBytes: 64)
-
-  private nonisolated static let tabArguments = AppletObjectSchema([
-    "tab": .init(tabArgument, required: false)
-  ])
-
-  private nonisolated static let navigateArguments = AppletObjectSchema([
-    "url": .init(.string(maxBytes: 8192)), "tab": .init(tabArgument, required: false),
   ])
 }
