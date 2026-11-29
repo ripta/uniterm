@@ -423,6 +423,12 @@ None.
   since UTERM-062 builds those commands and their tabs. The decision's text stands, and the viewers' answers wait for
   UTERM-062. This narrows M1's coverage of the decision, not the decision. (autonomous, run best guess: if the user
   wants the decision itself narrowed, it needs their answer)
+- 2026-11-28: Corrected the 2026-11-28 entry that said ADR-02's rewrite into principles "waits" for the user's review.
+  The rewrite was made as clarifying wording under "Changing an Accepted ADR" in design.md, which says a rewrite that
+  keeps the meaning counts as clarifying wording. ADR-02 now holds P1 to P6, and the paragraph the user approved on
+  2026-11-27 is P6 word for word. The entry said: "The rewrite into principles with handles waits, since the user
+  approved only the added paragraph, and a rewrite of the accepted ADR's text needs the user's review." Correction of
+  fact in an implemented proposal. (autonomous)
 
 ## References
 
