@@ -801,6 +801,48 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Checked: no entry names this test. The class has none. The result bundle's `frontmost-record.txt` matches the log.
 - Status: unresolved.
 
+### `WebContentProcessTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess`
+
+- Seen: 2026-11-29, once, in the CI `package` job of PR #147, attempt 1 of run 46232105270. Its head was "Read the
+  docked palette rows in one snapshot", which changes one UI test file and no browser code. The previous head's
+  `package` job passed. Not a shard job.
+- Evidence: `BrowserHungProcessTests.swift:142`, `144`, and `145` failed with "a kill by id was not logged", "an
+  unreached process was not logged as an error", and "a refused process was not logged as an error". Each read an
+  empty list of log levels. The rerun of the failed jobs, attempt 2, passed this test.
+- Seen before: in full local `make test-package` runs on 2026-11-27 and 2026-11-28, with the same signature. The
+  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them.
+- Suspected cause: the same as `20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md`. The unified log
+  quarantines the test process for high logging volume and drops its records. The test reads its own process's log
+  entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
+  cannot be looked for.
+- Status: unresolved.
+
+### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
+
+Fixed by: "Measure stalled emits against the same emits to a reading driver"
+
+- Seen: 2026-11-21, once, in the first CI `package` run of PR #81, which changes no exec driver code.
+- Evidence: `ExecDriverChannelTests.swift:349` failed with "emitting blocked the main thread". 40,000 emits took
+  5.15 s against the test's 5 s wall-clock bound. The rerun passed this test. Locally the same emits take about 0.5 s.
+- Cause: the bound timed the emits themselves, which include encoding every event. A loaded runner slows that, so
+  the bound tracked the runner's speed. The transport was right: its writes run on their own thread.
+- Fix: the test times 10,000 emits to a driver that reads them, then 10,000 to the stalled one, and requires the
+  stalled median cost per emit, over chunks of 1,000, to stay under twice the healthy one. Both runs' 2.6 MB stay
+  under the 4 MiB retained bound. So a reader that falls behind cannot get the healthy driver cut off, and the stalled
+  run is measured before it fails, while emits still take the backed-up path. Unmeasured emits then pass the bound
+  for the failure check. The median keeps one runner pause from counting: a 1 s sleep in each run passed. A send made
+  to sleep 200 µs while more than 64 KiB waited fails it, at 344 µs per emit against 13.5 µs. The test passed 30 of 30
+  with a busy loop on each of 14 cores. The new `drain` driver mode reads and discards stdin. The stall's failure is
+  found among the channel ends, so the healthy channel's close cannot stand in for it.
+- Seen again: 2026-11-29, once, in the CI `package` job of PR #147, attempt 1 of run 46232105270. Its head was "Read
+  the docked palette rows in one snapshot", which changes one UI test file and no exec driver code. The previous head's
+  `package` job passed. Not a shard job.
+- Evidence: `ExecDriverChannelTests.swift:435` failed with "an emit to a stalled driver took 5.472993850708008e-05 s,
+  against 2.4493932723999023e-05 s to a reading one". The bound is twice the healthy cost, 4.9e-05 s. The rerun of the
+  failed jobs, attempt 2, passed this test.
+- Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
+  shifts between the two measured runs can still cross it.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
@@ -905,24 +947,6 @@ Fixed by: "Wait for the child's exec of login before reading its name"
 - Fix: the test reads the name until it turns to `login`, within 10 s, then asserts it. A child that is not `login`
   never takes the name, so it still fails. The race did not reproduce locally, so the test pins the fix, not the
   failure. Both `processStarted` tests passed after the change.
-
-### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
-
-Fixed by: "Measure stalled emits against the same emits to a reading driver"
-
-- Seen: 2026-11-21, once, in the first CI `package` run of PR #81, which changes no exec driver code.
-- Evidence: `ExecDriverChannelTests.swift:349` failed with "emitting blocked the main thread". 40,000 emits took
-  5.15 s against the test's 5 s wall-clock bound. The rerun passed this test. Locally the same emits take about 0.5 s.
-- Cause: the bound timed the emits themselves, which include encoding every event. A loaded runner slows that, so
-  the bound tracked the runner's speed. The transport was right: its writes run on their own thread.
-- Fix: the test times 10,000 emits to a driver that reads them, then 10,000 to the stalled one, and requires the
-  stalled median cost per emit, over chunks of 1,000, to stay under twice the healthy one. Both runs' 2.6 MB stay
-  under the 4 MiB retained bound. So a reader that falls behind cannot get the healthy driver cut off, and the stalled
-  run is measured before it fails, while emits still take the backed-up path. Unmeasured emits then pass the bound
-  for the failure check. The median keeps one runner pause from counting: a 1 s sleep in each run passed. A send made
-  to sleep 200 µs while more than 64 KiB waited fails it, at 344 µs per emit against 13.5 µs. The test passed 30 of 30
-  with a busy loop on each of 14 cores. The new `drain` driver mode reads and discards stdin. The stall's failure is
-  found among the channel ends, so the healthy channel's close cannot stand in for it.
 
 ### `ExecDriverChannelTests.testAnOversizeClipboardWriteIsRefusedAloneAndOneAtTheBoundArrives`
 
