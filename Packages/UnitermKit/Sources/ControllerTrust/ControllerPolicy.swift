@@ -284,7 +284,9 @@ extension ControllerPermission {
       text = "Browser cookies, which no command in this uniterm uses yet, so it grants nothing now"
 
     case .paneCapture:
-      text = "Pane capture, which no command in this uniterm uses yet, so it grants nothing now"
+      text =
+        "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
+        + "the output of earlier commands, and a file of yours only where it may read that file"
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"

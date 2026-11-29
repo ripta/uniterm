@@ -60,6 +60,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     switch call {
     case .sendCommand(_, _, _, let command, _): return commandPowers[command]
     case .requestLayout(_, let layout): return layout.contains("\"url\"") ? .browserNavigation : nil
+    case .capture: return .paneCapture
     default: return nil
     }
   }
@@ -482,6 +483,47 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   /// Stands in for the window's layout. A layout with a `refuse` key is refused, and any other
   /// answers with the anchor and two new panes, so the reply proves references reach the script.
+  /// The PNG bytes the fake keeps under the handle `h1` after a capture.
+  var capturedBytes = Data()
+
+  func capture(
+    of target: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    heldPowers.append(powers())
+    calls.append(.capture(of: target, place: place))
+    callers.append(caller)
+
+    try check(Self.reference(place))
+
+    return .record([
+      "handle": .string("h1"), "size": .integer(UInt64(capturedBytes.count)),
+      "clamped": .bool(false), "scale": .number(2),
+    ])
+  }
+
+  func readCapture(handle: String, offset: UInt64, caller: ScriptCaller) throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.readCapture(handle: handle, offset: offset))
+
+    let start = min(Int(offset), capturedBytes.count)
+    let end = min(capturedBytes.count, start + 48 * 1024)
+
+    return .record([
+      "data": .bytes(capturedBytes.subdata(in: start..<end)), "offset": .integer(UInt64(start)),
+    ])
+  }
+
+  func discardCapture(handle: String, caller: ScriptCaller) throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.discardCapture(handle: handle))
+
+    return .null
+  }
+
   func requestLayout(
     anchor: ScriptTarget, layout: String, caller: ScriptCaller,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,

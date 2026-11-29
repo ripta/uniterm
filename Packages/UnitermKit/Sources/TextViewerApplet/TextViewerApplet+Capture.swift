@@ -20,7 +20,7 @@ extension TextViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(tabs: publishedTabs) {
+    if let refusal = request.refusal(tabs: publishedTabs) ?? readRefusal(for: request) {
       completion(.failure(refusal))
       return
     }
@@ -65,12 +65,23 @@ extension TextViewerApplet {
     let web = markdown.webView
     let frame = source.convert(web.bounds, from: web)
 
-    webCapture.viewport(of: web, scale: request.scale) { result in
+    webCapture.viewport(of: web, scale: request.scale) { [weak self] result in
+      guard let self else {
+        completion(.failure(CaptureFailure(.renderFailed)))
+        return
+      }
+
       switch result {
       case .failure(let failure):
         completion(.failure(failure))
 
       case .success(let page):
+        // The file may have been replaced while the page drew, so the scope is asked again.
+        if let refusal = self.readRefusal(for: request) {
+          completion(.failure(refusal))
+          return
+        }
+
         let layers = [
           ViewCapture.Layer(image: base, frame: source.bounds),
           ViewCapture.Layer(image: page, frame: frame),

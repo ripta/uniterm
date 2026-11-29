@@ -4,6 +4,7 @@ import AppletTestSupport
 import BrowserApplet
 import DocumentTestSupport
 import PDFKit
+import SourceAccess
 import XCTest
 
 @testable import TextViewerApplet
@@ -203,5 +204,55 @@ final class TextViewerCaptureTests: XCTestCase {
     let hidden = captureNow(applet, CaptureRequest(target: .tab, state: .hidden, scale: 2))
 
     XCTAssertEqual(hidden?.errorValue?.reason, .paneHidden)
+  }
+
+  /// Catches a program that captures the user's file with no scope that holds it. The viewer tells
+  /// such a caller nothing from the file, so its pixels are withheld with a named reason too. A
+  /// program whose scope holds the file gets the image, the user's own command is never refused,
+  /// and content a program sent itself is the program's to see.
+  func testAProgramWithoutReadAccessToTheFileIsRefusedByName() async throws {
+    let scratch = try Scratch(self)
+    let applet = try await opened("a.txt", Data("Quarterly report\n".utf8), scratch: scratch)
+    let grant = AppletCaller(grant: "connection 1")
+    let held = try ReadScope(directories: [scratch.url.path])
+    let elsewhere = try ReadScope(directories: [NSTemporaryDirectory() + "uniterm-elsewhere"])
+
+    for (scope, readable) in [(held, true), (elsewhere, false), (nil as ReadScope?, false)] {
+      let access = ReadAccess(
+        scope: scope, resolvedDirectories: scope?.resolvedDirectories() ?? [:])
+      let caller = CaptureCaller(identity: grant, access: access)
+
+      for target in [CaptureTarget.tab, .pane] {
+        let result = captureNow(applet, CaptureRequest(target: target, caller: caller, scale: 2))
+
+        XCTAssertEqual(result?.errorValue?.reason, readable ? nil : .outsideReadScope)
+      }
+    }
+
+    XCTAssertNil(captureNow(applet, CaptureRequest(target: .tab, scale: 2))?.errorValue)
+  }
+
+  /// Catches a Markdown capture that asks the read scope only when it starts. The page draws in
+  /// another process, so the pane's file can be replaced meanwhile. The program's scope holds the
+  /// file the capture started on and not the one that replaced it, and the image is refused as the
+  /// page lands. A real web view proves it across WebKit's completion.
+  func testAFileReplacedWhileTheMarkdownPageDrawsIsRefusedByTheReadScope() async throws {
+    let scratch = try Scratch(self)
+    let applet = try await openMarkdown("# A heading\n\nSome body text.\n", scratch: scratch)
+    let held = try ReadScope(directories: [scratch.url.path])
+    let access = ReadAccess(scope: held, resolvedDirectories: held.resolvedDirectories())
+    let program = CaptureCaller(identity: AppletCaller(grant: "connection 1"), access: access)
+    let elsewhere = try Scratch(self)
+    let replacement = try elsewhere.write("other.md", Data("# Other\n".utf8))
+
+    let result: CaptureResult = await withCheckedContinuation { continuation in
+      applet.capture(CaptureRequest(target: .tab, caller: program, scale: 2)) {
+        continuation.resume(returning: $0)
+      }
+
+      try? applet.replaceSource(with: replacement, startDirectory: elsewhere.url.path)
+    }
+
+    XCTAssertEqual(result.errorValue?.reason, .outsideReadScope)
   }
 }

@@ -730,6 +730,223 @@ public final class WindowScripting: ScriptWindowAPI {
     }
   }
 
+  // MARK: Captures
+
+  /// What a capture of the pane or tab a place names needs, resolved for the caller. The caller must
+  /// reach the pane. The tab's scope is not asked here: the applet asks it, and refuses with
+  /// `outside-tab-scope`, so a tab the caller may not capture answers by name. A pane capture names
+  /// a pane and no tab. A tab or full-page capture names a tab, or the tab the program runs in.
+  private func captureTarget(
+    _ kind: ScriptCaptureTarget, _ target: ScriptTarget, caller: ScriptCaller
+  ) throws -> (MainWindowController, NodeID, any Applet, AppletTabID?) {
+    let controller = try window(of: caller)
+
+    switch target {
+    case .ownWindow:
+      throw ScriptCallError.refused(
+        "The own-window target names where a new pane opens, so only open-pane takes it.")
+
+    case .ownTab:
+      guard kind != .pane else {
+        throw ScriptCallError.badArgument(
+          "A pane capture names a pane. Find the pane with find-panes.")
+      }
+
+      guard let pane = caller.pane, let tab = captureCaller(for: caller).sourceTab else {
+        throw Self.noOwnTab
+      }
+
+      let (_, _, applet, _) = try reach(pane, tab: nil, in: controller, for: caller, needing: .pane)
+
+      guard applet.publishedTabs.contains(tab) else { throw Self.noSuchPlace }
+
+      return (controller, pane, applet, tab)
+
+    case .place(let text):
+      guard let place = identities.place(of: text) else { throw Self.noSuchPlace }
+
+      switch place {
+      case .window(let window):
+        guard window == caller.window else { throw Self.noSuchPlace }
+
+        throw ScriptCallError.badArgument(
+          "The identity names a window. A capture takes a pane, or a tab.")
+
+      case .pane(let window, let pane):
+        guard window == caller.window else { throw Self.noSuchPlace }
+
+        let (_, _, applet, _) = try reach(
+          pane, tab: nil, in: controller, for: caller, needing: .pane)
+
+        guard kind == .pane else {
+          throw ScriptCallError.badArgument(
+            "A tab or full-page capture names a tab. Find one with find-tabs.")
+        }
+
+        return (controller, pane, applet, nil)
+
+      case .tab(let window, let pane, let tab):
+        guard window == caller.window else { throw Self.noSuchPlace }
+
+        let (_, _, applet, _) = try reach(
+          pane, tab: nil, in: controller, for: caller, needing: .pane)
+
+        guard kind != .pane else {
+          throw ScriptCallError.badArgument(
+            "A pane capture names a pane, and no tab. Find the pane with find-panes.")
+        }
+
+        guard applet.publishedTabs.contains(tab) else { throw Self.noSuchPlace }
+
+        return (controller, pane, applet, tab)
+      }
+    }
+  }
+
+  private static func captureTarget(of kind: ScriptCaptureTarget) -> CaptureTarget {
+    switch kind {
+    case .tab: return .tab
+    case .pane: return .pane
+    case .fullPage: return .fullPage
+    }
+  }
+
+  private static func callError(_ failure: ProgramCaptureFailure) -> ScriptCallError {
+    let kind: ScriptFailureKind
+
+    switch failure.kind {
+    case .refused: kind = .refused
+    case .notFound: kind = .notFound
+    case .failed: kind = .failed
+    case .busy: kind = .busy
+    case .ended: kind = .ended
+    }
+
+    guard let reason = failure.reason else { return ScriptCallError(kind, failure.text) }
+
+    return ScriptCallError(kind, "\(reason.rawValue): \(failure.text)")
+  }
+
+  /// A capture's power, by the permission the caller holds at the running build's edition.
+  private static func holdsCapture(_ powers: Set<ControllerPermission>) -> Bool {
+    appletPermissions(powers).contains(.paneCapture)
+  }
+
+  static let captureNeedsPower = ScriptCallError.refused(
+    "A capture needs the pane-capture permission. The controller must declare it, and the user "
+      + "must have approved it.")
+
+  public func capture(
+    of kind: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    guard Self.holdsCapture(powers()) else { throw Self.captureNeedsPower }
+
+    let (controller, pane, applet, tab) = try captureTarget(kind, place, caller: caller)
+    let generation = controller.control(of: pane).generation
+    let source = captureCaller(for: caller)
+
+    let capturer = CaptureCaller(
+      identity: source.identity, sourceTab: source.sourceTab, access: access())
+
+    let recheck: @MainActor () -> ProgramCaptureFailure? = { [weak self] in
+      guard let self else { return ProgramCaptureFailure(.refused, "uniterm is quitting") }
+
+      do {
+        try stillAllowed()
+
+        guard Self.holdsCapture(powers()) else { throw Self.captureNeedsPower }
+
+        let (now, nowPane, nowApplet, nowTab) = try captureTarget(kind, place, caller: caller)
+
+        guard now === controller, nowPane == pane, nowApplet === applet, nowTab == tab else {
+          throw Self.noSuchPlace
+        }
+
+        guard controller.control(of: pane).generation == generation else {
+          throw ScriptCallError.refused("the pane's control changed after the capture was sent")
+        }
+
+        return nil
+      } catch let error as ScriptCallError {
+        let kind: ProgramCaptureFailure.Kind
+
+        switch error.kind {
+        case .notFound: kind = .notFound
+        case .busy: kind = .busy
+        case .ended: kind = .ended
+        case .failed: kind = .failed
+        default: kind = .refused
+        }
+
+        return ProgramCaptureFailure(kind, error.text)
+      } catch {
+        return ProgramCaptureFailure(.refused, "\(error)")
+      }
+    }
+
+    let outcome = await withCheckedContinuation { continuation in
+      controller.captureForProgram(
+        pane: pane, tab: tab, target: Self.captureTarget(of: kind), caller: capturer,
+        requester: owner(of: caller), stillAllowed: recheck,
+        completion: { continuation.resume(returning: $0) })
+    }
+
+    switch outcome {
+    case .failure(let failure):
+      throw Self.callError(failure)
+
+    case .success(let result):
+      return .record([
+        "handle": .string(result.handle), "size": .integer(UInt64(result.size)),
+        "clamped": .bool(result.clamped), "scale": .number(result.scale),
+      ])
+    }
+  }
+
+  public func readCapture(handle: String, offset: UInt64, caller: ScriptCaller) throws
+    -> ScriptValue
+  {
+    let controller = try window(of: caller)
+
+    do {
+      switch try controller.programCaptures.read(
+        handle, by: Self.grant(of: caller), offset: Int(clamping: offset))
+      {
+      case .pending:
+        return .record(["pending": .bool(true)])
+
+      case .failed(let error):
+        var message = "the result was refused"
+
+        if case .object(let fields) = error, case .string(let text)? = fields["message"] {
+          message = text
+        }
+
+        throw ScriptCallError.failed(Self.reported(message))
+
+      case .chunk(let data, let offset):
+        return .record(["data": .bytes(data), "offset": .integer(UInt64(offset))])
+      }
+    } catch let error as AppletCommandError {
+      throw ScriptCallError(Self.kind(of: error.code), error.message)
+    }
+  }
+
+  public func discardCapture(handle: String, caller: ScriptCaller) throws -> ScriptValue {
+    let controller = try window(of: caller)
+
+    do {
+      try controller.programCaptures.discard(handle, by: Self.grant(of: caller))
+    } catch {
+      throw ScriptCallError(Self.kind(of: error.code), error.message)
+    }
+
+    return .null
+  }
+
   // MARK: Layout requests
 
   /// Runs the window's layout request for a script. `MainWindowController.requestLayout` holds the
@@ -919,6 +1136,9 @@ public final class WindowScripting: ScriptWindowAPI {
       else { return nil }
 
       return Self.controllerPermission(for: power)
+
+    case .capture:
+      return .paneCapture
 
     case .requestLayout(_, let layout):
       guard let controller = try? window(of: caller),

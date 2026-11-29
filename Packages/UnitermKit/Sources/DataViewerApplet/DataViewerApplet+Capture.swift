@@ -8,7 +8,7 @@ extension DataViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(tabs: publishedTabs) {
+    if let refusal = request.refusal(tabs: publishedTabs) ?? readRefusal(for: request) {
       completion(.failure(refusal))
       return
     }

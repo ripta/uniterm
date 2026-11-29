@@ -68,6 +68,12 @@ final class ScriptCodecTests: XCTestCase {
       .waitForm(form: top),
       .discardForm(form: 0),
       .discardForm(form: top),
+      .capture(of: .tab, place: tab),
+      .capture(of: .pane, place: pane),
+      .capture(of: .fullPage, place: nearest),
+      .readCapture(handle: "h1", offset: 0),
+      .readCapture(handle: String(repeating: "h", count: ScriptCall.maxHandleBytes), offset: top),
+      .discardCapture(handle: "h7"),
     ]
   }()
 

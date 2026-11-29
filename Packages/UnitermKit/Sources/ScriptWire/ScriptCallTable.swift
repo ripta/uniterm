@@ -29,6 +29,9 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case waitForm
   case discardForm
   case find
+  case capture
+  case readCapture
+  case discardCapture
 
   /// The name of the function in the `uniterm` module, without a prefix.
   public var janetName: String {
@@ -47,6 +50,9 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .waitForm: return "wait-form"
     case .discardForm: return "discard-form"
     case .find: return "find-tabs"
+    case .capture: return "capture"
+    case .readCapture: return "read-capture"
+    case .discardCapture: return "discard-capture"
     }
   }
 
@@ -58,7 +64,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
     case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout,
-      .find:
+      .find, .capture, .readCapture, .discardCapture:
       return .paneControl
     }
   }
@@ -86,6 +92,9 @@ extension ScriptCall {
     case .waitForm: return .waitForm
     case .discardForm: return .discardForm
     case .find: return .find
+    case .capture: return .capture
+    case .readCapture: return .readCapture
+    case .discardCapture: return .discardCapture
     }
   }
 }

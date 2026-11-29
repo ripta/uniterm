@@ -80,6 +80,16 @@ final class ScriptLintTests: XCTestCase {
           + "(import uniterm)\n(uniterm/ask {:items []})\n(uniterm/ask-confirm \"Sure?\")\n",
         kinds: [], fragments: []),
       Case(
+        name: "a capture is pane control, and a declared pane capture is used by it",
+        source: declaration(["pane-control", "pane-capture"])
+          + "(import uniterm)\n(def shot (uniterm/capture :own-tab))\n"
+          + "(uniterm/read-capture (shot :handle))\n(uniterm/discard-capture (shot :handle))\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a capture with no pane control declared",
+        source: declaration(["pane-capture"]) + "(import uniterm)\n(uniterm/capture :own-tab)\n",
+        kinds: [.undeclaredPower], fragments: ["uniterm/capture needs pane-control"]),
+      Case(
         name: "posting status needs no power",
         source: declaration([]) + "(import uniterm)\n(uniterm/post-status :info \"hi\")\n",
         kinds: [], fragments: []),

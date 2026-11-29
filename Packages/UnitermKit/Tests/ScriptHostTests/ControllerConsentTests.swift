@@ -118,6 +118,7 @@ final class ControllerConsentTests: XCTestCase {
   private static let paneControl = #"{"kind": "pane-control"}"#
   private static let navigation = #"{"kind": "browser-navigation"}"#
   private static let browserRead = #"{"kind": "browser-read"}"#
+  private static let paneCapture = #"{"kind": "pane-capture"}"#
   private static let read = #"{"kind": "clipboard-read"}"#
   private static let write = #"{"kind": "clipboard-write"}"#
   private static let fsRead = #"{"kind": "capability", "name": "fs-read"}"#
@@ -282,6 +283,38 @@ final class ControllerConsentTests: XCTestCase {
     XCTAssertEqual(undeclared.status, 0, undeclared.standardError)
     XCTAssertTrue(operationAnswers.isEmpty, "an undeclared power was asked about")
     XCTAssertEqual(windows.heldPowers.last, [.paneControl])
+  }
+
+  private static let captureCall = """
+    (def shot (get (protect (uniterm/capture "t:1")) 1))
+    (print (if (struct? shot) (shot :handle) "refused"))
+    """
+
+  /// Catches a capture that runs on pane control alone, one that asks about a power the controller
+  /// never declared, and one whose standing power is asked for again. A controller that declared
+  /// pane capture and was allowed it for the run reaches the window holding it, and a controller
+  /// that declared pane control alone reaches the window without it, so the window gives it the
+  /// structured refusal and the user is never asked.
+  func testACapturePowerIsHeldOnlyWhenDeclaredAndAllowedAndNeverAskedWhenUndeclared() async throws {
+    let declared = try package(
+      Self.captureCall, permissions: [Self.paneControl, Self.paneCapture])
+    let paneOnly = try package(Self.captureCall, permissions: [Self.paneControl])
+
+    reviewAnswer = .allowForSession
+    operationAnswer = { _ in .deny }
+
+    let held = try await run(declared)
+
+    XCTAssertEqual(held.status, 0, held.standardError)
+    XCTAssertTrue(operationAnswers.isEmpty, "a power allowed for the run asked again")
+    XCTAssertEqual(windows.heldPowers.last, [.paneControl, .paneCapture])
+
+    let undeclared = try await run(paneOnly)
+
+    XCTAssertEqual(undeclared.status, 0, undeclared.standardError)
+    XCTAssertTrue(operationAnswers.isEmpty, "an undeclared power was asked about")
+    XCTAssertEqual(windows.heldPowers.last, [.paneControl])
+    XCTAssertTrue(windows.calls.contains { if case .capture = $0 { true } else { false } })
   }
 
   /// Catches a Janet controller whose browser commands reach the app under the wrong powers. With

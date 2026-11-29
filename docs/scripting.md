@@ -130,3 +130,26 @@ first `layout`.
 | `send-command`       | A tab or pane identity, and the command | The applet's reply                             |
 | `request-layout`     | A pane identity, and a layout         | The panes of the layout                          |
 | `open-form`          | A form                                | The form's handle, and its pane and tab          |
+| `capture`            | A tab or pane identity, and `:of`     | A handle, the PNG's size, and whether it was cut |
+| `read-capture`       | A handle, and a byte offset           | A chunk of the PNG, and its offset               |
+| `discard-capture`    | A handle                              | Nothing                                          |
+
+## Captures
+
+`capture` takes an image of a tab or a pane as a PNG. It needs the `pane-capture` permission and pane control.
+
+- `:of` is `:tab`, the default, `:pane`, or `:full-page`. A tab or full-page capture names a tab identity, or `:own-tab`.
+  A pane capture names a pane identity and no tab. Naming the wrong kind of place is refused by name.
+- The call waits until the image is ready, for at most ten seconds. The user sees the pane as pending and may cancel it.
+- An image shows only tabs the program opened and the tab it runs in. A pane capture also shows every title in the tab
+  bar, so each of them must be the program's own. A refusal for this carries the reason `outside-tab-scope`.
+- An image shows a file of the user's only where the program's read scope holds the file. Otherwise the capture is
+  refused with `outside-read-scope`. A map the program may not read is captured without the file's pins and the pin
+  list's rows. It is still captured at the region the user chose, which after a file load is fitted to the file's pins,
+  so the image shows the file's extent.
+- A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
+  reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
+- `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
+  length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
+  `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
+

@@ -13,6 +13,11 @@ import AppletKit
 /// the failed-file box are ordinary subviews, so the pane's base image holds them. They are drawn
 /// again only where a marker sits under them, so a marker never covers them.
 ///
+/// A program whose read scope does not hold the map's file gets the map without the file layer.
+/// The file's markers are not drawn, and neither are the pin list and the box that explains a failed
+/// file, since both come from the file. The program's own pins are another layer, and show. The map's
+/// region is the user's own view and is not part of the file's contents.
+///
 /// A marker that fails to draw fails the capture, since an image without a pin is not the screen.
 ///
 /// A map whose tiles failed to load shows no base map, and an image of it would pass for a plain
@@ -26,50 +31,54 @@ extension MapViewerApplet: PaneCapturing {
       return
     }
 
+    let redacted = readRefusal(for: request) != nil
+
     guard tileFailure == nil else {
       completion(.failure(CaptureFailure(.tilesUnavailable)))
       return
     }
 
-    let isPane = request.target == .pane
-    let root: NSView = isPane ? content : content.mapView
-    let scale = request.scale
+    let root: NSView = request.target == .pane ? content : content.mapView
+    let result =
+      redacted
+      ? content.withoutFileDetails { draw(request, root: root, redacted: true) }
+      : draw(request, root: root, redacted: false)
 
+    completion(result)
+  }
+
+  private func draw(_ request: CaptureRequest, root: NSView, redacted: Bool) -> CaptureResult {
+    let isPane = request.target == .pane
+    let scale = request.scale
     let base: CGImage
 
     switch ViewCapture.image(of: root, scale: scale) {
     case .success(let image): base = image
-    case .failure(let failure):
-      completion(.failure(failure))
-      return
+    case .failure(let failure): return .failure(failure)
     }
 
     var layers = [ViewCapture.Layer(image: base, frame: root.bounds)]
-    let markers = content.visibleMarkers
+    let markers = content.visibleMarkers.filter { !redacted || !content.isFileMarker($0) }
 
     for marker in markers {
       switch ViewCapture.image(of: marker, scale: scale) {
       case .success(let image):
         layers.append(.init(image: image, frame: marker.convert(marker.bounds, to: root)))
       case .failure(let failure):
-        completion(.failure(failure))
-        return
+        return .failure(failure)
       }
     }
 
     if isPane {
       switch overlapsOverMarkers(markers, scale: scale) {
       case .success(let found): layers += found
-      case .failure(let failure):
-        completion(.failure(failure))
-        return
+      case .failure(let failure): return .failure(failure)
       }
     }
 
-    completion(
-      ViewCapture.composite(
-        layers, region: root.bounds, parentIsFlipped: root.isFlipped, scale: scale
-      ).map { CapturedImage(image: $0, scale: scale) })
+    return ViewCapture.composite(
+      layers, region: root.bounds, parentIsFlipped: root.isFlipped, scale: scale
+    ).map { CapturedImage(image: $0, scale: scale) }
   }
 
   /// The parts of the place search and the failed-file box that a marker sits under, drawn again so

@@ -387,8 +387,10 @@ final class BrowserCaptureTests: XCTestCase {
     let harness = try await make()
     defer { harness.stop() }
 
-    let program = CaptureCaller(
-      identity: AppletCaller(grant: "fixture-grant"), sourceTab: harness.applet.tab.id)
+    let grant = AppletCaller(grant: "fixture-grant")
+    let program = CaptureCaller(identity: grant)
+
+    harness.applet.tabOwners[harness.applet.tab.id] = grant
 
     let applet = harness.applet
     let user = Task { @MainActor in
@@ -422,6 +424,88 @@ final class BrowserCaptureTests: XCTestCase {
       let result = await capture(applet, CaptureRequest(target: target, scale: 2))
 
       XCTAssertEqual(result.errorValue?.reason, .noContent, "\(target)")
+    }
+  }
+
+  // MARK: Tab scope
+
+  /// Catches a program's capture that shows a tab it did not open. The pane holds the user's first
+  /// tab and a second one a program opened. A tab capture shows the selected tab, and a pane capture
+  /// also shows every title in the tab bar, so each needs every tab it shows to be the program's
+  /// own. Each is refused with the scope's reason, and the user's own capture shows all of it. A
+  /// real web view proves the answer holds with a page loaded, which no cheaper layer proves.
+  func testAProgramCapturesOnlyTabsItOpened() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let grant = AppletCaller(grant: "connection 1")
+    let program = CaptureCaller(identity: grant)
+
+    harness.applet.openTab()
+    harness.applet.content.layoutSubtreeIfNeeded()
+    await harness.load("/", expecting: "Tall")
+    harness.applet.content.layoutSubtreeIfNeeded()
+
+    let tabs = harness.applet.publishedTabs.all.map(\.id)
+
+    XCTAssertEqual(tabs.count, 2)
+
+    harness.applet.tabOwners[tabs[1]] = grant
+
+    XCTAssertEqual(harness.applet.tabScope(of: program), [tabs[1]])
+    XCTAssertEqual(harness.applet.tabScope(of: .user), Set(tabs))
+    XCTAssertEqual(
+      harness.applet.tabScope(of: CaptureCaller(identity: AppletCaller(grant: "connection 2"))), [])
+
+    let own = await capture(
+      harness.applet, CaptureRequest(target: .tab, caller: program, scale: 2))
+
+    XCTAssertNotNil(try? own.get(), "the program's own tab is refused")
+
+    for target in [CaptureTarget.pane, .fullPage] {
+      let result = await capture(
+        harness.applet, CaptureRequest(target: target, caller: program, scale: 2))
+
+      XCTAssertEqual(
+        result.errorValue?.reason, target == .pane ? .outsideTabScope : nil, "\(target)")
+    }
+
+    XCTAssertTrue(harness.applet.selectTab(id: tabs[0]))
+
+    let user = await capture(
+      harness.applet, CaptureRequest(target: .tab, caller: program, scale: 2))
+
+    XCTAssertEqual(user.errorValue?.reason, .outsideTabScope, "the user's selected tab")
+    let everything = await capture(harness.applet, CaptureRequest(target: .pane, scale: 2))
+
+    XCTAssertNil(everything.errorValue, "the user's own pane capture is refused")
+  }
+
+  /// Catches a scope that is asked only when a capture starts. The page and the tab bar are drawn
+  /// while WebKit works, so a tab that leaves the program's scope meanwhile must still refuse the
+  /// image. The owner is taken away right after each capture starts, for a tab, a full page, and a
+  /// pane, and each is refused as the image lands. A real web view proves the answer holds across
+  /// WebKit's own completion, which no fake of it does.
+  func testATabThatLeavesTheScopeWhileThePageDrawsIsRefused() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let grant = AppletCaller(grant: "connection 1")
+    let applet = harness.applet
+    let tab = applet.tab.id
+
+    for target in [CaptureTarget.tab, .fullPage, .pane] {
+      applet.tabOwners[tab] = grant
+
+      let result: CaptureResult = await withCheckedContinuation { continuation in
+        applet.capture(
+          CaptureRequest(target: target, caller: CaptureCaller(identity: grant), scale: 2)
+        ) { continuation.resume(returning: $0) }
+
+        applet.tabOwners[tab] = nil
+      }
+
+      XCTAssertEqual(result.errorValue?.reason, .outsideTabScope, "\(target)")
     }
   }
 }

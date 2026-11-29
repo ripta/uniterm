@@ -761,11 +761,14 @@ enum ScriptLint {
       var used: Set<String> = []
       var usesLayout = false
       var usesCommand = false
+      var usesCapture = false
 
       for use in uses {
         if use.call == .requestLayout { usesLayout = true }
 
         if use.call == .sendCommand { usesCommand = true }
+
+        if use.call == .capture { usesCapture = true }
 
         guard let power = use.call?.power ?? ScriptHelperFunctions.power(of: use.name) else {
           continue
@@ -817,8 +820,8 @@ enum ScriptLint {
           let isUsed =
             switch kind {
             case "host-launch": usesLayout
-            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
-              "pane-capture":
+            case "pane-capture": usesCommand || usesCapture
+            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies":
               usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)

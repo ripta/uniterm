@@ -383,4 +383,28 @@ final class ScriptStrictDecodeTests: XCTestCase {
       }
     }
   }
+
+  /// Catches a capture that names a target this build does not know, which would be read as another.
+  /// It is refused by name, and a read or discard that trails bytes is refused too.
+  func testACaptureWithAnUnknownTargetOrTrailingBytesIsRefusedByName() {
+    var unknown = ByteWriter()
+    unknown.put(UInt32(1))
+    unknown.put(UInt16(16))
+    unknown.put(UInt8(9))
+    unknown.put(UInt8(4))
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: unknown.bytes)) {
+      let said = self.text($0)
+
+      XCTAssertTrue(said.contains("a capture target 9"), said)
+    }
+
+    var trailing = ByteWriter()
+    trailing.put(UInt32(1))
+    trailing.put(UInt16(18))
+    trailing.put(string: "h1", limit: 32)
+    trailing.put(UInt8(0))
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: trailing.bytes))
+  }
 }

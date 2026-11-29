@@ -77,7 +77,7 @@ enum ControllerReviewText {
     }
 
     if review.requested.contains(where: { $0.kindName == "pane-capture" }) {
-      lines.append(grantsNothingYet("Pane capture"))
+      lines.append(paneCaptureShowsPanes)
     }
 
     if offered(for: review).contains(.trustVersionKeepingOlder) {
@@ -227,7 +227,15 @@ enum ControllerReviewText {
     + "and the frames a page embeds with their origins, through page events and the frame list, "
     + "even with no browser read."
 
-  /// What a review that asks for browser input, browser cookies, or pane capture says
+  /// What a review that asks for pane capture says. A capture of the pane the program runs in shows
+  /// the user's visible terminal output, including what earlier commands printed, which no other
+  /// power gives. The text names only what a capture grants.
+  static let paneCaptureShowsPanes =
+    "Pane capture takes an image of what a pane or tab it controls shows. An image of the tab it "
+    + "runs in shows everything visible there, including the output of earlier commands. Any other "
+    + "tab must be one it opened. It never shows a file of yours outside the paths it may read."
+
+  /// What a review that asks for browser input or browser cookies says
   /// in a build with no command that uses it. The sheet names no power the build lacks, so an
   /// approval made now never covers the commands a later build adds. The milestone that builds a
   /// kind's commands moves its edition and gives its sheet the full text.

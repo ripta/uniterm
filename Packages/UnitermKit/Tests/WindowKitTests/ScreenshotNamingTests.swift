@@ -124,7 +124,7 @@ final class ScreenshotNamingTests: XCTestCase {
     let pinned = [
       "unselected-tab", "pane-hidden", "window-minimized", "no-content", "too-large",
       "render-failed", "unsupported-content", "timed-out", "cancelled", "page-blocked",
-      "tiles-unavailable", "outside-tab-scope", "unknown-tab",
+      "tiles-unavailable", "outside-tab-scope", "unknown-tab", "outside-read-scope",
     ]
 
     XCTAssertEqual(CaptureReason.allCases.map(\.rawValue), pinned)

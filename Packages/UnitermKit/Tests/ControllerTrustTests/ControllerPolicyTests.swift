@@ -685,7 +685,6 @@ final class ControllerPolicyTests: XCTestCase {
     for (permission, later) in [
       (ControllerPermission.browserInput, ["mouse", "key", "scroll"]),
       (.browserCookies, ["httponly", "session", "read and write"]),
-      (.paneCapture, ["pdf", "find", "search", "shows"]),
     ] {
       let text = permission.displayText.lowercased()
 
@@ -696,6 +695,17 @@ final class ControllerPolicyTests: XCTestCase {
       }
     }
 
+    let capture = ControllerPermission.paneCapture.displayText.lowercased()
+
+    XCTAssertFalse(capture.contains("grants nothing"), capture)
+
+    for word in ["image", "earlier commands", "read that file"] {
+      XCTAssertTrue(capture.contains(word), capture)
+    }
+
+    for word in ["pdf", "find in page"] {
+      XCTAssertFalse(capture.contains(word), capture)
+    }
   }
 
   /// Catches an approval that a later growth of a browser kind does not ask again about. Browser

@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import ImageTestSupport
 import ImageViewerModel
+import SourceAccess
 import XCTest
 
 @testable import ImageViewerApplet
@@ -182,5 +183,57 @@ final class ImageViewerCaptureTests: XCTestCase {
     let image = try XCTUnwrap(captureNow(applet, CaptureRequest(target: .pane, scale: 2))).get()
 
     XCTAssertEqual(image.image.width, 600)
+  }
+
+  // MARK: Read scope
+
+  private func program(_ access: ReadAccess?) -> CaptureCaller {
+    CaptureCaller(identity: AppletCaller(grant: "connection 1"), access: access)
+  }
+
+  private func access(holding directory: String) throws -> ReadAccess {
+    let scope = try ReadScope(directories: [directory])
+
+    return ReadAccess(scope: scope, resolvedDirectories: scope.resolvedDirectories())
+  }
+
+  /// Catches a program that captures the user's photo with no scope that holds it. The viewer
+  /// withholds the image's path from such a caller, so its pixels are withheld too, with a named
+  /// reason. A program whose scope holds the folder gets the image, and so does the user's own
+  /// command, which holds no scope. A program built with no access reads nothing.
+  func testAProgramWithoutReadAccessToThePhotoIsRefusedByName() async throws {
+    let applet = try await openedApplet()
+    let held = try access(holding: folder.path)
+    let elsewhere = try access(holding: NSTemporaryDirectory() + "uniterm-elsewhere")
+
+    for (access, readable) in [(held, true), (elsewhere, false), (ReadAccess.none, false)] {
+      let result = captureNow(
+        applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))
+
+      XCTAssertEqual(result?.errorValue?.reason, readable ? nil : .outsideReadScope)
+    }
+
+    XCTAssertEqual(
+      captureNow(applet, CaptureRequest(target: .tab, caller: program(nil), scale: 2))?
+        .errorValue?.reason, .outsideReadScope, "a program with no access object reads nothing")
+    XCTAssertNil(captureNow(applet, CaptureRequest(target: .pane, scale: 2))?.errorValue)
+  }
+
+  /// Catches a capture and a reply that disagree about what a caller may see. The viewer's replies
+  /// tell a caller about the image only when its scope holds both the source and the image's real
+  /// path. A capture succeeds for exactly the scopes that pass the same test.
+  func testACaptureAndTheViewersRepliesAgreeOnWhatTheCallerMaySee() async throws {
+    let applet = try await openedApplet()
+    let held = try access(holding: folder.path)
+    let outside = try access(holding: NSTemporaryDirectory() + "uniterm-elsewhere")
+
+    for access in [held, outside, ReadAccess.none] {
+      let captured =
+        captureNow(
+          applet, CaptureRequest(target: .tab, caller: program(access), scale: 2))?.errorValue
+        == nil
+
+      XCTAssertEqual(captured, applet.mayTell(access), "\(access)")
+    }
   }
 }

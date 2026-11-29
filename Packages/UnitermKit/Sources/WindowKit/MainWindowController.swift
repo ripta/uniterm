@@ -111,6 +111,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// an exec driver. Tests replace it with one they step by hand.
   var dispatcher = ControlDispatcher()
 
+  /// The PNGs of the captures programs took in this window, each kept under a handle until it is
+  /// discarded, its grant ends, or its pane closes.
+  var programCaptures = ProgramCaptureHandles()
+
+  /// The panes and grants a capture-failure notice was posted for. A grant posts at most one for a
+  /// pane until it ends.
+  var programCaptureNotices: Set<ProgramCaptureNoticeKey> = []
+
   /// Who may launch which driver. The window set gives every window the same one, so the
   /// Pending Requests panel lists them all.
   var launchAuthority = ExecLaunchAuthority()

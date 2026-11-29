@@ -266,7 +266,10 @@ enum {
     CALL_OPEN_FORM = 11,
     CALL_WAIT_FORM = 12,
     CALL_DISCARD_FORM = 13,
-    CALL_FIND = 15
+    CALL_FIND = 15,
+    CALL_CAPTURE = 16,
+    CALL_READ_CAPTURE = 17,
+    CALL_DISCARD_CAPTURE = 18
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1512,6 +1515,76 @@ static Janet cfun_discard_form(int32_t argc, Janet *argv) {
 }
 
 /*
+ * A capture takes a place and one option, :of, which is :tab, the default, :pane, or :full-page. The
+ * app checks which place each one needs. The reply is held until the image is ready, so the call
+ * returns a struct with the handle the image is read under.
+ */
+static Janet cfun_capture(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 3);
+
+    uint8_t of = 1;
+
+    if (argc == 3) {
+        if (!janet_keyeq(argv[1], "of")) janet_panic("the only option is :of");
+
+        if (janet_keyeq(argv[2], "tab")) {
+            of = 1;
+        } else if (janet_keyeq(argv[2], "pane")) {
+            of = 2;
+        } else if (janet_keyeq(argv[2], "full-page")) {
+            of = 3;
+        } else {
+            janet_panic("the :of must be :tab, :pane, or :full-page");
+        }
+    } else if (argc == 2) {
+        janet_panic("each option needs a value, as in :of :pane");
+    }
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_CAPTURE);
+    put_u8(request, of);
+    put_target(request, argv[0]);
+
+    return invoke_call(request, 1);
+}
+
+static JanetString capture_handle(Janet value) {
+    if (!janet_checktype(value, JANET_STRING)) janet_panic("the handle must be a string");
+
+    JanetString handle = janet_unwrap_string(value);
+
+    check_text(handle, "the handle", UNITERM_JANET_MAX_RESULT_HANDLE_BYTES, 1);
+
+    return handle;
+}
+
+static Janet cfun_read_capture(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 2);
+
+    JanetString handle = capture_handle(argv[0]);
+    uint64_t offset = argc > 1 ? checked_id(argv[1], "the offset") : 0;
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_READ_CAPTURE);
+    put_text(request, handle);
+    put_id(request, offset);
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_discard_capture(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    JanetBuffer *request = janet_buffer(48);
+
+    put_u16(request, CALL_DISCARD_CAPTURE);
+    put_text(request, capture_handle(argv[0]));
+
+    return invoke_call(request, 1);
+}
+
+/*
  * Asking a form from a struct.
  *
  * The converter writes the struct as the spec's JSON, and checks the spelling Janet scripts use
@@ -2021,6 +2094,25 @@ static const JanetReg uniterm_cfuns[] = {
     {"discard-form", cfun_discard_form,
      "(uniterm/discard-form form)\n\nFrees a form's handle. A form still open closes as ended, "
      "and a wait on it fails as :ended."},
+    {"capture", cfun_capture,
+     "(uniterm/capture place &named of)\n\nTakes an image of a tab or a pane as a PNG, and returns "
+     "{:handle h :size bytes :clamped bool :scale pixels-per-point} once it is ready. The :of is "
+     ":tab, the default, :pane, or :full-page. A tab or full-page capture names a tab identity, or "
+     ":own-tab for the tab the script runs in, and shows that tab's content alone. A pane capture "
+     "names a pane identity, and shows the whole pane with its tab bar. The image may show only "
+     "tabs the script opened and the tab it runs in, and only files it may read. The call waits "
+     "until the image is ready, at most ten seconds. Capturing needs the pane-capture permission, "
+     "and the pane's remote control. A failure raises a struct of :kind and :message, where the "
+     "message begins with the reason, such as outside-tab-scope. Read the PNG with "
+     "uniterm/read-capture, and free it with uniterm/discard-capture."},
+    {"read-capture", cfun_read_capture,
+     "(uniterm/read-capture handle &opt offset)\n\nReads one chunk of a capture's PNG, from a byte "
+     "offset that defaults to 0. Returns {:data bytes :offset n}. A chunk may hold fewer bytes than "
+     "the most it can, so the next offset is the offset plus the length of :data. An empty :data "
+     "ends the image. Reading does not free the handle."},
+    {"discard-capture", cfun_discard_capture,
+     "(uniterm/discard-capture handle)\n\nFrees a capture's handle. Each tab holds a few handles, so "
+     "free the ones you have read."},
     {"ask", cfun_ask,
      "(uniterm/ask form)\n\nShows a form to the user, waits for the answer, and returns the result "
      "as a struct. The form is a struct such as {:title \"Deploy\" :items [{:id :region :text "

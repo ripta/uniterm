@@ -381,6 +381,7 @@ extension MainWindowController {
     }
 
     dispatcher.revalidatePending()
+    programCapturesEnded(owner: owner)
     refreshControlMarks()
   }
 
@@ -395,6 +396,7 @@ extension MainWindowController {
   func pushControl(_ control: PaneControl, to pane: NodeID) {
     paneArea.applet(for: pane)?.controlDidChange(control)
     dispatcher.revalidatePending()
+    programCapturesEnded(pane: pane)
   }
 
   func runControlAction(_ action: PaneControlAction, on pane: NodeID) {

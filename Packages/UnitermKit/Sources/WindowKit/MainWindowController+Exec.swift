@@ -411,6 +411,7 @@ extension MainWindowController {
 
     launchAuthority.paneClosed(ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane))
     dispatcher.revalidatePending()
+    programCapturesEnded(pane: pane)
   }
 
   // MARK: What a driver asks of the window

@@ -601,6 +601,35 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     return found
   }
 
+  /// True when the marker stands for pins of the file's layer, alone or as a cluster. A layer
+  /// clusters apart from every other, so a cluster is wholly the file's or wholly not.
+  func isFileMarker(_ marker: MapMarkerView) -> Bool {
+    switch marker.annotation {
+    case let pin as MapPinAnnotation: return pin.layer == .file
+    case let cluster as MKClusterAnnotation:
+      return cluster.memberAnnotations.contains { ($0 as? MapPinAnnotation)?.layer == .file }
+    default: return false
+    }
+  }
+
+  /// Runs `body` with the pin list and the box that explains a failed file hidden, so an image of
+  /// the pane holds none of the file's rows or its failure text. Both come back before this
+  /// returns, and nothing lays out between, so the user sees no change.
+  func withoutFileDetails<T>(_ body: () -> T) -> T {
+    let list = pinList
+    let hadExplanation = !explanation.isHidden
+
+    list?.isHidden = true
+    explanation.isHidden = true
+
+    defer {
+      list?.isHidden = false
+      explanation.isHidden = !hadExplanation
+    }
+
+    return body()
+  }
+
   /// The views that sit over the map and above its markers: the place search, and the box that
   /// explains a failed file.
   var viewsOverMap: [NSView] {

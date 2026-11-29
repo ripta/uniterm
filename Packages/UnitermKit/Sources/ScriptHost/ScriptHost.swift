@@ -521,7 +521,7 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .sendCommand, .requestLayout:
+    case .openPane, .openTab, .sendCommand, .requestLayout, .capture:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -608,8 +608,19 @@ public final class ScriptHost {
       }
 
     case .openPane, .openTab, .sendCommand, .requestLayout, .readClipboard, .writeClipboard,
-      .openForm, .waitForm, .discardForm:
+      .openForm, .waitForm, .discardForm, .capture:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
+
+    case .readCapture(let handle, let offset):
+      return answer {
+        try requireWindows().readCapture(
+          handle: handle, offset: offset, caller: try requireCaller(connection))
+      }
+
+    case .discardCapture(let handle):
+      return answer {
+        try requireWindows().discardCapture(handle: handle, caller: try requireCaller(connection))
+      }
 
     case .send(let target, let name, let content):
       return answer {
@@ -677,6 +688,14 @@ public final class ScriptHost {
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
             stillAllowed: stillAllowed),
           commandRan: true)
+
+      case .capture(let target, let place):
+        return Self.result(
+          of: try await requireWindows().capture(
+            of: target, place: place, caller: caller,
+            access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
+            powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
+            stillAllowed: stillAllowed))
 
       default:
         return .failure(.failed, "the call does not wait")

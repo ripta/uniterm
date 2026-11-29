@@ -53,9 +53,9 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
-  /// Catches a sheet that describes a power this build does not have. Browser input, browser
-  /// cookies, and pane capture have no command yet, so each sheet says it grants nothing and names
-  /// none of what the kind will do. An approval made now then never covers the commands a later
+  /// Catches a sheet that describes a power this build does not have. Browser input and browser
+  /// cookies have no command yet, so each sheet says it grants nothing and names none of what the
+  /// kind will do. An approval made now then never covers the commands a later
   /// build adds.
   func testTheNewPowersEachAddAnExplanatoryLine() {
     func text(_ power: ControllerPermission) -> String {
@@ -65,7 +65,6 @@ final class ControllerReviewTextTests: XCTestCase {
     for (power, name, later) in [
       (ControllerPermission.browserInput, "Browser input", ["click", "scroll", "keystroke"]),
       (.browserCookies, "Browser cookies", ["HttpOnly", "session"]),
-      (.paneCapture, "Pane capture", ["terminal output", "PDF", "find", "earlier commands"]),
     ] {
       let sheet = text(power)
 
@@ -79,6 +78,29 @@ final class ControllerReviewTextTests: XCTestCase {
 
     XCTAssertFalse(text(.paneControl).contains("Pane capture"))
     XCTAssertFalse(text(.browserRead).contains("Browser script"))
+  }
+
+  /// Catches a capture sheet that hides what a capture of the source pane reveals, or that names a
+  /// part no build grants. It says the image shows the output of earlier commands in the tab the
+  /// program runs in. It says nothing about PDF output or find in page, which a later build adds,
+  /// and it no longer says it grants nothing. The kind is at edition 1, so an approval made at
+  /// edition 0 asks again, and it holds power.
+  func testThePaneCaptureSheetNamesWhatACaptureOfTheSourcePaneReveals() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.paneCapture]))
+
+    for word in ["image", "earlier commands", "Any other tab must be one it opened", "may read"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    for word in ["PDF", "find in page", "grants nothing"] {
+      XCTAssertFalse(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertEqual(ControllerPermission.paneCapture.edition, 1)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("pane-capture"))
+    XCTAssertNotEqual(
+      ControllerPermission(.paneCapture, edition: 0), ControllerPermission.paneCapture,
+      "an approval at edition 0 is another permission")
   }
 
   /// Catches a browser script sheet that hides what the kind unlocks. It names running JavaScript

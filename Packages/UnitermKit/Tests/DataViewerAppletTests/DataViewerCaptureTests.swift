@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import SourceAccess
 import XCTest
 
 @testable import DataViewerApplet
@@ -99,5 +100,31 @@ final class DataViewerCaptureTests: XCTestCase {
     for target in [CaptureTarget.tab, .pane] {
       XCTAssertNotNil(try captureNow(applet, CaptureRequest(target: target, scale: 2))?.get())
     }
+  }
+
+  /// Catches a program that captures the user's table with no scope that holds its file. The
+  /// viewer's replies withhold the file from such a caller, so its cells are withheld with a named
+  /// reason. A scope that holds the file gets the image, and the user's own command is never
+  /// refused.
+  func testAProgramWithoutReadAccessToTheFileIsRefusedByName() async throws {
+    let scratch = try Scratch(self)
+    let applet = try await opened("region,amount\neast,3\n", scratch: scratch)
+    let grant = AppletCaller(grant: "connection 1")
+    let held = try ReadScope(directories: [scratch.url.path])
+    let elsewhere = try ReadScope(directories: [NSTemporaryDirectory() + "uniterm-elsewhere"])
+
+    for (scope, readable) in [(held, true), (elsewhere, false), (nil as ReadScope?, false)] {
+      let access = ReadAccess(
+        scope: scope, resolvedDirectories: scope?.resolvedDirectories() ?? [:])
+      let caller = CaptureCaller(identity: grant, access: access)
+
+      for target in [CaptureTarget.tab, .pane] {
+        let result = captureNow(applet, CaptureRequest(target: target, caller: caller, scale: 2))
+
+        XCTAssertEqual(result?.errorValue?.reason, readable ? nil : .outsideReadScope)
+      }
+    }
+
+    XCTAssertNil(captureNow(applet, CaptureRequest(target: .tab, scale: 2))?.errorValue)
   }
 }
