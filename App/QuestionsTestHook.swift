@@ -162,6 +162,7 @@
       case .integer(let number): return number
       case .number(let number): return number
       case .string(let text): return text
+      case .bytes(let data): return String(decoding: data, as: UTF8.self)
       case .array(let items): return items.map(json)
       case .record(let fields): return fields.mapValues(json)
       }

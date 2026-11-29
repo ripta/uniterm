@@ -70,6 +70,10 @@ public struct BrowserServices {
   /// small bound reaches it without a flood.
   var eventLimits = BrowserEventLimits()
 
+  /// The bounds on the results a tab keeps under handles. A policy value with no setting. A test
+  /// with a small bound reaches it without a large result.
+  var resultLimits = ResultLimits.live
+
   public init(
     searchEngine: @escaping @MainActor () -> SearchEngine, hsts: HSTSStore,
     downloadsDirectory: @escaping @MainActor () -> URL?, reveal: any FileRevealing,

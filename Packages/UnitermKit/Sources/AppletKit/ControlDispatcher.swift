@@ -67,6 +67,11 @@ public final class ControlDispatcher {
 
   public typealias Reply = @MainActor (Result<JSONValue, AppletCommandError>) -> Void
 
+  /// Takes a reply that may carry bytes beside its fields. A caller that reads bytes as bytes,
+  /// such as a script, uses this. `Reply` receives the same answer with each byte field as a base64
+  /// string.
+  public typealias Answer = @MainActor (Result<AppletReply, AppletCommandError>) -> Void
+
   /// Runs `body` on a later main-thread turn. Tests replace it to step the queue by hand.
   public typealias Scheduler = @MainActor (@escaping @MainActor () -> Void) -> Void
 
@@ -78,14 +83,14 @@ public final class ControlDispatcher {
     let caller: @MainActor () -> CommandCaller
     let tab: AppletTabID?
     let authority: Authority
-    let reply: Reply
+    let reply: Answer
   }
 
   private struct PendingEntry {
     weak var applet: (any AppletCommandHandling)?
     let reply: PendingReply
     let authority: Authority
-    let answer: Reply
+    let answer: Answer
     let caller: AppletCaller?
   }
 
@@ -150,6 +155,18 @@ public final class ControlDispatcher {
     _ submission: AppletCommandSubmission, to applet: any Applet, authority: @escaping Authority,
     reads: CommandReads = .none, caller: @escaping @MainActor () -> CommandCaller = { .none },
     tab: AppletTabID? = nil, reply: @escaping Reply
+  ) {
+    submitCarryingBytes(
+      submission, to: applet, authority: authority, reads: reads, caller: caller, tab: tab,
+      answer: { result in reply(result.map(\.flattened)) })
+  }
+
+  /// Like `submit`, for a caller that reads a reply's bytes
+  /// as bytes.
+  public func submitCarryingBytes(
+    _ submission: AppletCommandSubmission, to applet: any Applet, authority: @escaping Authority,
+    reads: CommandReads = .none, caller: @escaping @MainActor () -> CommandCaller = { .none },
+    tab: AppletTabID? = nil, answer reply: @escaping Answer
   ) {
     switch check(submission, for: applet, authority: authority, reads: reads, caller: caller()) {
     case .failure(let error):
@@ -358,7 +375,7 @@ public final class ControlDispatcher {
     let command = ValidatedAppletCommand(
       name: entry.command.name, arguments: entry.command.arguments, opened: opened,
       access: access, caller: caller.identity, tab: entry.tab,
-      permissions: caller.permissions, standing: caller.standing)
+      permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind)
     let outcome: AppletCommandReply
 
     do {
@@ -370,7 +387,10 @@ public final class ControlDispatcher {
 
     switch outcome {
     case .immediate(let value):
-      entry.reply(.success(value))
+      entry.reply(.success(AppletReply(value)))
+
+    case .immediateWithBytes(let reply):
+      entry.reply(.success(reply))
 
     case .pending(let reply):
       guard applet.commandSchema.command(named: entry.command.name)?.mayWait == true else {
@@ -480,7 +500,7 @@ public final class ControlDispatcher {
   }
 
   /// Answers a pending reply once. A success reaches the caller only if its authority still holds.
-  private func finish(_ id: Int, with result: Result<JSONValue, AppletCommandError>) {
+  private func finish(_ id: Int, with result: Result<AppletReply, AppletCommandError>) {
     guard let entry = pending.removeValue(forKey: id) else { return }
 
     switch result {

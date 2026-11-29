@@ -243,7 +243,12 @@ final class BrowserWindowTests: XCTestCase {
       return XCTFail("capabilities answered \(reply)")
     }
 
-    XCTAssertEqual(Set(names.keys), ["browser/events", "browser/frames"])
+    XCTAssertEqual(
+      Set(names.keys),
+      [
+        "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
+        "browser/dialogs",
+      ])
     XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
     XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")
 
@@ -360,11 +365,10 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertEqual(applet.eventHub.log(for: id)?.newest, 0)
   }
 
-  /// Catches a power the review text says is not granted, or one granted at another edition, that
-  /// still reads events or frames. A run holding only browser script, whose sheet says this build
-  /// grants nothing for it, and a run holding browser read from before page events grew it, each get
-  /// the refusal that names the power.
-  func testARunHoldingOnlyBrowserScriptOrAnOldReadEditionGetsNoEventsOrFrames() async throws {
+  /// Catches a run that holds browser read from before page events grew it, and still reads events
+  /// or frames. It gets the refusal that names the power. A run holding browser script reads both,
+  /// since next-events and list-frames take browser script in place of browser read.
+  func testAnOldReadEditionGetsNoEventsAndBrowserScriptAloneGetsThemBoth() async throws {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
     let (pane, _) = try await openBrowser(fixture, controller, first)
@@ -374,22 +378,97 @@ final class BrowserWindowTests: XCTestCase {
       return XCTFail("open answered \(opened)")
     }
 
-    let held: [Set<ControllerPermission>] = [
-      [.paneControl, .browserNavigation, .browserScript],
-      [.paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0)],
-    ]
-
-    for powers in held {
-      for name in ["next-events", "list-frames"] {
-        let error = await failure {
-          try await self.command(
-            fixture, controller, pane, name, "{}", tab: tab, holding: powers)
-        }
-
-        XCTAssertEqual(error?.kind, .refused, "\(name) \(powers)")
-        XCTAssertTrue(error?.text.contains("browser-read") ?? false, error?.text ?? name)
+    for name in ["next-events", "list-frames"] {
+      let error = await failure {
+        try await self.command(
+          fixture, controller, pane, name, "{}", tab: tab,
+          holding: [
+            .paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0),
+          ])
       }
+
+      XCTAssertEqual(error?.kind, .refused, name)
+      XCTAssertTrue(error?.text.contains("browser-read") ?? false, error?.text ?? name)
+
+      let reply = try await self.command(
+        fixture, controller, pane, name, "{}", tab: tab,
+        holding: [.paneControl, .browserNavigation, .browserScript])
+
+      guard case .record = reply else { return XCTFail("\(name) answered \(reply)") }
     }
+  }
+
+  /// Catches a script holding only browser script that cannot see a dialog or answer it, or whose
+  /// result does not arrive as bytes. Through the window's call path, such a run opens a tab, runs a
+  /// script that raises a confirmation, sees the dialog event that browser read would hide, answers
+  /// it, and reads the result as a byte string beside its offset.
+  func testABrowserScriptRunSeesAnswersADialogAndReadsItsResultAsBytes() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+    let power: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserScript]
+
+    let opened = try await command(fixture, controller, pane, "open", url("/a"), holding: power)
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"],
+      case .integer(let start)? = fields["cursor"]
+    else { return XCTFail("open answered \(opened)") }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let started = try await command(
+      fixture, controller, pane, "run-script", #"{"source": "return confirm('through the wire')"}"#,
+      tab: tab, holding: power)
+
+    guard case .record(let run) = started, case .string(let handle)? = run["handle"] else {
+      return XCTFail("run-script answered \(started)")
+    }
+
+    var dialog: String?
+    var cursor = start
+    let deadline = ContinuousClock.now + .seconds(15)
+
+    while dialog == nil, ContinuousClock.now < deadline {
+      let reply = try await command(
+        fixture, controller, pane, "next-events", #"{"cursor": \#(cursor), "timeout-ms": 0}"#,
+        tab: tab, holding: power)
+
+      if case .record(let body) = reply {
+        if case .integer(let next)? = body["cursor"] { cursor = next }
+
+        if case .array(let events)? = body["events"] {
+          for case .record(let event) in events where event["kind"] == .string("dialog-opened") {
+            if case .string(let id)? = event["dialog"] { dialog = id }
+          }
+        }
+      }
+
+      await Task.yield()
+    }
+
+    let id = try XCTUnwrap(dialog, "no dialog event reached a script holding browser script")
+
+    _ = try await command(
+      fixture, controller, pane, "answer-dialog", #"{"dialog": "\#(id)", "action": "accept"}"#,
+      tab: tab, holding: power)
+
+    var chunk: ScriptValue?
+
+    while chunk == nil, ContinuousClock.now < deadline {
+      let reply = try await command(
+        fixture, controller, pane, "read-result", #"{"handle": "\#(handle)", "offset": 0}"#,
+        tab: tab, holding: power)
+
+      if case .record(let body) = reply, body["data"] != nil { chunk = reply }
+
+      await Task.yield()
+    }
+
+    guard case .record(let body)? = chunk else { return XCTFail("no chunk") }
+
+    XCTAssertEqual(body["data"], .bytes(Data("true".utf8)))
+    XCTAssertEqual(body["offset"], .integer(0))
+    XCTAssertNoThrow(try chunk?.encoded())
   }
 
   /// Catches a command that runs without its power, with a message that does not say what to do,

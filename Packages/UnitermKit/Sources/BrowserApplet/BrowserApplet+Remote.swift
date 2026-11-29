@@ -69,6 +69,24 @@ extension BrowserApplet: AppletCommandHandling {
     case "list-frames":
       return .immediate(try listFrames(command))
 
+    case "run-script":
+      return try runScript(command)
+
+    case "read-result":
+      return try readResult(command)
+
+    case "discard-result":
+      return try discardResult(command)
+
+    case "answer-dialog":
+      return try answerDialog(command)
+
+    case "inject-script":
+      return try injectScript(command)
+
+    case "remove-injection":
+      return try removeInjection(command)
+
     case "read":
       let owned = try ownedTab(of: command)
 
@@ -205,7 +223,7 @@ extension BrowserApplet: AppletCommandHandling {
   // MARK: Checks
 
   /// The tab the command names, when this grant opened it.
-  private func ownedTab(of command: ValidatedAppletCommand) throws(AppletCommandError)
+  func ownedTab(of command: ValidatedAppletCommand) throws(AppletCommandError)
     -> BrowserTab
   {
     let id = try namedTab(of: command)
@@ -299,12 +317,15 @@ extension BrowserApplet: AppletCommandHandling {
   }
 
   public func grantDidEnd(_ caller: AppletCaller) {
+    endRun(of: caller)
+
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
 
     refresh()
   }
 
   private func releaseOwnedTabs() {
+    endRun(of: nil)
     tabOwners.removeAll()
     refresh()
   }
@@ -393,6 +414,73 @@ extension BrowserApplet: AppletCommandHandling {
           "Answers with the frames of the page a tab this controller opened shows now, each with its ID, origin, and parent. An origin may name a site the page embeds.",
         example: .object([:]), requires: .browserRead, orAny: [.browserScript],
         capability: "browser/frames"),
+      AppletMessageSchema(
+        name: "run-script",
+        summary:
+          "Runs JavaScript in a tab this controller opened, and answers at once with a handle. The page's value or its error is read under the handle with read-result, after a script-finished event names it. The script runs as the body of an async function, so it may await and return, and its named arguments bind as variables. It runs in an isolated controller world unless world is page. It can read and change anything the page shows, signed in as the user. Name a frame by an ID from list-frames to run in it.",
+        arguments: AppletObjectSchema([
+          "source": .init(.string(maxBytes: 16 * 1024)),
+          "arguments": .init(.json(maxBytes: 16 * 1024, maxDepth: 8), required: false),
+          "frame": .init(.string(maxBytes: 32), required: false),
+          "world": .init(.choice(ScriptWorld.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object([
+          "source": .string("return document.title + suffix"),
+          "arguments": .object(["suffix": .string("!")]),
+        ]),
+        requires: .browserScript, capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "read-result",
+        summary:
+          "Reads one chunk of a result kept under a handle, from a byte offset, and answers with the bytes and the offset. A chunk holds at most the ceiling for the caller, and may hold fewer, so the next offset is the offset plus the bytes returned. A result not finished yet answers with pending. A script that raised an error, or whose result was refused, answers with the error. A completed read keeps the result, so a chunk may be read again. A script reads Janet data notation, and an exec driver reads JSON, as base64 in the data field.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "offset": .init(.integer(minimum: 0, maximum: 1 << 40), required: false),
+        ]),
+        example: .object(["handle": .string("h1"), "offset": .number(0)]),
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "discard-result",
+        summary:
+          "Frees the result kept under a handle, which frees a slot of the tab's handle cap.",
+        arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
+        example: .object(["handle": .string("h1")]),
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "answer-dialog",
+        summary:
+          "Answers an alert, a confirmation, or a prompt that a tab this controller opened raised, by the ID its dialog-opened event carries. Accepting a prompt may carry the text to answer with, and with none it answers with the prompt's own default. The user sees the dialog as well, and the first answer wins, so a dialog the user answered first, or one the browser dismissed at once, answers with an error. A tab that is not selected holds back only the user's view of its dialog.",
+        arguments: AppletObjectSchema([
+          "dialog": .init(.string(maxBytes: 32)),
+          "action": .init(.choice(["accept", "dismiss"])),
+          "text": .init(.string(maxBytes: 4096), required: false),
+        ]),
+        example: .object(["dialog": .string("d1"), "action": .string("accept")]),
+        requires: .browserScript, capability: "browser/dialogs"),
+      AppletMessageSchema(
+        name: "inject-script",
+        summary:
+          "Adds a script to a tab this controller opened, run at document start or end, in the main frame or in every frame, on loads that start after the reply. It lasts until it is removed, the run ends, or the grant is revoked. It runs in an isolated controller world unless world is page. Answers with an ID for remove-injection.",
+        arguments: AppletObjectSchema([
+          "source": .init(.string(maxBytes: 16 * 1024)),
+          "at": .init(.choice(["start", "end"])),
+          "frames": .init(.choice(["main", "all"])),
+          "world": .init(.choice(ScriptWorld.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object([
+          "source": .string("window.addEventListener('load', function () {})"),
+          "at": .string("start"), "frames": .string("main"),
+        ]),
+        requires: .browserScript, capability: "browser/inject-script"),
+      AppletMessageSchema(
+        name: "remove-injection",
+        summary:
+          "Removes an injection this controller added. It applies to loads that start after the reply. The tab's other scripts stay.",
+        arguments: AppletObjectSchema(["injection": .init(.string(maxBytes: 32))]),
+        example: .object(["injection": .string("i1")]),
+        requires: .browserScript, capability: "browser/inject-script"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

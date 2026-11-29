@@ -132,6 +132,7 @@ final class ScriptWireFuzzTests: XCTestCase {
         "tabs": .array([.record(["tab": .integer(2), "selected": .bool(true)])]),
       ]),
       .array([.integer(ScriptProtocol.maxID), .null, .bool(false), .string("caf\u{00E9}")]),
+      .record(["data": .bytes(Data([0xC3, 0, 0xFF, 7])), "offset": .integer(3)]),
     ].map { try $0.encoded() }
 
     for iteration in 0..<iterations {

@@ -651,9 +651,24 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(decoded[0].uncovered(Set(powers)), powers.sorted())
   }
 
+  /// Catches display text for browser script that hides what it grants. It names running
+  /// JavaScript, dialogs, and the page as the signed-in user.
+  func testBrowserScriptDisplayTextNamesWhatItGrants() {
+    let text = ControllerPermission.browserScript.displayText.lowercased()
+
+    for word in [
+      "javascript", "dialogs", "signed in as you", "change", "dialog's message", "page events",
+      "frames", "origins", "frame list", "no browser read",
+    ] {
+      XCTAssertTrue(text.contains(word), text)
+    }
+
+    XCTAssertFalse(text.contains("grants nothing"), text)
+  }
+
   /// Catches review text that hides what a new power grants, or text that names a part no build
   /// grants yet. Browser read and browser navigation name only what they grant now. Browser
-  /// script, browser input, browser cookies, and pane capture grant no command yet, and say so.
+  /// input, browser cookies, and pane capture grant no command yet, and say so.
   /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
   func testTheDisplayTextNamesOnlyWhatABuildGrants() {
     for (permission, later) in [
@@ -668,8 +683,7 @@ final class ControllerPolicyTests: XCTestCase {
     }
 
     for (permission, later) in [
-      (ControllerPermission.browserScript, ["signed in", "dialog", "script in"]),
-      (.browserInput, ["mouse", "key", "scroll"]),
+      (ControllerPermission.browserInput, ["mouse", "key", "scroll"]),
       (.browserCookies, ["httponly", "session", "read and write"]),
       (.paneCapture, ["pdf", "find", "search", "shows"]),
     ] {
@@ -713,6 +727,21 @@ final class ControllerPolicyTests: XCTestCase {
         ControllerPermission(.browserNavigation, edition: 1),
         ControllerPermission(.browserRead, edition: 2),
       ])
+  }
+
+  /// Catches an approval of browser script made before it held commands that still covers them. The
+  /// approval at edition 0 covers nothing at edition 1, so the user is asked again before a run
+  /// can run script, answer dialogs, or see dialog and frame events through browser script.
+  func testAnApprovalOfBrowserScriptAtEditionZeroAsksAgain() throws {
+    let stored: Set<ControllerPermission> = [
+      .paneControl, ControllerPermission(.browserScript, edition: 0),
+    ]
+    let decoded = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([Self.policy(stored)]))
+
+    XCTAssertEqual(
+      decoded[0].uncovered([.paneControl, .browserScript]), [.browserScript])
+    XCTAssertEqual(decoded[0].uncovered([.paneControl]), [])
   }
 
   /// Catches a path-reading scope that an older build would read. A build that lacks the kind

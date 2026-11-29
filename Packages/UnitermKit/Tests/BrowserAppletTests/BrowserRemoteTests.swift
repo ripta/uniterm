@@ -530,8 +530,11 @@ final class BrowserRemoteTests: XCTestCase {
 
     XCTAssertEqual(try available(result), BrowserCapabilities.shipped.names)
     XCTAssertEqual(
-      try available(result), ["browser/events", "browser/frames"],
-      "the names of the commands this build has")
+      try available(result),
+      [
+        "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
+        "browser/dialogs",
+      ], "the names of the commands this build has")
     XCTAssertEqual(
       harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
     XCTAssertEqual(harness.applet.commandSchema.command(named: "capabilities")?.arguments, .empty)
@@ -930,7 +933,8 @@ final class BrowserRemoteTests: XCTestCase {
       schema.commands.map(\.name),
       [
         "open", "navigate", "reload", "back", "forward", "select", "read", "next-events",
-        "list-frames", "capabilities",
+        "list-frames", "run-script", "read-result", "discard-result", "answer-dialog",
+        "inject-script", "remove-injection", "capabilities",
       ])
 
     for command in schema.commands {
@@ -944,6 +948,12 @@ final class BrowserRemoteTests: XCTestCase {
         XCTAssertEqual(
           command.permission == .browserRead,
           ["read", "next-events", "list-frames"].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserScript,
+          [
+            "run-script", "read-result", "discard-result", "answer-dialog", "inject-script",
+            "remove-injection",
+          ].contains(command.name), command.name)
       }
 
       XCTAssertEqual(command.mayWait, command.name == "next-events", command.name)

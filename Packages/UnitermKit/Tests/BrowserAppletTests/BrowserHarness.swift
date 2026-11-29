@@ -121,12 +121,13 @@ extension BrowserServices {
       path: "uniterm-test-downloads-\(UUID().uuidString)", directoryHint: .isDirectory),
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
     sweeper: DownloadSweeper = DownloadSweeper(), cancelGrace: Duration = .seconds(30),
-    clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live
+    clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
+    waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) -> BrowserServices {
     BrowserServices(
       searchEngine: engine, hsts: hsts, downloadsDirectory: { downloads }, reveal: reveal,
       downloadFiles: files, downloadSweeper: sweeper,
-      downloadCancelGrace: cancelGrace, clock: clock, hang: hang)
+      downloadCancelGrace: cancelGrace, clock: clock, hang: hang, waitScheduler: waitScheduler)
   }
 }
 

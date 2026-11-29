@@ -681,7 +681,7 @@ public final class WindowScripting: ScriptWindowAPI {
     let grant = Self.grant(of: caller)
 
     let result = await withCheckedContinuation { continuation in
-      controller.dispatcher.submit(
+      controller.dispatcher.submitCarryingBytes(
         submission, to: applet,
         authority: { [weak self] in
           guard let self else { return AppletCommandError(.refused, "uniterm is quitting") }
@@ -715,13 +715,15 @@ public final class WindowScripting: ScriptWindowAPI {
             standing: standing.map { Self.appletPermissions($0()) })
         },
         tab: tab,
-        reply: { continuation.resume(returning: $0) })
+        answer: { continuation.resume(returning: $0) })
     }
 
     switch result {
-    case .success(let value):
+    case .success(let reply):
       return try Self.scriptValue(
-        controller.referencingPlaces(in: value, pane: pane), depth: 0)
+        AppletReply(
+          controller.referencingPlaces(in: reply.value, pane: pane), bytes: reply.bytes),
+        depth: 0)
 
     case .failure(let error):
       throw ScriptCallError(Self.kind(of: error.code), error.message)
@@ -931,6 +933,25 @@ public final class WindowScripting: ScriptWindowAPI {
     default:
       return nil
     }
+  }
+
+  /// An applet's reply as a script value. Each byte field of the reply becomes a byte string
+  /// beside the reply's other fields.
+  static func scriptValue(_ reply: AppletReply, depth: Int) throws -> ScriptValue {
+    guard !reply.bytes.isEmpty else { return try scriptValue(reply.value, depth: depth) }
+
+    guard case .record(var fields) = try scriptValue(reply.value, depth: depth) else {
+      throw ScriptCallError(.replyLost, "the command ran, but its reply could not carry bytes")
+    }
+
+    for (name, data) in reply.bytes { fields[name] = .bytes(data) }
+
+    guard fields.count <= ScriptValue.maxRecordFields else {
+      throw ScriptCallError(
+        .replyLost, "the command ran, but its reply has too many fields for a script")
+    }
+
+    return .record(fields)
   }
 
   /// An applet's reply as a script value. A whole number that a Janet number holds exactly stays

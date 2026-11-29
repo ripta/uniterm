@@ -413,7 +413,7 @@ let package = Package(
       name: "ScriptRuntimeTests",
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
-        "SourceAccess",
+        "SourceAccess", "AppletKit",
       ]),
     .testTarget(
       name: "ScriptHostTests",

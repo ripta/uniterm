@@ -350,6 +350,101 @@ if ($mode eq "script") {
     close($out);
     hello($protocol, $schema);
     serve();
+} elsif ($mode eq "burst-reads") {
+    # Makes a result of the first argument's size, then sends every read of it, a chunk apart by
+    # the second argument, before it reads a byte of stdin. It then reads the replies in any order
+    # and joins the chunks by offset. The result's byte at position p is p mod 251.
+    use MIME::Base64;
+    my ($size, $chunk, $pause, $member) = @rest;
+    read_app_hello();
+    # A fourth argument names another pane, so the commands reach the applet as a member command.
+    $own_pane = $member if defined $member;
+    hello($protocol, $schema);
+    command("make-result", {size => $size + 0});
+    my $handle;
+    while (my $line = <STDIN>) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" && exists $message->{result}{handle};
+        $handle = $message->{result}{handle};
+        last;
+    }
+    my $count = int(($size + $chunk - 1) / $chunk);
+    my %offset_of;
+    for my $index (0 .. $count - 1) {
+        $offset_of{$next_id} = $index * $chunk;
+        command("read-result", {handle => $handle, offset => $index * $chunk});
+    }
+    select(undef, undef, undef, $pause // 1.0);
+    my %pieces;
+    my $busy = 0;
+    while (scalar(keys %pieces) + $busy < $count && (my $line = <STDIN>)) {
+        my $message = $json->decode($line);
+        if ($message->{type} eq "error") { $busy++; next; }
+        next unless $message->{type} eq "reply" && exists $message->{result}{data};
+        $pieces{$message->{result}{offset}} = decode_base64($message->{result}{data});
+    }
+    my $joined = "";
+    my $position = 0;
+    my $good = 1;
+    for my $offset (sort { $a <=> $b } keys %pieces) {
+        $good = 0 if $offset != $position;
+        $joined .= $pieces{$offset};
+        $position = $offset + length($pieces{$offset});
+    }
+    my $pattern = join("", map { chr($_) } 0 .. 250);
+    my $expected = substr($pattern x (int($size / 251) + 1), 0, $size);
+    print STDERR "joined " . length($joined) . " bytes " . ($joined eq $expected && $good ? "ok" : "wrong")
+        . " busy $busy\n";
+    serve();
+} elsif ($mode eq "busy-reads") {
+    # Makes a result, then sends more reads than the app holds before it reads a byte of stdin. The
+    # offsets repeat, so a read the app refuses as busy is one it would answer if sent again. It
+    # reads every answer, counts the busy refusals, then sends each refused read again and checks
+    # that they all work.
+    use MIME::Base64;
+    my ($size, $chunk, $total) = @rest;
+    read_app_hello();
+    hello($protocol, $schema);
+    command("make-result", {size => $size + 0});
+    my $handle;
+    while (my $line = <STDIN>) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" && exists $message->{result}{handle};
+        $handle = $message->{result}{handle};
+        last;
+    }
+    my $count = int(($size + $chunk - 1) / $chunk);
+    my %offset_of;
+    for my $index (0 .. $total - 1) {
+        my $offset = ($index % $count) * $chunk;
+        $offset_of{$next_id} = $offset;
+        command("read-result", {handle => $handle, offset => $offset});
+    }
+    select(undef, undef, undef, 1.0);
+    my ($answered, $busy, $failed, @again) = (0, 0, 0);
+    while ($answered < $total && (my $line = <STDIN>)) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" || $message->{type} eq "error";
+        $answered++;
+        if ($message->{type} eq "error") {
+            if ($message->{error}{code} eq "busy") { $busy++; push @again, $offset_of{$message->{id}}; }
+            else { $failed++; }
+        }
+    }
+    print STDERR "busy $busy of $total failed $failed\n";
+    my %again_id;
+    for my $offset (@again) {
+        $again_id{$next_id} = 1;
+        command("read-result", {handle => $handle, offset => $offset});
+    }
+    my $ok = 0;
+    while ($ok < scalar(@again) && (my $line = <STDIN>)) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" || $message->{type} eq "error";
+        $ok++ if $message->{type} eq "reply" && $again_id{$message->{id}};
+    }
+    print STDERR "again $ok of " . scalar(@again) . "\n";
+    serve();
 } elsif ($mode eq "exit") {
     read_app_hello();
     hello($protocol, $schema);

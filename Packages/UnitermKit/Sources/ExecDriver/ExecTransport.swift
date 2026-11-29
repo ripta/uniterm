@@ -40,6 +40,9 @@ enum ExecTransportEvent: Sendable {
 
   case failed(ExecTransportFailure)
 
+  /// The writer took bytes off the outbound queue after the channel asked to hear of it.
+  case outboundRoom
+
   /// The child exited and its stdout reached its end. The status is the raw `waitpid` status.
   case exited(Int32)
 }
@@ -66,6 +69,7 @@ final class ExecTransport: @unchecked Sendable {
   private var inboundBytes = 0
   private var outbound: [Data] = []
   private var outboundBytes = 0
+  private var wantsRoomSignal = false
   private var closed = false
   private var leaderExited = false
   private var reaped = false
@@ -372,8 +376,22 @@ final class ExecTransport: @unchecked Sendable {
 
       state.lock()
       outboundBytes -= data.count
+
+      let tell = wantsRoomSignal
+
+      wantsRoomSignal = false
       state.unlock()
+
+      if tell { notify(.outboundRoom) }
     }
+  }
+
+  /// Asks the writer to say, once, the next time it frees room. The channel asks while it holds
+  /// reads, so a driver that drains its stdin with no event arriving still releases them.
+  func requestRoomSignal() {
+    state.lock()
+    wantsRoomSignal = true
+    state.unlock()
   }
 
   private func writeAll(_ data: Data) -> Bool {

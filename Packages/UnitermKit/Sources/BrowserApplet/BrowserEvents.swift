@@ -11,6 +11,7 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case contentProcessTerminated = "content-process-terminated"
   case dialogOpened = "dialog-opened"
   case frameAppeared = "frame-appeared"
+  case scriptFinished = "script-finished"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -18,7 +19,8 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// navigation and frame events, since they carry addresses and origins.
   ///
   /// A dialog's message is page text, so only browser script covers its event. Browser script
-  /// covers frames too, since a script cannot target a frame it cannot name.
+  /// covers frames too, since a script cannot target a frame it cannot name. It covers the event
+  /// that a run-script finished, since the event names the script's handle and result size.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -29,7 +31,9 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
       ])
     }
 
-    if powers.contains(.browserScript) { kinds.formUnion([.dialogOpened, .frameAppeared]) }
+    if powers.contains(.browserScript) {
+      kinds.formUnion([.dialogOpened, .frameAppeared, .scriptFinished])
+    }
 
     return kinds
   }

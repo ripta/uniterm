@@ -53,20 +53,17 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
-  /// Catches a sheet that describes a power this build does not have. Browser script, browser
-  /// input, browser cookies, and pane capture have no command yet, so each sheet says it grants
-  /// nothing and names none of what the kind will do. An approval made now then never covers the
-  /// commands a later build adds.
+  /// Catches a sheet that describes a power this build does not have. Browser input, browser
+  /// cookies, and pane capture have no command yet, so each sheet says it grants nothing and names
+  /// none of what the kind will do. An approval made now then never covers the commands a later
+  /// build adds.
   func testTheNewPowersEachAddAnExplanatoryLine() {
     func text(_ power: ControllerPermission) -> String {
       ControllerReviewText.summary(Self.review(requested: [power]))
     }
 
     for (power, name, later) in [
-      (
-        ControllerPermission.browserScript, "Browser script", ["signed in", "dialog", "JavaScript"]
-      ),
-      (.browserInput, "Browser input", ["click", "scroll", "keystroke"]),
+      (ControllerPermission.browserInput, "Browser input", ["click", "scroll", "keystroke"]),
       (.browserCookies, "Browser cookies", ["HttpOnly", "session"]),
       (.paneCapture, "Pane capture", ["terminal output", "PDF", "find", "earlier commands"]),
     ] {
@@ -82,6 +79,25 @@ final class ControllerReviewTextTests: XCTestCase {
 
     XCTAssertFalse(text(.paneControl).contains("Pane capture"))
     XCTAssertFalse(text(.browserRead).contains("Browser script"))
+  }
+
+  /// Catches a browser script sheet that hides what the kind unlocks. It names running JavaScript
+  /// as the signed-in user, answering dialogs, and the dialog and frame events and the frame list
+  /// that next-events and list-frames give it in place of browser read. It no longer says it grants
+  /// nothing, and the kind is at edition 1, so an approval made at edition 0 asks again.
+  func testTheBrowserScriptSheetNamesTheScriptDialogAndFrameCoverageItUnlocks() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserScript]))
+
+    for word in [
+      "JavaScript", "signed in as you", "dialogs", "dialog's message", "frames",
+      "origins", "page events", "frame list", "no browser read",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("browser-script"))
   }
 
   /// Catches a browser read sheet that names only addresses, so an approval of it looks to cover no

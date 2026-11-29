@@ -38,6 +38,23 @@ public enum ExecProtocol {
   /// frames written but not yet taken by the driver.
   public static let maxRetainedBytes = 4 << 20
 
+  /// The commands whose replies the app holds until the outbound queue has room. A read of a kept
+  /// result sends up to a chunk, so a driver that sends every read before it reads its stdin would
+  /// fill the retained bound and be ended. The app holds the read itself, and runs it when room
+  /// opens, so the handle it names resolves when the reply is sent.
+  public static let heldCommands: Set<String> = ["read-result"]
+
+  /// The room a held read needs before it runs: a chunk at the ceiling as base64, and its envelope.
+  public static let heldReadReserve = ResultLimits.live.driverChunkBytes / 3 * 4 + 4096
+
+  /// A held read runs only while the retained outbound bytes plus the reads already running stay
+  /// under this. The rest of the bound is headroom for pushed events and other replies.
+  public static let heldReadThreshold = 3 << 20
+
+  /// The most reads held for one driver. A read past it is refused with `busy`, and is safe to send
+  /// again after the driver reads its replies.
+  public static let maxHeldReads = ResultLimits.live.heldReads
+
   /// How deeply a frame's values may nest.
   public static let maxDepth = 32
 

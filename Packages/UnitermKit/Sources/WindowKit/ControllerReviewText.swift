@@ -65,7 +65,7 @@ enum ControllerReviewText {
     }
 
     if review.requested.contains(where: { $0.kindName == "browser-script" }) {
-      lines.append(grantsNothingYet("Browser script"))
+      lines.append(browserScriptRunsInPages)
     }
 
     if review.requested.contains(where: { $0.kindName == "browser-input" }) {
@@ -218,7 +218,16 @@ enum ControllerReviewText {
     + "redirects, failures, a page process that stopped, and the frames a page embeds, with their "
     + "origins. An address may carry a token."
 
-  /// What a review that asks for browser script, browser input, browser cookies, or pane capture says
+  /// What a review that asks for browser script says. The script runs as the user is signed in. The
+  /// kind also covers the events that carry a dialog's message and the frames a page embeds, since
+  /// next-events and list-frames take it in place of browser read.
+  static let browserScriptRunsInPages =
+    "Browser script runs JavaScript in the tabs it opened. It can read and change anything a page "
+    + "shows, signed in as you. It answers a page's dialogs. It also sees each dialog's message, "
+    + "and the frames a page embeds with their origins, through page events and the frame list, "
+    + "even with no browser read."
+
+  /// What a review that asks for browser input, browser cookies, or pane capture says
   /// in a build with no command that uses it. The sheet names no power the build lacks, so an
   /// approval made now never covers the commands a later build adds. The milestone that builds a
   /// kind's commands moves its edition and gives its sheet the full text.

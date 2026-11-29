@@ -273,6 +273,7 @@ enum {
 #define MAX_ID 9007199254740991.0
 #define MAX_VALUE_DEPTH 8
 #define MAX_VALUE_STRING 4096
+#define MAX_VALUE_BYTES (56 * 1024)
 #define MAX_VALUE_KEY 32
 #define MAX_VALUE_FIELDS 64
 #define MAX_JSON_DEPTH 16
@@ -550,6 +551,20 @@ static int skip_value(const uint8_t **cursor, const uint8_t *end, int depth) {
         return 1;
     }
 
+    case 8: {
+        if (end - *cursor < 4) return 0;
+
+        uint32_t length = 0;
+
+        for (int step = 0; step < 4; step++) length = (length << 8) | *(*cursor)++;
+
+        if (length > MAX_VALUE_BYTES || (size_t)(end - *cursor) < length) return 0;
+
+        *cursor += length;
+
+        return 1;
+    }
+
     case 5: {
         if (end - *cursor < 2) return 0;
 
@@ -651,6 +666,18 @@ static Janet decode_value(const uint8_t **cursor) {
         return text;
     }
 
+    case 8: {
+        uint32_t length = 0;
+
+        for (int step = 0; step < 4; step++) length = (length << 8) | *(*cursor)++;
+
+        Janet bytes = janet_wrap_string(janet_string(*cursor, (int32_t)length));
+
+        *cursor += length;
+
+        return bytes;
+    }
+
     case 5: {
         uint32_t count = ((uint32_t)(*cursor)[0] << 8) | (*cursor)[1];
 
@@ -722,7 +749,7 @@ static int call_interrupted;
  * a value: its first byte is 1 when text follows and 0 when there is none, and the text is
  * returned as a string of any length the frame holds.
  */
-static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
+static Janet invoke_reply_inner(JanetBuffer *request, int structured, int raw) {
     const uniterm_host *host = active_host;
 
     if (host == NULL || host->call == NULL) janet_panic("this function is not available");
@@ -795,6 +822,56 @@ static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
     free(reply);
 
     return value;
+}
+
+/*
+ * Result handles a browser helper owns until it hands the value back. A helper that makes a handle
+ * and waits on it registers the handle here. When an interrupt cuts the form short, the shim sends
+ * the discard the helper's own cleanup would have, since Janet pauses an interrupted fiber and runs
+ * no cleanup. A handle the script holds by name from an earlier form is never here, because each form
+ * starts with the table empty.
+ */
+#define MAX_GUARDS 8
+
+typedef struct guarded_handle {
+    Janet tab;
+    Janet handle;
+} guarded_handle;
+
+static guarded_handle guards[MAX_GUARDS];
+static int guard_count;
+
+static void guard_reset(void) {
+    for (int index = 0; index < guard_count; index++) {
+        janet_gcunroot(guards[index].tab);
+        janet_gcunroot(guards[index].handle);
+    }
+
+    guard_count = 0;
+}
+
+static void release_guards_if_interrupted(void);
+
+static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
+    if (guard_count == 0) return invoke_reply_inner(request, structured, raw);
+
+    JanetTryState state;
+    Janet result = janet_wrap_nil();
+
+    if (janet_try(&state) == JANET_SIGNAL_OK) {
+        result = invoke_reply_inner(request, structured, raw);
+        janet_restore(&state);
+    } else {
+        Janet failure = state.payload;
+
+        janet_restore(&state);
+        release_guards_if_interrupted();
+        janet_panicv(failure);
+    }
+
+    release_guards_if_interrupted();
+
+    return result;
 }
 
 static Janet invoke_call(JanetBuffer *request, int structured) {
@@ -1759,6 +1836,92 @@ static Janet cfun_ask(int32_t argc, Janet *argv) {
     return form_result(result);
 }
 
+
+/* Sends the discard for one guarded handle, and swallows a failure, since the form is stopping. */
+static void send_guard_discard(Janet tab, Janet handle) {
+    JanetTryState state;
+
+    if (janet_try(&state) == JANET_SIGNAL_OK) {
+        json_context context = {"the handle", 256, 1};
+        JanetBuffer *json = janet_buffer(48);
+
+        janet_buffer_push_cstring(json, "{\"handle\":");
+        json_value(json, handle, 0, &context);
+        janet_buffer_push_u8(json, '}');
+
+        JanetBuffer *request = janet_buffer(json->count + 128);
+
+        put_u16(request, CALL_SEND_COMMAND);
+        put_target(request, tab);
+        put_text(request, janet_cstring("browser"));
+        put_u32(request, 0);
+        put_u32(request, 0);
+        put_text(request, janet_cstring("discard-result"));
+        put_u32(request, (uint32_t)json->count);
+        janet_buffer_push_bytes(request, json->data, json->count);
+        invoke_call(request, 1);
+    }
+
+    janet_restore(&state);
+}
+
+/* After a call, frees every guarded handle when an interrupt is waiting or cut the call short. */
+static void release_guards_if_interrupted(void) {
+    if (guard_count == 0) return;
+    if (!call_interrupted && !uniterm_janet_interrupt_pending()) return;
+
+    guarded_handle held[MAX_GUARDS];
+    int count = guard_count;
+
+    memcpy(held, guards, sizeof(held[0]) * (size_t)count);
+    guard_count = 0;
+
+    for (int index = 0; index < count; index++) send_guard_discard(held[index].tab, held[index].handle);
+
+    for (int index = 0; index < count; index++) {
+        janet_gcunroot(held[index].tab);
+        janet_gcunroot(held[index].handle);
+    }
+}
+
+static Janet cfun_guard_handle(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+
+    if (!janet_checktypes(argv[1], JANET_TFLAG_STRING)) janet_panic("the handle must be a string");
+    if (guard_count >= MAX_GUARDS) janet_panic("too many handles are guarded at once");
+
+    janet_gcroot(argv[0]);
+    janet_gcroot(argv[1]);
+    guards[guard_count].tab = argv[0];
+    guards[guard_count].handle = argv[1];
+    guard_count++;
+
+    return janet_wrap_nil();
+}
+
+static Janet cfun_unguard_handle(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    for (int index = 0; index < guard_count; index++) {
+        if (!janet_equals(guards[index].handle, argv[0])) continue;
+
+        janet_gcunroot(guards[index].tab);
+        janet_gcunroot(guards[index].handle);
+
+        for (int next = index; next + 1 < guard_count; next++) guards[next] = guards[next + 1];
+
+        guard_count--;
+        break;
+    }
+
+    return janet_wrap_nil();
+}
+
+static const JanetReg browser_internal_cfuns[] = {
+    {"guard-handle", cfun_guard_handle, "(guard-handle tab handle)\n\nFor the browser helpers."},
+    {"unguard-handle", cfun_unguard_handle, "(unguard-handle handle)\n\nFor the browser helpers."},
+    {NULL, NULL, NULL}};
+
 static const JanetReg uniterm_cfuns[] = {
     {"api-version", cfun_api_version,
      "(uniterm/api-version)\n\nThe version of the host API. It stays 0 until uniterm's "
@@ -2001,7 +2164,7 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
  * does, so a helper holds no host access of its own.
  */
 static const char *const browser_helper_names[] = {"capabilities", "events", "wait-for",
-                                                    "each-event"};
+                                                    "each-event", "run-script", "await-result"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2027,6 +2190,7 @@ static const char browser_helper_source[] =
     "  (def reply\n"
     "    (send-command (reader :tab) :browser [0 0] :next-events\n"
     "                  {:cursor (reader :cursor) :timeout-ms timeout}))\n"
+    "  (when (nil? reply) (failure :interrupted \"the wait was interrupted\"))\n"
     "  (array/concat (reader :queue) (reply :events))\n"
     "  (put reader :cursor (reply :cursor))\n"
     "  (def dropped (reply :dropped))\n"
@@ -2036,14 +2200,14 @@ static const char browser_helper_source[] =
     "      (failure :dropped (string dropped \" page events were dropped before they were read\")\n"
     "               :dropped dropped))))\n"
     "\n"
-    "(defn- take-event [reader kind on-dialog]\n"
+    "(defn- take-matching [reader accept? on-dialog]\n"
     "  (def queue (reader :queue))\n"
     "  (var found nil)\n"
     "  (var index 0)\n"
     "  (while (and (nil? found) (< index (length queue)))\n"
     "    (def event (queue index))\n"
     "    (cond\n"
-    "      (= (event :kind) kind)\n"
+    "      (accept? event)\n"
     "      (do (array/remove queue index) (set found event))\n"
     "\n"
     "      (= (event :kind) \"dialog-opened\")\n"
@@ -2055,6 +2219,9 @@ static const char browser_helper_source[] =
     "\n"
     "      (++ index)))\n"
     "  found)\n"
+    "\n"
+    "(defn- take-event [reader kind on-dialog]\n"
+    "  (take-matching reader |(= ($ :kind) kind) on-dialog))\n"
     "\n"
     "(defn events\n"
     "  \"(browser/events pane tab &named :cursor)\n"
@@ -2115,6 +2282,84 @@ static const char browser_helper_source[] =
     "          (when (or (= (handler event) :stop) (and stop-on (= (event :kind) (string stop-on))))\n"
     "            (set outcome :stopped))))))\n"
     "  outcome)\n"
+    "\n"
+    "(defn- parse-one [text]\n"
+    "  (def p (parser/new))\n"
+    "  (def [consumed] (protect (do (parser/consume p text) (parser/consume p \"\\n\"))))\n"
+    "  (unless (and consumed (= (parser/status p) :root))\n"
+    "    (failure :malformed \"the result is not one complete form\"))\n"
+    "  (unless (parser/has-more p)\n"
+    "    (failure :malformed \"the result holds no form\"))\n"
+    "  (def value (parser/produce p))\n"
+    "  (when (parser/has-more p)\n"
+    "    (failure :malformed \"the result holds more than one form\"))\n"
+    "  value)\n"
+    "\n"
+    "(defn- discard [tab handle]\n"
+    "  (protect (send-command tab :browser [0 0] :discard-result {:handle handle})))\n"
+    "\n"
+    "(defn- read-whole [tab handle]\n"
+    "  (def out @\"\")\n"
+    "  (var offset 0)\n"
+    "  (var done false)\n"
+    "  (while (not done)\n"
+    "    (def chunk (send-command tab :browser [0 0] :read-result {:handle handle :offset offset}))\n"
+    "    (when (chunk :pending)\n"
+    "      (failure :malformed \"the result was not finished when it was read\"))\n"
+    "    (when (chunk :error)\n"
+    "      (failure :script (get-in chunk [:error :message] \"the script failed\") :error (chunk :error)))\n"
+    "    (def data (chunk :data))\n"
+    "    (if (zero? (length data))\n"
+    "      (set done true)\n"
+    "      (do\n"
+    "        (buffer/push out data)\n"
+    "        (set offset (+ offset (length data))))))\n"
+    "  (string out))\n"
+    "\n"
+    "(defn run-script\n"
+    "  \"(browser/run-script tab source &named :arguments :frame :world)\n"
+    "\n"
+    "Runs JavaScript in a tab this script opened, and returns the handle the result is read under.\n"
+    "\n"
+    "The source is the body of an async function. :arguments is a struct of named values the source can use. :frame names a frame from list-frames. :world is :isolated, the default, or :page.\n"
+    "\n"
+    "A handle made here belongs to the form that made it until the form ends. A Ctrl-C that stops the form while it waits frees a handle no later form holds. Pass it to await-result, or discard it with discard-result.\"\n"
+    "  [tab source &named arguments frame world]\n"
+    "  (def body @{:source source})\n"
+    "  (when arguments (put body :arguments arguments))\n"
+    "  (when frame (put body :frame frame))\n"
+    "  (when world (put body :world world))\n"
+    "  (def handle ((send-command tab :browser [0 0] :run-script body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn await-result\n"
+    "  \"(browser/await-result reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Waits up to deadline milliseconds for the result behind a handle, reads every chunk, and returns the whole value. The handle is discarded on every way out.\n"
+    "\n"
+    "The text is read with a parser that takes exactly one complete form and never evaluates it. An object arrives as a struct with string keys, a JavaScript null as :null, and NaN and the infinities as the strings \\\"NaN\\\", \\\"Infinity\\\", and \\\"-Infinity\\\".\n"
+    "\n"
+    "A script that threw, or whose result was refused, raises a :script failure that carries the :error. A dialog that opens while waiting goes to :on-dialog, and with no handler raises a :dialog failure. Events dropped while waiting go to :on-drop, and with no handler are not an error, since the result outlives the event.\n"
+    "\n"
+    "A deadline that passes raises a :timeout failure. A controller without browser script raises a :hidden-kind failure at once.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (def tab (reader :tab))\n"
+    "  (defer (do (unguard-handle handle) (discard tab handle))\n"
+    "    (unless (find |(= $ \"script-finished\") (reader :kinds))\n"
+    "      (failure :hidden-kind \"this controller's permissions do not show script-finished events\"))\n"
+    "    (def limit (+ (os/clock) (/ deadline 1000)))\n"
+    "    (def finished? |(and (= ($ :kind) \"script-finished\") (= ($ :handle) handle)))\n"
+    "    (var found (take-matching reader finished? on-dialog))\n"
+    "    (var lost false)\n"
+    "    (def noted-drop (or on-drop (fn [n] (set lost true))))\n"
+    "    (while (and (nil? found) (not lost))\n"
+    "      (def left (millis-left limit))\n"
+    "      (when (<= left 0) (failure :timeout (string \"no result came in \" deadline \" ms\")))\n"
+    "      (fetch reader (min longest-wait left) noted-drop)\n"
+    "      (set found (take-matching reader finished? on-dialog)))\n"
+    "    (parse-one (read-whole tab handle))))\n"
+    "\n"
     "\n";
 
 static void register_browser_module(JanetTable *env, JanetTable *uniterm_module) {
@@ -2128,6 +2373,7 @@ static void register_browser_module(JanetTable *env, JanetTable *uniterm_module)
     scope->proto = env;
     janet_table_put(scope, janet_csymbolv("send-command"),
                     janet_table_get(uniterm_module, janet_csymbolv("send-command")));
+    janet_cfuns(scope, NULL, browser_internal_cfuns);
 
     if (helper_gc_stress) janet_collect();
 
@@ -2817,6 +3063,7 @@ static uniterm_script_status run_entry(const uniterm_host *host, const char *nam
         }
 
         evaluating = 1;
+        guard_reset();
 
         if (installed) __atomic_store_n(&interrupt_evaluating, 1, __ATOMIC_SEQ_CST);
 
@@ -2920,6 +3167,7 @@ static int repl_run_form(JanetTable *env, Janet form, JanetString where, size_t 
     janet_gcroot(janet_wrap_fiber(fiber));
 
     repl_report_running(repl, 1);
+    guard_reset();
     __atomic_store_n(&interrupt_evaluating, 1, __ATOMIC_SEQ_CST);
 
     JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);

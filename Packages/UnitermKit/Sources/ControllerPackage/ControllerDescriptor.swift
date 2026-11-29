@@ -137,7 +137,9 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 ///
 /// A kind's edition moves in the milestone that adds a part to its meaning, so a review names only
 /// what the build grants and an older approval asks again before it covers the new part. Browser
-/// read is at edition 1, since page events and frames joined it. Every other kind is at edition 0.
+/// read and browser script are at edition 1, since page events and frames joined the first, and
+/// running script, answering dialogs, and the events and frames they unlock joined the second. Every
+/// other kind is at edition 0.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 
@@ -149,7 +151,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   public static let current = ControllerPermissionEditions([
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 0, "browser-read": 1,
-    "browser-script": 0, "browser-input": 0, "browser-cookies": 0, "pane-capture": 0,
+    "browser-script": 1, "browser-input": 0, "browser-cookies": 0, "pane-capture": 0,
     "ask-user": 0,
   ])
 
@@ -158,7 +160,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   /// an applet's own table already names the kind. The milestone that builds a kind's commands
   /// moves its edition, gives it full review text, and takes it out of this set.
   public static let grantingNothing: Set<String> = [
-    "browser-script", "browser-input", "browser-cookies", "pane-capture",
+    "browser-input", "browser-cookies", "pane-capture",
   ]
 
   /// The kind's edition, or nil when this build does not know the kind.

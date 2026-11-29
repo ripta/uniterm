@@ -16,6 +16,15 @@ enum ControllerWorld {
 /// posts both to its message handler, and WebKit attributes the post to the frame it came from.
 /// The token never leaves the controller world.
 ///
+/// A second value, the secret, never leaves the reporter's own closure, so no other frame can read
+/// it. A report that retires a frame or links a child must carry the secret the frame announced
+/// itself with. Controller code in a same-origin frame can read another frame's token. The secret
+/// stops it from retiring that frame or speaking for it, and it can announce only a document of its
+/// own.
+///
+/// A controller-world run-script reads the token from the controller world's own `window`, to check
+/// inside its call that the frame still holds the document it was aimed at.
+///
 /// A subframe's reporter also posts its nonce, alone, to its parent window. The parent's reporter
 /// accepts a nonce only when the message's source is one of the parent's own direct child windows,
 /// and reports it under its own token. uniterm joins the two reports, so the child's parent is the
@@ -55,6 +64,8 @@ enum FrameReporter {
       }
       var token = random();
       var nonce = random();
+      var secret = random();
+      window.unitermFrameToken = token;
       var live = true;
       var waiting = [];
       var counts = [];
@@ -70,13 +81,13 @@ enum FrameReporter {
         return found === undefined ? -1 : found;
       }
       function announce(again) {
-        handler.postMessage({ t: 'doc', token: token, nonce: nonce, again: again });
+        handler.postMessage({ t: 'doc', token: token, secret: secret, nonce: nonce, again: again });
         if (window.parent !== window) {
           try { window.parent.postMessage({ uniterm: nonce }, '*'); } catch (error) {}
         }
       }
       function link(value) {
-        handler.postMessage({ t: 'link', token: token, link: value });
+        handler.postMessage({ t: 'link', token: token, secret: secret, link: value });
       }
       announce(false);
       window.addEventListener('message', function (event) {
@@ -95,7 +106,7 @@ enum FrameReporter {
       }, true);
       window.addEventListener('pagehide', function () {
         live = false;
-        handler.postMessage({ t: 'gone', token: token });
+        handler.postMessage({ t: 'gone', token: token, secret: secret });
       });
       window.addEventListener('pageshow', function (event) {
         if (!event.persisted || live) { return; }
@@ -107,13 +118,14 @@ enum FrameReporter {
     })();
     """
 
+  /// Adds the reporter's message handler. The script itself is the user-script owner's.
   @MainActor
-  static func install(in controller: WKUserContentController, handler: any WKScriptMessageHandler) {
+  static func install(
+    in controller: WKUserContentController, handler: any WKScriptMessageHandler,
+    scripts: TabUserScripts
+  ) {
     controller.add(handler, contentWorld: ControllerWorld.world, name: handlerName)
-    controller.addUserScript(
-      WKUserScript(
-        source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false,
-        in: ControllerWorld.world))
+    scripts.setFrameReporter(true)
   }
 }
 
@@ -141,6 +153,7 @@ final class BrowserFrameTable {
   struct Frame {
     let id: String
     let token: String
+    let secret: String
     let nonce: String
     let origin: String
     var parent: String?
@@ -158,9 +171,19 @@ final class BrowserFrameTable {
   /// oldest waiting ones, which are never announced.
   static let waitingCapacity = 1024
 
-  /// Set while the tab belongs to a controller. A table with no owner keeps nothing, so a page the
-  /// user browses grows no table.
+  /// Set while the tab belongs to a controller. A table with no owner keeps no frame list, so a
+  /// page the user browses grows no table.
   var isRecording = false
+
+  /// The token of the main document on screen, which a reporter announced. It is kept even when no
+  /// controller owns the tab, since a scripted page keeps a marker after its run ends, and the
+  /// marker follows the document. A same-document navigation never changes it, and a page restored
+  /// from the back-forward cache announces the same token again.
+  private(set) var mainToken: String?
+  private var mainSecret: String?
+
+  /// Told when a main document announces itself, new or restored.
+  var onMainDocument: ((String) -> Void)?
 
   /// Told of each frame once its parent is known, or at once for a main frame.
   var onAppeared: ((Frame) -> Void)?
@@ -177,23 +200,40 @@ final class BrowserFrameTable {
 
   /// A report from a document's reporter. Anything that is not a well-formed report is dropped.
   func receive(_ body: Any, from info: WKFrameInfo) {
-    guard isRecording, let report = body as? [String: Any], let kind = report["t"] as? String,
+    guard let report = body as? [String: Any], let kind = report["t"] as? String,
       let token = report["token"] as? String, Self.isToken(token)
     else { return }
+
+    guard let secret = report["secret"] as? String, Self.isToken(secret) else { return }
+
+    if info.isMainFrame {
+      if kind == "doc", let nonce = report["nonce"] as? String, Self.isToken(nonce) {
+        mainToken = token
+        mainSecret = secret
+        onMainDocument?(token)
+      } else if kind == "gone", token == mainToken, secret == mainSecret {
+        mainToken = nil
+        mainSecret = nil
+      }
+    }
+
+    guard isRecording else { return }
 
     switch kind {
     case "doc":
       guard let nonce = report["nonce"] as? String, Self.isToken(nonce) else { return }
 
-      add(token: token, nonce: nonce, info: info, restored: report["again"] as? Bool == true)
+      add(
+        token: token, secret: secret, nonce: nonce, info: info,
+        restored: report["again"] as? Bool == true)
 
     case "link":
       guard let link = report["link"] as? String, Self.isToken(link) else { return }
 
-      attach(link: link, toFrameWith: token, reportedBy: info)
+      attach(link: link, toFrameWith: token, secret: secret, reportedBy: info)
 
     case "gone":
-      frames.removeAll { $0.token == token }
+      frames.removeAll { $0.token == token && $0.secret == secret }
 
     default:
       return
@@ -205,7 +245,9 @@ final class BrowserFrameTable {
       && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
   }
 
-  private func add(token: String, nonce: String, info: WKFrameInfo, restored: Bool) {
+  private func add(
+    token: String, secret: String, nonce: String, info: WKFrameInfo, restored: Bool
+  ) {
     guard !frames.contains(where: { $0.token == token }) else { return }
 
     // A restored page reports its frames in no fixed order, so a main frame that is restored
@@ -215,7 +257,8 @@ final class BrowserFrameTable {
     serial += 1
 
     let frame = Frame(
-      id: "f\(serial)", token: token, nonce: nonce, origin: Self.origin(of: info), parent: nil,
+      id: "f\(serial)", token: token, secret: secret, nonce: nonce, origin: Self.origin(of: info),
+      parent: nil,
       isMain: info.isMainFrame, info: info)
 
     frames.append(frame)
@@ -229,8 +272,10 @@ final class BrowserFrameTable {
     }
   }
 
-  private func attach(link: String, toFrameWith parentToken: String, reportedBy info: WKFrameInfo) {
-    guard let parent = frames.first(where: { $0.token == parentToken }),
+  private func attach(
+    link: String, toFrameWith parentToken: String, secret: String, reportedBy info: WKFrameInfo
+  ) {
+    guard let parent = frames.first(where: { $0.token == parentToken && $0.secret == secret }),
       let index = frames.firstIndex(where: { $0.nonce == link && $0.parent == nil && !$0.isMain }),
       frames[index].id != parent.id
     else { return }

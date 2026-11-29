@@ -119,7 +119,7 @@ caller as an error.
 Decision: each controller tab keeps a bounded buffer of page events. A script reads it with a cursor.
 
 - The events are navigation started, committed, finished, and failed, plus server redirect, web content process
-  terminated, dialog opened, and frame appeared, per "Frames".
+  terminated, dialog opened, frame appeared, per "Frames", and script finished, per "Commands that wait".
 - A next-events command takes a tab, a cursor, and a timeout. It replies when events past the cursor exist or the
   timeout passes. The reply carries the events, the new cursor, and how many events were dropped since the cursor.
   With no cursor it answers at once with the buffer's newest position and no events, so a reader starts from now. The
@@ -168,7 +168,10 @@ Rationale: typed arguments rule out injection through string building. Awaiting 
 
 Decision: a script with browser script answers alert, confirm, and prompt dialogs in its tabs.
 
-- A dialog opening appears as a page event. An answer-dialog command accepts, dismisses, or supplies prompt text.
+- A dialog opening appears as a page event. An answer-dialog command accepts, dismisses, or supplies prompt text. A
+  dialog the browser dismissed at once, over the held limit or after the user stopped the page's dialogs, carries
+  `answered`, and answering it is an error. The dialog's card says a controller drives the tab, when the tab's run
+  holds browser script. Amended 2026-11-29; see Decision Log.
 - Waiting for the answer never blocks the main thread, per ADR-08. WebKit's completion handler is held, as
   `PageDialog` already holds it.
 - A tab that is not selected holds back the user's view of its dialogs until it is selected. The script may still
@@ -232,6 +235,9 @@ holds that document. Main frame only is the fallback if WebKit cannot target a h
 - The same script makes a random token for its document and keeps it in the controller world, where page script
   cannot read or change it. The report carries the token, and uniterm records it with the ID. Controller code can
   post a report too, but WebKit attributes it to the frame it came from, so it can change only that frame's own token.
+  Each reporter also keeps a secret in its own closure, which no other frame can read. A report that retires a frame
+  or links a child must carry it. Controller code in a same-origin frame can read another frame's token, and the
+  secret stops it from retiring that frame or speaking for it. Amended 2026-11-29; see Decision Log.
 - An ID names one document in one frame. A new document in the same iframe gets a new ID. For a controller-world run,
   the old ID is stale.
 - A subframe's reporter also posts a link nonce, which is not its token, to its parent window. The parent's reporter
@@ -693,7 +699,10 @@ post-result page count the same from either source.
 - At run start uniterm records which scripted-site data records already hold a service worker registration. At run
   end it removes registrations from sites that had none. A record covers a whole site, so a registration added on
   one host of a site that already had one survives. A registration the user's own tab added during the run is
-  removed too. Changes to other site storage stay, as an accepted risk.
+  removed too. Changes to other site storage stay, as an accepted risk. The scripted sites are the host of every
+  document a scripted tab loads during the run. The end reads the store once and removes exactly the records it read,
+  under a five second bound. A removal that has not finished by then, as one cannot at quit, is logged as not done.
+  Amended 2026-11-29; see Decision Log.
 - The rebuild waits only for an open dialog, since a dialog stops page JavaScript. While it waits, the tab shows the
   marker. Other open questions, such as a download, an external app, or a resend, are answered no by the rebuild, as
   recovery from a content process loss already does.
@@ -750,10 +759,14 @@ text form. Janet callers get Janet data notation, and exec drivers get JSON. (au
   which a ScriptValue string would cut or refuse.
 - Images and PDFs are their raw bytes.
 - `await-result` joins a Janet caller's chunks and reads the text with a parser that requires exactly one complete
-  form. It never calls `eval` or `unmarshal`.
+  form. It never calls `eval` or `unmarshal`. It uses the parser object and checks the parser's state, since core
+  `parse` returns the first form of a longer text. Amended 2026-11-29; see Decision Log.
 - The mapping from a JavaScript value is fixed. Object keys are always strings. JS `null` is `:null` in Janet and
   `null` in JSON, since a Janet struct drops a nil value. NaN and the infinities are the strings `"NaN"`,
-  `"Infinity"`, and `"-Infinity"`. A Date is an ISO 8601 string in UTC.
+  `"Infinity"`, and `"-Infinity"`. A Date is an ISO 8601 string in UTC. `undefined` is `null`, and an object field
+  that holds `undefined`, a function, or a symbol is left out. A lone surrogate is U+FFFD. A function, a symbol, a
+  big integer, a DOM node, and an object that contains itself are refused. Janet's reader drops the sign of a negative
+  zero. Amended 2026-11-29; see Decision Log.
 - The app's serializer enforces the bounds that ScriptValue's limits enforced before: the per-result byte cap, and a
   nesting cap that is the same for both forms. A result past either is refused with a structured error.
 - A handle reads in the form of the caller kind that made it. The byte size, the cap, and the offsets count that form.
@@ -957,7 +970,8 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 - The per-run event byte budget holds across all of a run's tabs
 - List-frames and frame-appeared are refused or hidden for a caller without the grown browser read or browser script
 - A run holding only browser script, whose review text says this build grants nothing, gets no events or frames from
-  the window. Amended 2026-11-29; see Decision Log.
+  the window. M3 reverses this, since browser script holds power from edition 1. Amended 2026-11-29; see Decision
+  Log.
 - A packaged `uniterm/browser.janet` file cannot shadow the built-in module
 - A full buffer drops its oldest events, and the next reply reports how many
 - A flood of events, such as a page that creates a thousand iframes, never pushes a reply past the reply cap and never
@@ -1033,9 +1047,9 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
 ### M3: Page JavaScript and dialogs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 - A held `WKFrameInfo` still targets its frame later, including a cross-origin frame, or the result is recorded and
   run-script goes main frame only
@@ -1133,6 +1147,85 @@ Amended 2026-11-28; see Decision Log.
   dialogs, and reading and changing the page signed in as the user. An approval made at edition 0 asks the user again
   before it covers them. The kind starts to hold command power, which it did not at edition 0. Amended 2026-11-29; see
   Decision Log.
+
+**As built:**
+
+- The byte carrier and the handles are shared applet-contract pieces, so UTERM-054 M5 and UTERM-055 M1 reuse them. An
+  applet reply may carry named byte fields beside its JSON object. A script receives each as an immutable string,
+  through a new byte value on ScriptWire that holds up to 56 KiB. An exec driver receives the same bytes as a base64
+  string in the same field. Dispatch has a second submit for a caller that reads bytes as bytes, and the existing one
+  flattens them. A command now carries whether a script or an exec driver sent it, since a result is kept in the
+  form its caller reads.
+- A per-applet result store keeps each result under a handle, outside the event buffer. A slot belongs to one grant,
+  one tab, and one kind of caller. A tab holds 16 handles. A result keeps at most 16 MiB, and a run 32 MiB. A chunk is
+  at most 48 KiB for a script and 512 KiB for a driver. Read-result answers a chunk as `data` and `offset`, which is
+  exactly the key pair UTERM-055 settles for the exec wire, and the end of a result is an empty chunk. An unfinished
+  handle answers `pending`, and a failed one answers the error. A read does not free the slot. PDF, find, and cookie
+  work does not exist yet, so the check that their handles count toward the cap is met by the store's test with a
+  second kind of work. M4 and M5 reserve their handles in the same store and name the permission each handle is read
+  under.
+- Run-script wraps the script's body in the page's own call. The wrapper checks the frame first, and then copies the
+  result into JSON text and returns that string, so WebKit never converts an object the page built. A spike showed
+  that WebKit's own conversion of a result that contains itself crashes the app. Review showed that a copy which calls
+  page globals, or trusts a Date by its string tag, can be made to hand a page object back. The copier now runs from
+  builtins captured before any page script. A page-world call finds it under a random name that a document-start user
+  script defined as neither writable nor configurable, and an isolated call builds it in its own world. It accepts a
+  Date only by the engine's brand check, writes only strings it built, and reads page objects only through the captured
+  builtins. The text is parsed and written off the main thread. A result is written in Janet notation for a script and
+  JSON for a driver. Beyond the stated mapping, `undefined` is null, a field holding `undefined`, a function, or a
+  symbol is left out, a lone surrogate is U+FFFD, and a function, a symbol, a big integer, and a DOM node are refused.
+  Doubles round-trip exactly through Janet's reader, except negative zero, which that reader reads as zero.
+- A spike with a same-origin and a cross-origin frame showed that a held frame object still targets its frame, so
+  frames stay in. It also showed two things the text had not. A frame object kept from an older document still reaches
+  the frame, now holding a newer document, so the in-call token check is what protects. And frame objects have no
+  usable identity, since two objects from one frame are neither identical nor equal. Reports therefore cannot be
+  bound to a frame by its object. Each reporter keeps a secret in its own closure, and a report that retires a frame
+  or links a child must carry it. See the Decision Log.
+- A controller-world run checks the token the frame reporter keeps in that world. A page-world run checks
+  `location.origin`, which the page cannot override, and refuses an opaque origin at once. A call chooses one of two
+  worlds. Argument names must be plain identifiers and may not start with uniterm's own prefix.
+- One owner keeps each tab's user-script list, and rebuilds it in the fixed order. Removing the unsent-input
+  tracker's scripts now leaves the others in place. The frame reporter exposes its token to the controller world.
+  Injections survive a rebuild while the run is live, and the run's end removes them before any rebuild.
+- Dialogs: answer-dialog accepts, dismisses, or supplies prompt text. A dialog the browser dismissed at once reports
+  `answered`, and answering it is an error, as is answering one the user answered first. The card says a controller
+  drives the tab when the tab's owner holds browser script. The card ignores a press that began on an earlier
+  dialog, and a repeated key. The press guard is proved on the card, since AppKit runs the mouse's tracking loop.
+- Run end rebuilds each tab a run scripted, after removing the run's injections, results, and new workers. A tab is
+  scripted when any of its documents was, even one it left, since the back-forward cache can bring it back. A tab
+  holding unsent input or a post result is spared and marked. The marker follows the main document by the token its
+  reporter made, so a same-document navigation keeps it and a page restored from the cache brings it back. A post
+  result's page counts as scripted for this. A pop-up opened by a scripted page belongs to the same run. A rebuild
+  that finds a dialog waits for its answer, and the answer rebuilds the tab with the old view gone first, so the page's
+  next request never reaches the server. "Rebuild Tab" returns at once and asks the unsent-input question in a task.
+  A fresh view takes the focus back. A scripted page in the back-forward cache is gone after the rebuild, and session
+  storage does not survive it. A download, external-app, or resend question open at run end is answered no by the
+  rebuild's own replacement of the view, which recovery from a lost process already does. No test opens each of the
+  three.
+- Service workers: the run-start record is fetched when a run's first script or injection arrives, and that script waits
+  for it. At run end the store is read once, and exactly the records read that the record lacked, on a site a scripted
+  tab loaded a document from during the run, are removed. The removal is bounded at five seconds. A removal not done by
+  then is logged as not done, which is what quit leaves, since it cannot wait. A browser store with no identifier
+  reports no registration records, so the worker tests use a persistent store under a throwaway identifier.
+- The exec hold keys on the command name `read-result`, so it covers a driver's own pane and a member pane, which is
+  the path a browser takes. A held read runs when the outbound queue has room for a full chunk under a 3 MiB threshold.
+  The writer's own signal wakes held reads, with no event needed. A read past 80 held reads is refused as `busy`,
+  and the driver is not ended. Revocation fails every held read. UTERM-055 M1 routes its capture reads through the same
+  hold, and raises the count to cover its pool.
+- Browser script is at edition 1, leaves the set of kinds that grant nothing, and holds command power. Its sheet names
+  running JavaScript as the signed-in user, answering dialogs, and the dialog and frame events and the frame list that
+  next-events and list-frames give it in place of browser read. The capabilities reply names run-script,
+  inject-script, and dialogs. Its display text, which the controllers window shows, names the same coverage as the
+  sheet. The `await-result` helper joins chunks and reads exactly one form with the parser object, since core `parse`
+  ignores a second form. A `run-script` helper returns the handle. A handle a form's `run-script` made, and has not
+  yet been returned to the script's own bindings, is guarded in the shim. When an interrupt is waiting after a call,
+  the shim sends the discard that the interrupted fiber's cleanup would have sent, since Janet pauses such a fiber and
+  runs no cleanup. Each form and each run starts with no guarded handle, so a handle an earlier form made is never
+  freed by a later interrupt.
+- The UI classes reached are `ControllerConsentUITests`, `BrowserRemoteUITests`, `BrowserUITests`, and
+  `MarkerUITests`. No UI test shows the dialog card with a controller note, or the browser script sheet, so neither
+  was seen on screen.
+- See the Decision Log entry of 2026-11-29 from M3 for the amendments.
 
 ### M4: Capture and page settings
 
@@ -1615,6 +1708,55 @@ Amended 2026-11-27; see Decision Log.
   - Honored "Widened browser read and browser navigation", which the user decided. Browser read moved to edition 1 in
     this milestone, with a sheet that names what it grants now. The Pending override on that decision still stands, and
     this build follows the decision's text.
+
+- 2026-11-29: From M3. (autonomous)
+  - Amended "Frames". Its bullet said "Controller code can post a report too, but WebKit attributes it to the frame it
+    came from, so it can change only that frame's own token." A frame object has no identity across messages, and
+    controller-world code in a same-origin frame can read another frame's token, so the attribution does not stop it
+    from retiring that frame. Each reporter now keeps a secret in its own closure, and a report that retires a frame or
+    links a child must carry it. (autonomous)
+  - Amended "Result encoding". The mapping bullet gained that `undefined` is null, that a field holding `undefined`, a
+    function, or a symbol is left out, that a lone surrogate is U+FFFD, and that a function, a symbol, a big integer, a
+    DOM node, and a cyclic object are refused. A spike showed that WebKit's own conversion of a cyclic result crashes the
+    app, so the script's body runs in a wrapper that copies the result into JSON text first, with builtins captured
+    before any page script. The bullet on `await-result` said "a
+    parser that requires exactly one complete form", and the Rationale named core `parse`. Core `parse` returns the
+    first form of a longer text, so the helper uses the parser object and checks its state. Janet's reader drops the sign
+    of a negative zero, which the proposal now says. (autonomous, addition)
+  - Withdrew an earlier amendment of "Helper names" and M3's check "`await-result` discards its handle on success, on
+    error, and on interrupt". The first M3 pass said an interrupt cannot discard, since Janet pauses an interrupted
+    fiber and runs no cleanup. The shim can: it sends the discard itself when an interrupt is waiting after a call.
+    Both texts are back as they were. The mechanism guards only the handles the current form made through the
+    `run-script` helper, so a handle a script holds by name from an earlier form is never freed. (autonomous)
+  - Amended "Reach of the run-end cleanup". It said the run's end removes registrations from sites that had none. The
+    first pass read the store twice and removed every site outside a keep set, so a site that registered between the
+    reads went too, and it took the scripted sites from the tab's host at script start. The end now reads once and
+    removes exactly those records, the scripted sites are the host of every document a scripted tab loads, and the
+    removal has a five second bound, past which it is logged as not done. (autonomous)
+  - Amended "Dialogs in controller tabs". It said a dialog opening appears as a page event. A dialog the browser
+    dismissed at once now carries `answered`, so a script knows answering it is an error. The card says a controller
+    drives the tab when the tab's run holds browser script. (autonomous, addition)
+  - Amended "Page events". The list of events named no event for a finished script. M3 adds `script-finished`, with the
+    handle, the result's byte size, and whether it ended in an error. Browser script gates it. (autonomous, addition)
+  - Amended M2's check "A run holding only browser script, whose review text says this build grants nothing, gets no
+    events or frames from the window". M3 moves browser script to edition 1 with command power, so the check no longer
+    holds. The M2 test of it is replaced by a test that browser script alone sees the dialog and frame events and the
+    frame list, and a test that an older browser read edition sees neither. No check was weakened. (autonomous)
+  - Honored "Widened browser read and browser navigation", which the user decided. Browser script moved to edition 1
+    in this milestone, with a sheet that names what it grants now, so an approval made at edition 0 asks again. The
+    Pending override lines on that decision stand. The second names M3 as the milestone where browser script unlocks
+    the dialog and frame events and the frame list, and this build does that. (autonomous)
+  - Choices the text left open. Read-result answers a chunk as `data` and `offset`, a pending handle as `pending`, and
+    a failed one as `error`, with the end of a result an empty chunk. The per-tab handle cap is 16, the per-result cap
+    16 MiB, and the per-run cap 32 MiB. A chunk is 48 KiB for a script and 512 KiB for a driver. The exec hold keys on
+    the command name `read-result`, and refuses past 80 held reads, which is the run cap over the chunk ceiling plus a
+    margin of 16. The held-read threshold is 3 MiB of the 4 MiB bound. Run-script's source is at most 16 KiB, its
+    arguments at most 16 KiB and 8 levels, and a tab holds 16 injections. An injection names its time and its frames,
+    and takes an optional world. Answering a prompt with no text answers its default. (autonomous, addition)
+  - A tab counts as scripted for the run-end rebuild when any of its documents was scripted, including one the tab has
+    left, since the back-forward cache can restore it. The marker follows the main document on screen, by the token its
+    reporter made. A post-result page counts as scripted for the marker, so it keeps the marker and gets it back from
+    the cache. The check's "scripted history entry" is read as that document. (autonomous)
 
 ## References
 

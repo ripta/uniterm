@@ -11,6 +11,7 @@ final class ScriptBrowserJanetTests: XCTestCase {
   private enum Reply {
     case value(ScriptValue)
     case failure(ScriptFailureKind, String)
+    case interrupted
   }
 
   private final class Host {
@@ -36,6 +37,9 @@ final class ScriptBrowserJanetTests: XCTestCase {
       host.calls.append(call)
 
       switch host.answer(call) {
+      case .interrupted:
+        return Int32(UNITERM_JANET_CALL_INTERRUPTED)
+
       case .failure(let kind, let text):
         if let error, capacity > 0 { _ = strlcpy(error, text, capacity) }
 
@@ -51,6 +55,16 @@ final class ScriptBrowserJanetTests: XCTestCase {
         return 0
       }
     }
+
+  private func run(
+    _ script: String, host: Host, interruptingFrom command: String, model: HandleHost
+  ) -> (status: uniterm_script_status, text: String) {
+    model.interruptWaits = true
+
+    defer { model.interruptWaits = false }
+
+    return run(script, host: host)
+  }
 
   private func run(_ script: String, host: Host) -> (status: uniterm_script_status, text: String) {
     var failure = uniterm_script_failure()
@@ -518,5 +532,336 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
     XCTAssertEqual(eventCalls(host).count, 1, "the wait read the queue")
     XCTAssertTrue(eventCalls(host).first?.contains(#""cursor":0"#) ?? false, "\(eventCalls(host))")
+  }
+
+  // MARK: await-result
+
+  /// A host for await-result. It answers the reader's start, then a script-finished event for the
+  /// handle, then each read-result from `text` by its offset in chunks of `chunk` bytes, and it
+  /// records every call.
+  private func resultHost(
+    text: String, chunk: Int = 5, events: [ScriptValue]? = nil,
+    kinds: [String] = ["script-finished", "dialog-opened"], readError: ScriptValue? = nil
+  ) -> Host {
+    let bytes = Array(text.utf8)
+    var queue =
+      events ?? [
+        event(
+          "script-finished", 1,
+          ["handle": .string("h1"), "size": .integer(UInt64(bytes.count)), "error": .bool(false)])
+      ]
+    var started = false
+
+    return Host { call in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else {
+        return .value(.null)
+      }
+
+      switch command {
+      case "capabilities":
+        return .value(self.available)
+
+      case "next-events":
+        if !started {
+          started = true
+
+          return .value(self.reply([], cursor: 0, kinds: kinds))
+        }
+
+        guard !queue.isEmpty else { return .value(self.reply([], cursor: 1, kinds: kinds)) }
+
+        return .value(self.reply([queue.removeFirst()], cursor: 1, kinds: kinds))
+
+      case "read-result":
+        if let readError { return .value(.record(["error": readError])) }
+
+        let offset =
+          (try? JSONDecoder().decode([String: JSONNumber].self, from: Data(arguments.utf8)))?[
+            "offset"]?.value ?? 0
+        let end = min(bytes.count, offset + chunk)
+
+        return .value(
+          .record([
+            "offset": .integer(UInt64(offset)),
+            "data": .bytes(Data(bytes[min(offset, bytes.count)..<end])),
+          ]))
+
+      default:
+        return .value(.record([:]))
+      }
+    }
+  }
+
+  private struct JSONNumber: Decodable {
+    let value: Int
+
+    init(from decoder: any Decoder) throws {
+      let container = try decoder.singleValueContainer()
+
+      if let number = try? container.decode(Int.self) {
+        value = number
+      } else {
+        value = 0
+      }
+    }
+  }
+
+  private func commands(_ host: Host) -> [String] {
+    host.calls.compactMap {
+      if case .sendCommand(_, _, _, let command, _) = $0 { return command }
+
+      return nil
+    }
+  }
+
+  /// Catches a helper that returns the text, not the value, reads only the first chunk, or leaves its
+  /// handle held. The result of several chunks joins and parses to one value, the script's null is
+  /// `:null`, and the handle is discarded after the reads.
+  func testAwaitResultJoinsTheChunksParsesOneFormAndDiscardsTheHandle() {
+    let host = resultHost(text: #"{"a" 1 "n" :null "t" [1 2 "x"]}"#)
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def value (browser/await-result reader "h1" 5000))
+      (assert (= (value "a") 1))
+      (assert (= (value "n") :null))
+      (assert (= (get-in value ["t" 2]) "x"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = commands(host)
+
+    XCTAssertGreaterThan(sent.filter { $0 == "read-result" }.count, 2, "\(sent)")
+    XCTAssertEqual(sent.last, "discard-result")
+    XCTAssertEqual(sent.filter { $0 == "discard-result" }.count, 1)
+  }
+
+  /// Catches text taken as a result when it is not exactly one complete form, which would hand a
+  /// script half a value. Each is a :malformed failure, and the handle is still discarded. No text is
+  /// ever evaluated.
+  func testAwaitResultRefusesTextThatIsNotExactlyOneCompleteForm() {
+    for text in ["1 2", "(1", "", "[1 2", "(error \"evaluated\")x )"] {
+      let host = resultHost(text: text)
+      let outcome = run(
+        """
+        (def reader (browser/events "pane-7" "tab-3"))
+        (def [ok failure] (protect (browser/await-result reader "h1" 5000)))
+        (assert (not ok))
+        (assert (= (failure :kind) :malformed) (string "kind " (failure :kind)))
+        """, host: host)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, "\(text): \(outcome.text)")
+      XCTAssertEqual(commands(host).last, "discard-result", text)
+    }
+  }
+
+  /// Catches a script's error returned as a value, or a handle left behind by it. The page's error
+  /// raises a :script failure that carries it, and the handle is discarded on that path too.
+  func testAwaitResultRaisesThePagesErrorAndDiscardsTheHandleOnThatPath() {
+    let host = resultHost(
+      text: "", readError: .record(["kind": .string("exception"), "message": .string("boom")]))
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-result reader "h1" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :script))
+      (assert (= ((failure :error) :message) "boom"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches a wait that never ends, a controller with no browser script that waits for the whole
+  /// deadline, and a handle left behind by either. Both raise at once or at the deadline, and both
+  /// discard.
+  func testAwaitResultTimesOutOrFailsAtOnceForAHiddenKindAndDiscardsEitherWay() {
+    let quiet = resultHost(text: "", events: [])
+    let timed = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-result reader "h1" 0)))
+      (assert (not ok))
+      (assert (= (failure :kind) :timeout))
+      """, host: quiet)
+
+    XCTAssertEqual(timed.status, UNITERM_SCRIPT_OK, timed.text)
+    XCTAssertEqual(commands(quiet).last, "discard-result")
+
+    let hidden = resultHost(text: "", kinds: ["navigation-finished"])
+    let refused = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-result reader "h1" 60000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :hidden-kind))
+      """, host: hidden)
+
+    XCTAssertEqual(refused.status, UNITERM_SCRIPT_OK, refused.text)
+    XCTAssertEqual(commands(hidden).last, "discard-result")
+  }
+
+  /// Catches a result lost with its event. Events dropped while waiting do not fail the wait. The
+  /// helper reads the slot, which outlives the event, and gets the value.
+  func testAwaitResultReadsTheSlotAfterDroppedEventsWithoutFailing() {
+    let host = resultHost(
+      text: "[7]",
+      events: [])
+    var droppedOnce = false
+    let wrapped = Host { call in
+      if case .sendCommand(_, _, _, "next-events", _) = call, host.calls.count > 2, !droppedOnce {
+        droppedOnce = true
+
+        return .value(
+          .record([
+            "events": .array([]), "cursor": .integer(9), "dropped": .integer(4),
+            "kinds": .array([.string("script-finished")]),
+          ]))
+      }
+
+      host.calls.append(call)
+
+      return host.answer(call)
+    }
+
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def value (browser/await-result reader "h1" 5000))
+      (assert (= (value 0) 7))
+      """, host: wrapped)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(wrapped).last, "discard-result")
+  }
+
+  // MARK: Interrupt
+
+  /// A host that models a tab's handles. A run-script reserves one up to `cap`, a discard frees one,
+  /// and a held next-events call is cut short by an interrupt when `interruptWaits` is set.
+  private final class HandleHost {
+    var held: Set<String> = []
+    var serial = 0
+    var peak = 0
+    var interruptWaits = false
+    var discards: [String] = []
+  }
+
+  private func handleHost(_ model: HandleHost, cap: Int = 16) -> Host {
+    Host { call in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else {
+        return .value(.null)
+      }
+
+      switch command {
+      case "capabilities":
+        return .value(self.available)
+
+      case "run-script":
+        guard model.held.count < cap else {
+          return .failure(.busy, "the tab holds its most handles")
+        }
+
+        model.serial += 1
+
+        let handle = "h\(model.serial)"
+
+        model.held.insert(handle)
+        model.peak = max(model.peak, model.held.count)
+
+        return .value(.record(["handle": .string(handle)]))
+
+      case "discard-result":
+        if let range = arguments.range(of: #"h\d+"#, options: .regularExpression) {
+          let handle = String(arguments[range])
+
+          model.held.remove(handle)
+          model.discards.append(handle)
+        }
+
+        return .value(.record([:]))
+
+      case "next-events":
+        if model.interruptWaits, arguments.contains("timeout-ms") { return .interrupted }
+
+        return .value(self.reply([], cursor: 0, kinds: ["script-finished", "dialog-opened"]))
+
+      default:
+        return .value(.record([:]))
+      }
+    }
+  }
+
+  /// Catches a handle left behind by an interrupted wait. Janet pauses an interrupted fiber and
+  /// runs none of its cleanup, so the shim discards the handles a form made and was still waiting on.
+  /// A form that makes a handle and waits on it with the wait cut short leaves none, and twenty such
+  /// interrupts never reach a tab's cap of sixteen.
+  func testAnInterruptedAwaitResultLeavesNoHandleAndTwentyNeverHitTheCap() {
+    let model = HandleHost()
+    let host = handleHost(model)
+
+    for index in 0..<20 {
+      model.interruptWaits = false
+
+      let outcome = run(
+        """
+        (import uniterm)
+        (def handle (browser/run-script "tab-3" "return 1"))
+        (uniterm/send-command "tab-3" :browser [0 0] :next-events {:cursor 0 :timeout-ms 10})
+        """, host: host, interruptingFrom: "next-events", model: model)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, "run \(index): \(outcome.text)")
+      XCTAssertTrue(model.held.isEmpty, "run \(index) left \(model.held)")
+    }
+
+    XCTAssertLessThanOrEqual(model.peak, 1)
+    XCTAssertEqual(model.discards.count, 20)
+  }
+
+  /// Catches an `await-result` whose wait an interrupt cut short that leaves its handle. The helper
+  /// raises, so its own cleanup runs too. A real Ctrl-C pauses the fiber and runs none of it, which
+  /// the test above covers. Together they leave no handle either way.
+  func testAnAwaitResultCutShortByAnInterruptLeavesNoHandle() {
+    let model = HandleHost()
+    let host = handleHost(model)
+
+    for _ in 0..<20 {
+      let outcome = run(
+        """
+        (def reader (browser/events "pane-7" "tab-3"))
+        (def [ok failure] (protect (browser/await-result reader (browser/run-script "tab-3" "1") 5000)))
+        (assert (not ok))
+        """, host: host, interruptingFrom: "next-events", model: model)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    }
+
+    XCTAssertTrue(model.held.isEmpty)
+    XCTAssertLessThanOrEqual(model.peak, 1)
+  }
+
+  /// Catches a handle freed that the script already holds by name from an earlier form. The table of
+  /// guarded handles starts empty with each form, so an interrupt in a later form frees only what
+  /// that form made.
+  func testAnInterruptNeverFreesAHandleAnEarlierFormMade() {
+    let model = HandleHost()
+    let host = handleHost(model)
+
+    _ = run(
+      """
+      (def handle (browser/run-script "tab-3" "return 1"))
+      """, host: host)
+
+    XCTAssertEqual(model.held, ["h1"])
+
+    _ = run(
+      """
+      (import uniterm)
+      (uniterm/send-command "tab-3" :browser [0 0] :next-events {:cursor 0 :timeout-ms 10})
+      """, host: host, interruptingFrom: "next-events", model: model)
+
+    XCTAssertEqual(model.held, ["h1"], "an earlier form's handle was freed")
   }
 }

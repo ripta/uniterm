@@ -11,5 +11,8 @@ import AppletKit
 /// most fields a record holds.
 public enum BrowserCapabilities {
   /// The set the browser reports. A name joins it in the milestone whose command makes it work.
-  public static let shipped = AppletCapabilitySet(["browser/events", "browser/frames"])
+  public static let shipped = AppletCapabilitySet([
+    "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
+    "browser/dialogs",
+  ])
 }

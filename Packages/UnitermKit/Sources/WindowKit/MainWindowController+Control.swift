@@ -345,6 +345,8 @@ extension MainWindowController {
     for attachment in execAttachments.values {
       if let owner = attachment.owner, owners.contains(owner) {
         attachment.revoked = true
+        attachment.channel?.failHeldReads(
+          AppletCommandError(.refused, "the user revoked this driver's control"))
         endDriverClipboard(of: attachment)
       }
     }

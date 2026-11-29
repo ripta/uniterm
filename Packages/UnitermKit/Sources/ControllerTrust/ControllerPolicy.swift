@@ -271,7 +271,11 @@ extension ControllerPermission {
       text = "Read the addresses and titles of the browser tabs it opened"
 
     case .browserScript:
-      text = "Browser script, which no command in this uniterm uses yet, so it grants nothing now"
+      text =
+        "Run JavaScript in the browser tabs it opened, answer their dialogs, and read and change "
+        + "anything their pages show, signed in as you. It also sees each dialog's message in the "
+        + "page events, and the frames a page embeds, with their origins, in the page events and "
+        + "the frame list, even with no browser read"
 
     case .browserInput:
       text = "Browser input, which no command in this uniterm uses yet, so it grants nothing now"

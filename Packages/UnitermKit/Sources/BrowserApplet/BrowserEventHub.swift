@@ -62,6 +62,14 @@ final class BrowserEventHub {
 
   func hasLog(for tab: AppletTabID) -> Bool { logs[tab] != nil }
 
+  /// The powers the tab's owner is known to hold for its whole run. A tab no controller owns has
+  /// none.
+  func powers(ownerOf tab: AppletTabID) -> Set<AppletCommandPermission> {
+    guard let owner = owners[tab] else { return [] }
+
+    return held[owner] ?? []
+  }
+
   func log(for tab: AppletTabID) -> BrowserEventLog? { logs[tab] }
 
   /// The run's bytes across every tab it owns.

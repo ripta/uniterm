@@ -152,7 +152,9 @@ final class BrowserEventLogTests: XCTestCase {
   /// never a dialog's text. Browser script sees dialogs and frames. Browser navigation sees none.
   func testEachKindIsGatedByThePowerWhoseDataItReveals() {
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserNavigation]), [])
-    XCTAssertEqual(BrowserEventKind.visible(to: [.browserScript]), [.dialogOpened, .frameAppeared])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserScript]),
+      [.dialogOpened, .frameAppeared, .scriptFinished])
     XCTAssertFalse(BrowserEventKind.visible(to: [.browserRead]).contains(.dialogOpened))
     XCTAssertTrue(BrowserEventKind.visible(to: [.browserRead]).contains(.frameAppeared))
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserRead, .browserScript]), all)

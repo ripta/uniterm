@@ -29,6 +29,11 @@ public indirect enum AppletValueSchema: Sendable, Equatable {
   /// At most `maxCount` values of one shape.
   case array(of: AppletValueSchema, maxCount: Int)
 
+  /// Any JSON value, nested at most `maxDepth` levels deep, whose encoded size is at most
+  /// `maxBytes`. It is for arguments an applet passes on as data, such as a script's typed
+  /// arguments. The applet checks what its names and shapes mean.
+  case json(maxBytes: Int, maxDepth: Int)
+
   case object(AppletObjectSchema)
 }
 
@@ -319,6 +324,11 @@ extension AppletValueSchema {
     case (.object(let schema), .object(let fields)):
       try schema.validate(fields, at: path)
 
+    case (.json(let maxBytes, let maxDepth), _):
+      var size = 0
+
+      try Self.measure(value, depth: 0, maxDepth: maxDepth, size: &size, limit: maxBytes, at: path)
+
     default:
       throw AppletCommandError(.badArgument, "\(path) must be \(kindName)")
     }
@@ -334,6 +344,52 @@ extension AppletValueSchema {
     case .choice: return "a string"
     case .array: return "an array"
     case .object: return "an object"
+    case .json: return "a JSON value"
+    }
+  }
+
+  /// Walks a JSON value, counting a close estimate of its encoded bytes. Stops at the first value
+  /// past the depth or the size.
+  private static func measure(
+    _ value: JSONValue, depth: Int, maxDepth: Int, size: inout Int, limit: Int, at path: String
+  ) throws(AppletCommandError) {
+    guard depth <= maxDepth else {
+      throw AppletCommandError(
+        .badArgument, "\(path) nests more than \(maxDepth) levels deep")
+    }
+
+    switch value {
+    case .null: size += 4
+    case .bool: size += 5
+    case .number: size += 24
+    case .string(let text): size += text.utf8.count + 2
+
+    case .array(let values):
+      size += 2 + values.count
+
+      for element in values {
+        try measure(
+          element, depth: depth + 1, maxDepth: maxDepth, size: &size, limit: limit, at: path)
+
+        guard size <= limit else { break }
+      }
+
+    case .object(let fields):
+      size += 2 + fields.count * 4
+
+      for (key, element) in fields {
+        size += key.utf8.count
+
+        try measure(
+          element, depth: depth + 1, maxDepth: maxDepth, size: &size, limit: limit, at: path)
+
+        guard size <= limit else { break }
+      }
+    }
+
+    guard size <= limit else {
+      throw AppletCommandError(
+        .badArgument, "\(path) is larger than \(limit) bytes")
     }
   }
 }
