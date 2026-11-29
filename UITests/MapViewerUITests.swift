@@ -384,7 +384,9 @@ final class MapViewerUITests: UnitermUITestCase {
       let file = folder.appendingPathComponent("commands.jsonl")
       try Data((commands.joined(separator: "\n") + "\n").utf8).write(to: file)
 
-      argv = ["/usr/bin/perl", Self.driverScript, "script-from-file", "map-viewer", "0.0", file.path]
+      argv = [
+        "/usr/bin/perl", Self.driverScript, "script-from-file", "map-viewer", "0.0", file.path,
+      ]
     }
 
     let control: [String: Any] = [
