@@ -27,7 +27,7 @@ The shipped command's loader probe in package job logs since 2026-11-28T00:00:00
 
 | Row | Milestone | Run status |
 |-----|-----------|------------|
-| UTERM-023 M2 | M2 | DONE |
+| UTERM-023 M2 | M2 | DONE; UTERM-023 implemented |
 | UTERM-060 M5 | M5 | HELD: WAITING, no CI failure of the remapped shortcut test |
 | UTERM-060 M7 | M7 | HELD: WAITING, no app job reached its time limit; also behind M5 |
 | UTERM-045 M4 | M4 | HELD: WAITING, about 23 of 33 clean runs |
@@ -99,3 +99,18 @@ Package job 141214553361 of CI run 46220684608, on a GitHub macOS runner with SI
 
 - The three loader probes are read as the shipped-command test and the two `ControllerRunTests` start tests. That
   follows the bug file's list of three. If another set was meant, M2's As built names change.
+
+## Row and final reviews
+
+- Row review, with an ADR review in the same pass, over the run's whole range. One finding: M1's As built block still
+  said the SIP-off result was unrecorded. Fixed in "Point UTERM-023 M1's record at M2's SIP-off result". The bug
+  file's original "unchecked" line in its Observed section stays, since it is the original report and the Resolution
+  answers it.
+- adr-impact on the row range: consistent with ADR-14. No conflict, deviation, supersession, or uncovered decision.
+- The row finished in "Mark UTERM-023 implemented and move its finished row to history".
+- Final review over the run's whole range: no findings. `proposals.py check` and `freeze` report nothing on
+  UTERM-023. The range adds or edits no ADR. adr-impact did not run again. Its row-range run covered every code
+  change, and the two later commits change only proposal text and bookkeeping.
+
+No ADR candidates. Every freeze hunk the run saw has origin `other`, in UTERM-001, UTERM-002, UTERM-004, UTERM-005,
+UTERM-007, UTERM-009, and UTERM-069. Earlier work made them, and they are left for the user.
