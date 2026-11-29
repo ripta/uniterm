@@ -208,6 +208,51 @@ final class MapMarkerTests: XCTestCase {
     XCTAssertEqual(first.title, "Cafe")
   }
 
+  /// Catches a click on a cluster that zooms in somewhere other than its members, or opens a
+  /// callout. The members are spread apart and far from the map's center, so a zoom that only
+  /// narrows the span fails. Every member must lie inside the region the map then shows.
+  func testSelectingAClusterFitsTheMapToItsMembersAndSelectsNothing() throws {
+    let content = MapViewerView()
+    content.frame = NSRect(x: 0, y: 0, width: 800, height: 500)
+    content.layoutSubtreeIfNeeded()
+    content.show(
+      region: try XCTUnwrap(
+        GeoRegion(
+          center: GeoCoordinate(latitude: 20, longitude: 20),
+          span: GeoSpan(latitudeDelta: 60, longitudeDelta: 60))))
+
+    let places = [(1.0, 1.0), (1.2, 1.4), (0.8, 1.1)]
+    let members = places.enumerated().map { index, place in
+      MapPinAnnotation(
+        pin: GeoPin(
+          id: "\(index)", coordinate: GeoCoordinate(latitude: place.0, longitude: place.1),
+          label: "P\(index)"),
+        layer: .file, layerAccent: .blue)
+    }
+
+    let cluster = MKClusterAnnotation(memberAnnotations: members)
+    var settled: [GeoRegion] = []
+    content.onRegionSettled = { settled.append($0) }
+
+    content.mapView(content.mapView, didSelect: try marker(cluster, in: content))
+    content.layoutSubtreeIfNeeded()
+
+    let region = content.mapView.region
+
+    for (latitude, longitude) in places {
+      XCTAssertLessThan(abs(latitude - region.center.latitude), region.span.latitudeDelta / 2)
+      XCTAssertLessThan(abs(longitude - region.center.longitude), region.span.longitudeDelta / 2)
+    }
+
+    XCTAssertLessThan(region.span.latitudeDelta, 5, "the map did not zoom in on the members")
+    XCTAssertTrue(content.mapView.selectedAnnotations.isEmpty, "a cluster stayed selected")
+
+    // The fit is the user's move, so the pane saves it. It leaves no gesture mark behind, which
+    // would make the next unrelated region change count as the user's.
+    XCTAssertEqual(settled.count, 1, "the fitted region was not reported as settled")
+    XCTAssertFalse(content.userIsMoving, "the fit left a gesture mark")
+  }
+
   /// Catches a symbol the system lacks that breaks the marker. The pin falls back to the default
   /// glyph and still draws.
   func testAMissingSymbolFallsBackToTheDefaultGlyph() throws {

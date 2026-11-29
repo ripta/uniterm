@@ -1003,7 +1003,9 @@ Log.
 - On 2026-11-28 user01 could not run five hand checks: `uterm-001-m8-crash-loop-keeps-aside`,
   `uterm-001-m8-placeholder-pane-look`, `uterm-001-m8-restore-after-crash`, `uterm-001-m8-second-instance`, and
   `uterm-001-m8-unplugged-display`. The crash-loop check needs launches faster than a person can make them, and the
-  tester rejected the design of the others. They stay outstanding until the checks are redesigned.
+  others asked a person to read file and process state across three terminal tabs. UI tests in `LayoutUITests` now prove
+  the crash guard, the restore after a crash, and the second instance, so those three are no longer hand checks. The
+  placeholder pane's look and the unplugged display stay hand checks, cut down to what needs eyes or a second display.
 
 ### M9: User visual check
 
