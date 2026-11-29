@@ -165,13 +165,23 @@ final class StatusBarContentTests: XCTestCase {
 
   /// Catches a folded error backlog that loses its count.
   ///
-  /// The first of four errors is on the bar. The next two queue behind it and fold into the
-  /// fourth, so the fourth shows with a count of 2.
+  /// A host line is on the bar. Four errors from one pane queue behind it and fold into the
+  /// fourth, so the fourth shows with a count of 3.
   func testFoldedErrorsShowTheirCount() {
-    let folded = display(.error, .uniterm, "boom", errorsBefore: 3)
+    var queue = StatusQueue()
+    let pane = StatusSource.pane(id: 7, name: "zsh")
+
+    queue.post(level: .info, source: .uniterm, text: "start", at: 0)
+
+    for index in 0..<3 {
+      queue.post(level: .error, source: pane, text: "old\(index)", at: 0)
+    }
+
+    queue.post(level: .error, source: pane, text: "boom", at: 0)
+    queue.advance(at: 1.5)
 
     XCTAssertEqual(
-      StatusBarContent.message(folded).text, "uniterm: boom  (+2 more errors)")
+      StatusBarContent.message(queue.current).text, "zsh: boom  (+3 more errors)")
   }
 
   /// Catches segments in the wrong order, or an indicator without an error.

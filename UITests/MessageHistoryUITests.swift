@@ -369,8 +369,12 @@ final class MessageHistoryUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.lossCheck, name: "\(appearance)-error-flood")
 
+    // The poster's second error finds its error budget spent, so uniterm posts one limit notice. It
+    // is an info row from the host, which pushes one more row out of the other pool. The info flood
+    // takes too few bar turns to start a stretch of its own, so it adds no notice.
+    let errorOthersDropped = othersDropped + 1
     let errorText =
-      "The history dropped 50 errors and \(othersDropped) other messages to stay within its "
+      "The history dropped 50 errors and \(errorOthersDropped) other messages to stay within its "
       + "limits."
 
     XCTAssertTrue(

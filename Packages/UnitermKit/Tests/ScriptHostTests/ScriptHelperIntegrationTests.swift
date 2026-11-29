@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import ProcessInspection
+import ScriptTestSupport
 import ScriptWire
 import StatusKit
 import XCTest
@@ -199,6 +200,30 @@ final class ScriptHelperIntegrationTests: XCTestCase {
     XCTAssertEqual(run.status, 0, run.standardError)
     XCTAssertEqual(full.history.count, 1)
     XCTAssertNil(full.issueProducer(kind: .applet, name: "still full"), "the script took a slot")
+  }
+
+  /// Catches a session that ends and leaves its status source behind. The source's held lines would
+  /// wait for a budget that nobody posts against, and a limited stretch would never be recorded
+  /// until time ran it out. The key names the session by its root and its generation, as the
+  /// source's key does.
+  func testASessionEndingEndsItsStatusSource() throws {
+    let otherDirectory = try ScriptFixtures.makeSocketDirectory()
+    let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: otherDirectory)
+    var ended: [(window: UInt64, key: String)] = []
+
+    let tracking = ScriptHost(
+      listener: listener, issueProducer: { _ in .noWindow },
+      endStatusSource: { window, key in ended.append((window, key)) })
+
+    defer { try? FileManager.default.removeItem(at: otherDirectory) }
+
+    TestSessionRoot.record(in: tracking, generation: 4, window: 7)
+    TestSessionRoot.remove(from: tracking, window: 7)
+
+    XCTAssertEqual(ended.count, 1)
+    XCTAssertEqual(ended.first?.window, 7)
+    XCTAssertEqual(
+      ended.first?.key, ScriptHost.sessionKey(TestSessionRoot.identity, generation: 4))
   }
 
   /// Catches a missing window that is reported as anything but a missing window. It cannot prove

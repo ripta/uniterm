@@ -5,17 +5,37 @@ import Foundation
 /// Every method takes the current time, so a test drives it with a fake clock. The queue never
 /// reads a clock itself.
 public struct StatusQueue: Sendable {
+  /// One waiting message. A source holds at most one of each kind, an error and a non-error,
+  /// except the host, which holds every line it posts.
   private struct Pending: Sendable {
     var message: StatusMessage
 
-    /// Older errors folded into this one, oldest first. They are kept whole, so a pane close can
-    /// give back the ones that did not come from the closing pane.
-    var folded: [StatusMessage]
+    /// Older errors from the same source folded into this one, oldest first.
+    var folded: [StatusMessage] = []
 
     /// Folded errors that left `folded` to stay within its bounds. They are only counted.
     var foldedLost = 0
 
+    /// True for the one line that counts the errors that left the waiting area. The count is the
+    /// number of errors, and the line carries no other source's label.
+    var isTally = false
+    var tallied = 0
+
     var collapsed: Int { folded.count + foldedLost }
+    var isError: Bool { message.level == .error }
+    var key: StatusSourceKey { message.source.key }
+  }
+
+  /// A source's budget of bar turns, and the limited stretch it may be in.
+  private struct Budget: Sendable {
+    var source: StatusSource
+    var main: TurnBucket
+    var error: TurnBucket
+
+    /// Set from the source's first post that had to wait. It counts the posts that never got a turn.
+    var stretch: Int?
+
+    var whenWhole: TimeInterval { max(main.fullAt, error.fullAt) }
   }
 
   /// The two retention pools. An info or warning flood can never reach the error pool.
@@ -44,6 +64,8 @@ public struct StatusQueue: Sendable {
   private var poolBytes: [Pool: Int] = [:]
   private var sourceIndex: [Pool: [StatusSourceKey: Int]] = [:]
   private var pending: [Pending] = []
+  private var budgets: [StatusSourceKey: Budget] = [:]
+  private var latest: TimeInterval = 0
   private var shownAt: TimeInterval = 0
   private var nextID: UInt64 = 1
 
@@ -52,6 +74,9 @@ public struct StatusQueue: Sendable {
   }
 
   public var pendingCount: Int { pending.count }
+
+  /// The sources whose budget the queue is tracking. A source whose buckets are whole is not.
+  var budgetedSourceCount: Int { budgets.count }
 
   /// The folded errors held whole across the waiting messages. Tests read it.
   var foldedStoredCount: Int { pending.reduce(0) { $0 + $1.folded.count } }
@@ -77,6 +102,11 @@ public struct StatusQueue: Sendable {
   /// Posts a message. Its presentation coalesces into one already on the bar or waiting when the
   /// source, level, and text all match. The history gets the record either way, and a repeat never
   /// restarts the dwell of the one on the bar.
+  ///
+  /// The message then waits for a turn. A source keeps one waiting error, with its later errors
+  /// folded in, and one waiting non-error, which only a post of the same level or higher replaces.
+  /// A post over its source's budget waits for the budget to refill, and the first one of a limited
+  /// stretch also posts a notice from the host. The host's own lines are never budgeted.
   @discardableResult
   public mutating func post(
     level: StatusLevel, source: StatusSource, text: String, at now: TimeInterval
@@ -85,13 +115,17 @@ public struct StatusQueue: Sendable {
 
     let source = source.boundingLabel(to: policy.maximumLabelBytes)
     let text = StatusText.bounded(text, maximumBytes: policy.maximumTextBytes)
-    let repeated = isPresented(level: level, key: source.key, text: text)
+    let presented = presentation(level: level, key: source.key, text: text)
     let message = admit(level: level, source: source, text: text, at: now, raisesSignal: true)
 
-    guard !repeated else { return message }
+    guard presented == nil else {
+      if presented == .waiting { turnedAway(source.key, count: 1) }
 
-    pending.append(Pending(message: message, folded: []))
-    boundPending()
+      return message
+    }
+
+    enqueue(message, at: now)
+    boundPending(at: now)
     advance(at: now)
     return message
   }
@@ -114,20 +148,19 @@ public struct StatusQueue: Sendable {
   /// Applies whatever the passage of time allows. Returns true when the displayed message changed.
   @discardableResult
   public mutating func advance(at now: TimeInterval) -> Bool {
-    guard let shown = current else {
-      guard !pending.isEmpty else { return false }
+    latest = max(latest, now)
+    settleBudgets(at: now)
 
-      show(at: now)
-      return true
+    guard let shown = current else {
+      return show(at: now)
     }
 
     let elapsed = now - shownAt
 
-    if !pending.isEmpty {
+    if hasReady(at: now) {
       guard elapsed >= policy.minimumDwell else { return false }
 
-      show(at: now)
-      return true
+      return show(at: now)
     }
 
     if shown.message.level != .error, elapsed >= policy.idleTimeout {
@@ -150,36 +183,46 @@ public struct StatusQueue: Sendable {
 
   /// Drops the queued messages that a closed pane posted, and those of the sources traced to it.
   /// They stay in the history. A message of that pane that is already on the bar stays until its
-  /// normal turn ends, since the user may not have read it yet. Returns true when something left
-  /// the queue.
-  ///
-  /// Errors from other sources that were folded into a dropped error are queued again, so the
-  /// close never hides an error from a pane that is still open. They fold again when
-  /// they outgrow the waiting bounds.
+  /// normal turn ends, since the user may not have read it yet. The pane's sources end, so a
+  /// limited stretch of one is recorded. Returns true when something left the queue.
   @discardableResult
-  public mutating func removePending(fromPane id: UInt64) -> Bool {
-    var changed = false
-    var kept: [Pending] = []
+  public mutating func removePending(fromPane id: UInt64, at now: TimeInterval) -> Bool {
+    latest = max(latest, now)
 
-    for entry in pending {
-      let survivors = entry.folded.filter { $0.source.owningPaneID != id }
+    let before = pending.count
 
-      if entry.message.source.owningPaneID == id {
-        changed = true
-        kept += survivors.map { Pending(message: $0, folded: []) }
-      } else if survivors.count != entry.folded.count {
-        changed = true
-        var trimmed = entry
-        trimmed.folded = survivors
-        kept.append(trimmed)
-      } else {
-        kept.append(entry)
-      }
+    for entry in pending where entry.message.source.owningPaneID == id {
+      turnedAway(entry.key, count: 1 + entry.collapsed)
     }
 
+    pending.removeAll { $0.message.source.owningPaneID == id }
+
+    for (key, budget) in budgets where budget.source.owningPaneID == id {
+      endBudget(key, at: now)
+    }
+
+    return pending.count != before
+  }
+
+  /// Ends a source that will post no more, such as a session whose shell was replaced or an applet
+  /// that retired. Its held entries leave the queue and stay in the history, a limited stretch is
+  /// recorded, and its budget is forgotten. A waiting line that is within budget stays for its
+  /// turn. Returns true when something left the queue.
+  @discardableResult
+  public mutating func endSource(_ key: StatusSourceKey, at now: TimeInterval) -> Bool {
+    latest = max(latest, now)
+
+    let before = pending.count
+
+    for entry in pending where entry.key == key && !isReady(entry, at: now) {
+      turnedAway(key, count: 1 + entry.collapsed)
+    }
+
+    let kept = pending.filter { $0.key != key || isReady($0, at: now) }
     pending = kept
-    boundPending()
-    return changed
+    endBudget(key, at: now)
+
+    return pending.count != before
   }
 
   /// Acknowledges the records the user was shown. Returns true when an unseen record cleared.
@@ -224,29 +267,54 @@ public struct StatusQueue: Sendable {
     return names.keys.sorted().map { HistoryPane(id: $0, name: names[$0] ?? "") }
   }
 
-  /// The time at which `advance` next has something to do, or nil when nothing is scheduled.
+  /// The time at which `advance` next has something to do, or nil when nothing is scheduled. That
+  /// is the end of the dwell when a message is ready, the idle timeout of the shown message, the
+  /// next refill that lets a held post take its turn, and the end of a limited stretch.
   public func nextWake() -> TimeInterval? {
-    guard let shown = current else { return nil }
+    var wakes: [TimeInterval] = []
 
-    if !pending.isEmpty {
-      return shownAt + policy.minimumDwell
+    if let shown = current {
+      let dwellEnd = shownAt + policy.minimumDwell
+
+      if pending.contains(where: { isReady($0, at: latest) }) {
+        wakes.append(dwellEnd)
+      } else if shown.message.level != .error {
+        wakes.append(shownAt + policy.idleTimeout)
+      }
+
+      for entry in pending {
+        if let eligible = eligibleAt(entry) { wakes.append(max(eligible, dwellEnd)) }
+      }
+    } else {
+      for entry in pending {
+        if let eligible = eligibleAt(entry) { wakes.append(eligible) }
+      }
     }
 
-    if shown.message.level != .error {
-      return shownAt + policy.idleTimeout
+    for budget in budgets.values where budget.stretch != nil {
+      wakes.append(budget.whenWhole)
     }
 
-    return nil
+    return wakes.min()
   }
 
-  private func isPresented(level: StatusLevel, key: StatusSourceKey, text: String) -> Bool {
+  /// Where a post's presentation already is. A repeat of the line on the bar showed. A repeat of a
+  /// waiting line shares that line's turn, so the post itself never gets one.
+  private enum Presented {
+    case onBar
+    case waiting
+  }
+
+  private func presentation(level: StatusLevel, key: StatusSourceKey, text: String) -> Presented? {
     func matches(_ message: StatusMessage) -> Bool {
       message.level == level && message.source.key == key && message.text == text
     }
 
-    if let shown = current, matches(shown.message) { return true }
+    if let shown = current, matches(shown.message) { return .onBar }
 
-    return pending.contains { matches($0.message) || $0.folded.contains(where: matches) }
+    let waiting = pending.contains { matches($0.message) || $0.folded.contains(where: matches) }
+
+    return waiting ? .waiting : nil
   }
 
   private mutating func admit(
@@ -327,49 +395,227 @@ public struct StatusQueue: Sendable {
     return true
   }
 
-  private mutating func show(at now: TimeInterval) {
-    normalizePending()
+  // MARK: Turns
 
-    let next = pending.removeFirst()
+  private static let tolerance: TimeInterval = 1e-9
+
+  private func bucket(_ key: StatusSourceKey, error: Bool) -> TurnBucket {
+    guard let budget = budgets[key] else {
+      return error
+        ? TurnBucket(turns: policy.errorBudgetTurns, refill: policy.errorBudgetRefill)
+        : TurnBucket(turns: policy.budgetTurns, refill: policy.budgetRefill)
+    }
+
+    return error ? budget.error : budget.main
+  }
+
+  /// True when the entry may take a turn now. The host's lines and the tally are never budgeted.
+  private func isReady(_ entry: Pending, at now: TimeInterval) -> Bool {
+    guard entry.key != .uniterm else { return true }
+
+    return now >= bucket(entry.key, error: entry.isError).eligibleAt - Self.tolerance
+  }
+
+  /// When a held entry may take its turn, or nil when it is not budgeted.
+  private func eligibleAt(_ entry: Pending) -> TimeInterval? {
+    guard entry.key != .uniterm else { return nil }
+
+    let eligible = bucket(entry.key, error: entry.isError).eligibleAt
+
+    return eligible > latest + Self.tolerance ? eligible : nil
+  }
+
+  private func hasReady(at now: TimeInterval) -> Bool {
+    pending.contains { isReady($0, at: now) }
+  }
+
+  /// Gives the next turn to the first waiting entry that is ready. A source's error goes before its
+  /// non-error. The source's other entries then go to the back, so sources take turns.
+  private mutating func show(at now: TimeInterval) -> Bool {
+    guard var index = pending.firstIndex(where: { isReady($0, at: now) }) else { return false }
+
+    let key = pending[index].key
+
+    if key != .uniterm, !pending[index].isError,
+      let error = pending.firstIndex(where: { $0.key == key && $0.isError && isReady($0, at: now) })
+    {
+      index = error
+    }
+
+    let next = pending.remove(at: index)
+
+    pending = pending.filter { $0.key != key } + pending.filter { $0.key == key }
+
+    if key != .uniterm { spend(next, at: now) }
+
     current = StatusDisplay(message: next.message, collapsedErrors: next.collapsed)
     shownAt = now
+    return true
   }
 
-  /// Folds a backlog early when the waiting messages outgrow their count or byte bound.
-  private mutating func boundPending() {
-    let bytes = pending.reduce(0) { $0 + $1.message.storageBytes }
+  private mutating func spend(_ entry: Pending, at now: TimeInterval) {
+    let source = entry.message.source
 
-    if pending.count > policy.pendingLimit || bytes > policy.pendingBytes {
-      normalizePending(force: true)
+    var budget =
+      budgets[entry.key]
+      ?? Budget(
+        source: source, main: bucket(entry.key, error: false),
+        error: bucket(entry.key, error: true))
+
+    if entry.isError {
+      budget.error.spend(at: now)
+    } else {
+      budget.main.spend(at: now)
+    }
+
+    budgets[entry.key] = budget
+  }
+
+  /// Puts a new message among the waiting ones.
+  private mutating func enqueue(_ message: StatusMessage, at now: TimeInterval) {
+    let key = message.source.key
+    let isError = message.level == .error
+
+    guard key != .uniterm else {
+      pending.append(Pending(message: message))
+      return
+    }
+
+    if !bucket(key, error: isError).canSpend(at: now) {
+      beginStretch(of: message.source, at: now)
+    }
+
+    guard let index = pending.firstIndex(where: { $0.key == key && $0.isError == isError }) else {
+      pending.append(Pending(message: message))
+      return
+    }
+
+    if isError {
+      pending[index].folded.append(pending[index].message)
+      pending[index].message = message
+      Self.trimFolded(&pending[index], policy: policy)
+    } else if message.level >= pending[index].message.level {
+      pending[index].message = message
+      turnedAway(key, count: 1)
+    } else {
+      turnedAway(key, count: 1)
     }
   }
 
-  /// Folds a backlog of errors into the newest one, then skips older non-error messages when the
-  /// backlog is long. An error is never dropped, only counted. The fold has its own bounds, and an
-  /// error that leaves it stays counted.
-  private mutating func normalizePending(force: Bool = false) {
-    let errorIndexes = pending.indices.filter { pending[$0].message.level == .error }
+  // MARK: Limited stretches
 
-    if errorIndexes.count > 1, let newest = errorIndexes.last {
-      for index in errorIndexes.dropLast() {
-        pending[newest].folded += pending[index].folded + [pending[index].message]
-        pending[newest].foldedLost += pending[index].foldedLost
+  /// Starts a limited stretch for a source that has none, and posts the notice. The notice comes
+  /// from the host, so a script cannot fake it, and it is never budgeted.
+  private mutating func beginStretch(of source: StatusSource, at now: TimeInterval) {
+    let key = source.key
+
+    var budget =
+      budgets[key]
+      ?? Budget(
+        source: source, main: bucket(key, error: false), error: bucket(key, error: true))
+
+    guard budget.stretch == nil else { return }
+
+    budget.stretch = 0
+    budgets[key] = budget
+
+    let text =
+      "\(source.historyLabel) is posting faster than the bar can show. Its newest post shows as "
+      + "its turns come back, and the history keeps every post."
+
+    let notice = admit(
+      level: .info, source: .uniterm,
+      text: StatusText.bounded(text, maximumBytes: policy.maximumTextBytes), at: now,
+      raisesSignal: false)
+
+    pending.append(Pending(message: notice))
+  }
+
+  /// Counts posts of a source that ended without a turn, while it is limited.
+  private mutating func turnedAway(_ key: StatusSourceKey, count: Int) {
+    guard let held = budgets[key]?.stretch else { return }
+
+    budgets[key]?.stretch = held + count
+  }
+
+  /// Ends the stretch of every source whose buckets are whole again, and forgets the budget of a
+  /// source with nothing to remember.
+  private mutating func settleBudgets(at now: TimeInterval) {
+    for (key, budget) in budgets where now >= budget.whenWhole - Self.tolerance {
+      endBudget(key, at: now)
+    }
+  }
+
+  private mutating func endBudget(_ key: StatusSourceKey, at now: TimeInterval) {
+    guard let budget = budgets.removeValue(forKey: key) else { return }
+
+    guard let held = budget.stretch, held > 0 else { return }
+
+    let noun = held == 1 ? "post was" : "posts were"
+
+    _ = admit(
+      level: .info, source: budget.source,
+      text: "\(held) \(noun) held back and never got a turn on the bar. The history keeps them.",
+      at: now, raisesSignal: false)
+  }
+
+  // MARK: Waiting bounds
+
+  /// Holds the waiting messages to their count and byte bounds. A non-error line of another source
+  /// leaves first, then an error of another source, which joins the tally, then a line of the
+  /// host's own, and last an error of the host's own. Nothing that leaves is lost from the history.
+  /// An error is never dropped, only counted.
+  private mutating func boundPending(at now: TimeInterval) {
+    while pending.count > policy.pendingLimit
+      || pending.reduce(0, { $0 + $1.message.storageBytes }) > policy.pendingBytes
+    {
+      if let index = pending.firstIndex(where: { $0.key != .uniterm && !$0.isError }) {
+        let entry = pending.remove(at: index)
+        turnedAway(entry.key, count: 1)
+      } else if let index = pending.firstIndex(where: { $0.key != .uniterm && $0.isError }) {
+        tally(pending.remove(at: index), at: now)
+      } else if let index = pending.firstIndex(where: { !$0.isError }) {
+        pending.remove(at: index)
+      } else if let index = pending.firstIndex(where: { $0.isError && !$0.isTally }) {
+        tally(pending.remove(at: index), at: now)
+      } else {
+        return
       }
+    }
+  }
 
-      Self.trimFolded(&pending[newest], policy: policy)
+  /// Counts an error that left the waiting area. Its history record and unseen mark stay.
+  private mutating func tally(_ entry: Pending, at now: TimeInterval) {
+    let count = 1 + entry.collapsed
 
-      let older = Set(errorIndexes.dropLast())
-      pending = pending.enumerated().filter { !older.contains($0.offset) }.map(\.element)
+    turnedAway(entry.key, count: count)
+
+    if let index = pending.firstIndex(where: \.isTally) {
+      pending[index].tallied += count
+      pending[index].message = Self.tallyMessage(
+        pending[index].message, count: pending[index].tallied, policy: policy)
+      return
     }
 
-    if force || pending.count > policy.backlogLimit {
-      guard pending.count > 1 else { return }
+    let first = StatusMessage(
+      id: nextID, level: .error, source: .uniterm, text: "", postedAt: now)
+    nextID += 1
 
-      let lastIndex = pending.count - 1
-      pending = pending.enumerated().filter {
-        $0.element.message.level == .error || $0.offset == lastIndex
-      }.map(\.element)
-    }
+    var line = Pending(message: Self.tallyMessage(first, count: count, policy: policy))
+    line.isTally = true
+    line.tallied = count
+    pending.append(line)
+  }
+
+  private static func tallyMessage(
+    _ message: StatusMessage, count: Int, policy: StatusPolicy
+  ) -> StatusMessage {
+    let noun = count == 1 ? "error" : "errors"
+
+    return StatusMessage(
+      id: message.id, level: .error, source: .uniterm,
+      text: "\(count) more \(noun) from other sources wait in the history.",
+      postedAt: message.postedAt)
   }
 
   private static func trimFolded(_ entry: inout Pending, policy: StatusPolicy) {
@@ -381,5 +627,30 @@ public struct StatusQueue: Sendable {
       bytes -= entry.folded.removeFirst().storageBytes
       entry.foldedLost += 1
     }
+  }
+}
+
+/// A bucket of bar turns for one source and one kind of post. It refills one turn every `refill`
+/// seconds, up to `turns`. It keeps one number, the time at which it would be full, so a refill is
+/// exact and a whole bucket has nothing to remember.
+struct TurnBucket: Sendable, Equatable {
+  let turns: Int
+  let refill: TimeInterval
+
+  /// When the bucket is full again. A time in the past means it is already full.
+  var fullAt: TimeInterval = -.infinity
+
+  init(turns: Int, refill: TimeInterval) {
+    self.turns = turns
+    self.refill = refill
+  }
+
+  /// The first time a turn is available.
+  var eligibleAt: TimeInterval { fullAt - Double(turns - 1) * refill }
+
+  func canSpend(at now: TimeInterval) -> Bool { now >= eligibleAt - 1e-9 }
+
+  mutating func spend(at now: TimeInterval) {
+    fullAt = max(fullAt, now) + refill
   }
 }

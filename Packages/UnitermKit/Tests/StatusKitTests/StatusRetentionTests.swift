@@ -12,52 +12,9 @@ final class StatusRetentionTests: XCTestCase {
   // MARK: Repeats
 
   /// Catches a repeat that takes a second turn on the bar, or that vanishes from the history.
-  func testTheSameMessagePostedTwiceShowsOnceAndKeepsBothInTheHistory() {
-    var queue = StatusQueue()
-    queue.post(level: .info, source: pane(7, "zsh"), text: "done", at: 0)
-    queue.post(level: .info, source: pane(7, "zsh"), text: "done", at: 0.2)
-
-    XCTAssertEqual(queue.current?.message.text, "done")
-    XCTAssertEqual(queue.pendingCount, 0)
-    XCTAssertEqual(queue.history.map(\.id), [1, 2])
-  }
-
-  /// Catches a coalescing key that includes the title, or that ignores the pane ID or the level.
-  func testEqualPaneIDsWithDifferentTitlesCoalesceButDifferentIDsAndLevelsDoNot() {
-    var queue = StatusQueue()
-    queue.post(level: .info, source: pane(7, "zsh"), text: "done", at: 0)
-    queue.post(level: .info, source: pane(7, "renamed"), text: "done", at: 0.1)
-    XCTAssertEqual(queue.pendingCount, 0, "a new title made a new message")
-
-    queue.post(level: .info, source: pane(8, "zsh"), text: "done", at: 0.2)
-    XCTAssertEqual(queue.pendingCount, 1, "another pane coalesced")
-
-    queue.post(level: .warning, source: pane(7, "zsh"), text: "done", at: 0.3)
-    XCTAssertEqual(queue.pendingCount, 2, "another level coalesced")
-  }
-
-  /// Catches a repeat that restarts the dwell, and a text that stays suppressed after it clears.
   ///
-  /// The message is shown at 0 and repeated at 4.9. It still clears at 5. The same text posted at 6
-  /// is a new load and shows again.
-  func testARepeatNeverExtendsTheDwellAndANewLoadPostsAgain() {
-    var queue = StatusQueue()
-    queue.post(level: .warning, source: pane(1), text: "cut", at: 0)
-    queue.post(level: .warning, source: pane(1), text: "cut", at: 4.9)
-
-    XCTAssertEqual(queue.nextWake(), 5)
-    XCTAssertTrue(queue.advance(at: 5))
-    XCTAssertNil(queue.current)
-
-    queue.post(level: .warning, source: pane(1), text: "cut", at: 6)
-    XCTAssertEqual(queue.current?.message.text, "cut")
-    XCTAssertEqual(queue.history.count, 3)
-  }
-
-  /// Catches a repeat of a message that is waiting or folded, which must coalesce too.
-  ///
-  /// 40 errors wait behind a shown message, so the backlog folds them into the newest. A repeat of
-  /// the oldest one is inside the fold and takes no place.
+  /// Pane 1 posts two errors behind a shown message, and the second folds the first. A repeat of
+  /// the first is inside the fold and takes no place.
   func testRepeatsCoalesceAgainstPendingAndFoldedMessages() {
     var queue = StatusQueue()
     queue.post(level: .info, source: pane(100), text: "shown", at: 0)
@@ -65,16 +22,16 @@ final class StatusRetentionTests: XCTestCase {
     queue.post(level: .info, source: pane(4), text: "i", at: 0.06)
     XCTAssertEqual(queue.pendingCount, 1, "a waiting repeat took a place")
 
-    for index in 0..<40 {
-      queue.post(level: .error, source: pane(UInt64(index) + 1), text: "E\(index)", at: 0.1)
-    }
+    queue.post(level: .error, source: pane(1), text: "E0", at: 0.1)
+    queue.post(level: .error, source: pane(1), text: "E1", at: 0.1)
 
-    XCTAssertGreaterThan(queue.foldedStoredCount, 0)
+    XCTAssertEqual(queue.foldedStoredCount, 1)
     let waiting = queue.pendingCount
 
     queue.post(level: .error, source: pane(1), text: "E0", at: 0.2)
     XCTAssertEqual(queue.pendingCount, waiting, "a folded repeat took a place")
-    XCTAssertEqual(queue.history.count, 44)
+    XCTAssertEqual(queue.foldedStoredCount, 1)
+    XCTAssertEqual(queue.history.count, 6)
   }
 
   // MARK: Unseen
@@ -148,14 +105,14 @@ final class StatusRetentionTests: XCTestCase {
     var queue = StatusQueue()
 
     for index in 0..<80 {
-      queue.post(level: .error, source: pane(1), text: "a\(index)", at: 0)
+      queue.record(level: .error, source: pane(1), text: "a\(index)", at: 0)
     }
 
     for index in 0..<20 {
-      queue.post(level: .error, source: pane(2), text: "b\(index)", at: 0)
+      queue.record(level: .error, source: pane(2), text: "b\(index)", at: 0)
     }
 
-    queue.post(level: .error, source: pane(3), text: "c", at: 0)
+    queue.record(level: .error, source: pane(3), text: "c", at: 0)
 
     XCTAssertEqual(queue.history.count, 100)
     XCTAssertFalse(queue.history.contains { $0.text == "a0" })
@@ -170,14 +127,14 @@ final class StatusRetentionTests: XCTestCase {
     var queue = StatusQueue()
 
     for index in 0..<50 {
-      queue.post(level: .error, source: pane(1), text: "a\(index)", at: 0)
+      queue.record(level: .error, source: pane(1), text: "a\(index)", at: 0)
     }
 
     for index in 0..<50 {
-      queue.post(level: .error, source: pane(2), text: "b\(index)", at: 0)
+      queue.record(level: .error, source: pane(2), text: "b\(index)", at: 0)
     }
 
-    queue.post(level: .error, source: pane(3), text: "c", at: 0)
+    queue.record(level: .error, source: pane(3), text: "c", at: 0)
 
     XCTAssertEqual(queue.history.count, 100)
     XCTAssertFalse(queue.history.contains { $0.text == "a0" })
@@ -236,14 +193,14 @@ final class StatusRetentionTests: XCTestCase {
     XCTAssertLessThan(queue.pendingCount, 6)
   }
 
-  /// Catches a fold that keeps every error whole. 300 errors fold into one with at most 100 kept,
-  /// and the count still says 299.
+  /// Catches a fold that keeps every error whole. 300 errors from one pane fold into one with at
+  /// most 100 kept, and the count still says 299.
   func testFoldedErrorsAreBoundedButStillCounted() {
     var queue = StatusQueue()
     queue.post(level: .info, source: pane(1), text: "shown", at: 0)
 
     for index in 0..<300 {
-      queue.post(level: .error, source: pane(UInt64(index) + 10), text: "e\(index)", at: 0.1)
+      queue.post(level: .error, source: pane(2), text: "e\(index)", at: 0.1)
     }
 
     queue.advance(at: 1.5)
@@ -253,9 +210,10 @@ final class StatusRetentionTests: XCTestCase {
     XCTAssertLessThanOrEqual(queue.foldedStoredCount, queue.policy.foldedLimit)
   }
 
-  /// Catches a pane close that requeues the survivors of its fold one by one, past the waiting
-  /// bound. 33 errors from other panes sit folded in the closing pane's error. After the close they
-  /// are folded again into one, and none is lost from the count.
+  /// Catches a pane close that loses an error of another pane. 33 panes each hold an error, which is
+  /// past the waiting bound, so the oldest are tallied. Pane 1 holds 32 folded errors in one entry.
+  /// After its close the waiting area is within its bound, and every other pane's error is either
+  /// shown or counted.
   func testClosingAPaneKeepsTheWaitingBoundAndEveryOtherError() {
     var queue = StatusQueue()
     queue.post(level: .info, source: pane(1), text: "shown", at: 0)
@@ -268,14 +226,26 @@ final class StatusRetentionTests: XCTestCase {
       queue.post(level: .error, source: pane(1), text: "a\(index)", at: 0.1)
     }
 
-    XCTAssertEqual(queue.pendingCount, 1)
-    XCTAssertTrue(queue.removePending(fromPane: 1))
+    XCTAssertLessThanOrEqual(queue.pendingCount, queue.policy.pendingLimit)
+    XCTAssertTrue(queue.removePending(fromPane: 1, at: 1))
     XCTAssertLessThanOrEqual(queue.pendingCount, queue.policy.pendingLimit)
 
-    queue.advance(at: 1.5)
+    var shown: Set<UInt64> = []
+    var counted: [UInt64: Int] = [:]
 
-    XCTAssertEqual(queue.current?.message.text, "b32")
-    XCTAssertEqual(queue.current?.collapsedErrors, 32)
+    for step in 1...40 {
+      queue.advance(at: 1.5 * Double(step))
+
+      guard let current = queue.current else { continue }
+
+      if current.message.source == .uniterm {
+        counted[current.message.id] = Int(current.message.text.split(separator: " ").first ?? "")
+      } else {
+        shown.insert(current.message.id)
+      }
+    }
+
+    XCTAssertEqual(shown.count + counted.values.reduce(0, +), 33)
   }
 
   /// Checks that the source index holds one entry for each source with a retained record. 1,000

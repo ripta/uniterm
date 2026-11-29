@@ -272,7 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sentContent: makeSentContent(),
         onRefusal: { [weak self] refusal in
           self?.logger.error("a script connection was refused: \(refusal.text, privacy: .public)")
-          self?.windowSet?.post(level: .warning, text: refusal.text)
+          self?.windowSet?.post(.refusal, level: .warning, text: refusal.text)
+        },
+        endStatusSource: { [weak windows] window, key in
+          windows?.endScriptSource(window: window, key: key)
         },
         controllers: makeControllerSettings(helper: command), clipboard: clipboard,
         permissionRequests: windows.permissionRequests, settings: settings)

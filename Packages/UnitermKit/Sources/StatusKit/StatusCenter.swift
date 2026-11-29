@@ -209,10 +209,28 @@ public final class StatusCenter {
     }
   }
 
+  /// Ends a script source that will post no more, such as a terminal session whose shell was
+  /// replaced. Its held lines leave the bar's queue, a limited stretch is recorded, and the center
+  /// forgets the source. A key the center does not know is ignored.
+  public func endScriptSource(key: String) {
+    guard let entry = scriptSources.removeValue(forKey: key) else { return }
+
+    liveScriptIDs.remove(entry.id)
+
+    _ = queue.endSource(.script(entry.id), at: clock.now)
+    didChange()
+  }
+
   /// Frees the slot of a producer. Ending the identity is idempotent.
   func retire(_ source: StatusSource) {
     switch source {
-    case .applet(let id, _): issued[id] = nil
+    case .applet(let id, _):
+      guard issued[id] != nil else { return }
+
+      issued[id] = nil
+      _ = queue.endSource(.applet(id), at: clock.now)
+      didChange()
+
     case .pane, .script, .uniterm: break
     }
   }
@@ -239,7 +257,7 @@ public final class StatusCenter {
       liveScriptIDs.remove(entry.id)
     }
 
-    if queue.removePending(fromPane: id) {
+    if queue.removePending(fromPane: id, at: clock.now) {
       didChange()
     }
   }

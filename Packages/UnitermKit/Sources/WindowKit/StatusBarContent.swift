@@ -137,17 +137,17 @@ enum StatusBarContent {
   /// The history adds a pane's stable ID to its title, since two panes can share a title. A pane
   /// whose title would read as the host on the bar shows as `Pane` and its ID instead.
   static func sourceLabel(_ source: StatusSource, includesPaneID: Bool = true) -> String {
+    if includesPaneID { return source.historyLabel }
+
     switch source {
     case .pane(let id, let name):
-      let shown = StatusSource.readsAsHost(name) ? "Pane \(id)" : name
-
-      return includesPaneID ? "\(shown) (pane \(id))" : shown
+      return StatusSource.readsAsHost(name) ? "Pane \(id)" : name
 
     case .applet(let id, let name):
       return "\(name) (applet \(id))"
 
     case .script(let id, let name, _):
-      return includesPaneID || StatusSource.readsAsHost(name) ? "\(name) (source \(id))" : name
+      return StatusSource.readsAsHost(name) ? "\(name) (source \(id))" : name
 
     case .uniterm:
       return "uniterm"

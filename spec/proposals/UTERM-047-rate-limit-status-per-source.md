@@ -536,7 +536,7 @@ ones to look at.
 
 ### M2: Fair backlog, the budget, and the limit notice
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - With several sources waiting, each source's waiting error and its newest waiting non-error of the highest level get
   turns, in rotation
@@ -589,9 +589,71 @@ ones to look at.
 - A limited stretch starts at the source's first post that has to wait, and ends when both its buckets are whole
   again. A source over either budget is in one stretch
 - The held-back count, the posts that never got a turn, including those a held post of a higher level turned away, is
-  recorded when the stretch ends, or
-  when the source ends while limited, even when the source posts nothing more. A session source ends when its session
-  ends: its tab or pane closes, or its shell is replaced by a new generation
+  recorded when the stretch ends, or when the source ends while limited, even when the source posts nothing more. A
+  stretch that held back none records nothing. A session source ends when its session ends: its tab or pane closes, or
+  its shell is replaced by a new generation. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+The waiting area is now a list of entries. Each source other than the host holds at most one waiting error and one
+waiting non-error. A later error folds into its source's error. A later non-error replaces its source's waiting
+non-error only when its level is the same or higher. A lower one is turned away and stays in the history. The host holds
+every line it posts, as separate entries.
+
+A turn goes to the first ready entry in the list. A source's error goes before its non-error. After a turn, the
+source's other entries move to the back, so sources rotate. A source with a waiting error and a waiting non-error
+therefore shows its error first, then waits behind the sources that were already queued. This order is tested.
+
+Past the waiting area's count or byte bound, the oldest non-error line of another source leaves first. Then the oldest
+error of another source joins the tally. Then the host's oldest non-error line leaves, and last a host error joins the
+tally. The tally is one waiting line from the host at error level. It reads "N more errors from other sources wait in
+the history" and carries no source label. It is not a history record. The errors it counts keep their own records and
+unseen marks. Memory stays within the existing bounds, with one more entry for the tally.
+
+Each source other than the host has two buckets, a main one and an error one, kept as one number each: the time the
+bucket would be full. A turn is spent when a line shows, not when it arrives, so a burst that the fair backlog folds
+spends one turn. A post is held when its kind's bucket has no turn, and it waits as an entry that is not ready until the
+bucket refills. Held entries do not count as waiting for the dwell or the idle timeout, so a held post never keeps the
+shown line past its idle timeout. The queue's next wake is the earliest of the dwell end, the idle timeout, the next
+refill that makes a held entry ready, and the end of a limited stretch, so a held post on an idle bar still shows. A
+source whose buckets are whole keeps no state.
+
+A limited stretch starts at the first post that has to wait. The queue then posts one notice from the host at info, naming
+the source by its full history label, which includes the session and pane for a session source. The notice takes a turn
+like any host line, so it can show before the held post does. The stretch ends when both buckets are whole. The queue
+then records the count of posts that never got a turn as an info row under the source itself, and forgets the source's
+state. The count covers posts from the first held one on. It includes posts that a newer post replaced, that a higher
+level turned away, that left with the source or its pane, and held errors that the waiting bound moved into the
+cross-source tally. A repeat of text that is waiting counts, since it shares the waiting line's turn and never gets one
+of its own. A repeat of the line on the bar does not count, since that text showed. The count leaves out errors folded
+into a shown error, which the bar counts as more errors. Posts from before the stretch that a newer post replaced are not counted, since the source
+was not limited then.
+
+A source ends when its pane closes, when its applet retires, or when its terminal session ends. The session case is
+new: the script host tells the status center of the window that holds the session's pane, with the same key the source
+was posted under, when a session root is removed. That covers a closed tab and a shell replaced by a new generation. An
+ended source's held entries leave the queue and stay in the history, its stretch is recorded, and its budget is
+forgotten. A waiting line of an ended session source that is within budget stays for its turn. A pane close drops all of
+its sources' waiting lines, as before.
+
+Each kind of program-driven host line now has one bound of one line per 30 seconds, counting what it folded: "Pending
+request" lines, and every refusal that reaches the host's refusal handler. The bound is a small value type in the status
+module, held by the window set and read against an injected clock. The Pending Requests window, the slot's count, and the
+log still show every request and refusal.
+
+The turn count, the buckets, and the stretch notice need no real time. Every check on timings runs against a fake clock:
+six lines 2 seconds apart are never limited, a lone source posting every 5 seconds holds the bar exactly half the time
+once its first burst is spent, and a source posting once a second for ten minutes brings one notice.
+
+Left to the user, or open:
+
+- A run of the app with a real script that posts in a loop, to read the notice and the held lines on the bar.
+- A held post shows at the refill when the bar is idle and no notice waits. It shows later only when the stretch's
+  notice is still waiting or has just taken the bar. The notice then gets its dwell of 1.5 seconds first, so the held
+  post shows at most 1.5 seconds after the refill. This happens only for the post that starts a stretch, since the
+  notice is posted once.
+- A script source that the center forgets at its limit of 256 keeps its budget until the buckets are whole, at most 60
+  seconds. The center does not end it.
 
 ## Decision Log
 
@@ -771,6 +833,19 @@ ones to look at.
   `(source N)`, where UTERM-017's label said `(script N)`. A script's post goes to the window that holds its pane, which
   "Post a session's lines to its pane's window" decides for M2. M1 needed it, so that a pane close drops the right
   lines. The notification bound is a bucket of 4 refilled every 250 ms with at most 4 in flight.
+- 2026-11-29 (autonomous, work-queue best guess): M2 amended one check. "The held-back count, the posts that never got
+  a turn, including those a held post of a higher level turned away, is recorded when the stretch ends, or when the source
+  ends while limited, even when the source posts nothing more" now adds "A stretch that held back none records nothing."
+  Before: a row was always recorded, even for zero. A held post can show with nothing replaced or turned away, and a
+  row that says "0 posts were held back" tells the user nothing. The check's other words stand. The count is a history-only info row under the limited source, where M1 put a
+  terminal's drop count, and not a host line.
+- 2026-11-29 (autonomous, work-queue best guess): M2 built the cross-source error tally as one host-source error line
+  that is not a history record. The decision text says errors past the bound "are counted in one tally across sources,
+  which uniterm shows as a single line from its own source". The line's own history row would add an unseen error that no
+  program posted. The errors it counts keep their records and unseen marks.
+- 2026-11-29 (autonomous, work-queue best guess): Past the waiting bound, M2 tallies another source's errors before it drops
+  the host's own non-error lines. "Share the bar fairly between sources" says the host's lines leave last. Tallying loses
+  no line, since the history keeps every error, and dropping a host line loses a reply to the user's own action.
 
 ## References
 

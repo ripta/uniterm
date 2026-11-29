@@ -47,6 +47,83 @@ final class StatusCenterTests: XCTestCase {
     XCTAssertFalse(center.hasUnseenError)
   }
 
+  /// Catches a held post that waits for another post to show. The center must schedule a wake for the
+  /// budget's refill, since nothing else is due, and the held line shows when it fires.
+  func testAHeldPostIsScheduledForTheNextRefill() {
+    let clock = ManualClock()
+    let scheduler = ManualScheduler()
+    let center = StatusCenter(clock: clock, scheduler: scheduler.schedule)
+
+    let producer = center.scriptSource(
+      key: "session:1", name: "Terminal session in Pane 1", pane: 1)
+
+    for step in 0..<6 {
+      clock.now = 1.5 * Double(step)
+      producer.post(level: .info, text: "step \(step)")
+    }
+
+    clock.now = 8
+    producer.post(level: .info, text: "held")
+    XCTAssertEqual(center.display?.message.text, "step 5")
+
+    clock.now = 9
+    scheduler.fireLast()
+    XCTAssertEqual(center.display?.message.source, .uniterm)
+
+    clock.now = 10.5
+    scheduler.fireLast()
+    XCTAssertEqual(center.display?.message.text, "held")
+  }
+
+  /// Catches a session that ends and leaves its source usable. After it ends the old producer posts
+  /// nothing, since nothing can post as that session again.
+  func testEndingAScriptSourceRetiresItsProducer() {
+    let center = StatusCenter(clock: ManualClock(), scheduler: ManualScheduler().schedule)
+    let producer = center.scriptSource(
+      key: "session:1", name: "Terminal session in Pane 1", pane: 1)
+
+    center.endScriptSource(key: "session:1")
+    producer.post(level: .info, text: "late")
+
+    XCTAssertTrue(center.history.isEmpty)
+    XCTAssertEqual(center.scriptSourceCount, 0)
+  }
+
+  /// Catches an applet that retires and leaves its held line waiting, or its limited stretch
+  /// unrecorded. The applet posts 24 lines half a second apart, which holds its last one. Retiring
+  /// it ends the source, so the held line never shows and the held-back count lands in the history
+  /// at once.
+  func testRetiringALimitedAppletDropsItsHeldLineAndRecordsTheCount() throws {
+    let clock = ManualClock()
+    let scheduler = ManualScheduler()
+    let center = StatusCenter(clock: clock, scheduler: scheduler.schedule)
+    let producer = try XCTUnwrap(center.issueProducer(kind: .applet, name: "Loop"))
+
+    for step in 0..<24 {
+      clock.now = 0.5 * Double(step)
+      producer.post(level: .info, text: "tick \(step)")
+    }
+
+    clock.now = 12
+    XCTAssertFalse(center.history.contains { $0.text.contains("held back") })
+
+    producer.retire()
+
+    XCTAssertTrue(
+      center.history.contains { $0.source == producer.source && $0.text.contains("held back") },
+      "the stretch was not recorded when the applet retired")
+
+    var shown: Set<String> = []
+
+    for step in 1...40 {
+      clock.now = 12 + 1.5 * Double(step)
+      scheduler.fireLast()
+      shown.insert(center.display?.message.text ?? "")
+    }
+
+    XCTAssertFalse(shown.contains("tick 23"), "a held line of a retired applet showed")
+  }
+
   /// Catches a center that never wakes the model, so an info message stays on the bar forever.
   func testWakeClearsInfoAtTheIdleTimeout() {
     let clock = ManualClock()

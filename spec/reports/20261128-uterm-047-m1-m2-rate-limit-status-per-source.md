@@ -144,4 +144,75 @@ window, and source tests each take under 0.1 seconds.
 
 ## UTERM-047 M2
 
-Not started.
+### What was built
+
+- The waiting area keeps one entry per source and kind, and gives sources turns in rotation. A source's error goes
+  before its non-error, and the source then moves to the back. An error folds only into an error from the same
+  source. A waiting line is never replaced by its source's later line of a lower level.
+- Each source but `uniterm` has a six-turn bucket refilled every 10 seconds and a one-turn error bucket refilled every
+  30 seconds. A turn is spent when a line shows, not when it arrives. Records and attention-only posts spend nothing.
+- An over-budget post is held as its source's waiting entry. It raises its unseen mark at once and shows when its
+  bucket refills. On an idle bar it shows at the refill. When the limit notice is still waiting, it shows after the
+  notice's dwell.
+- uniterm posts one info notice per limited stretch, naming the source's full label. When the stretch ends, or the
+  source ends while limited, the held-back count is a history row under the source. A stretch that held nothing back
+  records no row.
+- Past the waiting bound, other sources' non-errors leave first. Then other sources' errors join one cross-source
+  tally line from `uniterm`. Then uniterm's own non-errors leave, and uniterm's own errors join the tally last. No
+  error is lost from the history.
+- "Pending request:" lines and every refusal line each post at most once per 30 seconds, counting what they folded.
+- A session source ends when its session root goes away. That covers a closed tab or pane and a replaced shell.
+
+### Best guesses
+
+- A stretch that held nothing back records no row. The check was amended with a marker.
+- The held-back count is an info row under the limited source, as M1 did for a terminal's drop count.
+- The tally is one error-level line from `uniterm` with no history row of its own. Its counted errors keep their
+  records and unseen marks.
+- Past the waiting bound, errors join the tally before uniterm's own non-errors leave, since a tally loses nothing.
+- A repeat of waiting text counts as held back, since it never gets a turn of its own. A repeat of the line on the bar
+  does not count, since it showed.
+- A held error that joins the tally counts in its source's stretch, folded errors included.
+
+### Review
+
+- Reviewer: no CONFIRMED defect. The bucket sizes and refill periods match the settled decision.
+  - Fixed: no test ran an applet source through the budget.
+    `testRetiringALimitedAppletDropsItsHeldLineAndRecordsTheCount` failed twice with the retire path's source-end call
+    commented out, and passes with it.
+  - PLAUSIBLE, confirmed and fixed: repeats of a held post were not counted as held back.
+    `testRepeatsOfAHeldPostCountAsHeldBack` failed with 7 where 10 was expected.
+  - PLAUSIBLE, confirmed and fixed: a held error moved into the tally left its source reading nothing held back.
+    `testAHeldErrorThatJoinsTheTallyCountsAsHeldBack` failed with no row.
+  - PLAUSIBLE, not confirmed: the tally line as the current message breaks no bar action.
+    `testTheTallyOnTheBarDismissesAndLeavesTheUnseenMarksToTheirRecords` pins it.
+  - Fixed: the As built's timing for a held post, the amended check's wrap and its prior meaning, and a doc comment.
+- adr-impact: consistent with ADR-08, ADR-11, and ADR-14 P15 and C1. ADVISORY: proposed ADR-15 says a program's
+  action is not delayed, and a held post is delayed. ADR-14 P15 is the accepted bound, and the proposal's risks
+  already name the tension. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make build`, and UI `build-for-testing` pass.
+- `caffeinate -dimsu make test-package` passed after the code fixes. The later edits were tests only, and
+  `StatusKitTests` passed after them.
+- The first scoped UI run built while the implementer was still editing, and failed 7 tests:
+  - Both loss-strip tests. The dark one was caused by M2: an error flood now brings one limit notice, which pushes one
+    more row out of the other pool. The test's expected count now includes it. The light one, "the shell never
+    finished posting", had no M2 cause the trace could find. It passed on the rerun.
+  - The REPL find test and the history recall test, after an input synthesis timeout restarted the test runner.
+  - Both terminal link tests, matching the known flaky entry. Chrome and WezTerm were frontmost at several test
+    starts.
+- Rerun of `StatusBarUITests`, `MessageHistoryUITests`, `PendingRequestsUITests`, `ScriptRunUITests`, `ReplUITests`,
+  and `TerminalLinkUITests` on the finished tree: 25 tests, 1 failure, in 339 seconds.
+  `testFocusMessageHistoryDrivesARowCursorWithRealKeys` failed to find a focused element as the run's first test. Alone
+  it passed. Logged as a potential flake in `spec/flaky-tests.md`, with a sighting added to the terminal link entry.
+- `proposals.py check` reports the four Pending overrides and UTERM-047's finish.
+
+### Test cost
+
+The new tests each take under 0.1 seconds. The 10- and 20-minute clock simulations take under 0.02 seconds.
+
+### Left to the user
+
+- How the limit notice and a held line read on a real bar with a looping script.

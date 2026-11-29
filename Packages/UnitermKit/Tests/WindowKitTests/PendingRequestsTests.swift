@@ -10,6 +10,14 @@ import XCTest
 @testable import ScriptHost
 @testable import WindowKit
 
+/// A clock a test moves by hand.
+@MainActor
+final class LineClockBox {
+  var now: TimeInterval
+
+  init(_ now: TimeInterval) { self.now = now }
+}
+
 @MainActor
 final class PendingRequestsTests: XCTestCase {
   fileprivate let testDefaults = TestDefaults(prefix: "uniterm-pending-requests-test")
@@ -62,6 +70,9 @@ final class PendingRequestsTests: XCTestCase {
   /// that posts nothing, and a refresh that posts the same row again. Each new row posts once.
   /// Asking again under the same row, or refreshing with nothing new, posts nothing.
   func testEachNewRowPostsOnceAndTheSlotCountsRows() throws {
+    let clock = LineClockBox(100)
+    windows.lineClock = { clock.now }
+
     ask("clipboard-read")
     indicator.refresh()
 
@@ -76,11 +87,38 @@ final class PendingRequestsTests: XCTestCase {
     XCTAssertEqual(windows.windowStates.label(of: .pendingPermissions), "1 request")
     XCTAssertEqual(postedTexts.count, 1, "a repeated question posted again")
 
+    clock.now += 31
     ask("clipboard-write")
     indicator.refresh()
 
     XCTAssertEqual(windows.windowStates.label(of: .pendingPermissions), "2 requests")
     XCTAssertEqual(postedTexts.count, 2)
+  }
+
+  /// Catches a program that asks in a loop and fills the bar with "Pending request" lines. Twelve
+  /// distinct rows arrive within a few seconds. One line posts, the panel and the slot still count
+  /// every row, and the next line, 30 seconds later, counts the ones it folded.
+  func testALoopOfRequestsPostsOneLinePerIntervalAndTheSlotCountsEveryRow() throws {
+    let clock = LineClockBox(100)
+    windows.lineClock = { clock.now }
+
+    for index in 0..<12 {
+      ask("power-\(index)", subject: "loop.janet, PID 7")
+      indicator.refresh()
+      clock.now += 0.1
+    }
+
+    XCTAssertEqual(postedTexts.count, 1)
+    XCTAssertEqual(windows.windowStates.label(of: .pendingPermissions), "12 requests")
+    XCTAssertEqual(windows.permissionRequests.rows.count, 12)
+
+    clock.now = 131
+    ask("power-last", subject: "loop.janet, PID 7")
+    indicator.refresh()
+
+    XCTAssertEqual(postedTexts.count, 2)
+    XCTAssertTrue(
+      postedTexts[1].hasSuffix("11 earlier requests were folded into this."), postedTexts[1])
   }
 
   /// Catches a slot that stays once nothing waits, or that counts a denial. A denial is listed in

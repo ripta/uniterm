@@ -288,6 +288,72 @@ final class WindowSetTests: XCTestCase {
     XCTAssertTrue(second.statusCenter.history.isEmpty)
   }
 
+  /// Catches a loop of runs in one tab that spreads over windows as the active one changes. Two
+  /// connections of one session post while the other window is active, then the first window is
+  /// active, and every post lands in the session's own window with one source. An error there keeps
+  /// its unseen mark in that window, and the other window sees none.
+  func testASessionsPostsStayInItsWindowWhicheverWindowIsActive() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: first.scriptWindowID,
+      pane: 1)
+
+    guard case .issued(let one) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+    one.post(level: .error, text: "from a background window")
+
+    first.window?.makeKeyAndOrderFront(nil)
+
+    guard case .issued(let two) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    two.post(level: .info, text: "from the next run")
+
+    XCTAssertEqual(one.source, two.source)
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["from a background window", "from the next run"])
+    XCTAssertTrue(second.statusCenter.history.isEmpty)
+    XCTAssertTrue(first.statusCenter.hasUnseenError)
+    XCTAssertFalse(second.statusCenter.hasUnseenError)
+  }
+
+  /// Catches a loop of refusals or requests that posts a line each time. Each kind posts one line
+  /// per 30 seconds, and the line counts the ones it folded. The kinds keep apart, so a refusal
+  /// loop never hides a pending request's line.
+  func testProgramLinesPostOncePerIntervalAndCountWhatTheyFolded() throws {
+    let fixture = makeFixture()
+    let window = try fixture.windows.open()
+    let clock = LineClockBox(100)
+
+    fixture.windows.lineClock = { clock.now }
+
+    for _ in 0..<50 {
+      fixture.windows.post(.refusal, level: .warning, text: "A connection was refused.")
+      clock.now += 0.5
+    }
+
+    fixture.windows.post(.pendingRequest, level: .info, text: "Pending request: a.")
+
+    XCTAssertEqual(
+      window.statusCenter.history.map(\.text),
+      ["A connection was refused.", "Pending request: a."])
+
+    clock.now = 130
+    fixture.windows.post(.refusal, level: .warning, text: "A connection was refused.")
+
+    XCTAssertEqual(
+      window.statusCenter.history.last?.text,
+      "A connection was refused. 49 earlier refusals were folded into this.")
+    XCTAssertEqual(window.statusCenter.history.count, 3)
+  }
+
   /// Catches a pane-bound source that falls into another window's center once its own window is
   /// gone. That window's pane 1 is a different pane, so closing it would forget the wrong source.
   func testAScriptSourceWhoseWindowIsGoneIsNotRoutedToAnotherWindow() throws {

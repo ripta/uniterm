@@ -82,6 +82,10 @@ public final class WindowSet {
   /// Messages posted while no window was open, oldest first.
   private var held: [(level: StatusLevel, text: String)] = []
 
+  /// The bound of each kind of program-driven line, and the clock they read. A test replaces it.
+  private var programLines: [ProgramLineKind: ProgramLineBound] = [:]
+  var lineClock: @MainActor () -> TimeInterval = { SystemStatusClock().now }
+
   /// What the held list gave up to stay within its limit, and the most severe level among it.
   private var heldDropped = 0
   private var heldDroppedLevel = StatusLevel.info
@@ -635,6 +639,18 @@ public final class WindowSet {
     controller.statusCenter.post(level: level, text: text)
   }
 
+  /// Posts a line that a program made uniterm post, such as a pending request or a refused
+  /// connection. Each kind posts at most one line per interval, and the line counts the ones it
+  /// folded. Every folded event stays in the list or log that holds it.
+  public func post(_ kind: ProgramLineKind, level: StatusLevel, text: String) {
+    var bound = programLines[kind] ?? ProgramLineBound(kind: kind)
+    let line = bound.note(text, at: lineClock())
+
+    programLines[kind] = bound
+
+    if let line { post(level: level, text: line) }
+  }
+
   /// The most messages the set holds while no window is open. The oldest go first.
   static let heldLimit = 32
 
@@ -662,6 +678,11 @@ public final class WindowSet {
     guard let center else { return .noWindow }
 
     return center.requestProducer(for: request)
+  }
+
+  /// Ends a script source whose session ended, in the window that holds its pane.
+  public func endScriptSource(window: UInt64, key: String) {
+    controllers.first { $0.scriptWindowID == window }?.statusCenter.endScriptSource(key: key)
   }
 
   private func windowDidClose(_ controller: MainWindowController) {

@@ -110,6 +110,26 @@ public enum StatusSource: Sendable, Equatable {
     return !(next.isLetter || next.isNumber)
   }
 
+  /// The source as the history names it in full. Only the host reads as plain `uniterm`. A pane's
+  /// stable ID follows its title, and an applet's or a script source's issued ID follows its name,
+  /// so two sources never share a full label. A pane whose title would read as the host shows as
+  /// `Pane` and its ID instead.
+  public var historyLabel: String {
+    switch self {
+    case .pane(let id, let name):
+      return "\(Self.readsAsHost(name) ? "Pane \(id)" : name) (pane \(id))"
+
+    case .applet(let id, let name):
+      return "\(name) (applet \(id))"
+
+    case .script(let id, let name, _):
+      return "\(name) (source \(id))"
+
+    case .uniterm:
+      return "uniterm"
+    }
+  }
+
   /// The pane that posted, or nil for any other source.
   public var paneID: UInt64? {
     guard case .pane(let id, _) = self else { return nil }
@@ -244,8 +264,18 @@ public struct StatusPolicy: Sendable, Equatable {
   /// How long an info or warning message stays once the queue is empty.
   public var idleTimeout: TimeInterval = 5
 
-  /// The pending count above which the bar skips to the newest message.
-  public var backlogLimit = 3
+  /// A source's main budget of bar turns, and how long one turn takes to come back. A short script
+  /// gets its burst, and a long run settles to one fresh turn every `budgetRefill` seconds.
+  public var budgetTurns = 6
+  public var budgetRefill: TimeInterval = 10
+
+  /// A source's error budget, apart from the main one, so a "Failed" after a burst of progress
+  /// lines still gets its turn.
+  public var errorBudgetTurns = 1
+  public var errorBudgetRefill: TimeInterval = 30
+
+  /// How often one kind of line that a program makes uniterm post may reach the bar.
+  public var programLineInterval: TimeInterval = 30
 
   /// The most error records the history keeps.
   public var errorHistoryLimit = 100

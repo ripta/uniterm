@@ -81,16 +81,18 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.current?.message.text, "b")
   }
 
-  /// A backlog of five infos at t=0 holds a, then [b c d e]. After the dwell the backlog (4) is
-  /// above the limit of 3, so the bar skips to the newest, e. The skipped ones stay in history.
-  func testBacklogSkipsToTheNewestAndKeepsHistory() {
+  /// A source that posts five infos at t=0 holds a, then waits with its newest, e. After the
+  /// dwell the bar shows e. The skipped ones stay in the history.
+  func testASourcesBacklogSkipsToItsNewestAndKeepsHistory() {
     var queue = StatusQueue()
+    let pane = StatusSource.pane(id: 7, name: "zsh")
+
     for text in ["a", "b", "c", "d", "e"] {
-      post(&queue, .info, text, at: 0)
+      queue.post(level: .info, source: pane, text: text, at: 0)
     }
 
     XCTAssertEqual(queue.current?.message.text, "a")
-    XCTAssertEqual(queue.pendingCount, 4)
+    XCTAssertEqual(queue.pendingCount, 1)
 
     queue.advance(at: 1.5)
 
@@ -99,8 +101,8 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.history.map(\.text), ["a", "b", "c", "d", "e"])
   }
 
-  /// A backlog at the limit is not skipped: a, then [b c d] shows b next.
-  func testBacklogAtTheLimitIsNotSkipped() {
+  /// The host keeps each of its waiting lines: a, then [b c d] shows b next.
+  func testTheHostsWaitingLinesAreNotSkipped() {
     var queue = StatusQueue()
     for text in ["a", "b", "c", "d"] {
       post(&queue, .info, text, at: 0)
@@ -112,15 +114,16 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.pendingCount, 2)
   }
 
-  /// Catches a skip that drops an error. Pending after a is [b, E, c, d]. Skipping keeps E and the
-  /// newest, d, so E shows first and d after it.
-  func testSkippingNeverDropsAnError() {
+  /// Catches an info flood that drops another source's error. Pane 8 waits with E, and pane 7's
+  /// five infos fold into its newest, d. E shows first, in its place in the rotation, and d after.
+  func testAnInfoFloodNeverDropsAnotherSourcesError() {
     var queue = StatusQueue()
     post(&queue, .info, "a", at: 0)
-    post(&queue, .info, "b", at: 0)
-    post(&queue, .error, "E", at: 0)
-    post(&queue, .info, "c", at: 0)
-    post(&queue, .info, "d", at: 0)
+    queue.post(level: .error, source: .pane(id: 8, name: "vim"), text: "E", at: 0)
+
+    for text in ["b", "c", "d"] {
+      queue.post(level: .info, source: .pane(id: 7, name: "zsh"), text: text, at: 0)
+    }
 
     queue.advance(at: 1.5)
     XCTAssertEqual(queue.current?.message.text, "E")
@@ -129,13 +132,14 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.current?.message.text, "d")
   }
 
-  /// Three queued errors fold into the newest with a count of two.
+  /// Three queued errors from one source fold into the newest with a count of two.
   func testErrorBacklogCollapsesToNewestPlusCount() {
     var queue = StatusQueue()
+    let pane = StatusSource.pane(id: 7, name: "zsh")
     post(&queue, .info, "a", at: 0)
-    post(&queue, .error, "E1", at: 0)
-    post(&queue, .error, "E2", at: 0)
-    post(&queue, .error, "E3", at: 0)
+    queue.post(level: .error, source: pane, text: "E1", at: 0)
+    queue.post(level: .error, source: pane, text: "E2", at: 0)
+    queue.post(level: .error, source: pane, text: "E3", at: 0)
 
     queue.advance(at: 1.5)
 
@@ -144,22 +148,28 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.pendingCount, 0)
   }
 
-  /// Errors with infos between them fold too. E1 and E2 count against E3, and the infos are
-  /// skipped because the backlog of six is above the limit. The bar shows E3 with a count of 2.
+  /// A source's errors fold across its own infos. E1 and E2 count against E3, and the infos fold
+  /// into the newest, d. The error takes its turn first, with a count of 2, and d follows.
   func testErrorsFoldAcrossInfos() {
     var queue = StatusQueue()
+    let pane = StatusSource.pane(id: 7, name: "zsh")
     post(&queue, .info, "a", at: 0)
-    post(&queue, .error, "E1", at: 0)
-    post(&queue, .error, "E2", at: 0)
-    post(&queue, .info, "b", at: 0)
-    post(&queue, .info, "c", at: 0)
-    post(&queue, .info, "d", at: 0)
-    post(&queue, .error, "E3", at: 0)
+    queue.post(level: .error, source: pane, text: "E1", at: 0)
+    queue.post(level: .error, source: pane, text: "E2", at: 0)
+
+    for text in ["b", "c", "d"] {
+      queue.post(level: .info, source: pane, text: text, at: 0)
+    }
+
+    queue.post(level: .error, source: pane, text: "E3", at: 0)
 
     queue.advance(at: 1.5)
 
     XCTAssertEqual(queue.current?.message.text, "E3")
     XCTAssertEqual(queue.current?.collapsedErrors, 2)
+
+    queue.advance(at: 3.0)
+    XCTAssertEqual(queue.current?.message.text, "d")
   }
 
   /// An error stays past the idle timeout. It leaves only when replaced or dismissed.
@@ -263,8 +273,8 @@ final class StatusQueueTests: XCTestCase {
 
   /// Catches a burst of infos that pushes an error off the bar before its dwell is over.
   ///
-  /// The error is shown at 0 and five infos arrive at 0.5. At 1.5 the backlog of 5 is above the
-  /// limit of 3, so the bar skips to the newest info.
+  /// The error is shown at 0 and five infos from the host arrive at 0.5. The host keeps each of its
+  /// lines, so at 1.5 the bar moves to the first of them.
   func testAnErrorStaysOnTheBarForItsDwellDespiteABurst() {
     var queue = StatusQueue()
     post(&queue, .error, "E", at: 0)
@@ -277,7 +287,7 @@ final class StatusQueueTests: XCTestCase {
     XCTAssertEqual(queue.pendingCount, 5)
 
     XCTAssertTrue(queue.advance(at: 1.5))
-    XCTAssertEqual(queue.current?.message.text, "e")
+    XCTAssertEqual(queue.current?.message.text, "a")
     XCTAssertEqual(queue.history.map(\.text), ["E", "a", "b", "c", "d", "e"])
   }
 
@@ -290,9 +300,9 @@ final class StatusQueueTests: XCTestCase {
     queue.post(level: .info, source: .pane(id: 7, name: "zsh"), text: "b", at: 0.1)
     queue.post(level: .info, source: .pane(id: 8, name: "vim"), text: "c", at: 0.2)
     queue.post(level: .info, source: .pane(id: 7, name: "zsh"), text: "d", at: 0.3)
-    XCTAssertEqual(queue.pendingCount, 3)
+    XCTAssertEqual(queue.pendingCount, 2)
 
-    XCTAssertTrue(queue.removePending(fromPane: 7))
+    XCTAssertTrue(queue.removePending(fromPane: 7, at: 1))
     XCTAssertEqual(queue.pendingCount, 1)
 
     queue.advance(at: 1.5)
@@ -310,28 +320,26 @@ final class StatusQueueTests: XCTestCase {
     var queue = StatusQueue()
     queue.post(level: .error, source: .pane(id: 7, name: "zsh"), text: "boom", at: 0)
 
-    XCTAssertFalse(queue.removePending(fromPane: 7))
+    XCTAssertFalse(queue.removePending(fromPane: 7, at: 1))
     XCTAssertEqual(queue.current?.message.text, "boom")
     XCTAssertEqual(queue.history.count, 1)
   }
 
-  /// Catches a pane close that loses another pane's errors that were folded into its error.
-  ///
-  /// E1 from pane 8 is on the bar. An info, E2 from pane 8, and E3 from pane 7 queue. The dwell
-  /// ends, i1 shows, and E2 folds into E3. Closing pane 7 removes E3, and E2 must still be shown,
-  /// with no count.
-  func testClosingAPaneKeepsOtherPanesErrorsFoldedIntoItsError() {
+  /// Catches a pane close that loses another pane's waiting error. E1 from pane 9 is on the bar.
+  /// An info waits, and so do E2 from pane 8 and E3 from pane 7. Closing pane 7 removes E3 only,
+  /// and E2 still shows, with no count.
+  func testClosingAPaneKeepsOtherPanesWaitingErrors() {
     var queue = StatusQueue()
-    queue.post(level: .error, source: .pane(id: 8, name: "vim"), text: "E1", at: 0)
+    queue.post(level: .error, source: .pane(id: 9, name: "ssh"), text: "E1", at: 0)
     post(&queue, .info, "i1", at: 0)
     queue.post(level: .error, source: .pane(id: 8, name: "vim"), text: "E2", at: 0)
     queue.post(level: .error, source: .pane(id: 7, name: "zsh"), text: "E3", at: 0)
 
     queue.advance(at: 1.5)
     XCTAssertEqual(queue.current?.message.text, "i1")
-    XCTAssertEqual(queue.pendingCount, 1)
+    XCTAssertEqual(queue.pendingCount, 2)
 
-    XCTAssertTrue(queue.removePending(fromPane: 7))
+    XCTAssertTrue(queue.removePending(fromPane: 7, at: 2))
     XCTAssertEqual(queue.pendingCount, 1)
 
     queue.advance(at: 3.0)
@@ -351,7 +359,7 @@ final class StatusQueueTests: XCTestCase {
     queue.advance(at: 1.5)
     XCTAssertEqual(queue.pendingCount, 1)
 
-    XCTAssertTrue(queue.removePending(fromPane: 7))
+    XCTAssertTrue(queue.removePending(fromPane: 7, at: 1))
 
     XCTAssertEqual(queue.pendingCount, 0)
     XCTAssertEqual(queue.current?.message.text, "i1")
@@ -365,7 +373,7 @@ final class StatusQueueTests: XCTestCase {
     queue.post(level: .info, source: .script(id: 2, name: "y", pane: nil), text: "c", at: 0)
     post(&queue, .info, "d", at: 0)
 
-    XCTAssertFalse(queue.removePending(fromPane: 0))
+    XCTAssertFalse(queue.removePending(fromPane: 0, at: 1))
     XCTAssertEqual(queue.pendingCount, 3)
   }
 

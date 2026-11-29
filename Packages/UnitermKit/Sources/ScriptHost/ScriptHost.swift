@@ -60,6 +60,7 @@ public final class ScriptHost {
 
   let listener: ScriptListener
   private let issueProducer: ProducerIssuer
+  private let endStatusSource: @MainActor (_ window: UInt64, _ key: String) -> Void
   let windows: (any ScriptWindowAPI)?
   private let sentContent: ScriptSentContent?
 
@@ -282,6 +283,7 @@ public final class ScriptHost {
     listener: ScriptListener, issueProducer: @escaping ProducerIssuer,
     windows: (any ScriptWindowAPI)? = nil, sentContent: ScriptSentContent? = nil,
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
+    endStatusSource: @escaping @MainActor (_ window: UInt64, _ key: String) -> Void = { _, _ in },
     reaper: ProcessReaper = .live, replLimits: ReplLimits = .live,
     replProbes: ReplProbes = .live, controllers: ControllerSettings? = nil,
     clipboard: (any ScriptClipboard)? = nil,
@@ -296,6 +298,7 @@ public final class ScriptHost {
     self.replProbes = replProbes
     self.listener = listener
     self.issueProducer = issueProducer
+    self.endStatusSource = endStatusSource
     self.windows = windows
     self.sentContent = sentContent
     self.onRefusal = onRefusal
@@ -1129,6 +1132,10 @@ public final class ScriptHost {
     let generation = sessionRoots.sessionGeneration(for: identity)
 
     sessionRoots.remove(identity)
+
+    if let generation {
+      endStatusSource(window, Self.sessionKey(identity, generation: generation))
+    }
 
     let key = PaneKey(window: window, pane: pane.rawValue)
 
