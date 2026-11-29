@@ -318,8 +318,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// Shows a file a program sent. Its Markdown images resolve against no folder, as inline
   /// Markdown does. The flag stays until the pane takes another source, so a reload of the file
   /// keeps it.
-  public func replaceSource(withSent file: URL, startDirectory: String) throws {
+  public func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad? {
     replace(with: file, startDirectory: startDirectory, sentByProgram: true)
+
+    return nil
   }
 
   private func endLinkQuestions() {
@@ -1176,7 +1178,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       return false
     }
 
-    replaceSource(withChosen: file)
+    replaceSource(withDropped: file)
 
     return true
   }

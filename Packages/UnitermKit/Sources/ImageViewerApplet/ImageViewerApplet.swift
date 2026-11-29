@@ -511,7 +511,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       return false
     }
 
-    replaceSource(withChosen: item)
+    replaceSource(withDropped: item)
 
     return true
   }

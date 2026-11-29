@@ -19,6 +19,7 @@ final class ScriptHostAPITests: XCTestCase {
   private var host: ScriptHost!
   private var windows: FakeWindowAPI!
   private var sentRoot: URL!
+  private var sentContent: ScriptSentContent!
 
   private let pane = ScriptTarget.place("p:1")
 
@@ -26,13 +27,14 @@ final class ScriptHostAPITests: XCTestCase {
     directory = try ScriptFixtures.makeSocketDirectory()
     sentRoot = directory.appendingPathComponent("sent", isDirectory: true)
     windows = FakeWindowAPI()
+    sentContent = try ScriptSentContent(root: sentRoot)
 
     let center = StatusCenter()
     let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: directory)
 
     host = ScriptHost(
       listener: listener, issueProducer: { center.requestProducer(for: $0) },
-      windows: windows, sentContent: try ScriptSentContent(root: sentRoot))
+      windows: windows, sentContent: sentContent)
     host.start()
 
     recordTestProcessAsSessionRoot(host)
@@ -164,6 +166,97 @@ final class ScriptHostAPITests: XCTestCase {
 
     XCTAssertEqual(windows.sent.map(\.name), ["gone.txt", "kept.txt"])
     XCTAssertEqual(try sentFiles(), ["kept.txt"])
+  }
+
+  /// Catches a pane's earlier sent file removed while the pane can still go back to it, a file
+  /// kept after its pane stopped showing it, and a file removed twice. Three sends go to one pane
+  /// and each load settles on its own. The first commits and stays. The second is superseded by
+  /// the third and goes. The third commits, and the first goes then.
+  func testASentFileStaysUntilALaterOneCommitsOverIt() async throws {
+    var loads: [String: HeldSentLoad] = [:]
+
+    windows.sendLoad = { file in
+      let load = HeldSentLoad()
+      loads[file.lastPathComponent] = load
+
+      return load.task
+    }
+
+    try await run("send-aside")
+
+    XCTAssertEqual(
+      try sentFiles(), ["a.txt", "b.txt", "c.txt"], "a file left before its load ended")
+
+    loads["a.txt"]?.commit()
+    await settled()
+    XCTAssertEqual(try sentFiles(), ["a.txt", "b.txt", "c.txt"])
+
+    loads["b.txt"]?.fail(CancellationError())
+    await settled()
+    XCTAssertEqual(try sentFiles(), ["a.txt", "c.txt"], "a superseded file stayed")
+
+    loads["c.txt"]?.commit()
+    await settled()
+    XCTAssertEqual(try sentFiles(), ["c.txt"], "the file the pane no longer shows stayed")
+    XCTAssertEqual(try sentBytes(), 5)
+  }
+
+  /// Catches a failed send that removes the file the pane still shows, or one that keeps its own
+  /// file. The failed file goes, and the earlier file stays.
+  func testAFailedSendRemovesItsOwnFileAndKeepsTheShownOne() async throws {
+    var loads: [String: HeldSentLoad] = [:]
+
+    windows.sendLoad = { file in
+      let load = HeldSentLoad()
+      loads[file.lastPathComponent] = load
+
+      return load.task
+    }
+
+    try await run("send-aside")
+
+    loads["a.txt"]?.commit()
+    loads["b.txt"]?.fail(NSError(domain: "synthetic", code: 1))
+    loads["c.txt"]?.fail(NSError(domain: "synthetic", code: 2))
+    await settled()
+
+    XCTAssertEqual(try sentFiles(), ["a.txt"])
+    XCTAssertEqual(try sentBytes(), 5)
+  }
+
+  /// Catches a closed pane's files kept, and a load that settles for a file the host already gave
+  /// back freeing it a second time. The pane closes with a file loading. The next call removes it,
+  /// and the late settle changes nothing.
+  func testAClosedPaneRemovesEveryFileItHeldAndALateSettleChangesNothing() async throws {
+    var loads: [String: HeldSentLoad] = [:]
+
+    windows.sendLoad = { file in
+      let load = HeldSentLoad()
+      loads[file.lastPathComponent] = load
+
+      return load.task
+    }
+
+    try await run("send-closing")
+
+    XCTAssertEqual(try sentFiles(), ["kept.txt"])
+
+    loads["gone.txt"]?.commit()
+    loads["kept.txt"]?.commit()
+    await settled()
+
+    XCTAssertEqual(try sentFiles(), ["kept.txt"])
+    XCTAssertEqual(try sentBytes(), 6, "the budget was given back twice")
+  }
+
+  /// Lets the host's tasks that wait on loads run. Loads settle on the main actor, so a bounded run
+  /// of turns reaches every task a test just released.
+  private func settled() async {
+    for _ in 0..<100 { await Task.yield() }
+  }
+
+  private func sentBytes() throws -> Int {
+    sentContent.heldBytes
   }
 
   /// The names of every file the instance holds now, in any folder.

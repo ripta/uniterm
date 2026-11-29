@@ -95,10 +95,20 @@ public final class ScriptHost {
   /// Tracks spawned terminal session roots for authority checking.
   public let sessionRoots = SessionRootRegistry()
 
-  /// The file each pane holds from a script's send. It is the only one the pane may still read.
+  /// One file a script sent.
   private struct Held {
+    let id = UUID()
     var file: URL
     var size: Int
+  }
+
+  /// The files a pane may still read from a script's sends. The pane reads `shown`, the last one
+  /// whose load committed. A viewer that loads aside is still loading each file in `loading`, and
+  /// a load that fails or is superseded leaves `shown` as it was. A viewer that replaces at once
+  /// never has a file loading.
+  private struct PaneFiles {
+    var shown: Held?
+    var loading: [UUID: Held] = [:]
   }
 
   struct PaneKey: Hashable {
@@ -106,7 +116,7 @@ public final class ScriptHost {
     var pane: UInt64
   }
 
-  private var held: [PaneKey: Held] = [:]
+  private var held: [PaneKey: PaneFiles] = [:]
   private var task: Task<Void, Never>?
 
   /// The connections whose program the user denied or revoked, or whose peer was replaced. Their
@@ -1006,7 +1016,10 @@ public final class ScriptHost {
   /// removed at once.
   ///
   /// The check and the send run with no suspension between them, so the pane cannot change in
-  /// between. The pane's previous file is the pane's no more once it takes this one.
+  /// between. The reply never waits for the file to load. A viewer that loads aside returns its
+  /// load, and the host awaits it off the reply path. A return frees the pane's earlier file, since
+  /// the pane shows this one. A throw or a cancel frees this file, since the pane still shows the
+  /// earlier one. A viewer that replaces at once frees the earlier file as soon as it has.
   private func send(
     _ content: Data, named name: String, to target: ScriptTarget, caller: ScriptCaller
   ) throws -> ScriptValue {
@@ -1019,10 +1032,10 @@ public final class ScriptHost {
 
     // At most 1 MiB, a known size, so ADR-08 lets this write run on the main actor.
     let file = try sentContent.write(content, named: name)
-    let reply: ScriptValue
+    let sent: ScriptSend
 
     do {
-      reply = try windows.send(to: target, file: file, caller: caller)
+      sent = try windows.send(to: target, file: file, caller: caller)
     } catch {
       sentContent.discard(file, size: content.count)
 
@@ -1030,22 +1043,67 @@ public final class ScriptHost {
     }
 
     let key = PaneKey(window: pane.window, pane: pane.pane)
+    let new = Held(file: file, size: content.count)
 
-    if let previous = held.updateValue(Held(file: file, size: content.count), forKey: key) {
-      sentContent.discard(previous.file, size: previous.size)
+    guard let load = sent.load else {
+      var files = held[key] ?? PaneFiles()
+
+      if let previous = files.shown { sentContent.discard(previous.file, size: previous.size) }
+
+      files.shown = new
+      held[key] = files
+
+      return sent.reply
     }
 
-    return reply
+    held[key, default: PaneFiles()].loading[new.id] = new
+
+    Task { [weak self] in
+      do {
+        try await load.value
+        self?.sentLoadCommitted(new, in: key)
+      } catch {
+        self?.sentLoadEnded(new, in: key)
+      }
+    }
+
+    return sent.reply
   }
 
-  /// Removes the file of each pane that has closed, and gives its bytes back. A pane that is open
-  /// keeps its last file, since the pane may still read it.
+  /// The pane shows `file` now. The file it showed before is no longer needed. A file the host no
+  /// longer holds, because its pane closed, changes nothing.
+  private func sentLoadCommitted(_ file: Held, in key: PaneKey) {
+    guard let sentContent, var files = held[key],
+      files.loading.removeValue(forKey: file.id) != nil
+    else { return }
+
+    if let previous = files.shown { sentContent.discard(previous.file, size: previous.size) }
+
+    files.shown = file
+    held[key] = files
+  }
+
+  /// The pane did not take `file`, because it failed to load or a later swap took its place.
+  private func sentLoadEnded(_ file: Held, in key: PaneKey) {
+    guard let sentContent, var files = held[key],
+      files.loading.removeValue(forKey: file.id) != nil
+    else { return }
+
+    sentContent.discard(file.file, size: file.size)
+    held[key] = files
+  }
+
+  /// Removes every file of each pane that has closed, and gives its bytes back. A pane that is
+  /// open keeps what it may still read: the file it shows, and each file it is loading.
   private func releaseFilesOfClosedPanes() {
     guard let windows, let sentContent else { return }
 
-    for (key, file) in held
+    for (key, files) in held
     where !windows.isOpen(ScriptPaneReference(window: key.window, pane: key.pane)) {
-      sentContent.discard(file.file, size: file.size)
+      for file in Array(files.loading.values) + (files.shown.map { [$0] } ?? []) {
+        sentContent.discard(file.file, size: file.size)
+      }
+
       held[key] = nil
     }
   }

@@ -21,8 +21,9 @@ import UniformTypeIdentifiers
 /// their own layer, so loading another file replaces them and nothing else. The description holds
 /// the file's path and bookmark, never its pins.
 ///
-/// An open the user chooses, from the panel or a drop, asks `checkSource` first. A file that cannot
-/// be opened then leaves the pane's source alone.
+/// A file the user chooses, from the panel or a drop, or a program sends, loads beside the map. The
+/// file reads and parses off the main thread, and the pane swaps only once it has parsed. A file
+/// that cannot be opened leaves the pins, the edits, and the saved path alone.
 @MainActor
 public final class MapViewerApplet: Applet, SourceReplacing {
   public let typeID = MapViewerDescription.typeID
@@ -60,6 +61,13 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   private(set) var restoredCommandLayers = false
   private(set) var opening: Task<Void, Never>?
   private var openGeneration = 0
+
+  /// The load of a chosen or sent file beside the shown file. A later one supersedes it.
+  private var aside: AsideLoad?
+  private var asideGeneration = 0
+
+  /// The file the aside load is opening, while it runs. The status bar names it.
+  private var openingFile: URL?
   private var restoreWaitsForStart = false
   private var filePins: [GeoPin] = []
   private var fileNotices: [String] = []
@@ -163,6 +171,13 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   var readLayer: @Sendable (Data, String) async -> Result<GeoFileLayer, GeoJSONFileError> = {
     await GeoJSONFileReader.layer(of: $0, path: $1)
   }
+
+  /// Reads a file's bytes and pins, off the main thread. Tests replace it to count reads and to
+  /// make a file fail when it is read.
+  var readDocument:
+    @Sendable (URL, GeoJSONLimits) async -> Result<
+      (layer: GeoFileLayer, bytes: Data), GeoJSONFileError
+    > = { await GeoJSONFileReader.readDocument($0, limits: $1) }
 
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
@@ -338,16 +353,17 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   // MARK: Source
 
-  /// Shows the pins of `file` in place of the file layer's. The pins on the map go at once. The new
-  /// file is found and parsed off the main thread. A failure is a warning on the status bar and a
-  /// segment while it holds. When the map has no tiles and no command pins to show, the pane says
-  /// it instead, and the history keeps one entry. The map then fits the new pins, and that region
-  /// is saved with the pane.
+  /// Shows the pins of `file` in place of the file layer's, at once. The pins on the map go
+  /// first. The new file is found and parsed off the main thread. A failure is a warning on the
+  /// status bar and a segment while it holds. When the map has no tiles and no command pins to
+  /// show, the pane says it instead, and the history keeps one entry. The map then fits the new
+  /// pins, and that region is saved with the pane.
   ///
-  /// `SourceReplacing` lets a viewer throw. This one never does, since every failure shows once
-  /// the load runs. A swap the user chose goes through `checkSource` first, so a file that cannot
-  /// be read never reaches here and the pins stay.
+  /// This suits a pane that has no file to keep. A file the user chooses or a program sends goes
+  /// through `beginAsideLoad`, so a file that cannot be read leaves the pins in place.
   public func replaceSource(with file: URL, startDirectory: String) {
+    supersedeAside()
+
     guard isDirty else {
       load(file, startDirectory: startDirectory)
       return
@@ -360,11 +376,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
       defer { asking = nil }
 
-      let request = AppletConfirmation(
-        title: "Discard your changes to \u{201C}\(name)\u{201D}?",
-        detail:
-          "Opening \u{201C}\(file.lastPathComponent)\u{201D} replaces the pins you have not saved.",
-        confirmTitle: "Discard and Open", cancelTitle: "Cancel")
+      let request = discardQuestion(name: name, opening: file)
 
       guard await host?.applet(self, confirm: request) == true, !closed else { return }
 
@@ -372,20 +384,120 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  /// Finds and reads `file` the way a load does, and drops what it read. The pins, the document,
-  /// and the saved path stay as they were.
-  public func checkSource(_ file: URL, startDirectory: String) async throws {
-    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
-    case .failure(let error):
-      throw error
+  private func discardQuestion(name: String, opening file: URL) -> AppletConfirmation {
+    AppletConfirmation(
+      title: "Discard your changes to \u{201C}\(name)\u{201D}?",
+      detail:
+        "Opening \u{201C}\(file.lastPathComponent)\u{201D} replaces the pins you have not saved.",
+      confirmTitle: "Discard and Open", cancelTitle: "Cancel")
+  }
 
-    case .success(let source):
-      let result = await GeoJSONFileReader.readDocument(source.file, limits: Self.limits)
+  /// Loads `file` beside the map. The old pins, the document, its edits, and its undo steps stay
+  /// until the file has parsed. The discard question is asked then, when the pane has unsaved
+  /// edits, and a later choice makes its answer do nothing. A failure throws and changes nothing.
+  public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad? {
+    aside?.cancel()
+    asideGeneration += 1
 
-      try Task.checkCancellation()
+    let generation = asideGeneration
 
-      if case .failure(let error) = result { throw error }
+    openingFile = file
+    refresh()
+    host?.appletDidChange(self)
+
+    let task = Task { @MainActor [weak self] in
+      guard let self else { throw CancellationError() }
+
+      defer { self.endAside(generation) }
+
+      try await self.loadAside(file, startDirectory: startDirectory, generation: generation)
     }
+
+    aside = task
+
+    return task
+  }
+
+  private func supersedeAside() {
+    aside?.cancel()
+    asideGeneration += 1
+
+    guard openingFile != nil else { return }
+
+    openingFile = nil
+    refresh()
+  }
+
+  private func endAside(_ generation: Int) {
+    guard generation == asideGeneration, openingFile != nil else { return }
+
+    openingFile = nil
+    refresh()
+    host?.appletDidChange(self)
+  }
+
+  private func requireCurrentAside(_ generation: Int) throws {
+    try Task.checkCancellation()
+
+    guard generation == asideGeneration, !closed else { throw CancellationError() }
+  }
+
+  private func loadAside(_ file: URL, startDirectory: String, generation: Int) async throws {
+    let source: ResolvedSource
+
+    switch await SourceResolver.resolve(path: file.path, bookmark: nil) {
+    case .failure(let error): throw error
+    case .success(let found): source = found
+    }
+
+    try requireCurrentAside(generation)
+
+    let read: (layer: GeoFileLayer, bytes: Data)
+
+    switch await readDocument(source.file, Self.limits) {
+    case .failure(let error): throw error
+    case .success(let parsed): read = parsed
+    }
+
+    try requireCurrentAside(generation)
+
+    if isDirty {
+      let confirmed =
+        await host?.applet(self, confirm: discardQuestion(name: displayName, opening: file))
+        == true
+
+      try requireCurrentAside(generation)
+
+      guard confirmed else { throw CancellationError() }
+    }
+
+    commitAside(file, startDirectory: startDirectory, source: source, read: read)
+  }
+
+  private func commitAside(
+    _ file: URL, startDirectory: String, source: ResolvedSource,
+    read: (layer: GeoFileLayer, bytes: Data)
+  ) {
+    dropUnsavedFromUndo()
+    opening?.cancel()
+    opening = nil
+    openGeneration += 1
+    resetFileState()
+    forgetDocument()
+
+    record.startDirectory = startDirectory
+    record.path = file.path
+    record.bookmark = source.bookmark
+    restoreWaitsForStart = false
+
+    if source.movedFrom != nil {
+      record.path = source.file.path
+      resolvedNotice = "Moved. Found at \(source.file.path)."
+    }
+
+    openingFile = nil
+
+    adopt(read, from: source, path: file.path, fitsPins: true, origin: .user)
   }
 
   private func load(_ file: URL, startDirectory: String) {
@@ -401,18 +513,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   private func open(path: String, bookmark: Data?, fitsPins: Bool, origin: LoadOrigin) {
     opening?.cancel()
     openGeneration += 1
-    resolvedNotice = nil
-    fileFailure = nil
-    fileNotices = []
-    hiddenFromFile = 0
-    fileTruncated = false
-    posted.reset()
-    filePins = []
-    content.removePins(layer: .file)
+    resetFileState()
     forgetDocument()
 
     let generation = openGeneration
     let limits = Self.limits
+    let read = readDocument
 
     opening = Task { [weak self] in
       let resolved = await SourceResolver.resolve(path: path, bookmark: bookmark)
@@ -432,7 +538,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
           self.resolvedNotice = "Moved. Found at \(source.file.path)."
         }
 
-        let result = await GeoJSONFileReader.readDocument(source.file, limits: limits)
+        let result = await read(source.file, limits)
 
         guard generation == self.openGeneration, !self.closed else { return }
 
@@ -442,29 +548,50 @@ public final class MapViewerApplet: Applet, SourceReplacing {
           self.finishOpen(failure: error.errorDescription, origin: origin)
 
         case .success(let read):
-          self.document = read.bytes
-          self.savedDocument = read.bytes
-          self.editableOrdinals = GeoJSONPatcher.editableOrdinals(in: read.bytes)
-          self.watch(source.file)
-          self.finishOpen(layer: read.layer, fitsPins: fitsPins, origin: origin)
-
-          // The edits were made over the file as it was at close. Save compares with those
-          // bytes, so a file changed since then asks before it is overwritten.
-          if let unsaved = self.unsavedFromUndo, unsaved.path == path {
-            self.unsavedFromUndo = nil
-            self.savedDocument = unsaved.base ?? read.bytes
-            self.changedOnDisk = self.savedDocument != read.bytes
-            self.changedOnDiskOrigin = origin
-            self.replaceDocument(with: unsaved.document, registeringUndo: false, origin: origin)
-          } else {
-            self.dropUnsavedFromUndo()
-          }
+          self.adopt(read, from: source, path: path, fitsPins: fitsPins, origin: origin)
         }
       }
     }
 
     refresh()
     host?.appletDidChange(self)
+  }
+
+  /// Forgets the file layer's pins, notices, and counts, as a load that replaces them starts by
+  /// doing.
+  private func resetFileState() {
+    resolvedNotice = nil
+    fileFailure = nil
+    fileNotices = []
+    hiddenFromFile = 0
+    fileTruncated = false
+    posted.reset()
+    filePins = []
+    content.removePins(layer: .file)
+  }
+
+  /// Takes a parsed file as the document and shows its pins.
+  private func adopt(
+    _ read: (layer: GeoFileLayer, bytes: Data), from source: ResolvedSource, path: String,
+    fitsPins: Bool, origin: LoadOrigin
+  ) {
+    document = read.bytes
+    savedDocument = read.bytes
+    editableOrdinals = GeoJSONPatcher.editableOrdinals(in: read.bytes)
+    watch(source.file)
+    finishOpen(layer: read.layer, fitsPins: fitsPins, origin: origin)
+
+    // The edits were made over the file as it was at close. Save compares with those bytes, so a
+    // file changed since then asks before it is overwritten.
+    if let unsaved = unsavedFromUndo, unsaved.path == path {
+      unsavedFromUndo = nil
+      savedDocument = unsaved.base ?? read.bytes
+      changedOnDisk = savedDocument != read.bytes
+      changedOnDiskOrigin = origin
+      replaceDocument(with: unsaved.document, registeringUndo: false, origin: origin)
+    } else {
+      dropUnsavedFromUndo()
+    }
   }
 
   private func finishOpen(failure: String?, origin: LoadOrigin) {
@@ -595,6 +722,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   }
 
   private func clearFileNow() {
+    supersedeAside()
     dropUnsavedFromUndo()
     opening?.cancel()
     opening = nil
@@ -627,7 +755,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
       return false
     }
 
-    replaceSource(withChosen: file)
+    replaceSource(withDropped: file)
 
     return true
   }
@@ -646,6 +774,8 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   public func close() {
     closed = true
     sourceSwap.cancel()
+    aside?.cancel()
+    openingFile = nil
     events.close()
     opening?.cancel()
     opening = nil
@@ -709,6 +839,8 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     guard !closed else { return }
 
     var newSegments = [AppletSegment(symbolName: "map", text: Self.name(of: record.style))]
+
+    if let openingFile { newSegments.append(.opening(openingFile)) }
 
     if isDirty {
       newSegments.append(AppletSegment(symbolName: "pencil", text: "Edited"))

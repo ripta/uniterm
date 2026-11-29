@@ -371,7 +371,7 @@ public final class DataViewerApplet: Applet, SourceReplacing {
       return false
     }
 
-    replaceSource(withChosen: file)
+    replaceSource(withDropped: file)
 
     return true
   }

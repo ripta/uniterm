@@ -299,7 +299,7 @@ None. Every question is settled.
 
 ### M1: The chosen swap waits for the load, and the map loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `replaceSource(withChosen:)` awaits the viewer's aside load and posts the warning when it throws. A later choice
   supersedes an earlier one, which says nothing
@@ -326,10 +326,41 @@ None. Every question is settled.
 - A map file that fails to read or parse keeps the old document, its pins, its edits, and its undo history. The disk
   checker does not drop the aside load
 - A chosen map file is read once, since the map's check no longer runs
-- A test per path opens a good map file, swaps in one that changes on disk between today's check and the load so the
-  load fails, and checks the old document, the description, and the warning. It fails on today's code
+- A test per path opens a good map file, swaps in one that fails to read or parse, and checks the old document, its
+  pins, its edits, its undo history, the description, and the warning. Another test serves a file whose second read
+  would fail, and checks that the description never names a file the pane does not show. That test fails on today's
+  code, since the map's check and its load read the file twice. Amended 2026-11-29; see Decision Log.
 - A test sends a good map file, then sends one that fails to parse, and checks the old document, the description, the
   warning, and that the first sent file is still on disk. It fails on today's code
+
+**As built:**
+
+The shared contract is an aside load. A viewer that loads aside starts the load for a file and returns its task. The task
+returns at the commit point, throws why the file did not load, and throws a cancellation when a later load or a close
+supersedes it. A viewer that does not load aside answers nothing, and the chosen swap keeps today's check before its
+replace. The chosen swap is `async throws`, as the user decided. It awaits the task, throws the load's failure, and
+throws a cancellation when a later choice or a cancelled caller took its place. The pane's Open posts the warning from
+the thrown error, and a drop posts it through a sibling that starts the same swap, so each failure warns once. A send
+returns the same task, wrapped so that the warning posts once, from the pane's side, and only when the load was not
+superseded. A send into a map with unsaved edits asks the same discard question a replace always asked, and a declined
+question is a cancel that posts nothing. A send, a `show`, and a `show-markdown` cancel a chosen swap still
+waiting for its start directory. The image viewer's `show` has no test of that cancel.
+
+The script host keeps, for each pane, the file the pane shows and each file still loading. A return from a load frees the
+shown file and promotes the new one. A throw or a cancel frees the new one. A viewer that replaces at once frees the
+earlier file as before. A file is removed once, since the table entry is taken out before it is freed, and a settle for
+a file the host no longer holds changes nothing. A closed pane frees both kinds.
+
+The map reads and parses off the main thread through a seam the tests replace. It asks the discard question after the
+parse, reads whether the pane has edits then, and drops the answer when a later choice came first. It keeps the old
+document, pins, edits, and undo history until the commit, and a failure changes nothing. Its disk checker and its own
+load generation are separate, so a reload of the old file never drops the aside load. The aside load shows "Opening
+<file>" in the status bar until the commit or the failure. The map's own check is gone, and the shared default does
+nothing. A pane with no file to keep, such as a new pane from the router, still loads in place and shows its failure.
+The map's Clear File Pins supersedes an aside load, which is a guess. See the Decision Log.
+
+The map's check and its load shared one reader, so no file fails only at the load. The test the text first asked for
+cannot pass on the new code. See the Decision Log. UI tests for the coordinator: FileOpenUITests and MapViewerUITests.
 
 ### M2: The image viewer loads aside
 
@@ -511,6 +542,20 @@ None. Every question is settled.
   program's replace into a named tab. M2's budget for each file replaces the paired leases.
 - 2026-11-27: Accepted. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1-M5 in queue.md.
+- 2026-11-29: M1 test text amended, as a run best guess. (autonomous) It said a test "swaps in one that changes on disk between
+  today's check and the load so the load fails" and "fails on today's code". The map's check and its load read the file
+  with one reader, so once the check is gone a file cannot fail only at the load, and the one test cannot be red before
+  and green after. Two tests replace it: a bad file keeps everything, and a file whose second read would fail never
+  leaves the description naming a file the pane does not show. The second, named
+  `testTheDescriptionNeverNamesAFileThePaneDoesNotShow`, is the one that fails on today's code. The first, named
+  `testAFailedFileKeepsTheDocumentThePinsTheEditsAndTheUndoHistory`, passes on today's code, since today's check
+  catches a bad file. It guards the new path.
+- 2026-11-29: M1 run best guesses. The map's Clear File Pins supersedes an aside load, since the user's later act wins.
+  A pane with no file to keep still loads in place through `replaceSource(with:)`, so its failure shows in the pane as
+  today. The shared `checkSource` gets a default that does nothing until M4 removes it. (autonomous)
+- 2026-11-29: M1 review. The chosen swap is `async throws`, as the user's decision in "Which callers keep the old
+  file" says. An earlier entry of this day recorded a task that never throws. It is removed. The pane's Open owns the
+  warning from the thrown error. A drop owns it through a sibling call that starts the same swap.
 
 ## References
 

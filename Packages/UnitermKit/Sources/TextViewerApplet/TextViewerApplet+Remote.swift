@@ -21,6 +21,7 @@ extension TextViewerApplet: AppletCommandHandling {
       }
 
       try requireRoom()
+      sourceSwap.cancel()
       showInline(text, anchor: nil)
 
       return try started(.load)

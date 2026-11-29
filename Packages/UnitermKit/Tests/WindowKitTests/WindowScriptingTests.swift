@@ -204,8 +204,9 @@ final class ScriptingFixture {
     try scripting.prepareSend(to: sendTarget(pane), caller: who ?? caller)
   }
 
+  @discardableResult
   func send(to pane: ScriptPaneReference, file: URL, as who: ScriptCaller? = nil) throws
-    -> ScriptValue
+    -> ScriptSend
   {
     try scripting.send(to: sendTarget(pane), file: file, caller: who ?? caller)
   }
@@ -689,7 +690,7 @@ final class WindowScriptingTests: XCTestCase {
 
     try fixture.prepareSend(to: pane)
 
-    guard case .record(let filled) = try fixture.send(to: pane, file: file) else {
+    guard case .record(let filled) = try fixture.send(to: pane, file: file).reply else {
       return XCTFail("a send answered nothing")
     }
 
@@ -704,6 +705,93 @@ final class WindowScriptingTests: XCTestCase {
     _ = try fixture.send(to: pane, file: file)
 
     XCTAssertEqual(applet.replacedSources.last?.start, NSHomeDirectory())
+  }
+
+  /// Catches a send that waits for the load, or one that gives the host no way to learn how the
+  /// load ended. The send answers at once with the viewer's aside load, and the viewer is never
+  /// asked to replace its source in place.
+  func testASendAnswersAtOnceAndReturnsTheAsideLoad() async throws {
+    let fixture = makeFixture()
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    let held = HeldAside(URL(fileURLWithPath: "/private/synthetic/spool/a.csv"))
+
+    applet.beginsAside = { _, _ in held.task }
+
+    try fixture.prepareSend(to: pane)
+
+    let sent = try fixture.send(to: pane, file: held.file)
+
+    guard case .record = sent.reply else { return XCTFail("a send answered nothing") }
+
+    XCTAssertNotNil(sent.load, "the host has no load to wait on")
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+
+    held.commit()
+    try await sent.load?.value
+  }
+
+  /// Catches a failed send that says nothing, one that says it twice, and a superseded send that
+  /// speaks. A failed send posts the warning a drop does, once, and its load throws. A send
+  /// superseded by a later send is cancelled and says nothing.
+  func testAFailedSendWarnsOnceAndASupersededSendSaysNothing() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    let first = HeldAside(URL(fileURLWithPath: "/private/synthetic/spool/first.csv"))
+    let second = HeldAside(URL(fileURLWithPath: "/private/synthetic/spool/second.csv"))
+    let baseline = controller.statusCenter.history.count
+
+    applet.beginsAside = { file, _ in file == first.file ? first.task : second.task }
+
+    let earlier = try fixture.send(to: pane, file: first.file)
+    let later = try fixture.send(to: pane, file: second.file)
+
+    second.fail(NSError(domain: "synthetic", code: 2))
+    first.fail(CancellationError())
+
+    for load in [earlier.load, later.load] {
+      do {
+        try await load?.value
+        XCTFail("a load that did not commit returned")
+      } catch {}
+    }
+
+    let said = controller.statusCenter.history.dropFirst(baseline)
+
+    XCTAssertEqual(said.count, 1, "\(said.map(\.text))")
+    XCTAssertEqual(said.first?.level, .warning)
+    XCTAssertTrue(said.first?.text.contains("second.csv") == true)
+  }
+
+  /// Catches a send that leaves a chosen swap still waiting to replace what the send showed. The
+  /// chosen swap is cancelled, says nothing, and the send's load is the one the pane keeps.
+  func testASendSupersedesAChosenSwapStillWaiting() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+    let chosen = HeldAside(URL(fileURLWithPath: "/private/synthetic/chosen.csv"))
+    let sent = HeldAside(URL(fileURLWithPath: "/private/synthetic/spool/sent.csv"))
+    let baseline = controller.statusCenter.history.count
+    var begun = false
+
+    applet.beginsAside = { file, _ in
+      begun = true
+      return file == chosen.file ? chosen.task : sent.task
+    }
+
+    let swap = applet.replaceSource(withDropped: chosen.file)
+
+    for _ in 0..<50 where !begun { await Task.yield() }
+
+    XCTAssertTrue(begun, "the chosen swap never began its load")
+
+    _ = try fixture.send(to: pane, file: sent.file)
+    await swap.value
+
+    XCTAssertEqual(chosen.task?.isCancelled, true)
+    XCTAssertEqual(controller.statusCenter.history.count, baseline)
+    sent.commit()
   }
 
   /// Catches a send that reaches an applet that owns its input, even one that could also take a
@@ -1018,7 +1106,8 @@ final class WindowScriptingTests: XCTestCase {
 
     guard
       case .record(let filled) = try fixture.scripting.send(
-        to: .ownTab, file: file, caller: caller)
+        to: .ownTab, file: file, caller: caller
+      ).reply
     else { return XCTFail("a send answered nothing") }
 
     XCTAssertEqual(fixture.tab(of: filled["tab-id"]), applet.tabID(1))

@@ -6,6 +6,7 @@ import ImageViewerModel
 import SourceAccess
 import XCTest
 
+@testable import AppletKit
 @testable import ImageViewerApplet
 
 /// Collects the events a pane emits, as an exec driver's channel would receive them.
@@ -188,6 +189,30 @@ final class ImageViewerControlTests: XCTestCase {
     XCTAssertEqual(again["path"], .string(path("b.png")))
     XCTAssertEqual(again["outside-scope"], .bool(false))
     XCTAssertEqual(applet.committedName, "b.png")
+  }
+
+  /// Catches a file the user chose that is still waiting for its start directory and then replaces
+  /// the image a program showed. The show supersedes the waiting choice, so the pane keeps the
+  /// program's image.
+  func testShowSupersedesAChosenFileStillWaiting() async throws {
+    let (applet, _) = pane()
+    let (stream, release) = AsyncStream<Void>.makeStream()
+
+    applet.sourceSwap.startDirectory = { url in
+      for await _ in stream {}
+
+      return await SourceStartDirectory.resolving(url)
+    }
+
+    let swap = applet.replaceSource(withDropped: URL(fileURLWithPath: path("a.png")))
+
+    _ = try await run("show", ["path": .string(path("b.png"))], to: applet)
+
+    release.finish()
+    await swap.value
+    await listed(applet)
+
+    XCTAssertEqual(applet.committedName, "b.png", "the chosen file replaced the program's image")
   }
 
   /// Catches a folder show that lands on the wrong image, or that mislabels the listing. The folder

@@ -30,6 +30,8 @@ extension ImageViewerApplet: AppletCommandHandling {
 
       try requireRoom()
 
+      sourceSwap.cancel()
+
       let reply = try started(.show, wanted: nil)
 
       begin(opened: opened, scope: scope, realPath: realPath, keeping: remote.running.last?.id)

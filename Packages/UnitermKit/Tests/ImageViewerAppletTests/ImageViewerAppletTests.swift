@@ -108,7 +108,7 @@ final class ImageViewerAppletTests: XCTestCase {
     let opened = await showing(applet)
     XCTAssertTrue(opened)
 
-    await applet.replaceSource(withChosen: bad).value
+    await applet.replaceSource(withDropped: bad).value
 
     XCTAssertEqual(applet.phase, .showing)
     XCTAssertEqual(applet.title, "shot.png")

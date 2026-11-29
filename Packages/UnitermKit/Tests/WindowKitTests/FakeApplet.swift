@@ -315,6 +315,10 @@ class FakeApplet: Applet {
   var replaceFailure: Error?
   let sourceSwap = SourceSwap()
 
+  /// When set, the applet loads a source aside, and this makes the load. The applet never calls
+  /// `replaceSource` for a source it loads aside.
+  var beginsAside: ((URL, String) -> AsideLoad?)?
+
   /// The description carries the title, so a test can tell which applet a reopened pane came from.
   func describe() -> AppletDescription {
     fixedDescription
@@ -491,4 +495,30 @@ extension FakeApplet: TabScoping {
 
     return Set(tabOwners.filter { $0.value == identity }.keys)
   }
+}
+
+/// An aside load that a test holds open. It returns once `commit()` runs, throws what `fail`
+/// gives, and throws a cancellation when it is cancelled first.
+@MainActor
+final class HeldAside {
+  let file: URL
+  private(set) var task: AsideLoad?
+  private let gate: AsyncThrowingStream<Void, any Error>.Continuation
+
+  init(_ file: URL) {
+    self.file = file
+
+    let (stream, gate) = AsyncThrowingStream<Void, any Error>.makeStream()
+    self.gate = gate
+
+    task = Task {
+      for try await _ in stream {}
+
+      try Task.checkCancellation()
+    }
+  }
+
+  func commit() { gate.finish() }
+
+  func fail(_ error: any Error) { gate.finish(throwing: error) }
 }
