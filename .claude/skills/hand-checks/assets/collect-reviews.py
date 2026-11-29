@@ -44,7 +44,9 @@ def passed_tests(result):
     passed = set()
 
     def walk(node):
-        if node.get("nodeType") == "Test Case" and node.get("result") == "Passed":
+        # A test that holds a known bug in XCTExpectFailure reports "Expected Failure". Every other
+        # assertion in it held, so its screenshots count as a passing test's.
+        if node.get("nodeType") == "Test Case" and node.get("result") in ("Passed", "Expected Failure"):
             passed.add(node.get("nodeIdentifier"))
         for child in node.get("children", []):
             walk(child)
