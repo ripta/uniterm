@@ -50,11 +50,17 @@ final class MapPinEditingTests: XCTestCase {
     XCTAssertEqual(applet.unsavedWork, AppletUnsavedWork(label: "places.geojson"))
     XCTAssertEqual(applet.title, "places.geojson \u{2014} Edited")
 
+    let changesBeforeSave = host.changes
     let saved = await applet.save()
 
     XCTAssertTrue(saved)
     XCTAssertFalse(applet.isDirty)
     XCTAssertNil(applet.unsavedWork)
+
+    // The host redraws the status bar only when told the segments changed. Without the call, the
+    // bar keeps showing Edited after the save.
+    XCTAssertFalse(applet.segments.contains { $0.text == "Edited" })
+    XCTAssertGreaterThan(host.changes, changesBeforeSave, "Save never told the host to redraw")
 
     let onDisk = try String(contentsOf: file, encoding: .utf8)
     XCTAssertTrue(onDisk.contains(GeoFixtures.line), onDisk)
@@ -656,6 +662,246 @@ final class MapPinEditingTests: XCTestCase {
 
     applet.content.setPinList(visible: false)
     XCTAssertNil(applet.content.pinList)
+  }
+
+  // MARK: The live view's drag, callout, and list
+
+  private func marker(for pin: GeoPin, in applet: MapViewerApplet) throws -> MapMarkerView {
+    let view = applet.content
+    let annotation = try XCTUnwrap(
+      view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first {
+        $0.layer == .file && $0.pin.id == pin.id
+      }, "no annotation for \(pin.label)")
+
+    return try XCTUnwrap(view.mapView(view.mapView, viewFor: annotation) as? MapMarkerView)
+  }
+
+  private func dragFile(_ scratch: GeoScratch) throws -> URL {
+    try scratch.write(
+      "drag.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Kite Field", -122.42, 37.78), GeoFixtures.point(nil, -122.412, 37.765),
+        GeoFixtures.line,
+      ]))
+  }
+
+  /// Catches a drag MapKit ends that never becomes an edit, a move that takes more than one Cmd-Z,
+  /// and an unnamed pin whose coordinate label stays at the old place. It also catches a pin whose
+  /// press area shrinks to the drawn ring, so a drag that starts just outside it pans the map. The
+  /// delegate gets the end of the drag the way MapKit reports it, with the annotation already
+  /// moved. It cannot prove that MapKit starts a drag on a press.
+  func testADragThatEndsIsOneMoveAndAnUnnamedPinsLabelFollowsIt() async throws {
+    let scratch = try GeoScratch(self)
+    let applet = MapViewerApplet(startDirectory: nil)
+    let view = applet.content
+    await load(applet, try dragFile(scratch))
+
+    let kite = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" })
+    let kiteMarker = try marker(for: kite, in: applet)
+
+    XCTAssertTrue(kiteMarker.isDraggable)
+    XCTAssertEqual(kiteMarker.frame.width, 36)
+    XCTAssertEqual(kiteMarker.artView.frame.width, 26)
+    XCTAssertEqual(kiteMarker.artView.frame.midX, kiteMarker.bounds.midX)
+
+    let kiteAnnotation = try XCTUnwrap(kiteMarker.annotation as? MapPinAnnotation)
+    kiteAnnotation.coordinate = CLLocationCoordinate2D(latitude: 37.79, longitude: -122.40)
+    view.mapView(
+      view.mapView, annotationView: kiteMarker, didChange: .ending, fromOldState: .dragging)
+    await settle(applet)
+
+    XCTAssertEqual(kiteMarker.dragState, .none)
+
+    let moved = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" })
+    XCTAssertEqual(moved.coordinate.latitude, 37.79, accuracy: 0.000001)
+    XCTAssertEqual(moved.coordinate.longitude, -122.40, accuracy: 0.000001)
+    XCTAssertTrue(applet.isDirty)
+    XCTAssertEqual(applet.undoManager.undoActionName, "Move Pin")
+
+    applet.undoManager.undo()
+    await settle(applet)
+
+    let back = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" })
+    XCTAssertEqual(back.coordinate.latitude, 37.78, accuracy: 0.000001)
+    XCTAssertEqual(back.coordinate.longitude, -122.42, accuracy: 0.000001)
+    XCTAssertFalse(applet.isDirty, "one Cmd-Z did not take the whole move back")
+
+    applet.undoManager.redo()
+    await settle(applet)
+
+    XCTAssertEqual(
+      try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" }).coordinate.latitude,
+      37.79, accuracy: 0.000001)
+
+    let unnamed = try XCTUnwrap(applet.filePinsShown.first { $0.label == "37.76500, -122.41200" })
+    let unnamedMarker = try marker(for: unnamed, in: applet)
+    let unnamedAnnotation = try XCTUnwrap(unnamedMarker.annotation as? MapPinAnnotation)
+
+    unnamedAnnotation.coordinate = CLLocationCoordinate2D(latitude: 37.775, longitude: -122.41)
+    view.mapView(
+      view.mapView, annotationView: unnamedMarker, didChange: .ending, fromOldState: .dragging)
+    await settle(applet)
+
+    XCTAssertEqual(
+      applet.filePinsShown.map(\.label).sorted(), ["37.77500, -122.41000", "Kite Field"],
+      "the unnamed pin's label did not follow it")
+  }
+
+  /// Catches a cancelled drag that still edits the file. MapKit reports the cancel, and the file
+  /// stays as it was.
+  func testACancelledDragEditsNothing() async throws {
+    let scratch = try GeoScratch(self)
+    let applet = MapViewerApplet(startDirectory: nil)
+    let view = applet.content
+    await load(applet, try dragFile(scratch))
+
+    let kite = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" })
+    let kiteMarker = try marker(for: kite, in: applet)
+
+    view.mapView(
+      view.mapView, annotationView: kiteMarker, didChange: .canceling, fromOldState: .dragging)
+    await settle(applet)
+
+    XCTAssertEqual(kiteMarker.dragState, .none)
+    XCTAssertFalse(applet.isDirty)
+    XCTAssertFalse(applet.undoManager.canUndo)
+  }
+
+  /// Catches a file pin's callout without its Edit button, an Edit button that opens the editor
+  /// for another pin or with other values, and a program pin offered for editing or dragging. The
+  /// callout's accessory is uniterm's button, and a click on it opens the editor on that pin's
+  /// label, color, and glyph. Cancel closes it and edits nothing. MapKit draws the callout, which
+  /// this cannot see.
+  func testOnlyAFilePinsCalloutHasEditAndItOpensTheEditorOnThatPin() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "callout.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Kite Field", -122.42, 37.78),
+        GeoFixtures.point(
+          "Fern Corner", -122.435, 37.77, extra: #""uniterm:accent":"mauve","uniterm:glyph":"F""#),
+      ]))
+    let applet = MapViewerApplet(startDirectory: nil)
+    await load(applet, file)
+
+    let fern = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Fern Corner" })
+    let fernMarker = try marker(for: fern, in: applet)
+
+    XCTAssertTrue(fernMarker.canShowCallout)
+    XCTAssertEqual((fernMarker.annotation as? MapPinAnnotation)?.title, "Fern Corner")
+
+    let edit = try XCTUnwrap(fernMarker.rightCalloutAccessoryView as? NSButton)
+    XCTAssertEqual(edit.title, "Edit")
+    XCTAssertEqual(edit.accessibilityIdentifier(), "map-pin-edit")
+
+    edit.performClick(nil)
+
+    let editor = try XCTUnwrap(applet.content.editor?.controller, "Edit opened no editor")
+    _ = editor.view
+
+    XCTAssertEqual(editor.original.id, fern.id)
+    XCTAssertEqual(editor.labelField.stringValue, "Fern Corner")
+    XCTAssertEqual(editor.accentMenu.titleOfSelectedItem, "Mauve")
+    XCTAssertEqual(editor.glyphButton.title, "F")
+
+    editor.cancel()
+    await settle(applet)
+
+    XCTAssertNil(applet.content.editor, "Cancel left the editor open")
+    XCTAssertFalse(applet.isDirty)
+
+    applet.content.replacePins(
+      layer: .command("trucks"),
+      pins: [
+        GeoPin(
+          id: "t", coordinate: GeoCoordinate(latitude: 37.79, longitude: -122.41),
+          label: "Truck Birch")
+      ], defaultAccent: .peach)
+
+    let truck = try XCTUnwrap(
+      applet.content.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first {
+        $0.layer == .command("trucks")
+      })
+    let truckMarker = try XCTUnwrap(
+      applet.content.mapView(applet.content.mapView, viewFor: truck) as? MapMarkerView)
+
+    XCTAssertTrue(truckMarker.canShowCallout)
+    XCTAssertEqual(truck.title, "Truck Birch")
+    XCTAssertNil(truckMarker.rightCalloutAccessoryView, "a program pin's callout offers Edit")
+    XCTAssertFalse(truckMarker.isDraggable, "a program pin can be dragged")
+  }
+
+  /// Catches a Map > Edit Pin that is offered with no pin selected, or that opens no editor or
+  /// one on another pin. The command is off until a file pin is selected, then opens the editor
+  /// on that pin.
+  func testTheEditPinCommandOpensTheEditorOnTheSelectedPin() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "command.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Kite Field", -122.42, 37.78),
+        GeoFixtures.point("Bell Tower", -122.40, 37.79),
+      ]))
+    let applet = MapViewerApplet(startDirectory: nil)
+    await load(applet, file)
+
+    let command = try XCTUnwrap(
+      MapViewerApplet.commandSet.commands.first { $0.name == "edit-pin" })
+    XCTAssertFalse(command.isAvailable(applet), "Edit Pin is on with no pin selected")
+
+    let bell = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Bell Tower" })
+    let annotation = try XCTUnwrap(marker(for: bell, in: applet).annotation as? MapPinAnnotation)
+    applet.content.mapView.selectAnnotation(annotation, animated: false)
+
+    XCTAssertTrue(command.isAvailable(applet), "Edit Pin is off with a pin selected")
+    command.run(applet)
+
+    let editor = try XCTUnwrap(applet.content.editor?.controller, "Edit Pin opened no editor")
+    XCTAssertEqual(editor.original.id, bell.id)
+  }
+
+  /// Catches a pin selected on the map that the list does not highlight, a list that moves the
+  /// map back when it follows, and a row that neither selects its pin nor moves the map to it.
+  func testTheListFollowsTheMapsSelectionAndARowSelectsAndCentersItsPin() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "list.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Kite Field", -122.42, 37.78),
+        GeoFixtures.point("Bell Tower", -122.405, 37.788),
+      ]))
+    let applet = MapViewerApplet(startDirectory: nil)
+    let view = applet.content
+    view.animatesCommands = false
+    view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
+    await load(applet, file)
+
+    view.show(
+      region: try XCTUnwrap(
+        GeoRegion(
+          center: GeoCoordinate(latitude: 37.70, longitude: -122.30),
+          span: GeoSpan(latitudeDelta: 0.5, longitudeDelta: 0.5))))
+    view.setPinList(visible: true)
+    view.layoutSubtreeIfNeeded()
+
+    let list = try XCTUnwrap(view.pinList)
+    let before = view.mapView.centerCoordinate
+    let bell = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Bell Tower" })
+
+    view.mapView(view.mapView, didSelect: try marker(for: bell, in: applet))
+
+    XCTAssertEqual(list.selectedID, bell.id, "the list did not follow the map's selection")
+    XCTAssertEqual(view.mapView.centerCoordinate.latitude, before.latitude, accuracy: 0.000001)
+    XCTAssertEqual(view.mapView.centerCoordinate.longitude, before.longitude, accuracy: 0.000001)
+
+    let kite = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Kite Field" })
+    let row = try XCTUnwrap(list.shown.firstIndex { $0.id == kite.id })
+
+    list.table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+
+    XCTAssertEqual(view.selectedFilePin?.pin.id, kite.id, "the row did not select its pin")
+    XCTAssertEqual(view.mapView.centerCoordinate.latitude, 37.78, accuracy: 0.0001)
+    XCTAssertEqual(view.mapView.centerCoordinate.longitude, -122.42, accuracy: 0.0001)
   }
 }
 
