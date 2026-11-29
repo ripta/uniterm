@@ -295,8 +295,14 @@ final class DockedPaletteUITests: UnitermUITestCase {
     activate(in: app)
 
     let shown = results(in: app).frame
-    let rowFrames = app.descendants(matching: .any).matching(identifier: "command-palette-row")
-      .allElementsBoundByIndex.map(\.frame)
+    // One snapshot of the card, since reading each row in turn fails when the palette rebuilds
+    // its rows between the count and the read.
+    var rowFrames: [CGRect] = []
+    func collectRows(_ node: XCUIElementSnapshot) {
+      if node.identifier == "command-palette-row" { rowFrames.append(node.frame) }
+      node.children.forEach(collectRows)
+    }
+    if let card = try? results(in: app).snapshot() { collectRows(card) }
     let pressY =
       [shown.minY + 3, shown.maxY - 3, shown.midY].first { y in
         !rowFrames.contains { $0.minY <= y && y <= $0.maxY }
