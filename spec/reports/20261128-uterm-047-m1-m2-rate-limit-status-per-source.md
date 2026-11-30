@@ -28,7 +28,7 @@ was dropped. Another session's uncommitted history fix had held the rebase until
 | UTERM-019 M1-M2 | M1, M2 | DONE; row reviewed; moved to history |
 | UTERM-019 M3 | M3 | DONE; row reviewed; moved to history |
 | UTERM-054 M5 | M5 | DONE; row reviewed; UTERM-054 implemented |
-| UTERM-019 M4-M6 | M4, M5, M6 | DONE; row review |
+| UTERM-019 M4-M6 | M4, M5, M6 | DONE; row reviewed; UTERM-019 implemented |
 
 Base of each row: UTERM-047 M1-M2 starts at "Mark UTERM-064 implemented and move its finished row to history", or at
 the paused run's final-review fix commit if one lands.

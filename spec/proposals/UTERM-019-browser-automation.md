@@ -1,6 +1,6 @@
 # UTERM-019: Browser Automation for Controllers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-11
 **Updated:** 2026-11-29
 
