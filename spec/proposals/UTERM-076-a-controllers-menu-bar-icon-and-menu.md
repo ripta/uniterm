@@ -154,8 +154,9 @@ never uses.
   kind follows "Version skew": an older build refuses the file and keeps a stored approval unread. This amends UTERM-024
   in two places. "Where the read lives" fails a read whose caller no longer holds the power to declare commands, so the
   read must accept `:menu-bar` too. M1 refuses an `each-command` handler that names no declared command, so rows
-  declared under `:menu-bar` must count as declared. Without both, a timer holding only `:menu-bar` never reads its
-  Stop row.
+  declared under `:menu-bar` must count as declared. Without the first, a timer holding only `:menu-bar` has every read
+  of its Stop row failed. Without the second, its `each-command` handler for Stop is refused, though the raw read still
+  returns the event.
 - **One new kind for the icon, with rows under `:controller-commands`.** The review names both kinds. Leaves undone: a
   menu-only controller must also hold pane control, against ADR-14 P8's separate powers.
 - **The icon under C1 with no grant, bounded per source as UTERM-047 bounds `post-status`, and rows under one of the
@@ -166,8 +167,14 @@ never uses.
   returns the answer run with no grant. What the controller does with the answer is a separate effect, which needs its
   own power. P15 bounds the icon and the rows. Needs no pane control. UTERM-024 makes declaring commands a power of its
   own, which cuts against this. Its approval scope is the keys a controller takes, and rows take none. Whether a
-  standing menu counts as asking a question is a reading of ADR-14 the user would make. The read gate in UTERM-024
-  "Where the read lives" changes as in the first option.
+  standing menu counts as asking a question is a reading of ADR-14 the user would make. UTERM-024 "Where the read lives"
+  must fail a read only on run end, revocation, or a lost binding, since no kind exists to lose. `each-command` must
+  accept a handler for a C1 row. Leaves undone: an icon and rows that appear with no review, visible from every app.
+- **C1 with no prompt, but a declared kind for declared runs**, as UTERM-022's `ask-user` works. ADR-14 C1 was written
+  from that case. A caller that is not a declared run uses the extra with no prompt. A declared file or package must
+  still declare the kind, so the review lists the icon and its rows (UTERM-022 "Where the form calls live",
+  `ScriptConsent.swift:727`). The controllers this proposal serves are declared runs, so they get a review with no
+  separate grant. This adds a kind, so the kind side of "Version skew" applies.
 - **`:controller-commands` alone covers both.** The extra becomes one more place for commands the user already
   approved. A wider meaning for an existing kind moves its edition, per UTERM-063 and ADR-14 P10. Leaves undone: every
   stored `:controller-commands` approval, such as a presenter's, asks again once. A menu-only controller must also hold
@@ -312,10 +319,11 @@ item is neither, and the run creates it.
 `ControllerRun.window` is optional (`ControllerIdentity.swift:384`). A program started outside uniterm has no window
 until it opens a pane. `post-status` refuses such a run with "open a pane first" (`ScriptHost.swift:570`).
 
-- **Refuse until the run has a window, as `post-status` does.** A build watcher started from Terminal.app must open a
-  pane first. Opening a pane needs pane control (`ScriptCallTable.swift:66`), which undoes the reason a `:menu-bar` kind
-  needs none. Not traced: whether the window such a run opens counts as its source window, so that closing it ends the
-  extra under ADR-14 P5.
+- **Refuse until the run has a window, as `post-status` does.** A build watcher started from Terminal.app gets a window
+  by opening a pane, which needs pane control (`ScriptCallTable.swift:66`), or by showing an `ask-user` form, which
+  needs that power and a question to the user (`ScriptQuestions.swift:190`). Either path undoes part of the reason a
+  `:menu-bar` kind needs no pane control. Once the run has a window, it is the run's one window, and closing it ends the
+  run's authority (`ScriptSources.swift:135-153`). So the extra ends with it.
 - **Allow it, and end it only on run end or revocation.** A program outside uniterm can use the extra with no window.
   The extra then outlives every uniterm window, which "Lifetime follows the run's authority" does not cover.
 
@@ -397,6 +405,9 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
   while the menu is open, whatever the controller changes
 - Row titles are neutralized and bounded, as UTERM-024 requires of palette titles
 - An event from a menu choice carries the pane and window fields "What a menu choice records" settles
+- A controller that holds only what "The power that gates it" settles, and no `:controller-commands`, reads its row
+  events and can use `each-command` handlers for its rows
+- A pending read fails as ended on run end, revocation, or a lost binding, and never because a row came from C1
 
 ## Decision Log
 
@@ -418,6 +429,10 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
   the read gate in "Where the read lives", and `each-command`'s rule on declared commands. Added the option that puts
   the icon and its rows under ADR-14 C1, and corrected "How the extra fits ADR-14", which had said C1 rows still need a
   grant. Made the M1 checks follow the open power question.
+- 2026-11-30 (new-proposal): critique pass 3 converged. Added the option that follows UTERM-022's `ask-user`: no prompt,
+  but a declared kind so the review lists the icon and rows. Gave the C1 option its Leaves undone line and its own
+  UTERM-024 changes. Traced "A run with no window": an external run's first window is its one window, and closing it
+  ends its authority, and a form also gives it a window. Routed two read checks to M2.
 
 ## References
 
