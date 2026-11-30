@@ -28,7 +28,8 @@ final class PrivateWebKitReadTests: XCTestCase {
 
     let probe = PrivateCapabilityProbe(
       build: .current(), revision: AdapterRevision.current,
-      record: .success(WebKitCompatibilityRecord(entries: [])), ingressBounded: true,
+      record: .success(WebKitCompatibilityRecord(entries: [])),
+      relayAllowed: PrivateIngress.relayAllowed,
       classNamed: { NSClassFromString($0) })
 
     XCTAssertTrue(probe.report().available.isEmpty)

@@ -126,7 +126,7 @@ final class BrowserTab: NSObject {
     return view
   }
 
-  private var current: WKWebView?
+  private(set) var current: WKWebView?
 
   /// Whether the web view exists. It goes back to false when the content process ends or hangs and
   /// the tab drops the web view.
@@ -427,9 +427,22 @@ final class BrowserTab: NSObject {
   /// What a controller set through the direct private calls. Like the page settings, it lives on
   /// the tab and never reaches the saved layout. A web view built while it holds takes it again,
   /// and the run's end drops it before any rebuild.
-  private(set) var directSettings = DirectSettings()
-  private var directGate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
+  var directSettings = DirectSettings()
+  var directGate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
   private var resourceObservation: ResourceLoadObservation?
+
+  /// The console watch of the view on screen, and the count that tells a late callback from an old
+  /// watch that it is old. Every start, cut, and stop moves the count.
+  var consoleHandle: ConsoleWatch?
+  var consoleEpoch = 0
+
+  /// What the watch has lost since the controller asked for it. It survives a rebuilt view.
+  var consoleLostTotal = 0
+
+  /// The last of the work that opens or closes a watch's inspector, run one piece at a time. A
+  /// watch that starts waits for the one before it to close, so it reads the developer extras the
+  /// page really had and never the ones the closing watch left on.
+  var consoleChain: Task<Void, Never>?
 
   /// Starts or stops the report of this tab's resource loads. It is idempotent.
   func watchResourceLoads(_ watch: Bool, gate: PrivateCapabilityGate) throws {
@@ -462,6 +475,7 @@ final class BrowserTab: NSObject {
   /// Ends everything a controller set through the direct calls, on the view on screen too.
   func endDirectControl() {
     stopResourceObservation()
+    cutConsole()
 
     if directSettings.deviceScale != nil, let current {
       do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
@@ -489,6 +503,8 @@ final class BrowserTab: NSObject {
 
   private func applyDirectSettings(to view: WKWebView) {
     guard !directSettings.isDefault else { return }
+
+    if directSettings.watchesConsole { beginConsole(on: view) }
 
     if directSettings.watchesResourceLoads {
       do { try attachResourceObservation(to: view) } catch {
@@ -993,6 +1009,7 @@ final class BrowserTab: NSObject {
   private func detach(_ view: WKWebView) {
     LiveContentViews.remove(view)
     stopResourceObservation()
+    cutConsole()
 
     view.navigationDelegate = nil
     view.uiDelegate = nil

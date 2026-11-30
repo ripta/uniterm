@@ -2261,7 +2261,8 @@ static const char *const browser_helper_names[] = {"capabilities", "events", "wa
                                                     "get-cookies", "set-cookie", "await-cookies",
                                                     "click", "scroll", "press-key", "type-text",
                                                     "watch-resource-loads", "run-gesture-script",
-                                                    "set-device-scale", "set-timezone"};
+                                                    "set-device-scale", "set-timezone",
+                                                    "watch-console"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2570,6 +2571,13 @@ static const char browser_helper_source[] =
     "Starts, or with false stops, the report of the resource loads of a tab this script opened, and returns {:watching b}. Each load that completes becomes a resource-loaded event with :url, :method, :type, :status, :mime, :cached, :error, and the frame, and never a header or a body. Read them with events and each-event. Loads are not watched until this call, and watching ends with the run. Needs browser network read.\"\n"
     "  [tab &opt enabled]\n"
     "  (send-command tab :browser [0 0] :watch-resource-loads (if (nil? enabled) {} {:enabled enabled})))\n"
+    "\n"
+    "(defn watch-console\n"
+    "  \"(browser/watch-console tab &opt enabled)\n"
+    "\n"
+    "Starts, or with false stops, the report of the console of a tab this script opened, and returns {:watching b}. Each console message becomes a console-message event and each error the page does not catch an uncaught-exception event, with :level, :source, :text cut to 1024 bytes, :url, :line, :column, up to 8 :args as text, and for an error up to 4 :frames. A dedicated worker started after the watch began adds :worker. A console-watch event reports :state ready, lost with a :reason and :count, or stopped with a :reason such as user-inspector. A stopped watch starts again only by this call. Messages from before the call are not reported. While a tab is watched its context menu offers Inspect Element. Needs browser console.\"\n"
+    "  [tab &opt enabled]\n"
+    "  (send-command tab :browser [0 0] :watch-console (if (nil? enabled) {} {:enabled enabled})))\n"
     "\n"
     "(defn run-gesture-script\n"
     "  \"(browser/run-gesture-script tab source &named :world)\n"

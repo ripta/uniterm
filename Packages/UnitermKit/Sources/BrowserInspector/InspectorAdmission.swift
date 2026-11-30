@@ -14,7 +14,11 @@ public struct InspectorAdmission: Equatable, Sendable {
   let methods: Set<String>?
   let events: Set<String>?
 
-  /// What M1 has established. `Console.getLoggingChannels` returns a short fixed list.
+  /// What the connection admits. `Console.getLoggingChannels` returns a short fixed list.
+  /// Console messages and uncaught errors arrive as `Console.messageAdded`, since the frontend
+  /// enables Console itself. A repeat-count update names no message, so the bridge counts it as a
+  /// drop and forwards nothing. The Worker events never reach the host as events. The bridge reads
+  /// them to learn which dedicated workers are live.
   public static let established = InspectorAdmission(
     methods: ["Console.getLoggingChannels"], events: ["Console.messageAdded"])
 

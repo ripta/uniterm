@@ -569,8 +569,9 @@ and M4 run and M5 through M9 wait for the user.
 **As built:**
 
 Result: the boundary, the probe, the record, and the readiness fixes are built. Every inspector-backed capability stays
-off, for the ingress reason, which the probe holds in code. Every direct capability stays off too, since the record
-holds only name probes for them and no behavior driver has run. M4 adds the drivers and the command names.
+off, for the ingress reason, which the probe holds in code. M5 later allows the relay for the connection and the
+console only. Every direct capability stays off too, since the record holds only name probes for them and no behavior
+driver has run. M4 adds the drivers and the command names. Amended 2026-11-30; see Decision Log.
 
 - The module boundary check is `make check-private-webkit`, and `make check` and `make build` depend on it. It reads
   Swift, Objective-C, and C sources with comments blanked. It flags selector construction from a name that is not a
@@ -614,7 +615,8 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
   refuses cannot end one. The measurement admission has no schemas and passes only the depth and size caps.
 - Known limit: the schema is closed, so a page can end its own inspector session by logging a value whose shape falls
   outside it, and a WebKit point release that adds a field can do the same. "Protocol drift" asks for invalidation on
-  invalid data, so the behavior stays. The inspector capabilities are off today, so no script is affected.
+  invalid data, so the behavior stays. M5 turns the console on, so a watched page can end its own watch this way. The
+  controller is told by a `console-watch` event that names the reason. Amended 2026-11-30; see Decision Log.
 - Each readiness fix has a regression test that failed on the unfixed code.
 
 ### M4: Direct private methods
@@ -635,8 +637,9 @@ evaluation, and device scale record a pass on macOS 26.7.3 (25G342) for arm64 an
 records a fail, so it stays off. The check "Script evaluation with a user gesture opens a pop-up that untrusted script
 cannot" was half met when this milestone landed. The private call opens a pop-up with the gesture on and none with it
 off. Plain run-script opened one too. A follow-up fixed that, and the check now holds for run-script too. See the
-Decision Log entries of 2026-11-30 on run-script. The inspector capabilities
-stay off for the ingress reason, as in M3. Decisions and reasons are in the Decision Log entry of 2026-11-30 for M4.
+Decision Log entries of 2026-11-30 on run-script. The inspector capabilities stayed off for the ingress reason, as in
+M3, until M5 allowed the connection and the console. Decisions and reasons are in the Decision Log entry of 2026-11-30
+for M4. Amended 2026-11-30; see Decision Log.
 
 - `watch-resource-loads`, `run-gesture-script`, `set-device-scale`, and `set-timezone` are the commands. Each names one
   capability, `browser/resource-loads`, `browser/gesture-script`, `browser/device-scale`, and `browser/timezone`. A
@@ -673,9 +676,9 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
   shares its opener's pool and reported the opener's zone, so the override reaches a tab no controller owns. The
   override is also read when a view is built, so it cannot reach a tab that exists without recreating it, which the
   decision forbids. That second point follows from how the route works. The driver does not measure it, and its record
-  detail says so. The per-target protocol route was not tried, since the inspector is off for ingress. No app code
-  builds a pool. `set-timezone` stays in the schema and refuses as unsupported, naming `browser/timezone`, even when a
-  test lists the name. The module keeps the pool builder for the driver alone.
+  detail says so. The per-target protocol route was not tried. No app code builds a pool. `set-timezone` stays in the
+  schema and refuses as unsupported, naming `browser/timezone`, even when a test lists the name. The module keeps the
+  pool builder for the driver alone. Amended 2026-11-30; see Decision Log.
 - Permissions: `browser-network-read` and `browser-emulation` are new kinds at edition 0 with review and policy text.
   `browser-input` moved from edition 1 to 2, so an older approval asks again. The emulation text names device scale
   only, since timezone is off. See the Decision Log.
@@ -685,7 +688,7 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
 
 ### M5: Console and exceptions
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Console messages and uncaught exceptions appear as page events, including only workers admitted by "Effective
   target scope"
@@ -693,6 +696,62 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
 - A smoke test covers both
 - An event read cannot expose retained console data after its console grant is revoked
 - A worker with other clients or uncertain ownership produces no controller-visible data
+
+**As built:**
+
+Result: a controller that holds the new `browser-console` permission watches the console of a tab it opened. Console
+messages and uncaught errors arrive as page events, and so do the logs of dedicated workers the page starts after the
+watch began. A shared worker, a service worker, and a worker with unknown ownership report nothing. The connection and
+the console are the only inspector capabilities allowed over WebKit's relay. The rest stay off for the ingress reason.
+`browser/console` records a pass on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64.
+
+- `browser-console` is a new permission kind at edition 0, with review and policy text. It names the page's own log
+  lines, which may hold a token, and the context menu change. `watch-console` is the one command, under capability
+  `browser/console`. It answers at once, and a `console-watch` event reports ready, lost, and stopped. The kinds
+  `console-message`, `uncaught-exception`, and `console-watch` are visible only under browser console.
+- The inspector route's gate is now a set of capabilities, `PrivateIngress.relayAllowed`, which holds the connection
+  and the console. Bulk results stay off for every capability, and no admitted method can return one. A capability
+  joins the set only in the milestone that builds its limits. See the Decision Log entry of 2026-11-30 for M5.
+- WebKit has no `Runtime.exceptionThrown` on this frontend. An uncaught error, and an unhandled rejection, arrive as
+  `Console.messageAdded` with source `javascript` and level `error`. The driver checked both live. A `console.error` is
+  a message, since its source is `console-api`.
+- A dedicated worker's log arrives wrapped in `Worker.dispatchMessageFromWorker` on the page target. The bridge reads
+  `Worker.workerCreated` and `Worker.workerTerminated` on the validated page target to learn which workers are live. It
+  forwards a worker's console line only for a live one, with the worker ID. The host keeps its own live set and counts
+  an event from an unknown worker as lost. The driver checked that a shared worker's and a service worker's logs never
+  reach the page target. A worker that was running before the watch is not tracked, since the frontend announced it
+  before the bridge could see it, so it reports nothing.
+- The bridge bounds what it forwards: a burst of 256 events and a steady 200 a second. Past the burst it holds the
+  newest 64 events or 64 KiB, drops the oldest of them when the queue is full, and sends the rest in order as tokens
+  return, so a flood leaves its first lines and its last. Worker start and end reports share the same tokens. It
+  reports what it dropped in one message at most every 250 ms, by reason. The host turns that into a stored
+  `console-watch` event with `state` `lost`, the `reason`, the `count`, and a `total` since the watch began. The total
+  keeps running across a rebuilt view's ready. WebKit's own relay delivered fewer lines than a page logged in a tight
+  3,000-line loop. One probe run saw all 3,000 lines, and another saw about 2,620, which is 87
+  percent. No count covers the missing lines, so the smoke driver asserts that kept plus counted never exceeds what was
+  logged.
+- Identical consecutive messages arrive as one message and a stream of repeat-count updates. An update names no
+  message, so it is not forwarded and is counted as lost with reason `repeat`.
+- A cross-site navigation swaps the page target. The bridge holds up to 64 events and 64 KiB from the new target until
+  the host validates it, then replays them. The watch revalidates by itself, up to five rounds, and ends with
+  `revalidation-failed` otherwise.
+- Every string a page chose is cut where it is first decoded. Text is 1,024 bytes with its full size beside it, an
+  argument is 256 bytes, a report keeps 8 arguments and 4 frames, and none carries an object ID. A report past the
+  16 KiB forward limit arrives as its size only. Network-sourced messages are not reported. The event size now counts
+  nested strings, so a reply of console events stays under the script reply cap.
+- A waiting `next-events` call reads the caller's permissions again when it answers. A caller that lost browser console
+  while waiting gets no console kind, and a caller left with no kind it asked for fails with `permission-missing`. A
+  revoke ends the grant, which fails the wait with `not-owned` and drops the buffer.
+- A user who opens Web Inspector on a watched tab ends the watch with reason `user-inspector`. The watch restarts only
+  by another `watch-console` call. The run's end, a revoked control, a lost owner, and a closed tab end it too, and
+  stopping a watch restores the page's developer extras. While a tab is watched, developer extras are on, so its
+  context menu offers Inspect Element. A watch that starts on a view whose earlier watch just closed waits for the
+  frontend's fresh load, since WebKit hands back the old frontend view still showing the old document. The connection
+  remembers the last frontend of each inspected view for this.
+- Not tested end to end: the applet's event for a stopped watch, since no test can open the user's inspector on a view
+  without a private call outside the module. The module test covers the handoff, and the applet maps each end by name.
+  A page that logs a value outside the adapter's schemas ends its watch as `invalid-message`. The existing session
+  invalidation tests cover the end itself, and no fixture makes WebKit send an unknown field.
 
 ### M6: Network observation
 
@@ -930,6 +989,63 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
      measures a call that names a subframe and a run that finishes by later gesture-off reads.
   5. The browser-script review text names the fallback condition. The kind's edition did not move, since the change
      only narrows what a script can do on a covered build and adds a requirement on an uncovered one.
+- 2026-11-30: M5 best guesses (work-queue best guess). None of these reword a decision.
+  1. An uncaught error is `Console.messageAdded` with source `javascript` and level `error`, which also covers an
+     unhandled rejection. WebKit sends no exception event on this frontend. A `console.error` stays a message.
+  2. A repeat-count update is counted as lost with reason `repeat` and never forwarded. The plan said to admit it as a
+     count field. It names no message, and an event in the ring cannot change after it is stored.
+  3. Only dedicated workers the page starts after the watch began are reported, found through the nested `Worker`
+     events on the validated page target. Shared and service workers never reach the page target, so they report
+     nothing. This narrows "Browser console covers ... workers whose exclusive scope is established" to the workers the
+     adapter can prove, and does not reword it.
+  4. A capability enters `PrivateIngress.relayAllowed` only in the milestone that builds the limits it keeps. M5 adds
+     the console. M6 to M9 stay off for the ingress reason until their own milestones.
+  5. Watching is opt in for each tab through `watch-console`, so a tab no controller asked about opens no inspector.
+     A watch ends with the run, and a stopped watch restarts only by the command. A program watches at most 4 tabs and
+     the fifth is refused with `busy`.
+  6. Field caps are policy values with no setting: text 1,024 bytes, 8 arguments of 256 bytes, 4 frames, an address of
+     2,048 bytes. Source, level, and type come from fixed lists. A report past 16 KiB arrives as its size only.
+  7. A message whose source is the network is dropped, uncounted. A load's address belongs to browser network read.
+  8. A value outside the adapter's schemas ends the watch, as "Protocol drift" says, and the controller sees
+     `invalid-message`. An explicit `watch-console` starts again.
+  9. A watch that cannot clean up, or that the user's inspector replaced, reports an event only. No pane control shows
+     the state yet.
+  10. The bridge sends at most 256 events in a burst and 200 a second, reports drops every 250 ms, and holds at most 64
+      events and 64 KiB from a replacement target. The numbers are guesses with no measurement behind them beyond the
+      smoke driver's flood.
+  10a. Past the burst the bridge queues up to 64 events and 64 KiB and drops the oldest queued event when the queue is
+      full, counting it as `rate`. The first draft dropped the incoming event, which kept a flood's first lines and lost
+      its last. "Drops the oldest events and counts them" needs the newest kept. The queue drains every 25 ms as
+      tokens return.
+  10b. A worker's start and end report each take a token from the same bucket. A report past the bucket is counted as
+      `worker-rate`. A worker whose start report was dropped is not tracked, so it reports nothing, which is the safe
+      side. A dropped end report leaves the host's live set one worker too long, and the bridge still refuses that
+      worker's lines.
+  11. Losses reach the reader as stored `console-watch` events with a running total, not as gaps in the ring. The ring's
+      drop accounting counts only the oldest events it evicts. A loss in the middle would break that count. A stored
+      loss event can itself be evicted, and the total in the next one still holds the full count.
+  12. A waiting call reads the caller's permissions when it answers, though a grant's standing permissions only grow
+      within a run. The recheck is defense in depth, and a test lowers the permissions by hand. A power the user
+      allowed once for the call stays in the recheck, since the dispatcher's caller closure holds it for the call. The
+      event buffer keeps a kind only under a standing power, so a once-only power reads nothing retained.
+  13. The timezone note in M4's As built said the protocol route was not tried "since the inspector is off for
+      ingress". The route is still untried, and the inspector is no longer off. M4's text drops the reason. This entry
+      does not change that decision.
+  14. A watch that starts again on the same view, after an off, a run's end, or a new owner, failed with
+      `connect-failed` and "the frontend reloaded". Each watch builds a new connection, and only a connection's own
+      last frontend told it to wait for the fresh load. The connection now remembers each inspected view's last
+      frontend across connections, and uses it only while that view shows a finished document. Pinned by the
+      new-owner test, which failed before the change.
+- 2026-11-30: M5 corrections of fact (work-queue best guess). No decision changed. Four statements said what the
+  code did before M5 allowed the connection and the console, and each was amended in place. The text said:
+  1. M3 As built: "Every inspector-backed capability stays off, for the ingress reason, which the probe holds in
+     code."
+  2. M3 As built, known limit: "The inspector capabilities are off today, so no script is affected."
+  3. M4 As built: "The inspector capabilities stay off for the ingress reason, as in M3."
+  4. M4 As built: "The per-target protocol route was not tried, since the inspector is off for ingress."
+  The first two now say M5 allows the relay for the connection and the console only, and that a watched page can end its
+  own watch. The third says the capabilities stayed off until M5. The fourth drops its reason, since the inspector is
+  no longer off and the route is still untried.
 
 ## References
 

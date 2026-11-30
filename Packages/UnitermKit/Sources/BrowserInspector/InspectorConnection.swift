@@ -55,7 +55,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// needs a design decision first.
   public nonisolated static let bulkResultsUnavailableReason = PrivateIngress.reason
 
-  public nonisolated static let bulkResultsAvailable = PrivateIngress.bounded
+  public nonisolated static let bulkResultsAvailable = PrivateIngress.bulkResultsBounded
 
   nonisolated static let handlerName = InspectorBridgeScript.handlerName
 
@@ -70,6 +70,14 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   public private(set) var ingressStats = InspectorIngressStats()
   public let events: AsyncStream<InspectorEvent>
+
+  /// Receives each event on the main actor, in place of `events`. A stream that fills drops its
+  /// oldest event without a word, so a consumer that must count its losses takes this instead.
+  public var eventHandler: (@MainActor (InspectorEvent) -> Void)?
+
+  /// Receives what the connection discarded, by reason, on the main actor. The frontend reports its
+  /// own drops here, and so does the host when it cannot deliver an event.
+  public var lossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
 
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
@@ -88,6 +96,21 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private weak var handlerView: WKWebView?
   private weak var lastFrontend: WKWebView?
   private static var lastGeneration: UInt64 = 0
+
+  /// The frontend view each inspected view last had, across connections. A watch that ends and
+  /// starts again builds a new connection, and WebKit hands that connection the old view back,
+  /// still showing the old document, before it loads a new one.
+  private static let knownFrontends = NSMapTable<WKWebView, WKWebView>.weakToWeakObjects()
+
+  /// The view an earlier connection left, when it still shows a finished document. A view that is
+  /// still loading will finish by itself, so the new connection has no old document to wait out.
+  private static func finishedFrontend(of inspected: WKWebView) -> WKWebView? {
+    guard let view = knownFrontends.object(forKey: inspected), !view.isLoading,
+      view.url?.scheme == "inspector-resource"
+    else { return nil }
+
+    return view
+  }
 
   /// Opens a hidden inspector on `webView`. The support token comes from the startup probe, which
   /// mints it only when the connection is available on this build.
@@ -184,7 +207,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     inspector: PrivateInspector, inspected: WKWebView, attempt: Attempt
   ) async throws -> InspectorProof {
     let wasConnected = try inspector.isConnected()
-    let watch = !wasConnected ? lastFrontend.map(LoadWatch.init) : nil
+    let left = lastFrontend ?? Self.finishedFrontend(of: inspected)
+    let watch = !wasConnected ? left.map(LoadWatch.init) : nil
 
     try inspector.connect()
 
@@ -193,6 +217,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     }
 
     lastFrontend = frontend
+    Self.knownFrontends.setObject(frontend, forKey: inspected)
 
     try await awaitFrontendLoaded(frontend, freshLoad: watch?.view === frontend ? watch : nil)
 
@@ -674,18 +699,48 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       complete(session, requestId, outcome)
 
     case .event(let event):
-      if session.admitting { eventSink.yield(event) }
+      guard session.admitting else { return }
+
+      if let worker = event.worker, !session.liveWorkers.contains(worker) {
+        lossHandler?("worker-unknown", 1)
+
+        return
+      }
+
+      deliver(event)
+
+    case .worker(let id, let live):
+      guard session.admitting else { return }
+
+      if live {
+        if session.liveWorkers.count < InspectorLimits.maxWorkers { session.liveWorkers.insert(id) }
+      } else {
+        session.liveWorkers.remove(id)
+      }
 
     case .targetChanged:
       guard session.admitting else { return }
 
       session.epoch += 1
       session.validatedTarget = nil
+      session.liveWorkers = []
       state = .needsValidation
 
-    case .dropped:
-      break
+    case .dropped(let counts):
+      guard session.admitting else { return }
+
+      for reason in counts.keys.sorted() { lossHandler?(reason, counts[reason] ?? 0) }
     }
+  }
+
+  private func deliver(_ event: InspectorEvent) {
+    if let eventHandler {
+      eventHandler(event)
+
+      return
+    }
+
+    if case .dropped = eventSink.yield(event) { lossHandler?("stream", 1) }
   }
 
   /// Why an accepted message cannot be delivered, or nil when it can. The envelope already came
@@ -720,11 +775,21 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       guard admission.admits(event: method) else { return "the event \(method) is not admitted" }
 
+      if let worker = body["worker"] {
+        guard let id = worker as? String, Self.isWorkerID(id), method == "Console.messageAdded"
+        else { return "an event with a bad worker" }
+      }
+
       guard body["oversized"] == nil else { return nil }
 
       return check(
         body["params"] ?? NSNull(), against: InspectorSchemas.events[method],
         what: "\(method) params")
+
+    case "worker":
+      guard let id = body["id"] as? String, Self.isWorkerID(id) else { return "a bad worker id" }
+
+      return nil
 
     case "ready", "failed", "targetChanged", "dropped":
       return nil
@@ -732,6 +797,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     default:
       return "an unknown \(envelope.kind) message"
     }
+  }
+
+  private static func isWorkerID(_ id: String) -> Bool {
+    !id.isEmpty && id.utf8.count <= InspectorLimits.maxWorkerIDBytes
   }
 
   /// Checks `value` against `schema`. A value with no schema passes only for an admission that
@@ -805,6 +874,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.admitting = false
     session.endedBecause = session.endedBecause ?? reason
     session.validatedTarget = nil
+    session.liveWorkers = []
 
     if reason == .userInspector { state = .handedOff }
 
@@ -930,6 +1000,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var pending: [Int: PendingCommand] = [:]
     var abandoned: [Int] = []
     var validatedTarget: String?
+
+    /// The dedicated workers the bridge reported live for the validated target.
+    var liveWorkers: Set<String> = []
 
     /// Counts target changes. A validation that began under an older count is stale.
     var epoch = 0

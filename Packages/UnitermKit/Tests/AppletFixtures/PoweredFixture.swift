@@ -34,6 +34,8 @@ import AppletKit
         AppletMessageSchema(
           name: "emulation", summary: "Needs browser emulation.", requires: .browserEmulation),
         AppletMessageSchema(
+          name: "console", summary: "Needs browser console.", requires: .browserConsole),
+        AppletMessageSchema(
           name: "gated", summary: "Needs a capability the applet may not list.",
           capability: gatedCapability),
         AppletMessageSchema(

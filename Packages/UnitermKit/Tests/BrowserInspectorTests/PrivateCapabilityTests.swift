@@ -34,14 +34,14 @@ final class PrivateCapabilityTests: XCTestCase {
   }
 
   private func probe(
-    _ entries: [Record.Entry], ingressBounded: Bool = false,
+    _ entries: [Record.Entry], relayAllowed: Set<PrivateCapability> = [],
     classNamed: @escaping (String) -> AnyClass? = { NSClassFromString($0) }
   ) -> PrivateCapabilityProbe {
     _ = WKWebView.self
 
     return PrivateCapabilityProbe(
       build: build, revision: revision, record: .success(Record(entries: entries)),
-      ingressBounded: ingressBounded, classNamed: classNamed)
+      relayAllowed: relayAllowed, classNamed: classNamed)
   }
 
   private func reason(_ report: PrivateCapabilityReport, _ capability: PrivateCapability)
@@ -153,10 +153,10 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(wrongWebView.availability(of: .timezone), .available)
   }
 
-  func testTheInspectorCapabilitiesStayOffForTheIngressWhateverTheRecordSays() {
-    let report = probe([entry()]).report()
+  func testAnInspectorCapabilityStaysOffUntilItsLimitsAreBuilt() {
+    let report = probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report()
 
-    for capability in PrivateCapability.allCases where capability.route == .inspector {
+    for capability in [PrivateCapability.networkRead, .networkControl, .debugging, .rawProtocol] {
       guard case .ingress(let why)? = reason(report, capability) else {
         return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
       }
@@ -164,31 +164,47 @@ final class PrivateCapabilityTests: XCTestCase {
       XCTAssertEqual(why, PrivateIngress.reason)
     }
 
-    XCTAssertNil(probe([entry()]).inspectorSupport(), "no token while the ingress is unbounded")
+    XCTAssertEqual(report.availability(of: .inspectorConnection), .available)
+    XCTAssertEqual(report.availability(of: .consoleEvents), .available)
   }
 
-  func testTheLiveReportKeepsEveryInspectorCapabilityOffAndMintsNoToken() {
-    let report = PrivateCapabilityReport.current
+  func testNoRelayCapabilityMeansEveryInspectorCapabilityIsOff() {
+    let report = probe([entry()]).report()
 
     for capability in PrivateCapability.allCases where capability.route == .inspector {
-      XCTAssertFalse(report.isAvailable(capability), capability.rawValue)
+      guard case .ingress? = reason(report, capability) else { return XCTFail("\(capability)") }
     }
 
-    XCTAssertNil(PrivateCapabilityProbe.live().inspectorSupport())
+    XCTAssertNil(probe([entry()]).inspectorSupport(), "no token while the relay is not allowed")
+  }
+
+  func testTheRelayIsAllowedOnlyForTheConnectionAndTheConsole() {
+    XCTAssertEqual(PrivateIngress.relayAllowed, [.inspectorConnection, .consoleEvents])
     XCTAssertFalse(InspectorConnection.bulkResultsAvailable)
+    XCTAssertFalse(PrivateIngress.bulkResultsBounded)
+
+    for capability in PrivateIngress.relayAllowed {
+      XCTAssertEqual(capability.route, .inspector)
+    }
+
+    let live = PrivateCapabilityReport.current
+
+    for capability in [PrivateCapability.networkRead, .networkControl, .debugging, .rawProtocol] {
+      XCTAssertFalse(live.isAvailable(capability), capability.rawValue)
+    }
   }
 
   func testAnInspectorCapabilityNeedsTheConnectionAndATokenComesOnlyFromAPassingConnection() {
     var outcomes = Dictionary(
       uniqueKeysWithValues: PrivateCapability.allCases.map { ($0, Record.Outcome.pass) })
-    let bounded = probe([entry(outcomes)], ingressBounded: true)
+    let allowed = probe([entry(outcomes)], relayAllowed: PrivateIngress.relayAllowed)
 
-    XCTAssertEqual(bounded.report().availability(of: .consoleEvents), .available)
-    XCTAssertNotNil(bounded.inspectorSupport())
+    XCTAssertEqual(allowed.report().availability(of: .consoleEvents), .available)
+    XCTAssertNotNil(allowed.inspectorSupport())
 
     outcomes[.inspectorConnection] = .fail
 
-    let broken = probe([entry(outcomes)], ingressBounded: true)
+    let broken = probe([entry(outcomes)], relayAllowed: PrivateIngress.relayAllowed)
 
     XCTAssertEqual(
       reason(broken.report(), .consoleEvents), .dependsOn("browser/inspector"),
@@ -196,11 +212,28 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertNil(broken.inspectorSupport())
   }
 
+  func testTheConsoleNeedsItsOwnPassingResultAsWellAsTheConnection() {
+    var outcomes = Dictionary(
+      uniqueKeysWithValues: PrivateCapability.allCases.map { ($0, Record.Outcome.pass) })
+
+    outcomes[.consoleEvents] = .unproven
+
+    let report = probe([entry(outcomes)], relayAllowed: PrivateIngress.relayAllowed).report()
+
+    XCTAssertEqual(report.availability(of: .inspectorConnection), .available)
+    XCTAssertNotNil(reason(report, .consoleEvents))
+    XCTAssertFalse(report.commandNames().contains("browser/console"))
+    XCTAssertTrue(
+      probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report().commandNames()
+        .contains("browser/console"))
+  }
+
   func testAnUnreadableRecordTurnsEveryCapabilityOff() {
     _ = WKWebView.self
 
     let broken = PrivateCapabilityProbe(
-      build: build, revision: revision, record: .failure(.missing), ingressBounded: true,
+      build: build, revision: revision, record: .failure(.missing),
+      relayAllowed: Set(PrivateCapability.allCases),
       classNamed: { NSClassFromString($0) })
     let report = broken.report()
 
@@ -478,8 +511,11 @@ final class PrivateCapabilityTests: XCTestCase {
       "selector WKWebView _inspector @16@0:8",
       "selector _WKInspector connect v16@0:8",
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
-      "admitted methods Console.getLoggingChannels", "admitted events Console.messageAdded",
-      "ingress bounded false",
+      "proof admitted methods Console.getLoggingChannels",
+      "proof admitted events Console.messageAdded",
+      "console admitted events Console.messageAdded",
+      "ingress relay consoleEvents,inspectorConnection",
+      "ingress bulk false",
     ]
 
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
@@ -639,11 +675,12 @@ final class PrivateCapabilityNamesTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .timezone), .unavailable(.noResult))
   }
 
-  func testOnlyTheDirectCapabilitiesHaveACommandName() {
+  func testOnlyTheDirectCapabilitiesAndTheConsoleHaveACommandName() {
     for capability in PrivateCapability.allCases {
       XCTAssertEqual(
         capability.commandCapabilityName,
-        capability.route == .direct ? capability.capabilityName : nil, capability.capabilityName)
+        capability.route == .direct || capability == .consoleEvents
+          ? capability.capabilityName : nil, capability.capabilityName)
     }
   }
 }

@@ -88,6 +88,10 @@ enum ControllerReviewText {
       lines.append(browserEmulationChangesPages)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-console" }) {
+      lines.append(browserConsoleReadsLogs)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -262,6 +266,17 @@ enum ControllerReviewText {
   static let browserEmulationChangesPages =
     "Browser emulation changes the device scale of the tabs it opened, which changes how their "
     + "pages draw and what they report about the screen. It ends with the run."
+
+  /// What a review that asks for browser console says. A page and its dedicated workers decide
+  /// what they log, so a log line can hold anything the page knows. Watching a tab turns on its
+  /// developer tools support, which adds Inspect Element to the page's context menu until the run
+  /// ends.
+  static let browserConsoleReadsLogs =
+    "Browser console reads what the pages of tabs it opened write to their console, and the "
+    + "errors they do not catch, including those of the dedicated workers a page starts. A page "
+    + "may log a token or personal data, and uncaught errors name the page's script addresses. "
+    + "Messages from before the watch started are not reported. While a tab is watched, its "
+    + "context menu offers Inspect Element."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the

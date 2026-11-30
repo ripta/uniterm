@@ -166,8 +166,8 @@ further permission it needs.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
   `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
-  `browser-cookies` for cookies-finished, and `browser-network-read` for resource-loaded. A reader never sees a kind its
-  program's permissions hide.
+  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, and `browser-console` for
+  console-message, uncaught-exception, and console-watch. A reader never sees a kind its program's permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
   refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
@@ -333,6 +333,7 @@ whose capability is missing is refused with `unsupported`, and the message names
 | Command                | Helper                                               | Capability               | Needs                                |
 | ---------------------- | ---------------------------------------------------- | ------------------------ | ------------------------------------ |
 | `watch-resource-loads` | `(browser/watch-resource-loads tab &opt on)`         | `browser/resource-loads` | `browser-network-read`               |
+| `watch-console`        | `(browser/watch-console tab &opt on)`                | `browser/console`        | `browser-console`                    |
 | `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
 | `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
 | `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
@@ -347,6 +348,27 @@ whose capability is missing is refused with `unsupported`, and the message names
   The tab's 256-event buffer holds them, so a flood drops the oldest events and counts them in `dropped`. A watched tab
   also shares the run's 512 KiB event budget with the run's other tabs, so one tab's loads can evict another tab's
   events. A page the tab opens is never watched.
+- `watch-console` starts the report of the tab's console. It opens a hidden Web Inspector on the tab and turns on its
+  developer tools support, so the page's context menu offers Inspect Element until the watch ends. It answers at once
+  with `watching`. A `console-watch` event with `state` `ready` follows when the connection is up. Messages from
+  before that are not reported. A `console-message` event carries `level`, `source`, `type`, `text`, `truncated`,
+  `url`, `line`, `column`, `args`, and `worker`. An `uncaught-exception` event is an error the page did not catch,
+  including an unhandled promise rejection, with the same fields and up to 4 `frames`. The `text` is cut to 1024
+  bytes, and `bytes` then holds its full size. A report past 16 KiB arrives with `oversized` and no text. At most 8
+  `args` come as text of at most 256 bytes each, and an object shows as its description, never as a handle. Messages
+  whose source is the network are not reported, since a load's address belongs to `browser-network-read`. A dedicated
+  worker that the page starts after the watch began is reported with its `worker` ID. A shared worker, a service
+  worker, and a worker that was running before the watch report nothing. A repeat of the previous message is counted
+  as lost, not reported. What the page logs past a burst of 256 events, or a steady 200 a second, is counted. A
+  `console-watch` event with `state` `lost` carries the `reason`, the `count`, and the `total` since the watch
+  started. WebKit itself may deliver fewer lines than a page logs in a tight loop, and no count covers those. The
+  tab's 256-event buffer also drops its oldest events and counts them in `dropped`. A `console-watch` event with
+  `state` `stopped` and a `reason` ends the watch. The reasons are `user-inspector`, when the user opens Web Inspector
+  on the tab, `frontend-gone`, `invalid-message`, when a page logs a value the adapter does not know,
+  `revalidation-failed`, `connect-failed`, and `cleanup-failed`. A stopped watch starts again only by another
+  `watch-console`. A program watches at most 4 tabs at once and is refused with `busy` past that. The run's end, a
+  revoked grant, the tab leaving the controller, and the tab closing end the watch. A page whose log line has a shape
+  the adapter does not know can end its own watch, so a script that needs every line should watch for `stopped`.
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input
@@ -355,7 +377,7 @@ whose capability is missing is refused with `unsupported`, and the message names
   A pop-up the page opens keeps the native scale. It survives navigation and a rebuild of the tab's view.
 - `set-timezone` is refused in this build. The process-pool route failed its smoke test, since a pop-up inherits its
   opener's zone, and a tab that exists cannot take a pool without being recreated. The per-target protocol route was not
-  tried, since the inspector is off.
+  tried.
 - Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
   the controller.
 - `run-script` gives the page no user activation, so it adds no power that input grants. Where the compatibility record

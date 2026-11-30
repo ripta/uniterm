@@ -28,6 +28,10 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// Changing how a browser tab's page sees its screen, such as its device scale.
   case browserEmulation = "browser-emulation"
 
+  /// Reading the console messages and uncaught exceptions of a browser tab's page, and of the
+  /// dedicated workers that page owns.
+  case browserConsole = "browser-console"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

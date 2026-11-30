@@ -624,7 +624,7 @@ final class ControllerPolicyTests: XCTestCase {
   func testTheNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
     let powers: [ControllerPermission] = [
       .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
-      .browserEmulation,
+      .browserEmulation, .browserConsole,
     ]
     let policies = [Self.policy(Set(powers))]
     let bytes = ControllerPolicyFile.encode(policies)
@@ -634,7 +634,7 @@ final class ControllerPolicyTests: XCTestCase {
 
     for name in [
       "browser-script", "browser-input", "browser-cookies", "pane-capture",
-      "browser-network-read", "browser-emulation",
+      "browser-network-read", "browser-emulation", "browser-console",
     ] {
       XCTAssertTrue(text.contains("\"\(name)\""), name)
     }
@@ -710,6 +710,14 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertFalse(emulation.contains("grants nothing"), emulation)
     XCTAssertTrue(emulation.contains("device scale"), emulation)
     XCTAssertFalse(emulation.contains("timezone"), "timezone is off, so the text omits it")
+
+    let console = ControllerPermission.browserConsole.displayText.lowercased()
+
+    XCTAssertFalse(console.contains("grants nothing"), console)
+
+    for word in ["console messages", "uncaught errors", "dedicated workers", "token"] {
+      XCTAssertTrue(console.contains(word), console)
+    }
 
     let cookies = ControllerPermission.browserCookies.displayText.lowercased()
 

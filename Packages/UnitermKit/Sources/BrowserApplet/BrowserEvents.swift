@@ -15,6 +15,9 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case captureFinished = "capture-finished"
   case cookiesFinished = "cookies-finished"
   case resourceLoaded = "resource-loaded"
+  case consoleMessage = "console-message"
+  case uncaughtException = "uncaught-exception"
+  case consoleWatch = "console-watch"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -26,7 +29,9 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// that a run-script finished, since the event names the script's handle and result size. Pane
   /// capture covers the event that a PDF or a find finished, which names its handle and size the
   /// same way. Browser cookies covers the event that a cookie read or write finished. Browser network
-  /// read covers the event that a resource load completed.
+  /// read covers the event that a resource load completed. Browser console covers a console
+  /// message, an uncaught error, and the report that a console watch started, lost events, or
+  /// stopped.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -51,6 +56,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.browserNetworkRead) {
       kinds.insert(.resourceLoaded)
+    }
+
+    if powers.contains(.browserConsole) {
+      kinds.formUnion([.consoleMessage, .uncaughtException, .consoleWatch])
     }
 
     return kinds
@@ -92,6 +101,10 @@ struct BrowserEventLimits: Sendable, Equatable {
   static let originBytes = 256
   static let mimeBytes = 128
   static let failureBytes = 256
+
+  /// The most console watches one run holds at once. Each is a hidden inspector frontend in a
+  /// content process.
+  static let consoleWatchesPerRun = 4
 }
 
 /// One buffered event. `bytes` is what the event counts for against the buffer's bounds.
@@ -117,17 +130,29 @@ struct BrowserEvent: Sendable, Equatable {
   static func size(of fields: [String: JSONValue]) -> Int {
     var total = 64
 
-    for (key, value) in fields {
-      total += key.utf8.count + 8
-
-      if case .string(let text) = value {
-        for byte in text.utf8 {
-          total += byte < 0x20 ? 6 : (byte == 0x22 || byte == 0x5C ? 2 : 1)
-        }
-      }
-    }
+    for (key, value) in fields { total += key.utf8.count + 8 + size(of: value) }
 
     return total
+  }
+
+  private static func size(of value: JSONValue) -> Int {
+    switch value {
+    case .string(let text):
+      var total = 0
+
+      for byte in text.utf8 { total += byte < 0x20 ? 6 : (byte == 0x22 || byte == 0x5C ? 2 : 1) }
+
+      return total
+
+    case .array(let items):
+      return items.reduce(8) { $0 + 4 + size(of: $1) }
+
+    case .object(let members):
+      return members.reduce(8) { $0 + $1.key.utf8.count + 8 + size(of: $1.value) }
+
+    default:
+      return 0
+    }
   }
 }
 
@@ -162,6 +187,7 @@ enum ResourceKind: String, CaseIterable, Sendable {
 /// What a tab holds from the direct private calls.
 struct DirectSettings: Equatable, Sendable {
   var watchesResourceLoads = false
+  var watchesConsole = false
   var deviceScale: Double?
 
   var isDefault: Bool { self == DirectSettings() }

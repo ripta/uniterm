@@ -17,6 +17,33 @@ enum InspectorLimits {
 
   /// Protocol ids the bridge issues start here, so they never collide with the frontend's own.
   static let idBase = 2_000_000_000
+
+  /// The most events the bridge forwards in a burst, and the steady rate after it. The frontend
+  /// receives everything a page logs, so these bound only what reaches the app. The rest is counted.
+  static let eventBurst = 256
+  static let eventsPerSecond = 200
+
+  /// What the bridge keeps while the rate limit holds events back. A full queue drops its oldest
+  /// entry and counts it, so what a flood leaves is its newest lines.
+  static let queuedEvents = 64
+  static let queuedBytes = 64 * 1024
+
+  /// How often the bridge sends queued events as tokens come back.
+  static let drainMilliseconds = 25
+
+  /// How often the bridge reports what it dropped. One report carries every reason's count.
+  static let dropReportMilliseconds = 250
+
+  /// What the bridge holds from a replacement page target until the host validates it. Past either
+  /// bound a held event is counted as dropped.
+  static let heldEvents = 64
+  static let heldBytes = 64 * 1024
+
+  /// The most dedicated workers the bridge tracks at once. A worker past it reports nothing.
+  static let maxWorkers = 32
+
+  /// The longest worker id the host accepts.
+  static let maxWorkerIDBytes = 128
 }
 
 /// Where a script message came from, reduced to what the gate checks.

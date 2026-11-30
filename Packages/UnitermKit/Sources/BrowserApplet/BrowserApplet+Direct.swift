@@ -39,6 +39,34 @@ extension BrowserApplet {
     return .immediate(.object(["watching": .bool(watch)]))
   }
 
+  func watchConsole(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    let owned = try ownedTab(of: command)
+    var watch = true
+
+    if case .bool(let flag)? = command.arguments["enabled"] { watch = flag }
+
+    if watch, !owned.directSettings.watchesConsole {
+      let held = tabs.filter {
+        tabOwners[$0.id] == command.caller && $0.directSettings.watchesConsole
+      }.count
+
+      guard held < BrowserEventLimits.consoleWatchesPerRun else {
+        throw AppletCommandError(
+          .busy,
+          "this controller already watches the console of \(BrowserEventLimits.consoleWatchesPerRun) "
+            + "tabs. Stop one first")
+      }
+    }
+
+    let gate = privateGate
+
+    try Self.refusing { try owned.watchConsole(watch, gate: gate) }
+
+    return .immediate(.object(["watching": .bool(watch)]))
+  }
+
   func setDeviceScale(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
@@ -63,9 +91,9 @@ extension BrowserApplet {
   }
 
   /// The timezone capability is off. The process-pool route failed its smoke test, since a pop-up
-  /// inherits its opener's zone. The per-target protocol route was not tried, since the inspector
-  /// is off for ingress. The command stays in the schema and refuses, even when a set lists the
-  /// capability.
+  /// inherits its opener's zone. The per-target protocol route was not tried.
+  ///
+  /// The command stays in the schema and refuses, even when a set lists the capability.
   func setTimezone(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {

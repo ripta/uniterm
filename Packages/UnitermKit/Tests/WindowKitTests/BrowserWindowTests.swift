@@ -294,6 +294,7 @@ final class BrowserWindowTests: XCTestCase {
       ("script", "browser-script"), ("input", "browser-input"),
       ("cookies", "browser-cookies"), ("capture", "pane-capture"),
       ("network", "browser-network-read"), ("emulation", "browser-emulation"),
+      ("console", "browser-console"),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(

@@ -189,9 +189,11 @@ final class BrowserEventHub {
     guard let log = logs[tab] else { return }
 
     for waiter in waiters where waiter.tab == tab {
-      guard log.hasNews(after: waiter.cursor, kinds: waiter.kinds) else { continue }
+      let kinds = liveKinds(of: waiter)
 
-      finish(waiter, with: answer(log, cursor: waiter.cursor, kinds: waiter.kinds))
+      guard log.hasNews(after: waiter.cursor, kinds: kinds) else { continue }
+
+      answerOrRefuse(waiter, log: log, kinds: kinds)
     }
   }
 
@@ -199,7 +201,31 @@ final class BrowserEventHub {
     guard let waiter = waiters.first(where: { $0.serial == serial }), let log = logs[waiter.tab]
     else { return }
 
-    finish(waiter, with: answer(log, cursor: waiter.cursor, kinds: waiter.kinds))
+    answerOrRefuse(waiter, log: log, kinds: liveKinds(of: waiter))
+  }
+
+  /// The kinds a waiting call may still read. The call asked under the permissions it held when it
+  /// began, so what it reads now is that set cut to what its caller holds now. A retained event
+  /// of a kind the caller lost never reaches it.
+  private func liveKinds(of waiter: Waiter) -> Set<BrowserEventKind> {
+    guard let now = waiter.reply.currentPermissions?() else { return waiter.kinds }
+
+    return waiter.kinds.intersection(BrowserEventKind.visible(to: now))
+  }
+
+  private func answerOrRefuse(_ waiter: Waiter, log: BrowserEventLog, kinds: Set<BrowserEventKind>)
+  {
+    guard !kinds.isEmpty else {
+      waiters.removeAll { $0.serial == waiter.serial }
+      waiter.cancelTimer()
+      waiter.reply.fail(
+        AppletCommandError(.permissionMissing, "the caller no longer holds a permission for events")
+      )
+
+      return
+    }
+
+    finish(waiter, with: answer(log, cursor: waiter.cursor, kinds: kinds))
   }
 
   private func finish(_ waiter: Waiter, with value: JSONValue) {

@@ -1083,6 +1083,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .paneCapture: return .paneCapture
     case .browserNetworkRead: return .browserNetworkRead
     case .browserEmulation: return .browserEmulation
+    case .browserConsole: return .browserConsole
     }
   }
 

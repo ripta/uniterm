@@ -126,6 +126,9 @@ public enum ControllerPermissionReader {
       case "browser-emulation":
         permissionValue = .browserEmulation
 
+      case "browser-console":
+        permissionValue = .browserConsole
+
       case "ask-user":
         permissionValue = .askUser
 

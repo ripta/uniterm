@@ -61,27 +61,36 @@ enum AdapterRevision {
           + capability.prerequisites.joined(separator: "; "))
     }
 
-    lines.append("ingress bounded \(PrivateIngress.bounded)")
+    lines.append(
+      "ingress relay \(PrivateIngress.relayAllowed.map(\.rawValue).sorted().joined(separator: ","))"
+    )
+    lines.append("ingress bulk \(PrivateIngress.bulkResultsBounded)")
 
-    let admission = InspectorAdmission.established
+    let surfaces: [(String, InspectorAdmission, InspectorExpectations)] = [
+      ("proof", .established, .connectionProof), ("console", .established, .console),
+    ]
 
-    lines.append("admitted methods \((admission.methods ?? []).sorted().joined(separator: ","))")
-    lines.append("admitted events \((admission.events ?? []).sorted().joined(separator: ","))")
+    for (name, admission, expectations) in surfaces {
+      lines.append(
+        "\(name) admitted methods \((admission.methods ?? []).sorted().joined(separator: ","))")
+      lines.append(
+        "\(name) admitted events \((admission.events ?? []).sorted().joined(separator: ","))")
 
-    let expectations = InspectorExpectations.connectionProof
+      for command in expectations.commands.sorted(by: { $0.name < $1.name }) {
+        let parameters = command.parameters.sorted { $0.name < $1.name }.map {
+          "\($0.name):\($0.type)\($0.isOptional ? "?" : "")"
+        }
 
-    for command in expectations.commands.sorted(by: { $0.name < $1.name }) {
-      let parameters = command.parameters.sorted { $0.name < $1.name }.map {
-        "\($0.name):\($0.type)\($0.isOptional ? "?" : "")"
+        lines.append(
+          "\(name) expect command \(command.name) (\(parameters.joined(separator: ","))) "
+            + "-> \(command.reply.sorted().joined(separator: ","))")
       }
 
-      lines.append(
-        "expect command \(command.name) (\(parameters.joined(separator: ","))) "
-          + "-> \(command.reply.sorted().joined(separator: ","))")
-    }
-
-    for event in expectations.events.sorted(by: { $0.name < $1.name }) {
-      lines.append("expect event \(event.name) \(event.parameters.sorted().joined(separator: ","))")
+      for event in expectations.events.sorted(by: { $0.name < $1.name }) {
+        lines.append(
+          "\(name) expect event \(event.name) \(event.parameters.sorted().joined(separator: ","))"
+        )
+      }
     }
 
     lines.append(
@@ -91,11 +100,13 @@ enum AdapterRevision {
 
     lines.append(InspectorSchemas.canonical)
 
-    let script = InspectorBridgeScript.source(
-      handlerName: InspectorBridgeScript.handlerName, expectations: expectations,
-      admission: admission)
+    for (name, admission, expectations) in surfaces {
+      let script = InspectorBridgeScript.source(
+        handlerName: InspectorBridgeScript.handlerName, expectations: expectations,
+        admission: admission)
 
-    lines.append("bridge script \(hash(script))")
+      lines.append("\(name) bridge script \(hash(script))")
+    }
 
     return lines.joined(separator: "\n")
   }

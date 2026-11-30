@@ -19,6 +19,10 @@ final class BrowserEventHubTests: XCTestCase {
   private var timers: [(seconds: Double, fire: @MainActor () -> Void, cancelled: Bool)] = []
   private var authority: AppletCommandError?
 
+  /// What the caller holds now, read each time the dispatcher asks. A test lowers it while a call
+  /// waits.
+  private var liveHeld: Set<AppletCommandPermission>?
+
   private lazy var dispatcher = ControlDispatcher { [weak self] body in self?.turns.append(body) }
 
   private func make(limits: BrowserEventLimits = BrowserEventLimits()) async throws
@@ -63,7 +67,9 @@ final class BrowserEventHubTests: XCTestCase {
         name: "next-events",
         arguments: .object(["cursor": .number(cursor), "timeout-ms": .number(timeout)])),
       to: harness.applet, authority: { [weak self] in self?.authority },
-      caller: { CommandCaller(identity: caller, permissions: holding) }, tab: target,
+      caller: { [weak self] in
+        CommandCaller(identity: caller, permissions: self?.liveHeld ?? holding)
+      }, tab: target,
       reply: { outcome.replies.append($0) })
 
     step()
@@ -160,6 +166,89 @@ final class BrowserEventHubTests: XCTestCase {
       .navigationFinished, BrowserEventFields.address("https://a/"), on: harness.applet.tab.id)
 
     XCTAssertEqual(outcome.replies.count, 1)
+  }
+
+  /// Catches a wait that hands retained console events to a caller that lost browser console while
+  /// it waited. The call asked with browser read and browser console. After the caller drops the
+  /// console power, a console event that arrives does not wake the wait and is never in its
+  /// answer, though navigation still is.
+  func testAWaitAnswersOnlyWithTheKindsTheCallerHoldsWhenItAnswers() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    harness.applet.eventHub.note(grant, standing: [.browserRead, .browserConsole])
+
+    let held: Set<AppletCommandPermission> = [.browserRead, .browserConsole]
+    let outcome = wait(harness, holding: held)
+
+    liveHeld = [.browserRead]
+
+    harness.applet.eventHub.record(
+      .consoleMessage, ["text": .string("a secret")], on: harness.applet.tab.id)
+
+    XCTAssertTrue(outcome.replies.isEmpty, "a kind the caller lost woke the wait")
+
+    harness.applet.eventHub.record(
+      .navigationFinished, BrowserEventFields.address("https://a/"), on: harness.applet.tab.id)
+
+    guard case .success(.object(let reply))? = outcome.replies.first,
+      case .array(let events)? = reply["events"], case .array(let kinds)? = reply["kinds"]
+    else { return XCTFail("answered \(outcome.replies)") }
+
+    XCTAssertEqual(events.count, 1)
+    XCTAssertFalse(kinds.contains(.string("console-message")))
+    XCTAssertFalse("\(reply)".contains("a secret"))
+  }
+
+  /// Catches a wait that answers when its caller holds no permission for any kind it asked for. It
+  /// fails with a permission error and holds nothing back.
+  func testAWaitFailsWhenTheCallerLostEveryKindItAskedFor() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    harness.applet.eventHub.note(grant, standing: [.browserConsole])
+
+    let outcome = wait(harness, holding: [.browserConsole])
+
+    liveHeld = []
+
+    harness.applet.eventHub.record(
+      .consoleMessage, ["text": .string("a secret")], on: harness.applet.tab.id)
+    timers[0].fire()
+
+    assertEnded(outcome, harness, code: .permissionMissing)
+  }
+
+  /// Catches a wait that gains a kind it never asked for when its caller's permissions grow while
+  /// it waits. The answer is cut to what the call asked for, so a later approval never reaches back
+  /// into a call already waiting. A power the user allowed once for the call stays held for its
+  /// length, since the call carried it when it began.
+  func testAWaitNeverGainsAKindItDidNotAskFor() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    harness.applet.eventHub.note(grant, standing: [.browserRead, .browserScript, .browserConsole])
+
+    let outcome = wait(harness, holding: [.browserRead])
+
+    liveHeld = [.browserRead, .browserScript, .browserConsole]
+
+    harness.applet.eventHub.record(
+      .dialogOpened, ["dialog": .string("d1")], on: harness.applet.tab.id)
+    harness.applet.eventHub.record(
+      .consoleMessage, ["text": .string("a secret")], on: harness.applet.tab.id)
+
+    XCTAssertTrue(outcome.replies.isEmpty, "a kind the call never asked for woke it")
+
+    harness.applet.eventHub.record(
+      .navigationFinished, BrowserEventFields.address("https://a/"), on: harness.applet.tab.id)
+
+    guard case .success(.object(let reply))? = outcome.replies.first,
+      case .array(let events)? = reply["events"]
+    else { return XCTFail("answered \(outcome.replies)") }
+
+    XCTAssertEqual(events.count, 1)
+    XCTAssertFalse("\(reply)".contains("a secret"))
   }
 
   // MARK: Every way a wait ends

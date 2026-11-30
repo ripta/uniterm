@@ -291,7 +291,7 @@ final class ControllerDescriptorTests: XCTestCase {
         "pane-control", "capability", "clipboard-read", "clipboard-write", "host-launch",
         "path-read", "browser-navigation", "browser-read", "browser-script", "browser-input",
         "browser-cookies", "pane-capture", "browser-network-read", "browser-emulation",
-        "ask-user",
+        "browser-console", "ask-user",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
@@ -355,7 +355,7 @@ final class ControllerDescriptorTests: XCTestCase {
 
     let names = [
       "browser-script", "browser-input", "browser-cookies", "pane-capture", "browser-network-read",
-      "browser-emulation",
+      "browser-emulation", "browser-console",
     ]
     let all = names.map { #"{"kind": "\#($0)"}"# }.joined(separator: ",")
 
@@ -363,7 +363,7 @@ final class ControllerDescriptorTests: XCTestCase {
       try ControllerDescriptor.parse(descriptor(all)).permissions,
       [
         .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
-        .browserEmulation,
+        .browserEmulation, .browserConsole,
       ])
 
     for name in names {
@@ -391,6 +391,9 @@ final class ControllerDescriptorTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.paneCapture.kindName, "pane-capture")
     XCTAssertEqual(ControllerPermission.browserNetworkRead.kindName, "browser-network-read")
     XCTAssertEqual(ControllerPermission.browserEmulation.kindName, "browser-emulation")
+    XCTAssertEqual(ControllerPermission.browserConsole.kindName, "browser-console")
+    XCTAssertEqual(ControllerPermission.browserConsole.edition, 0)
+    XCTAssertEqual(ControllerPermission.browserConsole.kind.scopeName, "")
     XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
     XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
     XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)

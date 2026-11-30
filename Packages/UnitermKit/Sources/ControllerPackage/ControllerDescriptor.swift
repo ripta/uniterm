@@ -100,6 +100,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// The controller changes how the pages of the browser tabs it opened see their screen.
   case browserEmulation
 
+  /// The controller reads the console messages and uncaught exceptions of the pages of the browser
+  /// tabs it opened.
+  case browserConsole
+
   /// The controller shows the user forms and reads their answers. The power has no scope. It opens
   /// no pane of the controller's own and grants no pane control.
   case askUser
@@ -121,6 +125,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .paneCapture: return "pane-capture"
     case .browserNetworkRead: return "browser-network-read"
     case .browserEmulation: return "browser-emulation"
+    case .browserConsole: return "browser-console"
     case .askUser: return "ask-user"
     }
   }
@@ -133,7 +138,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .paneControl, .clipboardRead, .clipboardWrite, .pathRead, .browserNavigation,
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
-      .browserEmulation, .askUser:
+      .browserEmulation, .browserConsole, .askUser:
       return ""
     case .capability(let name): return name
     case .hostLaunch(let scope): return scope.executable
@@ -166,7 +171,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
-    "browser-network-read": 0, "browser-emulation": 0, "ask-user": 0,
+    "browser-network-read": 0, "browser-emulation": 0, "browser-console": 0, "ask-user": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of
@@ -211,6 +216,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let paneCapture = ControllerPermission(.paneCapture)
   public static let browserNetworkRead = ControllerPermission(.browserNetworkRead)
   public static let browserEmulation = ControllerPermission(.browserEmulation)
+  public static let browserConsole = ControllerPermission(.browserConsole)
   public static let askUser = ControllerPermission(.askUser)
 
   public static func capability(_ name: String) -> ControllerPermission {
@@ -258,6 +264,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .paneCapture: return "7d"
     case .browserNetworkRead: return "7e"
     case .browserEmulation: return "7f"
+    case .browserConsole: return "7g"
     case .askUser: return "8"
     }
   }

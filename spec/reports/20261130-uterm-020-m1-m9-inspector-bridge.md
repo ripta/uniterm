@@ -15,8 +15,8 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M2 | DONE |
 | UTERM-020 M3 | DONE |
 | UTERM-020 M4 | DONE |
-| run-script activation fix | IN PROGRESS |
-| UTERM-020 M5 | QUEUED |
+| run-script activation fix | DONE |
+| UTERM-020 M5 | DONE |
 | UTERM-020 M6 | QUEUED |
 | UTERM-020 M7 | QUEUED |
 | UTERM-020 M8 | QUEUED |
@@ -388,3 +388,76 @@ decided by the user, or in the bug file.
 - Left alone: the user-decided M5-M9 entry says "the public `evaluateJavaScript` that `run-script` already uses". That
   was true when measured, and it is the user's wording.
 - Left alone: another session's edit to `spec/proposals/UTERM-076-a-controllers-menu-bar-icon-and-menu.md`.
+
+## UTERM-020 M5
+
+### What was built
+
+- A `browser-console` permission at edition 0, through the descriptor, the reader, the policy file, the consent and
+  review text, the window mapping, the lint, and the Janet helper. A `watch-console` command opts one tab in at a
+  time. A program may watch at most 4 tabs.
+- The probe's ingress gate is now a set of capabilities the 2026-11-30 ruling allows over WebKit's relay. M5 adds the
+  connection and the console. Bulk results stay off. Network, debugging, and raw stay off for ingress.
+- `ConsoleWatch` in the private module turns the frontend's Console events into plain entries. Event kinds are
+  `console-message`, `uncaught-exception`, and `console-watch`, which carries ready, lost, and stopped.
+- An uncaught error or unhandled rejection is a `Console.messageAdded` with source `javascript` and level `error`.
+  This frontend sends no exception event.
+- Only dedicated workers the page starts after the watch begins are reported. Shared and service workers never reach
+  the page target.
+- The bridge keeps the newest events under its rate limit: a burst of 256, then 200 a second, with a queue of 64
+  events or 64 KiB that evicts and counts its oldest. Worker start and end reports share that bucket. Losses reach the
+  reader as `console-watch` lost events with a running total.
+- A waiting `next-events` rechecks the caller's permissions when it answers.
+
+### Found along the way
+
+- WebKit's relay delivered about 87 percent of a 3,000-line tight-loop flood in one probe, and all of it in another.
+  That loss is WebKit's, and no count covers it. The smoke check asserts kept plus counted never exceeds what the page
+  logged.
+- A watch restarted on the same view failed with `connect-failed`, "the frontend reloaded". WebKit hands back the old
+  frontend view still showing its old document. A per-view memory of the last frontend now makes the new connection
+  wait for the fresh load. The new-owner test failed on the unfixed code.
+
+### Checks
+
+- Implementer, final round: `make fmt-check`, `make lint`, `make check`, `caffeinate -dimsu make test-package` (4522
+  tests, 0 failures), `make update-adapter-digest` then `make test-webkit-smoke`, `make build`, and
+  `build-for-testing`. All passed. `proposals.py check` is clean.
+- Each worker gate was removed by hand, and a test failed each time. The newest-kept queue and the worker post rate
+  were checked the same way.
+- Coordinator: `swift test --filter 'Console|BrowserEventHubTests|PrivateCapabilityTests|InspectorContractTests'`,
+  100 tests, 0 failures. Full `caffeinate -dimsu make test-app`: exit 0 in 30 minutes.
+- Scope as planned. A new permission reaches an access boundary, so the full UI suite runs.
+
+### Restart
+
+The first implementer stalled in the fix round. Its `cg_run` of a scratch mutation script waited 50 minutes on a
+permission prompt nobody answered. A nudge could not reach it. It was stopped, and a fresh implementer finished the
+fixes from the tree. The script never ran, and no source was left mutated.
+
+### Best guesses
+
+All are in UTERM-020's Decision Log, under "M5 best guesses (work-queue best guess)".
+
+- Repeat-count updates are counted as lost, not forwarded, since an update names no message and a stored event cannot
+  change.
+- Field caps: text 1,024 bytes, 8 arguments of 256 bytes, 4 stack frames, addresses 2,048 bytes. A report past 16 KiB
+  arrives as its size only. Network-source console messages are dropped uncounted, since load addresses are network
+  read's.
+- A page logging a value outside the closed schemas ends its own watch as `invalid-message`, per "Protocol drift".
+- A restarted watch waits for the fresh frontend through a per-view memory that applies only while the view shows a
+  finished document.
+
+### Review findings
+
+- Fixed: the bridge's rate limit dropped the newest events, against M5's "drops the oldest events and counts them".
+- Fixed: no test failed when a worker admission gate was removed.
+- Fixed: the developer-extras baseline could be read while the old watch was still closing, and a same-view restart
+  failed.
+- Fixed: worker start and end posts were not rate limited.
+- Fixed: amendment markers and the prior text of the M3 and M4 corrections, a ragged doc comment, sleeps without a
+  stated reason, and a lost total that reset on ready.
+- Traced, not a bug: the live permission recheck keeps a power allowed once for the call, drops a revoked standing
+  power, and can never add a kind.
+- ADR check: no conflict. One uncovered decision was named, accepting WebKit's unbounded relay. It is not an ADR
+  candidate. It is recorded in UTERM-020's Decision Log as the user's, and it binds only this proposal.

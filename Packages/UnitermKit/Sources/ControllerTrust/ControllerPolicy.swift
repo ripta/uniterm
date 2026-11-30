@@ -306,6 +306,12 @@ extension ControllerPermission {
       text =
         "Change the device scale of the browser tabs it opened, which changes how their pages draw"
 
+    case .browserConsole:
+      text =
+        "Read the console messages and uncaught errors of the pages of the browser tabs it opened, "
+        + "and of the dedicated workers those pages start. A log line can carry a token or personal "
+        + "data"
+
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
 

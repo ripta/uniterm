@@ -63,6 +63,22 @@ public struct InspectorExpectations: Equatable, Sendable {
       Event("Console.messageAdded", parameters: ["message"]),
     ])
 
+  /// The proof plus the Worker events the bridge reads to learn which dedicated workers the page
+  /// owns, and the repeat-count update it counts. A frontend that registers fewer is unavailable
+  /// for console watching.
+  static let console: InspectorExpectations = {
+    var expectations = connectionProof
+
+    expectations.events += [
+      Event("Console.messageRepeatCountUpdated", parameters: ["count"]),
+      Event("Worker.workerCreated", parameters: ["workerId", "url"]),
+      Event("Worker.workerTerminated", parameters: ["workerId"]),
+      Event("Worker.dispatchMessageFromWorker", parameters: ["workerId", "message"]),
+    ]
+
+    return expectations
+  }()
+
   /// The proof plus `Runtime.evaluate`, which the tests that measure large results send.
   static let measurement: InspectorExpectations = {
     var expectations = connectionProof

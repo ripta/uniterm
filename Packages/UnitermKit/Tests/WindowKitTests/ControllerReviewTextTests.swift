@@ -140,6 +140,24 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)
   }
 
+  /// Catches a console sheet that hides what a log can hold or the context menu change. A page
+  /// chooses its own log lines, so the sheet says they may hold a token or personal data, names the
+  /// workers it covers, says earlier messages are not reported, and says Inspect Element appears
+  /// while a tab is watched.
+  func testTheBrowserConsoleSheetNamesWhatALogCanHoldAndTheContextMenu() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserConsole]))
+
+    for word in [
+      "write to their console", "errors they do not catch", "dedicated workers",
+      "token or personal data", "before the watch started", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserConsole.edition, 0)
+  }
+
   /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
   /// build, so the sheet names the device scale and the end with the run, and not a zone.
   func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {
@@ -245,6 +263,7 @@ final class ControllerReviewTextTests: XCTestCase {
       ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
       ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
       ("browser-network-read", .browserNetworkRead), ("browser-emulation", .browserEmulation),
+      ("browser-console", .browserConsole),
     ]
 
     for (kind, permission) in named {

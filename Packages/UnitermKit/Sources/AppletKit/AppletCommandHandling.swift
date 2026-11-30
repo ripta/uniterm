@@ -98,6 +98,12 @@ public final class PendingReply {
 
   public private(set) var isSettled = false
 
+  /// The permissions the caller holds now, which the dispatcher sets when it takes the reply. An
+  /// applet that holds a reply for long reads it again before it answers, so what it kept for the
+  /// caller cannot outlive the grant that allowed it. It is nil until the dispatcher holds the
+  /// reply.
+  public internal(set) var currentPermissions: (@MainActor () -> Set<AppletCommandPermission>)?
+
   private var sink: (@MainActor (Result<AppletReply, AppletCommandError>) -> Void)?
   private var early: Result<AppletReply, AppletCommandError>?
 

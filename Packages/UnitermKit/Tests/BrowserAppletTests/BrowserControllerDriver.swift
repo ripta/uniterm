@@ -33,7 +33,8 @@ final class ControllerDriver {
   func send(
     _ name: String, _ arguments: [String: JSONValue] = [:], on tab: String? = nil,
     as caller: AppletCaller? = nil, holding held: Set<AppletCommandPermission>? = nil,
-    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script
+    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script,
+    observing: (@MainActor (Result<AppletReply, AppletCommandError>) -> Void)? = nil
   ) -> Result<AppletReply, AppletCommandError>? {
     var result: Result<AppletReply, AppletCommandError>?
     let identity = caller ?? grant
@@ -48,7 +49,10 @@ final class ControllerDriver {
         CommandCaller(identity: identity, permissions: powers, standing: standing, kind: kind)
       },
       tab: tab.flatMap(AppletTabID.init(reply:)),
-      answer: { result = $0 })
+      answer: {
+        result = $0
+        observing?($0)
+      })
 
     let bodies = turns
 

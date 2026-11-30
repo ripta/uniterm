@@ -112,6 +112,9 @@ extension BrowserApplet: AppletCommandHandling {
     case "watch-resource-loads":
       return try watchResourceLoads(command)
 
+    case "watch-console":
+      return try watchConsole(command)
+
     case "run-gesture-script":
       return try runGestureScript(command)
 
@@ -448,7 +451,9 @@ extension BrowserApplet: AppletCommandHandling {
         ]),
         example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
         requires: .browserRead,
-        orAny: [.browserScript, .paneCapture, .browserCookies, .browserNetworkRead],
+        orAny: [
+          .browserScript, .paneCapture, .browserCookies, .browserNetworkRead, .browserConsole,
+        ],
         capability: "browser/events"),
       AppletMessageSchema(
         name: "list-frames",
@@ -638,6 +643,13 @@ extension BrowserApplet: AppletCommandHandling {
         arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
         example: .object(["enabled": .bool(true)]), requires: .browserNetworkRead,
         capability: "browser/resource-loads"),
+      AppletMessageSchema(
+        name: "watch-console",
+        summary:
+          "Starts or stops the report of the console of a tab this controller opened. It opens a hidden Web Inspector on the tab and turns on its developer tools support, so the page's context menu offers Inspect Element while the watch runs. Each console message becomes a console-message page event, and each error the page does not catch becomes an uncaught-exception event, with the level, source, text cut to 1024 bytes, the script address and position, up to 8 arguments as text, and up to 4 stack frames. A dedicated worker the page started after the watch began is reported with its worker ID. A shared worker, a service worker, and a worker with unknown ownership report nothing. Messages from before the watch are not reported. A console-watch event reports that the watch is ready, that events were lost, and why it stopped, such as when the user opens Web Inspector on the tab. A stopped watch starts again only by this command. At most 4 tabs are watched at once. The events reach a next-events call only for a caller that holds browser console. Watching ends with the run, and is never saved. Answers with whether the tab is watched now.",
+        arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
+        example: .object(["enabled": .bool(true)]), requires: .browserConsole,
+        capability: "browser/console"),
       AppletMessageSchema(
         name: "run-gesture-script",
         summary:

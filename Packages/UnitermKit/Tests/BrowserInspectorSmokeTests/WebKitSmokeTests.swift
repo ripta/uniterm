@@ -36,6 +36,7 @@ final class WebKitSmokeTests: XCTestCase {
     await deviceScaleDriver(recorder)
     await timezoneDriver(recorder)
     await inspectorConnection(recorder)
+    await consoleDriver(recorder)
 
     for capability in PrivateCapability.allCases where recorder.results[capability] == nil {
       recorder.record(capability, .unproven, "no smoke driver exercises it yet")
@@ -114,8 +115,7 @@ final class WebKitSmokeTests: XCTestCase {
 
       recorder.record(
         .inspectorConnection, worked ? .pass : .fail,
-        "connected, one command and one event, frontend outside the app. "
-          + "Off while the host cannot bound ingress")
+        "connected, one command and one event, frontend outside the app")
     } catch {
       XCTFail("the inspector connection failed: \(error)")
       recorder.record(.inspectorConnection, .fail, "\(error)")

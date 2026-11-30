@@ -575,7 +575,7 @@ extension WebKitSmokeTests {
         .timezone, .fail,
         "the process-pool route failed. \(held) of \(results.count) measured scenarios held. "
           + "\(measured). By construction, not measured: a tab that exists cannot take a pool "
-          + "without being recreated. The protocol route was not tried, since the inspector is off")
+          + "without being recreated. The protocol route was not tried")
     } catch {
       XCTFail("the timezone driver could not run: \(error)")
       recorder.record(.timezone, .fail, "the driver could not run: \(error)")

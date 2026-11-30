@@ -46,7 +46,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// could trust and then fail to run. The four direct capabilities each have one command.
   public var commandCapabilityName: String? {
     switch self {
-    case .resourceLoads, .userGestureScript, .deviceScale, .timezone: return capabilityName
+    case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents:
+      return capabilityName
     default: return nil
     }
   }
@@ -108,13 +109,23 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   }
 }
 
-/// Whether the inspector route may carry page data into the app. M1 measured that WebKit routes a
-/// whole protocol result through the app's own process before the frontend can slice it, so the
-/// host cannot bound that ingress. Every inspector-backed capability stays unavailable until a
-/// design decision changes this.
+/// Which inspector-backed capabilities may carry page data into the app.
+///
+/// WebKit routes a whole protocol result through the app's own process before the frontend can
+/// slice it, so the host cannot bound that ingress. The public script API has the same property.
+/// uniterm bounds what it keeps and forwards instead. A capability joins `relayAllowed` only in
+/// the milestone that builds its limits, so each one that is not listed stays unavailable. Bulk
+/// results stay off for every capability, since no limit on what the host keeps shrinks what
+/// WebKit materializes first.
 enum PrivateIngress {
-  static let bounded = false
+  /// The capabilities whose rings, rate limits, and field caps are built. The connection itself
+  /// carries only small admitted methods, and console events are bounded by the bridge's rate
+  /// limit, the host's field caps, and the applet's ring.
+  static let relayAllowed: Set<PrivateCapability> = [.inspectorConnection, .consoleEvents]
+
+  static let bulkResultsBounded = false
 
   static let reason =
-    "WebKit routes a full protocol result through the app's process before the frontend can slice it"
+    "WebKit routes a full protocol result through the app's process before the frontend can slice "
+    + "it, and no limit on what uniterm keeps for this capability is built yet"
 }

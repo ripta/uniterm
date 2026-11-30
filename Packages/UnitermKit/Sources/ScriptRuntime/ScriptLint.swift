@@ -719,7 +719,7 @@ enum ScriptLint {
       "capabilities", "events", "wait-for", "each-event", "run-script", "await-result",
       "await-bytes", "await-find", "pdf", "find-text", "page-settings", "get-cookies", "set-cookie",
       "await-cookies", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
-      "run-gesture-script", "set-device-scale", "set-timezone",
+      "run-gesture-script", "set-device-scale", "set-timezone", "watch-console",
     ]
 
     private enum Lookup {
@@ -825,7 +825,7 @@ enum ScriptLint {
             case "host-launch": usesLayout
             case "pane-capture": usesCommand || usesCapture
             case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
-              "browser-network-read", "browser-emulation":
+              "browser-network-read", "browser-emulation", "browser-console":
               usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)

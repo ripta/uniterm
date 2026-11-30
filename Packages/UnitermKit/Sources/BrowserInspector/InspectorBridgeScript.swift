@@ -28,6 +28,16 @@ enum InspectorBridgeScript {
       "parseLimit": 128 * 1024,
       "readyAttempts": 400,
       "readyIntervalMs": 25,
+      "burst": InspectorLimits.eventBurst,
+      "perSecond": InspectorLimits.eventsPerSecond,
+      "dropReportMs": InspectorLimits.dropReportMilliseconds,
+      "queueEvents": InspectorLimits.queuedEvents,
+      "queueBytes": InspectorLimits.queuedBytes,
+      "drainMs": InspectorLimits.drainMilliseconds,
+      "heldEvents": InspectorLimits.heldEvents,
+      "heldBytes": InspectorLimits.heldBytes,
+      "maxWorkers": InspectorLimits.maxWorkers,
+      "maxWorkerId": InspectorLimits.maxWorkerIDBytes,
       "commands": expectations.commands.map(\.name),
       "events": expectations.events.map(\.name),
     ]
@@ -52,8 +62,64 @@ enum InspectorBridgeScript {
       var B = {
         alive: true, token: null, generation: 0, seq: 0, hostSeq: 0, validated: null,
         subscribed: {}, inner: {}, outer: {}, pendingCount: 0, original: null, wrapper: null,
-        connection: null, dropped: 0, errors: 0
+        connection: null, dropped: 0, errors: 0,
+        workers: {}, workerCount: 0, tokens: CONFIG.burst, tokenAt: Date.now(), drops: {},
+        dropTimer: null, held: null, incoming: null, queue: [], queueBytes: 0, drainTimer: null
       };
+
+      function countDrop(reason, count) {
+        B.drops[reason] = (B.drops[reason] || 0) + (count || 1);
+        if (B.dropTimer === null && B.alive) {
+          B.dropTimer = setTimeout(flushDrops, CONFIG.dropReportMs);
+        }
+      }
+
+      function flushDrops() {
+        B.dropTimer = null;
+        var counts = B.drops;
+        B.drops = {};
+        if (Object.keys(counts).length > 0) { post("dropped", { counts: counts }); }
+      }
+
+      function takeToken() {
+        var now = Date.now();
+        B.tokens = Math.min(CONFIG.burst, B.tokens + (now - B.tokenAt) * CONFIG.perSecond / 1000);
+        B.tokenAt = now;
+        if (B.tokens < 1) { return false; }
+        B.tokens -= 1;
+        return true;
+      }
+
+      function sendEvent(item) {
+        var body = { method: item.method };
+        if (item.oversized !== undefined) { body.oversized = item.oversized; }
+        else { body.params = item.params === undefined ? null : item.params; }
+        if (item.worker !== undefined) { body.worker = item.worker; }
+        post("event", body);
+      }
+
+      function drain() {
+        B.drainTimer = null;
+        while (B.queue.length > 0 && takeToken()) {
+          var item = B.queue.shift();
+          B.queueBytes -= item.size;
+          sendEvent(item);
+        }
+        if (B.queue.length > 0 && B.alive) { B.drainTimer = setTimeout(drain, CONFIG.drainMs); }
+      }
+
+      function forwardEvent(method, params, worker, oversized, size) {
+        var item = { method: method, params: params, worker: worker, oversized: oversized, size: size || 0 };
+        if (B.queue.length === 0 && takeToken()) { sendEvent(item); return; }
+        B.queue.push(item);
+        B.queueBytes += item.size;
+        while (B.queue.length > CONFIG.queueEvents || B.queueBytes > CONFIG.queueBytes) {
+          var oldest = B.queue.shift();
+          B.queueBytes -= oldest.size;
+          countDrop("rate");
+        }
+        if (B.drainTimer === null && B.alive) { B.drainTimer = setTimeout(drain, CONFIG.drainMs); }
+      }
 
       function overBytes(text, limit) {
         if (text.length > limit) { return true; }
@@ -121,11 +187,66 @@ enum InspectorBridgeScript {
         return target && target.type === "page" ? target.identifier : null;
       }
 
+      function discardHeld() {
+        if (B.held) { countDrop("held", B.held.items.length); }
+        B.held = null;
+      }
+
       function targetLost(oldId, newId) {
         if (B.validated !== null && (oldId === null || oldId === B.validated)) {
           B.validated = null;
+          B.workers = {}; B.workerCount = 0;
+          discardHeld();
+          B.incoming = typeof newId === "string" ? newId : null;
           failAll("target-needs-validation");
           post("targetChanged", { old: oldId, "new": newId });
+        }
+      }
+
+      function hold(targetId, innerText) {
+        if (!/^\{"method":"(Console\.messageAdded|Worker\.[A-Za-z]+)"/.test(innerText.slice(0, 64))) { return; }
+        if (!B.held || B.held.target !== targetId) { discardHeld(); B.held = { target: targetId, items: [], bytes: 0 }; }
+        if (B.held.items.length >= CONFIG.heldEvents || B.held.bytes + innerText.length > CONFIG.heldBytes) { countDrop("held"); return; }
+        B.held.items.push(innerText);
+        B.held.bytes += innerText.length;
+      }
+
+      function releaseHeld(targetId) {
+        var held = B.held;
+        B.held = null; B.incoming = null;
+        if (!held) { return; }
+        if (held.target !== targetId) { countDrop("held", held.items.length); return; }
+        held.items.forEach(function (text) { tapTarget(targetId, text); });
+      }
+
+      function tapWorker(params) {
+        if (!params || typeof params.workerId !== "string" || typeof params.message !== "string") { return; }
+        var head = params.message.slice(0, 64);
+        if (/^\{"method":"Console\.messageRepeatCountUpdated"/.test(head)) { countDrop("repeat"); return; }
+        if (!/^\{"method":"Console\.messageAdded"/.test(head)) { return; }
+        if (!B.workers[params.workerId]) { return; }
+        if (!B.subscribed["Console.messageAdded"]) { return; }
+        if (overBytes(params.message, CONFIG.maxForwarded)) {
+          forwardEvent("Console.messageAdded", null, params.workerId, params.message.length);
+          return;
+        }
+        var inner = JSON.parse(params.message);
+        forwardEvent("Console.messageAdded", inner.params, params.workerId, undefined, params.message.length);
+      }
+
+      function trackWorker(params, live) {
+        if (!params || typeof params.workerId !== "string" || params.workerId.length === 0
+          || params.workerId.length > CONFIG.maxWorkerId) { return; }
+        if (live) {
+          if (B.workers[params.workerId]) { return; }
+          if (B.workerCount >= CONFIG.maxWorkers) { countDrop("worker-cap"); return; }
+          if (!takeToken()) { countDrop("worker-rate"); return; }
+          B.workers[params.workerId] = true; B.workerCount++;
+          post("worker", { id: params.workerId, live: true });
+        } else if (B.workers[params.workerId]) {
+          delete B.workers[params.workerId]; B.workerCount--;
+          if (!takeToken()) { countDrop("worker-rate"); return; }
+          post("worker", { id: params.workerId, live: false });
         }
       }
 
@@ -153,12 +274,20 @@ enum InspectorBridgeScript {
       }
 
       function tapTarget(targetId, innerText) {
-        if (targetId !== B.validated) { B.dropped++; return; }
-        if (overBytes(innerText, CONFIG.maxForwarded)) { tapOversized(innerText.length, innerText.slice(0, 160), innerText.slice(-48)); return; }
+        if (targetId !== B.validated) {
+          if (targetId === B.incoming) { hold(targetId, innerText); } else { B.dropped++; }
+          return;
+        }
+        var wrapped = /^\{"method":"Worker\.dispatchMessageFromWorker"/.test(innerText.slice(0, 64));
+        if (overBytes(innerText, CONFIG.maxForwarded) && !wrapped) { tapOversized(innerText.length, innerText.slice(0, 160), innerText.slice(-48)); return; }
         var message = JSON.parse(innerText);
         if (isOurs(message.id)) { finish(message.id, message); return; }
+        if (message.method === "Worker.workerCreated") { trackWorker(message.params, true); return; }
+        if (message.method === "Worker.workerTerminated") { trackWorker(message.params, false); return; }
+        if (message.method === "Worker.dispatchMessageFromWorker") { tapWorker(message.params); return; }
+        if (message.method === "Console.messageRepeatCountUpdated") { countDrop("repeat"); return; }
         if (typeof message.method === "string" && B.subscribed[message.method]) {
-          post("event", { method: message.method, params: message.params === undefined ? null : message.params });
+          forwardEvent(message.method, message.params, undefined, undefined, innerText.length);
         }
       }
 
@@ -174,8 +303,10 @@ enum InspectorBridgeScript {
           return;
         }
         var methodMatch = /^\{"method":"([A-Za-z]+\.[A-Za-z]+)"/.exec(head);
-        if (methodMatch && B.subscribed[methodMatch[1]]) {
-          post("event", { method: methodMatch[1], oversized: bytes });
+        if (methodMatch && methodMatch[1] === "Worker.dispatchMessageFromWorker") {
+          countDrop("worker-oversized");
+        } else if (methodMatch && B.subscribed[methodMatch[1]]) {
+          forwardEvent(methodMatch[1], null, undefined, bytes);
         }
       }
 
@@ -259,7 +390,12 @@ enum InspectorBridgeScript {
           waitUntilReady(0);
           return "started";
         },
-        retire: function () { B.alive = false; API.alive = false; unhook(); },
+        retire: function () {
+          B.alive = false; API.alive = false; unhook();
+          if (B.dropTimer !== null) { clearTimeout(B.dropTimer); B.dropTimer = null; }
+          if (B.drainTimer !== null) { clearTimeout(B.drainTimer); B.drainTimer = null; }
+          B.held = null; B.workers = {}; B.queue = []; B.queueBytes = 0;
+        },
         deliver: function (token, text) {
           if (!B.alive || token !== B.token) { return answer(false, { error: "stale-session" }); }
           if (typeof text !== "string" || overBytes(text, CONFIG.maxCommand)) { return answer(false, { error: "oversized-command" }); }
@@ -270,6 +406,8 @@ enum InspectorBridgeScript {
           if (command.op === "validate") {
             if (mainTargetId() !== command.target) { return answer(false, { error: "target-refused" }); }
             B.validated = command.target;
+            B.workers = {}; B.workerCount = 0;
+            releaseHeld(command.target);
             return answer(true);
           }
           if (command.op === "inspect") {

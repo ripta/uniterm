@@ -51,6 +51,7 @@ final class ScriptLintTests: XCTestCase {
     let helpers = [
       ("browser-network-read", "(browser/watch-resource-loads t)"),
       ("browser-emulation", "(browser/set-device-scale t 2)"),
+      ("browser-console", "(browser/watch-console t)"),
       ("browser-input", "(browser/run-gesture-script t \"return 1\")"),
     ]
 

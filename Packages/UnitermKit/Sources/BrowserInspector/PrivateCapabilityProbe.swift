@@ -128,7 +128,7 @@ struct PrivateCapabilityProbe {
   var build: WebKitCompatibilityRecord.Tuple
   var revision: String
   var record: Result<WebKitCompatibilityRecord, WebKitCompatibilityRecord.Failure>
-  var ingressBounded: Bool
+  var relayAllowed: Set<PrivateCapability>
   var classNamed: (String) -> AnyClass?
 
   static func live() -> PrivateCapabilityProbe {
@@ -138,7 +138,7 @@ struct PrivateCapabilityProbe {
     return PrivateCapabilityProbe(
       build: .current(), revision: AdapterRevision.current,
       record: WebKitCompatibilityRecord.bundled(),
-      ingressBounded: PrivateIngress.bounded, classNamed: { NSClassFromString($0) })
+      relayAllowed: PrivateIngress.relayAllowed, classNamed: { NSClassFromString($0) })
   }
 
   func report() -> PrivateCapabilityReport {
@@ -165,7 +165,7 @@ struct PrivateCapabilityProbe {
   }
 
   private func availability(of capability: PrivateCapability) -> PrivateAvailability {
-    if capability.route == .inspector, !ingressBounded {
+    if capability.route == .inspector, !relayAllowed.contains(capability) {
       return .unavailable(.ingress(PrivateIngress.reason))
     }
 

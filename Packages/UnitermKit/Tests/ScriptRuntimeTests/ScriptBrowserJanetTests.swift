@@ -1098,6 +1098,8 @@ final class ScriptBrowserJanetTests: XCTestCase {
       """
       (browser/watch-resource-loads "tab-3")
       (browser/watch-resource-loads "tab-3" false)
+      (browser/watch-console "tab-3")
+      (browser/watch-console "tab-3" false)
       (browser/run-gesture-script "tab-3" "return 1")
       (browser/run-gesture-script "tab-3" "return 2" :world :page)
       (browser/set-device-scale "tab-3" 2)
@@ -1117,15 +1119,17 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(
       sent.map(\.0),
       [
-        "watch-resource-loads", "watch-resource-loads", "run-gesture-script",
-        "run-gesture-script", "set-device-scale", "set-timezone",
+        "watch-resource-loads", "watch-resource-loads", "watch-console", "watch-console",
+        "run-gesture-script", "run-gesture-script", "set-device-scale", "set-timezone",
       ])
     XCTAssertEqual(sent[0].1, [:])
     XCTAssertEqual(sent[1].1, ["enabled": false])
-    XCTAssertEqual(sent[2].1, ["source": "return 1"])
-    XCTAssertEqual(sent[3].1, ["source": "return 2", "world": "page"])
-    XCTAssertEqual(sent[4].1, ["scale": 2])
-    XCTAssertEqual(sent[5].1, ["zone": "Asia/Tokyo"])
+    XCTAssertEqual(sent[2].1, [:])
+    XCTAssertEqual(sent[3].1, ["enabled": false])
+    XCTAssertEqual(sent[4].1, ["source": "return 1"])
+    XCTAssertEqual(sent[5].1, ["source": "return 2", "world": "page"])
+    XCTAssertEqual(sent[6].1, ["scale": 2])
+    XCTAssertEqual(sent[7].1, ["zone": "Asia/Tokyo"])
   }
 
   /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends

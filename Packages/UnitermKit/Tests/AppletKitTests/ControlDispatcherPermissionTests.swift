@@ -137,7 +137,7 @@ final class ControlDispatcherPermissionTests: XCTestCase {
     let pairs: [(command: String, power: AppletCommandPermission)] = [
       ("script", .browserScript), ("input", .browserInput), ("cookies", .browserCookies),
       ("capture", .paneCapture), ("network", .browserNetworkRead),
-      ("emulation", .browserEmulation),
+      ("emulation", .browserEmulation), ("console", .browserConsole),
     ]
 
     for (command, power) in pairs {

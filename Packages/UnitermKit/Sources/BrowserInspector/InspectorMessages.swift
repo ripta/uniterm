@@ -1,11 +1,21 @@
 import Foundation
 
 /// A protocol event the frontend forwarded. An event past the forward limit carries its size and
-/// no parameters.
+/// no parameters. An event from a dedicated worker names the worker.
 public struct InspectorEvent: Equatable, Sendable {
   public var method: String
   public var paramsJSON: String?
   public var oversizedBytes: Int?
+  public var worker: String?
+
+  public init(
+    method: String, paramsJSON: String?, oversizedBytes: Int?, worker: String? = nil
+  ) {
+    self.method = method
+    self.paramsJSON = paramsJSON
+    self.oversizedBytes = oversizedBytes
+    self.worker = worker
+  }
 }
 
 /// A reply the frontend forwarded for one command.
@@ -25,7 +35,8 @@ enum FrontendMessage: Equatable {
   case reply(requestId: Int, outcome: ReplyOutcome)
   case event(InspectorEvent)
   case targetChanged(old: String?, new: String?)
-  case dropped(String)
+  case dropped([String: Int])
+  case worker(id: String, live: Bool)
 
   static func decode(_ envelope: IngressEnvelope) -> FrontendMessage? {
     let body = envelope.body
@@ -63,23 +74,52 @@ enum FrontendMessage: Equatable {
     case "event":
       guard let method = body["method"] as? String else { return nil }
 
+      let worker = body["worker"] as? String
+
       if let bytes = (body["oversized"] as? NSNumber)?.intValue {
-        return .event(InspectorEvent(method: method, paramsJSON: nil, oversizedBytes: bytes))
+        return .event(
+          InspectorEvent(method: method, paramsJSON: nil, oversizedBytes: bytes, worker: worker))
       }
 
       let params = body["params"].flatMap { $0 is NSNull ? nil : InspectorJSON.string($0) }
 
-      return .event(InspectorEvent(method: method, paramsJSON: params, oversizedBytes: nil))
+      return .event(
+        InspectorEvent(method: method, paramsJSON: params, oversizedBytes: nil, worker: worker))
+
+    case "worker":
+      guard let id = body["id"] as? String, let live = body["live"] as? Bool else { return nil }
+
+      return .worker(id: id, live: live)
 
     case "targetChanged":
       return .targetChanged(old: body["old"] as? String, new: body["new"] as? String)
 
     case "dropped":
-      return .dropped(body["reason"] as? String ?? "unknown")
+      if let counts = body["counts"] as? [String: Any] {
+        var parsed: [String: Int] = [:]
+
+        for (reason, value) in counts {
+          guard Self.isReason(reason), let count = (value as? NSNumber)?.intValue, count > 0
+          else { return nil }
+
+          parsed[reason] = min(count, 10_000_000)
+        }
+
+        return .dropped(parsed)
+      }
+
+      guard let reason = body["reason"] as? String, Self.isReason(reason) else { return nil }
+
+      return .dropped([reason: 1])
 
     default:
       return nil
     }
+  }
+
+  /// A drop reason is a short lowercase word the frontend chose, and a script sees it.
+  private static func isReason(_ text: String) -> Bool {
+    !text.isEmpty && text.utf8.count <= 24 && text.allSatisfy { $0.isLowercase || $0 == "-" }
   }
 
   private static func decodeRegistrations(_ value: Any?) -> InspectorRegistrations? {
