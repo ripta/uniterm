@@ -12,7 +12,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | Milestone | Status |
 |---|---|
 | UTERM-020 M1 | DONE |
-| UTERM-020 M2 | IN PROGRESS |
+| UTERM-020 M2 | DONE |
 | UTERM-020 M3 | QUEUED |
 | UTERM-020 M4 | QUEUED |
 | UTERM-020 M5 | QUEUED |
@@ -117,3 +117,42 @@ a route that bounds it, the ruling's "both routes fail" branch applies: M3 and M
 ### ADR candidates
 
 None recorded. The ingress invariant belongs to the pending decision on M5-M9. It is not a separate ADR.
+
+## UTERM-020 M2
+
+Commit: "Record that the remote-inspector route refuses uniterm".
+
+### Results
+
+- The route does not connect. `webinspectord` refuses a debugger connection without the Apple-only entitlement
+  `com.apple.private.webinspector.remote-inspection-debugger`. The daemon's log names the probe's pid and says it
+  "did not have entitlement".
+- An ad-hoc signed probe that claimed the entitlement was killed at launch. The kernel log shows an AMFI kill, but
+  its wording does not name the entitlement. So the cause stays unconfirmed.
+- The closure rests on one ad-hoc signed probe. Developer ID, provisioning profiles, and SIP or AMFI settings were not
+  tried.
+- The remote frontend's API passes each message as one whole string through the host. That reading comes from the
+  API shape, not a measurement, since no backend could run.
+- No module code was added. The probes and their saved output are in the session scratchpad.
+
+### The ruling
+
+The hidden bridge connected but failed the bounded-ingress condition, and this route does not connect. So the
+ruling's "both routes fail" branch applies. M3 and M4 run. M5 through M9 wait for the user's decision.
+
+### Checks
+
+`make fmt-check`, `make lint`, `make check`, `make test-package` (4362 tests, 0 failures), and `proposals.py check`
+all passed before the review fixes. The fixes touched only the proposal, and `make fmt-check`, `make check`, and
+`proposals.py check` passed again. No UI classes ran, since no code changed.
+
+### Review findings
+
+- Fixed: the first draft reworded "Fallback order" item 2. The user set that order, so the wording went back, and the
+  result lives in As built and the Decision Log.
+- Fixed: claims broader than the evidence, such as "no entitlement grants it to a third party". As built now claims
+  only what was measured.
+- Fixed: the probes' output was not saved. It is now, and the kill was read from the kernel log.
+- Fixed: the references implied the headers were read. They say the runtime method list matched.
+- Kept: M2's text now describes a recorded proof, and its check "the user rules on the next step" names the user's
+  advance ruling. The Decision Log quotes the earlier text.

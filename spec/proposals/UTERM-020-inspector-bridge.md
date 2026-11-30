@@ -499,13 +499,51 @@ design decision. The ruling does not drop M2. The Decision Log entry of 2026-11-
 
 ### M2: Remote-inspector transport fallback
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Implements the alternate connection route only if M1 shows the hidden bridge cannot work. Otherwise the user decides
-whether to drop it. No drop is authorized by this review.
+Records whether uniterm can use the remote-inspector route. M2 adds module code only if the route connects.
+Amended 2026-11-30; see Decision Log.
 
 - Whether uniterm can connect to `webinspectord` and reach its own web views is recorded, with the error if it cannot
-- The user rules on the next step
+- Whether that route's protocol traffic would cross uniterm's process is recorded, and whether it was measured
+- The next step follows the user's ruling of 2026-11-30, and the Decision Log records which branch applied
+
+**As built:**
+
+Result: the route does not connect. The daemon refuses the debugger connection for want of an Apple-only
+entitlement. An ad-hoc signed probe that claims the entitlement is killed at launch. No module code was added. The
+route's traffic was read from the API shape and not measured. Both transport routes fail by the ruling's terms, so M3
+and M4 run and M5 through M9 wait for the user.
+
+- The platform was macOS 26.7.3 (25G342). `com.apple.webinspectord` vends `com.apple.webinspector` for apps that
+  register and `com.apple.webinspector.debugger` for debuggers. The daemon is
+  `/System/Cryptexes/App/usr/libexec/webinspectord`. It carries `com.apple.private.webinspector.webinspectord`.
+- Safari holds `com.apple.private.webinspector.remote-inspection-debugger`. Safari's own signature lists it among
+  its entitlements, next to the two service names.
+- An unentitled probe connected to both services and sent one message each. Each call returned "Connection
+  interrupted" as its reply, and neither returned a reply object. The debugger service also raised "Connection
+  invalid" and "Connection interrupted" events. The daemon's log for the probe's pid reads "Debugger Connection from
+  PID (20839) did not have entitlement". The probe's debugger connection then reported "Re-initialization
+  successful" with the interrupted error. Registering as an app is not the debugger route. It gives no view of
+  another process's web views.
+- A probe ad-hoc signed with the entitlement was killed at launch by SIGKILL, with exit status 137 and no output.
+  The kernel log for that pid reads "load code signature error 4 for file" the probe, then "AMFI: hook..execve()
+  killing bash: Attempt to execute completely unsigned code (must be at least ad-hoc signed)". The log names AMFI as
+  the killer. It does not name the entitlement as the reason, and its wording about unsigned code does not match
+  a binary that `codesign` reported as signed. The cause stays unconfirmed.
+- The closure rests on that one ad-hoc-signed probe. A Developer ID signature, a provisioning profile, and the SIP
+  and AMFI settings were not tried. The route is closed for an ordinary ad-hoc build. Whether any signature could
+  hold the entitlement is untested.
+- The remote frontend is present at runtime. `_WKRemoteWebInspectorViewController` takes
+  `loadForDebuggable:backendCommandsURL:`. Its `sendMessageToBackend:` and `sendMessageToFrontend:` each take one
+  `NSString`. `_WKInspectorDebuggableInfo` is present with type, platform, build, and version setters.
+  `_WKRemoteWebInspectorViewControllerDelegate` is not a registered runtime protocol, so a host reads its selectors
+  from the headers.
+- Protocol traffic would cross the app process. This is read from the API shape, not measured. The host passes each
+  message as one whole string in both directions. The footprint for a 4 MiB message was not measured. Nothing can
+  reach the daemon, so there is no backend to produce one.
+- The route does not connect. It would also not bound ingress if it did, by the same API-shape reading. The ruling
+  needs a hidden bridge with bounded ingress. M1 showed that route is not bounded. Neither route satisfies the ruling.
 
 ### M3: Private API module and compatibility
 
@@ -704,6 +742,17 @@ whether to drop it. No drop is authorized by this review.
   to say it covers every adapter command. The shipped frontend enables its own domains at connect, so the adapter
   cannot gate those. Amended "Permissions" and the References entry from ADR-09 to ADR-14, since ADR-14 superseded
   ADR-09. A stale-reference correction only. (autonomous)
+- 2026-11-30: M2 result and the ruling's branch. The hidden bridge connected, but it failed the ruling's
+  bounded-ingress condition, so the run counts it as failed. The remote-inspector route does not connect.
+  `webinspectord` refuses the debugger service for want of
+  `com.apple.private.webinspector.remote-inspection-debugger`. A probe ad-hoc signed with that entitlement was killed
+  at launch. Only that one signing was tried. The route's ingress was read from the headers and the class list, not
+  measured. It would pass whole protocol messages through the app process. The ruling of 2026-11-30 applies its "both
+  routes fail" branch. M2 adds no code. M3 and M4 run. M5 through M9 stay NOT STARTED until the user decides what to
+  defer or redesign, with the bulk-result decision from M1 among them. The ruling's Isolation and ingress stops still
+  apply. "Fallback order" item 2 is unchanged. The verified result lives in M2's As built block. Amended M2 from
+  "Implements the alternate connection route only if M1 shows the hidden bridge cannot work" to a recorded proof,
+  since the ruling answered the next-step check in advance and M1 showed ingress is not bounded. (autonomous)
 
 ## References
 
@@ -715,6 +764,11 @@ whether to drop it. No drop is authorized by this review.
   timezone candidate and process-pool deprecation, checked 2026-11-11
 - [WebKit Target protocol](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/inspector/protocol/Target.json):
   nested targets and worker types, checked 2026-11-11
+
+- [WebKit _WKRemoteWebInspectorViewController.h](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/_WKRemoteWebInspectorViewController.h):
+  runtime method list matches the selectors named, checked 2026-11-30. The header was not fetched
+- [WebKit _WKInspectorDebuggableInfo.h](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/_WKInspectorDebuggableInfo.h):
+  runtime method list matches the selectors named, checked 2026-11-30. The header was not fetched
 
 - Findings note: `spec/reports/20261111-wkwebview-automation-vs-cdp.md`
 - [ADR-01](../adr/ADR-01-libghostty-behind-terminal-surface-protocol.md): the pattern for an unstable dependency
