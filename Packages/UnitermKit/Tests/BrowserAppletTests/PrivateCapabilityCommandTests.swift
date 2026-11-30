@@ -35,13 +35,14 @@ final class PrivateCapabilityCommandTests: XCTestCase {
   /// Catches a private capability that is off yet reaches its command, an error that is not the
   /// unsupported-capability code, and a message that does not name the capability.
   func testACommandNeedingAnUnavailablePrivateCapabilityIsRefusedByNameAndNeverRuns() {
+    let off = BrowserCapabilities.set(adding: PrivateCapabilityReport(available: []))
+
     for capability in PrivateCapability.allCases {
       XCTAssertFalse(
-        BrowserCapabilities.live.contains(capability.capabilityName),
-        "\(capability.capabilityName) is off in this build, so the live set must not list it")
+        off.contains(capability.capabilityName),
+        "\(capability.capabilityName) is off in a report that lists nothing")
 
-      let applet = CapabilityStandInFixture(
-        needing: capability.capabilityName, listing: BrowserCapabilities.live)
+      let applet = CapabilityStandInFixture(needing: capability.capabilityName, listing: off)
 
       guard case .failure(let error) = submit(applet) else {
         XCTFail("\(capability.capabilityName) ran")
@@ -57,7 +58,7 @@ final class PrivateCapabilityCommandTests: XCTestCase {
 
   func testTheSameCommandRunsOnceTheSetListsItsCapability() {
     let name = PrivateCapability.timezone.capabilityName
-    let listed = AppletCapabilitySet(BrowserCapabilities.live.names.union([name]))
+    let listed = AppletCapabilitySet(BrowserCapabilities.shipped.names.union([name]))
     let applet = CapabilityStandInFixture(needing: name, listing: listed)
 
     guard case .success = submit(applet) else { return XCTFail("a listed capability must run") }
@@ -65,11 +66,33 @@ final class PrivateCapabilityCommandTests: XCTestCase {
     XCTAssertEqual(applet.performed, 1)
   }
 
-  func testTheLiveSetIsTheShippedSetUntilACommandNeedsAPrivateCapability() {
-    XCTAssertEqual(BrowserCapabilities.live, BrowserCapabilities.shipped)
+  /// The live set is the shipped set plus the names of the capabilities the bundled record passes
+  /// on this machine, so it never lists a name the probe did not clear.
+  func testTheLiveSetAddsOnlyNamesThatTheProbeClearedAndACommandNeeds() {
+    let report = PrivateCapabilityReport.current
+    let extra = BrowserCapabilities.live.names.subtracting(BrowserCapabilities.shipped.names)
+    let cleared = Set(report.available.compactMap(\.commandCapabilityName))
+
+    XCTAssertEqual(extra, cleared)
     XCTAssertEqual(
-      BrowserCapabilities.set(adding: PrivateCapabilityReport.current),
+      BrowserCapabilities.set(adding: PrivateCapabilityReport(available: [])),
       BrowserCapabilities.shipped)
-    XCTAssertEqual(BrowserServices.testing().capabilities, BrowserCapabilities.live)
+    XCTAssertEqual(BrowserServices.testing().capabilities, BrowserCapabilities.shipped)
+  }
+
+  /// A capability with a command is the one the probe lists. The four direct capabilities each
+  /// have one command, and an inspector-backed capability has none while its route is off.
+  func testOnlyTheDirectCapabilitiesHaveACommandName() {
+    let direct: Set<PrivateCapability> = [
+      .resourceLoads, .userGestureScript, .deviceScale, .timezone,
+    ]
+
+    for capability in PrivateCapability.allCases {
+      if direct.contains(capability) {
+        XCTAssertEqual(capability.commandCapabilityName, capability.capabilityName)
+      } else {
+        XCTAssertNil(capability.commandCapabilityName, capability.capabilityName)
+      }
+    }
   }
 }

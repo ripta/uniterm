@@ -62,7 +62,7 @@ final class BrowserWindowTests: XCTestCase {
   private static var services: BrowserServices {
     BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
-      reveal: NoReveal())
+      reveal: NoReveal(), capabilities: BrowserCapabilities.shipped)
   }
 
   private let both: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
@@ -291,6 +291,7 @@ final class BrowserWindowTests: XCTestCase {
     for (name, power) in [
       ("script", "browser-script"), ("input", "browser-input"),
       ("cookies", "browser-cookies"), ("capture", "pane-capture"),
+      ("network", "browser-network-read"), ("emulation", "browser-emulation"),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(

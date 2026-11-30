@@ -98,6 +98,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
         if owned { tab.startReportingFrames() }
 
+        if !owned { tab.endDirectControl() }
+
         guard tab.frames.isRecording != owned else { continue }
 
         tab.frames.isRecording = owned

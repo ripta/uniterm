@@ -31,7 +31,10 @@ final class WebKitSmokeTests: XCTestCase {
   func testEveryCapabilityIsDrivenAndTheBuildIsRecorded() async throws {
     let recorder = Recorder()
 
-    namesOfEveryDirectCapability(recorder)
+    await resourceLoadsDriver(recorder)
+    await gestureScriptDriver(recorder)
+    await deviceScaleDriver(recorder)
+    await timezoneDriver(recorder)
     await inspectorConnection(recorder)
 
     for capability in PrivateCapability.allCases where recorder.results[capability] == nil {
@@ -54,32 +57,6 @@ final class WebKitSmokeTests: XCTestCase {
   }
 
   // MARK: Drivers
-
-  /// Every direct capability's classes and selectors exist with the tested encodings. This proves
-  /// the names only. The behavior driver for each arrives with the command that uses it, so the
-  /// result stays `unproven` and the probe keeps the capability off.
-  private func namesOfEveryDirectCapability(_ recorder: Recorder) {
-    _ = WKWebView.self
-
-    let probe = PrivateCapabilityProbe(
-      build: .current(), revision: AdapterRevision.current,
-      record: .success(Record(entries: [])), ingressBounded: true,
-      classNamed: { NSClassFromString($0) })
-
-    for capability in PrivateCapability.allCases where capability.route == .direct {
-      let report = probe.report().availability(of: capability)
-
-      switch report {
-      case .unavailable(.unknownBuild), .unavailable(.staleRevision):
-        recorder.record(
-          capability, .unproven, "names are present and encodings match. No behavior driver yet")
-
-      default:
-        XCTFail("\(capability.capabilityName) failed its name probe: \(report)")
-        recorder.record(capability, .fail, "\(report)")
-      }
-    }
-  }
 
   /// A hidden frontend connects, carries one command and its reply, and delivers one event, with
   /// its page in a process of its own. The route is recorded as working. The probe still keeps it

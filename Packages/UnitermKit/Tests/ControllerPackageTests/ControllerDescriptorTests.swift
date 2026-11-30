@@ -279,7 +279,9 @@ final class ControllerDescriptorTests: XCTestCase {
   /// browser script, and browser navigation are at edition 1, since page events joined the first,
   /// running script joined the second, and page settings joined the third. Pane capture is at
   /// edition 2, since the capture calls joined it and PDF output and find in page joined it next.
-  /// Browser cookies and browser input are at edition 1, since their commands joined them. Every
+  /// Browser cookies is at edition 1, since its commands joined it. Browser input is at edition 2,
+  /// since script run with a user's activation joined it. Browser network read and browser
+  /// emulation are at edition 0, since each starts with one command. Every
   /// other kind is at edition 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
   func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
@@ -288,17 +290,17 @@ final class ControllerDescriptorTests: XCTestCase {
       [
         "pane-control", "capability", "clipboard-read", "clipboard-write", "host-launch",
         "path-read", "browser-navigation", "browser-read", "browser-script", "browser-input",
-        "browser-cookies", "pane-capture", "ask-user",
+        "browser-cookies", "pane-capture", "browser-network-read", "browser-emulation",
+        "ask-user",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
       XCTAssertEqual(
         ControllerPermissionEditions.current.edition(of: kind),
         [
-          "browser-read", "browser-script", "browser-navigation", "browser-cookies",
-          "browser-input",
-        ].contains(kind)
-          ? 1 : (kind == "pane-capture" ? 2 : 0), kind)
+          "browser-read": 1, "browser-script": 1, "browser-navigation": 1, "browser-cookies": 1,
+          "browser-input": 2, "pane-capture": 2,
+        ][kind] ?? 0, kind)
     }
 
     XCTAssertNil(ControllerPermissionEditions.current.edition(of: "path-reading"))
@@ -351,12 +353,18 @@ final class ControllerDescriptorTests: XCTestCase {
           .utf8)
     }
 
-    let names = ["browser-script", "browser-input", "browser-cookies", "pane-capture"]
+    let names = [
+      "browser-script", "browser-input", "browser-cookies", "pane-capture", "browser-network-read",
+      "browser-emulation",
+    ]
     let all = names.map { #"{"kind": "\#($0)"}"# }.joined(separator: ",")
 
     XCTAssertEqual(
       try ControllerDescriptor.parse(descriptor(all)).permissions,
-      [.browserScript, .browserInput, .browserCookies, .paneCapture])
+      [
+        .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
+        .browserEmulation,
+      ])
 
     for name in names {
       for extra in [#", "version": 0"#, #", "name": "x""#, #", "directories": ["/a"]"#] {
@@ -381,7 +389,12 @@ final class ControllerDescriptorTests: XCTestCase {
     }
 
     XCTAssertEqual(ControllerPermission.paneCapture.kindName, "pane-capture")
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.kindName, "browser-network-read")
+    XCTAssertEqual(ControllerPermission.browserEmulation.kindName, "browser-emulation")
     XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)
+    XCTAssertEqual(ControllerPermission.browserEmulation.edition, 0)
   }
 
   /// Catches the ask power reading a scope or a name that it silently accepts. It has no scope

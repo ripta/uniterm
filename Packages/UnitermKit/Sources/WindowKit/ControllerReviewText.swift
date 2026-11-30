@@ -80,6 +80,14 @@ enum ControllerReviewText {
       lines.append(paneCaptureShowsPanes)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-network-read" }) {
+      lines.append(browserNetworkReadSeesLoads)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-emulation" }) {
+      lines.append(browserEmulationChangesPages)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -240,6 +248,19 @@ enum ControllerReviewText {
     + "with browser navigation, a capture or a PDF shows any site you are signed in to, since "
     + "navigation can load any site."
 
+  /// What a review that asks for browser network read says. The kind covers the metadata of each
+  /// load that a tab it opened makes. A later uniterm that adds headers or bodies moves the
+  /// kind's edition and asks again.
+  static let browserNetworkReadSeesLoads =
+    "Browser network read reports each load that the pages of tabs it opened make, such as scripts, "
+    + "images, and requests a page sends. It sees the address, method, type, result, and whether "
+    + "the cache answered. An address may carry a token. It sees no headers and no content."
+
+  /// What a review that asks for browser emulation says. This build covers device scale only.
+  static let browserEmulationChangesPages =
+    "Browser emulation changes the device scale of the tabs it opened, which changes how their "
+    + "pages draw and what they report about the screen. It ends with the run."
+
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the
   /// program's own tabs have loaded, and navigation, script, or input widens that to every site.
@@ -259,10 +280,11 @@ enum ControllerReviewText {
     + "if you made them. A click moves keyboard focus to the tab. The page sees real input from "
     + "you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
     + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
-    + "form field is entered as if you typed it. A click it makes counts as yours for the "
-    + "browser's own checks, so a click on a download link saves the file with no question, and a "
-    + "click on a link to another app hands the link on as yours would. It sends no window or menu "
-    + "key."
+    + "form field is entered as if you typed it. Held with browser script, it also runs script "
+    + "that the page treats as started by your own click or key press. A click it makes counts "
+    + "as yours for the browser's own checks, so a click on a download link saves the file with "
+    + "no question, and a click on a link to another app hands the link on as yours would. It "
+    + "sends no window or menu key."
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

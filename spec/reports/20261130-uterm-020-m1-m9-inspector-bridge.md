@@ -14,12 +14,15 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M1 | DONE |
 | UTERM-020 M2 | DONE |
 | UTERM-020 M3 | DONE |
-| UTERM-020 M4 | QUEUED |
-| UTERM-020 M5 | QUEUED |
-| UTERM-020 M6 | QUEUED |
-| UTERM-020 M7 | QUEUED |
-| UTERM-020 M8 | QUEUED |
-| UTERM-020 M9 | QUEUED |
+| UTERM-020 M4 | DONE |
+| UTERM-020 M5 | BLOCKED: waits for the user's decision on unbounded ingress |
+| UTERM-020 M6 | BLOCKED: waits for the user's decision on unbounded ingress |
+| UTERM-020 M7 | BLOCKED: waits for the user's decision on unbounded ingress |
+| UTERM-020 M8 | BLOCKED: waits for the user's decision on unbounded ingress |
+| UTERM-020 M9 | BLOCKED: waits for the user's decision on unbounded ingress |
+
+M5 through M9 stay NOT STARTED in the proposal. Per the user's ruling, they wait because neither inspector route
+bounds host ingress. Their proposal status changes only when the user decides what to defer or redesign.
 
 ## Rulings and best guesses from the plan
 
@@ -213,3 +216,67 @@ Commit: "Hold private WebKit behind one module, a build record, and a boundary c
   Unbounded spin loops now fail after 30 s.
 - Known limit, recorded in As built: a page can end its own inspector session by logging a value outside the closed
   schema. "Protocol drift" asks for that invalidation, and no script reaches the inspector today.
+
+## UTERM-020 M4
+
+Commit: "Give controller tabs resource loads, gesture scripts, and device scale".
+
+### What was built
+
+- `watch-resource-loads` reports each completed load of a controller tab as a `resource-loaded` event: URL, method,
+  type, status, MIME type, cache, error, and frame. It carries no headers and no bodies. It is opt-in per tab, behind
+  a new `browser-network-read` permission at edition 0.
+- `run-gesture-script` runs main-frame script with user activation. It needs browser script and browser input.
+  Browser input moved to edition 2, so an older approval asks again.
+- `set-device-scale` overrides one tab's device scale, behind a new `browser-emulation` permission at edition 0.
+- `set-timezone` is refused as `unsupported-capability`. The process-pool route failed its isolation test, because
+  a pop-up inherits its opener's zone. The per-target protocol route was not tried, since the inspector is off.
+- Every setting ends at run end, revoke, ownership loss, and close. None is saved in the layout. Pop-ups are never
+  watched or scaled.
+- The smoke drivers record `pass` for resource loads, gesture script, and device scale on this build, and `fail` for
+  timezone.
+
+### Found along the way
+
+- WebKit's public `evaluateJavaScript` and `callAsyncJavaScript` already grant user activation on this build. So
+  UTERM-019's `run-script` lets a page open a pop-up with browser script alone. Filed as
+  `spec/bugs/20261130-run-script-grants-user-activation.md`, in "File a bug: a controller's run-script grants the
+  page user activation". It needs the user's design call. M4's gesture check is half met as a result: gesture script
+  opens a pop-up, but so does plain `run-script`.
+- UTERM-019 gave browser input as edition 1. It now carries a "Superseded in part by UTERM-020" log entry for
+  edition 2. Its text is otherwise unchanged.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, `make update-adapter-digest` with `make test-webkit-smoke`, and
+  `proposals.py check`: pass.
+- `make test-package`: 4445 tests, 10 skipped, 0 failures.
+- The coordinator re-ran `make check` and 91 tests in `BrowserDirectTests`, `ScriptLintTests`,
+  `PrivateCapabilityTests`, and `ControllerReviewTextTests`: pass.
+- The full UI suite did not run. Three `make test-app` runs, at 03:36, 03:37, and 04:05, each ended with "Timed out
+  while enabling automation mode" before any test ran. The app compiled each time. CI runs the full UI suite on the
+  PR, and the final review tries it again.
+- The reach check: M4 adds two permissions and changes a third, which reaches access boundaries. The full UI suite
+  was the planned scope, and it could not run.
+- Test cost: 22 new package test methods. `BrowserDirectTests` takes about 2 s with real web views.
+
+### Best guesses
+
+- Resource loads are opt-in, so always-on loads cannot evict navigation events. They sit under browser network read,
+  since "Permissions" puts request observation there.
+- Gesture script needs both browser script and browser input. Without browser script, an input-only controller could
+  run any script.
+- One command per capability, since a schema names one capability.
+- Browser emulation's text names device scale only, while timezone is off.
+- `BrowserServices` carries an injectable private-capability report, so tests never read the bundled record.
+
+### Review findings
+
+- Fixed (confirmed): the script lint flagged the two new permissions as unused when their helpers were called.
+- Fixed after the trace confirmed it: WebKit's resource-load frame is a `_WKFrameHandle`, not a `WKFrameInfo`. So
+  every load reported `main: false` and no frame. Loads now name their frame by the ID `list-frames` gives.
+- Fixed: the timezone wording claimed no route passes. It now names the route that failed and the one not tried.
+- Fixed: a failed scale clear at run end was swallowed, and is now logged. Tests now cover the revoke path, and no
+  loads after the run ends.
+- Fixed: the docs did not list `resource-loaded` under events, or say that a watched tab shares the run's event
+  budget.

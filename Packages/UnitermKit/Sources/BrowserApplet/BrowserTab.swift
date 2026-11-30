@@ -1,6 +1,8 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
+import OSLog
 import StatusKit
 import WebKit
 
@@ -398,6 +400,8 @@ final class BrowserTab: NSObject {
 
     if !pageSettings.isDefault { pageSettings.apply(to: view) }
 
+    applyDirectSettings(to: view)
+
     observe(view)
 
     return view
@@ -418,6 +422,139 @@ final class BrowserTab: NSObject {
     guard !pageSettings.isDefault else { return }
 
     setPageSettings(.default)
+  }
+
+  /// What a controller set through the direct private calls. Like the page settings, it lives on
+  /// the tab and never reaches the saved layout. A web view built while it holds takes it again,
+  /// and the run's end drops it before any rebuild.
+  private(set) var directSettings = DirectSettings()
+  private var directGate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
+  private var resourceObservation: ResourceLoadObservation?
+
+  /// Starts or stops the report of this tab's resource loads. It is idempotent.
+  func watchResourceLoads(_ watch: Bool, gate: PrivateCapabilityGate) throws {
+    directGate = gate
+
+    guard watch != directSettings.watchesResourceLoads else { return }
+
+    if watch {
+      if let current { try attachResourceObservation(to: current) }
+    } else {
+      stopResourceObservation()
+    }
+
+    directSettings.watchesResourceLoads = watch
+  }
+
+  /// Sets or clears the device scale of the tab's web view and of every one it builds later.
+  func setDeviceScale(_ scale: Double?, gate: PrivateCapabilityGate) throws {
+    directGate = gate
+
+    if let current {
+      try DirectWebKit.setDeviceScale(scale, on: current, gate: gate)
+    } else if let scale {
+      try DirectWebKit.setDeviceScale(scale, on: webView, gate: gate)
+    }
+
+    directSettings.deviceScale = scale
+  }
+
+  /// Ends everything a controller set through the direct calls, on the view on screen too.
+  func endDirectControl() {
+    stopResourceObservation()
+
+    if directSettings.deviceScale != nil, let current {
+      do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("the device scale did not clear: \(String(describing: error))")
+      }
+    }
+
+    directSettings = DirectSettings()
+  }
+
+  /// Runs a script with a user's activation in the main frame, and hands the page's answer to
+  /// `completion`. The expression is synchronous. The call refuses before it runs when the
+  /// capability is off.
+  func runGestureScript(
+    expression: String, world: ScriptWorld, gate: PrivateCapabilityGate,
+    completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
+  ) throws {
+    noteScripted()
+
+    try DirectWebKit.evaluate(
+      expression, in: world.contentWorld, withUserGesture: true, on: webView, gate: gate,
+      completion: completion)
+  }
+
+  private func applyDirectSettings(to view: WKWebView) {
+    guard !directSettings.isDefault else { return }
+
+    if directSettings.watchesResourceLoads {
+      do { try attachResourceObservation(to: view) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("resource load observation did not attach: \(String(describing: error))")
+      }
+    }
+
+    if let scale = directSettings.deviceScale {
+      do { try DirectWebKit.setDeviceScale(scale, on: view, gate: directGate) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("the device scale did not apply: \(String(describing: error))")
+      }
+    }
+  }
+
+  private func attachResourceObservation(to view: WKWebView) throws {
+    resourceObservation?.stop()
+
+    let built = generation
+
+    resourceObservation = try DirectWebKit.observeResourceLoads(on: view, gate: directGate) {
+      [weak self] load in
+      guard let self, generation == built else { return }
+
+      recordResourceLoad(load)
+    }
+  }
+
+  private func stopResourceObservation() {
+    resourceObservation?.stop()
+    resourceObservation = nil
+  }
+
+  private func recordResourceLoad(_ load: ResourceLoad) {
+    var fields = BrowserEventFields.address(load.url)
+
+    fields["method"] = .string(BrowserEventFields.cut(load.method, to: 16).text)
+    let kind = ResourceKind(mimeType: load.mimeType)
+
+    fields["type"] = .string(kind.rawValue)
+    fields["cached"] = .bool(load.fromCache)
+    fields["main"] = .bool(load.isMainFrame)
+
+    if let status = load.status { fields["status"] = .number(Double(status)) }
+
+    if let mime = load.mimeType {
+      fields["mime"] = .string(BrowserEventFields.cut(mime, to: BrowserEventLimits.mimeBytes).text)
+    }
+
+    if let error = load.error {
+      fields["error"] = .string(
+        BrowserEventFields.cut(error, to: BrowserEventLimits.failureBytes).text)
+    }
+
+    // A load of a document completes before that document's reporter announces it, so the table
+    // still names the document it replaces. A frame is named only for what a document loads.
+    if kind != .document, let number = load.frameNumber,
+      let known = frames.live.first(where: {
+        (try? DirectWebKit.frameIdentifier(of: $0.info, gate: directGate)) == number
+      })
+    {
+      fields["frame"] = .string(known.id)
+    }
+
+    record(.resourceLoaded, fields)
   }
 
   func record(_ kind: BrowserEventKind, _ fields: [String: JSONValue] = [:]) {
@@ -817,6 +954,7 @@ final class BrowserTab: NSObject {
   /// Takes every reference between the web view and this tab away, and the web view off the screen.
   private func detach(_ view: WKWebView) {
     LiveContentViews.remove(view)
+    stopResourceObservation()
 
     view.navigationDelegate = nil
     view.uiDelegate = nil

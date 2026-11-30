@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import OSLog
 import Preferences
@@ -63,6 +64,11 @@ public struct BrowserServices {
   /// cannot support in this build is left out of it.
   public var capabilities: AppletCapabilitySet
 
+  /// What the startup probe found for each private capability. Each direct private call checks it
+  /// again, so a command a test lists in `capabilities` still refuses when the report says the
+  /// call is off.
+  public var privateCapabilities: PrivateCapabilityReport
+
   /// How a next-events call's timeout is scheduled. A test fires it by hand.
   public var waitScheduler: BrowserWaitScheduler
 
@@ -82,6 +88,7 @@ public struct BrowserServices {
     downloadCancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
     capabilities: AppletCapabilitySet = BrowserCapabilities.live,
+    privateCapabilities: PrivateCapabilityReport = .current,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) {
     self.searchEngine = searchEngine
@@ -94,6 +101,7 @@ public struct BrowserServices {
     self.clock = clock
     self.hang = hang
     self.capabilities = capabilities
+    self.privateCapabilities = privateCapabilities
     self.waitScheduler = waitScheduler
   }
 }

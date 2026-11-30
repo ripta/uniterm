@@ -2067,6 +2067,11 @@ Amended 2026-11-27; see Decision Log.
   - The user accepted that a find selects its match and scrolls the page, as the user's own find does.
   - The user accepted that a controller's cookie writes stay in the browser's one persistent store after the run, and
     change what the user's own tabs on that site send. The cookies sheet says so.
+- 2026-11-30: Superseded in part by UTERM-020. Where this proposal gives browser input as edition 1 with commands that
+  click, scroll, press a key, and type, browser input is now at edition 2. UTERM-020 M4 added `run-gesture-script` to
+  the kind, which runs script with the page's user activation and needs browser script as well. The kind's review and
+  policy text grew by that sentence, so an approval stored at edition 1 asks again. The kind's other meaning is
+  unchanged.
 
 ## References
 

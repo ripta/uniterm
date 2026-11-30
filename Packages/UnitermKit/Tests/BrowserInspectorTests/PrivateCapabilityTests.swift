@@ -470,6 +470,11 @@ final class PrivateCapabilityTests: XCTestCase {
         + "completionHandler: v60@0:8@16@24@32@40B48@?52",
       "selector _WKProcessPoolConfiguration setTimeZoneOverride: v24@0:8@16",
       "selector _WKProcessPoolConfiguration timeZoneOverride @16@0:8",
+      "selector WKProcessPool _initWithConfiguration: @24@0:8@16",
+      "selector _WKResourceLoadInfo originalURL @16@0:8",
+      "selector _WKResourceLoadInfo loadedFromCache B16@0:8",
+      "selector _WKResourceLoadInfo parentFrame @16@0:8",
+      "selector _WKFrameHandle frameID Q16@0:8", "selector WKFrameInfo _handle @16@0:8",
       "selector WKWebView _inspector @16@0:8",
       "selector _WKInspector connect v16@0:8",
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
@@ -480,7 +485,7 @@ final class PrivateCapabilityTests: XCTestCase {
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
 
     XCTAssertEqual(
-      lines.filter { $0.hasPrefix("selector ") }.count, 17, "a selector joined or left the table")
+      lines.filter { $0.hasPrefix("selector ") }.count, 25, "a selector joined or left the table")
     XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 10)
     XCTAssertEqual(AdapterRevision.manifest, AdapterRevision.manifest, "the manifest is stable")
   }
@@ -615,12 +620,68 @@ final class PrivateCapabilityNamesTests: XCTestCase {
         .resourceLoads: .unavailable(.noResult),
       ])
 
-    XCTAssertEqual(report.commandNames(), [], "no command needs a private capability yet")
+    XCTAssertEqual(
+      report.commandNames(), ["browser/timezone", "browser/device-scale"],
+      "each direct capability has a command, so an available one joins the set")
     XCTAssertEqual(
       report.commandNames(named: { $0.capabilityName }),
       ["browser/timezone", "browser/device-scale"])
     XCTAssertEqual(
       report.commandNames(named: { $0 == .timezone ? "browser/timezone" : nil }),
       ["browser/timezone"])
+  }
+
+  func testAReportBuiltFromAListHoldsExactlyThoseCapabilities() {
+    let report = PrivateCapabilityReport(available: [.deviceScale, .resourceLoads])
+
+    XCTAssertEqual(Set(report.available), [.deviceScale, .resourceLoads])
+    XCTAssertFalse(report.isAvailable(.userGestureScript))
+    XCTAssertEqual(report.availability(of: .timezone), .unavailable(.noResult))
+  }
+
+  func testOnlyTheDirectCapabilitiesHaveACommandName() {
+    for capability in PrivateCapability.allCases {
+      XCTAssertEqual(
+        capability.commandCapabilityName,
+        capability.route == .direct ? capability.capabilityName : nil, capability.capabilityName)
+    }
+  }
+}
+
+/// The direct calls refuse before they reach WebKit when their capability is off or the argument
+/// is out of range. A plain view stands in, so no call needs a page.
+@MainActor
+final class DirectWebKitGateTests: XCTestCase {
+  func testADeviceScaleOutsideTheRangeIsRefusedBeforeTheCall() {
+    let view = WKWebView(frame: .zero)
+    let gate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: [.deviceScale]))
+
+    for bad in [0.1, 4.01, -1] {
+      XCTAssertThrowsError(try DirectWebKit.setDeviceScale(bad, on: view, gate: gate), "\(bad)") {
+        XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .deviceScale)
+      }
+    }
+  }
+
+  func testEachDirectCallNamesItsCapabilityWhenTheReportHasNone() {
+    let view = WKWebView(frame: .zero)
+    let gate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
+
+    XCTAssertThrowsError(try DirectWebKit.setDeviceScale(2, on: view, gate: gate)) {
+      XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .deviceScale)
+    }
+
+    XCTAssertThrowsError(
+      try DirectWebKit.observeResourceLoads(on: view, gate: gate) { _ in }
+    ) {
+      XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .resourceLoads)
+    }
+
+    XCTAssertThrowsError(
+      try DirectWebKit.evaluate(
+        "1", in: .page, withUserGesture: true, on: view, gate: gate, completion: { _ in })
+    ) {
+      XCTAssertEqual(($0 as? PrivateCapabilityError)?.capability, .userGestureScript)
+    }
   }
 }

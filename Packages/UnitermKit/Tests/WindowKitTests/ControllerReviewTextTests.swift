@@ -68,8 +68,8 @@ final class ControllerReviewTextTests: XCTestCase {
   /// mouse clicks, scrolling, and key presses, and that the page sees them as the user's. It names
   /// pop-ups, clipboard writes, fullscreen, and sound. It says a click counts as the user's for
   /// downloads and links to other apps. It says no window or menu key goes out, and
-  /// it never says the kind grants nothing. The kind is at edition 1 and grants commands, so an
-  /// approval made at edition 0 asks again.
+  /// it never says the kind grants nothing. The kind is at edition 2 and grants commands, so an
+  /// approval made at edition 0 or 1 asks again.
   func testTheBrowserInputSheetNamesTheInputAndWhatUserActivationUnlocks() {
     let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
 
@@ -82,11 +82,14 @@ final class ControllerReviewTextTests: XCTestCase {
     }
 
     XCTAssertFalse(sheet.contains("grants nothing"), sheet)
-    XCTAssertEqual(ControllerPermission.browserInput.edition, 1)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
     XCTAssertTrue(ControllerPermissionEditions.grantingNothing.isEmpty)
-    XCTAssertNotEqual(
-      ControllerPermission(.browserInput, edition: 0), ControllerPermission.browserInput,
-      "an approval at edition 0 is another permission")
+
+    for older in [0, 1] {
+      XCTAssertNotEqual(
+        ControllerPermission(.browserInput, edition: older), ControllerPermission.browserInput,
+        "an approval at edition \(older) is another permission")
+    }
   }
 
   /// Catches a capture sheet that hides what a capture of the source pane reveals, or what the
@@ -118,6 +121,46 @@ final class ControllerReviewTextTests: XCTestCase {
         ControllerPermission(.paneCapture, edition: older), ControllerPermission.paneCapture,
         "an approval at edition \(older) is another permission")
     }
+  }
+
+  /// Catches a network read sheet that promises more than the build grants. It names the metadata
+  /// of each load and that an address may carry a token, and it says plainly that no header and no
+  /// content is seen. A later uniterm that adds headers moves the edition.
+  func testTheBrowserNetworkReadSheetNamesTheMetadataAndSaysNoHeadersOrContent() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNetworkRead]))
+
+    for word in [
+      "each load", "address, method, type, result", "may carry a token",
+      "no headers and no content",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)
+  }
+
+  /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
+  /// build, so the sheet names the device scale and the end with the run, and not a zone.
+  func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserEmulation]))
+
+    XCTAssertTrue(sheet.contains("device scale"), sheet)
+    XCTAssertTrue(sheet.contains("ends with the run"), sheet)
+    XCTAssertFalse(sheet.lowercased().contains("timezone"), sheet)
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+  }
+
+  /// Catches an input sheet that leaves out the script run with the user's activation, which grew
+  /// the kind to edition 2, so an approval from edition 1 asks again.
+  func testTheBrowserInputSheetNamesScriptRunWithActivationAndTheKindIsAtEditionTwo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
+
+    XCTAssertTrue(sheet.contains("Held with browser script, it also runs script"), sheet)
+    XCTAssertTrue(sheet.contains("your own click or key press"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserInput, edition: 1), ControllerPermission.browserInput)
   }
 
   /// Catches a cookies sheet that hides what the kind returns or how far it reaches. It says the
@@ -201,6 +244,7 @@ final class ControllerReviewTextTests: XCTestCase {
       ("browser-script", .browserScript), ("browser-input", .browserInput),
       ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
       ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
+      ("browser-network-read", .browserNetworkRead), ("browser-emulation", .browserEmulation),
     ]
 
     for (kind, permission) in named {

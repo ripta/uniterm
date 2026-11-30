@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 
 /// The browser's side of the applet command hook. Shared dispatch has already checked the
@@ -107,6 +108,18 @@ extension BrowserApplet: AppletCommandHandling {
 
     case "type-text":
       return try typeText(command)
+
+    case "watch-resource-loads":
+      return try watchResourceLoads(command)
+
+    case "run-gesture-script":
+      return try runGestureScript(command)
+
+    case "set-device-scale":
+      return try setDeviceScale(command)
+
+    case "set-timezone":
+      return try setTimezone(command)
 
     case "inject-script":
       return try injectScript(command)
@@ -434,7 +447,8 @@ extension BrowserApplet: AppletCommandHandling {
             required: false),
         ]),
         example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
-        requires: .browserRead, orAny: [.browserScript, .paneCapture, .browserCookies],
+        requires: .browserRead,
+        orAny: [.browserScript, .paneCapture, .browserCookies, .browserNetworkRead],
         capability: "browser/events"),
       AppletMessageSchema(
         name: "list-frames",
@@ -617,6 +631,39 @@ extension BrowserApplet: AppletCommandHandling {
         ]),
         example: .object(["text": .string("hello")]), requires: .browserInput,
         capability: "browser/key-input"),
+      AppletMessageSchema(
+        name: "watch-resource-loads",
+        summary:
+          "Starts or stops the report of the resource loads of a tab this controller opened. Each load that completes becomes a resource-loaded page event, once, with its address, method, type, status, content type, whether the cache answered, any error, and the frame. It carries no headers and no body. The event reaches a next-events call only for a caller that holds browser network read. Loads are not watched until this command starts it, so the tab's navigation events are never crowded out, and a flood drops the oldest events and counts them. A page a tab opens is never watched. Watching ends with the run, and is never saved. Answers with whether the tab is watched now.",
+        arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
+        example: .object(["enabled": .bool(true)]), requires: .browserNetworkRead,
+        capability: "browser/resource-loads"),
+      AppletMessageSchema(
+        name: "run-gesture-script",
+        summary:
+          "Runs JavaScript in the main frame of a tab this controller opened, as if the user's own click had started it, and answers at once with a handle. It needs browser input as well as browser script. The page sees user activation, so it may open a pop-up, write the clipboard, or enter fullscreen. The source is the body of a synchronous function and its returned value is read under the handle with read-result, after a script-finished event names it. A promise is not awaited, so use run-script for that. It runs in an isolated controller world unless world is page. It can read and change anything the page shows, signed in as the user.",
+        arguments: AppletObjectSchema([
+          "source": .init(.string(maxBytes: 16 * 1024)),
+          "world": .init(.choice(ScriptWorld.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object(["source": .string("return document.title")]),
+        requires: .browserScript, capability: "browser/gesture-script"),
+      AppletMessageSchema(
+        name: "set-device-scale",
+        summary:
+          "Sets the device scale a tab this controller opened reports to its page, from 0.5 to 4, which changes devicePixelRatio and how the page draws. A scale of 0 clears it. It applies to this tab alone, and a pop-up the page opens keeps the native scale. It survives navigation and a rebuild of the tab's view, ends with the run, and is never saved. Answers with the scale now in force.",
+        arguments: AppletObjectSchema([
+          "scale": .init(.number(minimum: 0, maximum: DirectWebKit.deviceScaleRange.upperBound))
+        ]),
+        example: .object(["scale": .number(2)]), requires: .browserEmulation,
+        capability: "browser/device-scale"),
+      AppletMessageSchema(
+        name: "set-timezone",
+        summary:
+          "Would set the timezone a tab this controller opened reports. This build refuses the command as unsupported, naming the capability, since the process-pool route failed its test and the protocol route was not tried.",
+        arguments: AppletObjectSchema(["zone": .init(.string(maxBytes: 64))]),
+        example: .object(["zone": .string("Asia/Tokyo")]), requires: .browserEmulation,
+        capability: "browser/timezone"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

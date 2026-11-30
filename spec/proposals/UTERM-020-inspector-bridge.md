@@ -613,7 +613,7 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
 
 ### M4: Direct private methods
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Resource-load observation reports each load of a controller tab as a page event, without bodies
 - Script evaluation with a user gesture opens a pop-up that untrusted script cannot
@@ -621,6 +621,58 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
 - Each has a smoke test
 - Timezone isolation passes every scenario in "Timezone scope", or the capability stays unavailable
 - User-gesture evaluation requires browser input
+
+**As built:**
+
+Result: the four direct commands exist and each has a smoke driver. Resource-load observation, user-gesture
+evaluation, and device scale record a pass on macOS 26.7.3 (25G342) for arm64 and WebKit 21624.5.1.11.3. Timezone
+records a fail, so it stays off. The check "Script evaluation with a user gesture opens a pop-up that untrusted script
+cannot" is half met. The private call opens a pop-up with the gesture on and none with it off. Plain run-script opens one
+too, so a controller's script is not the untrusted script the check means. See
+`spec/bugs/20261130-run-script-grants-user-activation.md`. The inspector capabilities stay off for the ingress reason, as in M3. Decisions and
+reasons are in the Decision Log entry of 2026-11-30 for M4.
+
+- `watch-resource-loads`, `run-gesture-script`, `set-device-scale`, and `set-timezone` are the commands. Each names one
+  capability, `browser/resource-loads`, `browser/gesture-script`, `browser/device-scale`, and `browser/timezone`. A
+  capability joins the browser's set only when the bundled record passes it for the running tuple. Each handler also
+  checks the same report, so a set that lists a name while the report says the call is off still refuses.
+- Resource loads are opt in for each controller tab. One `resource-loaded` event reports each completed load, with
+  address, method, type, status, content type, whether the cache answered, any error, and the frame. It carries no
+  header and no body. It goes through the existing ring and limits, and a flood counts as dropped. A pop-up is never
+  watched. The watch ends at run end, on a revoked grant, when the tab leaves the controller, and when the tab closes. A
+  view rebuilt during a run takes the watch again.
+- The delegate's selectors were read from the runtime by a probe that logs each `respondsToSelector:` WebKit asks.
+  WebKit asks for `didSendRequest`, `didPerformHTTPRedirection`, `didReceiveChallenge`, `didReceiveResponse`, and
+  `didCompleteWithError:response:`. The adapter implements only the last, so a request start, a redirect, and a
+  challenge report nothing.
+- A review traced the load's frame and found the private frame getter returns a frame handle, not a frame object. The
+  first build read the main flag from the wrong type and never matched a frame. The event now takes `main` from the
+  absence of a parent frame, and names its frame by WebKit's frame number, matched to the ID `list-frames` gives. A load
+  of a document names no frame, since that document is not announced when its load completes.
+- The gesture evaluation takes an expression and not a function body. It does not await a promise, and it does not bind
+  arguments. A return statement or a promise result fails. The command wraps the source in a synchronous function and
+  copies the result as run-script does, so `run-gesture-script` has no `arguments` field and does not await.
+- The gesture driver measured the public calls too. With `javaScriptCanOpenWindowsAutomatically` off, the public
+  `evaluateJavaScript` and the public `callAsyncJavaScript` each open one window for a page's `window.open`. The
+  private call with the gesture off opens none, and with it on opens one. So run-script already carries user
+  activation on this build, and `run-gesture-script` adds no power over it here. It still needs browser input, as the
+  decision says.
+- Device scale reaches one view. A pop-up, another view, and a new view all start at the native scale. It survives a
+  cross-origin navigation. The view that is rebuilt during a run takes it again, and the run's end clears it.
+- The timezone driver tested the process-pool route and it failed. A pool built with the override gives each view its own
+  zone, keeps it across navigation and process reuse, and leaves later user tabs on the system zone. A pop-up shares its
+  opener's pool and reported the opener's zone, so the override reaches a tab no controller owns. The override is also
+  read when a view is built, so it cannot reach a tab that exists without recreating it, which the decision forbids.
+  That second point follows from how the route works. The driver does not measure it, and its record detail says so.
+  The per-target protocol route was not tried, since the inspector is off for ingress. No app code builds a pool.
+  `set-timezone` stays in the schema and refuses as unsupported, naming `browser/timezone`, even when a test lists the
+  name. The module keeps the pool builder for the driver alone.
+- Permissions: `browser-network-read` and `browser-emulation` are new kinds at edition 0 with review and policy text.
+  `browser-input` moved from edition 1 to 2, so an older approval asks again. The emulation text names device scale
+  only, since timezone is off. See the Decision Log.
+- One bug turned up outside the milestone's work. A controller's run-script grants the page user activation. It is filed
+  as `spec/bugs/20261130-run-script-grants-user-activation.md` and needs the user's design call. `make check` passes,
+  including the private-WebKit boundary and the external versions, with no version declared.
 
 ### M5: Console and exceptions
 
@@ -807,6 +859,28 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
 - 2026-11-30: M3 best guess (work-queue best guess). The capabilities reply gains no field that lists what is
   unavailable. That field would add to UTERM-019's reply, which this proposal does not own. The probe's reasons stay in
   the module and travel in the message of a structured error.
+
+- 2026-11-30: M4 best guesses (work-queue best guess). None of these reword a decision.
+  1. Resource-load observation sits behind `browser-network-read` at edition 0, and its text covers the metadata of a
+     load only. M6 moves the edition when headers and bodies join. Observation is opt in for each controller tab, since
+     an always-on report would push navigation events out of the 256-event ring. The event kind is `resource-loaded`.
+  2. User-gesture evaluation needs both `browser-script` and `browser-input`. The schema requires script, and the
+     handler requires input. `browser-input` moved from edition 1 to 2 because its meaning grew by "run script with
+     your activation". UTERM-019 states edition 1 for that kind. This proposal does not edit UTERM-019, so its text
+     now trails the build.
+  3. `browser-emulation` is a new kind at edition 0. Its consent and review text name device scale and omit timezone,
+     since timezone is off. A later build that turns it on moves the edition.
+  4. One command carries each capability, with the names `watch-resource-loads`, `run-gesture-script`,
+     `set-device-scale`, and `set-timezone`, each under one capability name of at most 32 bytes. Device scale takes 0.5
+     to 4, and 0 clears it.
+  5. Timezone recorded `fail` on macOS 26.7.3 (25G342). The process-pool route gave each tab its own zone but a pop-up
+     shared the zone of its opener. A tab that exists cannot take a pool without being recreated, which follows from the
+     route and is not measured. The protocol route was not tried, since the inspector is off. Per "Timezone scope" the
+     capability is unavailable, no app code builds a pool, and nothing is recreated.
+  6. The gesture driver found that the public `evaluateJavaScript` and `callAsyncJavaScript` both give a page user
+     activation on this build, so run-script already grants it. If the user wants gesture evaluation to mean more than
+     run-script, that is a design question. It is not decided here. The bug is filed as
+     `spec/bugs/20261130-run-script-grants-user-activation.md`.
 
 ## References
 

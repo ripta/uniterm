@@ -281,7 +281,9 @@ extension ControllerPermission {
       text =
         "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
         + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
-        + "play sound. A click counts as yours for downloads and for links to other apps"
+        + "play sound. A click counts as yours for downloads and for links to other apps. With "
+        + "browser script it can also run script that the page treats as started by your own "
+        + "click or key press"
 
     case .browserCookies:
       text =
@@ -293,6 +295,16 @@ extension ControllerPermission {
         "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
         + "the output of earlier commands, and a file of yours only where it may read that file. "
         + "Also write a browser tab it opened as a PDF, and find text in it"
+
+    case .browserNetworkRead:
+      text =
+        "Watch the loads the pages of the browser tabs it opened make, with each address, method, "
+        + "type, result, and whether the cache answered, but no headers and no content. An address "
+        + "may carry a token"
+
+    case .browserEmulation:
+      text =
+        "Change the device scale of the browser tabs it opened, which changes how their pages draw"
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"

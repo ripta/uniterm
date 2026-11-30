@@ -120,6 +120,12 @@ public enum ControllerPermissionReader {
       case "pane-capture":
         permissionValue = .paneCapture
 
+      case "browser-network-read":
+        permissionValue = .browserNetworkRead
+
+      case "browser-emulation":
+        permissionValue = .browserEmulation
+
       case "ask-user":
         permissionValue = .askUser
 

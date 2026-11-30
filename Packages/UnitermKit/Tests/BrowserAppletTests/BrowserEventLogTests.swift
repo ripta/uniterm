@@ -161,9 +161,12 @@ final class BrowserEventLogTests: XCTestCase {
     XCTAssertTrue(BrowserEventKind.visible(to: [.browserRead]).contains(.frameAppeared))
     XCTAssertEqual(BrowserEventKind.visible(to: [.paneCapture]), [.captureFinished])
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserCookies]), [.cookiesFinished])
+    XCTAssertEqual(BrowserEventKind.visible(to: [.browserNetworkRead]), [.resourceLoaded])
+    XCTAssertEqual(BrowserEventKind.visible(to: [.browserEmulation]), [])
     XCTAssertEqual(
-      BrowserEventKind.visible(to: [.browserRead, .browserScript, .paneCapture, .browserCookies]),
-      all)
+      BrowserEventKind.visible(to: [
+        .browserRead, .browserScript, .paneCapture, .browserCookies, .browserNetworkRead,
+      ]), all)
   }
 
   /// Catches a worst-case reply that passes the script reply cap. Sixty-four events whose messages

@@ -130,13 +130,14 @@ final class ControlDispatcherPermissionTests: XCTestCase {
   }
 
   /// Catches a new power that unlocks another's commands, or a command that runs without its own
-  /// power. Each of the four powers added with the browser's automation opens only its command.
+  /// power. Each power added with the browser's automation opens only its command.
   func testEachNewPowerUnlocksOnlyItsOwnCommand() {
     let dispatch = dispatcher()
     let applet = PoweredFixture()
     let pairs: [(command: String, power: AppletCommandPermission)] = [
       ("script", .browserScript), ("input", .browserInput), ("cookies", .browserCookies),
-      ("capture", .paneCapture),
+      ("capture", .paneCapture), ("network", .browserNetworkRead),
+      ("emulation", .browserEmulation),
     ]
 
     for (command, power) in pairs {

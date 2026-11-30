@@ -83,6 +83,59 @@ extension BrowserApplet {
     return .immediate(.object(["handle": .string(handle)]))
   }
 
+  /// Runs a script as a user's click or key press would start it, so the page's activation checks
+  /// pass. It needs browser input as well as browser script, since it grants what input grants.
+  /// The main frame only, and the source is a synchronous function body. The result path is
+  /// run-script's, so the answer is read under a handle with read-result.
+  func runGestureScript(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    let owned = try ownedTab(of: command)
+
+    guard command.permissions.contains(.browserInput) else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the run-gesture-script command needs browser input as well as browser script, since the "
+          + "page sees your activation")
+    }
+
+    guard let caller = command.caller, case .string(let source)? = command.arguments["source"]
+    else {
+      throw AppletCommandError(.badArgument, "the source is missing")
+    }
+
+    let gate = privateGate
+
+    try Self.refusing { try gate.run(.userGestureScript) {} }
+
+    let world = try scriptWorld(of: command)
+    let handle = try results.reserve(owner: caller, tab: owned.id, kind: command.callerKind)
+
+    resultPowers[handle] = .browserScript
+
+    let kind = command.callerKind
+    let expression = ScriptWrapper.synchronousExpression(
+      source: source, resultLimit: results.limits.bytesPerResult, world: world,
+      copierName: owned.scripts.copierName)
+
+    beginRun(of: caller, on: owned) { [weak self, weak owned] in
+      guard let self, let owned, results.holds(handle) else { return }
+
+      do {
+        try owned.runGestureScript(expression: expression, world: world, gate: gate) {
+          [weak self] outcome in
+          self?.scriptReturned(handle: handle, tab: owned.id, kind: kind, outcome)
+        }
+      } catch {
+        finishScript(
+          handle: handle, tab: owned.id,
+          failure: Self.error("failed", "the private call failed: \(error)"))
+      }
+    }
+
+    return .immediate(.object(["handle": .string(handle)]))
+  }
+
   private func scriptWorld(of command: ValidatedAppletCommand) throws(AppletCommandError)
     -> ScriptWorld
   {

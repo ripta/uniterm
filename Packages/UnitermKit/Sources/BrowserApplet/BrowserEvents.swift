@@ -14,6 +14,7 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case scriptFinished = "script-finished"
   case captureFinished = "capture-finished"
   case cookiesFinished = "cookies-finished"
+  case resourceLoaded = "resource-loaded"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -24,7 +25,8 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// covers frames too, since a script cannot target a frame it cannot name. It covers the event
   /// that a run-script finished, since the event names the script's handle and result size. Pane
   /// capture covers the event that a PDF or a find finished, which names its handle and size the
-  /// same way. Browser cookies covers the event that a cookie read or write finished.
+  /// same way. Browser cookies covers the event that a cookie read or write finished. Browser network
+  /// read covers the event that a resource load completed.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -45,6 +47,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.browserCookies) {
       kinds.insert(.cookiesFinished)
+    }
+
+    if powers.contains(.browserNetworkRead) {
+      kinds.insert(.resourceLoaded)
     }
 
     return kinds
@@ -84,6 +90,7 @@ struct BrowserEventLimits: Sendable, Equatable {
 
   static let messageBytes = 1024
   static let originBytes = 256
+  static let mimeBytes = 128
   static let failureBytes = 256
 }
 
@@ -122,6 +129,42 @@ struct BrowserEvent: Sendable, Equatable {
 
     return total
   }
+}
+
+/// The kind of a resource load, from its response's content type. The list is fixed, so a page
+/// cannot invent a name that a script then trusts.
+enum ResourceKind: String, CaseIterable, Sendable {
+  case document
+  case script
+  case stylesheet
+  case image
+  case font
+  case media
+  case data
+  case other
+
+  init(mimeType: String?) {
+    let mime = (mimeType ?? "").lowercased()
+
+    switch true {
+    case mime == "text/html" || mime == "application/xhtml+xml": self = .document
+    case mime.contains("javascript") || mime.contains("ecmascript"): self = .script
+    case mime == "text/css": self = .stylesheet
+    case mime.hasPrefix("image/"): self = .image
+    case mime.contains("font"): self = .font
+    case mime.hasPrefix("audio/") || mime.hasPrefix("video/"): self = .media
+    case mime.contains("json") || mime.contains("xml") || mime == "text/plain": self = .data
+    default: self = .other
+    }
+  }
+}
+
+/// What a tab holds from the direct private calls.
+struct DirectSettings: Equatable, Sendable {
+  var watchesResourceLoads = false
+  var deviceScale: Double?
+
+  var isDefault: Bool { self == DirectSettings() }
 }
 
 /// Fields for the events that carry text a page chose, cut to their caps.

@@ -165,8 +165,9 @@ further permission it needs.
   answers with a tab's address and title and needs `browser-read`.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
-  `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished, and
-  `browser-cookies` for cookies-finished. A reader never sees a kind its program's permissions hide.
+  `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
+  `browser-cookies` for cookies-finished, and `browser-network-read` for resource-loaded. A reader never sees a kind its
+  program's permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
   refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
@@ -284,8 +285,9 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
 
 ### Input
 
-The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and
-sound, which pages allow only after a user's act, are open to it.
+The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and sound, which pages allow
+only after a user's act, are open to it. Input is not the only way to get a page's user activation on this build. A
+script that `run-script` runs carries it too.
 
 | Command     | Needs           | Helper                                              | Answers       |
 | ----------- | --------------- | --------------------------------------------------- | ------------- |
@@ -316,3 +318,40 @@ sound, which pages allow only after a user's act, are open to it.
   to another pane of the same window.
 - A click counts as the user's click for the browser's own gates. A link to another app and a download it starts go
   through as they do for the user.
+
+## Browser Direct Methods
+
+These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
+Each one names its own capability. `(browser/capabilities)` lists the capability when this build can run it. A command
+whose capability is missing is refused with `unsupported`, and the message names the capability.
+
+| Command                | Helper                                               | Capability               | Needs                                |
+| ---------------------- | ---------------------------------------------------- | ------------------------ | ------------------------------------ |
+| `watch-resource-loads` | `(browser/watch-resource-loads tab &opt on)`         | `browser/resource-loads` | `browser-network-read`               |
+| `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
+| `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
+| `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
+
+- `watch-resource-loads` starts the report of the tab's resource loads. Loads are not watched until it runs, so the
+  tab's navigation events are never crowded out. Each load that completes is one `resource-loaded` event with `url` and
+  `truncated`, `method`, `type`, `status`, `mime`, `cached`, `error`, `main`, and `frame`. The `frame` is the ID that
+  `list-frames` gives. It is absent for a load of a document, since that document is not announced yet, and when the
+  frame is not on the list. The `type` is one of `document`, `script`, `stylesheet`, `image`, `font`, `media`, `data`,
+  and `other`. An event has no header and no body.
+  Read the events with `(browser/events)` or `(browser/each-event)`. A caller needs `browser-network-read` to see them.
+  The tab's 256-event buffer holds them, so a flood drops the oldest events and counts them in `dropped`. A watched tab
+  also shares the run's 512 KiB event budget with the run's other tabs, so one tab's loads can evict another tab's
+  events. A page the tab opens is never watched.
+- `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
+  activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
+  `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input
+  grants. A caller that holds only one of them is refused with `permission-missing`.
+- `set-device-scale` sets the device scale a tab reports, from 0.5 to 4. A scale of 0 clears it. It reaches the one tab.
+  A pop-up the page opens keeps the native scale. It survives navigation and a rebuild of the tab's view.
+- `set-timezone` is refused in this build. The process-pool route failed its smoke test, since a pop-up inherits its
+  opener's zone, and a tab that exists cannot take a pool without being recreated. The per-target protocol route was not
+  tried, since the inspector is off.
+- Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
+  the controller.
+- The public `run-script` already carries user activation on this build, so `run-gesture-script` adds no power over it
+  here.

@@ -334,6 +334,30 @@ enum ScriptWrapper {
       """
   }
 
+  /// The expression of a synchronous call, for the private evaluate that takes an expression and
+  /// does not await. The source runs as the body of a function and its return value is copied as in
+  /// `body`. A promise copies as an empty object, so a script that needs `await` uses run-script.
+  static func synchronousExpression(
+    source: String, resultLimit: Int, world: ScriptWorld, copierName: String
+  ) -> String {
+    let copier = world == .page ? "window['\(copierName)']" : copierFactory
+    let withoutCopier = world == .page ? primitiveFallback(resultLimit: resultLimit) : ""
+
+    return """
+      (function () {
+      var __uniterm_value = (function () {
+      \(source)
+      })();
+      var __uniterm_copy = \(copier);
+      if (typeof __uniterm_copy !== 'function') {
+      \(withoutCopier)
+      }
+      return __uniterm_copy(
+        __uniterm_value, \(resultLimit), \(ResultText.maxDepth), \(ScriptResult.maxValues));
+      })()
+      """
+  }
+
   /// What a page-world run does on a document with no copier, which is a document that loaded
   /// before the controller owned the tab. The copier's builtins were captured before any page
   /// script ran, and there is nothing like that to lean on here.

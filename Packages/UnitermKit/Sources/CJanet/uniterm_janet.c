@@ -2259,7 +2259,9 @@ static const char *const browser_helper_names[] = {"capabilities", "events", "wa
                                                     "each-event", "run-script", "await-result", "pdf",
                                                     "find-text", "await-bytes", "await-find", "page-settings",
                                                     "get-cookies", "set-cookie", "await-cookies",
-                                                    "click", "scroll", "press-key", "type-text"};
+                                                    "click", "scroll", "press-key", "type-text",
+                                                    "watch-resource-loads", "run-gesture-script",
+                                                    "set-device-scale", "set-timezone"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2561,6 +2563,38 @@ static const char browser_helper_source[] =
     "Types text into a tab this script opened, one key press per character, and returns {:events n}. A newline is the enter key. The text is at most 512 characters. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. Needs browser input.\"\n"
     "  [tab text]\n"
     "  (send-command tab :browser [0 0] :type-text {:text text}))\n"
+    "\n"
+    "(defn watch-resource-loads\n"
+    "  \"(browser/watch-resource-loads tab &opt enabled)\n"
+    "\n"
+    "Starts, or with false stops, the report of the resource loads of a tab this script opened, and returns {:watching b}. Each load that completes becomes a resource-loaded event with :url, :method, :type, :status, :mime, :cached, :error, and the frame, and never a header or a body. Read them with events and each-event. Loads are not watched until this call, and watching ends with the run. Needs browser network read.\"\n"
+    "  [tab &opt enabled]\n"
+    "  (send-command tab :browser [0 0] :watch-resource-loads (if (nil? enabled) {} {:enabled enabled})))\n"
+    "\n"
+    "(defn run-gesture-script\n"
+    "  \"(browser/run-gesture-script tab source &named :world)\n"
+    "\n"
+    "Runs JavaScript in the main frame of a tab this script opened, as if the user's own click had started it, and returns the handle the result is read under. The page sees user activation. The source is the body of a synchronous function, so a promise is not awaited. :world is :isolated, the default, or :page. Pass the handle to await-result. Needs browser script and browser input.\"\n"
+    "  [tab source &named world]\n"
+    "  (def body @{:source source})\n"
+    "  (when world (put body :world world))\n"
+    "  (def handle ((send-command tab :browser [0 0] :run-gesture-script body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn set-device-scale\n"
+    "  \"(browser/set-device-scale tab scale)\n"
+    "\n"
+    "Sets the device scale a tab this script opened reports to its page, from 0.5 to 4, and returns {:scale n}. A scale of 0 clears it. It reaches only this tab, ends with the run, and is never saved. Needs browser emulation.\"\n"
+    "  [tab scale]\n"
+    "  (send-command tab :browser [0 0] :set-device-scale {:scale scale}))\n"
+    "\n"
+    "(defn set-timezone\n"
+    "  \"(browser/set-timezone tab zone)\n"
+    "\n"
+    "Would set the timezone a tab this script opened reports. This build refuses the call as unsupported, since the process-pool route failed its test and the protocol route was not tried. Needs browser emulation.\"\n"
+    "  [tab zone]\n"
+    "  (send-command tab :browser [0 0] :set-timezone {:zone zone}))\n"
     "\n"
     "(defn page-settings\n"
     "  \"(browser/page-settings tab &named :user-agent :zoom :print-media)\n"

@@ -42,10 +42,36 @@ struct PrivateSelector: Equatable, Sendable {
     encoding: "v60@0:8@16@24@32@40B48@?52")
   static let setOverrideDeviceScaleFactor = PrivateSelector(
     owner: "WKWebView", name: "_setOverrideDeviceScaleFactor:", encoding: "v24@0:8d16")
+  static let loadOriginalURL = PrivateSelector(
+    owner: "_WKResourceLoadInfo", name: "originalURL", encoding: "@16@0:8")
+  static let loadMethod = PrivateSelector(
+    owner: "_WKResourceLoadInfo", name: "originalHTTPMethod", encoding: "@16@0:8")
+  static let loadFrame = PrivateSelector(
+    owner: "_WKResourceLoadInfo", name: "frame", encoding: "@16@0:8")
+  static let loadParentFrame = PrivateSelector(
+    owner: "_WKResourceLoadInfo", name: "parentFrame", encoding: "@16@0:8")
+  static let frameHandleID = PrivateSelector(
+    owner: "_WKFrameHandle", name: "frameID", encoding: "Q16@0:8")
+  static let frameInfoHandle = PrivateSelector(
+    owner: "WKFrameInfo", name: "_handle", encoding: "@16@0:8")
+  static let loadedFromCache = PrivateSelector(
+    owner: "_WKResourceLoadInfo", name: "loadedFromCache", encoding: "B16@0:8")
+  static let initPoolWithConfiguration = PrivateSelector(
+    owner: "WKProcessPool", name: "_initWithConfiguration:", encoding: "@24@0:8@16")
   static let setTimeZoneOverride = PrivateSelector(
     owner: "_WKProcessPoolConfiguration", name: "setTimeZoneOverride:", encoding: "v24@0:8@16")
   static let timeZoneOverride = PrivateSelector(
     owner: "_WKProcessPoolConfiguration", name: "timeZoneOverride", encoding: "@16@0:8")
+
+  /// What a resource load's description is read through. The loaded-info class has no public
+  /// protocol, so each getter is checked by name and encoding like any other call.
+  static let resourceLoadInfo: [PrivateSelector] = [
+    .loadOriginalURL, .loadMethod, .loadFrame, .loadParentFrame, .loadedFromCache,
+  ]
+
+  /// How a load's frame handle is matched to a frame object. A load names its frame by a handle,
+  /// not by the frame object a script message carries, so both reduce to WebKit's frame number.
+  static let frameIdentity: [PrivateSelector] = [.frameHandleID, .frameInfoHandle]
 
   static let inspectorSurface: [PrivateSelector] = [
     .connect, .show, .hide, .close, .isConnected, .isVisible, .frontendView, .inspectedView,
@@ -56,8 +82,8 @@ struct PrivateSelector: Equatable, Sendable {
     [
       .inspector, .processIdentifier, .setDeveloperExtras, .developerExtras,
       .setResourceLoadDelegate, .evaluateWithUserGesture, .setOverrideDeviceScaleFactor,
-      .setTimeZoneOverride, .timeZoneOverride,
-    ] + inspectorSurface
+      .setTimeZoneOverride, .timeZoneOverride, .initPoolWithConfiguration,
+    ] + resourceLoadInfo + frameIdentity + inspectorSurface
 
   /// The text a record and a manifest use for this selector.
   var descriptor: String { "\(owner) \(name) \(encoding)" }

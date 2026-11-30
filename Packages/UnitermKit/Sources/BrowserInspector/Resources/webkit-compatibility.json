@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "32d8669c8e539ac586d8ebe15a5f412a2e319de2f92aaf1c1673c8041be455c2",
+      "adapterRevision" : "23bf242293acbf26c49dda558ed0caba2f56f5537e0d336778958bb996fed569",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -45,18 +45,18 @@
           "result" : "unproven"
         },
         "browser/device-scale" : {
-          "detail" : "names are present and encodings match. No behavior driver yet",
+          "detail" : "a scale of 3 reached only its view, survived a cross-origin load, left a pop-up and another view native, needed the call again on a new view, and cleared back to native",
           "prerequisites" : [
             "WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/gesture-script" : {
-          "detail" : "names are present and encodings match. No behavior driver yet",
+          "detail" : "gesture off opened 0 window, gesture on opened 1. With javaScriptCanOpenWindowsAutomatically off, the public evaluateJavaScript opened 1 and the public callAsyncJavaScript opened 1, so a page has user activation from the public calls on this build",
           "prerequisites" : [
             "WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler: v60@0:8@16@24@32@40B48@?52"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/inspector" : {
           "detail" : "connected, one command and one event, frontend outside the app. Off while the host cannot bound ingress",
@@ -138,20 +138,29 @@
           "result" : "unproven"
         },
         "browser/resource-loads" : {
-          "detail" : "names are present and encodings match. No behavior driver yet",
+          "detail" : "each load of the observed view arrived once with method, status, and type, with no body. Another view's loads stayed out. Nothing arrived after stop",
           "prerequisites" : [
-            "WKWebView _setResourceLoadDelegate: v24@0:8@16"
+            "WKFrameInfo _handle @16@0:8",
+            "WKWebView _setResourceLoadDelegate: v24@0:8@16",
+            "_WKFrameHandle frameID Q16@0:8",
+            "_WKResourceLoadInfo frame @16@0:8",
+            "_WKResourceLoadInfo loadedFromCache B16@0:8",
+            "_WKResourceLoadInfo originalHTTPMethod @16@0:8",
+            "_WKResourceLoadInfo originalURL @16@0:8",
+            "_WKResourceLoadInfo parentFrame @16@0:8",
+            "class _WKResourceLoadInfo"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/timezone" : {
-          "detail" : "names are present and encodings match. No behavior driver yet",
+          "detail" : "the process-pool route failed. 6 of 7 measured scenarios held. failed: a pop-up belongs to no controller and keeps the system zone, and it reported Pacific/Kiritimati. By construction, not measured: a tab that exists cannot take a pool without being recreated. The protocol route was not tried, since the inspector is off",
           "prerequisites" : [
+            "WKProcessPool _initWithConfiguration: @24@0:8@16",
             "_WKProcessPoolConfiguration setTimeZoneOverride: v24@0:8@16",
             "_WKProcessPoolConfiguration timeZoneOverride @16@0:8",
             "class _WKProcessPoolConfiguration"
           ],
-          "result" : "unproven"
+          "result" : "fail"
         }
       },
       "macOSBuild" : "25G342",

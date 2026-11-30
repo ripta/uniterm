@@ -1085,6 +1085,49 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(sent[5].1, ["text": "hello"])
   }
 
+  /// Catches direct-method helpers that send the wrong command or body. Each names only the fields
+  /// it was given, the gesture helper returns the handle it was answered with, and a watch call
+  /// with no flag sends no flag.
+  func testDirectMethodHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "watching": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-resource-loads "tab-3")
+      (browser/watch-resource-loads "tab-3" false)
+      (browser/run-gesture-script "tab-3" "return 1")
+      (browser/run-gesture-script "tab-3" "return 2" :world :page)
+      (browser/set-device-scale "tab-3" 2)
+      (browser/set-timezone "tab-3" "Asia/Tokyo")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "watch-resource-loads", "watch-resource-loads", "run-gesture-script",
+        "run-gesture-script", "set-device-scale", "set-timezone",
+      ])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, ["source": "return 1"])
+    XCTAssertEqual(sent[3].1, ["source": "return 2", "world": "page"])
+    XCTAssertEqual(sent[4].1, ["scale": 2])
+    XCTAssertEqual(sent[5].1, ["zone": "Asia/Tokyo"])
+  }
+
   /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends
   /// await-cookies' wait, and the list parses as one form with string keys and :null for a session
   /// cookie's expiry.

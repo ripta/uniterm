@@ -718,7 +718,8 @@ enum ScriptLint {
     static let browserHelpers: Set<String> = [
       "capabilities", "events", "wait-for", "each-event", "run-script", "await-result",
       "await-bytes", "await-find", "pdf", "find-text", "page-settings", "get-cookies", "set-cookie",
-      "await-cookies", "click", "scroll", "press-key", "type-text",
+      "await-cookies", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
+      "run-gesture-script", "set-device-scale", "set-timezone",
     ]
 
     private enum Lookup {
@@ -823,7 +824,8 @@ enum ScriptLint {
             switch kind {
             case "host-launch": usesLayout
             case "pane-capture": usesCommand || usesCapture
-            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies":
+            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
+              "browser-network-read", "browser-emulation":
               usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)

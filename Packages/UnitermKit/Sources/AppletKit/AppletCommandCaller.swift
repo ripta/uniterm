@@ -22,6 +22,12 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// Reading and writing a browser tab's cookies.
   case browserCookies = "browser-cookies"
 
+  /// Watching the loads a browser tab's page makes, without headers or bodies.
+  case browserNetworkRead = "browser-network-read"
+
+  /// Changing how a browser tab's page sees its screen, such as its device scale.
+  case browserEmulation = "browser-emulation"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

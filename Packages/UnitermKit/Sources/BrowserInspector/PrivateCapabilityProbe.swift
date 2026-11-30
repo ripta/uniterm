@@ -42,6 +42,19 @@ public enum PrivateAvailability: Equatable, Sendable {
 public struct PrivateCapabilityReport: Equatable, Sendable {
   let results: [PrivateCapability: PrivateAvailability]
 
+  init(results: [PrivateCapability: PrivateAvailability]) { self.results = results }
+
+  /// A report that lists exactly `available`, and gives every other capability no result. A host
+  /// that cannot read the compatibility record, such as a test of the applet's commands, supplies
+  /// one in place of the probe's.
+  public init(available: Set<PrivateCapability>) {
+    var results: [PrivateCapability: PrivateAvailability] = [:]
+
+    for capability in available { results[capability] = .available }
+
+    self.init(results: results)
+  }
+
   public func availability(of capability: PrivateCapability) -> PrivateAvailability {
     results[capability] ?? .unavailable(.noResult)
   }

@@ -43,8 +43,13 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
 
   /// The name that joins the capability set, or nil while no command uses the capability. A
   /// milestone that adds a command sets it here, so the set never lists a capability a script
-  /// could trust and then fail to run.
-  public var commandCapabilityName: String? { nil }
+  /// could trust and then fail to run. The four direct capabilities each have one command.
+  public var commandCapabilityName: String? {
+    switch self {
+    case .resourceLoads, .userGestureScript, .deviceScale, .timezone: return capabilityName
+    default: return nil
+    }
+  }
 
   var route: PrivateRoute {
     switch self {
@@ -56,10 +61,12 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// The selectors that must exist with their tested encodings.
   var selectors: [PrivateSelector] {
     switch self {
-    case .resourceLoads: return [.setResourceLoadDelegate]
+    case .resourceLoads:
+      return [.setResourceLoadDelegate] + PrivateSelector.resourceLoadInfo
+        + PrivateSelector.frameIdentity
     case .userGestureScript: return [.evaluateWithUserGesture]
     case .deviceScale: return [.setOverrideDeviceScaleFactor]
-    case .timezone: return [.setTimeZoneOverride, .timeZoneOverride]
+    case .timezone: return [.setTimeZoneOverride, .timeZoneOverride, .initPoolWithConfiguration]
     default:
       return [.inspector, .processIdentifier, .setDeveloperExtras, .developerExtras]
         + PrivateSelector.inspectorSurface
@@ -69,6 +76,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// Private classes that must load, by name.
   var classes: [String] {
     switch self {
+    case .resourceLoads: return ["_WKResourceLoadInfo"]
     case .timezone: return ["_WKProcessPoolConfiguration"]
     case .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging,
       .rawProtocol:

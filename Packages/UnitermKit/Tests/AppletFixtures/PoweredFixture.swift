@@ -30,6 +30,10 @@ import AppletKit
         AppletMessageSchema(
           name: "capture", summary: "Needs pane capture.", requires: .paneCapture),
         AppletMessageSchema(
+          name: "network", summary: "Needs browser network read.", requires: .browserNetworkRead),
+        AppletMessageSchema(
+          name: "emulation", summary: "Needs browser emulation.", requires: .browserEmulation),
+        AppletMessageSchema(
           name: "gated", summary: "Needs a capability the applet may not list.",
           capability: gatedCapability),
         AppletMessageSchema(
