@@ -13,7 +13,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 |---|---|
 | UTERM-020 M1 | DONE |
 | UTERM-020 M2 | DONE |
-| UTERM-020 M3 | QUEUED |
+| UTERM-020 M3 | DONE |
 | UTERM-020 M4 | QUEUED |
 | UTERM-020 M5 | QUEUED |
 | UTERM-020 M6 | QUEUED |
@@ -156,3 +156,60 @@ all passed before the review fixes. The fixes touched only the proposal, and `ma
 - Fixed: the references implied the headers were read. They say the runtime method list matched.
 - Kept: M2's text now describes a recorded proof, and its check "the user rules on the next step" names the user's
   advance ruling. The Decision Log quotes the earlier text.
+
+## UTERM-020 M3
+
+Commit: "Hold private WebKit behind one module, a build record, and a boundary check".
+
+### What was built
+
+- `make check-private-webkit` fails when code outside `BrowserInspector` reaches private WebKit API. It runs in
+  `build` and `check`, and has a self-test case for each shape it catches. It scans Swift, C, and Objective-C
+  sources. Only the pinned Janet amalgamation and two test files are exempt, by path.
+- The `_webProcessIdentifier` reads in the browser applet and the app's test hook now go through the module. Hang
+  recovery's read stays gated on name and type encoding only. It is not a capability offered to scripts.
+- A startup probe reports each private capability's availability from lookups alone. A bundled compatibility record,
+  keyed by macOS build, WebKit version, architecture, and adapter revision, gates every capability. An unknown tuple,
+  a stale revision, or a failed prerequisite keeps a capability off. Inspector-backed capabilities are off in code,
+  because host ingress is unbounded.
+- The adapter revision hashes the selector table, the bridge script, the admission and schema tables, and a digest of
+  the module's own sources. A unit test fails when the committed digest drifts, which forces a smoke run.
+- `make test-webkit-smoke` runs the behavioral tests in the xctest host and writes the record. The four direct
+  capabilities are recorded `unproven` until M4 adds their drivers.
+- Readiness fixes: a late validation can no longer ready a replacement session, a revalidation mismatch ends the
+  session, and closed recursive schemas validate every admitted reply and event before delivery.
+- The record is read only from the app's own resources, never from the folder that holds the app.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, `make test-webkit-smoke`, and `proposals.py check`: pass.
+- `make test-package`: 4416 tests, 10 skipped, 0 failures, 477 s.
+- The coordinator re-ran `make check-private-webkit` and 88 inspector and capability tests after the fix round: pass.
+- The coordinator built the app and ran the four browser UI classes before the fix round: 23 tests, 0 failures. The
+  fix round changed one App comment. `UnitermKit_BrowserInspector.bundle` ships in the app's resources.
+- The reach check is the same as M1's: the module is a trust boundary. The project's "Test Scope" rule governs, and no
+  script-visible behavior changed, so the full UI suite was not run.
+- Test cost: 54 new package test methods. The schema, capability, and probe classes run in milliseconds. The readiness
+  class takes about 3 s with real web views.
+
+### Best guesses
+
+- The capabilities reply gains no `unavailable` field, which would add to UTERM-019's reply.
+- The direct capabilities ship as `unproven`, which keeps them off, until M4's drivers record a pass.
+- Tests reach the connection through an internal link factory, not hooks in production code.
+- The digest covers the module's sources only. Call sites in other modules are not covered, and As built says so.
+
+### Review findings
+
+- Fixed (confirmed): the boundary check missed `Selector("_x")`, `#selector`, `@objc` protocol declarations,
+  `setValue(forKey:)`, `value(forKeyPath:)`, and the runtime method calls. It scanned only Swift.
+- Fixed (user's decision): the first draft reworded "Untested macOS builds", which the user kept at the 2026-11-11
+  gate. The text went back. As built explains that the xctest host is the disposable test app, and that hang
+  recovery's read is not a script capability. The M3 bullet rewording went back too.
+- Fixed after the trace confirmed it: the revision did not cover the adapter's Swift code. The record listed "bounded
+  host ingress" as a passing prerequisite, which was false. The record was searched for in the folder that holds the
+  app.
+- Fixed: a test that compared a function with its own wrapper was retired. Tautological revision checks were replaced.
+  Unbounded spin loops now fail after 30 s.
+- Known limit, recorded in As built: a page can end its own inspector session by logging a value outside the closed
+  schema. "Protocol drift" asks for that invalidation, and no script reaches the inspector today.

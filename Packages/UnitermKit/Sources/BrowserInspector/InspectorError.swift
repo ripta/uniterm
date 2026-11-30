@@ -9,6 +9,7 @@ public enum InspectorEnd: Equatable, Sendable {
   case frontendGone
   case connectFailed(String)
   case ingressViolation(String)
+  case revalidationFailed(String)
 }
 
 public enum InspectorError: Error, Equatable, Sendable, CustomStringConvertible {

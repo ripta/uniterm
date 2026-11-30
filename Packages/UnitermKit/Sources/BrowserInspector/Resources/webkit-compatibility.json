@@ -1,0 +1,163 @@
+{
+  "entries" : [
+    {
+      "adapterRevision" : "32d8669c8e539ac586d8ebe15a5f412a2e319de2f92aaf1c1673c8041be455c2",
+      "architecture" : "arm64",
+      "capabilities" : {
+        "browser/console" : {
+          "detail" : "no smoke driver exercises it yet",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "unproven"
+        },
+        "browser/debugger" : {
+          "detail" : "no smoke driver exercises it yet",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "unproven"
+        },
+        "browser/device-scale" : {
+          "detail" : "names are present and encodings match. No behavior driver yet",
+          "prerequisites" : [
+            "WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16"
+          ],
+          "result" : "unproven"
+        },
+        "browser/gesture-script" : {
+          "detail" : "names are present and encodings match. No behavior driver yet",
+          "prerequisites" : [
+            "WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler: v60@0:8@16@24@32@40B48@?52"
+          ],
+          "result" : "unproven"
+        },
+        "browser/inspector" : {
+          "detail" : "connected, one command and one event, frontend outside the app. Off while the host cannot bound ingress",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/network-control" : {
+          "detail" : "no smoke driver exercises it yet",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "unproven"
+        },
+        "browser/network-read" : {
+          "detail" : "no smoke driver exercises it yet",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "unproven"
+        },
+        "browser/raw-inspector" : {
+          "detail" : "no smoke driver exercises it yet",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "unproven"
+        },
+        "browser/resource-loads" : {
+          "detail" : "names are present and encodings match. No behavior driver yet",
+          "prerequisites" : [
+            "WKWebView _setResourceLoadDelegate: v24@0:8@16"
+          ],
+          "result" : "unproven"
+        },
+        "browser/timezone" : {
+          "detail" : "names are present and encodings match. No behavior driver yet",
+          "prerequisites" : [
+            "_WKProcessPoolConfiguration setTimeZoneOverride: v24@0:8@16",
+            "_WKProcessPoolConfiguration timeZoneOverride @16@0:8",
+            "class _WKProcessPoolConfiguration"
+          ],
+          "result" : "unproven"
+        }
+      },
+      "macOSBuild" : "25G342",
+      "recorded" : "2026-11-30",
+      "webKitVersion" : "21624 (21624.5.1.11.3)"
+    }
+  ],
+  "format" : 0
+}

@@ -1,0 +1,626 @@
+import WebKit
+import XCTest
+
+@testable import BrowserInspector
+
+/// The startup probe, the compatibility record, and the adapter revision. Every check here is a
+/// lookup or a parse, so the whole class runs in milliseconds with no web view.
+final class PrivateCapabilityTests: XCTestCase {
+  typealias Record = WebKitCompatibilityRecord
+
+  private let build = Record.Tuple(
+    macOSBuild: "99Z999", webKitVersion: "1.2.3 (4)", architecture: "arm64")
+  private let revision = "rev-current"
+
+  private func entry(
+    _ outcomes: [PrivateCapability: Record.Outcome] = Dictionary(
+      uniqueKeysWithValues: PrivateCapability.allCases.map { ($0, .pass) }),
+    revision: String? = nil, build: Record.Tuple? = nil
+  ) -> Record.Entry {
+    let build = build ?? self.build
+
+    return Record.Entry(
+      macOSBuild: build.macOSBuild, webKitVersion: build.webKitVersion,
+      architecture: build.architecture, adapterRevision: revision ?? self.revision,
+      recorded: "2026-11-30",
+      capabilities: Dictionary(
+        uniqueKeysWithValues: outcomes.map {
+          (
+            $0.key.capabilityName,
+            Record.CapabilityResult(
+              outcome: $0.value, prerequisites: $0.key.prerequisites, detail: "test")
+          )
+        }))
+  }
+
+  private func probe(
+    _ entries: [Record.Entry], ingressBounded: Bool = false,
+    classNamed: @escaping (String) -> AnyClass? = { NSClassFromString($0) }
+  ) -> PrivateCapabilityProbe {
+    _ = WKWebView.self
+
+    return PrivateCapabilityProbe(
+      build: build, revision: revision, record: .success(Record(entries: entries)),
+      ingressBounded: ingressBounded, classNamed: classNamed)
+  }
+
+  private func reason(_ report: PrivateCapabilityReport, _ capability: PrivateCapability)
+    -> PrivateUnavailableReason?
+  {
+    if case .unavailable(let reason) = report.availability(of: capability) { return reason }
+
+    return nil
+  }
+
+  private let direct: [PrivateCapability] = [
+    .resourceLoads, .userGestureScript, .deviceScale, .timezone,
+  ]
+
+  // MARK: The probe
+
+  func testADirectCapabilityIsAvailableOnlyForAPassingEntryOfTheExactTuple() {
+    let report = probe([entry()]).report()
+
+    for capability in direct {
+      XCTAssertEqual(report.availability(of: capability), .available, capability.rawValue)
+    }
+  }
+
+  func testAnUnknownBuildKeepsEveryCapabilityOff() {
+    var other = build
+
+    other.macOSBuild = "11A111"
+
+    for stranger in [
+      other, Record.Tuple(macOSBuild: build.macOSBuild, webKitVersion: "9", architecture: "arm64"),
+      Record.Tuple(
+        macOSBuild: build.macOSBuild, webKitVersion: build.webKitVersion, architecture: "x86_64"),
+    ] {
+      let report = probe([entry(build: stranger)]).report()
+
+      for capability in direct {
+        guard case .unknownBuild? = reason(report, capability) else {
+          return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
+        }
+      }
+    }
+
+    XCTAssertTrue(probe([]).report().available.isEmpty)
+  }
+
+  func testAStaleAdapterRevisionKeepsEveryCapabilityOff() {
+    let report = probe([entry(revision: "rev-old")]).report()
+
+    for capability in direct {
+      XCTAssertEqual(
+        reason(report, capability), .staleRevision(recorded: ["rev-old"], current: revision))
+    }
+  }
+
+  func testAMissingFailedOrUnprovenResultKeepsTheCapabilityOff() {
+    var outcomes = Dictionary(uniqueKeysWithValues: direct.map { ($0, Record.Outcome.pass) })
+
+    outcomes[.resourceLoads] = .fail
+    outcomes[.userGestureScript] = .unproven
+    outcomes[.deviceScale] = nil
+
+    let report = probe([entry(outcomes)]).report()
+
+    guard case .notPassed(let failed)? = reason(report, .resourceLoads) else {
+      return XCTFail("a failed result")
+    }
+
+    XCTAssertTrue(failed.hasPrefix("fail"), failed)
+
+    guard case .notPassed(let unproven)? = reason(report, .userGestureScript) else {
+      return XCTFail("an unproven result")
+    }
+
+    XCTAssertTrue(unproven.hasPrefix("unproven"), unproven)
+    XCTAssertEqual(reason(report, .deviceScale), .noResult)
+    XCTAssertEqual(report.availability(of: .timezone), .available)
+  }
+
+  func testAResultThatCheckedOtherPrerequisitesKeepsTheCapabilityOff() {
+    var changed = entry()
+
+    changed.capabilities[PrivateCapability.timezone.capabilityName]?.prerequisites.removeLast()
+
+    let report = probe([changed]).report()
+
+    XCTAssertEqual(reason(report, .timezone), .prerequisitesChanged)
+    XCTAssertEqual(report.availability(of: .deviceScale), .available)
+  }
+
+  func testAMissingClassOrAChangedSelectorKeepsOnlyTheCapabilityThatNeedsItOff() {
+    let withoutPoolConfiguration = probe([entry()]) { name in
+      name == "_WKProcessPoolConfiguration" ? nil : NSClassFromString(name)
+    }.report()
+
+    XCTAssertEqual(
+      reason(withoutPoolConfiguration, .timezone), .classMissing("_WKProcessPoolConfiguration"))
+    XCTAssertEqual(withoutPoolConfiguration.availability(of: .deviceScale), .available)
+
+    let wrongWebView = probe([entry()]) { name in
+      name == "WKWebView" ? NSObject.self : NSClassFromString(name)
+    }.report()
+
+    guard case .selectorProblem(let why)? = reason(wrongWebView, .deviceScale) else {
+      return XCTFail("a view that lacks the selector")
+    }
+
+    XCTAssertTrue(why.contains("_setOverrideDeviceScaleFactor:"), why)
+    XCTAssertEqual(wrongWebView.availability(of: .timezone), .available)
+  }
+
+  func testTheInspectorCapabilitiesStayOffForTheIngressWhateverTheRecordSays() {
+    let report = probe([entry()]).report()
+
+    for capability in PrivateCapability.allCases where capability.route == .inspector {
+      guard case .ingress(let why)? = reason(report, capability) else {
+        return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
+      }
+
+      XCTAssertEqual(why, PrivateIngress.reason)
+    }
+
+    XCTAssertNil(probe([entry()]).inspectorSupport(), "no token while the ingress is unbounded")
+  }
+
+  func testTheLiveReportKeepsEveryInspectorCapabilityOffAndMintsNoToken() {
+    let report = PrivateCapabilityReport.current
+
+    for capability in PrivateCapability.allCases where capability.route == .inspector {
+      XCTAssertFalse(report.isAvailable(capability), capability.rawValue)
+    }
+
+    XCTAssertNil(PrivateCapabilityProbe.live().inspectorSupport())
+    XCTAssertFalse(InspectorConnection.bulkResultsAvailable)
+  }
+
+  func testAnInspectorCapabilityNeedsTheConnectionAndATokenComesOnlyFromAPassingConnection() {
+    var outcomes = Dictionary(
+      uniqueKeysWithValues: PrivateCapability.allCases.map { ($0, Record.Outcome.pass) })
+    let bounded = probe([entry(outcomes)], ingressBounded: true)
+
+    XCTAssertEqual(bounded.report().availability(of: .consoleEvents), .available)
+    XCTAssertNotNil(bounded.inspectorSupport())
+
+    outcomes[.inspectorConnection] = .fail
+
+    let broken = probe([entry(outcomes)], ingressBounded: true)
+
+    XCTAssertEqual(
+      reason(broken.report(), .consoleEvents), .dependsOn("browser/inspector"),
+      "a command that rides the connection is off when the connection is")
+    XCTAssertNil(broken.inspectorSupport())
+  }
+
+  func testAnUnreadableRecordTurnsEveryCapabilityOff() {
+    _ = WKWebView.self
+
+    let broken = PrivateCapabilityProbe(
+      build: build, revision: revision, record: .failure(.missing), ingressBounded: true,
+      classNamed: { NSClassFromString($0) })
+    let report = broken.report()
+
+    XCTAssertTrue(report.available.isEmpty)
+
+    for capability in PrivateCapability.allCases {
+      guard case .recordUnreadable? = reason(report, capability) else {
+        return XCTFail("\(capability)")
+      }
+    }
+  }
+
+  func testTheNameProbesRunInMilliseconds() {
+    let clock = ContinuousClock()
+    let elapsed = clock.measure { _ = PrivateCapabilityProbe.live().report() }
+
+    XCTAssertLessThan(elapsed, .seconds(1))
+  }
+
+  func testEverySelectorInTheTableMatchesThisBuildsRuntime() {
+    _ = WKWebView.self
+
+    for selector in PrivateSelector.all {
+      guard let owner = NSClassFromString(selector.owner) else {
+        XCTFail("no class \(selector.owner)")
+
+        continue
+      }
+
+      XCTAssertNoThrow(try PrivateWebKit.check(selector, in: owner), selector.descriptor)
+    }
+  }
+
+  func testEveryCapabilityListsEverySelectorItCallsAndNameIsUnique() {
+    let names = PrivateCapability.allCases.map(\.capabilityName)
+
+    XCTAssertEqual(Set(names).count, names.count)
+
+    for name in names {
+      XCTAssertTrue(name.utf8.count <= 32 && name.utf8.allSatisfy { $0 >= 0x20 && $0 < 0x7F }, name)
+    }
+
+    let tabled = Set(PrivateSelector.all.map(\.descriptor))
+
+    for capability in PrivateCapability.allCases {
+      for selector in capability.selectors {
+        XCTAssertTrue(tabled.contains(selector.descriptor), selector.descriptor)
+      }
+    }
+  }
+
+  // MARK: Calls
+
+  @objc private final class Target: NSObject {
+    var calls = 0
+
+    @objc func ping() { calls += 1 }
+  }
+
+  func testAMismatchedSelectorIsNeverInvoked() throws {
+    let target = Target()
+    let right = PrivateSelector(owner: "Target", name: "ping", encoding: "v16@0:8")
+    let wrong = PrivateSelector(owner: "Target", name: "ping", encoding: "v24@0:8q16")
+    let missing = PrivateSelector(owner: "Target", name: "pong", encoding: "v16@0:8")
+
+    XCTAssertThrowsError(try PrivateWebKit.callVoid(wrong, on: target))
+    XCTAssertThrowsError(try PrivateWebKit.callVoid(missing, on: target))
+    XCTAssertEqual(target.calls, 0, "a call that failed its check must not run")
+
+    try PrivateWebKit.callVoid(right, on: target)
+
+    XCTAssertEqual(target.calls, 1)
+  }
+
+  func testTheGateRefusesAnUnavailableCapabilityAndNamesIt() {
+    let report = PrivateCapabilityReport(
+      results: [.timezone: .unavailable(.noResult), .deviceScale: .available])
+    let gate = PrivateCapabilityGate(report: report)
+    var ran = 0
+
+    XCTAssertThrowsError(try gate.run(.timezone) { ran += 1 }) {
+      let error = $0 as? PrivateCapabilityError
+
+      XCTAssertEqual(error?.capability, .timezone)
+      XCTAssertTrue(error?.description.contains("browser/timezone") ?? false)
+    }
+
+    XCTAssertEqual(ran, 0, "an unavailable capability never reaches its call")
+    XCTAssertNoThrow(try gate.run(.deviceScale) { ran += 1 })
+    XCTAssertEqual(ran, 1)
+  }
+
+  func testTheGateTurnsARecoverableFailureIntoAStructuredErrorThatNamesTheCapability() {
+    let gate = PrivateCapabilityGate(
+      report: PrivateCapabilityReport(results: [.timezone: .available]))
+
+    XCTAssertThrowsError(
+      try gate.run(.timezone) {
+        throw InspectorError.missingSelector(owner: "X", selector: "y")
+      }
+    ) {
+      let error = $0 as? PrivateCapabilityError
+
+      XCTAssertEqual(error?.capability, .timezone)
+      XCTAssertEqual(
+        error?.reason, InspectorError.missingSelector(owner: "X", selector: "y").description)
+    }
+  }
+
+  // MARK: The record
+
+  private func data(_ text: String) -> Data { Data(text.utf8) }
+
+  private let goodRecord = """
+    {"format":0,"entries":[{"macOSBuild":"1","webKitVersion":"2","architecture":"arm64",
+    "adapterRevision":"abc","recorded":"2026-11-30","capabilities":{"browser/timezone":
+    {"result":"pass","prerequisites":["x"],"detail":"d"}}}]}
+    """
+
+  func testTheParserReadsAWellFormedRecord() throws {
+    let record = try Record.parse(data(goodRecord))
+
+    XCTAssertEqual(record.entries.count, 1)
+    XCTAssertEqual(record.entries[0].capabilities["browser/timezone"]?.outcome, .pass)
+  }
+
+  func testTheParserTurnsEverythingOffForAnythingItDoesNotKnow() {
+    let cases: [(String, String)] = [
+      ("format 1", goodRecord.replacingOccurrences(of: "\"format\":0", with: "\"format\":1")),
+      (
+        "format as a string",
+        goodRecord.replacingOccurrences(of: "\"format\":0", with: "\"format\":\"0\"")
+      ),
+      (
+        "format as a boolean",
+        goodRecord.replacingOccurrences(of: "\"format\":0", with: "\"format\":false")
+      ),
+      (
+        "an unknown top field",
+        goodRecord.replacingOccurrences(of: "\"format\":0,", with: "\"format\":0,\"extra\":1,")
+      ),
+      (
+        "an unknown entry field",
+        goodRecord.replacingOccurrences(of: "\"recorded\"", with: "\"extra\":1,\"recorded\"")
+      ),
+      (
+        "an unknown result field",
+        goodRecord.replacingOccurrences(of: "\"detail\"", with: "\"extra\":1,\"detail\"")
+      ),
+      (
+        "an unknown capability",
+        goodRecord.replacingOccurrences(of: "browser/timezone", with: "browser/teleport")
+      ),
+      ("an unknown outcome", goodRecord.replacingOccurrences(of: "\"pass\"", with: "\"passed\"")),
+      (
+        "a number for a build",
+        goodRecord.replacingOccurrences(of: "\"macOSBuild\":\"1\"", with: "\"macOSBuild\":1")
+      ),
+      (
+        "a missing field",
+        goodRecord.replacingOccurrences(of: "\"adapterRevision\":\"abc\",", with: "")
+      ),
+      ("prerequisites as a string", goodRecord.replacingOccurrences(of: "[\"x\"]", with: "\"x\"")),
+      ("not JSON", "format 0"),
+      ("an array", "[]"),
+    ]
+
+    for (label, text) in cases {
+      XCTAssertThrowsError(try Record.parse(data(text)), label)
+    }
+  }
+
+  func testTheParserRefusesARecordPastItsSizeCap() {
+    let padding = String(repeating: "x", count: Record.maxBytes)
+    let big = goodRecord.replacingOccurrences(
+      of: "\"detail\":\"d\"", with: "\"detail\":\"\(padding)\"")
+
+    XCTAssertThrowsError(try Record.parse(data(big))) {
+      guard case Record.Failure.tooLarge? = $0 as? Record.Failure else { return XCTFail("\($0)") }
+    }
+
+    let longText = goodRecord.replacingOccurrences(
+      of: "\"detail\":\"d\"", with: "\"detail\":\"\(String(repeating: "x", count: 600))\"")
+
+    XCTAssertThrowsError(try Record.parse(data(longText)), "one field is capped too")
+  }
+
+  func testARecordSurvivesAWriteAndRead() throws {
+    var record = Record(entries: [])
+
+    record.record(entry(revision: "abc"), current: "abc")
+
+    let again = try Record.parse(try record.encoded())
+
+    XCTAssertEqual(again, record)
+    XCTAssertEqual(try again.encoded(), try record.encoded(), "a rewrite changes no byte")
+  }
+
+  func testRecordingReplacesTheSameTupleAndDropsOlderRevisions() {
+    var other = build
+
+    other.macOSBuild = "10A100"
+
+    var record = Record(entries: [
+      entry(revision: "old", build: other), entry(revision: "abc"),
+    ])
+
+    let dropped = record.record(entry(revision: "abc"), current: "abc")
+
+    XCTAssertEqual(record.entries.count, 1, "the same tuple is replaced, the old revision dropped")
+    XCTAssertEqual(dropped.count, 1)
+    XCTAssertTrue(dropped[0].contains("10A100"))
+  }
+
+  func testAMissingBundleIsAFailureNotATrap() {
+    XCTAssertEqual(Record.bundled(searching: []), .failure(.missing))
+    XCTAssertEqual(
+      Record.bundled(searching: [URL(fileURLWithPath: "/nonexistent-uniterm-test")]),
+      .failure(.missing))
+  }
+
+  func testTheShippedRecordLoadsAndEveryEntryNamesTheCurrentAdapterRevision() throws {
+    let record = try Record.bundled().get()
+
+    for entry in record.entries {
+      XCTAssertEqual(
+        entry.adapterRevision, AdapterRevision.current,
+        "the adapter changed since the record was made. Run `make test-webkit-smoke` and commit the record"
+      )
+      XCTAssertFalse(entry.macOSBuild.isEmpty)
+      XCTAssertTrue(["arm64", "x86_64"].contains(entry.architecture), entry.architecture)
+    }
+  }
+
+  func testTheShippedRecordChecksTheSamePrerequisitesEachCapabilityNeeds() throws {
+    let record = try Record.bundled().get()
+
+    XCTAssertFalse(record.entries.isEmpty, "the record has no entry. Run `make test-webkit-smoke`")
+
+    for entry in record.entries {
+      for (name, result) in entry.capabilities {
+        let capability = PrivateCapability.allCases.first { $0.capabilityName == name }
+
+        XCTAssertEqual(
+          result.prerequisites, capability?.prerequisites,
+          "\(name) lists other prerequisites than this build needs")
+      }
+    }
+  }
+
+  // MARK: The revision
+
+  func testTheHashFunctionIsSHA256() {
+    XCTAssertEqual(
+      AdapterRevision.hash("abc"),
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+  }
+
+  /// The expected lines are written out here, so a table that changes without this test changing
+  /// is a change somebody meant.
+  func testTheManifestHoldsTheSelectorTableAndEachCapabilitysPrerequisites() {
+    let lines = Set(AdapterRevision.manifest.split(separator: "\n").map(String.init))
+    let expected = [
+      "selector WKWebView _setResourceLoadDelegate: v24@0:8@16",
+      "selector WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
+      "selector WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:"
+        + "completionHandler: v60@0:8@16@24@32@40B48@?52",
+      "selector _WKProcessPoolConfiguration setTimeZoneOverride: v24@0:8@16",
+      "selector _WKProcessPoolConfiguration timeZoneOverride @16@0:8",
+      "selector WKWebView _inspector @16@0:8",
+      "selector _WKInspector connect v16@0:8",
+      "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
+      "admitted methods Console.getLoggingChannels", "admitted events Console.messageAdded",
+      "ingress bounded false",
+    ]
+
+    for line in expected { XCTAssertTrue(lines.contains(line), line) }
+
+    XCTAssertEqual(
+      lines.filter { $0.hasPrefix("selector ") }.count, 17, "a selector joined or left the table")
+    XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 10)
+    XCTAssertEqual(AdapterRevision.manifest, AdapterRevision.manifest, "the manifest is stable")
+  }
+
+  func testTheSourceDigestIsPartOfTheRevisionAndAMissingOneMatchesNothing() {
+    let first = AdapterRevision.revision(sourceDigest: "aaa")
+    let second = AdapterRevision.revision(sourceDigest: "bbb")
+    let none = AdapterRevision.revision(sourceDigest: nil)
+
+    XCTAssertEqual(Set([first, second, none]).count, 3)
+    XCTAssertEqual(
+      AdapterRevision.current, AdapterRevision.revision(sourceDigest: AdapterRevision.sourceDigest))
+    XCTAssertNotNil(AdapterRevision.sourceDigest, "the bundle holds the digest")
+    XCTAssertEqual(AdapterRevision.current.count, 64)
+  }
+
+  // MARK: The source digest
+
+  private var moduleDirectory: URL {
+    URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("Sources/BrowserInspector")
+  }
+
+  private func digestInSwift() throws -> String {
+    var lines = ""
+    let root = moduleDirectory
+    let files = try XCTUnwrap(
+      FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+    var relative: [String] = []
+
+    for case let file as URL in files where file.pathExtension == "swift" {
+      relative.append("./" + file.path.dropFirst(root.path.count + 1))
+    }
+
+    for path in relative.sorted() {
+      let content = try Data(contentsOf: root.appendingPathComponent(path))
+
+      lines += "\(AdapterRevision.hash(data: content))  \(path)\n"
+    }
+
+    return AdapterRevision.hash(lines)
+  }
+
+  /// Fails when any Swift source in the module changed since the digest was written. Run
+  /// `make update-adapter-digest`, then `make test-webkit-smoke`, and commit both files.
+  func testTheCommittedDigestMatchesTheModulesSources() throws {
+    let committed = try String(
+      contentsOf: moduleDirectory.appendingPathComponent("Resources/adapter-source-digest.txt"),
+      encoding: .utf8
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+
+    XCTAssertEqual(
+      try digestInSwift(), committed,
+      "the module's sources changed. Run `make update-adapter-digest` and `make test-webkit-smoke`")
+    XCTAssertEqual(AdapterRevision.sourceDigest, committed, "the bundle holds a stale digest")
+  }
+
+  /// The script and the test compute the digest apart, so a mistake in one shows against the other.
+  func testTheScriptAndTheTestComputeTheSameDigest() throws {
+    let root = moduleDirectory.deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let process = Process()
+    let output = Pipe()
+
+    process.executableURL = URL(fileURLWithPath: "/bin/bash")
+    process.arguments = [root.appendingPathComponent("scripts/adapter-digest.sh").path]
+    process.standardOutput = output
+
+    try process.run()
+
+    let data = output.fileHandleForReading.readDataToEndOfFile()
+
+    process.waitUntilExit()
+
+    XCTAssertEqual(process.terminationStatus, 0)
+    XCTAssertEqual(
+      String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
+      try digestInSwift())
+  }
+
+  // MARK: Where the record is read from
+
+  func testAnAppReadsOnlyItsOwnResourcesFolder() {
+    let app = URL(fileURLWithPath: "/Users/x/Applications/uniterm.app")
+    let directories = BundledResource.searchDirectories(
+      mainBundleURL: app, mainResourceURL: app.appendingPathComponent("Contents/Resources"),
+      anchorBundleURL: app, anchorResourceURL: app.appendingPathComponent("Contents/Resources"))
+
+    XCTAssertEqual(
+      directories.map(\.path),
+      ["/Users/x/Applications/uniterm.app/Contents/Resources/UnitermKit_BrowserInspector.bundle"],
+      "a bundle planted beside the app is never read")
+  }
+
+  func testATestHostAlsoReadsBesideItsExecutable() {
+    let tool = URL(fileURLWithPath: "/Xcode/usr/bin/xctest")
+    let tests = URL(fileURLWithPath: "/build/debug/Tests.xctest")
+    let directories = BundledResource.searchDirectories(
+      mainBundleURL: tool, mainResourceURL: nil, anchorBundleURL: tests, anchorResourceURL: nil
+    ).map(\.path)
+
+    XCTAssertTrue(directories.contains("/build/debug/UnitermKit_BrowserInspector.bundle"))
+  }
+
+  func testAMissingBundleInAnAppIsAFailureEvenWithAPlantedOneBesideIt() throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "uniterm-record-\(UUID().uuidString)", isDirectory: true)
+    let app = base.appendingPathComponent("uniterm.app", isDirectory: true)
+    let planted = base.appendingPathComponent(BundledResource.bundleName, isDirectory: true)
+
+    try FileManager.default.createDirectory(
+      at: app.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: planted, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+    try Data(goodRecord.utf8).write(to: planted.appendingPathComponent(Record.resourceName))
+
+    let directories = BundledResource.searchDirectories(
+      mainBundleURL: app, mainResourceURL: app.appendingPathComponent("Contents/Resources"),
+      anchorBundleURL: app, anchorResourceURL: nil)
+
+    XCTAssertEqual(Record.bundled(searching: directories), .failure(.missing))
+    XCTAssertNoThrow(try Record.bundled(searching: [planted]).get(), "the planted copy is valid")
+  }
+}
+
+final class PrivateCapabilityNamesTests: XCTestCase {
+  func testOnlyAnAvailableCapabilityWithACommandJoinsTheCapabilitySet() {
+    let report = PrivateCapabilityReport(
+      results: [
+        .timezone: .available, .deviceScale: .available,
+        .resourceLoads: .unavailable(.noResult),
+      ])
+
+    XCTAssertEqual(report.commandNames(), [], "no command needs a private capability yet")
+    XCTAssertEqual(
+      report.commandNames(named: { $0.capabilityName }),
+      ["browser/timezone", "browser/device-scale"])
+    XCTAssertEqual(
+      report.commandNames(named: { $0 == .timezone ? "browser/timezone" : nil }),
+      ["browser/timezone"])
+  }
+}

@@ -1,0 +1,112 @@
+import Foundation
+
+/// How a private capability reaches WebKit.
+enum PrivateRoute: String, Sendable {
+  /// A method of an app-owned view or configuration, called directly.
+  case direct
+
+  /// A protocol command carried by the hidden inspector frontend.
+  case inspector
+}
+
+/// One thing the private module can offer, with everything it needs before it may run. A
+/// capability is available only when every item here holds on this build and the compatibility
+/// record names a passing result for it.
+public enum PrivateCapability: String, CaseIterable, Sendable {
+  case resourceLoads
+  case userGestureScript
+  case deviceScale
+  case timezone
+  case inspectorConnection
+  case consoleEvents
+  case networkRead
+  case networkControl
+  case debugging
+  case rawProtocol
+
+  /// The name in the browser's capability set, once a command needs it. The names are append-only
+  /// and fit a script record's key.
+  public var capabilityName: String {
+    switch self {
+    case .resourceLoads: return "browser/resource-loads"
+    case .userGestureScript: return "browser/gesture-script"
+    case .deviceScale: return "browser/device-scale"
+    case .timezone: return "browser/timezone"
+    case .inspectorConnection: return "browser/inspector"
+    case .consoleEvents: return "browser/console"
+    case .networkRead: return "browser/network-read"
+    case .networkControl: return "browser/network-control"
+    case .debugging: return "browser/debugger"
+    case .rawProtocol: return "browser/raw-inspector"
+    }
+  }
+
+  /// The name that joins the capability set, or nil while no command uses the capability. A
+  /// milestone that adds a command sets it here, so the set never lists a capability a script
+  /// could trust and then fail to run.
+  public var commandCapabilityName: String? { nil }
+
+  var route: PrivateRoute {
+    switch self {
+    case .resourceLoads, .userGestureScript, .deviceScale, .timezone: return .direct
+    default: return .inspector
+    }
+  }
+
+  /// The selectors that must exist with their tested encodings.
+  var selectors: [PrivateSelector] {
+    switch self {
+    case .resourceLoads: return [.setResourceLoadDelegate]
+    case .userGestureScript: return [.evaluateWithUserGesture]
+    case .deviceScale: return [.setOverrideDeviceScaleFactor]
+    case .timezone: return [.setTimeZoneOverride, .timeZoneOverride]
+    default:
+      return [.inspector, .processIdentifier, .setDeveloperExtras, .developerExtras]
+        + PrivateSelector.inspectorSurface
+    }
+  }
+
+  /// Private classes that must load, by name.
+  var classes: [String] {
+    switch self {
+    case .timezone: return ["_WKProcessPoolConfiguration"]
+    case .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging,
+      .rawProtocol:
+      return ["_WKInspector"]
+    default: return []
+    }
+  }
+
+  /// Other capabilities that must be available first. An inspector command needs the connection.
+  var requires: [PrivateCapability] {
+    switch self {
+    case .consoleEvents, .networkRead, .networkControl, .debugging, .rawProtocol:
+      return [.inspectorConnection]
+    default: return []
+    }
+  }
+
+  /// The items a record lists as checked for this capability, in a fixed order. A change here
+  /// changes the adapter revision, and a record whose list differs no longer counts. The ingress
+  /// is not one of them. A smoke driver cannot prove it, and the probe holds it in code through
+  /// `PrivateIngress`.
+  var prerequisites: [String] {
+    var items = classes.map { "class \($0)" }
+
+    items += selectors.map(\.descriptor)
+    items += requires.map { "capability \($0.capabilityName)" }
+
+    return items.sorted()
+  }
+}
+
+/// Whether the inspector route may carry page data into the app. M1 measured that WebKit routes a
+/// whole protocol result through the app's own process before the frontend can slice it, so the
+/// host cannot bound that ingress. Every inspector-backed capability stays unavailable until a
+/// design decision changes this.
+enum PrivateIngress {
+  static let bounded = false
+
+  static let reason =
+    "WebKit routes a full protocol result through the app's process before the frontend can slice it"
+}

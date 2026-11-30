@@ -43,6 +43,8 @@ SHARD ?=
 SHARDS ?=
 # Space-separated swift test filters, for test-package-select.
 PACKAGE_TESTS ?=
+# The compatibility record that test-webkit-smoke writes this build's entry into.
+WEBKIT_RECORD ?= $(abspath Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json)
 
 PACKAGE_DIR := Packages/UnitermKit
 SWIFT_DIRS := App Helpers UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
@@ -73,7 +75,7 @@ ghostty: ## Build the pinned GhosttyKit and link it into the package (needs Zig,
 	scripts/build-ghostty.sh
 
 .PHONY: build
-build: check-ghosttykit-imports check-janet-isolation ghostty ## Build uniterm.app
+build: check-ghosttykit-imports check-private-webkit check-janet-isolation ghostty ## Build uniterm.app
 	$(XCODEBUILD) build
 
 # Runs the binary in the foreground, not through `open`, so the shell owns the process and sees its logs
@@ -105,7 +107,7 @@ test: test-ci test-package test-helper-sandbox test-app ## Run CI gating, packag
 .PHONY: test-package
 test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests --skip BrowserInspectorSmokeTests
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests
 
@@ -116,6 +118,15 @@ test-package-select: ghostty ## Run only the named package tests, e.g. make test
 	$(if $(strip $(PACKAGE_TESTS)),,$(error PACKAGE_TESTS is empty. Name the tests to run, or use make test-package for all of them))
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(foreach t,$(PACKAGE_TESTS),--filter $(t))
+
+# The smoke tests drive real web views against the private WebKit module, and the run records which
+# capabilities passed on this macOS build in the compatibility record the app ships. Run it on each
+# new macOS beta and point release, and whenever a unit test reports the record stale. A run in a
+# sandbox cannot start WebKit.
+.PHONY: test-webkit-smoke
+test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views and rewrite this build's entry in the compatibility record (commit the result)
+	cd $(PACKAGE_DIR) && UNITERM_WEBKIT_RECORD="$(WEBKIT_RECORD)" ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter BrowserInspectorSmokeTests
 
 # A helper's sandbox cannot be proved from a package build. This runs the probe and the samples
 # against each helper inside the built app, and it fails when a helper is missing, so a lost copy
@@ -213,7 +224,7 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-janet-isolation check-janet-vendor check-test-defaults check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit and Janet boundaries, the vendored Janet, test defaults domains, log store tests, UI test wheels, external versions, and that the sandbox is off
+check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-janet-vendor check-test-defaults check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, the vendored Janet, test defaults domains, log store tests, UI test wheels, external versions, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh
 
@@ -238,6 +249,15 @@ check-external-versions: ## Fail when an external version moves off 0 without be
 .PHONY: check-ghosttykit-imports
 check-ghosttykit-imports: ## Fail when any module but TerminalSurface can reach GhosttyKit
 	scripts/check-ghosttykit-imports.sh
+
+.PHONY: update-adapter-digest
+update-adapter-digest: ## Rewrite the digest of the BrowserInspector sources that the adapter revision reads (commit the result, then run make test-webkit-smoke)
+	scripts/adapter-digest.sh --write
+
+.PHONY: check-private-webkit
+check-private-webkit: ## Fail when any module but BrowserInspector reaches private WebKit API
+	scripts/check-private-webkit.sh --self-test
+	scripts/check-private-webkit.sh
 
 .PHONY: check-janet-isolation
 check-janet-isolation: ## Fail when Janet can reach the app process

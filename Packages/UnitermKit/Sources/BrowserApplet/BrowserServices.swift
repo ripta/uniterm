@@ -81,7 +81,7 @@ public struct BrowserServices {
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
     downloadCancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
-    capabilities: AppletCapabilitySet = BrowserCapabilities.shipped,
+    capabilities: AppletCapabilitySet = BrowserCapabilities.live,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) {
     self.searchEngine = searchEngine

@@ -31,13 +31,40 @@ struct PrivateSelector: Equatable, Sendable {
   static let inspectedView = PrivateSelector(
     owner: "_WKInspector", name: "webView", encoding: "@16@0:8")
 
+  /// The direct methods the browser's private commands call. Each encoding was read from the
+  /// runtime on the build named in the compatibility record.
+  static let setResourceLoadDelegate = PrivateSelector(
+    owner: "WKWebView", name: "_setResourceLoadDelegate:", encoding: "v24@0:8@16")
+  static let evaluateWithUserGesture = PrivateSelector(
+    owner: "WKWebView",
+    name:
+      "_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:",
+    encoding: "v60@0:8@16@24@32@40B48@?52")
+  static let setOverrideDeviceScaleFactor = PrivateSelector(
+    owner: "WKWebView", name: "_setOverrideDeviceScaleFactor:", encoding: "v24@0:8d16")
+  static let setTimeZoneOverride = PrivateSelector(
+    owner: "_WKProcessPoolConfiguration", name: "setTimeZoneOverride:", encoding: "v24@0:8@16")
+  static let timeZoneOverride = PrivateSelector(
+    owner: "_WKProcessPoolConfiguration", name: "timeZoneOverride", encoding: "@16@0:8")
+
   static let inspectorSurface: [PrivateSelector] = [
     .connect, .show, .hide, .close, .isConnected, .isVisible, .frontendView, .inspectedView,
   ]
+
+  /// Every selector the module may call, for the compatibility manifest and the name probes.
+  static let all: [PrivateSelector] =
+    [
+      .inspector, .processIdentifier, .setDeveloperExtras, .developerExtras,
+      .setResourceLoadDelegate, .evaluateWithUserGesture, .setOverrideDeviceScaleFactor,
+      .setTimeZoneOverride, .timeZoneOverride,
+    ] + inspectorSurface
+
+  /// The text a record and a manifest use for this selector.
+  var descriptor: String { "\(owner) \(name) \(encoding)" }
 }
 
 /// Every private WebKit call this package makes. No other module names a private selector.
-enum PrivateWebKit {
+public enum PrivateWebKit {
   /// Confirms `selector` exists on `target`'s class with the tested encoding.
   static func check(_ selector: PrivateSelector, on target: AnyObject) throws {
     guard let cls = object_getClass(target) else {
@@ -106,6 +133,17 @@ enum PrivateWebKit {
     let imp = class_getMethodImplementation(object_getClass(target), sel)
 
     unsafeBitCast(imp, to: Function.self)(target, sel, value)
+  }
+
+  /// The content process behind `view`, or nil when this macOS does not report it. The read checks
+  /// the selector's name and encoding first. It does not wait on the compatibility record, since
+  /// hang recovery must still end a spinning page on a build the smoke tests have not passed. The
+  /// read has no side effect, and an id at or below 1 is never a content process.
+  @MainActor
+  public static func contentProcessIdentifier(of view: WKWebView) -> pid_t? {
+    guard let pid = try? processIdentifier(of: view), pid > 1 else { return nil }
+
+    return pid
   }
 
   /// The content process behind `view`, or an error when this macOS does not report it.

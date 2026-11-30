@@ -53,12 +53,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// before the frontend can slice it, so the host cannot bound that ingress. `InspectorAdmission`
   /// keeps every method that could return an unbounded result out of `send`. A bulk capability
   /// needs a design decision first.
-  public static let bulkResultsUnavailableReason =
-    "WebKit routes a full protocol result through the app's process before the frontend can slice it"
+  public nonisolated static let bulkResultsUnavailableReason = PrivateIngress.reason
 
-  public static let bulkResultsAvailable = false
+  public nonisolated static let bulkResultsAvailable = PrivateIngress.bounded
 
-  static let handlerName = "unitermInspectorBridge"
+  nonisolated static let handlerName = InspectorBridgeScript.handlerName
 
   public private(set) var state = State.idle {
     didSet {
@@ -75,12 +74,13 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
 
-  let expectations: InspectorExpectations
+  var expectations: InspectorExpectations
   let admission: InspectorAdmission
   let timeouts: Timeouts
 
   private weak var inspected: WKWebView?
   private let clock: any Clock<Duration>
+  private let makeLink: LinkFactory
   private let eventSink: AsyncStream<InspectorEvent>.Continuation
   private let stateSink: AsyncStream<State>.Continuation
   private var session: Session?
@@ -89,10 +89,26 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private weak var lastFrontend: WKWebView?
   private static var lastGeneration: UInt64 = 0
 
-  public init(
+  /// Opens a hidden inspector on `webView`. The support token comes from the startup probe, which
+  /// mints it only when the connection is available on this build.
+  public convenience init(
+    webView: WKWebView, support: InspectorSupport, timeouts: Timeouts = Timeouts(),
+    clock: any Clock<Duration> = ContinuousClock()
+  ) {
+    self.init(
+      webView: webView, expectations: .connectionProof, admission: .established,
+      timeouts: timeouts, clock: clock)
+  }
+
+  typealias LinkFactory = @MainActor (WKWebView, String, UInt64) -> any InspectorBridgeLink
+
+  init(
     webView: WKWebView, expectations: InspectorExpectations = .connectionProof,
     admission: InspectorAdmission = .established, timeouts: Timeouts = Timeouts(),
-    clock: any Clock<Duration> = ContinuousClock()
+    clock: any Clock<Duration> = ContinuousClock(),
+    makeLink: @escaping LinkFactory = {
+      InspectorBridgeClient(frontend: $0, token: $1, generation: $2)
+    }
   ) {
     let (stream, sink) = AsyncStream.makeStream(
       of: InspectorEvent.self, bufferingPolicy: .bufferingNewest(1024))
@@ -104,6 +120,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     self.admission = admission
     self.timeouts = timeouts
     self.clock = clock
+    self.makeLink = makeLink
     self.events = stream
     self.eventSink = sink
     self.stateChanges = states
@@ -146,18 +163,26 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     lastCleanup = nil
     state = .connecting
 
+    let attempt = Attempt()
+
     do {
-      return try await establish(inspector: inspector, inspected: inspected)
+      return try await establish(inspector: inspector, inspected: inspected, attempt: attempt)
     } catch {
-      abandonFailedConnect(inspector: inspector, error: error)
+      abandonFailedConnect(inspector: inspector, attempt: attempt, error: error)
 
       throw error
     }
   }
 
-  private func establish(inspector: PrivateInspector, inspected: WKWebView) async throws
-    -> InspectorProof
-  {
+  /// The session one connect built, so a failed connect ends its own session and never one that
+  /// replaced it.
+  private final class Attempt {
+    var session: Session?
+  }
+
+  private func establish(
+    inspector: PrivateInspector, inspected: WKWebView, attempt: Attempt
+  ) async throws -> InspectorProof {
     let wasConnected = try inspector.isConnected()
     let watch = !wasConnected ? lastFrontend.map(LoadWatch.init) : nil
 
@@ -184,13 +209,16 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     let token = UUID().uuidString
 
     let session = Session(
-      client: InspectorBridgeClient(frontend: frontend, token: token, generation: generation),
+      client: makeLink(frontend, token, generation),
       inspector: inspector,
       ingress: InspectorIngress(
         handlerName: Self.handlerName, view: ObjectIdentifier(frontend), generation: generation,
         token: token))
 
     self.session = session
+    attempt.session = session
+
+    let epoch = session.epoch
 
     installHandler(on: frontend)
     observeWindow(of: session)
@@ -206,7 +234,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     let visible = try inspector.isVisible()
     let withoutWindow = frontend.window?.isVisible != true && !visible
 
-    try await validate(session, target: ready.target)
+    try await validate(session, target: ready.target, epoch: epoch)
 
     state = .ready
 
@@ -221,11 +249,17 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   /// Closes the frontend a failed connect opened and ends with the reason it failed. When the user
   /// opened their own inspector meanwhile, the handoff already owns the state and the frontend
-  /// stays.
-  private func abandonFailedConnect(inspector: PrivateInspector, error: Error) {
+  /// stays. A connect that a newer one replaced ends only its own session.
+  private func abandonFailedConnect(
+    inspector: PrivateInspector, attempt: Attempt, error: Error
+  ) {
     let reason = InspectorEnd.connectFailed(String(describing: error))
 
-    if let session { quiesce(session, reason: reason) }
+    if let built = attempt.session {
+      quiesce(built, reason: reason)
+
+      guard session === built else { return }
+    }
 
     if case .handedOff = state { return }
 
@@ -375,8 +409,13 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     }
   }
 
-  private func validate(_ session: Session, target: String) async throws {
+  /// Asks the frontend to validate `target`, and records it only when the session is still the
+  /// live one and nothing changed its target meanwhile. `epoch` is the session's count when the
+  /// caller began, so a change anywhere in the caller's awaits counts.
+  private func validate(_ session: Session, target: String, epoch: Int) async throws {
     let answer = try await session.client.deliver(["op": "validate", "target": target])
+
+    try ensureCurrent(session, epoch: epoch)
 
     guard (answer["ok"] as? Bool) == true else {
       throw InspectorError.targetRefused(target)
@@ -385,18 +424,34 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.validatedTarget = target
   }
 
+  /// Throws unless `session` is still the connection's live session and its target has not changed
+  /// since `epoch`. Every await that ends in a commit to the session's state checks this first.
+  private func ensureCurrent(_ session: Session, epoch: Int) throws {
+    guard self.session === session, session.admitting else {
+      throw InspectorError.bridgeEnded(session.endedBecause ?? .requested)
+    }
+
+    guard session.epoch == epoch else { throw InspectorError.targetNeedsValidation }
+  }
+
   /// Validates the page target again after a process swap or a replacement. The registrations are
-  /// checked again for the new target before commands flow.
+  /// checked again for the new target before commands flow. A frontend that no longer registers
+  /// what the adapter uses, or answers with something unreadable, ends the session. A target that
+  /// changes during the call leaves the connection waiting for a fresh validation.
   public func revalidateTarget() async throws {
     guard let session, session.admitting else { throw InspectorError.notReady }
     guard let inspected, try session.inspector.inspectedView() === inspected else {
       throw InspectorError.notInspectedView
     }
 
+    let epoch = session.epoch
     let answer = try await session.client.deliver(["op": "inspect"])
 
+    try ensureCurrent(session, epoch: epoch)
+
     guard let target = answer["target"] as? String else {
-      throw InspectorError.frontendNotReady("the frontend has no page target")
+      throw endRevalidation(
+        session, InspectorError.frontendNotReady("the frontend has no page target"))
     }
 
     let message = FrontendMessage.decode(
@@ -404,16 +459,24 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
         kind: "ready", body: ["target": target, "registrations": answer["registrations"] as Any]))
 
     guard case .ready(_, let registrations)? = message else {
-      throw InspectorError.malformed("the inspect answer")
+      throw endRevalidation(session, InspectorError.malformed("the inspect answer"))
     }
 
     let problems = registrations.mismatches(against: expectations)
 
-    if !problems.isEmpty { throw InspectorError.metadataMismatch(problems) }
+    if !problems.isEmpty {
+      throw endRevalidation(session, InspectorError.metadataMismatch(problems))
+    }
 
-    try await validate(session, target: target)
+    try await validate(session, target: target, epoch: epoch)
 
     state = .ready
+  }
+
+  private func endRevalidation(_ session: Session, _ error: InspectorError) -> InspectorError {
+    stopAdmission(session, reason: .revalidationFailed(String(describing: error)))
+
+    return error
   }
 
   // MARK: Commands
@@ -586,8 +649,19 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     note(result.map { _ in () }, bytes: session.ingress.largestAcceptedBytes)
 
-    guard case .success(let envelope) = result, let message = FrontendMessage.decode(envelope)
-    else { return }
+    guard case .success(let envelope) = result else { return }
+
+    if session.admitting, let violation = violation(in: envelope, for: session) {
+      invalidate(session, violation)
+
+      return
+    }
+
+    guard let message = FrontendMessage.decode(envelope) else {
+      if session.admitting { invalidate(session, "an undecodable \(envelope.kind) message") }
+
+      return
+    }
 
     switch message {
     case .ready(let target, let registrations):
@@ -605,12 +679,84 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     case .targetChanged:
       guard session.admitting else { return }
 
+      session.epoch += 1
       session.validatedTarget = nil
       state = .needsValidation
 
     case .dropped:
       break
     }
+  }
+
+  /// Why an accepted message cannot be delivered, or nil when it can. The envelope already came
+  /// from the live frontend, so a message that fails here means the frontend or the protocol
+  /// changed under the adapter. A message the gate refused never gets here, so the inspected page
+  /// cannot end a session by posting.
+  private func violation(in envelope: IngressEnvelope, for session: Session) -> String? {
+    let body = envelope.body
+
+    switch envelope.kind {
+    case "reply":
+      guard let requestId = (body["requestId"] as? NSNumber)?.intValue else {
+        return "a reply with no request id"
+      }
+
+      guard let pending = session.pending[requestId], body["oversized"] == nil else { return nil }
+
+      if (body["ok"] as? Bool) == true {
+        guard let result = body["result"] else { return "a reply with no result" }
+
+        return check(
+          result, against: InspectorSchemas.results[pending.method],
+          what: "\(pending.method) result")
+      }
+
+      return body["error"].flatMap {
+        check($0, against: InspectorSchemas.errorValue, what: "\(pending.method) error")
+      }
+
+    case "event":
+      guard let method = body["method"] as? String else { return "an event with no method" }
+
+      guard admission.admits(event: method) else { return "the event \(method) is not admitted" }
+
+      guard body["oversized"] == nil else { return nil }
+
+      return check(
+        body["params"] ?? NSNull(), against: InspectorSchemas.events[method],
+        what: "\(method) params")
+
+    case "ready", "failed", "targetChanged", "dropped":
+      return nil
+
+    default:
+      return "an unknown \(envelope.kind) message"
+    }
+  }
+
+  /// Checks `value` against `schema`. A value with no schema passes only for an admission that
+  /// names no methods, which is the measurement setup. Every admitted method and event has one.
+  private func check(_ value: Any, against schema: InspectorSchema?, what: String) -> String? {
+    do {
+      if let schema {
+        try InspectorSchemas.validate(value, against: schema)
+      } else if admission.methods != nil {
+        return "no schema for \(what)"
+      } else {
+        try InspectorSchemas.validateBounded(value)
+      }
+
+      return nil
+    } catch let violation as InspectorValueViolation {
+      return "\(what) at \(violation)"
+    } catch {
+      return "\(what): \(error)"
+    }
+  }
+
+  /// Ends the session before a message that broke its contract reaches anyone.
+  private func invalidate(_ session: Session, _ why: String) {
+    stopAdmission(session, reason: .ingressViolation(why))
   }
 
   private func note(_ result: Result<Void, IngressRejection>, bytes: Int = 0) {
@@ -657,6 +803,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     guard session.admitting else { return }
 
     session.admitting = false
+    session.endedBecause = session.endedBecause ?? reason
+    session.validatedTarget = nil
 
     if reason == .userInspector { state = .handedOff }
 
@@ -671,6 +819,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// Ends a session's host side: nothing more is admitted, nothing waits, no later message counts.
   private func quiesce(_ session: Session, reason: InspectorEnd) {
     session.admitting = false
+    session.endedBecause = session.endedBecause ?? reason
     session.ingress.isLive = false
     session.resumeReady(.failure(InspectorError.bridgeEnded(reason)))
 
@@ -773,7 +922,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   @MainActor
   final class Session {
-    let client: InspectorBridgeClient
+    let client: any InspectorBridgeLink
     let inspector: PrivateInspector
     var ingress: InspectorIngress
     var admitting = true
@@ -781,6 +930,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var pending: [Int: PendingCommand] = [:]
     var abandoned: [Int] = []
     var validatedTarget: String?
+
+    /// Counts target changes. A validation that began under an older count is stale.
+    var epoch = 0
+    var endedBecause: InspectorEnd?
     var windowObservation: NSKeyValueObservation?
     var visibilityObservation: NSKeyValueObservation?
     var loadObservation: NSKeyValueObservation?
@@ -791,7 +944,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var generation: UInt64 { client.generation }
     var frontend: WKWebView { client.frontend }
 
-    init(client: InspectorBridgeClient, inspector: PrivateInspector, ingress: InspectorIngress) {
+    init(client: any InspectorBridgeLink, inspector: PrivateInspector, ingress: InspectorIngress) {
       self.client = client
       self.inspector = inspector
       self.ingress = ingress

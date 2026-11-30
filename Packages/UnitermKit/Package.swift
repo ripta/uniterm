@@ -156,12 +156,18 @@ let package = Package(
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.
     .target(name: "BrowserModel"),
-    // The one module meant to reach private WebKit API: the hidden Web Inspector frontend that
-    // carries protocol commands for a controller's tab. Every private call here checks its class,
-    // selector, and type encoding first, and nothing links a private symbol. The intended boundary
-    // is that no other module names a private selector. A make check that enforces it is still to
-    // come, and BrowserApplet's process-id read still sits outside it. It has no dependencies.
-    .target(name: "BrowserInspector"),
+    // The one module that reaches private WebKit API: the hidden Web Inspector frontend that
+    // carries protocol commands for a controller's tab, the direct private methods, the startup
+    // probe, and the compatibility record. Every private call here checks its class, selector, and
+    // type encoding first, and nothing links a private symbol. scripts/check-private-webkit.sh fails
+    // the build when another module names a private selector. The record ships as a resource and
+    // is rewritten only by `make test-webkit-smoke`. A digest of this module's sources ships beside
+    // it, and `make update-adapter-digest` rewrites it. It has no dependencies.
+    .target(
+      name: "BrowserInspector",
+      resources: [
+        .copy("Resources/webkit-compatibility.json"), .copy("Resources/adapter-source-digest.txt"),
+      ]),
     .target(
       name: "BrowserApplet",
       dependencies: [
@@ -396,12 +402,17 @@ let package = Package(
     .testTarget(
       name: "BrowserAppletTests",
       dependencies: [
-        "BrowserApplet", "BrowserModel", "AppletKit", "Preferences", "ProcessInspection",
-        "ProcessTestSupport", "StatusKit", "Theme", "BrowserTestSupport", "AppletTestSupport",
-        "LogTestSupport",
+        "BrowserApplet", "BrowserInspector", "BrowserModel", "AppletKit", "AppletFixtures",
+        "Preferences", "ProcessInspection", "ProcessTestSupport", "StatusKit", "Theme",
+        "BrowserTestSupport", "AppletTestSupport", "LogTestSupport",
       ]),
     .testTarget(
       name: "BrowserInspectorTests", dependencies: ["BrowserInspector", "BrowserTestSupport"]),
+    // The behavioral drivers that record a passing build in the compatibility record. They run real
+    // web views against the private module, so `make test-package` skips them and
+    // `make test-webkit-smoke` runs them. Only that run writes the record.
+    .testTarget(
+      name: "BrowserInspectorSmokeTests", dependencies: ["BrowserInspector", "BrowserTestSupport"]),
     // Generates document files in code for the text viewer's tests, and finds the unsandboxed
     // helper that SwiftPM builds beside the test bundle.
     .target(

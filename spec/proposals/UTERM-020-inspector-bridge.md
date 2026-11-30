@@ -547,7 +547,7 @@ and M4 run and M5 through M9 wait for the user.
 
 ### M3: Private API module and compatibility
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - One module holds every private WebKit call, and a make check fails when another module reaches private WebKit API
 - The startup probe reports each private capability into the capabilities set
@@ -559,6 +559,57 @@ and M4 run and M5 through M9 wait for the user.
 - The shipped adapter revision and architecture match the smoke-test record
 - An inspector-backed command cannot run before readiness; late validation cannot ready a replacement session
 - Missing/incompatible registration metadata and recursive malformed values invalidate the session before delivery
+
+**As built:**
+
+Result: the boundary, the probe, the record, and the readiness fixes are built. Every inspector-backed capability stays
+off, for the ingress reason, which the probe holds in code. Every direct capability stays off too, since the record
+holds only name probes for them and no behavior driver has run. M4 adds the drivers and the command names.
+
+- The module boundary check is `make check-private-webkit`, and `make check` and `make build` depend on it. It reads
+  Swift, Objective-C, and C sources with comments blanked. It flags selector construction from a name that is not a
+  plain public literal, underscore selectors in `#selector`, `@selector`, and `@objc(...)`, underscore `func` and `var`
+  names that an `@objc` protocol could use, key-value reads and writes with a key that is not a plain public literal,
+  `_WK` class names, runtime method, class, and variable calls, and any string equal to an underscore name in the
+  module's own selector table. Public literals such as `undo:` pass. A review planted ten shapes in a scratch tree
+  that the first version accepted, and each is now a self-test case. The pinned Janet amalgamation is exempt as vendored
+  C that `check-janet-vendor` verifies. The C beside it is scanned. Two older test helpers that read the process id
+  are exempt by path.
+- The content process id read that hang recovery and the debug test hook use now goes through the module. It is not a
+  private capability offered to scripts, and it predates this proposal. It stays gated on the selector's name and
+  encoding, as before, and does not wait on the record.
+- The smoke tests run in the test host that `make test-webkit-smoke` starts, which is the disposable test app the
+  decision describes.
+- The selector table holds the four direct methods M4 uses. Their encodings were read from the runtime on macOS 26.7.3
+  (25G342). The timezone candidate exists on `_WKProcessPoolConfiguration` as `timeZoneOverride`, and nothing here
+  shows it applies to one tab.
+- The probe reports each capability's availability and the reason when it is off. It does lookups only, creates no view,
+  and starts no inspector. An available capability that has a command joins the browser's capabilities set, and M3 has
+  no command, so the set gains no name and `BrowserCapabilities.live` equals the shipped set today. The inspector
+  connection takes a support token that only the probe mints, so the public entry cannot open a hidden inspector while
+  the ingress is unbounded. An internal entry with no token serves the tests.
+- The compatibility record is a bundled resource at format 0, capped at 256 KiB. An unknown format, an unknown field,
+  or a wrong type turns everything off. Only `make test-webkit-smoke` writes it. This machine's entry records a pass for
+  the inspector connection, which the ingress still keeps off, and `unproven` for every other capability. The bounded
+  ingress is not a recorded prerequisite, since no driver can prove it. The probe holds it in code.
+- The adapter revision is a SHA-256 over a manifest built at run time from the same statics the calls use, plus a
+  digest of the BrowserInspector module's own Swift sources. `make update-adapter-digest` rewrites the digest. A unit
+  test recomputes it two ways, in Swift and with the script, and fails when any source in the module changed. So an
+  edit to the adapter forces a new digest and a smoke run. The digest covers the module, not the call sites in other
+  modules. The record's architecture is the compiled slice.
+- A running app reads the record only from its own resources folder. A bundle planted beside the app is never read. A
+  test host also looks beside its own executable.
+- Readiness: a validation that finishes after its session ended, was replaced, or lost its target no longer readies the
+  connection. A failed connect ends only its own session. A revalidation that finds a registration mismatch, no page
+  target, or an unreadable answer ends the session. A stopped session reports no validated target.
+- Every admitted reply and event passes an adapter-owned closed schema before delivery. The schemas were built from
+  payloads this WebKit sent for each kind of console call, and a live test replays those kinds. A malformed value, an
+  event nobody admitted, or an accepted envelope that does not decode ends the session. A message the ingress gate
+  refuses cannot end one. The measurement admission has no schemas and passes only the depth and size caps.
+- Known limit: the schema is closed, so a page can end its own inspector session by logging a value whose shape falls
+  outside it, and a WebKit point release that adds a field can do the same. "Protocol drift" asks for invalidation on
+  invalid data, so the behavior stays. The inspector capabilities are off today, so no script is affected.
+- Each readiness fix has a regression test that failed on the unfixed code.
 
 ### M4: Direct private methods
 
@@ -753,6 +804,9 @@ and M4 run and M5 through M9 wait for the user.
   apply. "Fallback order" item 2 is unchanged. The verified result lives in M2's As built block. Amended M2 from
   "Implements the alternate connection route only if M1 shows the hidden bridge cannot work" to a recorded proof,
   since the ruling answered the next-step check in advance and M1 showed ingress is not bounded. (autonomous)
+- 2026-11-30: M3 best guess (work-queue best guess). The capabilities reply gains no field that lists what is
+  unavailable. That field would add to UTERM-019's reply, which this proposal does not own. The probe's reasons stay in
+  the module and travel in the message of a structured error.
 
 ## References
 

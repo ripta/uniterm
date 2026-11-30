@@ -1,4 +1,5 @@
 import AppletKit
+import BrowserInspector
 
 /// The capabilities this build of the browser implements, by name. Each name is namespaced by applet
 /// type and named for a feature, never for a permission. Names are append-only. A name never
@@ -16,4 +17,16 @@ public enum BrowserCapabilities {
     "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
     "browser/cookie-store", "browser/pointer-input", "browser/key-input",
   ])
+
+  /// The set a running app reports: the shipped names plus each private capability that is
+  /// available on this build and has a command. The startup probe decides, from local names, type
+  /// encodings, and the bundled compatibility record. It never starts an inspector or waits on
+  /// WebKit, so reading it costs milliseconds and it never changes while the app runs. A command
+  /// that declares a private capability outside this set is refused as `unsupported-capability`.
+  public static let live = set(adding: PrivateCapabilityReport.current)
+
+  /// The shipped set with the names a probe report adds.
+  public static func set(adding report: PrivateCapabilityReport) -> AppletCapabilitySet {
+    AppletCapabilitySet(shipped.names.union(report.commandNames()))
+  }
 }

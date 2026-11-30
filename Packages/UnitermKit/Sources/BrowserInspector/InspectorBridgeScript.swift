@@ -13,6 +13,7 @@ import Foundation
 /// has no path to the frontend, so it cannot call the bridge at all.
 enum InspectorBridgeScript {
   static let globalName = "__unitermInspectorBridge"
+  static let handlerName = "unitermInspectorBridge"
 
   static func source(
     handlerName: String, expectations: InspectorExpectations, admission: InspectorAdmission

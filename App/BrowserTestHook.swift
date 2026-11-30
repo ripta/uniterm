@@ -1,5 +1,6 @@
 #if DEBUG
   import AppKit
+  import BrowserApplet
   import Darwin
   import Foundation
   import WebKit
@@ -14,10 +15,10 @@
   /// takes it and writes `kill-web-content.done`, which holds `killed <pid>` or the reason it sent
   /// nothing.
   ///
-  /// The page is the one web view in the active window that is on screen, read through the same
-  /// private `_webProcessIdentifier` the browser's hang recovery uses. The signal goes only to an id
-  /// above 1 whose executable is a WebKit content process. The browser hears of the stop through its
-  /// navigation delegate, as it would for a crash.
+  /// The page is the one web view in the active window that is on screen, read through the
+  /// browser's content process read. The signal goes only to an id above 1 whose executable is a
+  /// WebKit content process. The browser hears of the stop through its navigation delegate, as it
+  /// would for a crash.
   ///
   /// A file named `describe-web-views` asks for the state of every web view in the active window.
   /// The hook writes `describe-web-views.done`, one line per view, so a failed test can attach what
@@ -68,10 +69,7 @@
       guard !views.isEmpty else { return "the window shows no web views" }
 
       return views.enumerated().map { index, view in
-        let name = "_webProcessIdentifier"
-        let process =
-          view.responds(to: NSSelectorFromString(name))
-          ? (view.value(forKey: name) as? NSNumber)?.int32Value ?? 0 : 0
+        let process = BrowserContentProcess.identifier(of: view) ?? 0
 
         return "view \(index): hidden=\(view.isHiddenOrHasHiddenAncestor) "
           + "url=\(view.url?.absoluteString ?? "none") loading=\(view.isLoading) "
@@ -89,15 +87,9 @@
         return "the window shows \(shown.count) web views, not one"
       }
 
-      let name = "_webProcessIdentifier"
-
-      guard view.responds(to: NSSelectorFromString(name)),
-        let number = view.value(forKey: name) as? NSNumber
-      else { return "this macOS does not report the content process" }
-
-      let pid = pid_t(number.int32Value)
-
-      guard pid > 1 else { return "the page has no content process" }
+      guard let pid = BrowserContentProcess.identifier(of: view) else {
+        return "this macOS does not report the content process, or the page has none"
+      }
 
       var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
 

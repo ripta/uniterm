@@ -1,9 +1,25 @@
 import WebKit
 
+/// What a session needs from the bridge in its frontend. The real one is `InspectorBridgeClient`.
+/// A test supplies a wrapper that holds an answer back, so it can change the session while a
+/// validation is still in flight.
+@MainActor
+protocol InspectorBridgeLink: AnyObject {
+  var frontend: WKWebView { get }
+  var token: String { get }
+  var generation: UInt64 { get }
+
+  func install(
+    handlerName: String, expectations: InspectorExpectations, admission: InspectorAdmission
+  ) async throws
+
+  func deliver(_ operation: [String: Any]) async throws -> [String: Any]
+}
+
 /// The host's end of the bridge script in one frontend page. It owns the session token and the
 /// host sequence, and it carries each operation into the frontend and reads the answer back.
 @MainActor
-final class InspectorBridgeClient {
+final class InspectorBridgeClient: InspectorBridgeLink {
   let frontend: WKWebView
   let token: String
   let generation: UInt64
