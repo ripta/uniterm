@@ -58,6 +58,12 @@ public final class WindowSet {
   public typealias Factory =
     @MainActor (_ identifier: String, _ directory: String?) throws -> MainWindowController
 
+  /// What every window counts a grant's results in, so one program's results together stay under
+  /// one run cap however many windows it works in.
+  public let resultBudget = ResultBudget()
+
+  private var lastDriverOwner: UInt64 = 0
+
   /// The open windows' controllers, oldest first. A window leaves the list the moment it closes.
   public private(set) var controllers: [MainWindowController] = []
 
@@ -554,6 +560,12 @@ public final class WindowSet {
     controller.scriptWindowID = windowIDs.next()
     controller.placeIdentities = placeIdentities
     controller.windowSet = self
+    controller.useResultBudget(resultBudget)
+    controller.issueDriverOwner = { [unowned self] in
+      lastDriverOwner += 1
+
+      return lastDriverOwner
+    }
     controller.raiseWindow = { [weak self] in self?.bringForward($0) }
     controller.controllerAuthority = controllerAuthority
     controller.launchAuthority = launchAuthority

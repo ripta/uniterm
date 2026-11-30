@@ -257,10 +257,9 @@ extension MainWindowController {
     }
 
     attachment.run += 1
-    lastDriverOwner += 1
 
     let run = attachment.run
-    let owner = GroupOwner(driver: lastDriverOwner)
+    let owner = GroupOwner(driver: nextDriverOwner())
 
     attachment.owner = owner
     attachment.revoked = false

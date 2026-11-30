@@ -301,12 +301,6 @@ its first edition, and no milestone from M2 to M4 asks the user again for a part
 the UTERM-019 M1 implementer (autonomous). The user has not answered. The decision's text stands, and M1 to M6 follow
 it. The recommended reading would also cover browser script, browser input, browser cookies, and pane capture. Their
 sheets would name the full meaning from edition 0, and M3, M5, and M6 here and M5 of UTERM-054 would not move them.
-**Pending override:** browser script unlocks no dialog event, frame event, or list-frames until M3. Its edition 0 sheet
-says this build grants it nothing, and the user's rule is that each build's sheet describes only what that build
-grants. M3 moves it to edition 1, and the dialog and frame parts start to hold then. The decision's bullets "Browser
-script also unlocks frame appeared and list-frames" and "Browser script covers the dialog opened and script finished
-events" stand as the meaning from M3 on. Recommended by the UTERM-019 M2 implementer (autonomous). The user has not
-answered.
 
 - Browser read still covers URLs and titles. It also covers these page events: navigation started, committed, finished,
   and failed, server redirect, content process terminated, and frame appeared. Browser script also unlocks frame
@@ -1179,14 +1173,15 @@ Amended 2026-11-29; see Decision Log.
   string in the same field. Dispatch has a second submit for a caller that reads bytes as bytes, and the existing one
   flattens them. A command now carries whether a script or an exec driver sent it, since a result is kept in the
   form its caller reads.
-- A per-applet result store keeps each result under a handle, outside the event buffer. A slot belongs to one grant,
-  one tab, and one kind of caller. A tab holds 16 handles. A result keeps at most 16 MiB, and a run 32 MiB. A chunk is
-  at most 48 KiB for a script and 512 KiB for a driver. Read-result answers a chunk as `data` and `offset`, which is
-  exactly the key pair UTERM-055 settles for the exec wire, and the end of a result is an empty chunk. An unfinished
-  handle answers `pending`, and a failed one answers the error. A read does not free the slot. PDF, find, and cookie
-  work does not exist yet, so the check that their handles count toward the cap is met by the store's test with a
-  second kind of work. M4 and M5 reserve their handles in the same store and name the permission each handle is read
-  under.
+- A result store keeps each result under a handle, outside the event buffer. A slot belongs to one grant, one tab, and
+  one kind of caller. A tab holds 16 handles. A result keeps at most 16 MiB, and a run 32 MiB. One budget for the whole
+  app adds up every store, the panes' stores and each window's capture store, so those two caps hold for a grant across
+  all its windows and for a tab across its stores. Amended 2026-11-29; see Decision Log. A chunk is at most 48 KiB for a
+  script and 512 KiB for a driver. Read-result answers a chunk as `data` and `offset`, which is exactly the key pair
+  UTERM-055 settles for the exec wire, and the end of a result is an empty chunk. An unfinished handle answers
+  `pending`, and a failed one answers the error. A read does not free the slot. PDF, find, and cookie work does not
+  exist yet, so the check that their handles count toward the cap is met by the store's test with a second kind of
+  work. M4 and M5 reserve their handles in the same store and name the permission each handle is read under.
 - Run-script wraps the script's body in the page's own call. The wrapper checks the frame first, and then copies the
   result into JSON text and returns that string, so WebKit never converts an object the page built. A spike showed
   that WebKit's own conversion of a result that contains itself crashes the app. Review showed that a copy which calls
@@ -1253,6 +1248,15 @@ Amended 2026-11-29; see Decision Log.
   every other result. The run tests the result with `typeof`, joins it to a tag with `+`, and reads `length` only on a
   primitive string, so it calls nothing the page can replace. The string bound is the copier's. A page-defined function
   under the copier's random name on such a document would be called, as before, since the name is secret.
+- The run cap and the per-tab handle cap are counted in one budget for the whole app, not inside each store. The window
+  set owns it and gives it to each window, and each window gives it to its capture store and to each applet as the
+  applet takes a pane, through the applet contract. A grant that keeps a PDF in one pane and a capture in another, in
+  one window or two, spends one run cap, and a tab that holds both spends one handle cap. The budget sums its stores and
+  holds them weakly, so a closed pane adds nothing, and a pane that moves to another window stays in the same budget.
+  A driver's owner number was unique only within its window, so two windows' drivers with one number would have been
+  counted as one grant, and one program's results could have failed another's captures. The window set now issues the
+  numbers from one counter, so every driver run has an app-unique owner and grant. The number is internal and on no
+  wire.
 - See the Decision Log entry of 2026-11-29 from M3 for the amendments.
 
 ### M4: Capture and page settings
@@ -2040,6 +2044,28 @@ Amended 2026-11-27; see Decision Log.
     already granted. (autonomous)
   - Amended "Page events" and "Helper names" with the markers they lacked for the capture and cookie additions, and
     restored the marker date on M3 that an earlier edit moved.
+
+- 2026-11-29: From the final review. (autonomous)
+  - Removed the second `**Pending override:**` line under "Widened browser read and browser navigation", which said
+    browser script unlocks no dialog event, frame event, or list-frames until M3. M3 is done and browser script holds
+    those powers at edition 1, so the work now honors the decision's bullets as written and the override no longer
+    applies. The decision's text and the other Pending override, which recommends the other reading of review text,
+    are unchanged. The other override is still unanswered.
+  - Result accounting. The run cap of 32 MiB and the 16 handles per tab were counted inside each result store, and a
+    window keeps one store for captures and each browser pane keeps its own. One grant could keep a cap's worth in
+    each, and again in each window. This breaks what `docs/scripting.md` says, that one program's results together are
+    at most 32 MiB. The window set now owns one budget for the whole app. Each window gets it, passes it to every applet
+    it hosts as the applet takes a pane, and builds its capture store on it, so a grant working in several windows
+    spends one cap. The budget sums its stores, so bytes are counted per grant and handles per tab across all of them.
+    A store that is gone adds nothing. The budget keys by grant, and a driver run's grant is named from its owner
+    number, which each window counted alone. Two windows' drivers with one number would have shared a cap, which the
+    per-window stores never did. The window set now issues the numbers from one counter. The number is on no wire, and
+    the browser's own exec-driver grants are named from the pane identity, which was already app-unique. The rest of
+    "Large results" is unchanged. Best guess, run. (autonomous)
+  - Program capture failure notices. UTERM-054 M5 posted one as the host, whose lines the status queue never budgets.
+    It is now posted under the program's own status source, the producer its own posts use. UTERM-047's per-source
+    budget and label apply, and the one notice per pane per grant rule stands. The amendment is in UTERM-054's Decision
+    Log. (autonomous)
 
 ## References
 

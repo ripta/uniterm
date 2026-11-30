@@ -4,6 +4,7 @@ import PaneModel
 import QuestionForm
 import ScriptWire
 import SourceAccess
+import StatusKit
 
 /// What a send answers. The reply goes to the script at once. The load settles later, when the
 /// viewer has loaded the file beside what it shows. It returns once the pane shows the file. It
@@ -226,6 +227,7 @@ public protocol ScriptWindowAPI: AnyObject {
   /// a record of `handle`, `size`, `clamped`, and `scale`.
   func capture(
     of target: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    source: ScriptSourceRequest,
     access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void

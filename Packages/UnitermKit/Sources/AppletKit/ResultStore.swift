@@ -48,6 +48,42 @@ public enum ResultRead: Equatable, Sendable {
   case chunk(Data, offset: Int)
 }
 
+/// The accounting that stores sharing one grant's results add up in. Each store keeps its own
+/// slots, and the budget sums them, so a grant's run bytes and a tab's handles are counted once
+/// however many stores hold them. The window owns one and hands it to every store it hosts, so a
+/// grant that keeps a PDF in a browser pane and a capture in the window's own store spends one
+/// run cap and one per-tab cap, not one of each.
+///
+/// A store holds its budget strongly, and the budget holds its stores weakly. A store that is gone
+/// adds nothing.
+@MainActor
+public final class ResultBudget {
+  private struct Member {
+    weak var store: ResultStore?
+  }
+
+  private var members: [Member] = []
+
+  public init() {}
+
+  func register(_ store: ResultStore) {
+    members.removeAll { $0.store == nil || $0.store === store }
+    members.append(Member(store: store))
+  }
+
+  func unregister(_ store: ResultStore) {
+    members.removeAll { $0.store == nil || $0.store === store }
+  }
+
+  func count(on tab: AppletTabID) -> Int {
+    members.reduce(0) { $0 + ($1.store?.heldCount(on: tab) ?? 0) }
+  }
+
+  func retainedBytes(of owner: AppletCaller) -> Int {
+    members.reduce(0) { $0 + ($1.store?.heldBytes(of: owner) ?? 0) }
+  }
+}
+
 /// The results an applet keeps for handles it handed out. A command whose work finishes later
 /// replies at once with a handle. The result goes into a slot here, outside any event buffer, so
 /// no burst of events can push it out. A read-result command reads it back in chunks.
@@ -73,22 +109,46 @@ public final class ResultStore {
 
   public let limits: ResultLimits
 
+  /// What the run's bytes and a tab's handles are counted in. A store made alone has a budget of
+  /// its own. `share` moves it into the window's.
+  public private(set) var budget: ResultBudget
+
   private var slots: [String: Slot] = [:]
   private var serial = 0
 
-  public init(limits: ResultLimits = .live) {
+  public init(limits: ResultLimits = .live, budget: ResultBudget? = nil) {
     self.limits = limits
+    self.budget = budget ?? ResultBudget()
+    self.budget.register(self)
+  }
+
+  /// Counts this store's results in `shared` from now on, with every other store in it.
+  public func share(_ shared: ResultBudget) {
+    guard shared !== budget else { return }
+
+    budget.unregister(self)
+    budget = shared
+    shared.register(self)
   }
 
   /// Handles in use, pending or done.
   public var count: Int { slots.count }
 
+  /// The handles a tab holds, in this store and every store that shares its budget.
   public func count(on tab: AppletTabID) -> Int {
+    budget.count(on: tab)
+  }
+
+  /// Bytes the grant's finished results keep, in this store and every store that shares its budget.
+  public func retainedBytes(of owner: AppletCaller) -> Int {
+    budget.retainedBytes(of: owner)
+  }
+
+  func heldCount(on tab: AppletTabID) -> Int {
     slots.values.filter { $0.tab == tab }.count
   }
 
-  /// Bytes the grant's finished results keep.
-  public func retainedBytes(of owner: AppletCaller) -> Int {
+  func heldBytes(of owner: AppletCaller) -> Int {
     slots.values.reduce(0) { total, slot in
       guard slot.owner == owner, case .ready(let data) = slot.phase else { return total }
 

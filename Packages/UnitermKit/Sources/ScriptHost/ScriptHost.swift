@@ -693,6 +693,7 @@ public final class ScriptHost {
         return Self.result(
           of: try await requireWindows().capture(
             of: target, place: place, caller: caller,
+            source: statusSource(for: connection, caller: caller),
             access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
             stillAllowed: stillAllowed))

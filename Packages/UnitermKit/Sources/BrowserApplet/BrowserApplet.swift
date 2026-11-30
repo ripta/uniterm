@@ -134,6 +134,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// buffer, so no burst of events can push it out.
   private(set) lazy var results = ResultStore(limits: services.resultLimits)
 
+  public func shareResults(_ budget: ResultBudget) {
+    results.share(budget)
+  }
+
   /// The power each handle's result is read under. A handle made by a script is read by browser
   /// script, and a later kind of work names its own.
   var resultPowers: [String: AppletCommandPermission] = [:]

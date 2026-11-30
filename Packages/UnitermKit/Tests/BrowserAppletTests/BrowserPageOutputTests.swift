@@ -235,6 +235,62 @@ final class BrowserPageOutputTests: XCTestCase {
     XCTAssertLessThanOrEqual(harness.applet.results.retainedBytes(of: driver.grant), 12_000)
   }
 
+  /// Catches a pane's results counted apart from the window's own captures. A grant keeps a capture
+  /// in the window's store and then asks for a PDF, and the two share one run cap. With a run cap of
+  /// 12 000 bytes, a capture of 11 000 leaves too little for a PDF.
+  func testAPdfAndACaptureOfOneGrantShareTheRunCap() async throws {
+    var services = BrowserServices.testing()
+
+    services.resultLimits.bytesPerRun = 12_000
+
+    let harness = try await make(services: services)
+    defer { harness.stop() }
+
+    let budget = ResultBudget()
+
+    harness.applet.shareResults(budget)
+
+    let captures = ResultStore(limits: services.resultLimits, budget: budget)
+    let driver = ControllerDriver(harness)
+    let (reference, tab) = try await opened(driver, "/a", titled: "A")
+    let image = try captures.reserve(owner: driver.grant, tab: tab.id, kind: .script)
+
+    XCTAssertEqual(captures.complete(image, with: Data(count: 11_000)), 11_000)
+
+    let pdf = try handle(driver.send("pdf", on: reference, holding: capture), driver)
+    let read = try await bytes(of: pdf, on: reference, driver)
+
+    guard case .object(let error)? = read.error, case .string(let message)? = error["message"]
+    else { return XCTFail("the PDF fit beside the capture: \(read.data.count) bytes") }
+
+    XCTAssertTrue(message.contains("this run already keeps"), message)
+  }
+
+  /// Catches a tab's handles counted apart between the pane and the window's captures. With a cap of
+  /// two handles per tab, two capture handles on a tab leave no handle for a PDF of it.
+  func testAPdfAndCapturesOfOneTabShareTheHandleCap() async throws {
+    var services = BrowserServices.testing()
+
+    services.resultLimits.handlesPerTab = 2
+
+    let harness = try await make(services: services)
+    defer { harness.stop() }
+
+    let budget = ResultBudget()
+
+    harness.applet.shareResults(budget)
+
+    let captures = ResultStore(limits: services.resultLimits, budget: budget)
+    let driver = ControllerDriver(harness)
+    let (reference, tab) = try await opened(driver, "/a", titled: "A")
+
+    for _ in 0..<2 { _ = try captures.reserve(owner: driver.grant, tab: tab.id, kind: .script) }
+
+    let refused = try XCTUnwrap(driver.error(driver.send("pdf", on: reference, holding: capture)))
+
+    XCTAssertEqual(refused.code, .busy)
+  }
+
   // MARK: Events and handles
 
   /// Catches a finished PDF that no controller holding pane capture can wait for, and one whose

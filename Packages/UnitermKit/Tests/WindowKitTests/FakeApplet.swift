@@ -274,6 +274,13 @@ class FakeApplet: Applet {
   /// viewer does.
   var authority = PaneAuthority.none
 
+  /// The budget the window gave the applet for the results it keeps under handles.
+  var sharedBudget: ResultBudget?
+
+  func shareResults(_ budget: ResultBudget) {
+    sharedBudget = budget
+  }
+
   func authorityDidChange(_ authority: PaneAuthority) {
     guard authority != self.authority else { return }
 

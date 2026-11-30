@@ -39,6 +39,85 @@ final class ResultStoreTests: XCTestCase {
     XCTAssertNoThrow(try results.reserve(owner: alice, tab: otherTab, kind: .script))
   }
 
+  /// Catches a run cap that each store counts alone. A grant keeps part of its bytes in one store
+  /// and the rest in another that shares its budget, as a PDF in a browser pane and a capture in the
+  /// window's own store do. The total is refused past the cap, and a grant's bytes in a store that
+  /// shares nothing do not count against it.
+  func testTwoStoresInOneBudgetShareTheRunCap() throws {
+    let budget = ResultBudget()
+    var limits = ResultLimits()
+
+    limits.bytesPerRun = 100
+
+    let pane = ResultStore(limits: limits, budget: budget)
+    let captures = ResultStore(limits: limits, budget: budget)
+    let apart = ResultStore(limits: limits)
+
+    let first = try pane.reserve(owner: alice, tab: tab, kind: .script)
+
+    XCTAssertEqual(pane.complete(first, with: Data(count: 60)), 60)
+
+    let second = try captures.reserve(owner: alice, tab: otherTab, kind: .script)
+
+    XCTAssertNil(captures.complete(second, with: Data(count: 60)), "60 and 60 pass a cap of 100")
+    XCTAssertNotNil(captures.failure(of: second))
+
+    let fits = try captures.reserve(owner: alice, tab: otherTab, kind: .script)
+
+    XCTAssertEqual(captures.complete(fits, with: Data(count: 40)), 40)
+    XCTAssertEqual(pane.retainedBytes(of: alice), 100)
+    XCTAssertEqual(captures.retainedBytes(of: alice), 100)
+
+    let bobs = try captures.reserve(owner: bob, tab: otherTab, kind: .script)
+
+    XCTAssertEqual(captures.complete(bobs, with: Data(count: 100)), 100, "another grant is its own")
+
+    let alone = try apart.reserve(owner: alice, tab: tab, kind: .script)
+
+    XCTAssertEqual(apart.complete(alone, with: Data(count: 100)), 100, "a store apart counts alone")
+  }
+
+  /// Catches a per-tab handle cap that each store counts alone. A tab that holds handles in two
+  /// stores of one budget is refused at the cap in total, and a discard in either frees a slot.
+  func testTwoStoresInOneBudgetShareTheTabHandleCap() throws {
+    let budget = ResultBudget()
+    var limits = ResultLimits()
+
+    limits.handlesPerTab = 3
+
+    let pane = ResultStore(limits: limits, budget: budget)
+    let captures = ResultStore(limits: limits, budget: budget)
+
+    _ = try pane.reserve(owner: alice, tab: tab, kind: .script)
+    _ = try pane.reserve(owner: alice, tab: tab, kind: .script)
+
+    let held = try captures.reserve(owner: alice, tab: tab, kind: .script)
+
+    XCTAssertThrowsError(try captures.reserve(owner: alice, tab: tab, kind: .script))
+    XCTAssertThrowsError(try pane.reserve(owner: alice, tab: tab, kind: .script))
+    XCTAssertNoThrow(try captures.reserve(owner: alice, tab: otherTab, kind: .script))
+
+    try captures.discard(held, by: alice)
+
+    XCTAssertNoThrow(try pane.reserve(owner: alice, tab: tab, kind: .script))
+  }
+
+  /// Catches a store that stays in a budget it left. A store moved into a shared budget counts there
+  /// and no longer in its old one.
+  func testAStoreMovedIntoABudgetLeavesItsOld() throws {
+    let shared = ResultBudget()
+    let mine = ResultStore()
+    let other = ResultStore(budget: shared)
+
+    _ = try mine.reserve(owner: alice, tab: tab, kind: .script)
+
+    XCTAssertEqual(other.count(on: tab), 0)
+
+    mine.share(shared)
+
+    XCTAssertEqual(other.count(on: tab), 1)
+  }
+
   /// Catches a discard that does not free its slot, so a loop of runs and reads hits the cap.
   func testADiscardFreesTheSlotSoALoopOfAHundredNeverHitsTheCap() throws {
     let results = store { $0.handlesPerTab = 2 }

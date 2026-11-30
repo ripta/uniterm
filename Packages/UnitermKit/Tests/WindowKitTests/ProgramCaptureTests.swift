@@ -6,6 +6,7 @@ import ProcessInspection
 import ScriptHost
 import ScriptWire
 import SourceAccess
+import StatusKit
 import XCTest
 
 @testable import WindowKit
@@ -143,7 +144,7 @@ final class ProgramCaptureTests: XCTestCase {
     let target = target
     let value = try await fixture.scripting.capture(
       of: target, place: place ?? self.place(of: applet ?? self.applet, target),
-      caller: caller ?? fixture.caller,
+      caller: caller ?? fixture.caller, source: Self.source(of: caller ?? fixture.caller),
       access: { access }, powers: { powers ?? self.heldNow }, stillAllowed: stillAllowed)
 
     guard case .record(let fields) = value else {
@@ -152,6 +153,13 @@ final class ProgramCaptureTests: XCTestCase {
     }
 
     return fields
+  }
+
+  /// The status source a program's own posts come from, as the script host names it for a caller.
+  private static func source(of caller: ScriptCaller) -> ScriptSourceRequest {
+    ScriptSourceRequest(
+      key: "test-program-\(caller.connection)", name: "Build program \(caller.connection)",
+      window: caller.window, pane: caller.pane?.rawValue)
   }
 
   /// The place a capture of the applet's pane names: its selected tab, or the pane for a pane
@@ -504,6 +512,84 @@ final class ProgramCaptureTests: XCTestCase {
     XCTAssertEqual(controller.programCaptures.store.count, 1)
   }
 
+  /// Catches a window whose captures and whose panes' results are counted apart. A grant's run cap
+  /// and a tab's handle cap hold across both only when the window hands one budget to its own
+  /// capture store and to every applet it hosts. The applet that took the pane holds the same
+  /// budget object as the capture store.
+  func testTheWindowCountsItsCapturesAndItsPanesResultsInOneBudget() {
+    XCTAssertTrue(applet.sharedBudget === controller.resultBudget)
+    XCTAssertTrue(controller.programCaptures.store.budget === controller.resultBudget)
+    XCTAssertTrue(controller.resultBudget === fixture.windows.resultBudget)
+  }
+
+  /// Catches two programs spending one cap. A driver's owner number is what names its grant, and a
+  /// window that counted its own numbers gave two windows' drivers the same one, so the app-wide
+  /// budget summed them as one grant. The window set issues one counter, so the numbers differ, the
+  /// grants differ, and one driver's results never fill the other's cap.
+  func testTwoDriversInTwoWindowsDoNotShareARunCap() throws {
+    let second = try fixture.windows.open()
+    let first = controller.nextDriverOwner()
+    let other = second.nextDriverOwner()
+
+    XCTAssertNotEqual(first, other, "two windows issued the same driver owner number")
+
+    var small = ResultLimits()
+
+    small.bytesPerRun = 100
+
+    controller.programCaptures = ProgramCaptureHandles(
+      limits: small, budget: controller.resultBudget)
+    second.programCaptures = ProgramCaptureHandles(limits: small, budget: second.resultBudget)
+
+    let one = AppletCaller(grant: GroupOwner(driver: first).description)
+    let two = AppletCaller(grant: GroupOwner(driver: other).description)
+    let slot = try controller.programCaptures.store.reserve(owner: one, tab: .make(), kind: .driver)
+
+    XCTAssertEqual(controller.programCaptures.store.complete(slot, with: Data(count: 90)), 90)
+
+    let mine = try second.programCaptures.store.reserve(owner: two, tab: .make(), kind: .driver)
+
+    XCTAssertEqual(
+      second.programCaptures.store.complete(mine, with: Data(count: 90)), 90,
+      "another driver's results filled this one's cap")
+  }
+
+  /// Catches a run cap that each window counts alone. The docs promise one program's results
+  /// together stay under one cap, and a program may work in every window its run opened. A grant
+  /// that keeps part of the cap in one window's captures is refused the rest in another's, and a
+  /// result in either window frees the share when it is discarded.
+  func testOneGrantsResultsInTwoWindowsShareTheRunCap() throws {
+    let second = try fixture.windows.open()
+
+    XCTAssertTrue(second.resultBudget === controller.resultBudget)
+
+    var small = ResultLimits()
+
+    small.bytesPerRun = 100
+
+    controller.programCaptures = ProgramCaptureHandles(
+      limits: small, budget: controller.resultBudget)
+    second.programCaptures = ProgramCaptureHandles(limits: small, budget: second.resultBudget)
+
+    let grant = AppletCaller(grant: "connection 1")
+    let tab = AppletTabID.make()
+    let first = try controller.programCaptures.store.reserve(owner: grant, tab: tab, kind: .script)
+
+    XCTAssertEqual(controller.programCaptures.store.complete(first, with: Data(count: 60)), 60)
+
+    let other = try second.programCaptures.store.reserve(
+      owner: grant, tab: .make(), kind: .script)
+
+    XCTAssertNil(second.programCaptures.store.complete(other, with: Data(count: 60)))
+
+    try controller.programCaptures.store.discard(first, by: grant)
+
+    let again = try second.programCaptures.store.reserve(
+      owner: grant, tab: .make(), kind: .script)
+
+    XCTAssertEqual(second.programCaptures.store.complete(again, with: Data(count: 60)), 60)
+  }
+
   /// Catches a handle that another grant can read or free. A handle is its grant's alone, so a second
   /// connection's read and discard answer as for a handle that is gone, and the first grant's handle
   /// reads on until it discards it.
@@ -730,6 +816,29 @@ final class ProgramCaptureTests: XCTestCase {
     XCTAssertEqual(texts().count, before, "a refusal raised a notice")
     XCTAssertFalse(pendingStates.contains(true), "a refusal showed a pending state")
     XCTAssertFalse(service.isPending(window: ObjectIdentifier(controller), pane: paneID))
+  }
+
+  /// Catches a capture-failure notice posted as the host. The host's own lines are never budgeted, so
+  /// a controller that fails captures in many panes would raise one for each. The notice is posted
+  /// under the program's own status source, which the bar labels with the program and the per-source
+  /// budget counts.
+  func testTheFailureNoticeIsPostedUnderTheProgramsOwnSource() async throws {
+    applet.failure = .renderFailed
+    applet.title = "Logs"
+
+    _ = await failure { try await self.capture() }
+
+    let notice = try XCTUnwrap(
+      controller.statusCenter.history.last { $0.text.contains("No screenshot") })
+    let expected = Self.source(of: fixture.caller)
+
+    guard case .script(_, let name, let notified) = notice.source else {
+      return XCTFail("the notice came from \(notice.source)")
+    }
+
+    XCTAssertEqual(name, expected.name)
+    XCTAssertEqual(notified, expected.pane)
+    XCTAssertNotEqual(notice.source.label, "uniterm")
   }
 
   /// Catches a controller that retries a failing capture and raises a notice for each try. The first

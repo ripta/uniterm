@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import Foundation
 import PaneModel
+import StatusKit
 
 /// What a program's finished capture tells it: the handle its PNG is read under, and facts about
 /// the image. `scale` is pixels per point, which is the density the PNG records. `clamped` says the
@@ -56,13 +57,14 @@ struct ProgramCaptureFailure: Error, Equatable {
 
 /// The PNGs a window keeps for the programs that captured, each under a handle. A slot belongs to
 /// one grant, and a slot is freed when the program discards it, when its grant ends, and when its
-/// pane closes. The caps are the shared result store's, per result and per run.
+/// pane closes. The caps are the shared result store's, per result and per run, counted in the window's one budget with
+/// the results its browser panes keep.
 @MainActor
 final class ProgramCaptureHandles {
   let store: ResultStore
 
-  init(limits: ResultLimits = .live) {
-    store = ResultStore(limits: limits)
+  init(limits: ResultLimits = .live, budget: ResultBudget = ResultBudget()) {
+    store = ResultStore(limits: limits, budget: budget)
   }
 
   private struct Held {
@@ -152,7 +154,7 @@ extension MainWindowController {
   /// runs before the capture starts and again as it lands, and a failure it returns frees the handle.
   func captureForProgram(
     pane: NodeID, tab: AppletTabID?, target: CaptureTarget, caller: CaptureCaller,
-    requester: GroupOwner, kind: AppletCallerKind = .script,
+    requester: GroupOwner, source: ScriptSourceRequest, kind: AppletCallerKind = .script,
     stillAllowed: @escaping @MainActor () -> ProgramCaptureFailure?,
     completion: @escaping @MainActor (Result<ProgramCaptureResult, ProgramCaptureFailure>) -> Void
   ) {
@@ -201,8 +203,8 @@ extension MainWindowController {
         guard let self else { return }
 
         finishProgramCapture(
-          outcome, handle: handle, pane: pane, name: name, requester: requester, scale: scale,
-          stillAllowed: stillAllowed, completion: completion)
+          outcome, handle: handle, pane: pane, name: name, requester: requester, source: source,
+          scale: scale, stillAllowed: stillAllowed, completion: completion)
       })
 
     if started == .busy {
@@ -218,7 +220,7 @@ extension MainWindowController {
 
   private func finishProgramCapture(
     _ outcome: ScreenshotOutcome, handle: String, pane: NodeID, name: String,
-    requester: GroupOwner, scale: CGFloat,
+    requester: GroupOwner, source: ScriptSourceRequest, scale: CGFloat,
     stillAllowed: @MainActor () -> ProgramCaptureFailure?,
     completion: @MainActor (Result<ProgramCaptureResult, ProgramCaptureFailure>) -> Void
   ) {
@@ -237,7 +239,8 @@ extension MainWindowController {
       programCaptures.release(handle)
 
       if !failure.reason.isRefusal, failure.reason != .cancelled {
-        postProgramCaptureFailure(failure, name: name, pane: pane, requester: requester)
+        postProgramCaptureFailure(
+          failure, name: name, pane: pane, requester: requester, source: source)
       }
 
       completion(.failure(ProgramCaptureFailure(failure)))
@@ -274,18 +277,35 @@ extension MainWindowController {
   /// Tells the user a program's capture failed, naming the pane and the program. Once for each pane
   /// and grant, so a program that retries a failing capture does not raise a notice per attempt.
   /// Later failures reach only the program's replies.
+  ///
+  /// The notice goes out under the program's own status source, the one its own posts use, so the
+  /// bar labels it with the program and its per-source budget counts it. The host's own lines are
+  /// never budgeted, so a controller failing captures in many panes would otherwise raise many.
   private func postProgramCaptureFailure(
-    _ failure: CaptureFailure, name: String, pane: NodeID, requester: GroupOwner
+    _ failure: CaptureFailure, name: String, pane: NodeID, requester: GroupOwner,
+    source: ScriptSourceRequest
   ) {
     guard
       programCaptureNotices.insert(ProgramCaptureNoticeKey(pane: pane, owner: requester)).inserted
     else { return }
 
-    statusCenter.post(
+    programStatusProducer(for: source).post(
       level: .warning,
       text:
         "No screenshot of \u{201C}\(name)\u{201D} for \(controllerName(requester)): \(failure.message)"
     )
+  }
+
+  /// The producer of the program's status source, in the window that holds the program's own pane
+  /// or, with none, this window.
+  private func programStatusProducer(for source: ScriptSourceRequest) -> StatusProducer {
+    if let window = source.window, window != scriptWindowID, let windowSet,
+      case .issued(let producer) = windowSet.requestProducer(for: source)
+    {
+      return producer
+    }
+
+    return statusCenter.scriptSource(key: source.key, name: source.name, pane: source.pane)
   }
 
   /// Shows the pane's pending state while any capture of it, the user's or a program's, is running.

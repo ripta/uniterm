@@ -838,6 +838,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
   public func capture(
     of kind: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    source statusSource: ScriptSourceRequest,
     access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void
@@ -890,7 +891,7 @@ public final class WindowScripting: ScriptWindowAPI {
     let outcome = await withCheckedContinuation { continuation in
       controller.captureForProgram(
         pane: pane, tab: tab, target: Self.captureTarget(of: kind), caller: capturer,
-        requester: owner(of: caller), stillAllowed: recheck,
+        requester: owner(of: caller), source: statusSource, stillAllowed: recheck,
         completion: { continuation.resume(returning: $0) })
     }
 

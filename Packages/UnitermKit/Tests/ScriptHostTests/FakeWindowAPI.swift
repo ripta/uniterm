@@ -5,6 +5,7 @@ import PaneModel
 import QuestionForm
 import ScriptWire
 import SourceAccess
+import StatusKit
 import XCTest
 
 @testable import ScriptHost
@@ -488,6 +489,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func capture(
     of target: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    source: ScriptSourceRequest,
     access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void

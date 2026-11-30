@@ -496,8 +496,10 @@ Decision: (autonomous)
 - A refusal decided before the capture starts goes in the reply only, as every program refusal does today. That covers
   authority, tab scope, and the target states an applet did not prove. Nothing is pending, so nothing shows.
 - A capture that runs shows the same pending state and cancel as the user's.
-- Its failure posts the user's notice, naming the pane and the requester. A run posts at most one capture-failure notice
-  per pane. Later failures in that run go in their replies only, under ADR-14 P15.
+- Its failure posts the user's notice, naming the pane and the requester, under the program's own status source, so the
+  bar labels it with the program and the per-source budget of UTERM-047 counts it. A run posts at most one
+  capture-failure notice per pane. Later failures in that run go in their replies only, under ADR-14 P15. Amended
+  2026-11-29; see Decision Log.
 
 Rationale: one behavior per action, as ADR-15 asks, with the attention bound P15 requires. Hiding a program's capture
 would leave the user no way to cancel it, and would hide a read of the user's pane. Withholding only the failure would
@@ -954,15 +956,19 @@ adds.
   pending capture never refuses the user's, and takes no place in the clipboard's order. A second program capture of
   one pane is refused as busy. The pane shows the pending state while either asker has a capture running, and its
   cancel ends both.
-- A capture reserves its result slot when it starts. The store is the one UTERM-019 built, with its per-tab handle
-  cap and its per-result and per-run byte caps. A refused result frees its slot, and so do a failure, a cancel, a
+- A capture reserves its result slot when it starts. Each window keeps one store of its own, and counts
+  it in one app-wide budget with every other store, including the browser panes' stores that UTERM-019 built. So a
+  grant's per-run byte cap holds across a capture and a browser PDF and across windows, a tab's handle cap holds across
+  the stores that hold its results, and the per-result cap is each store's own. A refused result frees its slot, and so do a failure, a cancel, a
   time-out, a revoked grant, a closed pane, and a change of the pane's control. The grant's end and a pane's close
   also free results already finished and never read. The authority and the held power are checked again as the image
   lands, and a refusal there frees the slot.
 - A refusal decided before anything is drawn goes in the reply alone, and the pane never shows a pending state for it.
   The service now marks the pane pending only when the capture is still running after the applet was asked. Each
   reason knows whether it is a refusal. A capture that ran and failed tells the user once for each pane and grant,
-  naming the pane and the program, and the grant's end spends that allowance again. A user's cancel raises no notice.
+  naming the pane and the program, and the grant's end spends that allowance again. The notice goes out under the
+  program's own status source, the one its own posts use, so it is labeled with the program and counts against that
+  source's budget. It was first posted as the host, whose lines are never budgeted. A user's cancel raises no notice.
 - A tab capture of a tab outside the program's scope is refused with `outside-tab-scope`, and so is a pane capture whose
   tab bar shows one. The host resolves a tab for a capture without the scope filter that find and the commands apply, so
   the applet answers by name instead of the place answering as not found. A tab the program may not capture still shows
@@ -1372,6 +1378,17 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   - The capture's review text says an image of the tab the program runs in shows everything visible there, and that
     any other tab must be one it opened. The first wording said it never shows a tab it did not open, which
     contradicted the source tab. (autonomous)
+
+- 2026-11-29: From the final review of the run. (autonomous)
+  - Amended "What a program's capture shows the user" and M5's As built. The notice posted as the host, whose lines the
+    status queue never budgets, so a controller failing captures in many panes raised one for each. UTERM-047 keys a
+    program's lines by its source and budgets each source. The notice is now posted under the program's own source,
+    taken from the transport as its other posts are. The one-notice-per-pane-per-grant rule is unchanged. This revises
+    M5's own earlier choice. (autonomous)
+  - Amended M5's As built on the result store. It said the store is the one UTERM-019 built. The window's store counted
+    its bytes and handles alone, so one grant could keep a run's cap in each browser pane and again in captures. The
+    window set now owns one app-wide budget that counts every window's capture store and every browser pane's store
+    together. See the UTERM-019 Decision Log of 2026-11-29 from the final review. (autonomous)
 
 ## References
 
