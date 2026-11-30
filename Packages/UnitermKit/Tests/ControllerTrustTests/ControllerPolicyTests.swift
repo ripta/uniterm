@@ -667,19 +667,15 @@ final class ControllerPolicyTests: XCTestCase {
   }
 
   /// Catches review text that hides what a new power grants, or text that names a part no build
-  /// grants yet. Browser read and browser navigation name only what they grant now. Browser
-  /// input, browser cookies, and pane capture grant no command yet, and say so.
+  /// grants yet. Browser read names only what it grants now. Browser input and browser cookies
+  /// grant no command yet, and say so. Browser navigation names page settings, and pane capture
+  /// names PDF output and find in page, since this build grants them.
   /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
   func testTheDisplayTextNamesOnlyWhatABuildGrants() {
-    for (permission, later) in [
-      (ControllerPermission.browserNavigation, ["user agent", "zoom", "print"]),
-      (.browserRead, ["event", "frame"]),
-    ] {
-      let text = permission.displayText.lowercased()
+    let read = ControllerPermission.browserRead.displayText.lowercased()
 
-      for word in later {
-        XCTAssertFalse(text.contains(word.lowercased()), "\(permission.kindName): \(text)")
-      }
+    for word in ["event", "frame"] {
+      XCTAssertFalse(read.contains(word), read)
     }
 
     for (permission, later) in [
@@ -703,40 +699,45 @@ final class ControllerPolicyTests: XCTestCase {
       XCTAssertTrue(capture.contains(word), capture)
     }
 
-    for word in ["pdf", "find in page"] {
-      XCTAssertFalse(capture.contains(word), capture)
+    for word in ["pdf", "find text"] {
+      XCTAssertTrue(capture.contains(word), capture)
+    }
+
+    let navigation = ControllerPermission.browserNavigation.displayText.lowercased()
+
+    for word in ["user agent", "zoom", "print-media"] {
+      XCTAssertTrue(navigation.contains(word), navigation)
     }
   }
 
-  /// Catches an approval that a later growth of a browser kind does not ask again about. Browser
-  /// navigation and browser read are at edition 0 in this build, and an approval stored at 0 covers
-  /// them. When a milestone adds a part and moves the kind to edition 1, the same stored approval
-  /// covers neither, so the user is asked again before the new part. This build moves neither.
-  func testAnApprovalAskedAgainWhenALaterGrowthMovesABrowserKindsEdition() throws {
+  /// Catches an approval that a growth of a browser kind does not ask again about. An approval
+  /// stored at browser navigation edition 0, browser read edition 0, or pane capture edition 1
+  /// covers none of the kinds as this build means them, so the user is asked again before the new
+  /// parts: page settings, page events, and PDF output with find in page. An approval stored at
+  /// the build's own editions covers them.
+  func testAnApprovalAskedAgainWhenAGrowthMovesABrowserKindsEdition() throws {
     let stored: Set<ControllerPermission> = [
-      .paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0),
+      .paneControl, ControllerPermission(.browserNavigation, edition: 0),
+      ControllerPermission(.browserRead, edition: 0),
+      ControllerPermission(.paneCapture, edition: 1),
     ]
     let decoded = try ControllerPolicyFile.decode(
       ControllerPolicyFile.encode([Self.policy(stored)]))
 
-    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 0)
-    XCTAssertEqual(ControllerPermission.browserRead.edition, 1, "page events grew browser read")
-    XCTAssertEqual(decoded[0].uncovered([.paneControl, .browserNavigation]), [])
+    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 1, "page settings grew it")
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 1, "page events grew it")
+    XCTAssertEqual(ControllerPermission.paneCapture.edition, 2, "PDF output and find grew it")
     XCTAssertEqual(
-      decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead]), [.browserRead],
-      "an approval made before page events grew browser read asks the user again")
+      decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead, .paneCapture]),
+      [.browserNavigation, .browserRead, .paneCapture])
 
-    let grown: Set<ControllerPermission> = [
-      .paneControl, ControllerPermission(.browserNavigation, edition: 1),
-      ControllerPermission(.browserRead, edition: 2),
-    ]
+    let current = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([
+        Self.policy([.paneControl, .browserNavigation, .browserRead, .paneCapture])
+      ]))
 
     XCTAssertEqual(
-      decoded[0].uncovered(grown),
-      [
-        ControllerPermission(.browserNavigation, edition: 1),
-        ControllerPermission(.browserRead, edition: 2),
-      ])
+      current[0].uncovered([.paneControl, .browserNavigation, .browserRead, .paneCapture]), [])
   }
 
   /// Catches an approval of browser script made before it held commands that still covers them. The

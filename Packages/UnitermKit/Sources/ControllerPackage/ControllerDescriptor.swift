@@ -138,8 +138,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 /// A kind's edition moves in the milestone that adds a part to its meaning, so a review names only
 /// what the build grants and an older approval asks again before it covers the new part. Browser
 /// read and browser script are at edition 1, since page events and frames joined the first, and
-/// running script, answering dialogs, and the events and frames they unlock joined the second. Pane
-/// capture is at edition 1, since the capture calls joined it. Every other kind is at edition 0.
+/// running script, answering dialogs, and the events and frames they unlock joined the second.
+/// Browser navigation is at edition 1, since user agent, zoom, and print-media emulation joined it.
+/// Pane capture is at edition 2, since the capture calls joined it first, and PDF output and find
+/// in page joined it next. Every other kind is at edition 0.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 
@@ -150,8 +152,8 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   /// Every kind this build knows, with the edition of its current meaning.
   public static let current = ControllerPermissionEditions([
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
-    "host-launch": 0, "path-read": 0, "browser-navigation": 0, "browser-read": 1,
-    "browser-script": 1, "browser-input": 0, "browser-cookies": 0, "pane-capture": 1,
+    "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
+    "browser-script": 1, "browser-input": 0, "browser-cookies": 0, "pane-capture": 2,
     "ask-user": 0,
   ])
 

@@ -80,11 +80,12 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertFalse(text(.browserRead).contains("Browser script"))
   }
 
-  /// Catches a capture sheet that hides what a capture of the source pane reveals, or that names a
-  /// part no build grants. It says the image shows the output of earlier commands in the tab the
-  /// program runs in. It says nothing about PDF output or find in page, which a later build adds,
-  /// and it no longer says it grants nothing. The kind is at edition 1, so an approval made at
-  /// edition 0 asks again, and it holds power.
+  /// Catches a capture sheet that hides what a capture of the source pane reveals, or what the
+  /// browser's PDF output and find in page add. It says the image shows the output of earlier
+  /// commands in the tab the program runs in. It says a PDF writes the whole page and a find
+  /// searches it, selecting and scrolling to a match, and that searches reveal any text the page
+  /// holds. The kind is at edition 2, so an approval made at edition 0 or 1 asks again, and it
+  /// holds power.
   func testThePaneCaptureSheetNamesWhatACaptureOfTheSourcePaneReveals() {
     let sheet = ControllerReviewText.summary(Self.review(requested: [.paneCapture]))
 
@@ -92,14 +93,35 @@ final class ControllerReviewTextTests: XCTestCase {
       XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }
 
-    for word in ["PDF", "find in page", "grants nothing"] {
-      XCTAssertFalse(sheet.contains(word), "\(word): \(sheet)")
+    for word in [
+      "PDF", "whole page", "search the page", "selects and scrolls", "any text the page",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }
 
-    XCTAssertEqual(ControllerPermission.paneCapture.edition, 1)
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.paneCapture.edition, 2)
     XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("pane-capture"))
+    for older in [0, 1] {
+      XCTAssertNotEqual(
+        ControllerPermission(.paneCapture, edition: older), ControllerPermission.paneCapture,
+        "an approval at edition \(older) is another permission")
+    }
+  }
+
+  /// Catches a navigation sheet that hides the page settings it now grants. It names the user
+  /// agent, which every site the tab loads sees, the zoom, and print media. The kind is at edition
+  /// 1, so an approval made at edition 0 asks again.
+  func testTheBrowserNavigationSheetNamesThePageSettingsItNowCovers() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNavigation]))
+
+    for word in ["network access signed in as you", "user agent", "zoom", "print media"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 1)
     XCTAssertNotEqual(
-      ControllerPermission(.paneCapture, edition: 0), ControllerPermission.paneCapture,
+      ControllerPermission(.browserNavigation, edition: 0), ControllerPermission.browserNavigation,
       "an approval at edition 0 is another permission")
   }
 

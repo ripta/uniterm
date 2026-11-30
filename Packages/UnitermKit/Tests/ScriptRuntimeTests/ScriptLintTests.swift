@@ -378,6 +378,18 @@ final class ScriptLintTests: XCTestCase {
           + "(browser/each-event r (fn [e] :stop))\n",
         kinds: [], fragments: []),
       Case(
+        name: "the result and page helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def h (browser/pdf t))\n"
+          + "(browser/await-bytes r h 1000)\n(browser/find-text t \"x\")\n"
+          + "(browser/await-find r h 1000)\n"
+          + "(browser/page-settings t :zoom 2)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a page helper, undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/pdf t)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/pdf needs pane-control"]),
+      Case(
         name: "the event helpers, undeclared",
         source: "(declare-permissions)\n(import uniterm/browser)\n(browser/wait-for r \"x\" 1)\n",
         kinds: [.undeclaredPower], fragments: ["browser/wait-for needs pane-control"]),

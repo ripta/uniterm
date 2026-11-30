@@ -276,8 +276,11 @@ final class ControllerDescriptorTests: XCTestCase {
   }
 
   /// Catches an edition table that drops a kind or moves a kind it should not. Browser read,
-  /// browser script, and pane capture are at edition 1, since page events joined the first, running
-  /// script joined the second, and the capture calls joined the third. Every other kind is at edition 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
+  /// browser script, and browser navigation are at edition 1, since page events joined the first,
+  /// running script joined the second, and page settings joined the third. Pane capture is at
+  /// edition 2, since the capture calls joined it and PDF output and find in page joined it next.
+  /// Every other kind is at edition 0, since none has gained a part yet, and a kind the table lacks
+  /// reads as unknown.
   func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
     XCTAssertEqual(
@@ -291,7 +294,8 @@ final class ControllerDescriptorTests: XCTestCase {
     for kind in ControllerPermissionEditions.current.kinds {
       XCTAssertEqual(
         ControllerPermissionEditions.current.edition(of: kind),
-        ["browser-read", "browser-script", "pane-capture"].contains(kind) ? 1 : 0, kind)
+        ["browser-read", "browser-script", "browser-navigation"].contains(kind)
+          ? 1 : (kind == "pane-capture" ? 2 : 0), kind)
     }
 
     XCTAssertNil(ControllerPermissionEditions.current.edition(of: "path-reading"))

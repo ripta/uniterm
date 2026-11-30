@@ -81,6 +81,15 @@ extension BrowserApplet: AppletCommandHandling {
     case "answer-dialog":
       return try answerDialog(command)
 
+    case "pdf":
+      return try pdf(command)
+
+    case "find":
+      return try find(command)
+
+    case "set-page-settings":
+      return try setPageSettings(command)
+
     case "inject-script":
       return try injectScript(command)
 
@@ -407,7 +416,7 @@ extension BrowserApplet: AppletCommandHandling {
             required: false),
         ]),
         example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
-        requires: .browserRead, orAny: [.browserScript], capability: "browser/events"),
+        requires: .browserRead, orAny: [.browserScript, .paneCapture], capability: "browser/events"),
       AppletMessageSchema(
         name: "list-frames",
         summary:
@@ -481,6 +490,38 @@ extension BrowserApplet: AppletCommandHandling {
         arguments: AppletObjectSchema(["injection": .init(.string(maxBytes: 32))]),
         example: .object(["injection": .string("i1")]),
         requires: .browserScript, capability: "browser/inject-script"),
+      AppletMessageSchema(
+        name: "pdf",
+        summary:
+          "Writes the whole page of a tab this controller opened as one PDF page, and answers at once with a handle. The document is read under the handle with read-result, after a capture-finished event names it, as raw bytes in chunks. A page that waits on a dialog of its own is refused, and a result over the per-result or per-run byte cap reads as an error. The PDF shows everything the page shows, signed in as the user.",
+        example: .object([:]), requires: .paneCapture, capability: "browser/pdf"),
+      AppletMessageSchema(
+        name: "find",
+        summary:
+          "Looks for text in the page of a tab this controller opened, and answers at once with a handle. Its result, whether a match was found, is read under the handle with read-result, after a capture-finished event names it. A match is selected in the page and scrolled into view, so find changes what the tab shows. Repeated finds reveal any text the page holds.",
+        arguments: AppletObjectSchema([
+          "text": .init(.string(maxBytes: 1024)),
+          "case-sensitive": .init(.boolean, required: false),
+          "backwards": .init(.boolean, required: false),
+          "wraps": .init(.boolean, required: false),
+        ]),
+        example: .object(["text": .string("needle")]), requires: .paneCapture,
+        capability: "browser/find"),
+      AppletMessageSchema(
+        name: "set-page-settings",
+        summary:
+          "Changes how a tab this controller opened identifies itself and renders: its user agent, its page zoom, and whether it matches print media. Name at least one. An empty user agent restores the browser's own. The settings last until the run ends or the grant is revoked, never reach the saved layout, and apply to loads that start after the reply. Answers with the settings now in force.",
+        arguments: AppletObjectSchema([
+          "user-agent": .init(.string(maxBytes: PageSettings.userAgentBytes), required: false),
+          "zoom": .init(
+            .number(
+              minimum: PageSettings.zoomRange.lowerBound, maximum: PageSettings.zoomRange.upperBound
+            ),
+            required: false),
+          "print-media": .init(.boolean, required: false),
+        ]),
+        example: .object(["zoom": .number(1.5)]), requires: .browserNavigation,
+        capability: "browser/page-settings"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

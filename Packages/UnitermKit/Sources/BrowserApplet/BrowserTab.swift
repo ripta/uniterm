@@ -395,9 +395,31 @@ final class BrowserTab: NSObject {
       delegate?.tab(self, historyButton: button)
     }
 
+    if !pageSettings.isDefault { pageSettings.apply(to: view) }
+
     observe(view)
 
     return view
+  }
+
+  /// The settings a controller gave this tab's page. A web view built while they hold carries them.
+  private(set) var pageSettings = PageSettings.default
+
+  /// Called as a run-end rebuild begins, so a test can see which settings the tab held then.
+  var willRebuild: (@MainActor () -> Void)?
+
+  func setPageSettings(_ settings: PageSettings) {
+    pageSettings = settings
+
+    if let current { settings.apply(to: current) }
+  }
+
+  /// Returns the page to the browser's own user agent, size, and media type. It also restores the
+  /// view that is on screen, which a run's end spares when it holds unsent input.
+  func resetPageSettings() {
+    guard !pageSettings.isDefault else { return }
+
+    setPageSettings(.default)
   }
 
   func record(_ kind: BrowserEventKind, _ fields: [String: JSONValue] = [:]) {
@@ -542,6 +564,7 @@ final class BrowserTab: NSObject {
   func rebuildAfterRun() {
     guard !isClosed else { return }
 
+    willRebuild?()
     endHungProcess()
     scripts.removeInjections()
     clearScripted()

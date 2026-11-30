@@ -23,7 +23,9 @@ extension BrowserApplet {
 
   /// A grant's run ended, or the pane's control moved on, so every grant's did. `caller` is nil for
   /// the second. The run's injections go first, so a fresh document runs none of them, and its
-  /// results and its record of workers end. Then each scripted tab is rebuilt or marked.
+  /// results and its record of workers end. Every ended tab gets its user agent, zoom, and media
+  /// type back, since a tab that is spared or never scripted keeps its web view. Then each scripted
+  /// tab is rebuilt or marked.
   func endRun(of caller: AppletCaller?) {
     let ended = tabs(endedBy: caller)
 
@@ -37,6 +39,8 @@ extension BrowserApplet {
 
       for owner in Set(tabOwners.values).union(popupOwners.values) { endWorkers(of: owner) }
     }
+
+    for tab in ended { tab.resetPageSettings() }
 
     for tab in ended where tab.scriptedThisRun {
       popupOwners[tab.id] = nil

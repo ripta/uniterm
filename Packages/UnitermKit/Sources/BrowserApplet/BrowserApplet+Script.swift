@@ -333,6 +333,7 @@ extension BrowserApplet {
     try results.discard(handle, by: command.caller)
 
     resultPowers[handle] = nil
+    pendingOutputs[handle] = nil
 
     return .immediate(.object([:]))
   }
@@ -358,6 +359,7 @@ extension BrowserApplet {
     }
 
     resultPowers = resultPowers.filter { results.holds($0.key) }
+    pendingOutputs = pendingOutputs.filter { results.holds($0.key) }
   }
 
   // MARK: Injections

@@ -759,7 +759,7 @@ final class ScriptBrowserJanetTests: XCTestCase {
       case "capabilities":
         return .value(self.available)
 
-      case "run-script":
+      case "run-script", "pdf", "find":
         guard model.held.count < cap else {
           return .failure(.busy, "the tab holds its most handles")
         }
@@ -863,5 +863,186 @@ final class ScriptBrowserJanetTests: XCTestCase {
       """, host: host, interruptingFrom: "next-events", model: model)
 
     XCTAssertEqual(model.held, ["h1"], "an earlier form's handle was freed")
+  }
+
+  // MARK: Capture and page settings
+
+  private func fields(_ json: String?) -> NSDictionary? {
+    json.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary }
+  }
+
+  private func lastArguments(_ host: Host, of command: String) -> String? {
+    host.calls.reversed().compactMap { call -> String? in
+      if case .sendCommand(_, _, _, let name, let arguments) = call, name == command {
+        return arguments
+      }
+
+      return nil
+    }.first
+  }
+
+  /// Catches a find handle that cannot be waited for, since only run-script's finished event is
+  /// named. A capture-finished event for the handle ends await-find's wait, and the answer parses
+  /// as one form.
+  func testAwaitFindTakesAFindHandleThroughACaptureFinishedEvent() {
+    let host = resultHost(
+      text: #"{"match-found" true}"#,
+      events: [
+        event(
+          "capture-finished", 1,
+          ["handle": .string("h1"), "size": .integer(20), "error": .bool(false)])
+      ], kinds: ["capture-finished"])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def value (browser/await-find reader "h1" 5000))
+      (assert (= (value "match-found") true))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches a PDF read through the parser, which refuses it, or one cut by a parse. Await-bytes
+  /// returns every byte as a string with no parse, for text that is no Janet form, and discards the
+  /// handle.
+  func testAwaitBytesReturnsTheRawBytesUnparsedAndDiscardsTheHandle() {
+    let document = "%PDF-1.4 (1 2 ] unbalanced"
+    let host = resultHost(
+      text: document,
+      events: [
+        event(
+          "capture-finished", 1,
+          [
+            "handle": .string("h1"), "size": .integer(UInt64(document.utf8.count)),
+            "error": .bool(false),
+          ])
+      ], kinds: ["capture-finished"])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def bytes (browser/await-bytes reader "h1" 5000))
+      (assert (string? bytes))
+      (assert (= bytes "%PDF-1.4 (1 2 ] unbalanced"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches a wait on the wrong finished event. Each helper needs the event its handle's command
+  /// ends with, so a controller that cannot see it fails at once with :hidden-kind, not at the
+  /// deadline. A browser-script-only controller awaiting a PDF or a find, and a pane-capture-only
+  /// one awaiting a script, each fail fast and discard the handle.
+  func testEachAwaitHelperFailsAtOnceWhenItsFinishedEventIsHidden() {
+    for (helper, kinds) in [
+      ("await-bytes", ["script-finished"]), ("await-find", ["script-finished"]),
+      ("await-result", ["capture-finished"]),
+    ] {
+      let host = resultHost(text: "", kinds: kinds)
+      let outcome = run(
+        """
+        (def reader (browser/events "pane-7" "tab-3"))
+        (def [ok failure] (protect (browser/\(helper) reader "h1" 60000)))
+        (assert (not ok))
+        (assert (= (failure :kind) :hidden-kind) (string "kind " (failure :kind)))
+        """, host: host)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, "\(helper): \(outcome.text)")
+      XCTAssertEqual(commands(host).last, "discard-result", helper)
+    }
+  }
+
+  /// Catches a failed find raised as a script failure. It is a :capture failure that carries the
+  /// error, as a failed PDF is.
+  func testAwaitFindRaisesACaptureFailureForAFailedFind() {
+    let host = resultHost(
+      text: "",
+      events: [
+        event(
+          "capture-finished", 1,
+          ["handle": .string("h1"), "size": .integer(0), "error": .bool(true)])
+      ], kinds: ["capture-finished"],
+      readError: .record(["kind": .string("failed"), "message": .string("no page")]))
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-find reader "h1" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :capture) (string "kind " (failure :kind)))
+      (assert (= ((failure :error) :message) "no page"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches a failed PDF raised as a script failure. It is a :capture failure that carries the
+  /// error, and the handle is still discarded.
+  func testAwaitBytesRaisesACaptureFailureWithTheError() {
+    let host = resultHost(
+      text: "", kinds: ["capture-finished"],
+      readError: .record(["kind": .string("failed"), "message": .string("no page")]))
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-bytes reader "h1" 0)))
+      (assert (not ok))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches helpers that send the wrong command or body. Pdf sends an empty body, find-text names
+  /// its text and only the flags given, and page-settings names only what was given and returns
+  /// what the app answered.
+  func testPdfFindTextAndPageSettingsSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand(_, _, _, let command, _) = call else { return .value(.null) }
+
+      switch command {
+      case "pdf", "find": return .value(.record(["handle": .string("h9")]))
+      case "set-page-settings": return .value(.record(["zoom": .number(1.5)]))
+      default: return .value(.record([:]))
+      }
+    }
+    let outcome = run(
+      """
+      (assert (= (browser/pdf "tab-3") "h9"))
+      (assert (= (browser/find-text "tab-3" "needle" :case-sensitive true) "h9"))
+      (def settings (browser/page-settings "tab-3" :zoom 1.5 :print-media true))
+      (assert (= (settings :zoom) 1.5))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(lastArguments(host, of: "pdf"), "{}")
+    XCTAssertEqual(
+      fields(lastArguments(host, of: "find")), ["text": "needle", "case-sensitive": true])
+    XCTAssertEqual(
+      fields(lastArguments(host, of: "set-page-settings")), ["zoom": 1.5, "print-media": true])
+  }
+
+  /// Catches a PDF or find handle left behind by an interrupt, which the shim frees for run-script.
+  /// Twenty forms that make one and are cut short leave none and never reach the tab's cap.
+  func testAnInterruptedPdfOrFindLeavesNoHandle() {
+    let model = HandleHost()
+    let host = handleHost(model)
+
+    for index in 0..<20 {
+      let call =
+        index.isMultiple(of: 2) ? "(browser/pdf \"tab-3\")" : "(browser/find-text \"tab-3\" \"x\")"
+      let outcome = run(
+        """
+        (import uniterm)
+        (def handle \(call))
+        (uniterm/send-command "tab-3" :browser [0 0] :next-events {:cursor 0 :timeout-ms 10})
+        """, host: host, interruptingFrom: "next-events", model: model)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, "run \(index): \(outcome.text)")
+    }
+
+    XCTAssertTrue(model.held.isEmpty, "\(model.held)")
+    XCTAssertEqual(model.discards.count, 20)
   }
 }

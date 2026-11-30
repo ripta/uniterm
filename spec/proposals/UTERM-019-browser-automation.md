@@ -119,7 +119,8 @@ caller as an error.
 Decision: each controller tab keeps a bounded buffer of page events. A script reads it with a cursor.
 
 - The events are navigation started, committed, finished, and failed, plus server redirect, web content process
-  terminated, dialog opened, frame appeared, per "Frames", and script finished, per "Commands that wait".
+  terminated, dialog opened, frame appeared, per "Frames", script finished, per "Commands that wait", and capture
+  finished, per "Large results".
 - A next-events command takes a tab, a cursor, and a timeout. It replies when events past the cursor exist or the
   timeout passes. The reply carries the events, the new cursor, and how many events were dropped since the cursor.
   With no cursor it answers at once with the buffer's newest position and no events, so a reader starts from now. The
@@ -649,13 +650,15 @@ explicit reader value the script holds. (autonomous)
   refused by name, so an old script never gets a new shape under an old name.
 - `wait-for` takes a reader, an event kind, and a deadline. `each-event` takes a reader, a handler, and a stop rule.
   `await-result` takes a reader, a handle, and a deadline. It waits for the handle's completion event, reads every
-  chunk, and returns the whole value. `capabilities` returns the available set, and reads `:bad-argument` as empty.
+  chunk, and returns the whole value. `await-bytes` does the same for a PDF and returns its bytes with no parsing,
+  and `await-find` for a find. `pdf`, `find-text`, and `page-settings` send their commands. `capabilities` returns the available set, and reads
+  `:bad-argument` as empty.
 - Events a helper passes over stay queued in the reader. No helper consumes another's events.
 - A dialog opened during any wait goes to an `:on-dialog` handler. With no handler, the helper raises a structured
   error carrying the dialog. A dialog is never skipped.
 - Every wait has a deadline, and loops next-events under its maximum timeout. A deadline is milliseconds. `wait-for`
   takes the kind as a string, since an event's kind reaches Janet as one. A failure is a struct of `:kind` and
-  `:message`, with `:timeout`, `:dropped`, `:dialog`, `:hidden-kind`, or `:unsupported` as the kind. `each-event` stops
+  `:message`, with `:timeout`, `:dropped`, `:dialog`, `:hidden-kind`, `:unsupported`, or `:capture` as the kind. `each-event` stops
   when its handler returns `:stop`, after the kind named by `:stop-on`, or at its deadline, and returns `:stopped` or
   `:deadline`. Amended 2026-11-29; see Decision Log.
 - Dropped events are always reported the same way: the helper raises a structured error that carries the dropped
@@ -1243,9 +1246,9 @@ Amended 2026-11-29; see Decision Log.
 
 ### M4: Capture and page settings
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 Builds no snapshot command. A viewport or full-page snapshot is UTERM-054's host capture, and UTERM-054 M2 builds the
 full-page route and its clamp.
@@ -1257,7 +1260,8 @@ full-page route and its clamp.
 - User agent, zoom, and print-media emulation apply to the tab and are never saved in the layout
 - At run end or revocation, user agent, zoom, and print media reset before any run-end rebuild
 - PDF output of an unselected tab either works or returns a structured error
-- PDF encoding happens off the main thread
+- WebKit renders and encodes a PDF off the main thread, in its web content process, and the app only checks the
+  document's header and holds the bytes it was handed. Amended 2026-11-29; see Decision Log.
 - Find in page returns a handle, and its match result arrives under it. The check records whether find moves the scroll
   position or shows a highlight
 - Browser navigation moves to edition 1 with user agent, zoom, and print-media emulation. Pane capture moves to edition
@@ -1266,6 +1270,50 @@ full-page route and its clamp.
   see Decision Log.
 - The capabilities command reports `browser/pdf`, `browser/find`, and `browser/page-settings` once their commands work,
   and no name before.
+
+**As built:**
+
+- Three commands join the browser schema in place at 0.0. `pdf` and `find` need pane capture. `set-page-settings` needs
+  browser navigation. Each answers at once, `pdf` and `find` with a handle. The handle is reserved in M3's result store,
+  so it counts toward the tab's 16 handles and the per-result and per-run byte caps, and run end, revocation, and tab
+  close free it. A result over a cap is read as an error that names the cap, and its event says it failed. The result
+  is read with M3's `read-result` under pane capture alone, in the form the caller reads. The bytes of a PDF are
+  raw, and a find's answer is `{match-found: bool}`, in Janet notation for a script and JSON for a driver.
+- A `capture-finished` event names the handle, the command, the byte size, and whether it failed. Pane capture gates it,
+  and `next-events` now accepts pane capture alone, so a controller with no browser read or script can wait for its
+  PDF. Each await helper waits for the one event its handle ends with, and fails at once with `:hidden-kind` when the
+  program cannot see it. New helpers are `pdf`, `find-text`, `await-bytes`, `await-find`, and `page-settings`. A failed
+  PDF or find raises `:capture`. The find helper is not named `find`, since that shadows a core function. A helper's handle is guarded
+  as `run-script`'s is, so an interrupt frees it.
+- A PDF covers the whole page. WebKit's default rect is the view's bounds, so the PDF takes the content size from the
+  capture world, as UTERM-054's full-page route does, and asks for a rect of that size. A very large page is refused by
+  the byte caps after WebKit wrote it, since no pixel clamp applies to a vector document.
+- WebKit renders the PDF in its web content process, so the app has no encoding step to move off the main thread. The
+  check is amended to say so. The app checks the `%PDF-` header and stores the bytes as handed.
+- A page that waits on a dialog of its own refuses `pdf` and `find` with `failed`, as a capture refuses a blocked page.
+  A page process that ends fails a handle still waiting, with `interrupted`, since WebKit may never complete the call.
+  A call on a tab that has loaded nothing is refused with `failed`.
+- A PDF and a find of a tab that is not selected work. The test hosts the pane in a window, opens a second tab, and
+  reads both from the first. WebKit completes both for a web view that is not on screen.
+- Find moves the page. A match is selected in the page, which is the highlight, and is scrolled into view. A test
+  records both: the scroll position goes from 0 past 3000 points and the selection holds the match. A miss changes
+  neither. The command's description, the review text, and `docs/scripting.md` say so. WebKit has no public call to clear
+  the selection, so none is built. Find under the pane capture power therefore changes what the tab shows, which
+  "Full-page snapshot" rejected for scroll-and-stitch. It is left as the proposal decided it, with the review text
+  naming it, and flagged for the user.
+- Page settings live on the tab. The user agent, zoom, and print media apply to the web view on screen and to every web
+  view the tab builds while the run lives, such as after a content process loss. They are never in the description,
+  and a pane rebuilt from one has a tab with the browser's own. Run end and revocation restore every ended tab before
+  any rebuild, since a tab that was only given settings, and a tab a run's end spares, keep their web view. A fresh web
+  view after a rebuild carries none. A user agent must be printable ASCII with no line break, so it cannot add a header.
+- Browser navigation is at edition 1 and pane capture at edition 2. Each sheet and display text names its new part, so
+  an approval at an earlier edition asks again. The pane capture sheet says a find reveals any text the page holds.
+- The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for
+  the sheets and the controller path. No UI test shows the sheets with the new text, a PDF, or a find, so none was seen
+  on screen.
+- `docs/scripting.md` had no section for the `uniterm/browser` module from M1 to M3. This milestone adds one for the new
+  calls only. The earlier helpers are documented in their docstrings.
+- See the Decision Log entry of 2026-11-29 from M4 for the amendments.
 
 ### M5: Cookies
 
@@ -1777,6 +1825,37 @@ Amended 2026-11-27; see Decision Log.
     navigation cannot do. A page-world run there now returns a primitive and refuses an object, and the message names
     the ways out. Before, such a run was refused whatever its result. Returning an object there would mean trusting
     page globals or handing WebKit a page object, so the object result stays refused. (autonomous, addition)
+
+- 2026-11-29: From M4. (autonomous)
+  - Amended M4's check "PDF encoding happens off the main thread". WebKit renders and encodes a PDF in its web content
+    process and hands the finished document back, so the app has no encoding step to run elsewhere. The check now says
+    that, and the app's own part is a header check and a store of the bytes. No test can show WebKit's process, so
+    none pins it. (autonomous)
+  - Amended "Page events". Its list of events named no event for a finished PDF or find. M4 adds `capture-finished`,
+    with the handle, the command, the byte size, and whether it failed. Pane capture gates it, as "Large results" says
+    each command's permission gates its event. Next-events takes pane capture too, so a controller with no read or
+    script can wait for its PDF. The text said "script finished, per Commands that wait" alone. (autonomous, addition)
+  - Amended "Helper names". It listed `capabilities`, `await-result`, and the event helpers. M4 adds `await-bytes`,
+    `await-find`, `pdf`, `find-text`, and `page-settings`. `await-result` stays for run-script handles, and each of the
+    others waits for `capture-finished`. A failure of a PDF or a find raises the new failure kind `:capture`, which the
+    list of failure kinds now names. The find helper is `find-text`, since a helper named `find` would shadow a core
+    function the module uses. (autonomous, addition)
+  - Choices the text left open. The commands are `pdf`, `find`, and one `set-page-settings` that takes any of
+    `user-agent`, `zoom`, and `print-media`, and needs at least one. Zoom runs from 0.25 to 5. A user agent is printable
+    ASCII up to 512 bytes, and an empty one restores the browser's own. Find takes `text` up to 1024 bytes, and the
+    flags `case-sensitive`, `backwards`, and `wraps`, which is true unless given. Its answer is `match-found`. A PDF
+    takes the content size from the capture world and asks WebKit for a rect that size, since the default rect is the
+    view's bounds. A page waiting on its own dialog refuses both calls, as a capture does. (autonomous, addition)
+  - Find changes the page: a match is selected and scrolled to. The check asked that this be recorded, and the as built
+    block records it. "Full-page snapshot" rejected scroll-and-stitch because it moves the page under the capture
+    power, and find under the same power moves it too. The decision that find sits under pane capture is the user's,
+    in "Widened browser read and browser navigation", so it stands. The review text names the selection and the
+    scroll. (autonomous)
+  - Honored "Widened browser read and browser navigation", which the user decided. Browser navigation moved to edition 1
+    with page settings, and pane capture to edition 2 with PDF output and find, each with a sheet and display text that
+    name only what this build grants, so an approval at an earlier edition asks again. The Pending override lines on
+    that decision stand. The first would have left browser navigation at edition 0 with page settings already named in
+    its sheet, so M4 would not ask again. This build follows the decision's text. (autonomous)
 
 ## References
 

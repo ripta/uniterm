@@ -152,3 +152,34 @@ first `layout`.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
   length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
   `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
+
+## Browser PDF, Find, and Page Settings
+
+These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` module's helpers
+for them. The module's other helpers are described in their docstrings.
+
+| Command             | Needs                              | Helper                               | Answers                                 |
+| ------------------- | ---------------------------------- | ------------------------------------ | --------------------------------------- |
+| `pdf`               | Pane control, `pane-capture`       | `(browser/pdf tab)`                  | A handle                                |
+| `find`              | Pane control, `pane-capture`       | `(browser/find-text tab text ...)`   | A handle                                |
+| `set-page-settings` | Pane control, `browser-navigation` | `(browser/page-settings tab ...)`    | The settings now in force               |
+
+- `pdf` writes the whole page as one PDF page. `find` looks for text and answers whether a match was found. Each
+  answers at once with a handle. The result is read under it with `read-result`, and a `capture-finished` event names
+  the handle with its byte size. `capture-finished` is visible to a program that holds `pane-capture`, so a program with
+  no browser read or script can call `next-events` for it.
+- `(browser/await-find reader handle deadline)` takes a find handle and returns `{"match-found" true}` or
+  `{"match-found" false}`. `(browser/await-bytes reader handle deadline)` takes a PDF handle and returns the document's
+  bytes as a string, with no parsing. Each waits for `capture-finished`, raises `:hidden-kind` at once when the program
+  cannot see it, and raises `:capture` with the error when the call failed. Both discard the handle on every way out.
+  `await-result` stays for `run-script` handles.
+- A PDF or find handle counts toward the tab's 16 handles and the per-result and per-run byte caps. A result over a cap
+  reads as an error. Pane close, the program's end, and its revocation free the handle.
+- A page that waits on a dialog of its own refuses both calls with `failed`, since WebKit answers only after the
+  dialog is answered. A page process that ends fails a handle still waiting on it.
+- `find` selects the match in the page and scrolls it into view, so it changes what the tab shows. A tab that is not
+  selected is searched too. Repeated finds reveal any text the page holds, which the permission's sheet says.
+- `set-page-settings` names at least one of `user-agent` (printable ASCII, up to 512 bytes, empty to restore the
+  browser's own), `zoom` (0.25 to 5), and `print-media` (true to match print media queries). The settings apply to
+  loads that start after the reply. They are never saved in the layout, and the run's end or a revocation restores the
+  browser's own, before any rebuild of the tab.

@@ -217,7 +217,7 @@ final class BrowserWindowTests: XCTestCase {
   /// edition holds no power here.
   func testAPermissionHeldAtAnotherEditionUnlocksNoCommand() {
     let other: Set<ControllerPermission> = [
-      ControllerPermission(.browserNavigation, edition: 1),
+      ControllerPermission(.browserNavigation, edition: 0),
       ControllerPermission(.browserRead, edition: 0),
     ]
 
@@ -247,7 +247,7 @@ final class BrowserWindowTests: XCTestCase {
       Set(names.keys),
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
-        "browser/dialogs",
+        "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
       ])
     XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
     XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")

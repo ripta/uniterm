@@ -265,7 +265,7 @@ extension ControllerPermission {
     case .browserNavigation:
       text =
         "Open and navigate browser tabs, with network access signed in as you, whatever its "
-        + "sandbox allows"
+        + "sandbox allows, and change those tabs' user agent, zoom, and print-media rendering"
 
     case .browserRead:
       text = "Read the addresses and titles of the browser tabs it opened"
@@ -286,7 +286,8 @@ extension ControllerPermission {
     case .paneCapture:
       text =
         "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
-        + "the output of earlier commands, and a file of yours only where it may read that file"
+        + "the output of earlier commands, and a file of yours only where it may read that file. "
+        + "Also write a browser tab it opened as a PDF, and find text in it"
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"

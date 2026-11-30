@@ -13,6 +13,6 @@ public enum BrowserCapabilities {
   /// The set the browser reports. A name joins it in the milestone whose command makes it work.
   public static let shipped = AppletCapabilitySet([
     "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
-    "browser/dialogs",
+    "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
   ])
 }

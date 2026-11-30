@@ -498,8 +498,8 @@ final class BrowserRemoteTests: XCTestCase {
 
   // MARK: Capabilities
 
-  /// Every name this proposal lists. This build implements none yet, so a test that needs a
-  /// reported set injects some, and the key-fit check reads all of them.
+  /// Every name this proposal lists. The key-fit check reads all of them, and a test that needs a
+  /// name this build lacks injects it.
   private static let proposedNames: Set<String> = [
     "browser/events", "browser/run-script", "browser/inject-script", "browser/frames",
     "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
@@ -533,7 +533,7 @@ final class BrowserRemoteTests: XCTestCase {
       try available(result),
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
-        "browser/dialogs",
+        "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
       ], "the names of the commands this build has")
     XCTAssertEqual(
       harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
@@ -934,7 +934,7 @@ final class BrowserRemoteTests: XCTestCase {
       [
         "open", "navigate", "reload", "back", "forward", "select", "read", "next-events",
         "list-frames", "run-script", "read-result", "discard-result", "answer-dialog",
-        "inject-script", "remove-injection", "capabilities",
+        "inject-script", "remove-injection", "pdf", "find", "set-page-settings", "capabilities",
       ])
 
     for command in schema.commands {
@@ -948,6 +948,8 @@ final class BrowserRemoteTests: XCTestCase {
         XCTAssertEqual(
           command.permission == .browserRead,
           ["read", "next-events", "list-frames"].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .paneCapture, ["pdf", "find"].contains(command.name), command.name)
         XCTAssertEqual(
           command.permission == .browserScript,
           [

@@ -138,6 +138,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// script, and a later kind of work names its own.
   var resultPowers: [String: AppletCommandPermission] = [:]
 
+  /// The PDFs and finds still waiting on WebKit, with the tab each runs in. A page process that
+  /// ends fails them, since WebKit may never complete a call to it.
+  var pendingOutputs: [String: (tab: AppletTabID, command: String)] = [:]
+
   /// The page events of the tabs controllers opened, and the next-events calls waiting on them.
   private(set) lazy var eventHub = BrowserEventHub(
     limits: services.eventLimits, scheduler: services.waitScheduler)
@@ -1106,6 +1110,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   func tab(_ tab: BrowserTab, recorded kind: BrowserEventKind, fields: [String: JSONValue]) {
     eventHub.record(kind, fields, on: tab.id)
+
+    if kind == .contentProcessTerminated { failPendingOutputs(on: tab.id) }
   }
 
   func tab(_ tab: BrowserTab, scriptedDocumentLoadedFrom host: String) {

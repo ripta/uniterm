@@ -209,7 +209,8 @@ enum ControllerReviewText {
   /// the controller's own sandbox does not limit what a page it opens can reach.
   static let navigationIsNetworkAccess =
     "Browser navigation is network access signed in as you. It reaches whatever the browser can, "
-    + "whatever this controller's own sandbox allows."
+    + "whatever this controller's own sandbox allows. It can also change a tab's user agent, which "
+    + "every site it loads there sees, its zoom, and whether the page renders as print media."
 
   /// What a review that asks for browser read says. An address can carry a token. The page events
   /// carry the addresses of loads and frames, and the origins of the frames a page embeds.
@@ -233,7 +234,9 @@ enum ControllerReviewText {
   static let paneCaptureShowsPanes =
     "Pane capture takes an image of what a pane or tab it controls shows. An image of the tab it "
     + "runs in shows everything visible there, including the output of earlier commands. Any other "
-    + "tab must be one it opened. It never shows a file of yours outside the paths it may read."
+    + "tab must be one it opened. It never shows a file of yours outside the paths it may read. In "
+    + "a browser tab it opened it can also write the whole page as a PDF, and search the page for "
+    + "text, which selects and scrolls to a match. Searches reveal any text the page holds."
 
   /// What a review that asks for browser input or browser cookies says
   /// in a build with no command that uses it. The sheet names no power the build lacks, so an
