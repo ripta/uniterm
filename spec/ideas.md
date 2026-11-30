@@ -602,6 +602,12 @@ UTERM-024's "Palette only" decision keeps controller commands out of the app's m
 surface, so the two do not conflict. UTERM-024 also keeps controller commands apart from the command registry, which
 suggests these items should stay apart too.
 
+Order: this comes after UTERM-024, and does not change it. A menu item would be one more place to invoke a UTERM-024
+command. The proposal for this idea would also own two changes UTERM-024 leaves out. One is declaring commands at run
+time, which UTERM-024 confines to the controller's file and UTERM-029 worked around. The other is where commands are
+live, since UTERM-024 makes them live only while one of the controller's panes has focus, and a menu bar item shows in
+every app. The proposal can be written now against UTERM-024 as accepted. Only its implementation waits on UTERM-024.
+
 Still open: whether menu items are controller commands shown in a second place, or a separate kind of item with its own
 power. Also open: whether an item may be installed once and outlive its script, such as one that launches a script each
 time it is chosen. Also open: how a row names the controller it came from, as UTERM-024 requires of palette rows, and how several
