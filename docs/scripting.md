@@ -287,7 +287,8 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
 
 The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and sound, which pages allow
 only after a user's act, are open to it. Input is not the only way to get a page's user activation on this build. A
-script that `run-script` runs carries it too.
+script that `run-script` runs carries it too. A test that drove `run-script` with `window.open` opened a pop-up
+tab.
 
 | Command     | Needs           | Helper                                              | Answers       |
 | ----------- | --------------- | --------------------------------------------------- | ------------- |
@@ -353,5 +354,5 @@ whose capability is missing is refused with `unsupported`, and the message names
   tried, since the inspector is off.
 - Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
   the controller.
-- The public `run-script` already carries user activation on this build, so `run-gesture-script` adds no power over it
-  here.
+- `run-script` carries user activation on this build. A test that drove it with `window.open` opened a pop-up tab, so
+  `run-gesture-script` adds no power over it here.

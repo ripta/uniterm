@@ -280,3 +280,42 @@ Commit: "Give controller tabs resource loads, gesture scripts, and device scale"
   loads after the run ends.
 - Fixed: the docs did not list `resource-loaded` under events, or say that a watched tab shares the run's event
   budget.
+
+## Final review
+
+The final review covered this run's five commits, and it was also the run's ADR review. Another session's commits on
+UTERM-075, UTERM-076, and ideas sit in the same range, and were left out. Commit: "Restore two kept UTERM-020
+decisions, and confirm the run-script activation bug".
+
+### Findings
+
+- Fixed (user's decision): M1 had reworded two decisions the user kept at the 2026-11-11 gate, "Web Inspector on a
+  controller tab" and "Effective target scope". Both are restored. Each now carries a `**Pending override:**` line
+  with the measured fact and the run's recommended wording, which awaits the user's answer. `proposals.py check`
+  reports the two pending overrides on an accepted proposal. That is expected until the user answers.
+- Fixed: the claim that `run-script` grants user activation rested on WebKit's public calls. A throwaway package test
+  then drove `run-script` itself with browser script alone, and a pop-up opened. The bug file now says it was
+  reproduced through `run-script`. The test was deleted, since it asserts the bug.
+- Fixed: a stale best-guess line said UTERM-020 does not edit UTERM-019, the `**Updated:**` header, and an overlong
+  line.
+- No code defect turned up. The final ADR check found no blocking conflict. Its advisory on ADR-14 P10 is met, since
+  browser input's edition bump makes older approvals ask again. No ADR file changed.
+
+### Checks
+
+- `make fmt-check` and `make check`: pass. No Swift changed in the fix round.
+- The full UI suite never ran in this run. A fourth `make test-app` at 04:08 timed out the same way, "Timed out while
+  enabling automation mode", before any test ran. CI runs it on the PR. Before then, run `make test-app` once by hand.
+  The classes most at risk are `BrowserUITests`, `BrowserRemoteUITests`, `BrowserPageUITests`, and
+  `ControllerRunUITests`, plus the controller review sheet tests, since M4 changed review text.
+
+## For the user
+
+- Pending overrides on two decisions you kept: "Web Inspector on a controller tab" and "Effective target scope". Each
+  records what M1 measured, and the wording the run recommends.
+- M5 through M9 wait for your decision. Neither inspector route bounds what page data reaches the app process. The
+  hidden bridge passes whole protocol results through the app, and its frontend enables its own domains at connect.
+  webinspectord refuses third-party debuggers. The proposal's "Fallback order" asks you what to defer or redesign.
+- `spec/bugs/20261130-run-script-grants-user-activation.md` needs a design call. Plain `run-script` grants user
+  activation, so `run-gesture-script` adds no power over it on this build.
+- The full UI suite has not run on this work.

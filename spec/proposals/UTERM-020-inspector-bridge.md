@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-11
-**Updated:** 2026-11-27
+**Updated:** 2026-11-30
 
 ## Dependencies
 
@@ -200,8 +200,12 @@ user's inspector and keep both if WebKit allows it.
 
 Decision: the user's inspector takes precedence. Opening it stops command admission to the hidden bridge, cleans up
 its debugger and network state, and invalidates its requests, result references, and subscriptions. Pending calls get
-a bridge-ended error. WebKit shows the user's window as the open happens, so the adapter cannot hold it. Admission
-stops when the window appears, and bounded cleanup follows. Amended 2026-11-30; see Decision Log.
+a bridge-ended error. The user inspector opens after bounded cleanup confirms the old session is no longer active.
+
+**Pending override:** M1 measured that WebKit shows the user's window as the open happens, so the adapter cannot hold
+it. Recommended wording: "WebKit shows the user's window as the open happens, so the adapter cannot hold it. Admission
+stops when the window appears, and bounded cleanup follows." The decision as written cannot be met. Recommended by the
+work-queue run. It awaits the user's answer.
 
 A failed cleanup shows a stopped/recovery state instead of claiming a safe handoff. It never automatically reloads or
 replays a form. The controller can reconnect only by an explicit command after the user's inspector closes. The host
@@ -297,10 +301,14 @@ effects. Raw parameters stay protocol-shaped; the adapter need not provide typed
 The router owns protocol request IDs and subscriptions. Nested Target and Worker messages are unwrapped and checked.
 Every referenced target must remain a live, owned descendant of the addressed tab. No page-created popup, other tab,
 global store administration, or unknown target is reachable. Enabling instrumentation or pausing on attachment also
-requires this check, for every command the adapter sends. The shipped frontend enables its own domains when it
-connects, before any adapter command. Those attach to the one page target the inspector was built for. Navigation,
-scheme, and native-handoff safeguards still apply through raw commands, as the rules every tab follows. Amended
-2026-11-30; see Decision Log.
+requires this check. Navigation, scheme, and native-handoff safeguards still apply through raw commands, as the rules
+every tab follows. Amended 2026-11-21; see Decision Log.
+
+**Pending override:** M1 measured that the shipped frontend enables its own domains when it connects, before any
+adapter command, so the adapter cannot gate that enabling. Recommended wording: "Enabling instrumentation or pausing on
+attachment also requires this check, for every command the adapter sends. The shipped frontend enables its own domains
+when it connects, before any adapter command. Those attach to the one page target the inspector was built for."
+Recommended by the work-queue run. It awaits the user's answer.
 
 Shared storage effects of ordinary page operations retain the browser's existing semantics. Tab ownership is not
 storage isolation. Raw permission cannot expand origin/storage authority beyond operations attributable to the tab.
@@ -627,10 +635,10 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
 Result: the four direct commands exist and each has a smoke driver. Resource-load observation, user-gesture
 evaluation, and device scale record a pass on macOS 26.7.3 (25G342) for arm64 and WebKit 21624.5.1.11.3. Timezone
 records a fail, so it stays off. The check "Script evaluation with a user gesture opens a pop-up that untrusted script
-cannot" is half met. The private call opens a pop-up with the gesture on and none with it off. Plain run-script opens one
-too, so a controller's script is not the untrusted script the check means. See
-`spec/bugs/20261130-run-script-grants-user-activation.md`. The inspector capabilities stay off for the ingress reason, as in M3. Decisions and
-reasons are in the Decision Log entry of 2026-11-30 for M4.
+cannot" is half met. The private call opens a pop-up with the gesture on and none with it off. Plain run-script opens
+one too, so a controller's script is not the untrusted script the check means. A throwaway test confirmed that
+through run-script itself. See `spec/bugs/20261130-run-script-grants-user-activation.md`. The inspector capabilities
+stay off for the ingress reason, as in M3. Decisions and reasons are in the Decision Log entry of 2026-11-30 for M4.
 
 - `watch-resource-loads`, `run-gesture-script`, `set-device-scale`, and `set-timezone` are the commands. Each names one
   capability, `browser/resource-loads`, `browser/gesture-script`, `browser/device-scale`, and `browser/timezone`. A
@@ -654,19 +662,21 @@ reasons are in the Decision Log entry of 2026-11-30 for M4.
   copies the result as run-script does, so `run-gesture-script` has no `arguments` field and does not await.
 - The gesture driver measured the public calls too. With `javaScriptCanOpenWindowsAutomatically` off, the public
   `evaluateJavaScript` and the public `callAsyncJavaScript` each open one window for a page's `window.open`. The
-  private call with the gesture off opens none, and with it on opens one. So run-script already carries user
-  activation on this build, and `run-gesture-script` adds no power over it here. It still needs browser input, as the
+  private call with the gesture off opens none, and with it on opens one. A throwaway package test then drove
+  `run-script` itself, with `window.open` on a controller tab that holds only browser script and the preference off.
+  It opened one pop-up tab, and the test was not kept. So run-script carries user activation on this build, and
+  `run-gesture-script` adds no power over it here. It still needs browser input, as the
   decision says.
 - Device scale reaches one view. A pop-up, another view, and a new view all start at the native scale. It survives a
   cross-origin navigation. The view that is rebuilt during a run takes it again, and the run's end clears it.
-- The timezone driver tested the process-pool route and it failed. A pool built with the override gives each view its own
-  zone, keeps it across navigation and process reuse, and leaves later user tabs on the system zone. A pop-up shares its
-  opener's pool and reported the opener's zone, so the override reaches a tab no controller owns. The override is also
-  read when a view is built, so it cannot reach a tab that exists without recreating it, which the decision forbids.
-  That second point follows from how the route works. The driver does not measure it, and its record detail says so.
-  The per-target protocol route was not tried, since the inspector is off for ingress. No app code builds a pool.
-  `set-timezone` stays in the schema and refuses as unsupported, naming `browser/timezone`, even when a test lists the
-  name. The module keeps the pool builder for the driver alone.
+- The timezone driver tested the process-pool route and it failed. A pool built with the override gives each view its
+  own zone, keeps it across navigation and process reuse, and leaves later user tabs on the system zone. A pop-up
+  shares its opener's pool and reported the opener's zone, so the override reaches a tab no controller owns. The
+  override is also read when a view is built, so it cannot reach a tab that exists without recreating it, which the
+  decision forbids. That second point follows from how the route works. The driver does not measure it, and its record
+  detail says so. The per-target protocol route was not tried, since the inspector is off for ingress. No app code
+  builds a pool. `set-timezone` stays in the schema and refuses as unsupported, naming `browser/timezone`, even when a
+  test lists the name. The module keeps the pool builder for the driver alone.
 - Permissions: `browser-network-read` and `browser-emulation` are new kinds at edition 0 with review and policy text.
   `browser-input` moved from edition 1 to 2, so an older approval asks again. The emulation text names device scale
   only, since timezone is off. See the Decision Log.
@@ -838,13 +848,13 @@ reasons are in the Decision Log entry of 2026-11-30 for M4.
   public script API raised it by about 28 MB. A command whose result was small raised it by about 0.1 MB, though the
   page built the same 16 MiB string. The adapter's own callbacks stayed under 1.4 KB, since the frontend sliced. Bulk
   results are off. The ruling needs bounded ingress, so it does not drop M2. M6 and M8 stop for a design decision.
-  Amended "Response bodies" from "M1 measures whether" to the measured result. Amended "Web Inspector on a controller
-  tab" from "The user inspector opens after bounded cleanup confirms the old session is no longer active". WebKit
-  shows the window as the open happens, and the adapter observes it, so admission stops first and cleanup follows.
-  Amended "Effective target scope" from "Enabling instrumentation or pausing on attachment also requires this check"
-  to say it covers every adapter command. The shipped frontend enables its own domains at connect, so the adapter
-  cannot gate those. Amended "Permissions" and the References entry from ADR-09 to ADR-14, since ADR-14 superseded
-  ADR-09. A stale-reference correction only. (autonomous)
+  Amended "Response bodies" from "M1 measures whether" to the measured result. Two kept decisions are not reworded.
+  "Web Inspector on a controller tab" says the user inspector opens after bounded cleanup confirms. WebKit shows the
+  window as the open happens, so the adapter cannot hold it. "Effective target scope" says enabling instrumentation
+  requires the check. The shipped frontend enables its own domains at connect, so the adapter cannot gate those. The
+  run recorded a `**Pending override:**` under each, with its recommended wording, and awaits the user's answer.
+  Amended "Permissions" and the References entry from ADR-09 to ADR-14, since ADR-14 superseded ADR-09. A
+  stale-reference correction only. (autonomous, override pending)
 - 2026-11-30: M2 result and the ruling's branch. The hidden bridge connected, but it failed the ruling's
   bounded-ingress condition, so the run counts it as failed. The remote-inspector route does not connect.
   `webinspectord` refuses the debugger service for want of
@@ -866,8 +876,8 @@ reasons are in the Decision Log entry of 2026-11-30 for M4.
      an always-on report would push navigation events out of the 256-event ring. The event kind is `resource-loaded`.
   2. User-gesture evaluation needs both `browser-script` and `browser-input`. The schema requires script, and the
      handler requires input. `browser-input` moved from edition 1 to 2 because its meaning grew by "run script with
-     your activation". UTERM-019 states edition 1 for that kind. This proposal does not edit UTERM-019, so its text
-     now trails the build.
+     your activation". UTERM-019 states edition 1 for that kind. UTERM-019's "Superseded in part by UTERM-020"
+     entry records the change.
   3. `browser-emulation` is a new kind at edition 0. Its consent and review text name device scale and omit timezone,
      since timezone is off. A later build that turns it on moves the edition.
   4. One command carries each capability, with the names `watch-resource-loads`, `run-gesture-script`,
@@ -878,8 +888,8 @@ reasons are in the Decision Log entry of 2026-11-30 for M4.
      route and is not measured. The protocol route was not tried, since the inspector is off. Per "Timezone scope" the
      capability is unavailable, no app code builds a pool, and nothing is recreated.
   6. The gesture driver found that the public `evaluateJavaScript` and `callAsyncJavaScript` both give a page user
-     activation on this build, so run-script already grants it. If the user wants gesture evaluation to mean more than
-     run-script, that is a design question. It is not decided here. The bug is filed as
+     activation on this build. A throwaway test drove `run-script` itself and it opened a pop-up too. If the user
+     wants gesture evaluation to mean more than run-script, that is a design question. It is not decided here. The bug is filed as
      `spec/bugs/20261130-run-script-grants-user-activation.md`.
 
 ## References

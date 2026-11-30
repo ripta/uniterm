@@ -1,8 +1,8 @@
 # A controller's run-script grants the page user activation without browser input
 
 **Status:** open
-**Validation:** measured with WebKit's public calls in UTERM-020 M4's smoke driver, on macOS 26.7.3 (25G342), WebKit
-21624.5.1.11.3. Not yet driven end to end through `run-script`.
+**Validation:** reproduced through `run-script` on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3. A throwaway package
+test did it, and UTERM-020 M4's smoke driver had measured the public WebKit calls first.
 
 ## Observed
 
@@ -12,9 +12,9 @@ powers activation unlocks. Browser script's text does not, so the user approves 
 
 ## Cause
 
-`run-script` evaluates through WebKit's public `callAsyncJavaScript` in
-`Packages/UnitermKit/Sources/BrowserApplet/BrowserTab.swift:678`. On this build, WebKit treats a script that the app
-evaluates through `callAsyncJavaScript` or `evaluateJavaScript` as running with user activation. UTERM-020 M4's
+`run-script` evaluates through WebKit's public `callAsyncJavaScript` in `BrowserTab.runScript`. On this build, WebKit
+treats a script that the app evaluates through `callAsyncJavaScript` or `evaluateJavaScript` as running with user
+activation. UTERM-020 M4's
 driver measured it with `javaScriptCanOpenWindowsAutomatically` off. A page's own `window.open` opened nothing. The
 same `window.open` from the public calls opened one window each.
 
@@ -26,7 +26,12 @@ evaluation with a user gesture under browser input. Both assume plain script eva
 1. Give a controller browser script only, and open a controller tab on a page with no click handlers.
 2. Send `run-script` with the source `window.open("https://example.com/")`.
 3. Expected, by UTERM-019: no window opens, as for the page's own script.
-4. Actual, by the M4 measurement: a pop-up opens.
+4. Actual: a pop-up opens.
+
+A throwaway package test ran these steps. It used the browser test harness and the controller driver with the powers
+navigation, read, and script. The tab's `javaScriptCanOpenWindowsAutomatically` was off, as the browser sets it. The
+test sent `run-script` with `window.open('/popup'); return 1`. The pane went from 2 tabs to 3. The test was not kept,
+since it asserts the bug.
 
 ## Fix
 

@@ -2,7 +2,7 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-020 M1-M9 | UTERM-019 M6 | Its Dependencies name UTERM-019 whole, including trusted input. M1 starts after UTERM-019 M1 |
+| UTERM-020 M1-M9 | UTERM-019 M6 | Its Dependencies name UTERM-019 whole, including trusted input. M1 starts after UTERM-019 M1. M1-M4 are done. M5-M9 wait for the user's decision, since neither inspector route bounds host ingress (Decision Log, 2026-11-30). Hold them until the user decides |
 | UTERM-032 M1-M2 | None | |
 | UTERM-034 M1 | UTERM-032 | M1 amends UTERM-032's input-file sections and moves its input-file mark onto the bytes the command reads |
 | UTERM-057 M1 | UTERM-034 M1 | Reuses the chunk messages UTERM-034 M1 builds. Its ScriptWire change lands in place at version 0, after UTERM-063 M2 |
