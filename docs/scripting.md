@@ -144,9 +144,8 @@ first `layout`.
 - An image shows only tabs the program opened and the tab it runs in. A pane capture also shows every title in the tab
   bar, so each of them must be the program's own. A refusal for this carries the reason `outside-tab-scope`.
 - An image shows a file of the user's only where the program's read scope holds the file. Otherwise the capture is
-  refused with `outside-read-scope`. A map the program may not read is captured without the file's pins and the pin
-  list's rows. It is still captured at the region the user chose, which after a file load is fitted to the file's pins,
-  so the image shows the file's extent.
+  refused with `outside-read-scope`. That includes a map that shows such a file, since the map's region is fitted to the
+  file's pins and shows the file's extent. A map with no file captures with the program's own pins.
 - A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
   reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the

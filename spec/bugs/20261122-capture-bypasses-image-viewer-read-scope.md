@@ -1,9 +1,9 @@
 # A program's pane capture can show an image the program may not read
 
-**Status:** open, partly fixed. The UTERM-054 M5 commit fixes the image, text, and data viewers and the map viewer's
-file layer, per UTERM-054's decision. One part of the map viewer stays open, below.
+**Status:** fixed. The UTERM-054 M5 commit fixes the image, text, and data viewers. "Refuse a program's map capture
+when the map shows a file it may not read" fixes the map viewer.
 **Found:** 2026-11-22, during the UTERM-055 critique
-**Estimate:** small to medium for the part still open; one design call. The user decides what a capture shows of a map region the file set, for a caller that may not read the file. The code change after that is local to the map viewer's capture.
+**Estimate:** done.
 
 ## Observed
 
@@ -79,3 +79,11 @@ fits the region to the file's pins, so the image shows where the file's pins lie
 carries the region, so the capture is the only way out. UTERM-054's decision does not settle the region. This needs the
 user's call. The options are refusing the capture, blanking the tiles, framing a region the file did not set, or
 keeping it and saying so in the review text and docs.
+
+## Fixed 2026-11-29
+
+The user chose on 2026-11-29 to refuse a map capture whenever the map shows a file the caller may not read, since the
+map's region is fitted to the file's pins and shows the file's extent. The map viewer now refuses with
+`outside-read-scope` before anything is drawn. A map with no file still captures with the program's own pins.
+`MapCaptureTests.testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer` failed with the guard
+disabled and passes with it.

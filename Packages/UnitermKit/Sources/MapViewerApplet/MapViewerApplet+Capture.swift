@@ -13,12 +13,11 @@ import AppletKit
 /// the failed-file box are ordinary subviews, so the pane's base image holds them. They are drawn
 /// again only where a marker sits under them, so a marker never covers them.
 ///
-/// A program whose read scope does not hold the map's file gets the map without the file layer.
-/// The file's markers are not drawn, and neither are the pin list and the box that explains a failed
-/// file, since both come from the file. The program's own pins are another layer, and show. The map's
-/// region is left as the user's view. After a file load it is fitted to the file's pins, so the image
-/// shows the file's extent. Whether a caller that may not read the file should get that region is an
-/// open question for the user.
+/// A program whose read scope does not hold the map's file is refused with `outsideReadScope`, before
+/// anything is drawn. Leaving out the file's markers, pin list, and failed-file box would not be
+/// enough, since the map's region is fitted to the file's pins after a load. The image would still
+/// show the file's extent. A map with no file, or one the caller may read, captures whole, with the
+/// program's own pins.
 ///
 /// A marker that fails to draw fails the capture, since an image without a pin is not the screen.
 ///
@@ -28,12 +27,10 @@ extension MapViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(tabs: publishedTabs) {
+    if let refusal = request.refusal(tabs: publishedTabs) ?? readRefusal(for: request) {
       completion(.failure(refusal))
       return
     }
-
-    let redacted = readRefusal(for: request) != nil
 
     guard tileFailure == nil else {
       completion(.failure(CaptureFailure(.tilesUnavailable)))
@@ -41,15 +38,11 @@ extension MapViewerApplet: PaneCapturing {
     }
 
     let root: NSView = request.target == .pane ? content : content.mapView
-    let result =
-      redacted
-      ? content.withoutFileDetails { draw(request, root: root, redacted: true) }
-      : draw(request, root: root, redacted: false)
 
-    completion(result)
+    completion(draw(request, root: root))
   }
 
-  private func draw(_ request: CaptureRequest, root: NSView, redacted: Bool) -> CaptureResult {
+  private func draw(_ request: CaptureRequest, root: NSView) -> CaptureResult {
     let isPane = request.target == .pane
     let scale = request.scale
     let base: CGImage
@@ -60,7 +53,7 @@ extension MapViewerApplet: PaneCapturing {
     }
 
     var layers = [ViewCapture.Layer(image: base, frame: root.bounds)]
-    let markers = content.visibleMarkers.filter { !redacted || !content.isFileMarker($0) }
+    let markers = content.visibleMarkers
 
     for marker in markers {
       switch ViewCapture.image(of: marker, scale: scale) {

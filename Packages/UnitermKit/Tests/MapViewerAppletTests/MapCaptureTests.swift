@@ -345,61 +345,66 @@ final class MapCaptureTests: XCTestCase {
     return applet
   }
 
-  /// Catches a program that sees the user's pins in a capture of a map whose file it may not read.
-  /// The capture leaves out the file layer and keeps the program's own pins. The user's own capture
-  /// and a program whose scope holds the file show both, so the check is about the scope.
-  func testAProgramThatMayNotReadTheMapsFileGetsItWithoutTheFilePinsAndWithItsOwn() async throws {
+  /// Catches a capture that shows the user's file to a program that may not read it. The map's region
+  /// is fitted to the file's pins, so any image of the map shows the file's extent. The capture is
+  /// refused before anything is drawn, for the tab and the pane alike. The user's own capture and a
+  /// program whose scope holds the file get both layers, so the check is about the scope.
+  func testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer() async throws {
     let applet = try await withTwoLayers()
     let red = ThemePalette.latte[.red]
     let blue = ThemePalette.latte[.blue]
     let held = try ReadScope(directories: ["/synthetic/user"])
     let other = try ReadScope(directories: ["/synthetic/elsewhere"])
 
-    func accents(_ caller: CaptureCaller, _ target: CaptureTarget) throws -> (red: Int, blue: Int) {
-      let image = try XCTUnwrap(
-        captureNow(applet, CaptureRequest(target: target, caller: caller, scale: 2))
-      ).get().image
-
-      return (count(in: image, near: red), count(in: image, near: blue))
+    func result(_ caller: CaptureCaller, _ target: CaptureTarget) throws -> CaptureResult {
+      try XCTUnwrap(captureNow(applet, CaptureRequest(target: target, caller: caller, scale: 2)))
     }
 
     for target in [CaptureTarget.tab, .pane] {
-      let user = try accents(.user, target)
-      let allowed = try accents(program(reading: held), target)
-      let denied = try accents(program(reading: other), target)
-      let none = try accents(program(reading: nil), target)
+      for caller in [program(reading: other), program(reading: nil)] {
+        XCTAssertEqual(
+          try result(caller, target).errorValue?.reason, .outsideReadScope,
+          "\(target) drew a map that shows a file the program may not read")
+      }
 
-      XCTAssertGreaterThan(user.red, 100, "\(target) lost the file's pin for the user")
-      XCTAssertGreaterThan(user.blue, 100)
-      XCTAssertGreaterThan(allowed.red, 100, "\(target) hid the file's pin from a reader")
-      XCTAssertEqual(
-        denied.red, 0, "\(target) shows the file's pin to a program that may not read it")
-      XCTAssertGreaterThan(denied.blue, 100, "\(target) lost the program's own pin")
-      XCTAssertEqual(none.red, 0)
-      XCTAssertGreaterThan(none.blue, 100)
+      for caller in [CaptureCaller.user, program(reading: held)] {
+        let image = try result(caller, target).get().image
+
+        XCTAssertGreaterThan(count(in: image, near: red), 100, "\(target) lost the file's pin")
+        XCTAssertGreaterThan(count(in: image, near: blue), 100, "\(target) lost the own pin")
+      }
     }
   }
 
-  /// Catches the file's names left in the pin list of a pane capture. The list and the box that
-  /// explains a failed file come from the file, so a program that may not read it gets the pane
-  /// without them, and the list is shown again for the user afterwards.
-  func testAProgramThatMayNotReadTheFileGetsThePaneWithoutItsPinListRows() async throws {
-    let applet = try await withTwoLayers()
-    let other = try ReadScope(directories: ["/synthetic/elsewhere"])
+  /// Catches a refusal that reaches a map with no file. Its pins are the program's own, so a
+  /// program that reads nothing still gets them.
+  func testAMapWithNoFileStillCapturesAProgramsOwnPins() async throws {
+    let applet = shown()
+    let painted = await blankedWithPaint(
+      applet, fill: NSColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1), near: gray)
+    XCTAssertTrue(painted, "the overlay never painted")
 
-    applet.content.setPinList(visible: true)
-    applet.content.layoutSubtreeIfNeeded()
+    applet.content.replacePins(
+      layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
 
-    let list = try XCTUnwrap(applet.content.pinList)
-    let user = try take(applet, .pane)
-    let denied = try XCTUnwrap(
-      captureNow(
-        applet, CaptureRequest(target: .pane, caller: program(reading: other), scale: 2))
-    ).get().image
+    let map = applet.content.mapView
+    let built = await waitFor {
+      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
 
-    XCTAssertFalse(list.isHidden, "the list stayed hidden for the user")
-    XCTAssertGreaterThan(
-      CapturePixels(denied).differences(from: CapturePixels(user)), 2000,
-      "the program's pane still holds the list's rows")
+      return markers.count == 1 && markers.allSatisfy { map.view(for: $0)?.window != nil }
+    }
+
+    try XCTSkipUnless(built, "MapKit built no marker views in the test window")
+
+    let blue = ThemePalette.latte[.blue]
+
+    for target in [CaptureTarget.tab, .pane] {
+      let image = try XCTUnwrap(
+        captureNow(
+          applet, CaptureRequest(target: target, caller: program(reading: nil), scale: 2))
+      ).get().image
+
+      XCTAssertGreaterThan(count(in: image, near: blue), 100, "\(target) lost the program's pin")
+    }
   }
 }

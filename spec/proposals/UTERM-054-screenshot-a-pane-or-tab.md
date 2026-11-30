@@ -546,14 +546,18 @@ Sub-questions that follow from the first candidate:
   caller may not read. UTERM-062 checks read scope per tab for titles, so a title the caller may not read is withheld
   everywhere else.
 
-Decision: a capture never shows a file the caller may not read. Where only part of the image comes from such a file,
-that part is left out. Where the pane's content is such a file, the capture is refused with a named reason. The user
-chose this on 2026-11-26, over refusing every such capture and over allowing it with review text that says so.
+Decision: a capture never shows a file the caller may not read. Where the pane's content is such a file, or the image
+shows its extent, the capture is refused with a named reason. The user chose this on 2026-11-26, over refusing every
+such capture and over allowing it with review text that says so. The user chose on 2026-11-29 to refuse the map's
+capture, since the map's region shows the file's extent. Amended 2026-11-29; see Decision Log.
+
+**Decided by:** user, 2026-11-29
 
 - The image viewer, the text viewer's plain text, PDF, and Markdown, and the data viewer refuse a capture whose content
   is a user-opened file outside the caller's read scope. The reason joins the append-only reason kinds.
-- The map viewer captures without the file layer and without its rows in the pin list when the caller may not read the
-  map's file. A program's own pins still show.
+- The map viewer refuses a capture, tab or pane, with `outside-read-scope` when the map shows a file the caller may not
+  read. The user chose on 2026-11-29 to refuse the capture, since the map's region shows the file's extent. A map with
+  no file, or one the caller may read, captures as before, with the program's own pins.
 - Once UTERM-062 gives the viewers tabs, a pane capture's tab bar shows no title for a tab whose file the caller may not
   read, as UTERM-062 withholds that title everywhere else.
 - The check uses the caller's read scope, the same one the viewer's replies and events use, so a capture and a reply
@@ -562,8 +566,8 @@ chose this on 2026-11-26, over refusing every such capture and over allowing it 
 
 Rationale: uniterm already promises that a program learns nothing about a user's file outside its read scope. A capture
 that hands over the pixels would break that promise for any program with the capture power. Leaving out only the
-unreadable part keeps the useful captures: a script that adds its own pins to the user's map can still capture them.
-Refusing every capture would lose that case. Allowing it would shrink the promise to paths and names, and every file
+unreadable part keeps the useful captures: a script that adds its own pins to a map with no file, or with a file it may
+read, can still capture them. Refusing every capture would lose that case. Allowing it would shrink the promise to paths and names, and every file
 the user opens in a granted pane would reach the program.
 
 ## Design Decisions (Open)
@@ -912,8 +916,8 @@ adds.
   with UTERM-055 M1's exec frames. Amended 2026-11-29; see Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
-- A script without read access to the map's file captures the map without the file's pins and without their pin list
-  rows, and its own pins show
+- A script without read access to the map's file is refused with `outside-read-scope`. A map with no file still captures
+  the script's own pins. Amended 2026-11-29; see Decision Log
 - A capture and the viewer's replies agree on what the caller may see, through the same read scope
 - A capture's ScriptWire reply holds until the PNG is ready and returns a handle, and its PNG reads back in chunks
 - A pending capture that fails the authority re-check at completion frees its slot
@@ -977,12 +981,10 @@ adds.
 - A capture never shows a file the caller may not read. The image viewer, the text viewer, the data viewer, and the map
   viewer ask the same predicate the viewers' replies ask, through the read access the capture caller now carries. The
   image viewer also asks it of the image's real path. A caller with no access object reads nothing. The refusal is a
-  fourteenth published reason, `outside-read-scope`, pinned in the reason-names test. The map viewer captures without
-  the file's markers, and without the pin list and the failed-file box, for a caller that may not read its file, and
-  keeps the program's own layers. The file's pins and a program's pins never cluster together, so no cluster mixes
-  them. Left open for the user: a caller that may not read the map's file still gets the map at the region the user
-  chose, which after a file load is fitted to the file's pins, so the image shows the file's extent. This build does
-  not change the region.
+  fourteenth published reason, `outside-read-scope`, pinned in the reason-names test. The map viewer refuses a capture,
+  tab or pane, before it draws anything, for a caller that may not read its file. The user chose this on 2026-11-29,
+  since the map's region is fitted to the file's pins after a load and so shows the file's extent. A map with no file,
+  or one the caller may read, captures whole, with the program's own pins.
 - Pane capture is at edition 1 and left the kinds that grant nothing, so a program that holds it can capture and an
   approval made at edition 0 asks again. Its review text and display text name an image of what a pane or tab it
   controls shows, the output of earlier commands in the tab it runs in, and files only where it may read them. They say
@@ -1367,10 +1369,8 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     grant. The reasons that count as refusals are the ones decided from the request and the pane's state: an
     unselected tab, a hidden pane, a minimized window, content that cannot be captured that way, a tab outside the
     scope, an unknown tab, and a file outside the read scope. (autonomous)
-  - Left open for the user, since it narrows nothing the user decided: a caller that may not read the map's file still
-    gets the map at the region the user chose, which after a file load is fitted to the file's pins, so the image shows
-    the file's extent. The decision says the map captures without the file layer and its pin list rows, and does not
-    settle the region. This build does not change it. (autonomous)
+  - Settled by the user on 2026-11-29: a caller that may not read the map's file is refused, since the map's region is
+    fitted to the file's pins and shows the file's extent. See the Decision Log of that date.
   - A handle reserved for one kind of caller is refused to the other for a read and for a discard. The shared result
     store refused only the read, so the capture's own store of handles refuses the discard too. Closing the window
     closes each pane, which already ends a program's pending capture and frees its results, so the separate cleanup in
@@ -1389,6 +1389,15 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
     its bytes and handles alone, so one grant could keep a run's cap in each browser pane and again in captures. The
     window set now owns one app-wide budget that counts every window's capture store and every browser pane's store
     together. See the UTERM-019 Decision Log of 2026-11-29 from the final review. (autonomous)
+
+- 2026-11-29: The user decided the map's part of "What a program's capture shows of a file the program may not read".
+  - Amended that decision's map bullet, M5's check on the map, and M5's As built. The decision said "The map viewer
+    captures without the file layer and without its rows in the pin list when the caller may not read the map's file. A
+    program's own pins still show." The M5 build left the region open, since it is fitted to the file's pins after a
+    load and shows the file's extent. The user decided that a capture of a map that shows a file the caller may not
+    read is refused with `outside-read-scope`, tab and pane alike. A map with no file, or one the caller may read,
+    captures as before. The code that drew the map without the file layer is removed. The decision is the user's, so
+    its `**Decided by:**` line names the user and 2026-11-29.
 
 ## References
 
