@@ -38,8 +38,8 @@
   the menu bar comes from no pane. See "What a menu choice records".
 - UTERM-024 — "When commands are live": liveness follows focus in a member pane. A menu row needs its own rule. See
   "When a menu row is live".
-- UTERM-043 — "A suspended controller's palette commands and keys": a suspended controller's commands step aside. Its menu bar icon and rows need the
-  same answer. See "While the controller is suspended".
+- UTERM-043 — "A suspended controller's palette commands and keys": a suspended controller's commands step aside.
+  Its menu bar icon and rows need the same answer. See "While the controller is suspended".
 - UTERM-075 — "Four kinds, named by what a command takes from the user" and "A command counts only when it takes the
   keyboard or changes the selection". A change of icon or tint claims attention but takes neither. A fifth kind would
   amend both, and the second is the user's decision. See "The bound on the icon".
