@@ -280,8 +280,9 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
   M2 adds a check to each of those proposals, by amendment, that its new path spends a kind here, or counts it here if
   that path has already landed. Editing those proposals is an addition.
 - **A refusal an older program misreads** — likelihood: low, impact: medium. A program written before this lands sees
-  a new refusal on a call that used to succeed. Mitigation: the refusal uses a kind an older program reads as a failure,
-  per ADR-13 C1 at version 0.
+  a new refusal on a call that used to succeed. Under a new failure kind, an older ScriptWire client ends its whole run.
+  Mitigation: the refusal uses a kind an older program reads as a failure, per ADR-13 C1 at version 0, and the
+  question "How the refusal reads on each wire" weighs the cost of a new kind.
 
 ## Milestones
 
@@ -291,6 +292,11 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 
 - A budget store keyed by source is bounded in memory and never saved
 - A loop of runs in one terminal session spends one budget, and a restarted run does not refill it
+- The store stays within its memory bound without forgetting a budget that is not full. UTERM-047's status store
+  forgets its least recently used source whether or not it is full (`StatusCenter.swift:205-213`), so that eviction
+  is not reused
+- If runs outside a terminal are keyed by their controller, the key is the identity a trust selector pins. An unsigned
+  file has no controller ID (`ControllerPolicy.swift:22-23`), so its key is its file hash
 - `click`, `scroll`, `press-key`, and `type-text` past the input budget are refused at once with the named refusal, and
   the tab's page sees no event and the keyboard does not move
 - A command within budget behaves exactly as before, focus move included
@@ -312,20 +318,20 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 - A program's new window spends its pane or form kind exactly once
 - `uniterm open` under a session's open allowance spends the pane kind, if the kinds question includes it, keyed as
   the open question settles
-- An open that UTERM-062's rate bound also covers meets one bound, per the open question "UTERM-062's rate bound on tab
-  opens"
+- An open that UTERM-062's rate bound also covers follows what the open question "UTERM-062's rate bound on tab
+  opens" settles
 - Spending one kind never refuses another
 - A source acting in two windows spends one budget for each kind
 - An exec driver's layout and `open-tab` are counted, as a script's are, under the driver's key that "Where the check
   lives" settles
-- An effect that needs no grant, such as a form or a program's own new pane, is bounded by its source, the requester
-  when there is no terminal session
+- An effect that needs no grant, such as a form or a program's own new pane, is bounded by its source, keyed as UTERM-047
+  keys it: the terminal session, a REPL's own key, or the requester otherwise
 - The refusal reads the same in the exec wire reply as in the Janet result
 - `docs/scripting.md` names each kind and its refusal
 - UTERM-019, which is implemented and frozen, gets a "Superseded in part by UTERM-075; see Decision Log" marker on its
   ADR-14 P15 deviation and a Decision Log entry that records it. `proposals.py freeze` accepts the marker there
-- UTERM-039's ADR-14 P15 deviation and its "Defer a rate bound on a controller's opens" revisit hook are closed with a
-  Decision Log entry. While UTERM-039 is accepted, the deviation is amended in place. If it is implemented first, it
+- UTERM-039's ADR-14 P15 deviation, its "Defer a rate bound on a controller's opens" decision text, and its revisit
+  hook are closed with a Decision Log entry. While UTERM-039 is accepted, the deviation is amended in place. If it is implemented first, it
   gets a "Superseded in part" marker instead
 - UTERM-062, UTERM-018, and UTERM-049 each carry a check that their new open or focus paths spend a kind here, or a
   kind here counts the path that has landed. Accepted proposals are amended in place, with an "Amended" marker
@@ -395,6 +401,9 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
   - Routed checks: UTERM-039 is amended in place or marked, depending on its status. UTERM-062's memory risk keeps a
     bound under the replacing candidate. The Summary says a session's runs share one budget.
   - The critique loop used its three passes. A closing re-check covers these fixes only.
+- 2026-11-29 (autonomous): The closing re-check confirmed the third critique's fixes and found no design-level defect.
+  Five implementation-level findings became milestone checks, and the older-client risk names the cost of a new kind.
+  The draft converged.
 
 ## References
 
