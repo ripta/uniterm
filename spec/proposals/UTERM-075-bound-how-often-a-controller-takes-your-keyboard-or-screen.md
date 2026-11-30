@@ -7,8 +7,8 @@
 ## Dependencies
 
 - [UTERM-019](UTERM-019-browser-automation.md): the browser input, open, and select commands this budget counts
-- [UTERM-047](UTERM-047-rate-limit-status-per-source.md): the status budget the limit notice spends, and the
-  turn-bucket pattern this budget follows
+- [UTERM-047](UTERM-047-rate-limit-status-per-source.md): the turn-bucket pattern this budget follows, and its rule
+  that uniterm's own limit notice comes from the `uniterm` source and is never budgeted
 
 ## Impacts
 
@@ -18,10 +18,15 @@
   here.
 - [UTERM-018](UTERM-018-open-in-nearest-capable-pane.md): a program's open into the nearest pane counts against the
   kind for opening panes and tabs.
+- [UTERM-039](UTERM-039-controller-browser-tabs-are-not-capped.md): "ADR Deviations" and "Defer a rate bound
+  on a controller's opens". The kind for opening a tab is the per-controller rate that decision's revisit hook asks
+  for, so its ADR-14 P15 deviation closes here too.
+- [UTERM-049](UTERM-049-save-and-open-browser-tab-sets.md) M3, and UTERM-018 M3 to M5: each adds a path where a
+  program opens or focuses something, which joins a kind here.
 
 ## ADR Deviations
 
-None. This proposal closes UTERM-019's ADR-14 P15 deviation.
+None. This proposal closes the ADR-14 P15 deviations that UTERM-019 and UTERM-039 record.
 
 ## Summary
 
@@ -47,14 +52,19 @@ a program repeats them:
   the keyboard from whichever pane the user is typing in.
 - The browser's `open` selects the new tab and puts the keyboard in its address field every time
   (`BrowserApplet.swift:702-708`).
+- The browser's `navigate` makes the page the first responder whenever it targets the selected tab
+  (`BrowserApplet.swift:538`), whether or not the pane held the keyboard.
+- `uniterm open`, once the user allows opens for a terminal session, opens with no question
+  (`ScriptOpen.swift:125`), brings the window forward, and activates the app (`WindowSet.swift:274-279`), which takes
+  the keyboard from whatever app the user is in.
 - The browser's `select` takes the keyboard when the tab has never loaded, even when the pane did not have focus
   (`BrowserApplet.swift:776`).
 - A program's terminal `open-tab` selects the new tab and takes the keyboard (`TerminalApplet.swift:648-658`).
 - A program's `open-pane` focuses the new pane (`MainWindowController.swift:917`). A layout focuses its last new pane.
   A form focuses the Questions pane it opens in.
 
-The bounds that exist count how many things a program holds at once: 16 browser tabs per grant, one open form per
-requester, a capped dispatch queue. The dispatcher delivers a bounded number of commands per main-thread turn, which
+The bounds that exist count how many things a program holds at once: 16 browser tabs per grant, which UTERM-039 drops,
+one open form per requester, a capped dispatch queue. The dispatcher delivers a bounded number of commands per main-thread turn, which
 bounds a burst but not a standing loop. A script that loops `click` takes the keyboard back on every call, for as long
 as its grant stands. The user's only recourse is to find the program and revoke it.
 
@@ -75,6 +85,12 @@ permitted action, which ADR-15 rules out: "Once a program may act, its action is
 budget is a bound on authority, so it fits both ADR-14 and ADR-15.
 
 **Decided by:** user, 2026-11-29
+**Pending override:** key each budget by the source UTERM-047 keys status by: the terminal session, its root and
+generation, for a bound run, and the requester otherwise. Keyed by grant, a loop of runs gets a full budget each time.
+A run the user trusted before is admitted with no question (`ScriptControllers.swift:348`), so
+`while true; do uniterm run clicker.janet; done` takes the keyboard a burst's worth of times per run, with no bound on
+the rate. UTERM-047 found the same hole for status posts and keyed by terminal session for that reason. Recommended by
+new-proposal's critique (autonomous).
 
 ### The budget covers the user's screen, input, and attention, and no resource
 
@@ -91,6 +107,10 @@ Counting those commands would slow high-volume work, such as reading a 16 MiB re
 pages in a program's own tab, and would protect nothing P15 names.
 
 **Decided by:** user, 2026-11-29
+**Pending override:** drop "navigating its own tab" from the examples of commands that are not counted. A program's
+`navigate` on its selected tab makes the page the first responder (`BrowserApplet.swift:538`), so it takes the
+keyboard. Under the decision's own rule, it counts when it moves the keyboard and not when the tab already holds it or
+is not selected. The rule stays. Only the example is wrong. Recommended by new-proposal's critique (autonomous).
 
 ### Each budget refills over time
 
@@ -110,6 +130,9 @@ Rationale: the user chose this on 2026-11-29, over one shared budget. A program 
 budget for opening a tab. ADR-14 P8 keeps powers separate, and one shared count would let the use of one refuse another.
 
 **Decided by:** user, 2026-11-29
+**Pending override:** drop the ADR-14 P8 clause from the rationale. P8 says one granted power never grants another. It
+says nothing about one power's use refusing another, so the decision rests on the user's own reason alone. Recommended
+by new-proposal's critique (autonomous).
 
 ### One status line when a program reaches its limit
 
@@ -127,8 +150,8 @@ Decision: the budget is checked before the command has any effect. A refused com
 refusal, and nothing it would have done happens. A command is never held until its budget refills, and never runs in
 part.
 
-Rationale: ADR-11 says a failure means nothing ran. ADR-15 rules out delaying a permitted action, and ADR-08 rules out
-waiting on the main thread. A refusal decides whether the program may act. An allowed command behaves exactly as the
+Rationale: ADR-11 says a failure means nothing ran. ADR-15 rules out delaying a permitted action. A refusal decides
+whether the program may act. An allowed command behaves exactly as the
 user's own action would, focus move included.
 
 **Decided by:** new-proposal (autonomous), 2026-11-29
@@ -150,32 +173,49 @@ from being acted on, and nothing stored avoids the question.
 Candidates for the kinds:
 
 - Input: `click`, `scroll`, `press-key`, `type-text`
+- Navigating: the browser's `navigate`, when it moves the keyboard to the page
 - Opening a tab: the browser's `open`, `open-tab`
 - Selecting a tab: the browser's `select`, and a viewer's once UTERM-062 gives viewers tabs
-- Opening a pane: `open-pane`, `request-layout`, an exec driver's layout
+- Opening a pane: `open-pane`, `request-layout`, an exec driver's layout, and `uniterm open` under a session's open
+  allowance
 - Forms: `open-form` and the `ask-*` helpers
 
 Open sub-questions:
 
-- Whether a scroll that never moves the keyboard, because the tab already holds it, counts.
-- Whether `select` counts only when it takes the keyboard, or every time it changes the selection.
+- Whether a command counts only when it moves the keyboard or the selection, or every time. Input and `navigate` move
+  the keyboard only when the tab does not hold it already.
+- How `uniterm open` is keyed. Its authority is a session's open allowance, its terminal session's root and
+  generation (`ScriptOpen.swift:25-28`), not a controller grant. An open the user allowed from another app through
+  Launch Services takes the same path, and no script host sees it. Bounding it is an addition, since that sender is not
+  a controller. Leaves undone without it: ADR-14 P15 stays unmet for such opens.
+- Whether a program's new window counts once, under the kind that made it. `open-pane` with its own window and a form
+  with no room each open a window that takes the keyboard while the app is active (`WindowScripting.swift:144, 503`).
+- Whether a command on a pane the user granted the program, not one it opened, counts. `send` there replaces the
+  pane's content. The plain behavior: it is bounded by its target, the user's explicit grant, and is not counted.
 - The burst and refill for each kind. UTERM-047's status budget is 6 turns refilled one per 10 seconds. Input likely
-  needs a larger burst, since typing a short word is several calls.
+  needs a larger burst, since typing a short word is several calls. With about six kinds, a program that rotates kinds
+  takes the keyboard about six times as often as one kind allows, so each size is set with the sum in mind.
 
 ### How the refusal reads on each wire
 
 Candidates:
 
-- ScriptWire's existing `busy` kind, whose text already says nothing ran and the call may be sent again later, with a
-  reason prefix in the message, as capture's reasons are carried.
-- A new failure kind, such as `limited`, which lands in place while ScriptWire is at version 0, under ADR-13 C1. An
-  older program reads an unknown kind as a failure, never as success.
+- ScriptWire's existing `busy` kind, with a reason prefix in the message, as capture's reasons are carried. `busy`
+  says "another call of the same kind from this caller" is in flight, and the call "may be sent again once the other one
+  is answered" (`ScriptProtocol.swift:738-740`). A budget refusal is retried after time passes, so reusing `busy`
+  changes what it tells a program.
+- A new failure kind, such as `limited`, which lands in place while ScriptWire is at version 0, under ADR-13 C1.
 
 The exec wire carries the applet error code as a string, so the same choice applies there.
 
+Either way, the skew analysis is a constraint on the answer. An older program or driver against a new app sees a new
+failure on a call that used to succeed, and must read an unknown kind or code as a failure, never as success, per
+ADR-13. A new program against an older app never sees the refusal, which is harmless.
+
 The Janet module raises a structured failure a script can match only for some calls. `open-pane` and `open-tab` raise
 plain text today (`uniterm_janet.c:1078, 1091` through `invoke`), so a script cannot tell a refusal apart from other
-failures on them. Whether this proposal moves those calls to structured failures is open.
+failures on them. Candidates: no addition, so a script reads the refusal from the text on those two calls; or move
+them to structured failures, which is an addition, since it changes their failure contract beyond the budget.
 
 ### Where the check lives
 
@@ -192,9 +232,10 @@ give it a budget in each.
 
 ### Whether a restarted run starts full
 
-A program that is refused can end its run and start again. A new run is a new grant, so its budgets start full. Whether
-that is acceptable, or whether a budget should follow the program across runs within a short window, is open. Following
-across runs needs an identity for "the same program" that outlives a connection.
+A program that is refused can end its run and start again. A new run is a new grant, so its budgets start full, and a
+run the user trusted before starts with no question. Candidates: budgets follow the terminal session a run is bound to,
+its root and generation, as UTERM-047's status sources do, and the requester otherwise; or each run starts full. See
+the Pending override under "A per-grant budget bounds how often a program acts".
 
 ### How effects that need no grant are keyed
 
@@ -208,9 +249,12 @@ keys status sources; or by connection.
   legitimate script, such as one that types a form's fields. Mitigation: sizes are measured against the bundled example
   controllers and the UI tests that drive programs before the proposal is accepted. Each kind's size is one constant
   with a test.
-- **A program that restarts to refill** — likelihood: low, impact: low. A program can end and restart its run to get a
-  full budget. Accepted for now: each run is still bounded, a restart is visible to the user as a new run, and the
-  open question above decides whether to close it.
+- **A program that restarts to refill** — likelihood: medium, impact: medium. A loop of runs gets a full budget each
+  run, and a trusted run starts with no question, so the user sees nothing. Mitigation: the open question "Whether a
+  restarted run starts full" settles it before acceptance. Keying by terminal session closes it.
+- **New focus paths that join no kind** — likelihood: medium, impact: medium. UTERM-062, UTERM-018 M3 to M5, and
+  UTERM-049 M3 each add a path where a program opens or focuses something. Mitigation: each is named under Impacts, and
+  each of those proposals gains a check that its new path spends a kind here.
 - **A refusal an older program misreads** — likelihood: low, impact: medium. A program written before this lands sees
   a new refusal on a call that used to succeed. Mitigation: the refusal uses a kind an older program reads as a failure,
   per ADR-13 C1 at version 0.
@@ -225,21 +269,30 @@ keys status sources; or by connection.
 - `click`, `scroll`, `press-key`, and `type-text` past the input budget are refused at once with the named refusal, and
   the tab's page sees no event and the keyboard does not move
 - A command within budget behaves exactly as before, focus move included
+- A command refused before any effect spends nothing: a bad argument, a tab the program does not own, a tab that is not
+  selected, and a focus move AppKit refuses
 - The budget refills at its rate, tested with an injected clock and no real timer
-- The first refusal in a stretch posts one status line naming the program and the kind, and spends the program's
-  status budget
-- Script and exec driver callers are both counted
-- The refusal reads the same in the Janet result, the exec wire reply, the status line, and `docs/scripting.md`
+- The first refusal in a stretch posts one status line from the `uniterm` source, naming the program and the kind. A
+  second refusal in the same stretch posts nothing. A refusal after the budget is whole again posts a new line
+- The refusal reads the same in the Janet result, the status line, and `docs/scripting.md`
 
 ### M2: Opening, selecting, and forms
 
 **Status:** NOT STARTED
 
-- Opening a tab, selecting a tab, opening a pane or layout, and opening a form each spend their own kind's budget
+- Navigating, opening a tab, selecting a tab, opening a pane or layout, and opening a form each spend their own kind's
+  budget, by the rule the open question settles
+- A browser `open` with an address spends the opening kind once, not also the navigating kind
+- A program's new window spends its pane or form kind exactly once
+- `uniterm open` under a session's open allowance spends the pane kind, keyed as the open question settles
 - Spending one kind never refuses another
 - A grant acting in two windows spends one budget for each kind
+- An exec driver's layout and `open-tab` are counted, as a script's are
 - An effect that needs no grant is bounded by the key the open question settles
-- UTERM-019's ADR-14 P15 deviation entry is removed, and the bug file is closed
+- The refusal reads the same in the exec wire reply as in the Janet result
+- `docs/scripting.md` names each kind and its refusal
+- UTERM-019 and UTERM-039 are implemented or accepted. Each gets a "Superseded in part by UTERM-075; see Decision Log"
+  marker on its ADR-14 P15 deviation, and a Decision Log entry that records it. The bug file is closed
 
 ## Decision Log
 
@@ -250,6 +303,20 @@ keys status sources; or by connection.
 - 2026-11-29 (autonomous): Two decisions follow from the ADRs, not from a choice between designs. A refusal is
   immediate and means nothing ran, per ADR-11, ADR-15, and ADR-08. A budget lives with the live grant and is never
   saved, per ADR-14 P11 and P12 and ADR-18.
+- 2026-11-29 (autonomous, override pending): The draft's critique traced the code, and each finding below was checked
+  against it before it was kept.
+  - Three Pending override lines record recommendations against the user's decisions. Budgets would be keyed by
+    terminal session, so a loop of trusted runs cannot refill them. "Navigating its own tab" would be dropped from the
+    examples of commands that are not counted, since `navigate` takes the keyboard. The ADR-14 P8 clause would be
+    dropped from the rationale for one budget per kind. The decisions' text stands until the user answers.
+  - Added to the open questions: `navigate`, `uniterm open` under a session's open allowance, a program's new window,
+    commands on a pane the user granted, the sum across kinds, the meaning `busy` already carries, the skew analysis,
+    and "no addition" for the Janet failure shape.
+  - UTERM-039 joins Impacts. Its deferred rate bound on a controller's opens is the opening kind here.
+  - The limit line now comes from the `uniterm` source, as UTERM-047's own notice does. Posted from the program's
+    status budget, a program's next status post could replace it before the user saw it.
+  - The restart risk is rated medium, since a trusted run starts with no question. A risk is added for later focus
+    paths that join no kind. The ADR-08 clause is dropped from "A refusal is immediate", which ADR-15 alone carries.
 
 ## References
 
