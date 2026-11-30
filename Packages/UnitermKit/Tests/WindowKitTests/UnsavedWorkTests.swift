@@ -176,7 +176,8 @@ private final class UndoingView: NSView {
 @MainActor
 final class ViewUndoRoutingTests: XCTestCase {
   /// Catches an Undo that cannot reach a map's pin edits, or one that reaches past a view with no
-  /// stack of its own into the window's.
+  /// stack of its own into the window's. The item keeps its built title throughout, so an App
+  /// Shortcuts remap of Undo keeps matching it.
   func testUndoReachesTheFocusedViewsOwnStack() throws {
     let window = MainWindow(
       contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled],
@@ -193,7 +194,7 @@ final class ViewUndoRoutingTests: XCTestCase {
     let item = NSMenuItem(
       title: "Undo", action: #selector(MainWindow.undoEdit(_:)), keyEquivalent: "z")
     XCTAssertTrue(window.validateMenuItem(item))
-    XCTAssertEqual(item.title, "Undo Move Pin")
+    XCTAssertEqual(item.title, "Undo", "the item took the view's own undo title")
 
     window.undoEdit(nil)
     XCTAssertEqual(undone, 1)
