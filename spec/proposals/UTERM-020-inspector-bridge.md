@@ -205,12 +205,8 @@ user's inspector and keep both if WebKit allows it.
 
 Decision: the user's inspector takes precedence. Opening it stops command admission to the hidden bridge, cleans up
 its debugger and network state, and invalidates its requests, result references, and subscriptions. Pending calls get
-a bridge-ended error. The user inspector opens after bounded cleanup confirms the old session is no longer active.
-
-**Pending override:** M1 measured that WebKit shows the user's window as the open happens, so the adapter cannot hold
-it. Recommended wording: "WebKit shows the user's window as the open happens, so the adapter cannot hold it. Admission
-stops when the window appears, and bounded cleanup follows." The decision as written cannot be met. Recommended by the
-work-queue run. It awaits the user's answer.
+a bridge-ended error. WebKit shows the user's window as the open happens, so the adapter cannot hold it. Admission
+stops when the window appears, and bounded cleanup follows. Amended 2026-11-30; see Decision Log.
 
 A failed cleanup shows a stopped/recovery state instead of claiming a safe handoff. It never automatically reloads or
 replays a form. The controller can reconnect only by an explicit command after the user's inspector closes. The host
@@ -902,6 +898,10 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
   WebKit's relay counts as unbounded ingress, and uniterm bounds what it keeps and forwards instead. Bulk calls get
   explicit size limits. This relaxes the bounded-ingress condition in the ruling on M1's next step. Each limit is
   decided in the milestone that builds it. It also answers the bulk-result stop for M6 and M8 from M1's results.
+  **Decided by:** user
+- 2026-11-30: "Web Inspector on a controller tab" takes the wording the work-queue run recommended. WebKit shows the
+  user's window as the open happens, so the adapter cannot hold it until cleanup ends. Admission stops when the window
+  appears, and bounded cleanup follows. The user's inspector still takes precedence.
   **Decided by:** user
 
 ## References
