@@ -44,5 +44,6 @@ The design call is which rule wins for an external run that has a verified ident
   then holds only for external programs with no verified identity.
 - Keep UTERM-069's format for every external run. Only the user can close the bug as by design on that reading.
 
-UTERM-076's menu bar header uses the same chrome name, so its M2 checks that a windowless declared run's header shows
-its kind and ID. That check waits on this fix.
+UTERM-076's menu bar header, and its icon's tooltip and accessibility label, use the same chrome name. A file that
+declares `:name "Wi-Fi"` and shows the `wifi` symbol would get the tooltip "Wi-Fi, external (PID 412)". UTERM-076's M1
+tooltip check and M2 header check wait on this fix.
