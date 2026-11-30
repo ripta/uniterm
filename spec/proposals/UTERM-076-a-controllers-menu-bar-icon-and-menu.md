@@ -30,6 +30,8 @@
 - UTERM-024 — "Names" and M1's check that `each-command` refuses a handler key naming no declared command. A row added
   at run time names no declared command, and a kind with no commands is an invalid state there. See "What may change at
   run time".
+- UTERM-024 — "Where the read lives": a read fails when its caller no longer holds the power to declare commands. Under
+  a `:menu-bar` kind or C1 rows, a menu-only controller holds no such power. See "The power that gates it".
 - UTERM-024 — M1's check that the new kind is refused without pane control. A controller that only shows an icon and a
   menu opens no pane. See "The power that gates it".
 - UTERM-024 — "The event model": an event carries the node ID of the member pane whose content had focus. A choice in
@@ -116,9 +118,9 @@ Decision: ScriptWire is at version 0 and stays there, per UTERM-063. The new mes
 the app ship in one bundle, so either side refuses the other's first changed message by name, before any effect, and
 the message says to relaunch uniterm.
 
-The permission side depends on "The power that gates it", and is stated in each of its options. A new kind is refused
-whole in a declared file by an older build, and a stored approval of it is kept unread there, per UTERM-067. Reusing
-`:controller-commands` with a wider meaning moves that kind's edition instead.
+The permission side depends on "The power that gates it". A new kind is refused whole in a declared file by an older
+build, and a stored approval of it is kept unread there, per UTERM-067. Reusing `:controller-commands` with a wider
+meaning moves that kind's edition instead. An option under C1 adds no kind.
 
 **Decided by:** new-proposal (from UTERM-063), 2026-11-30
 
@@ -148,14 +150,24 @@ menu opens no pane, so any option that routes its rows through `:controller-comm
 never uses.
 
 - **One new kind for the icon and its menu, carrying its own rows**, such as `:menu-bar`. It needs no pane control.
-  Its rows record UTERM-024 events through UTERM-024's buffer and read. The review lists the kind and its declared rows.
-  A new kind follows "Version skew": an older build refuses the file and keeps a stored approval unread.
+  Its rows record UTERM-024 events through UTERM-024's buffer. The review lists the kind and its declared rows. A new
+  kind follows "Version skew": an older build refuses the file and keeps a stored approval unread. This amends UTERM-024
+  in two places. "Where the read lives" fails a read whose caller no longer holds the power to declare commands, so the
+  read must accept `:menu-bar` too. M1 refuses an `each-command` handler that names no declared command, so rows
+  declared under `:menu-bar` must count as declared. Without both, a timer holding only `:menu-bar` never reads its
+  Stop row.
 - **One new kind for the icon, with rows under `:controller-commands`.** The review names both kinds. Leaves undone: a
   menu-only controller must also hold pane control, against ADR-14 P8's separate powers.
 - **The icon under C1 with no grant, bounded per source as UTERM-047 bounds `post-status`, and rows under one of the
   options above.** UTERM-047 is the precedent: a status line needs no power because it only informs. Leaves undone: an
   icon that appears with no review, visible from every app. Whether a lasting, app-global icon "only shows" under C1 is
   a reading of ADR-14 the user would make.
+- **The icon and its rows under C1, with no grant.** ADR-14 C1 lets an effect that asks the user a question and
+  returns the answer run with no grant. What the controller does with the answer is a separate effect, which needs its
+  own power. P15 bounds the icon and the rows. Needs no pane control. UTERM-024 makes declaring commands a power of its
+  own, which cuts against this. Its approval scope is the keys a controller takes, and rows take none. Whether a
+  standing menu counts as asking a question is a reading of ADR-14 the user would make. The read gate in UTERM-024
+  "Where the read lives" changes as in the first option.
 - **`:controller-commands` alone covers both.** The extra becomes one more place for commands the user already
   approved. A wider meaning for an existing kind moves its edition, per UTERM-063 and ADR-14 P10. Leaves undone: every
   stored `:controller-commands` approval, such as a presenter's, asks again once. A menu-only controller must also hold
@@ -291,16 +303,19 @@ item is neither, and the run creates it.
 - **A run-opened target with its own power, as a window is.** The extra is read as a new kind of target. ADR-14 P2
   names only windows and panes, so this needs an amendment to P2, or an ADR Deviations entry with this proposal's
   reason.
-- **A display effect under C1.** Fits only if "The power that gates it" puts the icon under C1. Rows still need a
-  grant, since their events drive the controller's effects.
+- **A display and question effect under C1.** Fits only if "The power that gates it" puts the icon, and possibly the
+  rows, under C1. C1 covers an effect that shows something or asks a question and returns the answer. What the
+  controller does with a row's answer is a separate effect, which P7 governs.
 
 ### A run with no window
 
-`ControllerRun.window` is optional (`ScriptControllers.swift:31`). A program started outside uniterm has no window
+`ControllerRun.window` is optional (`ControllerIdentity.swift:384`). A program started outside uniterm has no window
 until it opens a pane. `post-status` refuses such a run with "open a pane first" (`ScriptHost.swift:570`).
 
-- **Refuse until the run has a window, as `post-status` does.** The source window's close then always ends the extra,
-  per "Lifetime follows the run's authority". A build watcher started from Terminal.app must open a pane first.
+- **Refuse until the run has a window, as `post-status` does.** A build watcher started from Terminal.app must open a
+  pane first. Opening a pane needs pane control (`ScriptCallTable.swift:66`), which undoes the reason a `:menu-bar` kind
+  needs none. Not traced: whether the window such a run opens counts as its source window, so that closing it ends the
+  extra under ADR-14 P5.
 - **Allow it, and end it only on run end or revocation.** A program outside uniterm can use the extra with no window.
   The extra then outlives every uniterm window, which "Lifetime follows the run's authority" does not cover.
 
@@ -318,9 +333,9 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
 ## Risks
 
 - **New ScriptWire messages, a permission kind, Janet functions, and an event input are published contracts** —
-  likelihood: high, impact: medium. Mitigation: ScriptWire refuses an unknown message by name, and an unknown kind
-  fails closed. See "Version skew". A Janet name never changes meaning, and a rename adds a name. The changes land in
-  place at version 0, per UTERM-063.
+  likelihood: high, impact: medium. Mitigation: ScriptWire refuses an unknown message by name. A new kind, if one is
+  chosen, fails closed. See "Version skew". A Janet name never changes meaning, and a rename adds a name. The changes
+  land in place at version 0, per UTERM-063.
 - **An icon passes for a system icon or another app's** — likelihood: medium, impact: medium. An SF Symbol can look
   like Wi-Fi or battery, and macOS shows no owner on hover. Mitigation: depends on "The icon's source", "Tint", and
   "How the menu names its controller". Every option there names the controller in text uniterm draws, in a header or
@@ -353,8 +368,8 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
 
 - On macOS 26, a test records whether `contentTintColor` tints a template SF Symbol in a status item, and the result is
   in the As built block before any tint code is written
-- A controller with the approved power shows its icon in the menu bar, and one without it is refused before any
-  effect
+- A controller shows its icon in the menu bar under what "The power that gates it" settles. When that is a power, a
+  controller without it is refused before any effect. When it is C1, the icon is bounded per source
 - Changing the symbol, and the tint when "Tint" allows one, updates the icon in place
 - Ending the run, revoking it, or closing the source window removes the icon at once
 - A change that arrives after revocation does nothing
@@ -363,7 +378,8 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
 - The icon follows light and dark menu bars
 - macOS's menu bar settings list the item under uniterm's name
 - An older helper and a newer app refuse each other's changed messages by name, before any effect
-- A build without the new kind keeps a stored approval of it unread, and every other approval keeps working
+- With a new kind, a build without it keeps a stored approval of it unread, and every other approval keeps working.
+  With `:controller-commands` reused, its edition moves, and a stored approval of it asks again once
 
 ### M2: The menu
 
@@ -377,8 +393,8 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
 - A stalled controller never delays opening the menu
 - A suspended controller's menu shows what "While the controller is suspended" settles
 - A declaration with more rows than the bound is refused
-- uniterm's own rows, such as the header and Revoke, do not move while the menu is open, whatever the controller
-  changes
+- Where "How the menu names its controller" gives uniterm its own rows, such as a header and Revoke, they do not move
+  while the menu is open, whatever the controller changes
 - Row titles are neutralized and bounded, as UTERM-024 requires of palette titles
 - An event from a menu choice carries the pane and window fields "What a menu choice records" settles
 
@@ -398,6 +414,10 @@ The Janet spelling waits on the power and the run-time question. A sketch, to be
   whether a row choice brings uniterm forward. Corrected the suspend options, since uniterm cannot resume a controller
   its shell stopped. Corrected the UTERM-029 reasons, the coalescing precedent, the driver label, and the decoder
   helper, which already exists. Re-rated the hidden-icon risk and added the risk of unbuilt dependencies.
+- 2026-11-30 (new-proposal): critique pass 2. The `:menu-bar` option now states the two UTERM-024 amendments it needs:
+  the read gate in "Where the read lives", and `each-command`'s rule on declared commands. Added the option that puts
+  the icon and its rows under ADR-14 C1, and corrected "How the extra fits ADR-14", which had said C1 rows still need a
+  grant. Made the M1 checks follow the open power question.
 
 ## References
 
