@@ -209,7 +209,12 @@ the set only once its command works.
 
 - `run-script` runs JavaScript as the body of an async function and answers with a handle. The source is at most 16 KiB.
   Named `arguments` bind as variables. `frame` names a frame from `list-frames`. `world` is `isolated`, the default, or
-  `page`. A script can read and change anything the page shows, signed in as the user.
+  `page`. A script can read and change anything the page shows, signed in as the user. The page sees no user
+  activation from it. Where uniterm cannot guarantee that, `run-script` also needs `browser-input`.
+  A page-world run keeps its outcome in a closure on the page's `window` until uniterm reads it. The page can see that
+  the closure exists by its random name. It cannot read the outcome or replace it, and an isolated-world run is out of
+  the page's reach. A page that patched a JavaScript builtin before the run started can still watch the script as it
+  runs, as it could under WebKit's own call. An exception's `line` is always 0, as WebKit reports it.
 - `(browser/await-result reader handle deadline)` waits for the `script-finished` event, reads every chunk, and returns
   the value. The text is read as one form and never evaluated. A script that threw raises `:script` with the error.
   The helper discards the handle on every way out.
@@ -286,9 +291,8 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
 ### Input
 
 The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and sound, which pages allow
-only after a user's act, are open to it. Input is not the only way to get a page's user activation on this build. A
-script that `run-script` runs carries it too. A test that drove `run-script` with `window.open` opened a pop-up
-tab.
+only after a user's act, are open to it. Input is the only way to give a page user activation. A script that
+`run-script` runs carries none, so a page's `window.open` from it is blocked as it is from the page's own script.
 
 | Command     | Needs           | Helper                                              | Answers       |
 | ----------- | --------------- | --------------------------------------------------- | ------------- |
@@ -354,5 +358,6 @@ whose capability is missing is refused with `unsupported`, and the message names
   tried, since the inspector is off.
 - Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
   the controller.
-- `run-script` carries user activation on this build. A test that drove it with `window.open` opened a pop-up tab, so
-  `run-gesture-script` adds no power over it here.
+- `run-script` gives the page no user activation, so it adds no power that input grants. Where the compatibility record
+  does not cover the running WebKit, uniterm cannot run a script without activation. There `run-script` also needs
+  `browser-input`, and a caller without it is refused with `permission-missing` and an error that names browser input.

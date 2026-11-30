@@ -13,7 +13,7 @@ import Foundation
 enum AdapterRevision {
   /// Bump this by hand when a call site changes in a way the manifest cannot see, such as new
   /// arguments to an existing selector or a different order of calls.
-  static let callSiteRevision = 1
+  static let callSiteRevision = 2
 
   /// The architecture this binary was compiled for. A process translated by Rosetta reports the
   /// machine's own architecture elsewhere, so the record keys on the compiled slice.

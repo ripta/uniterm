@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "23bf242293acbf26c49dda558ed0caba2f56f5537e0d336778958bb996fed569",
+      "adapterRevision" : "fa28712bdfe4810af44dc161ab2616a9366cc180702661f0c1e75cd4eea260e1",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -52,7 +52,7 @@
           "result" : "pass"
         },
         "browser/gesture-script" : {
-          "detail" : "gesture off opened 0 window, gesture on opened 1. With javaScriptCanOpenWindowsAutomatically off, the public evaluateJavaScript opened 1 and the public callAsyncJavaScript opened 1, so a page has user activation from the public calls on this build",
+          "detail" : "gesture off opened 0 window, gesture on opened 1. With javaScriptCanOpenWindowsAutomatically off, the public evaluateJavaScript opened 1 and the public callAsyncJavaScript opened 1, so a page has user activation from the public calls on this build. A call that names a subframe ran in it and opened 0 window. A run parked in the page and read by later gesture-off calls finished as finished and opened 0 window",
           "prerequisites" : [
             "WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler: v60@0:8@16@24@32@40B48@?52"
           ],

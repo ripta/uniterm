@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserTestSupport
 import WebKit
 import XCTest
@@ -13,8 +14,29 @@ import XCTest
 /// hands back, what the wrapper refuses, or which frame a held frame object reaches. The store's
 /// caps, the text writers, and the wire are proved without a page in `ResultStoreTests`,
 /// `ResultTextTests`, and the codec tests.
+///
+/// `BrowserScriptPublicRouteTests` runs every case again with the private call off, so the route
+/// that ships on an uncovered build keeps the same proof as the one that ships on a covered build.
 @MainActor
-final class BrowserScriptTests: XCTestCase {
+class BrowserScriptTests: XCTestCase {
+  /// The private calls the services report. The default is the covered build.
+  class var privateReport: PrivateCapabilityReport {
+    PrivateCapabilityReport(available: [.userGestureScript])
+  }
+
+  override func setUp() async throws {
+    try await super.setUp()
+
+    if !Self.privateReport.isAvailable(.userGestureScript) {
+      ControllerDriver.defaultPowers.insert(.browserInput)
+    }
+  }
+
+  override func tearDown() async throws {
+    ControllerDriver.defaultPowers = ControllerDriver.scriptOnlyPowers
+    try await super.tearDown()
+  }
+
   nonisolated static let pages: FixtureServer.Handler = { request in
     switch request.path {
     case "/frames":
@@ -49,9 +71,11 @@ final class BrowserScriptTests: XCTestCase {
   }
 
   func make(
-    services: BrowserServices = .testing(), hosting: BrowserHarness.Hosting = .window
+    services: BrowserServices? = nil, hosting: BrowserHarness.Hosting = .window
   ) async throws -> BrowserHarness {
-    try await BrowserHarness.make(services: services, hosting: hosting, handler: Self.pages)
+    let services = services ?? .testing(privateCapabilities: Self.privateReport)
+
+    return try await BrowserHarness.make(services: services, hosting: hosting, handler: Self.pages)
   }
 
   /// Opens a controller tab and waits for the page to finish loading.
@@ -136,7 +160,8 @@ final class BrowserScriptTests: XCTestCase {
       body: ScriptWrapper.body(
         source: "window.ran = true; return 1", resultLimit: 1000, world: .isolated,
         copierName: tab.scripts.copierName),
-      arguments: ["__uniterm_token": old.token], in: old.info, world: .isolated
+      arguments: ["__uniterm_token": .string(old.token)], in: old.info, world: .isolated,
+      gate: nil
     ) { result = $0 }
 
     await harness.eventually("the call returns") { result != nil }
@@ -277,7 +302,8 @@ final class BrowserScriptTests: XCTestCase {
       body: ScriptWrapper.body(
         source: "window.ran = true", resultLimit: 100, world: .page,
         copierName: tab.scripts.copierName),
-      arguments: ["__uniterm_origin": "http://evil.example"], in: child.info, world: .page
+      arguments: ["__uniterm_origin": .string("http://evil.example")], in: child.info,
+      world: .page, gate: nil
     ) { result = $0 }
 
     await harness.eventually("the call returns") { result != nil }
@@ -819,5 +845,13 @@ final class ThreadLog: @unchecked Sendable {
     defer { lock.unlock() }
 
     return seen
+  }
+}
+
+/// Every case of `BrowserScriptTests` over WebKit's public call, with browser input held.
+@MainActor
+final class BrowserScriptPublicRouteTests: BrowserScriptTests {
+  override class var privateReport: PrivateCapabilityReport {
+    PrivateCapabilityReport(available: [])
   }
 }

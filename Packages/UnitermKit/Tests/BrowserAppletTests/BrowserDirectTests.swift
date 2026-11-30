@@ -596,6 +596,340 @@ final class BrowserDirectTests: XCTestCase {
     XCTAssertFalse(popup.directSettings.watchesResourceLoads)
   }
 
+  // MARK: Run-script activation
+
+  private let scriptOnly: Set<AppletCommandPermission> = [
+    .browserNavigation, .browserRead, .browserScript,
+  ]
+
+  /// Runs `window.open` through run-script as a caller without input, and returns how many tabs
+  /// the applet holds afterward. The negative check settles with a second round trip and a short
+  /// pause, since a pop-up request crosses a process boundary.
+  private func tabsAfterPopUpScript(
+    _ harness: BrowserHarness, holding held: Set<AppletCommandPermission>
+  ) async throws -> (Int, ControllerDriver.Outcome) {
+    let driver = controller(harness)
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let before = harness.applet.tabCount
+
+    XCTAssertEqual(before, 2)
+
+    let reply = try driver.fields(
+      driver.send(
+        "run-script",
+        ["source": .string("window.open('/popup'); return 1"), "world": .string("page")], on: tab,
+        holding: held))
+
+    guard case .string(let handle)? = reply["handle"] else {
+      XCTFail("no handle")
+
+      return (harness.applet.tabCount, .text(""))
+    }
+
+    let outcome = try await driver.outcome(of: handle, on: tab)
+
+    try await Task.sleep(for: .milliseconds(400))
+
+    return (harness.applet.tabCount, outcome)
+  }
+
+  /// Catches a run-script that gives the page user activation. A controller with navigation, read,
+  /// and script only must not open a pop-up that the page's own script could not.
+  func testRunScriptWithoutInputOpensNoPopUp() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (count, outcome) = try await tabsAfterPopUpScript(harness, holding: scriptOnly)
+
+    XCTAssertEqual(outcome, .text("1"))
+    XCTAssertEqual(count, 2)
+  }
+
+  /// Catches a build the record does not cover that still runs run-script without browser input.
+  /// The call is refused, and the error names browser input.
+  func testRunScriptWithoutInputIsRefusedWhenTheGestureCallIsOff() async throws {
+    let harness = try await make(available: [])
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let error = refusal(
+      driver.send("run-script", ["source": .string("return 1")], on: tab, holding: scriptOnly))
+
+    XCTAssertEqual(error?.code, .permissionMissing)
+    XCTAssertTrue(error?.message.contains("browser input") == true, error?.message ?? "")
+  }
+
+  /// Catches a fallback that refuses a caller who holds input. Such a caller runs script as before.
+  func testRunScriptWithInputRunsWhenTheGestureCallIsOff() async throws {
+    let harness = try await make(available: [])
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let reply = try driver.fields(
+      driver.send("run-script", ["source": .string("return 6 * 7")], on: tab))
+
+    guard case .string(let handle)? = reply["handle"] else { return XCTFail("no handle") }
+
+    let outcome = try await driver.outcome(of: handle, on: tab)
+
+    XCTAssertEqual(outcome, .text("42"))
+  }
+
+  /// Catches an argument that is built into the script's source unsafely. A key such as `__proto__`
+  /// binds as an own property of the value, and a string that holds JavaScript stays a string.
+  func testRunScriptArgumentsBindAsValuesOnTheGestureFreeRoute() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let reply = try driver.fields(
+      driver.send(
+        "run-script",
+        [
+          "source": .string(
+            "return [Object.keys(box).join(','), Object.getPrototypeOf(box) === Object.prototype, text]"
+          ),
+          "arguments": .object([
+            "box": .object(["__proto__": .number(1), "a": .number(2)]),
+            "text": .string("\"});window.hacked=1;({\u{2028}\n"),
+          ]),
+        ], on: tab))
+
+    guard case .string(let handle)? = reply["handle"] else { return XCTFail("no handle") }
+
+    let outcome = try await driver.outcome(of: handle, on: tab)
+
+    XCTAssertEqual(
+      outcome, .text("[\"__proto__,a\" true \"\\\"});window.hacked=1;({\u{2028}\\n\"]"))
+  }
+
+  /// Catches a run that never ends when its document is replaced. The outcome is read from the
+  /// document the run started in, so a replaced document reads as a changed frame.
+  func testARunWhoseDocumentIsReplacedAnswersFrameChanged() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/blank", titled: "BLANK")
+    let reply = try driver.fields(
+      driver.send(
+        "run-script", ["source": .string("await new Promise(function () {}); return 1")], on: tab))
+
+    guard case .string(let handle)? = reply["handle"] else { return XCTFail("no handle") }
+
+    _ = try? await owned.webView.evaluateJavaScript("location.href = '/a'")
+
+    let outcome = try await driver.outcome(of: handle, on: tab)
+
+    guard case .error(.object(let error)) = outcome, case .string(let kind)? = error["kind"] else {
+      return XCTFail("no error: \(outcome)")
+    }
+
+    XCTAssertEqual(kind, "frame-changed")
+  }
+
+  // MARK: Run-script channel
+
+  /// What a script that throws reads as, on a harness whose capability is `available`.
+  private func thrown(
+    _ source: String, available: Set<PrivateCapability>, world: String = "isolated"
+  ) async throws -> [String: JSONValue] {
+    let harness = try await make(available: available)
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+
+    driver.powers.insert(.browserInput)
+
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let handle = try driver.run(source, on: tab, world: world)
+    let outcome = try await driver.outcome(of: handle, on: tab)
+
+    guard case .error(.object(let error)) = outcome else {
+      XCTFail("no error: \(outcome)")
+      return [:]
+    }
+
+    return error
+  }
+
+  /// Catches an exception whose message or line differs between WebKit's public call and the
+  /// private route, which a controller would see as two different scripts.
+  func testAnExceptionReadsTheSameOnBothRoutes() async throws {
+    let sources = [
+      "\n\nthrow new Error('boom')",
+      "await null;\nundefinedName.x",
+      "throw 'plain'",
+      "return Promise.reject(new TypeError('later'))",
+    ]
+
+    for source in sources {
+      let publicRoute = try await thrown(source, available: [])
+      let privateRoute = try await thrown(source, available: direct)
+
+      XCTAssertEqual(privateRoute["message"], publicRoute["message"], source)
+      XCTAssertEqual(privateRoute["line"], publicRoute["line"], source)
+      XCTAssertEqual(privateRoute["kind"], publicRoute["kind"], source)
+      XCTAssertEqual(privateRoute["truncated"], publicRoute["truncated"], source)
+    }
+
+    let boom = try await thrown("throw new Error('boom')", available: direct)
+
+    XCTAssertEqual(boom["message"], .string("Error: boom"))
+    XCTAssertEqual(boom["line"], .number(0))
+  }
+
+  /// Runs `source` in the page world as a script-only caller, with a second script started at the
+  /// same time to read what the first leaves behind. Returns the second's answer and the first's.
+  private func tampered(_ attacker: String) async throws -> (
+    ControllerDriver.Outcome, ControllerDriver.Outcome
+  ) {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, _) = try await opened(driver, "/blank", titled: "BLANK")
+    let victim = try driver.run(
+      "await new Promise(function (r) { setTimeout(r, 500); }); return 'real'", on: tab,
+      world: "page")
+    let probe = try driver.run(attacker, on: tab, world: "page")
+    let probed = try await driver.outcome(of: probe, on: tab)
+    let result = try await driver.outcome(of: victim, on: tab)
+
+    return (probed, result)
+  }
+
+  /// Catches a page-world script that reads, deletes, or replaces the closure that holds another
+  /// run's outcome. It finds the property by name, and none of its attempts changes the result.
+  func testAPageWorldScriptCannotReadDeleteOrForgeAnotherRunsOutcome() async throws {
+    let (probed, result) = try await tampered(
+      """
+      var names = Object.getOwnPropertyNames(window).filter(function (n) {
+        return n.indexOf('__uniterm_run_') === 0;
+      });
+      var seen = [];
+      for (var i = 0; i < names.length; i++) {
+        var n = names[i];
+        var entry = { read: typeof window[n] === 'function' ? window[n]() : 'none' };
+        try { entry.guess = window[n]('x'.repeat(72), false); } catch (e) { entry.guess = 'threw'; }
+        entry.deleted = delete window[n];
+        entry.stillThere = typeof window[n] === 'function';
+        try {
+          Object.defineProperty(window, n, { value: function () { return 'oforged'; } });
+          entry.redefined = true;
+        } catch (e) { entry.redefined = false; }
+        try { window[n] = function () { return 'oforged'; }; } catch (e) {}
+        try { window[n] = function () { return { a: 1 }; }; } catch (e) {}
+        seen.push(entry);
+      }
+      return { count: names.length, seen: seen };
+      """)
+
+    XCTAssertEqual(result, .text("\"real\""))
+
+    guard case .text(let text) = probed else { return XCTFail("the probe failed: \(probed)") }
+
+    XCTAssertTrue(text.contains("\"count\" 2"), text)
+    XCTAssertFalse(text.contains("\"redefined\" true"), text)
+    XCTAssertFalse(text.contains("\"deleted\" true"), text)
+    XCTAssertFalse(text.contains("forged"), text)
+  }
+
+  /// Catches a read that hands WebKit whatever the page parked. A property that answers an object
+  /// reads as gone, so no page-built object reaches the native conversion.
+  func testAReadOfAnythingButAStringIsGone() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (_, owned) = try await opened(driver, "/blank", titled: "BLANK")
+    let name = ScriptAsyncRun.freshName()
+    let secret = ScriptAsyncRun.freshSecret()
+
+    for answer in ["{ a: 1 }", "new Proxy({}, {})", "42", "undefined"] {
+      _ = try await owned.webView.evaluateJavaScript(
+        "Object.defineProperty(window, '\(name)', { configurable: true, value: function () { return \(answer); } }); 0"
+      )
+
+      let read = try await owned.webView.evaluateJavaScript(
+        ScriptAsyncRun.read(name: name, secret: secret))
+
+      XCTAssertEqual(read as? String, ScriptAsyncRun.gone, answer)
+
+      _ = try await owned.webView.evaluateJavaScript("delete window['\(name)']")
+    }
+  }
+
+  /// Catches machinery names that leak into the controller's source. `name` stays the page's own
+  /// `window.name`, and assigning a machinery name in the source neither corrupts the run nor
+  /// reaches it.
+  func testTheSourceSeesNoNamesOfTheRunsMachinery() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/blank", titled: "BLANK")
+
+    for world in ["isolated", "page"] {
+      _ = try await owned.webView.evaluateJavaScript("window.name = 'the-page'")
+
+      let handle = try driver.run(
+        """
+        var seen = [typeof done, typeof text, typeof finish, typeof describe, typeof run,
+          typeof secret, typeof define, typeof cancelled];
+        done = 1; text = 'x'; finish = 2; secret = 3; cancelled = true;
+        await null;
+        return [name, seen.join(','), typeof done];
+        """, on: tab, world: world)
+      let outcome = try await driver.outcome(of: handle, on: tab)
+
+      XCTAssertEqual(
+        outcome,
+        .text(
+          #"["the-page" "undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined" "number"]"#
+        ), world)
+    }
+  }
+
+  /// Catches a run that polls for ever once nobody waits for it. A script that never settles stops
+  /// being read when its handle is discarded.
+  func testPollingStopsWhenTheHandleIsDiscarded() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/blank", titled: "BLANK")
+    let handle = try driver.run("await new Promise(function () {}); return 1", on: tab)
+
+    await harness.eventually("the run is in flight") { owned.privateRunsInFlight == 1 }
+
+    _ = driver.send("discard-result", ["handle": .string(handle)], on: tab)
+
+    await harness.eventually("polling stops after a discard") { owned.privateRunsInFlight == 0 }
+  }
+
+  /// Catches a run that polls for ever once its grant has ended.
+  func testPollingStopsWhenTheGrantEnds() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/blank", titled: "BLANK")
+
+    _ = try driver.run("await new Promise(function () {}); return 1", on: tab)
+
+    await harness.eventually("the run is in flight") { owned.privateRunsInFlight == 1 }
+
+    harness.applet.grantDidEnd(driver.grant)
+
+    await harness.eventually("polling stops when the grant ends") {
+      owned.privateRunsInFlight == 0
+    }
+  }
+
   // MARK: Capability off
 
   /// Catches a command that runs on a build whose capability is off, or an error that does not name

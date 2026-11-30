@@ -77,7 +77,10 @@ final class PrivateCapabilityCommandTests: XCTestCase {
     XCTAssertEqual(
       BrowserCapabilities.set(adding: PrivateCapabilityReport(available: [])),
       BrowserCapabilities.shipped)
-    XCTAssertEqual(BrowserServices.testing().capabilities, BrowserCapabilities.shipped)
+    XCTAssertEqual(
+      BrowserServices.testing(privateCapabilities: PrivateCapabilityReport(available: []))
+        .capabilities,
+      BrowserCapabilities.shipped)
   }
 
   /// A capability with a command is the one the probe lists. The four direct capabilities each

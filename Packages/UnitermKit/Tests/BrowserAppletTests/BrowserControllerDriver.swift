@@ -11,7 +11,15 @@ final class ControllerDriver {
   let harness: BrowserHarness
   let grant: AppletCaller
 
-  var powers: Set<AppletCommandPermission> = [.browserNavigation, .browserRead, .browserScript]
+  static let scriptOnlyPowers: Set<AppletCommandPermission> = [
+    .browserNavigation, .browserRead, .browserScript,
+  ]
+
+  /// What a driver holds when a test names no powers. A test class that runs without the private
+  /// call adds browser input here for the length of a test.
+  static var defaultPowers = scriptOnlyPowers
+
+  var powers = ControllerDriver.defaultPowers
 
   private var turns: [@MainActor () -> Void] = []
   private lazy var dispatcher = ControlDispatcher { [weak self] body in self?.turns.append(body) }

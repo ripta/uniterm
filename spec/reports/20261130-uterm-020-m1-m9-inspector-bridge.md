@@ -15,14 +15,16 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M2 | DONE |
 | UTERM-020 M3 | DONE |
 | UTERM-020 M4 | DONE |
-| UTERM-020 M5 | BLOCKED: waits for the user's decision on unbounded ingress |
-| UTERM-020 M6 | BLOCKED: waits for the user's decision on unbounded ingress |
-| UTERM-020 M7 | BLOCKED: waits for the user's decision on unbounded ingress |
-| UTERM-020 M8 | BLOCKED: waits for the user's decision on unbounded ingress |
-| UTERM-020 M9 | BLOCKED: waits for the user's decision on unbounded ingress |
+| run-script activation fix | IN PROGRESS |
+| UTERM-020 M5 | QUEUED |
+| UTERM-020 M6 | QUEUED |
+| UTERM-020 M7 | QUEUED |
+| UTERM-020 M8 | QUEUED |
+| UTERM-020 M9 | QUEUED |
 
-M5 through M9 stay NOT STARTED in the proposal. Per the user's ruling, they wait because neither inspector route
-bounds host ingress. Their proposal status changes only when the user decides what to defer or redesign.
+The first run blocked M5 through M9 on unbounded ingress. The user ruled on 2026-11-30 that they build on the hidden
+bridge, and a second `/work-queue` run, `UTERM-020 M5-M9`, picks them up. Its base is "Record the user's ruling on the
+UTERM-020 inspector handoff". It fixes the run-script activation bug first, per the user's decision.
 
 ## Rulings and best guesses from the plan
 
@@ -309,13 +311,80 @@ decisions, and confirm the run-script activation bug".
   The classes most at risk are `BrowserUITests`, `BrowserRemoteUITests`, `BrowserPageUITests`, and
   `ControllerRunUITests`, plus the controller review sheet tests, since M4 changed review text.
 
-## For the user
+## The user's rulings after the first run
 
-- Pending overrides on two decisions you kept: "Web Inspector on a controller tab" and "Effective target scope". Each
-  records what M1 measured, and the wording the run recommends.
-- M5 through M9 wait for your decision. Neither inspector route bounds what page data reaches the app process. The
-  hidden bridge passes whole protocol results through the app, and its frontend enables its own domains at connect.
-  webinspectord refuses third-party debuggers. The proposal's "Fallback order" asks you what to defer or redesign.
-- `spec/bugs/20261130-run-script-grants-user-activation.md` needs a design call. Plain `run-script` grants user
-  activation, so `run-gesture-script` adds no power over it on this build.
-- The full UI suite has not run on this work.
+On 2026-11-30 the user ruled on everything the first run left open. Each ruling is in UTERM-020's Decision Log as
+decided by the user, or in the bug file.
+
+- "Web Inspector on a controller tab" and "Effective target scope" take the wording the run recommended. No pending
+  override is left.
+- M5 through M9 build on the hidden bridge. WebKit's relay counts as unbounded ingress. uniterm bounds what it keeps
+  and forwards, and bulk calls get explicit size limits.
+- The run-script activation bug is fixed with the private no-gesture call where the record covers the build, and a
+  browser-input requirement elsewhere.
+- The full UI suite ran once on the first run's work, at 10:56: `caffeinate -dimsu make test-app` exited 0 in 31
+  minutes. No new crash report appeared.
+
+## Second run: run-script activation fix
+
+### What was built
+
+- Where the gesture capability passes, `run-script` starts its async function through the private evaluate with the
+  gesture flag false. That call cannot await a promise: an async expression fails with WKError 5, "unsupported type".
+  So the outcome parks behind a random, non-configurable, non-writable `window` property that answers only a per-run
+  secret. Later gesture-off evaluates poll it, 5 ms for 20 reads and then 40 ms. Only a primitive string counts as an
+  outcome.
+- The source sits outside the machinery's scope, so it sees no machinery names. Arguments are JS literals built from
+  JSON values.
+- Polling stops when the handle is discarded, the run ends, the grant ends, the tab closes, or the view is replaced.
+- Where the capability does not pass, `run-script` refuses with `permission-missing` unless the caller holds browser
+  input. Browser script's review text and `docs/scripting.md` say so.
+- `callSiteRevision` moved to 2, since the evaluate now passes a frame. The smoke drivers gained a subframe call and a
+  parked run read by later calls. Both opened no window. The record was rewritten by `make test-webkit-smoke`.
+- The bug file and its index row are deleted. The bug's story is in the fix commit's body.
+
+### Found along the way
+
+- WebKit crashed with SIGSEGV in `resetStateAfterProcessTermination` when a pending private evaluate kept its
+  `WKWebView` alive across a content-process kill and a view replacement. The run now holds the view weakly. Confirmed
+  by a crash report and a before-and-after test. It is a hazard for any later private call that holds a view.
+- WebKit's public `callAsyncJavaScript` reports exception line 0 for every exception on this build. The private route
+  matches it.
+
+### Checks
+
+- Regression test `testRunScriptWithoutInputOpensNoPopUp` failed on the unfixed code: the tab count went from 2 to 3.
+  It passes after the fix.
+- Implementer: `make fmt-check`, `make lint`, `make check`, `caffeinate -dimsu make test-package` (4450 tests),
+  `make test-webkit-smoke`, `make build`, and `build-for-testing`. All exited 0.
+- Coordinator: `swift test --filter 'BrowserDirectTests|BrowserScriptTests|BrowserScriptPublicRouteTests'`, 80 tests,
+  0 failures.
+- Coordinator: full `caffeinate -dimsu make test-app`. See below.
+- Scope as planned: the change reaches an access boundary, so the full UI suite runs. Nothing widened.
+
+### Best guesses
+
+- Polling is the completion channel. A message handler in a uniterm-owned world would help only isolated-world runs,
+  which a page cannot reach anyway. A page-world run must hand its result to something the page can see.
+- Residual exposure in the page world: the page can see the random property name. It cannot read or forge an outcome.
+  A page that patched a builtin before the run can still watch the script run, as it could under WebKit's own call.
+- Cancel cannot delete the non-configurable property, so it empties the closure. One inert property stays until the
+  document goes.
+- The refusal reuses `permission-missing`, as `run-gesture-script` does.
+- `BrowserServices.testing()` defaults to the gesture capability available. A subclass,
+  `BrowserScriptPublicRouteTests`, reruns every script test on the public route.
+
+### Review findings
+
+- Fixed: the parked property was configurable and enumerable-only hidden, so a page-world script could read, delete,
+  or forge an outcome, and hand WebKit a page-built object to convert.
+- Fixed: the source shared a scope with the machinery's variables, so `return name` returned the run name.
+- Fixed: polling never stopped when a run ended.
+- Fixed: the adapter revision was not bumped for the new frame argument, and the smoke drivers did not cover it.
+- Traced and fixed: error line numbers. Both routes now report line 0, as WebKit's own call does.
+- Fixed: the public route lost its coverage when the test default changed.
+- Fixed: the bug file and the proposal text.
+- ADR check: no conflict. ADR-14 P8 and P10, ADR-07, and ADR-08 are consistent.
+- Left alone: the user-decided M5-M9 entry says "the public `evaluateJavaScript` that `run-script` already uses". That
+  was true when measured, and it is the user's wording.
+- Left alone: another session's edit to `spec/proposals/UTERM-076-a-controllers-menu-bar-icon-and-menu.md`.

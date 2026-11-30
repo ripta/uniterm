@@ -112,8 +112,8 @@ extension PrivateWebKit {
 
   @MainActor
   static func evaluate(
-    _ source: String, in world: WKContentWorld, withUserGesture gesture: Bool, on view: WKWebView,
-    completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
+    _ source: String, in world: WKContentWorld, frame: WKFrameInfo?, withUserGesture gesture: Bool,
+    on view: WKWebView, completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
   ) throws {
     try check(.evaluateWithUserGesture, on: view)
 
@@ -126,7 +126,9 @@ extension PrivateWebKit {
     let sel = NSSelectorFromString(PrivateSelector.evaluateWithUserGesture.name)
     let imp = class_getMethodImplementation(object_getClass(view), sel)
 
-    unsafeBitCast(imp, to: Function.self)(view, sel, source as NSString, nil, nil, world, gesture) {
+    unsafeBitCast(imp, to: Function.self)(
+      view, sel, source as NSString, nil, frame, world, gesture
+    ) {
       value, error in
       let crossing = UncheckedBox((value, error))
 
@@ -210,15 +212,18 @@ public enum DirectWebKit {
     }
   }
 
-  /// Evaluates `source`, which must be an expression, in the main frame of `view`. With `gesture`
-  /// the page sees a user's activation. The completion runs on the main actor, once.
+  /// Evaluates `source`, which must be an expression, in `frame` of `view`, or in the main frame
+  /// when `frame` is nil. With `gesture` the page sees a user's activation, and without it the page
+  /// sees none. The result is the expression's value, so a promise is not awaited. The completion
+  /// runs on the main actor, once.
   public static func evaluate(
-    _ source: String, in world: WKContentWorld, withUserGesture gesture: Bool, on view: WKWebView,
-    gate: PrivateCapabilityGate, completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
+    _ source: String, in world: WKContentWorld, frame: WKFrameInfo? = nil,
+    withUserGesture gesture: Bool, on view: WKWebView, gate: PrivateCapabilityGate,
+    completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
   ) throws {
     try gate.run(.userGestureScript) {
       try PrivateWebKit.evaluate(
-        source, in: world, withUserGesture: gesture, on: view, completion: completion)
+        source, in: world, frame: frame, withUserGesture: gesture, on: view, completion: completion)
     }
   }
 

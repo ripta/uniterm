@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
 import StatusKit
@@ -498,6 +499,8 @@ final class BrowserRemoteTests: XCTestCase {
 
   // MARK: Capabilities
 
+  private static let noPrivateCalls = PrivateCapabilityReport(available: [])
+
   /// Every name this proposal lists. The key-fit check reads all of them, and a test that needs a
   /// name this build lacks injects it.
   private static let proposedNames: Set<String> = [
@@ -523,7 +526,7 @@ final class BrowserRemoteTests: XCTestCase {
   /// script would trust and send, or one that needs a permission or a tab. It names the pane,
   /// holds no power, and answers at once. Each milestone that builds a feature adds its names.
   func testCapabilitiesAnswersWhatThisBuildImplementsWithNoPowerAndNoTab() async throws {
-    let harness = try await make()
+    let harness = try await make(services: .testing(privateCapabilities: Self.noPrivateCalls))
     defer { harness.stop() }
 
     let result = send(harness, "capabilities", holding: [])
@@ -556,7 +559,7 @@ final class BrowserRemoteTests: XCTestCase {
   /// the reply is immediate and arrives with a page load never answered and a held page script
   /// running. A pending reply is the only way a command can wait.
   func testCapabilitiesNeverWaitsOnWebKit() async throws {
-    let harness = try await make()
+    let harness = try await make(services: .testing(privateCapabilities: Self.noPrivateCalls))
     defer { harness.stop() }
 
     _ = try open(harness, "/never-answered")

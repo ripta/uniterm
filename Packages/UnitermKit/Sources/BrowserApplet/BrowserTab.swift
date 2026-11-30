@@ -680,16 +680,54 @@ final class BrowserTab: NSObject {
 
   /// Runs a controller's script and hands the page's answer to `completion`. The body is wrapped,
   /// so the frame check and the result copy run in the page's own call.
+  ///
+  /// With `gate` the run goes through the private evaluate, so the page sees no user activation.
+  /// Without it the run goes through WebKit's public call, which gives the page one. The caller
+  /// allows that only for a controller that also holds browser input.
   func runScript(
-    body: String, arguments: [String: Any], in frame: WKFrameInfo?, world: ScriptWorld,
+    body: String, arguments: [String: JSONValue], in frame: WKFrameInfo?, world: ScriptWorld,
+    gate: PrivateCapabilityGate?, isWanted: @escaping @MainActor () -> Bool = { true },
     completion: @escaping @MainActor (Result<Any, any Error>) -> Void
   ) {
     noteScripted()
 
-    webView.callAsyncJavaScript(
-      body, arguments: arguments, in: frame, in: world.contentWorld,
-      completionHandler: { result in completion(result) })
+    guard let gate else {
+      webView.callAsyncJavaScript(
+        body, arguments: arguments.mapValues { $0.foundationValue }, in: frame,
+        in: world.contentWorld, completionHandler: { result in completion(result) })
+
+      return
+    }
+
+    let view = webView
+    let built = generation
+
+    let run = PrivateScriptRun(
+      view: view, frame: frame, world: world.contentWorld, gate: gate,
+      viewIsCurrent: { [weak self, weak view] in
+        guard let self, let view else { return false }
+
+        return !isClosed && generation == built && webView === view
+      },
+      isWanted: isWanted)
+
+    privateRunsInFlight += 1
+
+    let finished: @MainActor (Result<Any, any Error>) -> Void = { [weak self] result in
+      self?.privateRunsInFlight -= 1
+      completion(result)
+    }
+
+    do {
+      try run.start(body: body, arguments: arguments, completion: finished)
+    } catch {
+      finished(.failure(error))
+    }
   }
+
+  /// How many runs started through the private call have not finished. A run ends when its page
+  /// answers, its view leaves, or nobody waits for it any more.
+  private(set) var privateRunsInFlight = 0
 
   /// Drops the web view and builds a new one at the page's history, as recovery from a lost content
   /// process does, with no content-process-terminated event, since nothing was lost. The old

@@ -123,7 +123,8 @@ extension BrowserServices {
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
     sweeper: DownloadSweeper = DownloadSweeper(), cancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
-    privateCapabilities: PrivateCapabilityReport = PrivateCapabilityReport(available: []),
+    privateCapabilities: PrivateCapabilityReport = PrivateCapabilityReport(
+      available: [.userGestureScript]),
     capabilities: AppletCapabilitySet? = nil,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) -> BrowserServices {

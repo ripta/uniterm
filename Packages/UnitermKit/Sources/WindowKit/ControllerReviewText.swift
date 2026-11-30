@@ -234,7 +234,9 @@ enum ControllerReviewText {
     "Browser script runs JavaScript in the tabs it opened. It can read and change anything a page "
     + "shows, signed in as you. It answers a page's dialogs. It also sees each dialog's message, "
     + "and the frames a page embeds with their origins, through page events and the frame list, "
-    + "even with no browser read."
+    + "even with no browser read. The page sees none of your activation from its scripts. On a "
+    + "build whose WebKit uniterm has not checked, running a script also needs browser input, "
+    + "since the page then sees your activation, and browser script alone is refused."
 
   /// What a review that asks for pane capture says. A capture of the pane the program runs in shows
   /// the user's visible terminal output, including what earlier commands printed, which no other

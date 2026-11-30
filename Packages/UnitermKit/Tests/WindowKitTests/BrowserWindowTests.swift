@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
 import ControllerPackage
@@ -62,7 +63,8 @@ final class BrowserWindowTests: XCTestCase {
   private static var services: BrowserServices {
     BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
-      reveal: NoReveal(), capabilities: BrowserCapabilities.shipped)
+      reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
+      privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]))
   }
 
   private let both: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]

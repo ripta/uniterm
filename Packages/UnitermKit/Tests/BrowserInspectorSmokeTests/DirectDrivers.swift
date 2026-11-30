@@ -15,6 +15,9 @@ final class SmokePage: NSObject, WKNavigationDelegate, WKUIDelegate {
   private(set) var windowRequests = 0
   private(set) var popups: [SmokePage] = []
 
+  /// The frame of each subframe navigation the page made, for a call that names a frame.
+  private(set) var subframes: [WKFrameInfo] = []
+
   private let makesPopups: Bool
   private var finished: [CheckedContinuation<Void, Never>] = []
 
@@ -85,6 +88,17 @@ final class SmokePage: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   nonisolated func webView(
+    _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+  ) {
+    MainActor.assumeIsolated {
+      if let target = navigationAction.targetFrame, !target.isMainFrame { subframes.append(target) }
+
+      decisionHandler(.allow)
+    }
+  }
+
+  nonisolated func webView(
     _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
@@ -138,6 +152,12 @@ extension WebKitSmokeTests {
 
     case "/b":
       return .html("<html><body><script src=\"/b-only.js\"></script></body></html>")
+
+    case "/outer":
+      return .html("<html><body><iframe src=\"/inner\"></iframe></body></html>")
+
+    case "/inner":
+      return .html("<html><body>inner</body></html>")
 
     case "/late":
       return .html(
@@ -282,15 +302,86 @@ extension WebKitSmokeTests {
       await SmokePage.settle(600)
 
       let publicCallAsync = page.windowRequests - before
-      let passed = without == 0 && with == 1
+      let server = try await FixtureServer.start(handler: Self.loadPages)
 
-      XCTAssertTrue(passed, "gesture off opened \(without), gesture on opened \(with)")
+      defer { server.stop() }
+
+      let framed = SmokePage()
+
+      await framed.load(server.url("/outer"))
+      _ = await SmokePage.until { !framed.subframes.isEmpty }
+
+      var framePath: String?
+
+      if let subframe = framed.subframes.first {
+        var answered: Any?
+
+        try DirectWebKit.evaluate(
+          "(function () { window.open('about:blank'); return location.pathname; })()", in: .page,
+          frame: subframe, withUserGesture: false, on: framed.view, gate: gate(.userGestureScript)
+        ) { answered = try? $0.get() }
+        _ = await SmokePage.until { answered != nil }
+        await SmokePage.settle(600)
+
+        framePath = answered as? String
+      }
+
+      let frameOpened = framed.windowRequests
+      let framedOK = framePath == "/inner" && frameOpened == 0
+
+      let polled = SmokePage()
+
+      await polled.loadHTML("<html><body>poll</body></html>")
+
+      let parked =
+        "(function () { var done = false; var value = ''; "
+        + "Object.defineProperty(window, '__parked', { value: function () { return done ? value : ''; } }); "
+        + "(async function () { await null; window.open('about:blank'); value = 'finished'; done = true; })(); "
+        + "return 'started'; })()"
+      var started: Any?
+
+      try DirectWebKit.evaluate(
+        parked, in: .page, withUserGesture: false, on: polled.view, gate: gate(.userGestureScript)
+      ) { started = try? $0.get() }
+      _ = await SmokePage.until { started != nil }
+
+      var polledValue = ""
+
+      for _ in 0..<40 where polledValue.isEmpty {
+        var answer: Any?
+
+        try DirectWebKit.evaluate(
+          "window.__parked()", in: .page, withUserGesture: false, on: polled.view,
+          gate: gate(.userGestureScript)
+        ) { answer = try? $0.get() }
+        _ = await SmokePage.until { answer != nil }
+
+        polledValue = (answer as? String) ?? ""
+
+        if polledValue.isEmpty { await SmokePage.settle(25) }
+      }
+
+      await SmokePage.settle(400)
+
+      let pollOK = polledValue == "finished" && polled.windowRequests == 0
+
+      let passed = without == 0 && with == 1 && framedOK && pollOK
+
+      XCTAssertTrue(
+        passed,
+        "gesture off opened \(without), gesture on opened \(with), frame \(framePath ?? "none") "
+          + "opened \(frameOpened), poll read \(polledValue) opened \(polled.windowRequests)")
       recorder.record(
         .userGestureScript, passed ? .pass : .fail,
         "gesture off opened \(without) window, gesture on opened \(with). With "
           + "javaScriptCanOpenWindowsAutomatically off, the public evaluateJavaScript opened "
           + "\(publicEvaluate) and the public callAsyncJavaScript opened \(publicCallAsync), so a page has user activation from the public calls on "
-          + "this build")
+          + "this build. A call that names a subframe ran in it and opened \(frameOpened) window. "
+          + "A run parked in the page and read by later gesture-off calls finished as "
+          + "\(polledValue) and opened \(polled.windowRequests) window")
+    } catch {
+      XCTFail("the gesture driver could not run: \(error)")
+      recorder.record(.userGestureScript, .fail, "the driver could not run: \(error)")
     }
   }
 

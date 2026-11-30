@@ -112,7 +112,8 @@ tested compatibility and demonstrated tab scope; timezone follows "Timezone scop
 
 - `_setResourceLoadDelegate:` observes every resource load, without bodies and without modifying anything.
 - `_evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler:` runs script with user
-  activation.
+  activation when the gesture flag is true, and with none when it is false. A controller's run-script uses the false
+  form where the record covers the running build. Amended 2026-11-30; see Decision Log.
 - `_WKProcessPoolConfiguration.timeZoneOverride` is a candidate for timezone, only under "Timezone scope".
   Amended 2026-11-11; see Decision Log.
 - `_setOverrideDeviceScaleFactor:` sets the device scale.
@@ -632,9 +633,9 @@ holds only name probes for them and no behavior driver has run. M4 adds the driv
 Result: the four direct commands exist and each has a smoke driver. Resource-load observation, user-gesture
 evaluation, and device scale record a pass on macOS 26.7.3 (25G342) for arm64 and WebKit 21624.5.1.11.3. Timezone
 records a fail, so it stays off. The check "Script evaluation with a user gesture opens a pop-up that untrusted script
-cannot" is half met. The private call opens a pop-up with the gesture on and none with it off. Plain run-script opens
-one too, so a controller's script is not the untrusted script the check means. A throwaway test confirmed that
-through run-script itself. See `spec/bugs/20261130-run-script-grants-user-activation.md`. The inspector capabilities
+cannot" was half met when this milestone landed. The private call opens a pop-up with the gesture on and none with it
+off. Plain run-script opened one too. A follow-up fixed that, and the check now holds for run-script too. See the
+Decision Log entries of 2026-11-30 on run-script. The inspector capabilities
 stay off for the ingress reason, as in M3. Decisions and reasons are in the Decision Log entry of 2026-11-30 for M4.
 
 - `watch-resource-loads`, `run-gesture-script`, `set-device-scale`, and `set-timezone` are the commands. Each names one
@@ -661,9 +662,10 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
   `evaluateJavaScript` and the public `callAsyncJavaScript` each open one window for a page's `window.open`. The
   private call with the gesture off opens none, and with it on opens one. A throwaway package test then drove
   `run-script` itself, with `window.open` on a controller tab that holds only browser script and the preference off.
-  It opened one pop-up tab, and the test was not kept. So run-script carries user activation on this build, and
-  `run-gesture-script` adds no power over it here. It still needs browser input, as the
-  decision says.
+  It opened one pop-up tab, and the test was not kept. So run-script carried user activation on this build, and
+  `run-gesture-script` added no power over it. This finding is corrected. Run-script now evaluates through the private
+  call with the gesture off where the record covers the build, so only `run-gesture-script` and input carry
+  activation there. See the Decision Log entries of 2026-11-30 on run-script.
 - Device scale reaches one view. A pop-up, another view, and a new view all start at the native scale. It survives a
   cross-origin navigation. The view that is rebuilt during a run takes it again, and the run's end clears it.
 - The timezone driver tested the process-pool route and it failed. A pool built with the override gives each view its
@@ -677,8 +679,8 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
 - Permissions: `browser-network-read` and `browser-emulation` are new kinds at edition 0 with review and policy text.
   `browser-input` moved from edition 1 to 2, so an older approval asks again. The emulation text names device scale
   only, since timezone is off. See the Decision Log.
-- One bug turned up outside the milestone's work. A controller's run-script grants the page user activation. It is filed
-  as `spec/bugs/20261130-run-script-grants-user-activation.md` and needs the user's design call. `make check` passes,
+- One bug turned up outside the milestone's work. A controller's run-script granted the page user activation. It was
+  fixed after this milestone, per the Decision Log entries of 2026-11-30 on run-script. `make check` passes,
   including the private-WebKit boundary and the external versions, with no version declared.
 
 ### M5: Console and exceptions
@@ -885,9 +887,8 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
      route and is not measured. The protocol route was not tried, since the inspector is off. Per "Timezone scope" the
      capability is unavailable, no app code builds a pool, and nothing is recreated.
   6. The gesture driver found that the public `evaluateJavaScript` and `callAsyncJavaScript` both give a page user
-     activation on this build. A throwaway test drove `run-script` itself and it opened a pop-up too. If the user
-     wants gesture evaluation to mean more than run-script, that is a design question. It is not decided here. The bug is filed as
-     `spec/bugs/20261130-run-script-grants-user-activation.md`.
+     activation on this build. A throwaway test drove `run-script` itself and it opened a pop-up too. The user decided
+     that question later. See the entries on run-script below.
 - 2026-11-30: "Effective target scope" takes the wording the work-queue run recommended. The owned-target check covers
   every command the adapter sends. The shipped frontend enables its own domains when it connects, on the one page
   target the inspector was built for. M1 measured that the adapter cannot gate that enabling.
@@ -903,6 +904,32 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
   user's window as the open happens, so the adapter cannot hold it until cleanup ends. Admission stops when the window
   appears, and bounded cleanup follows. The user's inspector still takes precedence.
   **Decided by:** user
+- 2026-11-30: A controller's run-script no longer gives the page user activation. Where the bundled compatibility
+  record covers the running build, run-script evaluates through the private evaluate with the gesture flag false. Where
+  the record does not cover the build, run-script also requires `browser-input`, and is refused with an error that names
+  it when the controller lacks it. UTERM-019 "Trusted input" then holds on every build. The user combined the private
+  no-gesture call with the browser-input fallback. **Decided by:** user
+- 2026-11-30: Amended M4's As built text, the "Direct private methods" bullet for the evaluate selector, and M4's best
+  guess 6. They said or implied that plain run-script carries activation, and that no path other than
+  `run-gesture-script` evaluates without it. Both are corrected by the decision above. (work-queue best guess)
+- 2026-11-30: How the run-script decision was built (work-queue best guesses). None of these reword a decision.
+  1. The private evaluate does not await a promise, so a run starts the async function through it and reads the outcome
+     with later private no-gesture calls. The outcome sits in a closure behind a random name on the frame's `window`,
+     as a property that is neither writable nor configurable. A read answers only a caller that holds a per-run secret,
+     and answers a string or nothing. The controller's source runs outside the closure's scope, so no name of the
+     machinery shadows the source's own.
+  2. A page-world run shares its heap with the page. The page can see that a run's property exists. It cannot read an
+     outcome or forge one without the secret. It can still patch a builtin before a run starts, which uniterm captures
+     only when the run starts. A message handler in a uniterm-owned world would hide the isolated-world case, which the
+     page cannot reach already, and could not hide the page-world case, since the page-world script must hand its
+     result to something the page can see. The property stays on `window` until the document goes, with its closure
+     emptied. The public call exposed none of this. The residual exposure is in `docs/scripting.md`.
+  3. WebKit's public call answers line 0 for every exception on this build. The private route answers 0 too, so a
+     script reads the same on both. The messages already match.
+  4. The adapter's call-site revision moved to 2, since the evaluate now takes a frame. The gesture driver also
+     measures a call that names a subframe and a run that finishes by later gesture-off reads.
+  5. The browser-script review text names the fallback condition. The kind's edition did not move, since the change
+     only narrows what a script can do on a covered build and adds a requirement on an uncovered one.
 
 ## References
 
