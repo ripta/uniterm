@@ -817,7 +817,8 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   unreached process was not logged as an error", and "a refused process was not logged as an error". Each read an
   empty list of log levels. The rerun of the failed jobs, attempt 2, passed this test.
 - Seen before: in full local `make test-package` runs on 2026-11-27 and 2026-11-28, with the same signature. The
-  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them.
+  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them. Again on 2026-11-29, once in a full local run
+  during UTERM-019 M4, with the same empty log read. It passed in the next full run and three times alone.
 - Suspected cause: the same as `20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md`. The unified log
   quarantines the test process for high logging volume and drops its records. The test reads its own process's log
   entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
