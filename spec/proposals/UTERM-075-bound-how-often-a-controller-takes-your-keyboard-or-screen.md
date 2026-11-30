@@ -74,30 +74,28 @@ lays out the options.
 
 ## Design Decisions (Settled)
 
-### A per-grant budget bounds how often a program acts
+### A budget per source bounds how often a program acts
 
 Decision: a program's commands that take the keyboard or change what is in front of the user spend a budget kept for
-its grant. A command past the budget is refused.
+its source. A command past the budget is refused. The source is the one UTERM-047 keys status posts by: the terminal
+session a run is bound to, its root and generation, and the requester otherwise. A loop of runs in one terminal
+session spends one budget, so restarting a program never refills it.
 
 Rationale: the user chose this on 2026-11-29, over a rule that a program's input never takes focus back from a pane
 the user focused, and over amending ADR-14 P15 to count the user's Revoke as the bound. The focus rule would weaken a
 permitted action, which ADR-15 rules out: "Once a program may act, its action is not weakened, delayed, or hidden." A
-budget is a bound on authority, so it fits both ADR-14 and ADR-15.
+budget is a bound on authority, so it fits both ADR-14 and ADR-15. Keyed by grant, a loop of runs would get a full
+budget each run, and a run the user trusted before is admitted with no question (`ScriptControllers.swift:348`).
+UTERM-047 keyed status posts by terminal session for the same reason. Amended 2026-11-29; see Decision Log.
 
 **Decided by:** user, 2026-11-29
-**Pending override:** key each budget by the source UTERM-047 keys status by: the terminal session, its root and
-generation, for a bound run, and the requester otherwise. Keyed by grant, a loop of runs gets a full budget each time.
-A run the user trusted before is admitted with no question (`ScriptControllers.swift:348`), so
-`while true; do uniterm run clicker.janet; done` takes the keyboard a burst's worth of times per run, with no bound on
-the rate. UTERM-047 found the same hole for status posts and keyed by terminal session for that reason. Recommended by
-new-proposal's critique (autonomous).
 
 ### The budget covers the user's screen, input, and attention, and no resource
 
 Decision: the budget counts only commands that take the user's keyboard or change what is in front of the user. It
 sets no limit on a program's use of CPU, memory, network, or disk. A command that acts only inside the program's own
-tab or pane and moves neither the keyboard nor the selection is not counted. Examples are navigating its own tab,
-sending content into its own pane, reading a result, capture, PDF output, find, and cookies.
+tab or pane and moves neither the keyboard nor the selection is not counted. Examples are sending content into its own
+pane, reading a result, capture, PDF output, find, and cookies. Amended 2026-11-29; see Decision Log.
 
 A limit on resource use is out of scope. A separate proposal can add one if the user decides uniterm should bound it.
 
@@ -107,10 +105,6 @@ Counting those commands would slow high-volume work, such as reading a 16 MiB re
 pages in a program's own tab, and would protect nothing P15 names.
 
 **Decided by:** user, 2026-11-29
-**Pending override:** drop "navigating its own tab" from the examples of commands that are not counted. A program's
-`navigate` on its selected tab makes the page the first responder (`BrowserApplet.swift:538`), so it takes the
-keyboard. Under the decision's own rule, it counts when it moves the keyboard and not when the tab already holds it or
-is not selected. The rule stays. Only the example is wrong. Recommended by new-proposal's critique (autonomous).
 
 ### Each budget refills over time
 
@@ -127,12 +121,9 @@ for the rest of its run.
 Decision: each kind of command has its own budget. Spending one kind never refuses another.
 
 Rationale: the user chose this on 2026-11-29, over one shared budget. A program that types a lot does not lose its
-budget for opening a tab. ADR-14 P8 keeps powers separate, and one shared count would let the use of one refuse another.
+budget for opening a tab. Amended 2026-11-29; see Decision Log.
 
 **Decided by:** user, 2026-11-29
-**Pending override:** drop the ADR-14 P8 clause from the rationale. P8 says one granted power never grants another. It
-says nothing about one power's use refusing another, so the decision rests on the user's own reason alone. Recommended
-by new-proposal's critique (autonomous).
 
 ### One status line when a program reaches its limit
 
@@ -156,13 +147,15 @@ user's own action would, focus move included.
 
 **Decided by:** new-proposal (autonomous), 2026-11-29
 
-### Budgets live only as long as the grant
+### Budgets live in memory with their source
 
-Decision: a budget belongs to the live grant. Revocation, run end, and a closed connection free it. A budget is never
-saved, and it never reaches the trust store or the layout.
+Decision: a budget lives as long as its source, the way UTERM-047's status sources do. It outlives the runs and
+connections that spend it, and its state is bounded in memory. It ends when its terminal session closes, or with its
+requester when there is no session. A budget is never saved, and it never reaches the trust store or the layout. A
+relaunch starts every budget full. Amended 2026-11-29; see Decision Log.
 
-Rationale: ADR-14 P11 and P12 tie authority to the live binding. ADR-18 keeps stored data an older build cannot read
-from being acted on, and nothing stored avoids the question.
+Rationale: a budget that ended with each run would let a loop of runs refill it. ADR-18 keeps stored data an older
+build cannot read from being acted on, and nothing stored avoids the question. A relaunch is the user's own act.
 
 **Decided by:** new-proposal (autonomous), 2026-11-29
 
@@ -230,13 +223,6 @@ Candidates: one budget store owned by `WindowSet`, keyed by grant and checked at
 `ScriptHost` and in the driver path, sharing one store. A grant can act in several windows, so a per-window store would
 give it a budget in each.
 
-### Whether a restarted run starts full
-
-A program that is refused can end its run and start again. A new run is a new grant, so its budgets start full, and a
-run the user trusted before starts with no question. Candidates: budgets follow the terminal session a run is bound to,
-its root and generation, as UTERM-047's status sources do, and the requester otherwise; or each run starts full. See
-the Pending override under "A per-grant budget bounds how often a program acts".
-
 ### How effects that need no grant are keyed
 
 ADR-14 C1 lets a form or a program's own new pane open with no grant, and says P15 bounds it. Such an effect has an
@@ -249,9 +235,10 @@ keys status sources; or by connection.
   legitimate script, such as one that types a form's fields. Mitigation: sizes are measured against the bundled example
   controllers and the UI tests that drive programs before the proposal is accepted. Each kind's size is one constant
   with a test.
-- **A program that restarts to refill** — likelihood: medium, impact: medium. A loop of runs gets a full budget each
-  run, and a trusted run starts with no question, so the user sees nothing. Mitigation: the open question "Whether a
-  restarted run starts full" settles it before acceptance. Keying by terminal session closes it.
+- **A program that restarts outside a terminal session** — likelihood: low, impact: low. A program with no terminal
+  session is keyed by its requester, so a loop that reconnects as a new requester each time may get a fresh budget.
+  Accepted: an external program must be approved before it acts, and each new requester shows as a pending request the
+  user sees.
 - **New focus paths that join no kind** — likelihood: medium, impact: medium. UTERM-062, UTERM-018 M3 to M5, and
   UTERM-049 M3 each add a path where a program opens or focuses something. Mitigation: each is named under Impacts, and
   each of those proposals gains a check that its new path spends a kind here.
@@ -265,7 +252,8 @@ keys status sources; or by connection.
 
 **Status:** NOT STARTED
 
-- A budget store keyed by grant is freed on revocation, run end, and connection close, and is never saved
+- A budget store keyed by source is bounded in memory and never saved
+- A loop of runs in one terminal session spends one budget, and a restarted run does not refill it
 - `click`, `scroll`, `press-key`, and `type-text` past the input budget are refused at once with the named refusal, and
   the tab's page sees no event and the keyboard does not move
 - A command within budget behaves exactly as before, focus move included
@@ -317,6 +305,18 @@ keys status sources; or by connection.
     status budget, a program's next status post could replace it before the user saw it.
   - The restart risk is rated medium, since a trusted run starts with no question. A risk is added for later focus
     paths that join no kind. The ADR-08 clause is dropped from "A refusal is immediate", which ADR-15 alone carries.
+- 2026-11-29: The user accepted all three Pending overrides, and their lines are removed.
+  - "A per-grant budget bounds how often a program acts" becomes "A budget per source bounds how often a program
+    acts". It said a command spends "a budget kept for its grant". It now spends one kept for its source, the terminal
+    session for a bound run and the requester otherwise, as UTERM-047 keys status posts. The open question "Whether a
+    restarted run starts full" is answered by it and removed.
+  - "The budget covers the user's screen, input, and attention, and no resource" listed "navigating its own tab" among
+    the commands not counted. That example is dropped, since `navigate` takes the keyboard.
+  - "One budget per kind of command" said in its rationale: "ADR-14 P8 keeps powers separate, and one shared count
+    would let the use of one refuse another." That sentence is dropped. P8 says one granted power never grants another.
+  - "Budgets live only as long as the grant" follows from the first answer and becomes "Budgets live in memory with
+    their source". A budget now outlives its runs and ends with its source. It is still never saved. (autonomous)
+  - The restart risk is replaced by a narrower one, for a program with no terminal session. (autonomous)
 
 ## References
 
