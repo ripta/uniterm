@@ -15,11 +15,11 @@
 - [UTERM-019](UTERM-019-browser-automation.md): "ADR Deviations". UTERM-019 is implemented, so its ADR-14 P15 entry
   gets a "Superseded in part by UTERM-075; see Decision Log" marker once this proposal is built.
 - [UTERM-062](UTERM-062-viewer-tabs.md): a viewer command that selects a tab or takes the keyboard joins a budget kind
-  here. UTERM-062 already settles "a rate bound on a run's tab opens", keyed on the run's grant and refused as busy
-  (UTERM-062 M1). See the open question "UTERM-062's rate bound on tab opens".
+  here. Its "rate bound on a run's tab opens" is replaced by this proposal's opening kind, per "The opening budget
+  replaces UTERM-062's rate bound on tab opens", and UTERM-062 is amended in place.
 - [UTERM-018](UTERM-018-open-in-nearest-capable-pane.md): a program's open into the nearest pane counts against the
-  kind for opening panes and tabs. Its routed opens that add a tab already follow UTERM-062's rate bound, keyed on the
-  source pane for `uniterm open` and on the sending app for a Launch Services sender.
+  kind for opening panes and tabs. Its routed opens that add a tab spend the opening kind in place of UTERM-062's rate
+  bound, and a Launch Services sender stays keyed on the sending app. UTERM-018 M3 and M5 are amended in place.
 - [UTERM-039](UTERM-039-controller-browser-tabs-are-not-capped.md): "ADR Deviations" and "Defer a rate bound
   on a controller's opens". The kind for opening a tab is the per-controller rate that decision's revisit hook asks
   for, so its ADR-14 P15 deviation closes here too.
@@ -80,23 +80,21 @@ lays out the options.
 
 Decision: a program's commands that take the keyboard or change what is in front of the user spend a budget kept for
 its source. A command past the budget is refused. The source is the one UTERM-047 keys status posts by: the terminal
-session a run is bound to, its root and generation, and the requester otherwise. A loop of runs in one terminal
-session spends one budget, so restarting a program never refills it.
+session a run is bound to, its root and generation, or a REPL's own key. A controller run with no terminal session is
+keyed by its controller, the identity a trust selector pins: its controller ID, or its file's hash when it has none.
+Any other program is keyed by its requester. A loop of runs in one terminal session, or of one controller outside a
+terminal, spends one budget, so restarting never refills it. Amended 2026-11-29; see Decision Log.
 
 Rationale: the user chose this on 2026-11-29, over a rule that a program's input never takes focus back from a pane
 the user focused, and over amending ADR-14 P15 to count the user's Revoke as the bound. The focus rule would weaken a
 permitted action, which ADR-15 rules out: "Once a program may act, its action is not weakened, delayed, or hidden." A
 budget is a bound on authority, so it fits both ADR-14 and ADR-15. Keyed by grant, a loop of runs would get a full
 budget each run, and a run the user trusted before is admitted with no question (`ScriptControllers.swift:348`).
-UTERM-047 keyed status posts by terminal session for the same reason. Amended 2026-11-29; see Decision Log.
+UTERM-047 keyed status posts by terminal session for the same reason. Outside a terminal, a run's requester is its
+connection (`ScriptQuestions.swift:542`), so a launchd job looping a trusted controller would refill a budget keyed by
+requester on every run.
 
 **Decided by:** user, 2026-11-29
-**Pending override:** key a controller run with no terminal session by its controller, not by its requester. The
-requester of such a run is its connection, `run:<connection id>` (`ScriptQuestions.swift:542`), and a run covered by a
-remembered policy is admitted with no review (`ScriptControllers.swift:338-347`). So a launchd job or another app that
-loops `uniterm run` on a trusted controller outside any terminal gets a full budget on every run, with no pending
-request shown. Keying by the controller closes that refill the same way terminal-session keying closes it inside a
-terminal. Recommended by new-proposal's critique (autonomous).
 
 ### The budget covers the user's screen, input, and attention, and no resource
 
@@ -158,9 +156,8 @@ user's own action would, focus move included.
 ### Budgets live in memory with their source
 
 Decision: a budget lives as long as its source, the way UTERM-047's status sources do. For a run bound to a terminal
-session it outlives the runs and connections that spend it. A run with no session is keyed by its requester, which is
-its connection, so its budget ends with the connection. See the Pending override on "A budget per source bounds how
-often a program acts". Its state is bounded in memory, and only a full budget may be forgotten to keep that bound,
+session, or of a controller keyed by its controller, it outlives the runs and connections that spend it. Another
+program keyed by its requester has a budget that ends with its connection. Its state is bounded in memory, and only a full budget may be forgotten to keep that bound,
 since forgetting one that is not full would refill it. A budget is never saved, and it never reaches the trust store or the layout. A
 relaunch starts every budget full. Amended 2026-11-29; see Decision Log.
 
@@ -168,6 +165,42 @@ Rationale: a budget that ended with each run would let a loop of runs refill it.
 build cannot read from being acted on, and nothing stored avoids the question. A relaunch is the user's own act.
 
 **Decided by:** new-proposal (autonomous), 2026-11-29
+
+### The opening budget replaces UTERM-062's rate bound on tab opens
+
+Decision: this proposal's opening kind is the one bound on a program's tab opens. It replaces UTERM-062's rate bound on
+a run's tab opens. A viewer tab open, the viewer `open` command UTERM-062 adds, and a routed open UTERM-018 adds each
+spend the opening kind, keyed by source. An open the user allowed from another app through Launch Services is keyed
+by the sending app, as UTERM-018 keys it today, so those opens keep a bound.
+
+Rationale: the user chose this on 2026-11-29, over keeping both bounds and over splitting them by what an open makes.
+One open meets one bound, with one refusal. UTERM-062's bound is keyed on the run's grant, so a loop of trusted runs
+would refill it. This changes the user's UTERM-062 decision of 2026-11-26 by the user's own answer.
+
+**Decided by:** user, 2026-11-29
+
+### A refused command reports `rate-limited`
+
+Decision: a command refused by its budget fails with a new failure kind, `rate-limited`, on ScriptWire and as the exec
+wire's error code. Its message names the kind of command and says the budget refills over time. It lands in place
+while both wires are at version 0, under ADR-13 C1.
+
+Rationale: the user chose this on 2026-11-29, over reusing `busy`, which means "another call of the same kind from
+this caller" is in flight (`ScriptProtocol.swift:738-740`). The budget is a rate limit, so the name says that. An older
+ScriptWire client cannot decode an unknown kind and ends its whole run on it
+(`ScriptRuntime/ScriptWatchdog.swift:100`). That is never success, and scripts the app runs ship with the app.
+
+**Decided by:** user, 2026-11-29
+
+### A command counts only when it takes the keyboard or changes the selection
+
+Decision: a command spends its kind's budget only when it moves the keyboard or the selection, or opens something. An
+input or `navigate` sent to a tab that already holds the keyboard spends nothing.
+
+Rationale: the user chose this on 2026-11-29, over counting every call. It matches ADR-14 P15's goal, and a script
+typing into its own focused tab takes nothing from the user.
+
+**Decided by:** user, 2026-11-29
 
 ## Design Decisions (Open)
 
@@ -185,14 +218,6 @@ Candidates for the kinds:
 
 Open sub-questions:
 
-- Whether a command counts only when it moves the keyboard or the selection, or every time. Input and `navigate` move
-  the keyboard only when the tab does not hold it already.
-- How `uniterm open` is keyed. Its authority is a session's open allowance, its terminal session's root and
-  generation (`ScriptOpen.swift:25-28`), not a controller grant. Once UTERM-018 M3 lands, an open that adds a tab
-  follows UTERM-062's rate bound, keyed on the source pane. An open that makes a new pane has no bound today. An open
-  the user allowed from another app through Launch Services takes the same path, and no script host sees it. Bounding
-  its new-pane opens is an addition, since that sender is not a controller. Leaves undone without it: ADR-14 P15 stays
-  unmet for its new-pane opens.
 - Whether a program's new window counts once, under the kind that made it. `open-pane` with its own window and a form
   with no room each open a window that takes the keyboard while the app is active (`WindowScripting.swift:144, 503`).
 - Whether UTERM-049 M3's save-tabs panel, which takes the keyboard, spends a kind, or is left out and why.
@@ -202,47 +227,7 @@ Open sub-questions:
   needs a larger burst, since typing a short word is several calls. With about six kinds, a program that rotates kinds
   takes the keyboard about six times as often as one kind allows, so each size is set with the sum in mind.
 
-### UTERM-062's rate bound on tab opens
-
-UTERM-062 settles a rate bound on a run's tab opens, which the user kept on 2026-11-26. It is keyed on the run's grant,
-and an open past it is refused as busy (UTERM-062 M1). UTERM-018's routed opens follow it, keyed on the source pane for
-`uniterm open` and on the sending app for a Launch Services sender. This proposal's opening kind bounds the same
-effect, keyed by source and refused as this proposal's refusal settles. Left alone, one open would meet two bounds with
-different keys, and possibly two refusal shapes.
-
-Candidates:
-
-- Both bounds apply, the plain behavior. A viewer tab open spends UTERM-062's bound and this proposal's opening kind,
-  and whichever runs out first refuses it. Leaves undone: two keys and possibly two refusal shapes for one effect.
-- This proposal's opening kind replaces UTERM-062's rate bound. UTERM-062 and UTERM-018 are accepted, so their
-  decision and checks are amended in place. Changing UTERM-062's decision needs the user's answer, since the user kept
-  it. UTERM-062's new viewer `open` command joins the opening kind. Leaves undone: UTERM-018 M3 keys a Launch Services
-  sender's tab opens on the sending app, and this proposal's source has no key for a sending app, so those opens lose
-  their bound unless this proposal bounds that sender, which is an addition.
-- UTERM-062's rate bound stays for viewer tab opens, and this proposal's opening kind covers the rest: the terminal's
-  `open-tab`, the browser's `open`, and opens that make a new pane or window. Leaves undone: UTERM-062's bound is keyed
-  on the run's grant, so a loop of trusted runs refills it, which the source decision ruled out for this proposal's
-  budgets.
-
-### How the refusal reads on each wire
-
-Candidates:
-
-- ScriptWire's existing `busy` kind, with a reason prefix in the message, as capture's reasons are carried. `busy`
-  says "another call of the same kind from this caller" is in flight, and the call "may be sent again once the other one
-  is answered" (`ScriptProtocol.swift:738-740`). A budget refusal is retried after time passes, so reusing `busy`
-  changes what it tells a program.
-- A new failure kind, such as `limited`, which lands in place while ScriptWire is at version 0, under ADR-13 C1.
-
-The exec wire carries the applet error code as a string, so the same choice applies there.
-
-Either way, the skew analysis is a constraint on the answer. An older program or driver against a new app sees a new
-failure on a call that used to succeed, and must read an unknown kind or code as a failure, never as success, per
-ADR-13. A new program against an older app never sees the refusal, which is harmless. The two candidates differ here.
-An older program reads `busy` as a failure it can catch. It cannot decode an unknown kind such as `limited`:
-`ScriptFailureKind(rawValue:)` throws `notRecognized` (`ScriptProtocol.swift:1413`). In ScriptWire's own client, that
-decode error ends the whole run with "the connection to uniterm failed" (`ScriptRuntime/ScriptWatchdog.swift:100`),
-not just the one call. That is still never success, but an older script loses its run to a single refusal.
+### How Janet reports a refusal on `open-pane` and `open-tab`
 
 The Janet module raises a structured failure a script can match only for some calls. `open-pane` and `open-tab` raise
 plain text today (`uniterm_janet.c:1078, 1091` through `invoke`), so a script cannot tell a refusal apart from other
@@ -271,18 +256,17 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
   legitimate script, such as one that types a form's fields. Mitigation: sizes are measured against the bundled example
   controllers and the UI tests that drive programs before the proposal is accepted. Each kind's size is one constant
   with a test.
-- **A program that restarts outside a terminal session** — likelihood: medium, impact: medium. A run with no terminal
-  session is keyed by its connection, so a loop that reconnects gets a fresh budget each time. A run the user trusted
-  before is admitted with no review, so no pending request shows. Mitigation: the Pending override on "A budget per
-  source bounds how often a program acts" keys such runs by their controller. Until the user answers, this stays open.
+- **A program outside a terminal that reconnects** — likelihood: low, impact: low. A program that is not a controller
+  and has no terminal session is keyed by its requester, its connection, so a loop that reconnects gets a fresh budget
+  each time. Accepted: such a program talks to the socket directly, is never trusted per version, and each connection
+  is reviewed by the user (`ScriptControllers.swift:338`).
 - **New focus paths that join no kind** — likelihood: medium, impact: medium. UTERM-062, UTERM-018 M3 to M5, and
   UTERM-049 M3 each add a path where a program opens or focuses something. Mitigation: each is named under Impacts.
   M2 adds a check to each of those proposals, by amendment, that its new path spends a kind here, or counts it here if
   that path has already landed. Editing those proposals is an addition.
 - **A refusal an older program misreads** — likelihood: low, impact: medium. A program written before this lands sees
   a new refusal on a call that used to succeed. Under a new failure kind, an older ScriptWire client ends its whole run.
-  Mitigation: the refusal uses a kind an older program reads as a failure, per ADR-13 C1 at version 0, and the
-  question "How the refusal reads on each wire" weighs the cost of a new kind.
+  Accepted: it is never read as success, per ADR-13 C1 at version 0, and scripts the app runs ship with the app.
 
 ## Milestones
 
@@ -295,10 +279,11 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 - The store stays within its memory bound without forgetting a budget that is not full. UTERM-047's status store
   forgets its least recently used source whether or not it is full (`StatusCenter.swift:205-213`), so that eviction
   is not reused
-- If runs outside a terminal are keyed by their controller, the key is the identity a trust selector pins. An unsigned
-  file has no controller ID (`ControllerPolicy.swift:22-23`), so its key is its file hash
-- `click`, `scroll`, `press-key`, and `type-text` past the input budget are refused at once with the named refusal, and
-  the tab's page sees no event and the keyboard does not move
+- A controller run outside a terminal is keyed by the identity a trust selector pins, so a loop of its runs spends one
+  budget. An unsigned file has no controller ID (`ControllerPolicy.swift:22-23`), so its key is its file hash
+- `click`, `scroll`, `press-key`, and `type-text` past the input budget are refused at once as `rate-limited`, and the
+  tab's page sees no event and the keyboard does not move
+- Input sent to a tab that already holds the keyboard spends nothing
 - A command within budget behaves exactly as before, focus move included
 - A command refused before any effect spends nothing: a bad argument, a tab the program does not own, a tab that is not
   selected, and a focus move AppKit refuses. The budget is checked first, then the focus moves, and the budget is spent
@@ -313,13 +298,13 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 **Status:** NOT STARTED
 
 - Navigating, opening a tab, selecting a tab, opening a pane or layout, and opening a form each spend their own kind's
-  budget, by the rule the open question settles
+  budget, only when they move the keyboard or the selection or open something
 - A browser `open` with an address spends the opening kind once, not also the navigating kind
 - A program's new window spends its pane or form kind exactly once
-- `uniterm open` under a session's open allowance spends the pane kind, if the kinds question includes it, keyed as
-  the open question settles
-- An open that UTERM-062's rate bound also covers follows what the open question "UTERM-062's rate bound on tab
-  opens" settles
+- `uniterm open` under a session's open allowance spends the opening or pane kind, keyed by its terminal session. An
+  open the user allowed from another app spends it keyed by the sending app
+- A viewer tab open meets only the opening kind. UTERM-062's rate bound is gone, and UTERM-062's decision and M1
+  check, and UTERM-018 M3 and M5, are amended in place to say so
 - Spending one kind never refuses another
 - A source acting in two windows spends one budget for each kind
 - An exec driver's layout and `open-tab` are counted, as a script's are, under the driver's key that "Where the check
@@ -331,12 +316,12 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 - UTERM-019, which is implemented and frozen, gets a "Superseded in part by UTERM-075; see Decision Log" marker on its
   ADR-14 P15 deviation and a Decision Log entry that records it. `proposals.py freeze` accepts the marker there
 - UTERM-039's ADR-14 P15 deviation, its "Defer a rate bound on a controller's opens" decision text, and its revisit
-  hook are closed with a Decision Log entry. While UTERM-039 is accepted, the deviation is amended in place. If it is implemented first, it
-  gets a "Superseded in part" marker instead
+  hook are closed with a Decision Log entry. While UTERM-039 is accepted, it is amended in place. If it is
+  implemented first, it gets a "Superseded in part" marker instead
 - UTERM-062, UTERM-018, and UTERM-049 each carry a check that their new open or focus paths spend a kind here, or a
   kind here counts the path that has landed. Accepted proposals are amended in place, with an "Amended" marker
-- If this proposal's opening kind replaces UTERM-062's rate bound, UTERM-062's accepted risk "Program-opened text and
-  map tabs have no memory bound" still rests on a bound that covers the viewer `open`
+- UTERM-062's accepted risk "Program-opened text and map tabs have no memory bound" now rests on the opening kind,
+  which covers the viewer `open`
 - The bug file is closed
 
 ## Decision Log
@@ -404,6 +389,18 @@ needs a key. UTERM-062 keys a driver's rate bound on the driver's run, and only 
 - 2026-11-29 (autonomous): The closing re-check confirmed the third critique's fixes and found no design-level defect.
   Five implementation-level findings became milestone checks, and the older-client risk names the cost of a new kind.
   The draft converged.
+- 2026-11-29: The user answered four questions.
+  - The user took the Pending override, and its line is removed. "A budget per source bounds how often a program acts"
+    said the source is "the requester otherwise". A controller run with no terminal session is now keyed by its
+    controller, and any other program by its requester. The restart risk is replaced by a narrower one.
+  - The user chose to replace UTERM-062's rate bound on tab opens with this proposal's opening kind, over keeping both
+    and over splitting them. This changes the user's UTERM-062 decision of 2026-11-26. A Launch Services sender stays
+    keyed on the sending app. The open question is removed and settled as "The opening budget replaces UTERM-062's rate
+    bound on tab opens".
+  - The user chose a new failure kind and named it `rate-limited`, since the budget is a rate limit and "limited" was
+    unclear. The open question is settled as "A refused command reports `rate-limited`". Its Janet sub-question stays
+    open.
+  - The user chose that a command counts only when it takes the keyboard or changes the selection.
 
 ## References
 
