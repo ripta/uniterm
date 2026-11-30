@@ -94,6 +94,11 @@ If both transport proofs fail, direct methods remain eligible under their own ga
 until the user decides what to defer or redesign. Milestones never take a `deferred` status. That later decision uses
 the following revisit hook; this review does not drop or defer any milestone. Amended 2026-11-11; see Decision Log.
 
+Both transport proofs failed bounded ingress on 2026-11-30. M5 through M9 build on the hidden bridge. WebKit's relay
+through the app process counts as unbounded ingress, as the public script API's already does. uniterm bounds what it
+keeps and forwards: its rings, its body budgets, and its chunked results. Bulk calls, such as large bodies, heap
+snapshots, and profiles, get explicit size limits. Amended 2026-11-30; see Decision Log.
+
 **Revisit:** when a macOS release changes `_WKInspector` or the inspector frontend; on or after 2027-06-15 (the
 expected first beta of the next macOS release)
 
@@ -301,14 +306,10 @@ effects. Raw parameters stay protocol-shaped; the adapter need not provide typed
 The router owns protocol request IDs and subscriptions. Nested Target and Worker messages are unwrapped and checked.
 Every referenced target must remain a live, owned descendant of the addressed tab. No page-created popup, other tab,
 global store administration, or unknown target is reachable. Enabling instrumentation or pausing on attachment also
-requires this check. Navigation, scheme, and native-handoff safeguards still apply through raw commands, as the rules
-every tab follows. Amended 2026-11-21; see Decision Log.
-
-**Pending override:** M1 measured that the shipped frontend enables its own domains when it connects, before any
-adapter command, so the adapter cannot gate that enabling. Recommended wording: "Enabling instrumentation or pausing on
-attachment also requires this check, for every command the adapter sends. The shipped frontend enables its own domains
-when it connects, before any adapter command. Those attach to the one page target the inspector was built for."
-Recommended by the work-queue run. It awaits the user's answer.
+requires this check, for every command the adapter sends. The shipped frontend enables its own domains when it
+connects, before any adapter command. Those attach to the one page target the inspector was built for. Navigation,
+scheme, and native-handoff safeguards still apply through raw commands, as the rules every tab follows. Amended
+2026-11-21 and 2026-11-30; see Decision Log.
 
 Shared storage effects of ordinary page operations retain the browser's existing semantics. Tab ownership is not
 storage isolation. Raw permission cannot expand origin/storage authority beyond operations attributable to the tab.
@@ -891,6 +892,17 @@ stay off for the ingress reason, as in M3. Decisions and reasons are in the Deci
      activation on this build. A throwaway test drove `run-script` itself and it opened a pop-up too. If the user
      wants gesture evaluation to mean more than run-script, that is a design question. It is not decided here. The bug is filed as
      `spec/bugs/20261130-run-script-grants-user-activation.md`.
+- 2026-11-30: "Effective target scope" takes the wording the work-queue run recommended. The owned-target check covers
+  every command the adapter sends. The shipped frontend enables its own domains when it connects, on the one page
+  target the inspector was built for. M1 measured that the adapter cannot gate that enabling.
+  **Decided by:** user
+- 2026-11-30: M5 through M9 build on the hidden bridge. Neither route bounds host ingress. The bridge passes whole
+  protocol results through the app process, and `webinspectord` refuses third-party debuggers. The public
+  `evaluateJavaScript` that `run-script` already uses raised the app's footprint by about 28 MB for a 16 MiB result. So
+  WebKit's relay counts as unbounded ingress, and uniterm bounds what it keeps and forwards instead. Bulk calls get
+  explicit size limits. This relaxes the bounded-ingress condition in the ruling on M1's next step. Each limit is
+  decided in the milestone that builds it. It also answers the bulk-result stop for M6 and M8 from M1's results.
+  **Decided by:** user
 
 ## References
 

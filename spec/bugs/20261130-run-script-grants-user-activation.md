@@ -43,3 +43,7 @@ A design call with these options:
 - Keep the behavior, and say in browser script's review text that its scripts run with user activation. Then
   `run-gesture-script` adds no power over `run-script` on this build, and its browser input requirement could go.
 - Require browser input for `run-script` too. Its review text already names the activation powers.
+
+Decided 2026-11-30 by the user: combine the first and third options. Where the compatibility record covers the build,
+`run-script` evaluates through the private call without a gesture. Where it does not, `run-script` also requires
+browser input. The contract then holds on every build.
