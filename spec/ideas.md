@@ -561,3 +561,40 @@ still show a button that runs that command.
 
 Still open: whether the action covers one window or every window, and whether it reaches background tabs of the
 terminal applet. Also open: the order the programs start in, and what happens when one fails to start.
+
+## Menu bar extra: a script-driven icon
+
+A Janet script shows an icon in the macOS menu bar, beside the clock and the system icons. The script can change the
+icon and remove it at run time, and may tint it. Tinting is tentative. The icon carries app-global state while no
+uniterm window is in front, such as a controller's activity. Captured 2026-11-30.
+
+Nothing reaches `NSStatusBar` today. The app runs with the `.regular` activation policy (`App/Main.swift:18`), and a
+status item works under it, so the Dock icon can stay. The only app-global surfaces now are the in-window status bar
+(UTERM-017) and the pause slot and badge from UTERM-043. AppKit chrome already draws SF Symbols, such as
+`AppletKit/AppletMarker.swift:222`.
+
+The script side would be new ScriptWire messages to set the icon, set its tint, and remove it. ScriptWire stays at
+version 0, per UTERM-063. A new power would gate them, the way `pane-control` and `clipboard-read` do
+(`docs/glossary.md:41`). Template images follow light and dark mode on their own. A colored icon needs the button's
+`contentTintColor` or a non-template image, and the second gives up that adaptation.
+
+Still open: whether the icon is an SF Symbol name only, or also an image file, which raises the read-access questions
+image panes have. Also open: one item per controller or one shared item, and whether it goes away when the run ends, the
+grant is revoked, or the controller pauses. Nothing should be saved with a layout, per ADR-03.
+
+## Menu bar extra: menu items that run a script's actions
+
+The menu bar extra above gets a dropdown menu. A Janet script adds, changes, and removes its items at run time.
+Choosing an item runs an action the script defines. It needs the icon idea's status item, so the two belong in one
+design. Captured 2026-11-30.
+
+Janet runs in a helper process, not in the app (UTERM-003), so a click cannot call a Janet function directly. UTERM-024
+already solves the same shape for controller commands: the user's action is recorded as an event, and the script reads
+it with a pending read. Declaring commands is its own power, and the commands leave when the run ends or the grant is
+revoked. Menu items would follow that model. UTERM-024's "Palette only" decision keeps controller commands out of the
+app's main menu. A status item is a different surface, so the two do not conflict. UTERM-024 also keeps controller
+commands apart from the command registry, which suggests these items should stay apart too.
+
+Still open: whether menu items are controller commands shown in a second place, or a separate kind of item with its own
+power. Also open: how a row names the controller it came from, as UTERM-024 requires of palette rows, and how several
+scripts share one menu.
