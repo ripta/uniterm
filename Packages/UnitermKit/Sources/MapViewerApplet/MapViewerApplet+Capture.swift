@@ -16,7 +16,9 @@ import AppletKit
 /// A program whose read scope does not hold the map's file gets the map without the file layer.
 /// The file's markers are not drawn, and neither are the pin list and the box that explains a failed
 /// file, since both come from the file. The program's own pins are another layer, and show. The map's
-/// region is the user's own view and is not part of the file's contents.
+/// region is left as the user's view. After a file load it is fitted to the file's pins, so the image
+/// shows the file's extent. Whether a caller that may not read the file should get that region is an
+/// open question for the user.
 ///
 /// A marker that fails to draw fails the capture, since an image without a pin is not the screen.
 ///

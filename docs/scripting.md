@@ -152,4 +152,3 @@ first `layout`.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
   length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
   `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
-

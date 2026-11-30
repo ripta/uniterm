@@ -259,13 +259,25 @@ final class ProgramCaptureTests: XCTestCase {
   func testTheReplyHoldsUntilTheImageIsReadyAndThePaneShowsItPending() async throws {
     applet.mode = .held
 
-    let call = Task { try await self.capture() }
+    var answered = false
+
+    let call = Task {
+      defer { answered = true }
+
+      return try await self.capture()
+    }
+
     let held = await waitUntil { self.applet.heldCount == 1 }
 
     XCTAssertTrue(held)
     XCTAssertEqual(controller.paneArea.paneView(for: paneID)?.capturePending, true)
 
-    try? await Task.sleep(for: .milliseconds(50))
+    for _ in 0..<200 {
+      await Task.yield()
+      await Task.detached {}.value
+    }
+
+    XCTAssertFalse(answered, "the call answered while the applet still held the image")
     XCTAssertEqual(applet.heldCount, 1)
 
     applet.finish()

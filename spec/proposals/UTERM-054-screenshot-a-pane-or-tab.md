@@ -904,10 +904,10 @@ adds.
   from the host's lookup of the session root, which maps an external program to none. The browser adopts `TabScoping`
   for this refusal to hold, since M5 asks the applet and never switches on a type. Amended 2026-11-28; see Decision Log
 - The ScriptWire capture call is tested for each source kind. A tab source captures its source tab. An external program
-  is refused a tab outside the tabs it opened, including the tab its origin names. The applet-level half of this
-  check, `CaptureCaller` and `TabScoping` for each kind, was built by UTERM-069 M1, which builds the host's `captureCaller` for a script's caller. ScriptWire has no pane source,
-  since an exec driver does not speak it, so a pane source's capture is tested with UTERM-055 M1's exec frames. Amended
-  2026-11-29; see Decision Log
+  is refused a tab outside the tabs it opened, including the tab its origin names. UTERM-069 M1 built the applet-level
+  half of this check, `CaptureCaller` and `TabScoping` for each kind, and the host's `captureCaller` for a script's
+  caller. ScriptWire has no pane source, since an exec driver does not speak it, so a pane source's capture is tested
+  with UTERM-055 M1's exec frames. Amended 2026-11-29; see Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
 - A script without read access to the map's file captures the map without the file's pins and without their pin list

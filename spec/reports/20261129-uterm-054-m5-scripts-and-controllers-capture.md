@@ -88,3 +88,27 @@ run.
 - The map capture region for a caller that may not read the map's file.
 - No UI test drives a program's capture. The pending state and its cancel, and real captures of a terminal with the
   user's fonts, a live web page, and a map with tiles, have not been seen on screen.
+
+## Row review
+
+The range is the one commit "Let scripts and controllers capture the panes and tabs they control, never showing a file
+they may not read". The fixes are in "Keep the map capture's open region question open in code, and fail a browser capture
+closed".
+
+- Reviewer: M5 does not regress M1 to M4's user capture path. The user's decisions and their wording are intact, and
+  the open map region is stated the same way in the proposal, the docs, and the bug file.
+  - CONFIRMED, fixed: the map capture's doc comment said the region is not part of the file's contents, which settled
+    in code what is left to the user.
+  - PLAUSIBLE, fixed without a test: the browser's capture skipped the scope re-check and succeeded if the applet was
+    gone when the page landed. It now fails closed, like the text viewer. No test can reach a deallocated applet there.
+  - Fixed: a test's real 50 ms sleep is now a bounded hop loop with no timer. It was shown red by answering early.
+  - Fixed: a long proposal line, the docs' trailing blank line, and the bug file's stale estimate.
+- adr-impact: consistent with ADR-05, ADR-07, ADR-08, ADR-09, ADR-11, ADR-13, ADR-14, ADR-15, ADR-16, ADR-17, and
+  ADR-18. No ADR candidates.
+
+### Checks
+
+- `make fmt-check`, `make check`, and `make build` pass after the fixes.
+- Full `caffeinate -dimsu make test-app` on the row: 282 tests, 0 failures. It ran while the row fixes were being
+  made, so its build may predate them. They change only a browser branch no test reaches, a comment, and a test.
+- `caffeinate -dimsu make test-package` after the fixes: 4240 tests, 10 skipped, 0 failures.

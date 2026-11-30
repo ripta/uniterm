@@ -75,7 +75,12 @@ extension BrowserApplet: PaneCapturing, TabScoping {
 
     if request.target == .fullPage, overlays.isEmpty {
       webCapture.fullPage(of: web, scale: request.scale) { [weak self] result in
-        if let self, case .success = result, let refusal = self.landedRefusal(for: request) {
+        guard let self else {
+          completion(.failure(CaptureFailure(.renderFailed)))
+          return
+        }
+
+        if case .success = result, let refusal = self.landedRefusal(for: request) {
           completion(.failure(refusal))
           return
         }
@@ -112,7 +117,12 @@ extension BrowserApplet: PaneCapturing, TabScoping {
         completion(.failure(failure))
 
       case .success(let page):
-        if let self, let refusal = self.landedRefusal(for: request) {
+        guard let self else {
+          completion(.failure(CaptureFailure(.renderFailed)))
+          return
+        }
+
+        if let refusal = self.landedRefusal(for: request) {
           completion(.failure(refusal))
           return
         }
