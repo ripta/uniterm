@@ -56,3 +56,4 @@
 | UTERM-070 M1-M4 | None | Placed ahead of UTERM-062 M1, which rebuilds the source-swap path. It is early because a failed chosen open saves the bad path today. It needs nothing from UTERM-062. Split from M5, the user's own check |
 | UTERM-019 M1-M2 | None | Split from M3: M1-M2 need nothing from UTERM-041 or UTERM-042 |
 | UTERM-019 M3 | UTERM-041 M1, UTERM-042 M2 | Split from M1-M2: M3 publishes the run-end marker. It needs UTERM-041 M1's slot and UTERM-042 M2's "Rebuild Tab" menu, so the marker never ships without a way to rebuild the tab |
+| UTERM-054 M5 | UTERM-019 M3 | Split from M1-M4: M5 needs UTERM-019 M3's handles, read-result, and byte type |

@@ -1,6 +1,6 @@
 # UTERM-054: Screenshot a Pane or Tab
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
 **Updated:** 2026-11-29
 
