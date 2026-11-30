@@ -77,6 +77,7 @@
 | [UTERM-073](UTERM-073-open-with-shows-the-choices-it-cannot-read.md) | The Open With chooser shows a saved choice it cannot read, and offers to clear it | draft |
 | [UTERM-074](UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md) | The terminal engine passes each child its environment and leaves the app's own alone | draft |
 | [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | accepted |
+| [UTERM-076](UTERM-076-a-controllers-menu-bar-icon-and-menu.md) | A controller's icon in the macOS menu bar, with a menu whose rows invoke its commands | draft |
 
 ## Dependency Graph
 
@@ -147,6 +148,7 @@ UTERM-071 ← UTERM-067
 UTERM-072 ← UTERM-005, UTERM-067
 UTERM-073 ← UTERM-015, UTERM-067
 UTERM-074 ← UTERM-023, UTERM-046
+UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, UTERM-063
 ```
 
 ## Not Yet Filed
