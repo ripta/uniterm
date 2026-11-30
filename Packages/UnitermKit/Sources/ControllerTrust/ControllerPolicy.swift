@@ -278,7 +278,10 @@ extension ControllerPermission {
         + "the frame list, even with no browser read"
 
     case .browserInput:
-      text = "Browser input, which no command in this uniterm uses yet, so it grants nothing now"
+      text =
+        "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
+        + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
+        + "play sound"
 
     case .browserCookies:
       text =

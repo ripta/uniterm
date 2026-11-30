@@ -718,7 +718,7 @@ enum ScriptLint {
     static let browserHelpers: Set<String> = [
       "capabilities", "events", "wait-for", "each-event", "run-script", "await-result",
       "await-bytes", "await-find", "pdf", "find-text", "page-settings", "get-cookies", "set-cookie",
-      "await-cookies",
+      "await-cookies", "click", "scroll", "press-key", "type-text",
     ]
 
     private enum Lookup {

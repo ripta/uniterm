@@ -534,7 +534,7 @@ final class BrowserRemoteTests: XCTestCase {
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
         "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
-        "browser/cookie-store",
+        "browser/cookie-store", "browser/pointer-input", "browser/key-input",
       ], "the names of the commands this build has")
     XCTAssertEqual(
       harness.applet.commandSchema.command(named: "capabilities")?.permission, nil)
@@ -936,8 +936,7 @@ final class BrowserRemoteTests: XCTestCase {
         "open", "navigate", "reload", "back", "forward", "select", "read", "next-events",
         "list-frames", "run-script", "read-result", "discard-result", "answer-dialog",
         "inject-script", "remove-injection", "pdf", "find", "set-page-settings", "get-cookies",
-        "set-cookie",
-        "capabilities",
+        "set-cookie", "click", "scroll", "press-key", "type-text", "capabilities",
       ])
 
     for command in schema.commands {
@@ -956,6 +955,9 @@ final class BrowserRemoteTests: XCTestCase {
         XCTAssertEqual(
           command.permission == .browserCookies,
           ["get-cookies", "set-cookie"].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserInput,
+          ["click", "scroll", "press-key", "type-text"].contains(command.name), command.name)
         XCTAssertEqual(
           command.permission == .browserScript,
           [

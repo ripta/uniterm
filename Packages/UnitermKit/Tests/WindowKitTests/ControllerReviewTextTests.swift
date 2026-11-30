@@ -53,29 +53,38 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
-  /// Catches a sheet that describes a power this build does not have. Browser input has no command
-  /// yet, so its sheet says it grants nothing and names none of what the kind will do. An approval
-  /// made now then never covers the commands a later build adds.
+  /// Catches a sheet for one power that names another's. Pane control's sheet says nothing of pane
+  /// capture, and browser read's says nothing of browser script.
   func testTheNewPowersEachAddAnExplanatoryLine() {
     func text(_ power: ControllerPermission) -> String {
       ControllerReviewText.summary(Self.review(requested: [power]))
     }
 
-    for (power, name, later) in [
-      (ControllerPermission.browserInput, "Browser input", ["click", "scroll", "keystroke"])
-    ] {
-      let sheet = text(power)
-
-      XCTAssertTrue(sheet.contains(ControllerReviewText.grantsNothingYet(name)), sheet)
-      XCTAssertTrue(sheet.contains("grants nothing"), sheet)
-
-      for word in later {
-        XCTAssertFalse(sheet.lowercased().contains(word.lowercased()), "\(name): \(sheet)")
-      }
-    }
-
     XCTAssertFalse(text(.paneControl).contains("Pane capture"))
     XCTAssertFalse(text(.browserRead).contains("Browser script"))
+  }
+
+  /// Catches an input sheet that hides what the kind sends or what user activation unlocks. It names
+  /// mouse clicks, scrolling, and key presses, and that the page sees them as the user's. It names
+  /// pop-ups, clipboard writes, fullscreen, and sound. It says no window or menu key goes out, and
+  /// it never says the kind grants nothing. The kind is at edition 1 and grants commands, so an
+  /// approval made at edition 0 asks again.
+  func testTheBrowserInputSheetNamesTheInputAndWhatUserActivationUnlocks() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
+
+    for word in [
+      "mouse clicks, scrolling, and key presses", "as if you made them", "pop-up windows",
+      "writing to your clipboard", "entering fullscreen", "playing sound", "no window or menu key",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 1)
+    XCTAssertTrue(ControllerPermissionEditions.grantingNothing.isEmpty)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserInput, edition: 0), ControllerPermission.browserInput,
+      "an approval at edition 0 is another permission")
   }
 
   /// Catches a capture sheet that hides what a capture of the source pane reveals, or what the

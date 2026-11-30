@@ -279,8 +279,8 @@ final class ControllerDescriptorTests: XCTestCase {
   /// browser script, and browser navigation are at edition 1, since page events joined the first,
   /// running script joined the second, and page settings joined the third. Pane capture is at
   /// edition 2, since the capture calls joined it and PDF output and find in page joined it next.
-  /// Browser cookies is at edition 1, since its commands joined it. Every other kind is at edition
-  /// 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
+  /// Browser cookies and browser input are at edition 1, since their commands joined them. Every
+  /// other kind is at edition 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
   func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
     XCTAssertEqual(
@@ -294,7 +294,10 @@ final class ControllerDescriptorTests: XCTestCase {
     for kind in ControllerPermissionEditions.current.kinds {
       XCTAssertEqual(
         ControllerPermissionEditions.current.edition(of: kind),
-        ["browser-read", "browser-script", "browser-navigation", "browser-cookies"].contains(kind)
+        [
+          "browser-read", "browser-script", "browser-navigation", "browser-cookies",
+          "browser-input",
+        ].contains(kind)
           ? 1 : (kind == "pane-capture" ? 2 : 0), kind)
     }
 

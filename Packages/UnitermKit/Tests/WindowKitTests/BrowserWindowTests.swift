@@ -248,7 +248,7 @@ final class BrowserWindowTests: XCTestCase {
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
         "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
-        "browser/cookie-store",
+        "browser/cookie-store", "browser/pointer-input", "browser/key-input",
       ])
     XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
     XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")
@@ -565,7 +565,12 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertEqual(power("open"), .browserNavigation)
     XCTAssertEqual(power("select"), .browserNavigation)
     XCTAssertEqual(power("read"), .browserRead)
-    XCTAssertNil(power("scroll"), "an unknown command needs no power to be refused")
+
+    for name in ["click", "scroll", "press-key", "type-text"] {
+      XCTAssertEqual(power(name), .browserInput, name)
+    }
+
+    XCTAssertNil(power("wave"), "an unknown command needs no power to be refused")
 
     let anchor = target
     let paneIdentity = fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)

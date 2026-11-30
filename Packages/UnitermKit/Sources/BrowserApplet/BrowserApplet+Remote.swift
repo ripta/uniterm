@@ -96,6 +96,18 @@ extension BrowserApplet: AppletCommandHandling {
     case "set-cookie":
       return try setCookie(command)
 
+    case "click":
+      return try click(command)
+
+    case "scroll":
+      return try scroll(command)
+
+    case "press-key":
+      return try pressKey(command)
+
+    case "type-text":
+      return try typeText(command)
+
     case "inject-script":
       return try injectScript(command)
 
@@ -557,6 +569,54 @@ extension BrowserApplet: AppletCommandHandling {
           "value": .string("dark"),
         ]),
         requires: .browserCookies, capability: "browser/cookie-store"),
+      AppletMessageSchema(
+        name: "click",
+        summary:
+          "Clicks a point of the page of a tab this controller opened, as the user's click does, and answers at once. The point is in points from the top-left corner of the page, and must lie inside it. The click moves keyboard focus to the tab, and the page sees trusted mouse events with user activation. A count of 2 or 3 is a double or triple click. The tab must be the selected one. A page may open a pop-up, write the clipboard, enter fullscreen, or play sound for a click, and a link or a download the click starts goes through the same gates as the user's.",
+        arguments: AppletObjectSchema([
+          "x": .init(.number(minimum: 0, maximum: 100_000)),
+          "y": .init(.number(minimum: 0, maximum: 100_000)),
+          "count": .init(
+            .integer(minimum: 1, maximum: TrustedInput.maximumClicks), required: false),
+        ]),
+        example: .object(["x": .number(120), "y": .number(80)]), requires: .browserInput,
+        capability: "browser/pointer-input"),
+      AppletMessageSchema(
+        name: "scroll",
+        summary:
+          "Scrolls the page of a tab this controller opened with a scroll wheel at a point, as the user's wheel does, and answers at once. The deltas are in points, and a positive delta-y scrolls down and a positive delta-x scrolls right. The tab must be the selected one. The scroll moves keyboard focus to the tab, and the page sees a trusted wheel event. A scroll sent before the page's first frame has been committed may be dropped by WebKit with no sign, and the reply still says it was sent.",
+        arguments: AppletObjectSchema([
+          "x": .init(.number(minimum: 0, maximum: 100_000)),
+          "y": .init(.number(minimum: 0, maximum: 100_000)),
+          "delta-x": .init(
+            .number(minimum: -TrustedInput.maximumScroll, maximum: TrustedInput.maximumScroll),
+            required: false),
+          "delta-y": .init(
+            .number(minimum: -TrustedInput.maximumScroll, maximum: TrustedInput.maximumScroll),
+            required: false),
+        ]),
+        example: .object(["x": .number(120), "y": .number(80), "delta-y": .number(400)]),
+        requires: .browserInput, capability: "browser/pointer-input"),
+      AppletMessageSchema(
+        name: "press-key",
+        summary:
+          "Presses and releases one key in a tab this controller opened, as the user's key does, and answers at once. The key is one character or a name: enter, tab, escape, backspace, delete, space, an arrow, home, end, page-up, or page-down. Modifiers are shift, alt, and control. A command key is refused, since a command key is a window or menu key, which no program's input reaches. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. The page sees trusted key events with user activation.",
+        arguments: AppletObjectSchema([
+          "key": .init(.string(maxBytes: 32)),
+          "modifiers": .init(
+            .array(of: .choice(TrustedInput.modifierNames), maxCount: 4), required: false),
+        ]),
+        example: .object(["key": .string("enter")]), requires: .browserInput,
+        capability: "browser/key-input"),
+      AppletMessageSchema(
+        name: "type-text",
+        summary:
+          "Types text into a tab this controller opened, one key press per character, as the user's keys do, and answers at once. A newline is the enter key and a tab is the tab key. The text is at most \(TrustedInput.maximumText) characters. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. The page sees trusted key events with user activation, so a form field shows the text as if the user typed it.",
+        arguments: AppletObjectSchema([
+          "text": .init(.string(maxBytes: TrustedInput.maximumText * 16))
+        ]),
+        example: .object(["text": .string("hello")]), requires: .browserInput,
+        capability: "browser/key-input"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

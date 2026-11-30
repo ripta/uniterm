@@ -212,3 +212,38 @@ Each needs `browser-cookies`.
 - A cookie handle counts toward the tab's 16 handles and the byte caps, and it is read under `browser-cookies` alone.
 - The cookie store is the browser's own, shared with the user's tabs. A cookie a program writes stays after the run ends.
   There is no command to remove a cookie.
+
+## Browser Input
+
+These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
+Each needs `browser-input`. The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and
+sound, which pages allow only after a user's act, are open to it.
+
+| Command     | Helper                                                 | Answers          |
+| ----------- | ------------------------------------------------------ | ---------------- |
+| `click`     | `(browser/click tab x y &named :count)`                | `{:events n}`    |
+| `scroll`    | `(browser/scroll tab x y &named :delta-x :delta-y)`    | `{:events n}`    |
+| `press-key` | `(browser/press-key tab key &named :modifiers)`        | `{:events n}`    |
+| `type-text` | `(browser/type-text tab text)`                         | `{:events n}`    |
+
+- Each call acts at once and answers with how many events it sent. Nothing waits and no handle is made.
+- The tab must be the selected one. Another tab has no view on screen, so its call is refused with `failed`. Input never
+  selects a tab. Use `select` first. A tab another program opened is refused with `not-owned`.
+- `click` and `scroll` take a point in points from the top-left corner of the page, and the point must lie inside it.
+  A point outside is refused with `bad-argument`. A `count` of 2 or 3 is a double or triple click. A positive `delta-y`
+  scrolls down and a positive `delta-x` scrolls right, by up to 10000 points on each axis.
+  WebKit drops a wheel that arrives before the page's first frame has been committed, and it gives no sign. The reply
+  says the events were sent either way, so a script that scrolls right after a load may see nothing move. A page that
+  has run a rendering update or two is past it.
+- A click moves keyboard focus to the tab, as the user's click does. A key press to a tab that does not hold the keyboard
+  takes it first. When the focus move fails, the call answers with `failed` and sends nothing.
+- `press-key` takes one character or a name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `left`, `right`,
+  `up`, `down`, `home`, `end`, `page-up`, or `page-down`. `:modifiers` holds `:shift`, `:alt`, and `:control`.
+- `type-text` types one key press per character, at most 512 characters. A newline is the enter key and a tab is the tab
+  key. Another control character is refused.
+- A command key is refused with `bad-argument`. A synthesized key never reaches a window key or the app menu, so Cmd-W
+  and Cmd-T cannot close or open anything from a program.
+- A Tab key press moves the keyboard to the next focusable element, as the user's Tab does. At the last one it may move
+  to another pane of the same window.
+- A click counts as the user's click for the browser's own gates. A link to another app and a download it starts go
+  through as they do for the user.

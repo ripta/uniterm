@@ -393,6 +393,12 @@ final class ScriptLintTests: XCTestCase {
           + "(browser/await-cookies r h 1000)\n",
         kinds: [], fragments: []),
       Case(
+        name: "the input helpers",
+        source: declared
+          + "(import uniterm/browser)\n(browser/click t 1 2)\n(browser/scroll t 1 2 :delta-y 3)\n"
+          + "(browser/press-key t :enter)\n(browser/type-text t \"x\")\n",
+        kinds: [], fragments: []),
+      Case(
         name: "a page helper, undeclared",
         source: "(declare-permissions)\n(import uniterm/browser)\n(browser/pdf t)\n",
         kinds: [.undeclaredPower], fragments: ["browser/pdf needs pane-control"]),

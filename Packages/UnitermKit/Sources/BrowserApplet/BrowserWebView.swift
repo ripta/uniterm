@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import WebKit
 
 /// The context menu's new-window items, which the browser turns into new-tab items.
@@ -104,6 +105,30 @@ final class BrowserWebView: WKWebView {
     case 4: return .forward
     default: return nil
     }
+  }
+
+  /// Hands an event a program's input command built to this view alone. The event is marked first,
+  /// so no key equivalent path honors it. It goes to the handler of its own type and no further.
+  func deliver(_ event: NSEvent) {
+    SynthesizedEvents.mark(event)
+
+    switch event.type {
+    case .mouseMoved: mouseMoved(with: event)
+    case .leftMouseDown: mouseDown(with: event)
+    case .leftMouseUp: mouseUp(with: event)
+    case .scrollWheel: scrollWheel(with: event)
+    case .keyDown: keyDown(with: event)
+    case .keyUp: keyUp(with: event)
+    default: break
+    }
+  }
+
+  /// A key equivalent from a program's input is never taken, so it cannot become a window key or a
+  /// menu command through this view.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard !SynthesizedEvents.contains(event) else { return false }
+
+    return super.performKeyEquivalent(with: event)
   }
 
   override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {

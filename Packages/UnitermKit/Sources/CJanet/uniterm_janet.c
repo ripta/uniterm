@@ -2258,7 +2258,8 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
 static const char *const browser_helper_names[] = {"capabilities", "events", "wait-for",
                                                     "each-event", "run-script", "await-result", "pdf",
                                                     "find-text", "await-bytes", "await-find", "page-settings",
-                                                    "get-cookies", "set-cookie", "await-cookies"};
+                                                    "get-cookies", "set-cookie", "await-cookies",
+                                                    "click", "scroll", "press-key", "type-text"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2525,6 +2526,41 @@ static const char browser_helper_source[] =
     "  (def handle ((send-command tab :browser [0 0] :set-cookie body) :handle))\n"
     "  (guard-handle tab handle)\n"
     "  handle)\n"
+    "\n"
+    "(defn click\n"
+    "  \"(browser/click tab x y &named :count)\n"
+    "\n"
+    "Clicks a point of the page of a tab this script opened, as the user's click does, and returns {:events n}. x and y are points from the page's top-left corner and must lie inside it. :count 2 or 3 is a double or triple click. The click moves keyboard focus to the tab, and the page sees trusted mouse events with user activation, which lets it open a pop-up, write the clipboard, enter fullscreen, or play sound. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab x y &named count]\n"
+    "  (def body @{:x x :y y})\n"
+    "  (unless (nil? count) (put body :count count))\n"
+    "  (send-command tab :browser [0 0] :click body))\n"
+    "\n"
+    "(defn scroll\n"
+    "  \"(browser/scroll tab x y &named :delta-x :delta-y)\n"
+    "\n"
+    "Scrolls the page of a tab this script opened with a scroll wheel at a point, and returns {:events n}. The deltas are in points. A positive :delta-y scrolls down and a positive :delta-x scrolls right. Name at least one that is not zero. The tab must be the selected one. A scroll sent before the page's first frame may be dropped with no sign. Needs browser input.\"\n"
+    "  [tab x y &named delta-x delta-y]\n"
+    "  (def body @{:x x :y y})\n"
+    "  (unless (nil? delta-x) (put body :delta-x delta-x))\n"
+    "  (unless (nil? delta-y) (put body :delta-y delta-y))\n"
+    "  (send-command tab :browser [0 0] :scroll body))\n"
+    "\n"
+    "(defn press-key\n"
+    "  \"(browser/press-key tab key &named :modifiers)\n"
+    "\n"
+    "Presses and releases one key in a tab this script opened, and returns {:events n}. key is one character, or a name given as a keyword or string: :enter, :tab, :escape, :backspace, :delete, :space, :left, :right, :up, :down, :home, :end, :page-up, or :page-down. :modifiers is a tuple of :shift, :alt, and :control. :command is refused, since a command key is a window or menu key, which no script's input reaches. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab key &named modifiers]\n"
+    "  (def body @{:key (string key)})\n"
+    "  (unless (nil? modifiers) (put body :modifiers (tuple ;(map string modifiers))))\n"
+    "  (send-command tab :browser [0 0] :press-key body))\n"
+    "\n"
+    "(defn type-text\n"
+    "  \"(browser/type-text tab text)\n"
+    "\n"
+    "Types text into a tab this script opened, one key press per character, and returns {:events n}. A newline is the enter key. The text is at most 512 characters. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab text]\n"
+    "  (send-command tab :browser [0 0] :type-text {:text text}))\n"
     "\n"
     "(defn page-settings\n"
     "  \"(browser/page-settings tab &named :user-agent :zoom :print-media)\n"

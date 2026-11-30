@@ -127,3 +127,61 @@ UTERM-019 M3 and UTERM-054 M5, which finished earlier in this run.
 
 - Whether a controller's cookie writes should stay in the shared store after the run.
 - No UI test shows the cookie sheet text on screen.
+
+## UTERM-019 M6
+
+### What was built
+
+- `click`, `scroll`, `press-key`, and `type-text` deliver AppKit events straight to a controller tab's web view, so
+  the page sees trusted input with user activation. Nothing is posted to the app.
+- A click or key press moves first responder to that tab, as the user's input would. If AppKit refuses the move, the
+  call fails and sends nothing. Input to a tab that is not selected, or that no window shows, fails and never selects
+  it.
+- A synthesized key never reaches a window key or the app menu. The events are never posted. The web view and the
+  main window both refuse a marked event in `performKeyEquivalent`. A command modifier is refused at the command.
+- A synthesized click goes through the view's own mouse-up, so the download, pop-up, and app-link gates treat it as
+  the user's.
+- Each call is bounded: the point lies inside the page, at most 3 clicks, at most 512 characters, and at most 10000
+  points of scroll per axis.
+- Browser input moves to edition 1, so the set of kinds that grant nothing is now empty. The review text names mouse,
+  key, and scroll input, and what user activation unlocks. The capabilities reply adds `browser/pointer-input` and
+  `browser/key-input`.
+
+### Best guesses
+
+- The click-moves-focus rule came from an earlier run's best guess on 2026-11-21, which replaced the user's 2026-11-11
+  "input that never takes focus". The user's own 2026-11-21 entry, made the same day, builds on it: a key press to an
+  unfocused tab focuses it first. M6 builds the current text.
+- An unselected tab fails rather than being selected. Left button only, with no drag. Typing is one key press per
+  character on a US layout. Input never makes the window key or activates the app.
+- WebKit drops a scroll sent before the page's first frame, and the applet cannot detect it. The command, the helper,
+  and the docs say so.
+- Tab at the last focusable element may move the keyboard to another pane of the same window, as the user's Tab would.
+
+### Review
+
+- Reviewer: no confirmed defects. Window keys, the event mark, focus, the gates, and the clipboard were checked.
+  - PLAUSIBLE, traced, filed: no bound across calls covers input, under ADR-14 P15. Each call takes the keyboard back
+    to the controller's tab. The run invents no limit. Filed as `20261129-controller-commands-have-no-bound-across-calls`.
+  - PLAUSIBLE, traced, documented: a scroll before the page's first frame reported success while dropped, and the test
+    hid it by retrying. The drop is now stated, and the test waits once for the page's rendering, then scrolls once.
+  - Fixed: tests for a tab no window shows and for input not making the window key, a test doc that said no window was
+    ordered in, a moved amendment marker, and a doc comment that named milestones.
+- adr-impact: consistent with ADR-04, ADR-05, ADR-07, ADR-08, ADR-11, ADR-13, ADR-14, and ADR-17. ADVISORY under
+  ADR-15, which is proposed: a controller cannot send the window keys the user can. The user's "Trusted input"
+  decision names this as ADR-15's authority carve-out. The event-mark registry is a mechanism and does not pass the
+  ADR bar.
+
+### Checks
+
+- `make fmt-check`, `make check`, `make check-external-versions`, and `make build` pass. External versions stay at 0.
+- `caffeinate -dimsu make test-package` after the fixes: 4307 tests, 10 skipped, 0 failures.
+- `caffeinate -dimsu make test-app-select` on `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`,
+  before the fixes: 25 tests, 0 failures.
+- Not shown red: the rewritten scroll test, and the test that input does not make the window key. Showing the second
+  red would take the screen.
+
+### Left to the user
+
+- The bound across calls, in the bug above.
+- Trusted input on a real site in the running app: pop-ups, the clipboard, fullscreen, and sound.

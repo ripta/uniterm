@@ -1048,6 +1048,43 @@ final class ScriptBrowserJanetTests: XCTestCase {
       ])
   }
 
+  /// Catches input helpers that send the wrong command or body. Each names its point or text, sends
+  /// an optional field only when given, turns a key keyword into the text the schema takes, and
+  /// turns modifier keywords into a list of text.
+  func testInputHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["events": .number(2)]))
+    }
+    let outcome = run(
+      """
+      (browser/click "tab-3" 10 20)
+      (browser/click "tab-3" 10 20 :count 2)
+      (browser/scroll "tab-3" 5 6 :delta-y 40)
+      (browser/press-key "tab-3" :enter)
+      (browser/press-key "tab-3" "a" :modifiers [:shift :control])
+      (browser/type-text "tab-3" "hello")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0), ["click", "click", "scroll", "press-key", "press-key", "type-text"])
+    XCTAssertEqual(sent[0].1, ["x": 10, "y": 20])
+    XCTAssertEqual(sent[1].1, ["x": 10, "y": 20, "count": 2])
+    XCTAssertEqual(sent[2].1, ["x": 5, "y": 6, "delta-y": 40])
+    XCTAssertEqual(sent[3].1, ["key": "enter"])
+    XCTAssertEqual(sent[4].1, ["key": "a", "modifiers": ["shift", "control"]])
+    XCTAssertEqual(sent[5].1, ["text": "hello"])
+  }
+
   /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends
   /// await-cookies' wait, and the list parses as one form with string keys and :null for a session
   /// cookie's expiry.

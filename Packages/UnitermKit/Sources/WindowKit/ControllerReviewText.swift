@@ -69,7 +69,7 @@ enum ControllerReviewText {
     }
 
     if review.requested.contains(where: { $0.kindName == "browser-input" }) {
-      lines.append(grantsNothingYet("Browser input"))
+      lines.append(browserInputActsAsYou)
     }
 
     if review.requested.contains(where: { $0.kindName == "browser-cookies" }) {
@@ -248,15 +248,15 @@ enum ControllerReviewText {
     + "can load any site. It can also write cookies. A cookie it writes goes into the browser's own "
     + "store and stays after the run ends."
 
-  /// What a review that asks for browser input says in a build with no command that uses it.
-  ///
-  /// The sheet names no power the build lacks, so an approval made now never covers the commands a
-  /// later build adds. The milestone that builds a kind's commands moves its edition and gives its
-  /// sheet the full text.
-  static func grantsNothingYet(_ kind: String) -> String {
-    "\(kind) grants nothing in this uniterm, since no command uses it yet. A later uniterm that "
-      + "adds one asks you again before this approval covers it."
-  }
+  /// What a review that asks for browser input says. Input a program sends reaches a page as the
+  /// user's own does, so the page treats it as a real click or key press by the user. That carries
+  /// user activation, which unlocks what pages gate on a user's act.
+  static let browserInputActsAsYou =
+    "Browser input sends mouse clicks, scrolling, and key presses to the browser tabs it opened, as "
+    + "if you made them. A click moves keyboard focus to the tab. The page sees real input from "
+    + "you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
+    + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
+    + "form field is entered as if you typed it. It sends no window or menu key."
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

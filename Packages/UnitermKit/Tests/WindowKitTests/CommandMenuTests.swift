@@ -435,6 +435,24 @@ final class CommandMenuTests: XCTestCase {
     XCTAssertEqual(made(0).openedTabs, 1)
   }
 
+  /// Catches a window key that a program's synthesized key can take. The same Cmd-T that opens a tab
+  /// when the user presses it does nothing once a program's input command built it, so the window's
+  /// key route never runs a menu item for one.
+  func testASynthesizedWindowKeyNeverRunsAMenuItem() throws {
+    installed = install()
+    made(0).canOpenTab = true
+    let window = try XCTUnwrap(controller.window)
+    let event = try key("t", .command)
+
+    SynthesizedEvents.mark(event)
+
+    XCTAssertFalse(window.performKeyEquivalent(with: event))
+    XCTAssertEqual(made(0).openedTabs, 0)
+
+    XCTAssertTrue(window.performKeyEquivalent(with: try key("t", .command)), "the user's key runs")
+    XCTAssertEqual(made(0).openedTabs, 1)
+  }
+
   /// Catches an applet key that is disabled and still swallowed. Unlike a reserved key, it goes on
   /// to the view.
   func testADisabledAppletKeyFallsThroughToTheView() throws {

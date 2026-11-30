@@ -1058,7 +1058,7 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
 **Status:** DONE
 
-Amended 2026-11-29; see Decision Log.
+Amended 2026-11-27; see Decision Log.
 
 - A held `WKFrameInfo` still targets its frame later, including a cross-origin frame, or the result is recorded and
   run-script goes main frame only
@@ -1371,7 +1371,7 @@ Amended 2026-11-29; see Decision Log.
 
 ### M6: Trusted input
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-11-27; see Decision Log.
 
@@ -1380,7 +1380,10 @@ Amended 2026-11-27; see Decision Log.
 - A synthesized click moves focus as the user's click does, and keys then go to that tab
 - A key press sent to an unfocused tab of the controller first focuses that tab, then reaches the page as trusted
   input. If the focus move fails, the result is a structured error and no key is delivered
-- Input to an unselected tab either reaches the page or returns a structured error
+- Input to an unselected tab returns a structured error, delivers nothing, and does not select the tab. Amended
+  2026-11-29; see Decision Log.
+- Input is bounded. A point must lie inside the page, a click is at most three presses, typed text is at most 512
+  characters, and a scroll is at most 10000 points on each axis. Amended 2026-11-29; see Decision Log.
 - Browser input's review text says trusted input lets a page open pop-ups, write the clipboard, enter fullscreen, and
   play sound
 - A synthesized click counts as the user's click for uniterm's own gates on downloads, pop-ups, and links to other
@@ -1391,6 +1394,57 @@ Amended 2026-11-27; see Decision Log.
 - Browser input moves to edition 1 with its commands, and its review text names synthesized mouse, key, and scroll
   input and the powers user activation unlocks. An approval made at edition 0 asks the user again before it covers
   them. The kind starts to hold command power, which it did not at edition 0. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+- Four commands join the browser schema in place at 0.0, all needing browser input: `click`, `scroll`, `press-key`,
+  and `type-text`. Each acts at once and answers with the number of events it sent. None makes a handle or an event.
+  `click` and `scroll` carry `browser/pointer-input`, and `press-key` and `type-text` carry `browser/key-input`. Both
+  names joined the capabilities reply with the commands. The helpers are `click`, `scroll`, `press-key`, and
+  `type-text`, with a section in `docs/scripting.md`.
+- Events are built in the process and handed to the tab's own web view, which runs its handlers for mouse move, press,
+  release, wheel, key down, and key up. Nothing is posted to the application, so no event travels the window's key
+  route. The page logs them as trusted. A mouse-down and a key-down carry user activation. A click handler can open a
+  pop-up, which a page's own script cannot. WebKit reports no activation on a mouse-up or a click in the page's log, so
+  the pop-up test is the proof for a click.
+- A click, a scroll, and a key press move keyboard focus to the tab's view unless it or a view inside it holds focus.
+  The move is `makeFirstResponder`, as the pane's own focus is. A move AppKit refuses answers `failed` and sends
+  nothing. No code path makes the window key or activates the app. A test shows the harness window stays non-key and the app's
+  active state is unchanged, which proves no more than an unordered window allows.
+- The target is a tab the caller opened that is the selected one and is in a window. Any other tab answers `failed`
+  with "not selected", or "no window" when no window shows it. Input never selects a tab. This is the structured-error
+  half of the choice the check left open, since the tab has no view on screen to receive an event.
+- A click is a pointer move, then a press and release for each of one to three clicks, with a rising click count. A
+  scroll is a continuous wheel change of pixel deltas and the end of the gesture. A positive delta scrolls down or
+  right. A web view drops a pixel wheel with no phase, which is built in. It also drops a wheel that arrives before
+  the page's first frame has been committed, and the app has no signal for that. A scroll reply says the events were
+  sent, and a scroll straight after a load may move nothing. The schema summary, the helper, and the docs say so. A
+  test that waits for two rendering updates sees the first scroll land, eight times in eight tries. That is a timing
+  inference, not a signal the app could rely on, so the command does not wait on it.
+- Keys follow a US keyboard. A character with no key is sent with the character and no key code. A letter with shift
+  carries the shifted character. A newline is the enter key. A control character in text is refused.
+- A synthesized key meets four guards. Nothing posts one. The web view's key equivalent returns false for a marked
+  event. The main window's key route returns false for one, before the menu. A command modifier is refused at the
+  command with `bad-argument`, since a command key is a window or menu key. A control or alt chord reaches the page and
+  nothing else.
+- A synthesized click reaches the view's own mouse-up handler, so uniterm's gates see the user's click. A link to
+  another app hands off to the window, a download link downloads with no question, and a pop-up opens a tab.
+- Browser input is at edition 1, and the set of kinds that grant nothing is empty. Its sheet names mouse clicks,
+  scrolling, key presses, what user activation unlocks, and that no window or menu key goes out. The helper that wrote
+  "grants nothing" sheets is gone. An approval at edition 0 asks again. Browser input holds command power now.
+- Input is bounded per call only. Nothing limits how often a script calls it. Each call moves keyboard focus to the
+  controller's tab again, and so takes it from the user's pane. What exists across time is the owned-tabs target, the
+  visible control badge with its Revoke, a revoke that stops queued commands at delivery, and a dispatch queue that
+  delivers a bounded number per turn. None of those caps input, and ADR-14 P15 says a standing grant is not a bound.
+  This gap is the same for every command that claims the user's attention, and input is the most direct case. Best
+  guess, run. See the Decision Log.
+- A Tab key press does what the user's Tab does. At the last focusable element it may move the keyboard to another pane
+  of the same window.
+- Not built: right and middle buttons, a pointer move alone, drag, and a command key. The checks ask for none.
+- The window-key and focus behavior has no UI test. The route that would carry a real Cmd-W is not reachable from a
+  synthesized event, and the unit tests prove the guards on the route and the web view. The UI classes the change
+  reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`.
+- See the Decision Log entry of 2026-11-29 from M6 for the amendments and the best guesses.
 
 ## Decision Log
 
@@ -1919,6 +1973,34 @@ Amended 2026-11-27; see Decision Log.
   - Honored "Each build's review text describes only what that build grants", which the user decided. Browser cookies'
     sheet now describes only its commands, and its edition moved to 1 so an approval at edition 0 asks again. The Pending
     override lines on "Widened browser read and browser navigation" stand. (autonomous)
+
+- 2026-11-29: From M6. (autonomous)
+  - Checked who made the 2026-11-21 change to "Trusted input". Its first entry, that a click moves focus, was a
+    work-queue best guess. Its second entry records the user's decision that a key press to an unfocused tab focuses it
+    first, and that a program's operation is the user's, per the retraction of ADR-12 and ADR-15. The 2026-11-11 choice
+    of input that never takes focus rested on ADR-12. M6 builds the current text. A click moving focus rests on the
+    user's decision as ADR-15 states it, and no entry records the user choosing it alone. Best guess, run.
+  - Amended M6's check "Input to an unselected tab either reaches the page or returns a structured error". It now
+    returns the error and does not select the tab. Only the selected tab's web view is in a window, so an event to any
+    other tab has no view to reach, and the user cannot type into one either. Selecting is the select command's job. The
+    text offered either answer. (autonomous)
+  - Added an M6 check that input is bounded, per ADR-14 P15. A point must lie inside the page, a click is at most three
+    presses, text is at most 512 characters, and a scroll is at most 10000 points per axis. Each call is a handful of
+    events, and the longest is 1024. No limit spans calls, and none was invented. Traced across time. The tab target
+    limits what a call reaches (`ownedTab`), a revoke is checked again at delivery (`ControlDispatcher`, which also
+    delivers a bounded number per turn), and the pane badge offers Revoke (`ControllersWindowController`). ADR-14 P15
+    says a standing grant is not a bound, and none of these caps how often a script moves the keyboard. The other
+    commands have the same gap. It is for the user to raise. Best guess, run. (autonomous, addition)
+  - Choices the text left open. A command modifier is refused for a key press. The user's own Cmd-W and Cmd-T never
+    reach a page, per ADR-04, so a program's none either, and the page-level edit keys need the menu. A control or alt
+    chord reaches the page, even when uniterm reserves the chord for a window key, since it never touches the window.
+    Buttons other than the left are not built. Typing is one key press per character, not an insertion, so the page
+    sees key events. Events reach the web view's own handlers and are never posted. The app does not become active and
+    the window does not become key. A click on a point under a dialog overlay or an error page still reaches the page,
+    since the event goes to the web view directly. (autonomous, addition)
+  - Honored "Each build's review text describes only what that build grants", which the user decided. Browser input's
+    sheet describes only its commands, and its edition moved to 1. The Pending override lines on "Widened browser read
+    and browser navigation" stand. (autonomous)
 
 ## References
 
