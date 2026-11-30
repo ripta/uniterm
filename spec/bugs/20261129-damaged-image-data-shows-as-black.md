@@ -1,0 +1,42 @@
+# A PNG with damaged pixel data shows as a black image with no warning
+
+**Status:** open
+**Found:** 2026-11-29, during the user's check for UTERM-070 M5
+**Estimate:** small to medium; one design call, below. Reproduced on the pinned macOS SDK.
+
+## Observed
+
+The user opened a good PNG in the image viewer, then chose, with Open in This Pane, a PNG whose signature and header
+are valid and whose image data is garbage. The viewer replaced the good image with a black rectangle of the header's
+size, and showed no warning. The same file opened in a new pane showed the same black rectangle.
+
+UTERM-070 says a file that fails its full load keeps the old one and warns. This file never fails, so that path never
+runs.
+
+## Cause
+
+`PixelRenderer.render` (`ImageDecoding/PixelRenderer.swift:82-98`) decodes a non-HDR image with
+`CGImageSourceCreateThumbnailAtIndex`, and treats any non-nil result as success. For a PNG with a valid `IHDR` and a
+damaged `IDAT`, ImageIO returns a thumbnail of the header's size whose pixels are all zero, and
+`CGImageSourceGetStatusAtIndex` reports the image as complete. `CGImageSourceCreateImageAtIndex` on the same file
+returns nil.
+
+Checked with a small program against the two files: a good 400×300 PNG gives a thumbnail with nonzero pixels; the
+damaged one gives a 400×300 thumbnail whose pixel sum is 0, with status complete.
+
+The tests' damaged PNG is the signature followed by junk, with no `IHDR`. ImageIO rejects it outright, so the tests
+never reach this case.
+
+## Fix
+
+This needs a design call. Options:
+
+- Decode the full image before showing it, with `CGImageSourceCreateImageAtIndex`, and fail when it returns nil. This
+  catches the case ImageIO itself detects. It costs a full decode of every image, which the thumbnail path avoids for
+  large images.
+- Decode the full image only when the thumbnail comes back all zero. It costs nothing for most images, but a real
+  all-black image pays for a second decode.
+- Accept it. A damaged image shows black, and the user can see it is wrong.
+
+Repro files are the user's check folder, `.build/m5-check/black-not-an-error.png` and `good.png`, made by a script
+that writes a valid PNG and replaces its `IDAT` with garbage.

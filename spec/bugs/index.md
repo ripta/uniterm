@@ -95,3 +95,4 @@
 | [20261129-superseded-discard-question-still-shows](20261129-superseded-discard-question-still-shows.md) | A map's superseded discard question still shows before the current one | open, not confirmed |
 | [20261129-unresolved-host-clears-the-address-bar](20261129-unresolved-host-clears-the-address-bar.md) | A typed address whose host does not resolve disappears from the address bar | open |
 | [20261129-controller-commands-have-no-bound-across-calls](20261129-controller-commands-have-no-bound-across-calls.md) | A controller's commands have no bound across calls | open |
+| [20261129-damaged-image-data-shows-as-black](20261129-damaged-image-data-shows-as-black.md) | A PNG with damaged pixel data shows as a black image with no warning | open |
