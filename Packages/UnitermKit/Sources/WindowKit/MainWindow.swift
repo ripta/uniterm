@@ -63,25 +63,15 @@ public final class MainWindow: NSWindow {
     activeUndoManager?.redo()
   }
 
+  /// Edit > Undo and Edit > Redo keep their built titles. App Shortcuts match a menu item by its
+  /// title, so a field's own title such as "Undo Typing" would stop a user's remap from matching.
   public override func validateMenuItem(_ item: NSMenuItem) -> Bool {
     switch item.action {
     case #selector(redoEdit(_:)):
-      guard let manager = activeUndoManager else {
-        item.title = "Redo"
-        return false
-      }
-
-      item.title = manager.redoMenuItemTitle
-      return manager.canRedo
+      return activeUndoManager?.canRedo ?? false
 
     case #selector(undoEdit(_:)):
-      guard let manager = activeUndoManager else {
-        item.title = "Undo"
-        return false
-      }
-
-      item.title = manager.undoMenuItemTitle
-      return manager.canUndo
+      return activeUndoManager?.canUndo ?? false
 
     default:
       return super.validateMenuItem(item)

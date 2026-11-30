@@ -73,8 +73,8 @@ Superseded in part by UTERM-016; see Decision Log.
 - The command is uniterm's `uniterm.reopen-closed`. Its item is in File, beside Close, under the fixed title "Reopen
   Closed Tab or Pane". The title does not change with what the next reopen would be, so an App Shortcuts remap keeps
   matching it.
-- Edit > Undo is titled "Undo", or the edit's own undo title while a text field is being edited. It is off unless a text
-  field is being edited. The key route consumes Cmd-Z while
+- Edit > Undo is titled "Undo" and Edit > Redo is titled "Redo", always. A field's own undo title, such as "Undo
+  Typing", never replaces them. Undo is off unless a text field is being edited. The key route consumes Cmd-Z while
   the item is off, as it does for any reserved key.
 - With nothing to reopen, the item is off and the key is consumed. A direct request, such as from a test, posts "There
   is no closed tab or pane to reopen."
@@ -459,7 +459,7 @@ with what reopened instead or "Nothing was reopened." No message posts when the 
 is missing or the lists are empty, the item is off, so the key is consumed and nothing posts. A failed tab and a pane
 that does not fit each name the title and what to do.
 
-Edit > Undo is "Undo" and off outside a text edit. While a field is edited it takes the field's own undo title. The UI tests that checked the empty-undo message used it as a way to
+Edit > Undo is "Undo" and off outside a text edit. It keeps that title while a field is edited. The UI tests that checked the empty-undo message used it as a way to
 get a status message. The history test now uses the debug error post, and the terminal key test checks Cmd-Shift-T
 by closing and reopening a tab.
 
@@ -470,9 +470,10 @@ Residuals: the UI tests that drive Cmd-Shift-T through the real key route and a 
 session. The unit tests cover the walk, the ordering, and the failure paths over fake applets and a fake engine. A tab
 reopened in a pane that is not yet started gets its session when the pane starts, and a failure there posts through the
 pane's usual start error.
-- On 2026-11-28 the Undo remap check became `ShortcutOwnershipUITests/testARemapOfUndoUndoesOnceTheItemReadsUndoAgain`.
-  It confirmed that a remap of Undo does not match while the item reads Undo Typing, filed as
-  `spec/bugs/20261128-undo-remap-stops-matching-while-retitled.md` and held as an expected failure.
+- On 2026-11-29 the Undo remap check became
+  `ShortcutOwnershipUITests/testARemapOfUndoAndRedoWorksWhileAFieldHoldsAnEdit`. It had confirmed that a remap of Undo
+  did not match while the item read Undo Typing. Edit > Undo and Edit > Redo now keep their built titles, so remaps of
+  both match, and the test asserts it.
 
 ## Decision Log
 
@@ -602,6 +603,11 @@ pane's usual start error.
   posts one warning per pass that names every applet that lost a key, with at most three commands for each and a count of
   the rest. The status bar shows the newest message, so a second warning in one pass hid the first. Drops announced
   earlier in the session stay silent. The user chose this in a hands-on review. UTERM-005 M3 As built records the reason.
+
+- 2026-11-29: Edit > Undo and Redo keep fixed titles. The user chose this over routing a remap separately. It reverses
+  the 2026-11-02 amendment above, which let the field's own undo title replace "Undo". App Shortcuts match a menu item
+  by its title. A retitled item stopped a user's remap of Undo or Redo from matching once the Edit menu had been shown,
+  against "A user's remap always wins". The menu no longer says what the undo will do.
 
 ## References
 

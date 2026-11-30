@@ -82,7 +82,7 @@
 | [20261127-pending-request-line-shows-unmarked-self-reported-name](20261127-pending-request-line-shows-unmarked-self-reported-name.md) | A "Pending request:" line can show a program's self-reported name with no unverified marker | fixed |
 | [20261128-setuid-programs-cannot-find-xterm-ghostty](20261128-setuid-programs-cannot-find-xterm-ghostty.md) | A setuid program such as `top` cannot find the `xterm-ghostty` terminfo entry | open |
 | [20261128-browser-focus-lost-after-first-address-load](20261128-browser-focus-lost-after-first-address-load.md) | Focus may leave a new browser pane after its first address loads | open, not confirmed |
-| [20261128-undo-remap-stops-matching-while-retitled](20261128-undo-remap-stops-matching-while-retitled.md) | An App Shortcuts remap of Undo stops working while a text field is being edited | open |
+| [20261128-undo-remap-stops-matching-while-retitled](20261128-undo-remap-stops-matching-while-retitled.md) | An App Shortcuts remap of Undo stops working while a text field is being edited | fixed |
 | [20261128-download-linked-file-saves-nothing](20261128-download-linked-file-saves-nothing.md) | Download Linked File in a browser page's context menu saves nothing | open |
 | [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | A long request pushes the Pending Requests panel's buttons off the screen | open |
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
