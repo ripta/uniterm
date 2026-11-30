@@ -2257,7 +2257,8 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
  */
 static const char *const browser_helper_names[] = {"capabilities", "events", "wait-for",
                                                     "each-event", "run-script", "await-result", "pdf",
-                                                    "find-text", "await-bytes", "await-find", "page-settings"};
+                                                    "find-text", "await-bytes", "await-find", "page-settings",
+                                                    "get-cookies", "set-cookie", "await-cookies"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2490,6 +2491,38 @@ static const char browser_helper_source[] =
     "  (unless (nil? backwards) (put body :backwards backwards))\n"
     "  (unless (nil? wraps) (put body :wraps wraps))\n"
     "  (def handle ((send-command tab :browser [0 0] :find body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn await-cookies\n"
+    "  \"(browser/await-cookies reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Like await-result for the handle get-cookies or set-cookie made. A read returns an array of cookies and a write returns the cookie as written, each a struct with string keys: \\\"name\\\", \\\"value\\\", \\\"domain\\\", \\\"host-only\\\", \\\"path\\\", \\\"secure\\\", \\\"http-only\\\", \\\"same-site\\\", and \\\"expires\\\", where a session cookie has :null for \\\"expires\\\". It waits for a cookies-finished event, so a controller without browser cookies raises a :hidden-kind failure at once. A call that failed raises a :cookies failure that carries the :error.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"cookies-finished\" :cookies parse-one))\n"
+    "\n"
+    "(defn get-cookies\n"
+    "  \"(browser/get-cookies tab origin)\n"
+    "\n"
+    "Reads the cookies an origin sees, HttpOnly ones included, and returns the handle the list is read under. The origin is an http or https address that a tab this script opened has loaded, and any other origin raises an error. Needs browser cookies. Pass the handle to await-cookies. A handle made here belongs to the form that made it until the form ends, as run-script's does.\"\n"
+    "  [tab origin]\n"
+    "  (def handle ((send-command tab :browser [0 0] :get-cookies {:origin origin}) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn set-cookie\n"
+    "  \"(browser/set-cookie tab origin name value &named :domain :path :secure :http-only :same-site :expires)\n"
+    "\n"
+    "Writes one cookie for an origin that a tab this script opened has loaded, and returns the handle the cookie as written is read under. The cookie belongs to the origin's host alone. A :domain is refused, even the host's own, since a cookie with a domain would reach hosts this script's tabs have not loaded. :path is / unless given. :same-site is :lax or :strict. :expires is seconds since 1970 and must lie in the future, and with none the cookie lasts until the browser quits. The cookie goes into the browser's own store, so it stays after the run ends. Needs browser cookies. Pass the handle to await-cookies.\"\n"
+    "  [tab origin name value &named domain path secure http-only same-site expires]\n"
+    "  (def body @{:origin origin :name name :value value})\n"
+    "  (unless (nil? domain) (put body :domain domain))\n"
+    "  (unless (nil? path) (put body :path path))\n"
+    "  (unless (nil? secure) (put body :secure secure))\n"
+    "  (unless (nil? http-only) (put body :http-only http-only))\n"
+    "  (unless (nil? same-site) (put body :same-site (string same-site)))\n"
+    "  (unless (nil? expires) (put body :expires expires))\n"
+    "  (def handle ((send-command tab :browser [0 0] :set-cookie body) :handle))\n"
     "  (guard-handle tab handle)\n"
     "  handle)\n"
     "\n"

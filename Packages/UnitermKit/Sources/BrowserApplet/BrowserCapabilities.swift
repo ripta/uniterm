@@ -14,5 +14,6 @@ public enum BrowserCapabilities {
   public static let shipped = AppletCapabilitySet([
     "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
     "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+    "browser/cookie-store",
   ])
 }

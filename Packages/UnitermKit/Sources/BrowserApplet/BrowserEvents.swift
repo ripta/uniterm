@@ -13,6 +13,7 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case frameAppeared = "frame-appeared"
   case scriptFinished = "script-finished"
   case captureFinished = "capture-finished"
+  case cookiesFinished = "cookies-finished"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -23,7 +24,7 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// covers frames too, since a script cannot target a frame it cannot name. It covers the event
   /// that a run-script finished, since the event names the script's handle and result size. Pane
   /// capture covers the event that a PDF or a find finished, which names its handle and size the
-  /// same way.
+  /// same way. Browser cookies covers the event that a cookie read or write finished.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -40,6 +41,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.paneCapture) {
       kinds.insert(.captureFinished)
+    }
+
+    if powers.contains(.browserCookies) {
+      kinds.insert(.cookiesFinished)
     }
 
     return kinds

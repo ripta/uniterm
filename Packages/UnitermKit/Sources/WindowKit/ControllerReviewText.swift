@@ -73,7 +73,7 @@ enum ControllerReviewText {
     }
 
     if review.requested.contains(where: { $0.kindName == "browser-cookies" }) {
-      lines.append(grantsNothingYet("Browser cookies"))
+      lines.append(browserCookiesReturnSessions)
     }
 
     if review.requested.contains(where: { $0.kindName == "pane-capture" }) {
@@ -238,10 +238,21 @@ enum ControllerReviewText {
     + "a browser tab it opened it can also write the whole page as a PDF, and search the page for "
     + "text, which selects and scrolls to a match. Searches reveal any text the page holds."
 
-  /// What a review that asks for browser input or browser cookies says
-  /// in a build with no command that uses it. The sheet names no power the build lacks, so an
-  /// approval made now never covers the commands a later build adds. The milestone that builds a
-  /// kind's commands moves its edition and gives its sheet the full text.
+  /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
+  /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the
+  /// program's own tabs have loaded, and navigation, script, or input widens that to every site.
+  static let browserCookiesReturnSessions =
+    "Browser cookies returns session cookies, HttpOnly ones included, which work outside uniterm "
+    + "and sign in as you. It reaches only the sites that tabs it opened have loaded. Held with "
+    + "browser navigation, browser script, or browser input, it reaches every site, since those "
+    + "can load any site. It can also write cookies. A cookie it writes goes into the browser's own "
+    + "store and stays after the run ends."
+
+  /// What a review that asks for browser input says in a build with no command that uses it.
+  ///
+  /// The sheet names no power the build lacks, so an approval made now never covers the commands a
+  /// later build adds. The milestone that builds a kind's commands moves its edition and gives its
+  /// sheet the full text.
   static func grantsNothingYet(_ kind: String) -> String {
     "\(kind) grants nothing in this uniterm, since no command uses it yet. A later uniterm that "
       + "adds one asks you again before this approval covers it."

@@ -386,6 +386,13 @@ final class ScriptLintTests: XCTestCase {
           + "(browser/page-settings t :zoom 2)\n",
         kinds: [], fragments: []),
       Case(
+        name: "the cookie helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def h (browser/get-cookies t \"https://a.test\"))\n"
+          + "(browser/set-cookie t \"https://a.test\" \"n\" \"v\" :http-only true)\n"
+          + "(browser/await-cookies r h 1000)\n",
+        kinds: [], fragments: []),
+      Case(
         name: "a page helper, undeclared",
         source: "(declare-permissions)\n(import uniterm/browser)\n(browser/pdf t)\n",
         kinds: [.undeclaredPower], fragments: ["browser/pdf needs pane-control"]),

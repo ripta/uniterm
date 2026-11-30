@@ -281,7 +281,9 @@ extension ControllerPermission {
       text = "Browser input, which no command in this uniterm uses yet, so it grants nothing now"
 
     case .browserCookies:
-      text = "Browser cookies, which no command in this uniterm uses yet, so it grants nothing now"
+      text =
+        "Read and write the cookies of the sites its browser tabs have loaded, session cookies and "
+        + "HttpOnly ones included"
 
     case .paneCapture:
       text =

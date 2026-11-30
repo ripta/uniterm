@@ -759,7 +759,7 @@ final class ScriptBrowserJanetTests: XCTestCase {
       case "capabilities":
         return .value(self.available)
 
-      case "run-script", "pdf", "find":
+      case "run-script", "pdf", "find", "get-cookies", "set-cookie":
         guard model.held.count < cap else {
           return .failure(.busy, "the tab holds its most handles")
         }
@@ -1023,15 +1023,107 @@ final class ScriptBrowserJanetTests: XCTestCase {
       fields(lastArguments(host, of: "set-page-settings")), ["zoom": 1.5, "print-media": true])
   }
 
-  /// Catches a PDF or find handle left behind by an interrupt, which the shim frees for run-script.
-  /// Twenty forms that make one and are cut short leave none and never reach the tab's cap.
-  func testAnInterruptedPdfOrFindLeavesNoHandle() {
+  /// Catches cookie helpers that send the wrong command or body. Get-cookies names the origin, and
+  /// set-cookie names the pair and only the attributes given, with a same-site keyword sent as the
+  /// text the schema's choice takes.
+  func testCookieHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h4")]))
+    }
+    let outcome = run(
+      """
+      (assert (= (browser/get-cookies "tab-3" "https://a.test") "h4"))
+      (assert (= (browser/set-cookie "tab-3" "https://a.test" "n" "v" :same-site :lax :http-only true :expires 2000000000) "h4"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(fields(lastArguments(host, of: "get-cookies")), ["origin": "https://a.test"])
+    XCTAssertEqual(
+      fields(lastArguments(host, of: "set-cookie")),
+      [
+        "origin": "https://a.test", "name": "n", "value": "v", "same-site": "lax",
+        "http-only": true, "expires": 2_000_000_000,
+      ])
+  }
+
+  /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends
+  /// await-cookies' wait, and the list parses as one form with string keys and :null for a session
+  /// cookie's expiry.
+  func testAwaitCookiesTakesACookieHandleThroughACookiesFinishedEvent() {
+    let host = resultHost(
+      text: #"@[{"name" "a" "value" "1" "expires" :null}]"#,
+      events: [
+        event(
+          "cookies-finished", 1,
+          ["handle": .string("h1"), "size": .integer(40), "error": .bool(false)])
+      ], kinds: ["cookies-finished"])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def list (browser/await-cookies reader "h1" 5000))
+      (assert (= (length list) 1))
+      (assert (= ((list 0) "name") "a"))
+      (assert (= ((list 0) "expires") :null))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+  }
+
+  /// Catches a cookie wait on an event the controller cannot see. A controller whose permissions
+  /// show only script-finished events fails at once with :hidden-kind, and a failed call raises a
+  /// :cookies failure with the error. Each discards the handle.
+  func testAwaitCookiesFailsAtOnceWhenHiddenAndRaisesACookiesFailure() {
+    let hidden = resultHost(text: "", kinds: ["script-finished"])
+    let hiddenOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-cookies reader "h1" 60000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :hidden-kind) (string "kind " (failure :kind)))
+      """, host: hidden)
+
+    XCTAssertEqual(hiddenOutcome.status, UNITERM_SCRIPT_OK, hiddenOutcome.text)
+    XCTAssertEqual(commands(hidden).last, "discard-result")
+
+    let failed = resultHost(
+      text: "",
+      events: [
+        event(
+          "cookies-finished", 1,
+          ["handle": .string("h1"), "size": .integer(0), "error": .bool(true)])
+      ], kinds: ["cookies-finished"],
+      readError: .record(["kind": .string("failed"), "message": .string("no store")]))
+    let failedOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-cookies reader "h1" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :cookies) (string "kind " (failure :kind)))
+      (assert (= ((failure :error) :message) "no store"))
+      """, host: failed)
+
+    XCTAssertEqual(failedOutcome.status, UNITERM_SCRIPT_OK, failedOutcome.text)
+    XCTAssertEqual(commands(failed).last, "discard-result")
+  }
+
+  /// Catches a PDF, find, or cookie handle left behind by an interrupt, which the shim frees for
+  /// run-script. Twenty forms that make one and are cut short leave none and never reach the tab's
+  /// cap.
+  func testAnInterruptedPdfFindOrCookieCallLeavesNoHandle() {
     let model = HandleHost()
     let host = handleHost(model)
 
+    let calls = [
+      "(browser/pdf \"tab-3\")", "(browser/find-text \"tab-3\" \"x\")",
+      "(browser/get-cookies \"tab-3\" \"https://a.test\")",
+      "(browser/set-cookie \"tab-3\" \"https://a.test\" \"n\" \"v\")",
+    ]
+
     for index in 0..<20 {
-      let call =
-        index.isMultiple(of: 2) ? "(browser/pdf \"tab-3\")" : "(browser/find-text \"tab-3\" \"x\")"
+      let call = calls[index % calls.count]
       let outcome = run(
         """
         (import uniterm)

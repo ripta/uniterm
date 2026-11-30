@@ -57,8 +57,12 @@ final class ControllerDriver {
 
   /// Opens a tab at `path` as the open command does, and returns its reference and the tab.
   func open(_ path: String) throws -> (String, BrowserTab) {
-    let reply = try XCTUnwrap(
-      send("open", ["url": .string(harness.server.url(path).absoluteString)]))
+    try open(address: harness.server.url(path).absoluteString)
+  }
+
+  /// Opens a tab at `address`, such as a name under localhost that the fixture server also answers.
+  func open(address: String) throws -> (String, BrowserTab) {
+    let reply = try XCTUnwrap(send("open", ["url": .string(address)]))
 
     guard case .success(let answer) = reply, case .object(let fields) = answer.value,
       case .string(let reference)? = fields["tab"], let id = AppletTabID(reply: reference),

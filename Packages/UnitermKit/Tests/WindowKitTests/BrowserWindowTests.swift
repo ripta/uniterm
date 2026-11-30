@@ -248,6 +248,7 @@ final class BrowserWindowTests: XCTestCase {
       [
         "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
         "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+        "browser/cookie-store",
       ])
     XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
     XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")

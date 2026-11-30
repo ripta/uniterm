@@ -53,18 +53,16 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
-  /// Catches a sheet that describes a power this build does not have. Browser input and browser
-  /// cookies have no command yet, so each sheet says it grants nothing and names none of what the
-  /// kind will do. An approval made now then never covers the commands a later
-  /// build adds.
+  /// Catches a sheet that describes a power this build does not have. Browser input has no command
+  /// yet, so its sheet says it grants nothing and names none of what the kind will do. An approval
+  /// made now then never covers the commands a later build adds.
   func testTheNewPowersEachAddAnExplanatoryLine() {
     func text(_ power: ControllerPermission) -> String {
       ControllerReviewText.summary(Self.review(requested: [power]))
     }
 
     for (power, name, later) in [
-      (ControllerPermission.browserInput, "Browser input", ["click", "scroll", "keystroke"]),
-      (.browserCookies, "Browser cookies", ["HttpOnly", "session"]),
+      (ControllerPermission.browserInput, "Browser input", ["click", "scroll", "keystroke"])
     ] {
       let sheet = text(power)
 
@@ -107,6 +105,29 @@ final class ControllerReviewTextTests: XCTestCase {
         ControllerPermission(.paneCapture, edition: older), ControllerPermission.paneCapture,
         "an approval at edition \(older) is another permission")
     }
+  }
+
+  /// Catches a cookies sheet that hides what the kind returns or how far it reaches. It says the
+  /// kind returns session cookies, HttpOnly ones included, which work outside uniterm. It says the
+  /// kind reaches every site when held with browser navigation, browser script, or browser input,
+  /// and that a write stays in the browser's store. The kind is at edition 1 and grants a command,
+  /// so an approval made at edition 0 asks again.
+  func testTheBrowserCookiesSheetSaysItReturnsSessionCookiesAndReachesEverySiteWithNavigation() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserCookies]))
+
+    for word in [
+      "session cookies, HttpOnly ones included", "work outside uniterm", "every site",
+      "browser navigation, browser script, or browser input", "stays after the run ends",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserCookies.edition, 1)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("browser-cookies"))
+    XCTAssertNotEqual(
+      ControllerPermission(.browserCookies, edition: 0), ControllerPermission.browserCookies,
+      "an approval at edition 0 is another permission")
   }
 
   /// Catches a navigation sheet that hides the page settings it now grants. It names the user

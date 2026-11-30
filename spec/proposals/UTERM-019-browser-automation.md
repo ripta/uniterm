@@ -119,8 +119,8 @@ caller as an error.
 Decision: each controller tab keeps a bounded buffer of page events. A script reads it with a cursor.
 
 - The events are navigation started, committed, finished, and failed, plus server redirect, web content process
-  terminated, dialog opened, frame appeared, per "Frames", script finished, per "Commands that wait", and capture
-  finished, per "Large results".
+  terminated, dialog opened, frame appeared, per "Frames", script finished, per "Commands that wait", capture
+  finished, and cookies finished, per "Large results".
 - A next-events command takes a tab, a cursor, and a timeout. It replies when events past the cursor exist or the
   timeout passes. The reply carries the events, the new cursor, and how many events were dropped since the cursor.
   With no cursor it answers at once with the buffer's newest position and no events, so a reader starts from now. The
@@ -651,16 +651,17 @@ explicit reader value the script holds. (autonomous)
 - `wait-for` takes a reader, an event kind, and a deadline. `each-event` takes a reader, a handler, and a stop rule.
   `await-result` takes a reader, a handle, and a deadline. It waits for the handle's completion event, reads every
   chunk, and returns the whole value. `await-bytes` does the same for a PDF and returns its bytes with no parsing,
-  and `await-find` for a find. `pdf`, `find-text`, and `page-settings` send their commands. `capabilities` returns the available set, and reads
-  `:bad-argument` as empty.
+  and `await-find` for a find. `await-cookies` does it for a cookie read or write. `pdf`, `find-text`,
+  `page-settings`, `get-cookies`, and `set-cookie` send their commands. `capabilities` returns the available set, and
+  reads `:bad-argument` as empty.
 - Events a helper passes over stay queued in the reader. No helper consumes another's events.
 - A dialog opened during any wait goes to an `:on-dialog` handler. With no handler, the helper raises a structured
   error carrying the dialog. A dialog is never skipped.
 - Every wait has a deadline, and loops next-events under its maximum timeout. A deadline is milliseconds. `wait-for`
   takes the kind as a string, since an event's kind reaches Janet as one. A failure is a struct of `:kind` and
-  `:message`, with `:timeout`, `:dropped`, `:dialog`, `:hidden-kind`, `:unsupported`, or `:capture` as the kind. `each-event` stops
-  when its handler returns `:stop`, after the kind named by `:stop-on`, or at its deadline, and returns `:stopped` or
-  `:deadline`. Amended 2026-11-29; see Decision Log.
+  `:message`, with `:timeout`, `:dropped`, `:dialog`, `:hidden-kind`, `:unsupported`, `:capture`, or `:cookies` as the
+  kind. `each-event` stops when its handler returns `:stop`, after the kind named by `:stop-on`, or at its deadline, and
+  returns `:stopped` or `:deadline`. Amended 2026-11-29; see Decision Log.
 - Dropped events are always reported the same way: the helper raises a structured error that carries the dropped
   count, unless the caller passed an `:on-drop` handler. `await-result` checks the result's slot after any drop, since
   the slot outlives the event.
@@ -1317,19 +1318,56 @@ full-page route and its clamp.
 
 ### M5: Cookies
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-11-29; see Decision Log.
 
 - A script reads and writes cookies, HttpOnly ones included, for an origin currently loaded in its tabs. Each call
   returns a handle, and its completion event is gated by browser cookies
 - A cookie for any other origin is refused with a structured error
 - Browser cookies' review text says it reaches every site when held with browser navigation, browser script, or
   browser input
-- A cookie write with a parent `Domain=` attribute follows RFC 6265 domain matching, and cannot reach an origin the
-  tabs have not loaded
+- A cookie write with a `Domain=` attribute is refused with a structured error, so every write is host-only and no
+  write reaches an origin the tabs have not loaded
 - The capabilities command reports `browser/cookie-store` once its commands work, and no name before.
 - Browser cookies moves to edition 1 with its commands, and its review text says it returns session cookies, HttpOnly
   ones included. An approval made at edition 0 asks the user again before it covers them. The kind starts to hold
   command power, which it did not at edition 0. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+- Two commands join the browser schema in place at 0.0, both needing browser cookies: `get-cookies` and `set-cookie`.
+  Each takes an `origin` and answers at once with a handle in M3's result store. It counts toward the tab's 16 handles
+  and the byte caps. It is read and discarded with `read-result` and `discard-result` under browser cookies alone,
+  which was already in those commands' permission lists. The event is `cookies-finished`, with the handle, the command,
+  the byte size, and whether it failed. Browser cookies gates it, and `next-events` accepts browser cookies alone.
+- An origin is a scheme, host, and port, filled with the default port. A call is refused with `not-owned` unless a tab
+  the caller opened last committed that origin. The user's tabs and another controller's tabs do not count. The store
+  holds every site's cookies and filters nothing, so the app filters. A read returns the cookies whose domain matches the
+  origin's host and whose secure flag meets the scheme. It does not match a path.
+- Every write is host-only. A write that names a `domain`, even the host's own, is refused with a structured error that
+  says the cookie would reach hosts the controller's tabs have not loaded and to leave `domain` out. A cookie with a
+  `Domain=` attribute is sent to the host's subdomains, and a parent's reaches the host's siblings, so no domain cookie
+  can honor "limited to the origins in the controller's tabs". The RFC 6265 section 5.3 and public suffix code that an
+  earlier draft of this milestone held is gone, and nothing accepts a domain cookie. WebKit's own store was probed and
+  stores `com`, `co.uk`, and a host that no page loaded, so no rule is left to it.
+- A secure cookie needs an https origin. A name takes no separator, space, or control character, and a value takes no
+  semicolon or non-ASCII byte. The pair is at most 4096 bytes. An `expires` in the past is refused, because the store
+  keeps the cookie it holds when given an expired one, so a write would read as a removal and remove nothing. Foundation
+  cuts a life past about 400 days to 400. There is no command to remove a cookie, which the checks do not ask for. A
+  `same-site` is `lax` or `strict`, since Foundation has no value for `none`.
+- The store is the browser's shared persistent store, per UTERM-005 "Website data". A cookie a controller writes stays
+  after its run ends, as a cookie a page sets during the run does. "Reach of the run-end cleanup" already accepts that
+  other site storage stays. The review text says so. A test pins it.
+- Browser cookies is at edition 1 and left the set of kinds that grant nothing. Its sheet says it returns session
+  cookies, HttpOnly ones included, which work outside uniterm, that it reaches every site when held with browser
+  navigation, browser script, or browser input, and that a written cookie stays. An approval at edition 0 asks again.
+- The capabilities reply adds `browser/cookie-store`. The helpers are `get-cookies`, `set-cookie`, and `await-cookies`,
+  which raises `:hidden-kind` at once and `:cookies` for a failed call. Their handles are guarded as `run-script`'s are.
+  `docs/scripting.md` has a section.
+- The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for the
+  sheet and the controller path. No UI test shows the new sheet text.
+- See the Decision Log entry of 2026-11-29 from M5 for the amendments.
 
 ### M6: Trusted input
 
@@ -1856,6 +1894,31 @@ Amended 2026-11-27; see Decision Log.
     name only what this build grants, so an approval at an earlier edition asks again. The Pending override lines on
     that decision stand. The first would have left browser navigation at edition 0 with page settings already named in
     its sheet, so M4 would not ask again. This build follows the decision's text. (autonomous)
+
+- 2026-11-29: From M5. (autonomous)
+  - Amended M5's check "A cookie write with a parent `Domain=` attribute follows RFC 6265 domain matching, and cannot
+    reach an origin the tabs have not loaded". The "Cookies" decision is the user's, and limits access to the origins in
+    the controller's tabs. A cookie with a `Domain=` attribute is sent to the host's subdomains, and a parent domain's
+    reaches the host's siblings, none of which a tab loaded. RFC 6265 also sends a `Domain=` equal to the host to its
+    subdomains. So every write is host-only, and a write that names a domain is refused with a structured error. The
+    check now says that. The decision's text is unchanged. A first build followed RFC domain matching with the system's
+    public suffix list, and was replaced for this reason. Best guess, run. (autonomous)
+  - Choices the text left open. The commands are `get-cookies` and `set-cookie`, each with an `origin` and not a tab's
+    address, so a read needs no path. The origin must be loaded in any tab the caller opened, and the handle belongs to
+    the named tab. A read does not match a path. A past expiry is refused. `same-site` takes `lax` or `strict`. The
+    event is `cookies-finished`. No command removes a cookie. (autonomous, addition)
+  - Amended "Page events" and "Helper names". Both listed events and helpers without the cookie ones. M5 adds
+    `cookies-finished`, `get-cookies`, `set-cookie`, `await-cookies`, and the failure kind `:cookies`. (autonomous,
+    addition)
+  - The shared store. UTERM-005 "Website data" makes one persistent store that every browser pane shares, and the cookie
+    commands act on it. A controller's write therefore reaches the user's own sessions and stays after the run. The
+    proposal did not settle this. M5 leaves it as a page's own cookies are left, which "Reach of the run-end cleanup"
+    accepts as a risk for other site storage, and says so in the review text. Undoing the writes at run end would need a
+    record of what each write replaced and would remove cookies a page set in the same run. Best guess, run. The user may
+    want a cleanup instead. (autonomous, addition)
+  - Honored "Each build's review text describes only what that build grants", which the user decided. Browser cookies'
+    sheet now describes only its commands, and its edition moved to 1 so an approval at edition 0 asks again. The Pending
+    override lines on "Widened browser read and browser navigation" stand. (autonomous)
 
 ## References
 

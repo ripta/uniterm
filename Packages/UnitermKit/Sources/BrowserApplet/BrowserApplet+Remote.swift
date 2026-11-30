@@ -90,6 +90,12 @@ extension BrowserApplet: AppletCommandHandling {
     case "set-page-settings":
       return try setPageSettings(command)
 
+    case "get-cookies":
+      return try getCookies(command)
+
+    case "set-cookie":
+      return try setCookie(command)
+
     case "inject-script":
       return try injectScript(command)
 
@@ -416,7 +422,8 @@ extension BrowserApplet: AppletCommandHandling {
             required: false),
         ]),
         example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
-        requires: .browserRead, orAny: [.browserScript, .paneCapture], capability: "browser/events"),
+        requires: .browserRead, orAny: [.browserScript, .paneCapture, .browserCookies],
+        capability: "browser/events"),
       AppletMessageSchema(
         name: "list-frames",
         summary:
@@ -522,6 +529,34 @@ extension BrowserApplet: AppletCommandHandling {
         ]),
         example: .object(["zoom": .number(1.5)]), requires: .browserNavigation,
         capability: "browser/page-settings"),
+      AppletMessageSchema(
+        name: "get-cookies",
+        summary:
+          "Reads the cookies an origin sees, HttpOnly ones included, and answers at once with a handle. The origin must be one a tab this controller opened has loaded. Any other origin is refused. The list is read under the handle with read-result, after a cookies-finished event names it, as an array of cookies with their name, value, domain, host-only flag, path, secure and http-only flags, same-site policy, and expiry, which is null for a session cookie. A cookie shows when its domain matches the origin's host and a secure cookie meets an https origin. A path is not matched. The values are session cookies and work outside uniterm.",
+        arguments: AppletObjectSchema(["origin": .init(.string(maxBytes: 2048))]),
+        example: .object(["origin": .string("https://example.com")]),
+        requires: .browserCookies, capability: "browser/cookie-store"),
+      AppletMessageSchema(
+        name: "set-cookie",
+        summary:
+          "Writes one cookie for an origin a tab this controller opened has loaded, and answers at once with a handle. Any other origin is refused. The cookie belongs to the origin's host alone, and is never sent to its subdomains or siblings. A domain argument is refused, even the host's own, since a cookie with a domain would reach hosts the controller's tabs have not loaded. A secure cookie needs an https origin. The path is / unless given. With no expires the cookie lasts until the browser quits, and an expires in the past is refused, since an expired cookie would not remove the one the store holds. The platform cuts a life past about 400 days down to 400. The cookie goes into the browser's own store, so it stays after the run ends and the browser's tabs send it. The handle's result is the cookie as written, read with read-result after a cookies-finished event names it.",
+        arguments: AppletObjectSchema([
+          "origin": .init(.string(maxBytes: 2048)),
+          "name": .init(.string(maxBytes: CookieRules.nameBytes)),
+          "value": .init(.string(maxBytes: CookieRules.valueBytes)),
+          "domain": .init(.string(maxBytes: CookieRules.domainBytes), required: false),
+          "path": .init(.string(maxBytes: CookieRules.pathBytes), required: false),
+          "secure": .init(.boolean, required: false),
+          "http-only": .init(.boolean, required: false),
+          "same-site": .init(.choice(["lax", "strict"]), required: false),
+          "expires": .init(
+            .number(minimum: 0, maximum: 253_402_300_799), required: false),
+        ]),
+        example: .object([
+          "origin": .string("https://example.com"), "name": .string("theme"),
+          "value": .string("dark"),
+        ]),
+        requires: .browserCookies, capability: "browser/cookie-store"),
       AppletMessageSchema(
         name: "capabilities",
         summary:

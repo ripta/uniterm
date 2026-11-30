@@ -183,3 +183,32 @@ for them. The module's other helpers are described in their docstrings.
   browser's own), `zoom` (0.25 to 5), and `print-media` (true to match print media queries). The settings apply to
   loads that start after the reply. They are never saved in the layout, and the run's end or a revocation restores the
   browser's own, before any rebuild of the tab.
+
+## Browser Cookies
+
+These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
+Each needs `browser-cookies`.
+
+| Command       | Helper                                                       | Answers  |
+| ------------- | ------------------------------------------------------------ | -------- |
+| `get-cookies` | `(browser/get-cookies tab origin)`                           | A handle |
+| `set-cookie`  | `(browser/set-cookie tab origin name value ...)`             | A handle |
+
+- The `origin` is an http or https address that a tab the program opened has loaded, by scheme, host, and port. Any other
+  origin is refused with `not-owned`, and nothing is read or written. An origin only another program's tab or the user's
+  tab has loaded is refused too.
+- `get-cookies` returns the cookies the origin sees, HttpOnly ones included. A cookie shows when its domain matches the
+  origin's host and a secure cookie meets an https origin. A path is not matched. Each cookie has `name`, `value`,
+  `domain`, `host-only`, `path`, `secure`, `http-only`, `same-site`, and `expires`. A session cookie has a null
+  `expires`. A session cookie works outside uniterm.
+- `set-cookie` takes `name` and `value`, and optionally `path`, `secure`, `http-only`, `same-site` (`lax` or `strict`),
+  and `expires` in seconds since 1970. The cookie belongs to the origin's host alone. The browser never sends it to the
+  host's subdomains or siblings. A `domain` argument is refused with `bad-argument`, even the host's own, since a cookie
+  with a domain would reach hosts that no tab of the program loaded. A secure cookie needs an https origin. An `expires`
+  in the past is refused, since it cannot remove a cookie. The platform cuts a life past about 400 days down to 400.
+- Each call answers with a handle. A `cookies-finished` event names the handle, the command, and the byte size.
+  `(browser/await-cookies reader handle deadline)` waits for it and returns the list, or the cookie as written. It
+  raises `:hidden-kind` at once when the program cannot see the event, and `:cookies` when the call failed.
+- A cookie handle counts toward the tab's 16 handles and the byte caps, and it is read under `browser-cookies` alone.
+- The cookie store is the browser's own, shared with the user's tabs. A cookie a program writes stays after the run ends.
+  There is no command to remove a cookie.

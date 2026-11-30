@@ -76,3 +76,54 @@ UTERM-019 M3 and UTERM-054 M5, which finished earlier in this run.
   to clear the selection. Restoring the scroll and selection after a find is possible, but it would stop a repeated
   find from walking to the next match. The command text, the sheet, and the docs say a find moves the page.
 - No UI test shows the new sheet text, a PDF, or a find on screen.
+
+## UTERM-019 M5
+
+### What was built
+
+- `get-cookies` and `set-cookie` act on an origin loaded in a tab the controller opened, HttpOnly cookies included.
+  Each answers at once with a handle. A `cookies-finished` event, gated by browser cookies, names it. Another origin,
+  another controller's tab, and the user's own tab are refused.
+- Every write is host-only. A write that names a `Domain=` is refused, since such a cookie reaches hosts the
+  controller's tabs never loaded. A Secure cookie on an http origin and an expiry in the past are refused too.
+- Browser cookies moves to edition 1 and leaves the set of kinds that grant nothing, so an earlier approval asks
+  again. Its review text says it returns session cookies, HttpOnly ones included, that it reaches every site when held
+  with browser navigation, script, or input, and that a written cookie stays after the run.
+- The capabilities reply adds `browser/cookie-store`. The Janet module gains `get-cookies`, `set-cookie`, and
+  `await-cookies`, with a `:cookies` failure kind.
+
+### Best guesses
+
+- A controller's writes go to the browser's one persistent store, which the user's tabs share, and stay after the run.
+  Undoing them would need a record of what each write replaced, and would also remove cookies a page set in the run.
+  Tagged as an addition. The user decides.
+- The calls take an `origin`, not a tab's address. A read ignores path, within the origin. A write defaults to path
+  `/`. `same-site` is `lax` or `strict`, since Foundation has no `none`. There is no delete command.
+- The M5 check on parent `Domain=` writes is amended: every such write is refused.
+
+### Review
+
+- Reviewer:
+  - CONFIRMED, fixed: a parent `Domain=` write stored a domain cookie the browser sends to every sibling host, which
+    no controller tab loaded. The user's "Cookies" decision limits cookies to the origins loaded in the controller's
+    tabs. Every write is now host-only. The RFC 6265 storage code and the public suffix check it needed are gone, with
+    their OS-dependent tests. The new test was shown red by disabling the refusal.
+  - Fixed: the build had added two bullets to the user's "Cookies" decision. The decision reads as before, and the facts
+    sit in the As built block and the Decision Log.
+  - Fixed: duplicate amendment markers, over-wide proposal lines, and two dense comments.
+  - Checked: no test touches the user's real cookie store. Origin rules, handle lifetime, and the edition move hold.
+- adr-impact: consistent with ADR-03, ADR-05, ADR-07, ADR-08, ADR-09, ADR-11, ADR-13, ADR-14, ADR-15, ADR-16, ADR-17,
+  and ADR-18. Neither ADR candidate, persistence into the shared store or the OS public suffix list, passes the bar.
+  ADR-15 already says what a program leaves behind is what the user would leave behind.
+
+### Checks
+
+- `make fmt-check`, `make check`, and `make build` pass. External versions stay at 0.
+- `caffeinate -dimsu make test-package` after the fixes: 4288 tests, 10 skipped, 0 failures.
+- `caffeinate -dimsu make test-app-select` on `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`,
+  before the fixes: 25 tests, 0 failures. The fixes touch no UI.
+
+### Left to the user
+
+- Whether a controller's cookie writes should stay in the shared store after the run.
+- No UI test shows the cookie sheet text on screen.
