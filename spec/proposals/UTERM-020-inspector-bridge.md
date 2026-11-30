@@ -60,7 +60,8 @@ nobody has curated yet, such as most debugger detail, for a controller the user 
 
 ### Permissions
 
-Decision: five new typed permissions plus one for raw, each separate, per ADR-09.
+Decision: five new typed permissions plus one for raw, each separate, per ADR-14. Amended 2026-11-30; see Decision
+Log.
 
 - Browser console covers console messages and exceptions, including workers whose exclusive scope is established
   under "Effective target scope". Amended 2026-11-11; see Decision Log.
@@ -74,7 +75,8 @@ Decision: five new typed permissions plus one for raw, each separate, per ADR-09
   that synthesized input does.
 - An approval stored before these permissions existed covers none of them.
 
-Rationale: ADR-09 makes each power its own permission. Bodies can hold credentials, so reading them is its own grant.
+Rationale: ADR-14 grants a permission only for an explicit scope, so each power is its own permission. Bodies can hold
+credentials, so reading them is its own grant.
 Interception can change what the user's signed-in session sends, so it is separate from reading.
 
 ### Fallback order
@@ -198,7 +200,8 @@ user's inspector and keep both if WebKit allows it.
 
 Decision: the user's inspector takes precedence. Opening it stops command admission to the hidden bridge, cleans up
 its debugger and network state, and invalidates its requests, result references, and subscriptions. Pending calls get
-a bridge-ended error. The user inspector opens after bounded cleanup confirms the old session is no longer active.
+a bridge-ended error. WebKit shows the user's window as the open happens, so the adapter cannot hold it. Admission
+stops when the window appears, and bounded cleanup follows. Amended 2026-11-30; see Decision Log.
 
 A failed cleanup shows a stopped/recovery state instead of claiming a safe handoff. It never automatically reloads or
 replays a form. The controller can reconnect only by an explicit command after the user's inspector closes. The host
@@ -232,9 +235,10 @@ introduced. Integration reuses UTERM-019's eventual large-result mechanism if it
 does not decide how UTERM-054's host capture makes snapshots, or how UTERM-019's PDFs or JavaScript values work.
 Amended 2026-11-28; see Decision Log.
 
-WebKit may materialize the whole protocol result internally before the frontend can reject it. M1 measures whether
-WebKit routes that data through uniterm's process. Chunking after an unbounded host callback is not sufficient. A route
-that cannot bound host ingress does not enable bulk results and stops for a design decision before claiming M6/M8.
+WebKit materializes the whole protocol result internally before the frontend can reject it. M1 measured that WebKit
+routes that data through uniterm's process. Chunking after an unbounded host callback is not sufficient. This route
+cannot bound host ingress, so it does not enable bulk results. It stops for a design decision before claiming M6/M8.
+Amended 2026-11-30; see Decision Log.
 
 Rationale: lazy fetch preserves the event budget and fits the existing wire without discarding useful bounded bodies.
 The fixed limits are explicit product bounds, not measured WebKit thresholds. Converged in one critic pass; ingress and
@@ -293,8 +297,10 @@ effects. Raw parameters stay protocol-shaped; the adapter need not provide typed
 The router owns protocol request IDs and subscriptions. Nested Target and Worker messages are unwrapped and checked.
 Every referenced target must remain a live, owned descendant of the addressed tab. No page-created popup, other tab,
 global store administration, or unknown target is reachable. Enabling instrumentation or pausing on attachment also
-requires this check. Navigation, scheme, and native-handoff safeguards still apply through raw commands, as the rules
-every tab follows. Amended 2026-11-21; see Decision Log.
+requires this check, for every command the adapter sends. The shipped frontend enables its own domains when it
+connects, before any adapter command. Those attach to the one page target the inspector was built for. Navigation,
+scheme, and native-handoff safeguards still apply through raw commands, as the rules every tab follows. Amended
+2026-11-30; see Decision Log.
 
 Shared storage effects of ordinary page operations retain the browser's existing semantics. Tab ownership is not
 storage isolation. Raw permission cannot expand origin/storage authority beyond operations attributable to the tab.
@@ -425,7 +431,7 @@ None.
 
 ### M1: Hidden inspector connection adapter
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-019 M1. Implements the first private-module connection slice and proves the route before dependent
 features. A failed proof records the error and keeps its capability unavailable; it does not ship an unverified path.
@@ -441,6 +447,55 @@ features. A failed proof records the error and keeps its capability unavailable;
 - The frontend cannot receive a controller message from the inspected page, another view, or an old session
 - Targets are owned before instrumentation is enabled; replacement targets require fresh validation
 - The shipped frontend exposes the registration metadata the adapter needs, or connection reports unavailable
+
+**As built:**
+
+Result: the hidden bridge works, and the user's ruling stops at the ingress check. WebKit routes a whole protocol
+result through uniterm's own process before the frontend can slice it. Bulk results stay off, and M6 and M8 wait for a
+design decision. The ruling does not drop M2. The Decision Log entry of 2026-11-30 records the measurements.
+
+- The platform was macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64.
+- Every measurement used a standalone `WKWebView` with a non-persistent store, not a `BrowserTab`. The adapter takes
+  any web view. Wiring a tab belongs to the private API module milestone.
+- A hidden frontend connects with no window. `_WKInspector connect` creates the frontend view, and no window exists
+  until something shows it. The inspected page needs the private developer-extras preference. It does not need
+  `isInspectable`, so Safari's Develop menu still does not list controller tabs. The adapter restores the preference
+  when the connection closes. While it is on, the page's context menu offers Inspect Element, which is the user's own
+  route to the handoff.
+- The bridge sent a protocol command and read its reply. It read `Console.messageAdded` for a page `console.log`.
+- The frontend runs in its own WebContent process. The check reads `_webProcessIdentifier` of the frontend view, of
+  the inspected view, and the app's own process id. The three differ, and the connection fails when the frontend's
+  equals the app's.
+- The user can still open Web Inspector on the tab. Showing the tab's `_WKInspector` makes the same frontend visible.
+  The adapter sees the window appear and stops admission first. WebKit does not let it hold the open, so cleanup runs
+  after the window is up. Safari's Develop menu is a separate route that needs `isInspectable` and was not tried.
+- The frontend registers 238 commands and 110 events. A command carries its parameter names, types, optionality, reply
+  field names, and target types. An event carries its parameter names. Nothing is recursive. The adapter checks what
+  it uses and reports unavailable on a mismatch.
+- The frontend enables its own domains when it connects, Console, Debugger, and Heap among them. Page data from those
+  domains reaches the app process from the moment of connection, whatever the adapter admits. The bridge forwards only
+  the validated page target's events. A test shows `Debugger.scriptParsed` arriving with no adapter command, so the
+  frontend's instrumentation sits on that target. Every adapter command waits for the target to be validated, and a
+  replacement target must be validated again.
+- Because the frontend owns those domains, the handoff does not switch any of them off. Switching Console off left the
+  user's inspector blind to page warnings, and showing the frontend did not switch it back on. The adapter admits no
+  method that enables or disables a domain.
+- The adapter admits only methods whose result is bounded by what the method is. M1 admits
+  `Console.getLoggingChannels`. No flag bounds a `Runtime.evaluate` result, since a string result comes back whole
+  with or without `returnByValue`. `Runtime.evaluate`, `Network.getResponseBody`, and `Page.getResourceContent` are
+  refused before anything is sent. Tests widen the admission to measure.
+- The frontend's forward limit counts UTF-8 bytes. An earlier count of UTF-16 units let 30,000 bytes of CJK text
+  through as a 10,000-unit message.
+- A command that times out or is cancelled is released in the frontend. Without that, a page that never replies could
+  fill the frontend's 256 pending slots.
+- A closed frontend's view comes back from WebKit on the next connect, still showing the old document, and then
+  reloads. `end` leaves the hidden frontend connected so a reconnect reuses a settled page, and `close` closes it.
+  A failed connect closes it too and ends with the failure's own reason.
+- A frontend reload ends the session as `frontendGone`. The bridge died with its document, so there is nothing to
+  clean up.
+- No capability, permission, or script command is exposed. `BrowserApplet` depends on the new module and calls
+  nothing in it yet. Its existing private process-id read still names its own selector, which the module boundary
+  check will move.
 
 ### M2: Remote-inspector transport fallback
 
@@ -630,6 +685,25 @@ whether to drop it. No drop is authorized by this review.
 - 2026-11-28: Amended the bulk-result paragraph for UTERM-019's M6 amendment, which moved snapshots to UTERM-054's host
   capture. It said this proposal "does not decide how UTERM-019's snapshots, PDFs, or JavaScript values work". It now
   names UTERM-054's host capture for snapshots, and leaves PDFs and JavaScript values to UTERM-019. (autonomous)
+- 2026-11-30: M1's ruling on the next step, given in advance at the work-queue plan. If the hidden bridge connects
+  without a window, its frontend JavaScript runs outside uniterm's process, and host ingress is bounded, M2 is dropped
+  and M3-M9 run. If the bridge fails, M2 runs. If both routes fail, M3 and M4 run and M5-M9 wait for the user, per
+  "Fallback order". The Isolation and ingress stops still apply.
+  **Decided by:** user
+- 2026-11-30: M1 results and amendments. The hidden bridge connected with no window and carried one command, its
+  reply, and one event. The frontend ran in its own process, neither the app's nor the inspected page's. The ingress
+  measurement failed the ruling's third condition. A Runtime.evaluate that returned a 4 MiB string raised the app
+  process's peak footprint by about 16 MB. A 16 MiB result raised it by 60 to 80 MB. The same 16 MiB through the
+  public script API raised it by about 28 MB. A command whose result was small raised it by about 0.1 MB, though the
+  page built the same 16 MiB string. The adapter's own callbacks stayed under 1.4 KB, since the frontend sliced. Bulk
+  results are off. The ruling needs bounded ingress, so it does not drop M2. M6 and M8 stop for a design decision.
+  Amended "Response bodies" from "M1 measures whether" to the measured result. Amended "Web Inspector on a controller
+  tab" from "The user inspector opens after bounded cleanup confirms the old session is no longer active". WebKit
+  shows the window as the open happens, and the adapter observes it, so admission stops first and cleanup follows.
+  Amended "Effective target scope" from "Enabling instrumentation or pausing on attachment also requires this check"
+  to say it covers every adapter command. The shipped frontend enables its own domains at connect, so the adapter
+  cannot gate those. Amended "Permissions" and the References entry from ADR-09 to ADR-14, since ADR-14 superseded
+  ADR-09. A stale-reference correction only. (autonomous)
 
 ## References
 
@@ -647,6 +721,6 @@ whether to drop it. No drop is authorized by this review.
 - [ADR-03](../adr/ADR-03-restored-state-never-runs-a-program.md): nothing a controller sets is restored
 - [ADR-07](../adr/ADR-07-failure-isolation.md): failure isolation
 - [ADR-08](../adr/ADR-08-ui-responsiveness.md): no main-thread wait
-- [ADR-09](../adr/ADR-09-control-authority-requires-authenticated-identity-and-explicit-scope.md): each power is its
-  own permission
+- [ADR-14](../adr/ADR-14-a-controller-controls-what-it-opened.md): each power is its own permission, for an explicit
+  scope
 - [ADR-10](../adr/ADR-10-app-unsandboxed-helpers-sandboxed.md): no new helper

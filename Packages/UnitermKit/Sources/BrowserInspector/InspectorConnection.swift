@@ -1,0 +1,844 @@
+import AppKit
+import WebKit
+
+/// What the host's gate accepted and refused from the frontend, summed over every session of one
+/// connection.
+public struct InspectorIngressStats: Equatable, Sendable {
+  public var accepted = 0
+  public var rejected = 0
+  public var rejectionsByReason: [String: Int] = [:]
+  public var largestAcceptedBytes = 0
+}
+
+/// How a session's cleanup ended.
+public enum InspectorCleanup: Equatable, Sendable {
+  /// The bridge was retired and the frontend held no command the host had abandoned.
+  case confirmed
+
+  /// Cleanup could not confirm that. The connection stays stopped, never silently shared.
+  case failed
+
+  /// The frontend was already gone, so there was nothing to clean.
+  case notNeeded
+}
+
+/// A hidden Web Inspector frontend connected to one web view. It carries protocol commands to the
+/// web view's page target and returns replies and events, with no window.
+///
+/// The frontend's JavaScript runs in a WebKit content process, never in the app. Every message that
+/// comes back passes `InspectorIngress` first. A session has a generation and a token. When the
+/// user opens Web Inspector on the view, the session stops admitting commands at once, then cleans
+/// up, and no later message from it counts.
+@MainActor
+public final class InspectorConnection: NSObject, WKScriptMessageHandler {
+  public enum State: Equatable, Sendable {
+    case idle
+    case connecting
+    case ready
+    case needsValidation
+    case handedOff
+    case ended(InspectorEnd)
+  }
+
+  public struct Timeouts: Sendable {
+    public var frontendLoad: Duration = .seconds(20)
+    public var ready: Duration = .seconds(20)
+    public var command: Duration = .seconds(10)
+    public var cleanup: Duration = .seconds(3)
+
+    public init() {}
+  }
+
+  /// Bulk results stay off. WebKit routes a whole protocol result through the app's own process
+  /// before the frontend can slice it, so the host cannot bound that ingress. `InspectorAdmission`
+  /// keeps every method that could return an unbounded result out of `send`. A bulk capability
+  /// needs a design decision first.
+  public static let bulkResultsUnavailableReason =
+    "WebKit routes a full protocol result through the app's process before the frontend can slice it"
+
+  public static let bulkResultsAvailable = false
+
+  static let handlerName = "unitermInspectorBridge"
+
+  public private(set) var state = State.idle {
+    didSet {
+      if state != oldValue { stateSink.yield(state) }
+    }
+  }
+
+  /// How the latest session's cleanup ended, or nil while it runs or before any session ends.
+  public private(set) var lastCleanup: InspectorCleanup?
+
+  public private(set) var ingressStats = InspectorIngressStats()
+  public let events: AsyncStream<InspectorEvent>
+
+  /// Each state the connection enters, for a pane that shows a stopped session.
+  public let stateChanges: AsyncStream<State>
+
+  let expectations: InspectorExpectations
+  let admission: InspectorAdmission
+  let timeouts: Timeouts
+
+  private weak var inspected: WKWebView?
+  private let clock: any Clock<Duration>
+  private let eventSink: AsyncStream<InspectorEvent>.Continuation
+  private let stateSink: AsyncStream<State>.Continuation
+  private var session: Session?
+  private var developerExtrasBaseline: Bool?
+  private weak var handlerView: WKWebView?
+  private weak var lastFrontend: WKWebView?
+  private static var lastGeneration: UInt64 = 0
+
+  public init(
+    webView: WKWebView, expectations: InspectorExpectations = .connectionProof,
+    admission: InspectorAdmission = .established, timeouts: Timeouts = Timeouts(),
+    clock: any Clock<Duration> = ContinuousClock()
+  ) {
+    let (stream, sink) = AsyncStream.makeStream(
+      of: InspectorEvent.self, bufferingPolicy: .bufferingNewest(1024))
+    let (states, stateSink) = AsyncStream.makeStream(
+      of: State.self, bufferingPolicy: .bufferingNewest(64))
+
+    self.inspected = webView
+    self.expectations = expectations
+    self.admission = admission
+    self.timeouts = timeouts
+    self.clock = clock
+    self.events = stream
+    self.eventSink = sink
+    self.stateChanges = states
+    self.stateSink = stateSink
+
+    super.init()
+  }
+
+  public var generation: UInt64? { session?.generation }
+
+  /// The page target commands go to, or nil while the target needs validation.
+  public var targetID: String? { session?.validatedTarget }
+
+  /// Commands sent and not yet answered.
+  public var inFlightCommands: Int { session?.pending.count ?? 0 }
+
+  // MARK: Connecting
+
+  /// Connects a hidden frontend and proves the route. A failed connect closes the frontend, ends
+  /// with the reason it failed, and leaves nothing running. It fails when the private surface is
+  /// missing, the frontend never comes up, its process is the app's own, or its registrations fall
+  /// short of what the adapter uses.
+  public func connect() async throws -> InspectorProof {
+    guard let inspected else { throw InspectorError.notInspectedView }
+
+    if let previous = session?.cleanup { await previous.value }
+
+    switch state {
+    case .connecting, .ready, .needsValidation: throw InspectorError.notReady
+    case .idle, .handedOff, .ended: break
+    }
+
+    let (inspector, previousExtras) = try PrivateInspector.attach(to: inspected)
+
+    developerExtrasBaseline = developerExtrasBaseline ?? previousExtras
+
+    if try inspector.isVisible() { throw InspectorError.userInspectorOpen }
+
+    session = nil
+    lastCleanup = nil
+    state = .connecting
+
+    do {
+      return try await establish(inspector: inspector, inspected: inspected)
+    } catch {
+      abandonFailedConnect(inspector: inspector, error: error)
+
+      throw error
+    }
+  }
+
+  private func establish(inspector: PrivateInspector, inspected: WKWebView) async throws
+    -> InspectorProof
+  {
+    let wasConnected = try inspector.isConnected()
+    let watch = !wasConnected ? lastFrontend.map(LoadWatch.init) : nil
+
+    try inspector.connect()
+
+    guard let frontend = try inspector.frontendView() else {
+      throw InspectorError.frontendNotReady("the inspector has no frontend view")
+    }
+
+    lastFrontend = frontend
+
+    try await awaitFrontendLoaded(frontend, freshLoad: watch?.view === frontend ? watch : nil)
+
+    let hostPID = getpid()
+    let frontendPID = try PrivateWebKit.processIdentifier(of: frontend)
+
+    if frontendPID == hostPID { throw InspectorError.frontendInHostProcess }
+
+    let inspectedPID = try? PrivateWebKit.processIdentifier(of: inspected)
+
+    Self.lastGeneration += 1
+
+    let generation = Self.lastGeneration
+    let token = UUID().uuidString
+
+    let session = Session(
+      client: InspectorBridgeClient(frontend: frontend, token: token, generation: generation),
+      inspector: inspector,
+      ingress: InspectorIngress(
+        handlerName: Self.handlerName, view: ObjectIdentifier(frontend), generation: generation,
+        token: token))
+
+    self.session = session
+
+    installHandler(on: frontend)
+    observeWindow(of: session)
+    observeReload(of: session)
+
+    let ready = try await startBridge(session)
+    let problems = ready.registrations.mismatches(against: expectations)
+
+    if !problems.isEmpty { throw InspectorError.metadataMismatch(problems) }
+
+    guard try inspector.inspectedView() === inspected else { throw InspectorError.notInspectedView }
+
+    let visible = try inspector.isVisible()
+    let withoutWindow = frontend.window?.isVisible != true && !visible
+
+    try await validate(session, target: ready.target)
+
+    state = .ready
+
+    return InspectorProof(
+      build: .current(), generation: generation, connectedWithoutWindow: withoutWindow,
+      targetID: ready.target, hostProcessID: hostPID, frontendProcessID: frontendPID,
+      inspectedProcessID: inspectedPID,
+      frontendRunsOutsideHost: frontendPID != hostPID && frontendPID != inspectedPID,
+      registeredCommands: ready.registrations.commands.values.compactMap { $0 }.count,
+      registeredEvents: ready.registrations.events.values.compactMap { $0 }.count)
+  }
+
+  /// Closes the frontend a failed connect opened and ends with the reason it failed. When the user
+  /// opened their own inspector meanwhile, the handoff already owns the state and the frontend
+  /// stays.
+  private func abandonFailedConnect(inspector: PrivateInspector, error: Error) {
+    let reason = InspectorEnd.connectFailed(String(describing: error))
+
+    if let session { quiesce(session, reason: reason) }
+
+    if case .handedOff = state { return }
+
+    if !inspectorIsVisible(inspector) {
+      try? inspector.close()
+
+      restoreDeveloperExtras()
+    }
+
+    lastCleanup = .notNeeded
+    state = .ended(reason)
+  }
+
+  private func inspectorIsVisible(_ inspector: PrivateInspector) -> Bool {
+    lastFrontend?.window?.isVisible == true || ((try? inspector.isVisible()) ?? false)
+  }
+
+  private func restoreDeveloperExtras() {
+    guard let inspected, let baseline = developerExtrasBaseline else { return }
+
+    PrivateInspector.restoreDeveloperExtras(baseline, on: inspected)
+  }
+
+  private func installHandler(on frontend: WKWebView) {
+    guard handlerView !== frontend else { return }
+
+    let controller = frontend.configuration.userContentController
+
+    controller.add(self, contentWorld: .page, name: Self.handlerName)
+    handlerView = frontend
+  }
+
+  /// Opening Web Inspector on the view puts the frontend in a window. Showing a window the frontend
+  /// kept from before makes that window visible. Either one stops admission, in the callback
+  /// itself.
+  ///
+  /// A window the frontend keeps after the user hides it does not count as open.
+  private func observeWindow(of session: Session) {
+    session.windowObservation = session.frontend.observe(\.window) {
+      [weak self, weak session] view, _ in
+      MainActor.assumeIsolated {
+        guard let self, let session, let window = view.window else { return }
+
+        self.stopAdmission(session, reason: .userInspector)
+        self.watchVisibility(of: window, session: session)
+      }
+    }
+
+    if let window = session.frontend.window { watchVisibility(of: window, session: session) }
+  }
+
+  /// A frontend that starts loading again has lost the bridge with its old document.
+  private func observeReload(of session: Session) {
+    session.loadObservation = session.frontend.observe(\.isLoading) {
+      [weak self, weak session] view, _ in
+      MainActor.assumeIsolated {
+        guard let self, let session, view.isLoading else { return }
+
+        session.resumeReady(.failure(InspectorError.frontendNotReady("the frontend reloaded")))
+        self.stopAdmission(session, reason: .frontendGone)
+      }
+    }
+  }
+
+  private func watchVisibility(of window: NSWindow, session: Session) {
+    session.visibilityObservation = window.observe(\.isVisible) {
+      [weak self, weak session] window, _ in
+      MainActor.assumeIsolated {
+        guard let self, let session, window.isVisible else { return }
+
+        self.stopAdmission(session, reason: .userInspector)
+      }
+    }
+  }
+
+  /// Watches a frontend view that a closed inspector left behind. WebKit hands the same view back
+  /// on the next connect, still showing the old document, and then loads a new one. A bridge
+  /// installed into the old document would be lost, so the connection waits for that load to start.
+  @MainActor
+  final class LoadWatch {
+    let view: WKWebView
+    private(set) var started = false
+    private var observation: NSKeyValueObservation?
+
+    init(_ view: WKWebView) {
+      self.view = view
+      observation = view.observe(\.isLoading) { [weak self] view, _ in
+        MainActor.assumeIsolated {
+          if view.isLoading { self?.started = true }
+        }
+      }
+    }
+  }
+
+  private func awaitFrontendLoaded(_ view: WKWebView, freshLoad: LoadWatch?) async throws {
+    func loaded() -> Bool {
+      !view.isLoading && view.url?.scheme == "inspector-resource" && (freshLoad?.started ?? true)
+    }
+
+    if loaded() { return }
+
+    let (stream, sink) = AsyncStream.makeStream(of: Void.self)
+    let loading = view.observe(\.isLoading) { _, _ in sink.yield() }
+    let address = view.observe(\.url) { _, _ in sink.yield() }
+    let clock = clock
+    let limit = timeouts.frontendLoad
+
+    let timer = Task {
+      try? await clock.sleep(for: limit)
+
+      sink.finish()
+    }
+
+    defer {
+      timer.cancel()
+      loading.invalidate()
+      address.invalidate()
+    }
+
+    for await _ in stream where loaded() { return }
+
+    throw InspectorError.frontendNotReady("the frontend did not finish loading")
+  }
+
+  struct Ready {
+    var target: String
+    var registrations: InspectorRegistrations
+  }
+
+  private func startBridge(_ session: Session) async throws -> Ready {
+    try await session.client.install(
+      handlerName: Self.handlerName, expectations: expectations, admission: admission)
+
+    let clock = clock
+    let limit = timeouts.ready
+
+    let timer = Task { [weak session] in
+      try? await clock.sleep(for: limit)
+
+      session?.resumeReady(.failure(InspectorError.timedOut))
+    }
+
+    defer { timer.cancel() }
+
+    return try await withCheckedThrowingContinuation { continuation in
+      session.awaitReady(continuation)
+    }
+  }
+
+  private func validate(_ session: Session, target: String) async throws {
+    let answer = try await session.client.deliver(["op": "validate", "target": target])
+
+    guard (answer["ok"] as? Bool) == true else {
+      throw InspectorError.targetRefused(target)
+    }
+
+    session.validatedTarget = target
+  }
+
+  /// Validates the page target again after a process swap or a replacement. The registrations are
+  /// checked again for the new target before commands flow.
+  public func revalidateTarget() async throws {
+    guard let session, session.admitting else { throw InspectorError.notReady }
+    guard let inspected, try session.inspector.inspectedView() === inspected else {
+      throw InspectorError.notInspectedView
+    }
+
+    let answer = try await session.client.deliver(["op": "inspect"])
+
+    guard let target = answer["target"] as? String else {
+      throw InspectorError.frontendNotReady("the frontend has no page target")
+    }
+
+    let message = FrontendMessage.decode(
+      IngressEnvelope(
+        kind: "ready", body: ["target": target, "registrations": answer["registrations"] as Any]))
+
+    guard case .ready(_, let registrations)? = message else {
+      throw InspectorError.malformed("the inspect answer")
+    }
+
+    let problems = registrations.mismatches(against: expectations)
+
+    if !problems.isEmpty { throw InspectorError.metadataMismatch(problems) }
+
+    try await validate(session, target: target)
+
+    state = .ready
+  }
+
+  // MARK: Commands
+
+  /// Sends one protocol command to the tab's page target and waits for its reply. Only methods in
+  /// the connection's `InspectorAdmission` go through. The rest fail before anything is sent.
+  public func send(_ method: String, paramsJSON: String = "{}") async throws -> InspectorReply {
+    let session = try admittedSession()
+
+    return try await sendCommand(session, method: method, paramsJSON: paramsJSON)
+  }
+
+  /// Chooses which events the frontend forwards. Events not named are counted and dropped inside
+  /// the frontend.
+  public func subscribe(to methods: [String]) async throws {
+    let session = try admittedSession()
+
+    for method in methods where !admission.admits(event: method) {
+      throw InspectorError.methodRefused(method)
+    }
+
+    let answer = try await session.client.deliver(["op": "subscribe", "events": methods])
+
+    guard (answer["ok"] as? Bool) == true else { throw InspectorError.malformed("subscribe") }
+  }
+
+  private func admittedSession() throws -> Session {
+    guard let session else { throw InspectorError.notReady }
+
+    if session.admitting, userInspectorIsOpen(session) {
+      stopAdmission(session, reason: .userInspector)
+    }
+
+    guard session.admitting else {
+      if case .handedOff = state { throw InspectorError.bridgeEnded(.userInspector) }
+
+      throw InspectorError.bridgeEnded(endReason ?? .requested)
+    }
+
+    switch state {
+    case .ready: return session
+    case .needsValidation: throw InspectorError.targetNeedsValidation
+    default: throw InspectorError.notReady
+    }
+  }
+
+  private var endReason: InspectorEnd? {
+    if case .ended(let reason) = state { return reason }
+
+    return nil
+  }
+
+  private func userInspectorIsOpen(_ session: Session) -> Bool {
+    session.frontend.window?.isVisible == true || ((try? session.inspector.isVisible()) ?? false)
+  }
+
+  private func sendCommand(_ session: Session, method: String, paramsJSON: String) async throws
+    -> InspectorReply
+  {
+    guard admission.admits(method: method) else { throw InspectorError.methodRefused(method) }
+
+    let bytes = paramsJSON.utf8.count
+
+    guard bytes <= InspectorLimits.maxCommandBytes - 1024 else {
+      throw InspectorError.commandTooLarge(bytes)
+    }
+
+    guard let data = paramsJSON.data(using: .utf8),
+      let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { throw InspectorError.malformed("the parameters are not a JSON object") }
+
+    guard session.pending.count < InspectorLimits.maxPending else {
+      throw InspectorError.tooManyPending
+    }
+
+    let requestId = session.nextRequest
+
+    session.nextRequest += 1
+
+    let wait = timeouts.command
+    let clock = clock
+
+    return try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation { continuation in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+
+          return
+        }
+
+        let timer = Task { [weak self] in
+          try? await clock.sleep(for: wait)
+
+          self?.failPending(session, requestId, InspectorError.timedOut, releasing: true)
+        }
+
+        session.pending[requestId] = PendingCommand(
+          method: method, continuation: continuation, timer: timer)
+
+        Task { [weak self] in
+          guard let self else { return }
+
+          do {
+            let answer = try await session.client.deliver(
+              ["op": "send", "requestId": requestId, "method": method, "params": params])
+
+            if (answer["ok"] as? Bool) != true {
+              failPending(session, requestId, Self.error(forRefusal: answer["error"] as? String))
+            }
+          } catch {
+            failPending(session, requestId, error)
+          }
+        }
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in
+        self?.failPending(session, requestId, CancellationError(), releasing: true)
+      }
+    }
+  }
+
+  private static func error(forRefusal reason: String?) -> InspectorError {
+    switch reason {
+    case "target-not-validated": return .targetNotValidated
+    case "target-needs-validation": return .targetNeedsValidation
+    case "target-refused": return .targetRefused("unknown")
+    case "method-refused": return .methodRefused("unknown")
+    case "too-many-pending": return .tooManyPending
+    case "oversized-command": return .commandTooLarge(InspectorLimits.maxCommandBytes)
+    case "stale-session", "replayed": return .bridgeEnded(.ingressViolation(reason ?? ""))
+    default: return .malformed(reason ?? "refused")
+    }
+  }
+
+  /// Fails one waiting command. A command that timed out or was cancelled is also released in the
+  /// frontend, which would otherwise count it against its pending limit until the session ends.
+  private func failPending(
+    _ session: Session, _ requestId: Int, _ error: Error, releasing: Bool = false
+  ) {
+    guard let pending = session.pending.removeValue(forKey: requestId) else { return }
+
+    pending.timer.cancel()
+    pending.continuation.resume(throwing: error)
+
+    guard releasing, session.admitting else { return }
+
+    Task { _ = try? await session.client.deliver(["op": "release", "requestId": requestId]) }
+  }
+
+  // MARK: Receiving
+
+  public func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage
+  ) {
+    let origin = MessageOrigin(
+      view: message.webView.map(ObjectIdentifier.init), isMainFrame: message.frameInfo.isMainFrame,
+      handlerName: message.name)
+
+    receive(origin: origin, body: message.body)
+  }
+
+  func receive(origin: MessageOrigin, body: Any) {
+    guard let session else {
+      note(Result<Void, IngressRejection>.failure(.inactive))
+
+      return
+    }
+
+    let result = session.ingress.accept(origin: origin, body: body)
+
+    note(result.map { _ in () }, bytes: session.ingress.largestAcceptedBytes)
+
+    guard case .success(let envelope) = result, let message = FrontendMessage.decode(envelope)
+    else { return }
+
+    switch message {
+    case .ready(let target, let registrations):
+      session.resumeReady(.success(Ready(target: target, registrations: registrations)))
+
+    case .failed(let reason):
+      session.resumeReady(.failure(InspectorError.frontendNotReady(reason)))
+
+    case .reply(let requestId, let outcome):
+      complete(session, requestId, outcome)
+
+    case .event(let event):
+      if session.admitting { eventSink.yield(event) }
+
+    case .targetChanged:
+      guard session.admitting else { return }
+
+      session.validatedTarget = nil
+      state = .needsValidation
+
+    case .dropped:
+      break
+    }
+  }
+
+  private func note(_ result: Result<Void, IngressRejection>, bytes: Int = 0) {
+    switch result {
+    case .success:
+      ingressStats.accepted += 1
+      ingressStats.largestAcceptedBytes = max(ingressStats.largestAcceptedBytes, bytes)
+
+    case .failure(let reason):
+      ingressStats.rejected += 1
+      ingressStats.rejectionsByReason[Self.label(reason), default: 0] += 1
+    }
+  }
+
+  private static func label(_ reason: IngressRejection) -> String {
+    switch reason {
+    case .oversized: return "oversized"
+    default: return String(describing: reason)
+    }
+  }
+
+  private func complete(_ session: Session, _ requestId: Int, _ outcome: ReplyOutcome) {
+    guard let pending = session.pending.removeValue(forKey: requestId) else { return }
+
+    pending.timer.cancel()
+
+    switch outcome {
+    case .result(let json):
+      pending.continuation.resume(returning: InspectorReply(resultJSON: json))
+
+    case .failure(let error):
+      pending.continuation.resume(throwing: InspectorError.protocolError(error))
+
+    case .oversized(let bytes):
+      pending.continuation.resume(
+        throwing: InspectorError.protocolError(
+          "the reply is \(bytes) bytes, past the forward limit"))
+    }
+  }
+
+  // MARK: Ending
+
+  private func stopAdmission(_ session: Session, reason: InspectorEnd) {
+    guard session.admitting else { return }
+
+    session.admitting = false
+
+    if reason == .userInspector { state = .handedOff }
+
+    for requestId in Array(session.pending.keys) {
+      session.abandoned.append(requestId)
+      failPending(session, requestId, InspectorError.bridgeEnded(reason))
+    }
+
+    session.cleanup = Task { [weak self] in await self?.cleanUp(session, reason: reason) }
+  }
+
+  /// Ends a session's host side: nothing more is admitted, nothing waits, no later message counts.
+  private func quiesce(_ session: Session, reason: InspectorEnd) {
+    session.admitting = false
+    session.ingress.isLive = false
+    session.resumeReady(.failure(InspectorError.bridgeEnded(reason)))
+
+    for requestId in Array(session.pending.keys) {
+      failPending(session, requestId, InspectorError.bridgeEnded(reason))
+    }
+
+    session.windowObservation?.invalidate()
+    session.windowObservation = nil
+    session.visibilityObservation?.invalidate()
+    session.visibilityObservation = nil
+    session.loadObservation?.invalidate()
+    session.loadObservation = nil
+  }
+
+  /// Releases the commands the host gave up on, retires the bridge, and closes the ingress gate.
+  /// The bridge must report that it holds nothing. A reload leaves no bridge to ask. A session a
+  /// later connect has replaced changes no state.
+  private func cleanUp(_ session: Session, reason: InspectorEnd) async {
+    var outcome = InspectorCleanup.notNeeded
+
+    if reason != .frontendGone {
+      outcome = await confirmedRetirement(of: session) ? .confirmed : .failed
+    }
+
+    quiesce(session, reason: reason)
+
+    guard self.session === session else { return }
+
+    lastCleanup = outcome
+
+    if outcome == .failed {
+      state = .ended(.cleanupFailed)
+    } else if reason == .userInspector {
+      state = .handedOff
+    } else {
+      state = .ended(reason)
+    }
+  }
+
+  private func confirmedRetirement(of session: Session) async -> Bool {
+    let finished = Finish<Bool>()
+    let clock = clock
+    let limit = timeouts.cleanup
+
+    return await withCheckedContinuation { continuation in
+      finished.wait(continuation)
+
+      Task {
+        try? await clock.sleep(for: limit)
+
+        finished.finish(false)
+      }
+
+      Task {
+        for requestId in session.abandoned {
+          _ = try? await session.client.deliver(["op": "release", "requestId": requestId])
+        }
+
+        let retired = try? await session.client.deliver(["op": "dispose"])
+        let clean = (retired?["ok"] as? Bool) == true && (retired?["pending"] as? Int) == 0
+
+        finished.finish(clean)
+      }
+    }
+  }
+
+  /// Ends the session and waits for its cleanup. The hidden frontend stays connected, so the next
+  /// connect reuses a settled page. WebKit hands a closed frontend's view back still showing its
+  /// old document, which a bridge installed too early would not survive.
+  public func end() async {
+    guard let session else { return }
+
+    stopAdmission(session, reason: .requested)
+    await session.cleanup?.value
+  }
+
+  /// Ends the session, closes the hidden frontend unless the user's inspector is open, restores
+  /// the developer-extras preference, and detaches the connection's handler.
+  public func close() async {
+    await end()
+
+    if let session, !userInspectorIsOpen(session) {
+      try? session.inspector.close()
+
+      restoreDeveloperExtras()
+    }
+
+    if let handlerView {
+      handlerView.configuration.userContentController.removeScriptMessageHandler(
+        forName: Self.handlerName, contentWorld: .page)
+    }
+
+    handlerView = nil
+    eventSink.finish()
+    stateSink.finish()
+  }
+
+  // MARK: Session
+
+  @MainActor
+  final class Session {
+    let client: InspectorBridgeClient
+    let inspector: PrivateInspector
+    var ingress: InspectorIngress
+    var admitting = true
+    var nextRequest = 1
+    var pending: [Int: PendingCommand] = [:]
+    var abandoned: [Int] = []
+    var validatedTarget: String?
+    var windowObservation: NSKeyValueObservation?
+    var visibilityObservation: NSKeyValueObservation?
+    var loadObservation: NSKeyValueObservation?
+    var cleanup: Task<Void, Never>?
+    private var readyResult: Result<Ready, Error>?
+    private var readyWaiter: CheckedContinuation<Ready, Error>?
+
+    var generation: UInt64 { client.generation }
+    var frontend: WKWebView { client.frontend }
+
+    init(client: InspectorBridgeClient, inspector: PrivateInspector, ingress: InspectorIngress) {
+      self.client = client
+      self.inspector = inspector
+      self.ingress = ingress
+    }
+
+    func awaitReady(_ continuation: CheckedContinuation<Ready, Error>) {
+      if let readyResult {
+        continuation.resume(with: readyResult)
+      } else {
+        readyWaiter = continuation
+      }
+    }
+
+    func resumeReady(_ result: Result<Ready, Error>) {
+      guard readyResult == nil else { return }
+
+      readyResult = result
+
+      if let readyWaiter {
+        self.readyWaiter = nil
+        readyWaiter.resume(with: result)
+      }
+    }
+  }
+
+  struct PendingCommand {
+    var method: String
+    var continuation: CheckedContinuation<InspectorReply, Error>
+    var timer: Task<Void, Never>
+  }
+
+  /// Resumes a continuation once, with whichever of two racing tasks finishes first.
+  @MainActor
+  final class Finish<Value: Sendable> {
+    private var continuation: CheckedContinuation<Value, Never>?
+    private var done = false
+
+    func wait(_ continuation: CheckedContinuation<Value, Never>) {
+      self.continuation = continuation
+    }
+
+    func finish(_ value: Value) {
+      guard !done else { return }
+
+      done = true
+      continuation?.resume(returning: value)
+      continuation = nil
+    }
+  }
+}

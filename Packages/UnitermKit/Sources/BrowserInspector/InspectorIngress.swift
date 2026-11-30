@@ -1,0 +1,138 @@
+import Foundation
+
+enum InspectorLimits {
+  /// The largest protocol message the frontend forwards whole. A bigger one reaches the host only
+  /// as a notice with its size.
+  static let maxForwardedMessageBytes = 16 * 1024
+
+  /// The largest envelope the host accepts from the frontend. It holds a forwarded message and its
+  /// framing.
+  static let maxEnvelopeBytes = 64 * 1024
+
+  /// The largest command the frontend accepts from the host.
+  static let maxCommandBytes = 32 * 1024
+
+  /// The most commands that may wait for a reply at once.
+  static let maxPending = 256
+
+  /// Protocol ids the bridge issues start here, so they never collide with the frontend's own.
+  static let idBase = 2_000_000_000
+}
+
+/// Where a script message came from, reduced to what the gate checks.
+struct MessageOrigin: Equatable, Sendable {
+  var view: ObjectIdentifier?
+  var isMainFrame: Bool
+  var handlerName: String
+}
+
+enum IngressRejection: Error, Hashable, Sendable {
+  case wrongView
+  case notMainFrame
+  case wrongHandler
+  case notText
+  case oversized(Int)
+  case malformed
+  case wrongSession
+  case staleGeneration
+  case replayed
+  case inactive
+}
+
+/// One frontend-to-host message that passed the gate.
+struct IngressEnvelope {
+  var kind: String
+  var body: [String: Any]
+}
+
+/// The host's gate for everything the hidden frontend sends. It accepts a message only from the
+/// frontend view of the live session, at the right generation and token, in order. A message from
+/// the inspected page, another view, an old session, or a session that stopped admitting is
+/// refused and counted. Nothing it refuses reaches the session.
+struct InspectorIngress {
+  let handlerName: String
+  let view: ObjectIdentifier
+  let generation: UInt64
+  let token: String
+  private(set) var lastSequence = 0
+  var isLive = true
+  private(set) var rejections: [IngressRejection: Int] = [:]
+  private(set) var accepted = 0
+  private(set) var largestAcceptedBytes = 0
+
+  init(handlerName: String, view: ObjectIdentifier, generation: UInt64, token: String) {
+    self.handlerName = handlerName
+    self.view = view
+    self.generation = generation
+    self.token = token
+  }
+
+  var totalRejected: Int { rejections.values.reduce(0, +) }
+
+  mutating func accept(origin: MessageOrigin, body: Any) -> Result<
+    IngressEnvelope, IngressRejection
+  > {
+    if let rejection = check(origin: origin, body: body) {
+      rejections[rejection, default: 0] += 1
+
+      return .failure(rejection)
+    }
+
+    let text = body as! String
+
+    guard let parsed = Self.parse(text) else { return reject(.malformed) }
+
+    guard parsed.session == token else { return reject(.wrongSession) }
+    guard parsed.generation == generation else { return reject(.staleGeneration) }
+    guard parsed.sequence > lastSequence else { return reject(.replayed) }
+
+    lastSequence = parsed.sequence
+    accepted += 1
+    largestAcceptedBytes = max(largestAcceptedBytes, text.utf8.count)
+
+    return .success(IngressEnvelope(kind: parsed.kind, body: parsed.body))
+  }
+
+  private mutating func reject(_ rejection: IngressRejection) -> Result<
+    IngressEnvelope, IngressRejection
+  > {
+    rejections[rejection, default: 0] += 1
+
+    return .failure(rejection)
+  }
+
+  private func check(origin: MessageOrigin, body: Any) -> IngressRejection? {
+    guard origin.view == view else { return .wrongView }
+    guard origin.isMainFrame else { return .notMainFrame }
+    guard origin.handlerName == handlerName else { return .wrongHandler }
+    guard isLive else { return .inactive }
+    guard let text = body as? String else { return .notText }
+
+    let bytes = text.utf8.count
+
+    if bytes > InspectorLimits.maxEnvelopeBytes { return .oversized(bytes) }
+
+    return nil
+  }
+
+  private struct Parsed {
+    var session: String
+    var generation: UInt64
+    var sequence: Int
+    var kind: String
+    var body: [String: Any]
+  }
+
+  private static func parse(_ text: String) -> Parsed? {
+    guard let data = text.data(using: .utf8),
+      let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+      let session = object["session"] as? String,
+      let generation = (object["gen"] as? NSNumber)?.uint64Value,
+      let sequence = (object["seq"] as? NSNumber)?.intValue,
+      let kind = object["kind"] as? String
+    else { return nil }
+
+    return Parsed(
+      session: session, generation: generation, sequence: sequence, kind: kind, body: object)
+  }
+}

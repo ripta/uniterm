@@ -1,0 +1,119 @@
+# UTERM-020 M1-M9: inspector bridge
+
+Started 2026-11-30, as the only row of a `/work-queue next 1` run. Every commit is in this repo, on `agent/petunia`.
+The specs live in this repo, so each milestone's proposal edits ride its commit.
+
+## Run state
+
+- Run base and row base: "Deprioritizing CI-triggered checks that could not be triggered recently".
+- The row's dependency, UTERM-019 M6, is DONE.
+- No pins. No parallel rows. No held or blocked rows.
+
+| Milestone | Status |
+|---|---|
+| UTERM-020 M1 | DONE |
+| UTERM-020 M2 | IN PROGRESS |
+| UTERM-020 M3 | QUEUED |
+| UTERM-020 M4 | QUEUED |
+| UTERM-020 M5 | QUEUED |
+| UTERM-020 M6 | QUEUED |
+| UTERM-020 M7 | QUEUED |
+| UTERM-020 M8 | QUEUED |
+| UTERM-020 M9 | QUEUED |
+
+## Rulings and best guesses from the plan
+
+- The user ruled on M1's next step in advance: follow the proof. A working bridge drops M2 and runs M3-M9. A failed
+  bridge runs M2. If both routes fail, M3 and M4 run and M5-M9 wait for the user. The Decision Log records it.
+- The run does not rebase first. The user never asked for a rebase before a run.
+- Browser tabs are not inspectable today, and nothing opens Web Inspector on them. The run adds no user-facing
+  inspector entry point. If the bridge needs `isInspectable` on controller tabs, Safari's Develop menu can reach them,
+  and that is the user-inspector path the handoff handles.
+- The private module is the `BrowserInspector` target. The boundary check is `make check-private-webkit`. The smoke
+  target is `make test-webkit-smoke`.
+- The new permissions follow `browser-input`: `browser-console`, `browser-network-read`, `browser-network-control`,
+  `browser-debug`, `browser-emulation`, and `browser-inspector-raw`. Each lands with the first milestone that uses it.
+- The compatibility record ships as a package resource. The smoke target writes the passing tuple for the build that
+  ran it.
+
+## Check scope
+
+The project has no suite map. Every milestone runs `make fmt-check`, `make lint`, `make check`, and
+`make test-package`, plus `make test-webkit-smoke` from M3 on. M1-M3 run the browser UI classes with
+`make test-app-select`. M4-M9 add a permission each, so they run the full `make test-app`.
+
+## UTERM-020 M1
+
+Commit: "Connect a hidden Web Inspector frontend to a tab, and record what it proves".
+
+### Results
+
+Platform: macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64. Every measurement used a standalone `WKWebView`, not
+a `BrowserTab`.
+
+- The hidden frontend connects without a window. It needs the private developer-extras preference, not
+  `isInspectable`. Close and a failed connect restore the earlier preference.
+- One command, its reply, and one event work: `Runtime.evaluate` and `Console.messageAdded`.
+- The frontend runs in its own WebContent process, apart from the app and the inspected page. The check compares the
+  `_webProcessIdentifier` of the frontend view and the inspected view with the app's pid.
+- The user can still open Web Inspector on the tab. Showing it stops admission first, and cleanup follows.
+- Ingress is not bounded. A 16 MiB `Runtime.evaluate` result raised the app's peak footprint by 63 to 80 MB. The
+  control, which builds the same string in the page and returns its length, raised it by about 0.1 MB. No protocol
+  flag bounds a `Runtime.evaluate` result. Bulk results stay off.
+- The frontend enables Console, Debugger, and Heap itself at connect, before any adapter command. Their page data
+  reaches the app process whatever the adapter admits. The adapter forwards only the validated page target's events.
+- Admission allows only `Console.getLoggingChannels` and the `Console.messageAdded` event. Every other method is
+  refused before it is sent, in the host and in the frontend.
+- The frontend registers 238 commands and 110 events with shallow metadata. A mismatch fails connect.
+
+### The ruling
+
+Per the user's advance ruling, M2 is dropped only when all three proofs hold. Ingress failed, so M2 runs. The
+frontend's own domains carry page data into the app at connect. Any inspector-backed feature therefore crosses the
+app unbounded, which the proposal forbids under "Native private-call failures" and "Response bodies". Unless M2 finds
+a route that bounds it, the ruling's "both routes fail" branch applies: M3 and M4 run, and M5-M9 wait for the user.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check`: pass.
+- `make test-package`: 4362 tests, 10 skipped, 0 failures, 474 s.
+- The coordinator re-ran `BrowserInspectorTests`: 34 tests, 0 failures, 8.6 s. The implementer reported 38, which
+  was a miscount.
+- The coordinator ran `make test-app-select` on `BrowserUITests`, `BrowserRemoteUITests`, `BrowserPageUITests`, and
+  `ControllerRunUITests` before the fix round: 23 tests, 0 failures. The fix round changed only the new module, which
+  no app code calls yet.
+- The reach check found a reach: the module is a trust gate over frontend messages, and it defines an envelope format.
+  The project's "Test Scope" rule governs instead of the full-suite step. No app code reaches the module yet, so the
+  UI run was not widened. CI runs the full UI suite on the PR.
+- Test cost: 6 new classes, 34 tests in about 9 s. The ingress test allocates 16 MiB twice in real WebKit. Its doc
+  comment says why no cheaper layer can prove it.
+
+### Best guesses
+
+- `end()` keeps the hidden frontend connected, and `close()` closes it. WebKit reuses a closed frontend view with its
+  stale document, which lost a reinstalled bridge.
+- A frontend reload ends the session as `frontendGone`.
+- Bridge protocol ids start at two billion, so they cannot collide with the frontend's own.
+- The forward limit is 16 KiB per message, counted in UTF-8 bytes.
+- Handoff cleanup sends no `disable`. A probe showed the frontend does not re-enable a domain on show, so disabling
+  Console would have broken the user's own inspector.
+
+### Review findings
+
+- Fixed: a failed connect left the frontend attached with the wrong end reason. The replacement-target test passed
+  without exercising a replacement. The ingress test asserted nothing. Test-only seams sat in production code. The
+  proposal had stale ADR-09 citations, now ADR-14, and too little on how the process check was measured. The
+  developer-extras preference was never restored. Comments packed several ideas together.
+- Fixed after the trace confirmed it: handoff disabled domains the user's inspector needs. A cancelled or timed-out
+  command held its slot. The frontend counted the limit in UTF-16 units.
+- Fixed from the ADR check (ADR-07, plausible): `send` admitted methods that return page data unbounded. Admission is
+  now an explicit list.
+- Diagnosis unresolved: the cleanup race after a handoff did not reproduce, since its order depends on scheduling. The
+  fix stays because the code allowed it. The claim that reload cleanup ends as `cleanupFailed` did not reproduce, and
+  the session ends as `frontendGone`.
+- Left for the user: the amendment to "Effective target scope" narrows the guarantee. The frontend enables its own
+  domains before any adapter command can be gated.
+
+### ADR candidates
+
+None recorded. The ingress invariant belongs to the pending decision on M5-M9. It is not a separate ADR.

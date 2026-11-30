@@ -39,6 +39,7 @@ let package = Package(
     .library(name: "MapViewerApplet", targets: ["MapViewerApplet"]),
     .library(name: "PlaceSearch", targets: ["PlaceSearch"]),
     .library(name: "BrowserModel", targets: ["BrowserModel"]),
+    .library(name: "BrowserInspector", targets: ["BrowserInspector"]),
     .library(name: "BrowserApplet", targets: ["BrowserApplet"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
@@ -155,10 +156,17 @@ let package = Package(
     // address goes, and the description payload. It has no AppKit and no WebKit, so the policy
     // tests without a web view.
     .target(name: "BrowserModel"),
+    // The one module meant to reach private WebKit API: the hidden Web Inspector frontend that
+    // carries protocol commands for a controller's tab. Every private call here checks its class,
+    // selector, and type encoding first, and nothing links a private symbol. The intended boundary
+    // is that no other module names a private selector. A make check that enforces it is still to
+    // come, and BrowserApplet's process-id read still sits outside it. It has no dependencies.
+    .target(name: "BrowserInspector"),
     .target(
       name: "BrowserApplet",
       dependencies: [
-        "AppletKit", "BrowserModel", "Preferences", "ProcessInspection", "StatusKit", "Theme",
+        "AppletKit", "BrowserInspector", "BrowserModel", "Preferences", "ProcessInspection",
+        "StatusKit", "Theme",
       ]),
     // What every helper's wire shares: frame headers, the framed socket with descriptor passing,
     // big-endian field coding, and zero-filled page buffers. It has no AppKit.
@@ -392,6 +400,8 @@ let package = Package(
         "ProcessTestSupport", "StatusKit", "Theme", "BrowserTestSupport", "AppletTestSupport",
         "LogTestSupport",
       ]),
+    .testTarget(
+      name: "BrowserInspectorTests", dependencies: ["BrowserInspector", "BrowserTestSupport"]),
     // Generates document files in code for the text viewer's tests, and finds the unsandboxed
     // helper that SwiftPM builds beside the test bundle.
     .target(

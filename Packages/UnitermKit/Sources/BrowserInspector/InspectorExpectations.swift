@@ -1,0 +1,153 @@
+import Foundation
+
+/// The protocol surface the adapter expects the shipped frontend to register. The frontend exposes
+/// each command's parameter names, types, and optionality, its reply field names, and each event's
+/// parameter names. It does not expose recursive reply or event types. The adapter checks what is
+/// there and validates actual values itself, so a frontend that registers less is unavailable.
+public struct InspectorExpectations: Equatable, Sendable {
+  public struct Parameter: Equatable, Hashable, Sendable {
+    public var name: String
+    public var type: String
+    public var isOptional: Bool
+
+    public init(_ name: String, _ type: String, optional: Bool = false) {
+      self.name = name
+      self.type = type
+      self.isOptional = optional
+    }
+  }
+
+  public struct Command: Equatable, Sendable {
+    public var name: String
+    public var parameters: [Parameter]
+    public var reply: [String]
+
+    public init(_ name: String, parameters: [Parameter] = [], reply: [String] = []) {
+      self.name = name
+      self.parameters = parameters
+      self.reply = reply
+    }
+  }
+
+  public struct Event: Equatable, Sendable {
+    public var name: String
+    public var parameters: [String]
+
+    public init(_ name: String, parameters: [String] = []) {
+      self.name = name
+      self.parameters = parameters
+    }
+  }
+
+  public var commands: [Command]
+  public var events: [Event]
+
+  public init(commands: [Command], events: [Event]) {
+    self.commands = commands
+    self.events = events
+  }
+
+  /// What the connection proof and the session's own bookkeeping use. Later features add the
+  /// commands and events they send.
+  public static let connectionProof = InspectorExpectations(
+    commands: [
+      Command(
+        "Target.sendMessageToTarget",
+        parameters: [Parameter("targetId", "string"), Parameter("message", "string")]),
+      Command("Console.getLoggingChannels", reply: ["channels"]),
+    ],
+    events: [
+      Event("Target.dispatchMessageFromTarget", parameters: ["targetId", "message"]),
+      Event("Target.didCommitProvisionalTarget", parameters: ["oldTargetId", "newTargetId"]),
+      Event("Target.targetDestroyed", parameters: ["targetId"]),
+      Event("Console.messageAdded", parameters: ["message"]),
+    ])
+
+  /// The proof plus `Runtime.evaluate`, which the tests that measure large results send.
+  static let measurement: InspectorExpectations = {
+    var expectations = connectionProof
+
+    expectations.commands.append(
+      Command(
+        "Runtime.evaluate",
+        parameters: [
+          Parameter("expression", "string"),
+          Parameter("objectGroup", "string", optional: true),
+          Parameter("returnByValue", "boolean", optional: true),
+        ], reply: ["result", "wasThrown"]))
+
+    return expectations
+  }()
+}
+
+/// What the frontend reported for one command, or nil when it registers none for the page target.
+struct RegisteredCommand: Equatable {
+  var parameters: [InspectorExpectations.Parameter]
+  var reply: [String]
+}
+
+struct RegisteredEvent: Equatable {
+  var parameters: [String]
+}
+
+struct InspectorRegistrations: Equatable {
+  var commands: [String: RegisteredCommand?]
+  var events: [String: RegisteredEvent?]
+  var registryError: String?
+
+  /// Each way the frontend's registrations fall short of `expectations`. An empty list means the
+  /// connection may report ready.
+  func mismatches(against expectations: InspectorExpectations) -> [String] {
+    if let registryError { return ["registry: \(registryError)"] }
+
+    var found: [String] = []
+
+    for expected in expectations.commands {
+      guard case .some(.some(let registered)) = commands[expected.name] else {
+        found.append("command \(expected.name) is not registered for the page target")
+        continue
+      }
+
+      for parameter in expected.parameters {
+        guard let actual = registered.parameters.first(where: { $0.name == parameter.name }) else {
+          found.append("\(expected.name) lacks parameter \(parameter.name)")
+          continue
+        }
+
+        if actual.type != parameter.type {
+          found.append(
+            "\(expected.name).\(parameter.name) is \(actual.type), expected \(parameter.type)")
+        }
+
+        if actual.isOptional != parameter.isOptional {
+          found.append(
+            "\(expected.name).\(parameter.name) optionality is \(actual.isOptional), expected \(parameter.isOptional)"
+          )
+        }
+      }
+
+      let known = Set(expected.parameters.map(\.name))
+
+      for extra in registered.parameters where !known.contains(extra.name) && !extra.isOptional {
+        found.append("\(expected.name) requires unexpected parameter \(extra.name)")
+      }
+
+      for field in expected.reply where !registered.reply.contains(field) {
+        found.append("\(expected.name) reply lacks \(field)")
+      }
+    }
+
+    for expected in expectations.events {
+      guard case .some(.some(let registered)) = events[expected.name] else {
+        found.append("event \(expected.name) is not registered for the page target")
+        continue
+      }
+
+      for field in expected.parameters where !registered.parameters.contains(field) {
+        found.append("\(expected.name) lacks field \(field)")
+      }
+    }
+
+    return found
+  }
+}
