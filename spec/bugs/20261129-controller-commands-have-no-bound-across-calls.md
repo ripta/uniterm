@@ -1,7 +1,9 @@
 # A controller's commands have no bound across calls
 
 **Status:** open
-**Estimate:** medium; one design call, below. Traced in code, not seen on screen.
+**Estimate:** medium. The user chose the direction on 2026-11-29: a per-grant budget. Its shape still needs a
+proposal: which commands count, the budget's size and refill, and the refusal's wording. Traced in code, not seen on
+screen.
 
 ## Observed
 
@@ -19,13 +21,13 @@ budget, but not the rest.
 
 - Input targets only tabs the controller opened (`ownedTab` in `BrowserApplet+Remote.swift`).
 - Authority is checked again at delivery, and the queue delivers a bounded number of commands per turn
-  (`ControlDispatcher.swift:51-53`). That bounds a burst, not a standing loop.
+  (`AppletKit/ControlDispatcher.swift:49-51`). That bounds a burst, not a standing loop.
 - The pane's control badge offers Revoke (`PaneFrameView.swift`, `ControllersWindowController.swift`). That is a
   standing grant the user must end by hand.
 
 ## Fix
 
-This needs a design call:
+The user chose the first option on 2026-11-29. The options were:
 
 - A per-grant budget on commands that move focus or claim attention, like UTERM-047's status budget, with a named
   refusal once it is spent.

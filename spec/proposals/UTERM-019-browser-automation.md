@@ -295,12 +295,6 @@ before it can use the new parts. An approval made before covers only UTERM-005 M
 pane capture power. Dialog and script events go under browser script. Amended 2026-11-28; see Decision Log.
 
 **Decided by:** user, 2026-11-27
-**Pending override:** a kind means what the running build's edition says, and the sheet names what an approval covers
-from now on, even where this build cannot act on it yet. A kind then moves its edition only for a meaning added after
-its first edition, and no milestone from M2 to M4 asks the user again for a part its sheet already named. Recommended by
-the UTERM-019 M1 implementer (autonomous). The user has not answered. The decision's text stands, and M1 to M6 follow
-it. The recommended reading would also cover browser script, browser input, browser cookies, and pane capture. Their
-sheets would name the full meaning from edition 0, and M3, M5, and M6 here and M5 of UTERM-054 would not move them.
 
 - Browser read still covers URLs and titles. It also covers these page events: navigation started, committed, finished,
   and failed, server redirect, content process terminated, and frame appeared. Browser script also unlocks frame
@@ -2066,6 +2060,13 @@ Amended 2026-11-27; see Decision Log.
     It is now posted under the program's own status source, the producer its own posts use. UTERM-047's per-source
     budget and label apply, and the one notice per pane per grant rule stands. The amendment is in UTERM-054's Decision
     Log. (autonomous)
+- 2026-11-29: The user answered three questions the build left open.
+  - The user kept "Widened browser read and browser navigation" as decided on 2026-11-27, and its Pending override is
+    removed. The override recommended that a kind's sheet name its full meaning from its first edition, so approvals
+    ask again less often. Each build's sheet keeps describing only what that build grants.
+  - The user accepted that a find selects its match and scrolls the page, as the user's own find does.
+  - The user accepted that a controller's cookie writes stay in the browser's one persistent store after the run, and
+    change what the user's own tabs on that site send. The cookies sheet says so.
 
 ## References
 
