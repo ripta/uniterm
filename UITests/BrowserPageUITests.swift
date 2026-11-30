@@ -441,6 +441,30 @@ final class BrowserPageUITests: UnitermUITestCase {
     return waitForFile(directory + "/kill-web-content.done", timeout: 10)
   }
 
+  /// Asks the app's debug hook for the state of every web view in the window, and attaches it with
+  /// a screenshot. A failed test calls it before it fails, so the report shows what the browser held.
+  private func attachWebViewState(_ window: XCUIElement, name: String) {
+    let directory = scratch + "-browser-hook"
+
+    try? FileManager.default.removeItem(atPath: directory + "/describe-web-views.done")
+    FileManager.default.createFile(atPath: directory + "/describe-web-views", contents: Data())
+
+    let state = waitForFile(directory + "/describe-web-views.done", timeout: 10) ?? "no answer"
+    let text = XCTAttachment(string: state)
+
+    text.name = "\(name)-web-views.txt"
+    text.lifetime = .keepAlways
+    add(text)
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "\(name)-window.png"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    print("[web-views] \(name):\n\(state)")
+  }
+
   /// Catches a stopped page that shows nothing, shows the wrong words or a Load over HTTP offer,
   /// posts to the bar, loses the toolbar's address, or clips its Reload button in a narrow pane,
   /// and a Reload that does not bring the page back. The app's debug hook sends SIGKILL to the
@@ -514,8 +538,12 @@ final class BrowserPageUITests: UnitermUITestCase {
 
     reload.click()
 
-    XCTAssertTrue(
-      server.waitForRequest("GET /stop.html", count: 2), "Reload never asked for the page again")
+    if !server.waitForRequest("GET /stop.html", count: 2) {
+      attachWebViewState(window, name: "\(appearance)-after-reload")
+      XCTFail(
+        "Reload never asked for the page again. The heading "
+          + (heading.exists ? "still shows" : "is gone") + ".")
+    }
     XCTAssertTrue(waitUntilGone(heading), "the message stayed after Reload")
     XCTAssertTrue(
       web(in: window).staticTexts["Stop fixture"].appears(timeout: 15), "the page never came back")

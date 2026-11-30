@@ -18,13 +18,18 @@
   /// private `_webProcessIdentifier` the browser's hang recovery uses. The signal goes only to an id
   /// above 1 whose executable is a WebKit content process. The browser hears of the stop through its
   /// navigation delegate, as it would for a crash.
+  ///
+  /// A file named `describe-web-views` asks for the state of every web view in the active window.
+  /// The hook writes `describe-web-views.done`, one line per view, so a failed test can attach what
+  /// the browser held when an expected load never came.
   @MainActor
   final class BrowserTestHook {
     private let directory: URL
     private let windows: WindowSet
     private var timer: Timer?
 
-    private static let request = "kill-web-content"
+    private static let killRequest = "kill-web-content"
+    private static let describeRequest = "describe-web-views"
 
     init(directory: URL, windows: WindowSet) {
       self.directory = directory
@@ -40,16 +45,39 @@
     }
 
     private func poll() {
-      let file = directory.appendingPathComponent(Self.request)
+      answer(Self.killRequest) { killShownPage() }
+      answer(Self.describeRequest) { describeWebViews() }
+    }
+
+    private func answer(_ request: String, with outcome: () -> String) {
+      let file = directory.appendingPathComponent(request)
 
       guard FileManager.default.fileExists(atPath: file.path) else { return }
 
       try? FileManager.default.removeItem(at: file)
 
-      let outcome = killShownPage()
+      try? Data((outcome() + "\n").utf8).write(
+        to: directory.appendingPathComponent(request + ".done"), options: .atomic)
+    }
 
-      try? Data((outcome + "\n").utf8).write(
-        to: directory.appendingPathComponent(Self.request + ".done"), options: .atomic)
+    private func describeWebViews() -> String {
+      guard let content = windows.activeController?.window?.contentView else { return "no window" }
+
+      let views = Self.webViews(in: content)
+
+      guard !views.isEmpty else { return "the window shows no web views" }
+
+      return views.enumerated().map { index, view in
+        let name = "_webProcessIdentifier"
+        let process =
+          view.responds(to: NSSelectorFromString(name))
+          ? (view.value(forKey: name) as? NSNumber)?.int32Value ?? 0 : 0
+
+        return "view \(index): hidden=\(view.isHiddenOrHasHiddenAncestor) "
+          + "url=\(view.url?.absoluteString ?? "none") loading=\(view.isLoading) "
+          + "progress=\(view.estimatedProgress) process=\(process) "
+          + "history=\(view.backForwardList.backList.count)+\(view.backForwardList.forwardList.count)"
+      }.joined(separator: "\n")
     }
 
     private func killShownPage() -> String {
