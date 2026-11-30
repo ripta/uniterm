@@ -80,7 +80,7 @@
 | [20261127-terminal-engine-changes-the-apps-own-environment](20261127-terminal-engine-changes-the-apps-own-environment.md) | Starting the terminal engine edits the whole process's environment, which leaks between tests | proposed |
 | [20261127-post-status-at-producer-limit-says-no-window](20261127-post-status-at-producer-limit-says-no-window.md) | `post-status` at the producer limit is refused as "uniterm has no window to show the message" | fixed |
 | [20261127-pending-request-line-shows-unmarked-self-reported-name](20261127-pending-request-line-shows-unmarked-self-reported-name.md) | A "Pending request:" line can show a program's self-reported name with no unverified marker | fixed |
-| [20261128-setuid-programs-cannot-find-xterm-ghostty](20261128-setuid-programs-cannot-find-xterm-ghostty.md) | A setuid program such as `top` cannot find the `xterm-ghostty` terminfo entry | open |
+| [20261128-setuid-programs-cannot-find-xterm-ghostty](20261128-setuid-programs-cannot-find-xterm-ghostty.md) | A setuid program such as `top` cannot find the `xterm-ghostty` terminfo entry | wont-fix |
 | [20261128-browser-focus-lost-after-first-address-load](20261128-browser-focus-lost-after-first-address-load.md) | Focus may leave a new browser pane after its first address loads | open, not confirmed |
 | [20261128-undo-remap-stops-matching-while-retitled](20261128-undo-remap-stops-matching-while-retitled.md) | An App Shortcuts remap of Undo stops working while a text field is being edited | open |
 | [20261128-download-linked-file-saves-nothing](20261128-download-linked-file-saves-nothing.md) | Download Linked File in a browser page's context menu saves nothing | open |
