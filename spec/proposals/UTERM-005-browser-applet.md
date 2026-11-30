@@ -982,8 +982,9 @@ None.
   title. The item keeps WebKit's own action, which asks for a window, so Open Link in New Tab is the same path as a
   `target=_blank` link and crosses the same gates. Each rewritten item first tells the web view the user chose it, through a
   forwarder, so the tab it opens is the user's. A menu click on a link to another app is refused with a warning, as a
-  script's is. Download Linked File and Download Image in the menu are WebKit's own and may not reach the download
-  delegate, since that route has no public hook. They are unproven. No UI test reaches the web view's menu.
+  script's is. Download Image in the menu is WebKit's own and may not reach the download
+  delegate, since that route has no public hook. It is unproven. Download Linked File is the browser's own: it reads the
+  link under the click and starts the download through the same adoption as a navigation download.
 - Downloads. A navigation WebKit marks as a download proceeds for any scheme except `javascript:` and `file:`, by
   `SchemePolicy.decideDownload`. A response the browser cannot show, or an attachment, downloads too, in a frame as well. M1's interim
   warnings are gone. The pane holds each `WKDownload` in `BrowserDownloads`, not the tab, and the status segment, the
@@ -1101,8 +1102,8 @@ None.
   the Download Linked File item. Sound that stops on detach and stays stopped. The UI test for the Browser menu's Reveal item is
   built and not run, and no UI test reaches the context menu.
 - On 2026-11-28 the blocked load-time pop-up became `BrowserPopupTests/testAWindowOpenAtLoadWithNoGestureOpensNothing`.
-  Download Linked File became a UI test, which found that it saves nothing: filed as
-  `spec/bugs/20261128-download-linked-file-saves-nothing.md` and held as an expected failure. The download segment's
+  Download Linked File became a UI test, which found that it saved nothing: filed as
+  `spec/bugs/20261128-download-linked-file-saves-nothing.md`, and fixed on 2026-11-29. The download segment's
   look became a screenshot review. The VoiceOver and real sign-in checks stay hand checks.
 
 ### M7: Web content failure
@@ -1736,6 +1737,12 @@ Starts after UTERM-004 M6.
   app is refused and never asks. A scheme no app handles is refused by the window with one warning, and the pane marks a typed address
   invalid. The browser also gains an entry point that opens a link as a new tab, and a Cmd-click that WebKit delivers as
   a navigation opens a tab in the same pane.
+- 2026-11-29: Download Linked File is the browser's own. The user chose it over a private WebKit selector. WebKit's item
+  starts a download that no navigation hook sees, so it saved nothing. The browser now reads the link under the click
+  with a script in a client world, and starts the download through `WKWebView.startDownload(using:)`. The choice is the
+  user's own act, so the free limit for a page's downloads does not apply. A link in a frame of another origin is not
+  found, and the browser says so in a status message. The download sends no `Referer`. Download Image has the same flaw
+  and is not changed.
 
 ## References
 

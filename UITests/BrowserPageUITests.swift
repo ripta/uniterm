@@ -261,7 +261,7 @@ final class BrowserPageUITests: UnitermUITestCase {
 
   // MARK: Downloads
 
-  /// Catches WebKit's own Download Linked File item saving outside the browser's download
+  /// Catches a Download Linked File item that saves nothing, or saves outside the browser's download
   /// handling, which would skip the unique name, the quarantine mark, and the message. A real
   /// right-click opens the web view's menu, which offers new tabs and no new window. The file lands
   /// in the test's downloads folder with its contents and a quarantine mark, the page stays, and
@@ -298,34 +298,21 @@ final class BrowserPageUITests: UnitermUITestCase {
 
     let file = downloadsDirectory.appendingPathComponent("linked-file.txt")
 
-    // uniterm never takes the download this item starts. Drop the wrapper once the bug is fixed:
-    // a strict expected failure fails when its block no longer fails. The base class stops at the
-    // first failure, so the expected one must not end the test.
-    continueAfterFailure = true
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { FileManager.default.fileExists(atPath: file.path) },
+      "no linked-file.txt in the test's downloads folder. The server saw "
+        + "\(server.requests("GET /linked-file.txt").count) requests for it, so a count of 1 "
+        + "means the download never reached the network.")
 
-    XCTExpectFailure(
-      "Download Linked File saves nothing. See spec/bugs/20261128-download-linked-file-saves-nothing.md"
-    ) {
-      XCTAssertTrue(
-        pollUntil(timeout: 20) { FileManager.default.fileExists(atPath: file.path) },
-        "no linked-file.txt in the test's downloads folder. The server saw "
-          + "\(server.requests("GET /linked-file.txt").count) requests for it, so a count of 1 "
-          + "means the download never reached the network.")
-    }
-
-    continueAfterFailure = false
-
-    if FileManager.default.fileExists(atPath: file.path) {
-      XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), Self.linkedFile)
-      XCTAssertGreaterThan(
-        getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0), 0,
-        "the file has no quarantine mark")
-      XCTAssertTrue(
-        waitFor(statusMessage(in: window), timeout: 10) {
-          $0.contains("Downloaded linked-file.txt.")
-        },
-        "the status bar never named the download")
-    }
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), Self.linkedFile)
+    XCTAssertGreaterThan(
+      getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0), 0,
+      "the file has no quarantine mark")
+    XCTAssertTrue(
+      waitFor(statusMessage(in: window), timeout: 10) {
+        $0.contains("Downloaded linked-file.txt.")
+      },
+      "the status bar never named the download")
 
     XCTAssertTrue(
       (addressField(in: window).value as? String ?? "").hasSuffix("/downloads.html"),

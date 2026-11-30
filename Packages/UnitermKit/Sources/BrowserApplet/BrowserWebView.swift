@@ -65,6 +65,56 @@ enum NewTabMenu {
   }
 }
 
+/// The link under a right-click, found from the page's own elements.
+///
+/// WebKit's Download Linked File item starts a download that no navigation delegate hook sees, and
+/// WebKit gives the browser no public way to learn the link. So the browser reads the link itself.
+/// The script runs in a client world, which a page's script cannot reach. It looks through open
+/// shadow roots and same-origin frames. A link in a frame of another origin is not found.
+enum LinkUnderPoint {
+  static let script = """
+    function link(element) {
+      while (element) {
+        if (element.matches && element.matches('a[href], area[href]')) {
+          return new URL(element.getAttribute('href'), element.baseURI).href;
+        }
+
+        element = element.parentElement || (element.getRootNode && element.getRootNode().host);
+      }
+
+      return null;
+    }
+
+    function hit(doc, x, y) {
+      let element = doc.elementFromPoint(x, y);
+
+      while (element && element.shadowRoot) {
+        const inner = element.shadowRoot.elementFromPoint(x, y);
+
+        if (!inner || inner === element) { break; }
+
+        element = inner;
+      }
+
+      if (element && (element.tagName === 'IFRAME' || element.tagName === 'FRAME')) {
+        let inner = null;
+
+        try { inner = element.contentDocument; } catch (error) { return null; }
+
+        if (!inner) { return null; }
+
+        const box = element.getBoundingClientRect();
+
+        return hit(inner, x - box.left - element.clientLeft, y - box.top - element.clientTop);
+      }
+
+      return link(element);
+    }
+
+    return hit(document, x, y);
+    """
+}
+
 /// The browser's web view. It turns the mouse's back and forward buttons into history steps, which
 /// WebKit's own view ignores.
 @MainActor
@@ -78,6 +128,10 @@ final class BrowserWebView: WKWebView {
 
   /// The user chose a new-tab item in the context menu.
   var onMenuChoice: (() -> Void)?
+
+  /// The user chose Download Linked File. The lookup answers with the link under the click, or nil
+  /// when the page shows none there.
+  var onDownloadLinkChoice: ((Task<URL?, Never>) -> Void)?
 
   private var forwarders: [NewTabMenu.Forwarder] = []
 
@@ -135,6 +189,40 @@ final class BrowserWebView: WKWebView {
     super.willOpenMenu(menu, with: event)
 
     forwarders = NewTabMenu.rewrite(menu) { [weak self] in self?.onMenuChoice?() }
+    forwarders += takeOverDownloadLinkItem(in: menu, event: event)
+  }
+
+  /// Replaces WebKit's action for Download Linked File, which saves nothing here, with the browser's
+  /// own download of the link under the click. The lookup starts as the menu opens, so its answer is
+  /// ready by the time the user chooses.
+  private func takeOverDownloadLinkItem(in menu: NSMenu, event: NSEvent) -> [NewTabMenu.Forwarder] {
+    let identifier = "WKMenuItemIdentifierDownloadLinkedFile"
+
+    guard let item = menu.items.first(where: { $0.identifier?.rawValue == identifier }) else {
+      return []
+    }
+
+    let point = convert(event.locationInWindow, from: nil)
+    let lookup = Task { await link(at: point) }
+
+    let forwarder = NewTabMenu.Forwarder(target: nil, action: nil) { [weak self] in
+      self?.onDownloadLinkChoice?(lookup)
+    }
+
+    item.target = forwarder
+    item.action = #selector(NewTabMenu.Forwarder.forward(_:))
+
+    return [forwarder]
+  }
+
+  private func link(at point: NSPoint) async -> URL? {
+    let zoom = max(pageZoom, 0.01)
+
+    let result = try? await callAsyncJavaScript(
+      LinkUnderPoint.script, arguments: ["x": point.x / zoom, "y": point.y / zoom], in: nil,
+      contentWorld: .defaultClient)
+
+    return (result as? String).flatMap { URL(string: $0) }
   }
 
   override func mouseUp(with event: NSEvent) {
