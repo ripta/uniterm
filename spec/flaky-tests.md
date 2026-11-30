@@ -950,6 +950,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   main window's key-equivalent route only for synthesized browser events, which a terminal key never is.
 - Status: unresolved. It fails only in the full suite's order.
 
+### `ExecPaneUITests.testWindowShortcutsWorkWhileTheDriverStalls`, quit by outside keys
+
+- Seen: 2026-11-29, twice in a row during the run's final review: once in a scoped run of four classes, once alone.
+- Evidence: the app went from running to "Not Running" mid-flow, with no crash report. The unified log shows a
+  `keyDown` with `source_pid=0` each time, 8 ms and 16 ms before AppKit logged "App termination approved". The test
+  runner's own events carry its pid. So the keys came from the machine's keyboard state, not from XCUI. The log does
+  not name the key.
+- Checked: the uncommitted fixes then in the tree add no termination path, and the first quit came before any driver
+  started. The class then passed whole, 3 tests.
+- Status: cause found. Keys from outside the test quit the app.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
