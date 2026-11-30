@@ -382,6 +382,65 @@ final class ImageViewerUITests: UnitermUITestCase {
     attachScreenshot("open-in-this-pane-first", of: window)
   }
 
+  /// Catches a failed Open in This Pane that tells the user only on the status bar. The pane must
+  /// raise a banner across its top with the failed file, the reason, and the file it kept. The
+  /// old image stays shown, the banner has Choose Another and a dismiss button, and the dismiss
+  /// takes it down. The screenshot shows the banner for the person reading the run.
+  func testAFailedOpenInThisPaneRaisesABannerAndKeepsTheOldImage() throws {
+    let folder = try makeFolder()
+    let good = try writePNG("good.png", in: folder)
+    let damaged = folder.appendingPathComponent("broken.png")
+
+    try (Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("not really a png".utf8))
+      .write(to: damaged)
+
+    try plantViewer(path: good.path, kind: "file", current: "good.png")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(waitFor(segment(0, in: window), timeout: 20) { $0 == "400 \u{00D7} 200" })
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(palette(in: app).appears(timeout: 5), "the palette never showed")
+    app.typeText("Open in This Pane")
+    app.typeKey(.return, modifierFlags: [])
+
+    choose(damaged, in: app, window: window)
+
+    let banner = window.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-text-")
+    ).firstMatch
+
+    XCTAssertTrue(banner.appears(timeout: 20), "no banner for the file that did not open")
+    XCTAssertTrue(
+      (banner.value as? String ?? banner.label).hasPrefix(
+        "\u{201C}broken.png\u{201D} could not be opened:"),
+      "the banner reads \(banner.value as? String ?? banner.label)")
+
+    let kept = window.descendants(matching: .any).matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-kept-")
+    ).firstMatch
+    XCTAssertEqual(kept.value as? String ?? kept.label, "Still showing good.png.")
+
+    XCTAssertEqual(segment(0, in: window).value as? String ?? "", "400 \u{00D7} 200")
+    XCTAssertTrue(
+      window.buttons.matching(
+        NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-choose-")
+      ).firstMatch.exists, "no Choose Another button")
+
+    let dismiss = window.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "pane-load-failure-dismiss-")
+    ).firstMatch
+    XCTAssertTrue(dismiss.exists, "no dismiss button")
+    XCTAssertEqual(dismiss.label, "Dismiss")
+
+    attachScreenshot("load-failure-banner", of: window)
+
+    dismiss.click()
+    XCTAssertTrue(waitUntilGone(banner), "the dismiss left the banner up")
+  }
+
   /// Catches Up on the first row stopping there. It must leave the first row for the last row
   /// that can run, and Down there must return to the first.
   ///

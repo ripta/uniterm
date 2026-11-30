@@ -94,6 +94,10 @@ final class PaneStatusHost: AppletHost {
     window?.tabMenu(for: pane, tab: tab)
   }
 
+  func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?) {
+    window?.applet(applet, in: pane, loadFailure: notice)
+  }
+
   func applet(_ applet: any Applet, open file: URL) {
     window?.applet(applet, in: pane, open: file)
   }

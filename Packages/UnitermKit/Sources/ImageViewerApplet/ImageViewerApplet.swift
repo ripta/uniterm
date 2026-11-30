@@ -41,6 +41,8 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   public let openPicker: OpenPicker
   public let sourceSwap = SourceSwap()
 
+  public var shownSourceName: String? { shot?.name }
+
   static let untitled = "Image viewer"
 
   let content: ImageViewerView

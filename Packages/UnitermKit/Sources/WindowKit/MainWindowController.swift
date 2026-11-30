@@ -648,6 +648,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         runExecDriver(pane)
       }
     }
+    paneArea.paneView(for: pane)?.loadFailure = nil
+    paneArea.paneView(for: pane)?.onChooseAnother = { [weak self] in
+      self?.chooseAnotherFile(in: pane)
+    }
     paneArea.paneView(for: pane)?.tabMenu = { [weak self] in
       guard let self, let tab = paneStandInTab(of: pane) else { return nil }
 
@@ -1703,6 +1707,29 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// A click on a path in a pane. The click is the user's own act, so the routed pane takes focus
   /// as it does for File > Open. The pane checked that the path is the file it showed.
+  /// Shows or clears the banner for a file the user chose that did not load. A notice from an
+  /// applet that no longer holds the pane is ignored, so a closed applet cannot draw on its
+  /// successor.
+  func applet(_ applet: any Applet, in pane: NodeID, loadFailure notice: LoadFailureNotice?) {
+    guard paneArea.applet(for: pane) === applet else { return }
+
+    paneArea.paneView(for: pane)?.loadFailure = notice
+  }
+
+  /// The banner a pane shows for a file that did not load. Tests read it.
+  func loadFailure(of pane: NodeID) -> LoadFailureNotice? {
+    paneArea.paneView(for: pane)?.loadFailure
+  }
+
+  /// Runs the pane's own Open in This Pane for the banner's Choose Another button.
+  func chooseAnotherFile(in pane: NodeID) {
+    guard let applet = paneArea.applet(for: pane) as? any SourceReplacing else { return }
+
+    Task { @MainActor in
+      await SourceOpening.open(applet, picker: applet.openPicker)
+    }
+  }
+
   func applet(_ applet: any Applet, in pane: NodeID, open file: URL) {
     guard let routedOpener else {
       statusCenter.post(level: .warning, text: "uniterm cannot open files from this pane.")

@@ -58,6 +58,10 @@ public protocol SourceReplacing: Applet {
 
   /// The swap to a file the user picked or dropped, while its start directory is learned.
   var sourceSwap: SourceSwap { get }
+
+  /// The name of the file the pane shows now, or nil when it shows no file. A failed load of a
+  /// chosen file names it, so the user sees what the pane kept.
+  var shownSourceName: String? { get }
 }
 
 extension SourceReplacing {
@@ -75,6 +79,7 @@ extension SourceReplacing {
     Task { @MainActor [weak self] in
       do {
         try await load.value
+        self?.clearLoadFailure()
       } catch let error as CancellationError {
         throw error
       } catch {
@@ -94,6 +99,25 @@ extension SourceReplacing {
       text:
         "\u{201C}\(file.lastPathComponent)\u{201D} could not be opened: "
         + error.localizedDescription)
+  }
+
+  /// Posts the warning for a chosen file that did not load, and raises the pane's banner for it.
+  /// A file a program sent never reaches this. Its warning stays on the status bar alone, since
+  /// the user did not ask for it and may not be watching.
+  public func reportChosenLoadFailure(_ file: URL, _ error: any Error) {
+    let keptName = shownSourceName
+
+    warnThatLoadFailed(file, error)
+
+    host?.applet(
+      self,
+      loadFailure: LoadFailureNotice(
+        fileName: file.lastPathComponent, reason: error.localizedDescription, keptName: keptName))
+  }
+
+  /// Takes the pane's banner down, since the pane has loaded a file since it failed.
+  public func clearLoadFailure() {
+    host?.applet(self, loadFailure: nil)
   }
 
   /// Shows a file the user picked, once its start directory is known, and returns when the pane
@@ -129,7 +153,7 @@ extension SourceReplacing {
       } catch is CancellationError {
         return
       } catch {
-        self?.warnThatLoadFailed(file, error)
+        self?.reportChosenLoadFailure(file, error)
       }
     }
   }
@@ -150,6 +174,7 @@ extension SourceReplacing {
         }
 
         outcome.finish(.success(()))
+        self.clearLoadFailure()
       } catch is CancellationError {
         return
       } catch {
@@ -221,7 +246,7 @@ extension AppletCommand {
 /// The work behind the pane-local Open command.
 public enum SourceOpening {
   /// Asks for one file or folder and hands it to the applet. A failure goes to the pane's status
-  /// bar, and the applet keeps the source it had.
+  /// bar and in a banner across the pane, and the applet keeps the source it had.
   @MainActor
   public static func open(_ applet: any Applet, picker: OpenPicker) async {
     guard let target = applet as? any SourceReplacing else { return }
@@ -237,7 +262,7 @@ public enum SourceOpening {
     } catch is CancellationError {
       return
     } catch {
-      target.warnThatLoadFailed(file, error)
+      target.reportChosenLoadFailure(file, error)
     }
   }
 }

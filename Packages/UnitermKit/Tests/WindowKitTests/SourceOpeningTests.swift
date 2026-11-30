@@ -30,8 +30,16 @@ extension FakeApplet: SourceReplacing {
       of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
-  // The tests hand `SourceOpening.open` a scripted picker of their own.
-  var openPicker: OpenPicker { { _, _ in [] } }
+  var shownSourceName: String? { shownName }
+
+  // The tests hand `SourceOpening.open` a scripted picker of their own, and a window test reads the
+  // requests the pane's own Open made.
+  var openPicker: OpenPicker {
+    { [weak self] request, _ in
+      self?.pickerRequests.append(request)
+      return self?.pickerAnswer ?? []
+    }
+  }
 }
 
 private struct Unreadable: LocalizedError {
