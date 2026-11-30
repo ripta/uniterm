@@ -940,6 +940,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: every failing test passed alone right after, 17 tests in all.
 - Status: cause found. The screen was in use during the runs.
 
+### `TerminalUITests.testCommandQAsksWhileAProgramRunsAndCancelKeepsTheApp` and `testControlFReachesTheTerminal`
+
+- Seen: 2026-11-29, once each, in the full local `make test-app` run of 282 tests for the UTERM-019 M4-M6 row review.
+- Evidence: `TerminalUITests.swift:155`, "quit never asked", and `TerminalUITests.swift:258`, "the shell never ran
+  the command". Both send a key to a terminal pane. WezTerm was frontmost at each test start, as at every other test
+  start in the run.
+- Checked: both passed alone right after, and the whole `TerminalUITests` class passed, 12 tests. The row changes the
+  main window's key-equivalent route only for synthesized browser events, which a terminal key never is.
+- Status: unresolved. It fails only in the full suite's order.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
