@@ -114,12 +114,15 @@ extension MainWindowController {
   private func paletteCandidates(target: NodeID) -> [PaletteCandidate] {
     let context = CommandContext(controller: self, pane: target)
     var candidates = tabCandidates(target: target)
+    let focusedTypeID = paneArea.applet(for: target)?.typeID
 
     for command in commands.commands where command.listedInPalette {
       var appletName: String?
+      var isFocusedApplet = false
 
       if case .applet(let typeID) = command.owner {
         appletName = appletTypes.first { $0.typeID == typeID }?.displayName
+        isFocusedApplet = typeID == focusedTypeID
       }
 
       let entry = PaletteEntry(
@@ -130,7 +133,7 @@ extension MainWindowController {
       candidates.append(
         PaletteCandidate(
           entry: entry, recencyRank: commands.recency.firstIndex(of: command.id),
-          order: candidates.count))
+          order: candidates.count, isFocusedApplet: isFocusedApplet))
     }
 
     for revocation in revocations(for: target) {

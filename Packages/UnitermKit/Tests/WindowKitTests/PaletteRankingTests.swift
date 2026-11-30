@@ -75,6 +75,55 @@ final class PaletteRankingTests: XCTestCase {
     XCTAssertEqual(titles(ranked), ["C", "D", "B", "A"])
   }
 
+  /// The Open commands of a window with an image viewer pane focused. The window's Open and its
+  /// Open Recent come first in registration order, and the focused pane's own command last.
+  private func openCommands() -> [PaletteCandidate] {
+    func candidate(_ title: String, order: Int, recent: Int? = nil, focused: Bool = false)
+      -> PaletteCandidate
+    {
+      PaletteCandidate(
+        entry: entry(title), recencyRank: recent, order: order, isFocusedApplet: focused)
+    }
+
+    return [
+      candidate("Open\u{2026}", order: 0, recent: 0),
+      candidate("Open Recent", order: 1),
+      candidate("Open\u{2026}", order: 2),
+      candidate("Open in This Pane\u{2026}", order: 9, focused: true),
+    ]
+  }
+
+  /// Catches the focused pane's own command sinking below equally good commands that registered
+  /// earlier or ran recently. "Open" matches all four titles by the same prefix.
+  func testAFocusedAppletCommandLeadsEquallyGoodMatches() {
+    for query in ["open", "open in"] {
+      let ranked = PaletteRanking.rank(openCommands(), query: query)
+
+      XCTAssertEqual(titles(ranked).first, "Open in This Pane\u{2026}", query)
+    }
+  }
+
+  /// Catches a scope tie-break that outranks match quality. A full title still finds its own row.
+  func testATypedTitleStillRanksItsOwnRowAboveAFocusedAppletCommand() {
+    let ranked = PaletteRanking.rank(openCommands(), query: "Open Recent")
+
+    XCTAssertEqual(titles(ranked).first, "Open Recent")
+
+    let exact = PaletteRanking.rank(openCommands(), query: "open\u{2026}")
+
+    XCTAssertEqual(titles(exact).first, "Open\u{2026}")
+  }
+
+  /// Catches the empty query listing the focused pane's commands below the window's, among the
+  /// commands never run.
+  func testAnEmptyQueryListsFocusedAppletCommandsFirstAmongTheRest() {
+    let ranked = PaletteRanking.rank(openCommands(), query: "")
+
+    XCTAssertEqual(
+      titles(ranked),
+      ["Open\u{2026}", "Open in This Pane\u{2026}", "Open Recent", "Open\u{2026}"])
+  }
+
   /// Catches a ranking that keeps entries the query does not match.
   func testNonMatchingEntriesAreDropped() {
     XCTAssertTrue(PaletteRanking.rank(candidates(["Split Right"]), query: "zzz").isEmpty)

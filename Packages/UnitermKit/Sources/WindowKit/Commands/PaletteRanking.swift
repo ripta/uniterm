@@ -114,13 +114,19 @@ struct PaletteCandidate: Sendable {
   /// The entry's place in its natural order, such as tree order for tabs. It breaks ties among
   /// entries with no recency.
   var order: Int
+
+  /// True for a command that the focused pane's own applet type declares. Among rows that match
+  /// equally well, these come before commands from the window or from other applet types.
+  var isFocusedApplet = false
 }
 
 /// Orders the palette's entries for a query.
 ///
 /// Match quality comes first. A match in the title outranks any match found only in the detail.
-/// Recency adds a bounded boost, so it breaks ties and nudges close scores but cannot lift a weak
-/// match above a strong one. With no query, recently used entries come first, then the rest.
+///
+/// Among entries that match equally well, a command of the focused pane's applet comes next. Recency
+/// then breaks the tie, so it can never lift a weaker match or a command from elsewhere above them.
+/// With no query, recently used entries come first, then the rest.
 enum PaletteRanking {
   /// The title tier sits above the detail tier by more than any quality score can reach.
   static let titleTier = 100_000
@@ -142,19 +148,30 @@ enum PaletteRanking {
       return emptyQueryOrder(candidates)
     }
 
-    var scored: [(candidate: PaletteCandidate, score: Int)] = []
+    var scored: [(candidate: PaletteCandidate, quality: Int, score: Int)] = []
 
     for candidate in candidates {
       if let match = PaletteMatcher.match(query: trimmed, in: candidate.entry.title) {
-        scored.append((candidate, titleTier + match.score + boost(candidate)))
+        let quality = titleTier + match.score
+        scored.append((candidate, quality, quality + boost(candidate)))
       } else if let detail = candidate.entry.detail,
         let match = PaletteMatcher.match(query: trimmed, in: detail)
       {
-        scored.append((candidate, detailTier + match.score + boost(candidate)))
+        let quality = detailTier + match.score
+        scored.append((candidate, quality, quality + boost(candidate)))
       }
     }
 
+    // Match quality decides first. Scope comes next, so recency cannot lift a command from
+    // elsewhere above a focused-applet command that matches as well. A comparator that mixed the
+    // boost into quality for some pairs and not others would not be transitive.
     return scored.sorted { lhs, rhs in
+      if lhs.quality != rhs.quality { return lhs.quality > rhs.quality }
+
+      if lhs.candidate.isFocusedApplet != rhs.candidate.isFocusedApplet {
+        return lhs.candidate.isFocusedApplet
+      }
+
       if lhs.score != rhs.score { return lhs.score > rhs.score }
 
       return naturalOrder(lhs.candidate, rhs.candidate)
@@ -175,6 +192,8 @@ enum PaletteRanking {
       let right = emptyQueryGroup(rhs)
 
       if left != right { return left < right }
+
+      if lhs.isFocusedApplet != rhs.isFocusedApplet { return lhs.isFocusedApplet }
 
       return naturalOrder(lhs, rhs)
     }.map(\.entry)

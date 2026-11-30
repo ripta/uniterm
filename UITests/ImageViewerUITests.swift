@@ -344,6 +344,85 @@ final class ImageViewerUITests: UnitermUITestCase {
     XCTAssertTrue(palette(in: app).exists, "Cmd-Left closed the palette")
   }
 
+  private func paletteRows(in app: XCUIApplication) -> XCUIElementQuery {
+    app.descendants(matching: .any).matching(identifier: "command-palette-row")
+  }
+
+  /// Opens the palette over a focused image viewer and types a query that matches the viewer's own
+  /// "Open in This Pane\u{2026}" and the window's Open commands equally well.
+  private func showPaletteOverViewer(typing query: String) throws -> (XCUIApplication, XCUIElement)
+  {
+    let file = try writePNG("a.png", in: try makeFolder())
+
+    try plantViewer(path: file.path, kind: "file", current: "a.png")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(waitFor(segment(0, in: window), timeout: 20) { $0 == "400 \u{00D7} 200" })
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(palette(in: app).appears(timeout: 5), "the palette never showed")
+
+    app.typeText(query)
+
+    return (app, window)
+  }
+
+  /// Catches the focused viewer's own "Open in This Pane\u{2026}" sinking below the window's Open
+  /// commands and other applets' commands. Typing "open" must list it first, and the screenshot
+  /// shows the list for the person reading the run.
+  func testOpenInThisPaneLeadsThePaletteWhileTheImageViewerHasFocus() throws {
+    let (app, window) = try showPaletteOverViewer(typing: "open")
+    let rows = paletteRows(in: app)
+
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "no row matched open")
+    XCTAssertEqual(rows.element(boundBy: 0).label, "Open in This Pane\u{2026}")
+
+    attachScreenshot("open-in-this-pane-first", of: window)
+  }
+
+  /// Catches Up on the first row stopping there. It must leave the first row for the last row
+  /// that can run, and Down there must return to the first.
+  ///
+  /// The list is longer than the panel and scrolls, and its last rows are dimmed. So the test
+  /// reads which row is selected. It does not take the last row on show for the last row.
+  func testUpOnThePaletteFirstRowSelectsTheLastRow() throws {
+    let (app, window) = try showPaletteOverViewer(typing: "open")
+    let rows = paletteRows(in: app)
+
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5))
+
+    let first = rows.element(
+      matching: NSPredicate(
+        format: "label == %@ AND value BEGINSWITH %@", "Open in This Pane\u{2026}", "Image Viewer"))
+    let selected = rows.matching(NSPredicate(format: "selected == true"))
+
+    XCTAssertTrue(first.isSelected, "the first row was not selected")
+
+    app.typeKey(.upArrow, modifierFlags: [])
+
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { !first.exists || !first.isSelected }, "Up left the first row selected"
+    )
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { selected.count == 1 }, "Up did not select exactly one other row")
+
+    let wrapped = selected.firstMatch
+
+    let value = wrapped.value as? String
+
+    XCTAssertTrue(value?.hasSuffix(", enabled") == true, "the wrapped row cannot run")
+    XCTAssertFalse(value?.hasPrefix("Image Viewer") == true, "Up stayed on the first row")
+    attachScreenshot("palette-wrapped-to-last", of: window)
+
+    app.typeKey(.downArrow, modifierFlags: [])
+
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { first.exists && first.isSelected },
+      "Down did not wrap to the first row")
+  }
+
   /// Catches zoom keys that do nothing in the real window. A 3000 by 2000 image fits the pane with
   /// no zoom segment. Cmd-0 shows it at 100 percent, Cmd-+ doubles that, and Cmd-9 returns to fit
   /// and drops the segment. The screenshots show the sharp detail for the person reading the run.
