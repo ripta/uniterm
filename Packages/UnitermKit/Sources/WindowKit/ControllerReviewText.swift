@@ -236,7 +236,9 @@ enum ControllerReviewText {
     + "runs in shows everything visible there, including the output of earlier commands. Any other "
     + "tab must be one it opened. It never shows a file of yours outside the paths it may read. In "
     + "a browser tab it opened it can also write the whole page as a PDF, and search the page for "
-    + "text, which selects and scrolls to a match. Searches reveal any text the page holds."
+    + "text, which selects and scrolls to a match. Searches reveal any text the page holds. Held "
+    + "with browser navigation, a capture or a PDF shows any site you are signed in to, since "
+    + "navigation can load any site."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the
@@ -246,7 +248,8 @@ enum ControllerReviewText {
     + "and sign in as you. It reaches only the sites that tabs it opened have loaded. Held with "
     + "browser navigation, browser script, or browser input, it reaches every site, since those "
     + "can load any site. It can also write cookies. A cookie it writes goes into the browser's own "
-    + "store and stays after the run ends."
+    + "store and stays after the run ends. It also changes what your own tabs on that site send, "
+    + "including your sign-in."
 
   /// What a review that asks for browser input says. Input a program sends reaches a page as the
   /// user's own does, so the page treats it as a real click or key press by the user. That carries
@@ -256,7 +259,10 @@ enum ControllerReviewText {
     + "if you made them. A click moves keyboard focus to the tab. The page sees real input from "
     + "you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
     + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
-    + "form field is entered as if you typed it. It sends no window or menu key."
+    + "form field is entered as if you typed it. A click it makes counts as yours for the "
+    + "browser's own checks, so a click on a download link saves the file with no question, and a "
+    + "click on a link to another app hands the link on as yours would. It sends no window or menu "
+    + "key."
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

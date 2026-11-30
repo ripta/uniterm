@@ -405,9 +405,6 @@ final class BrowserTab: NSObject {
   /// The settings a controller gave this tab's page. A web view built while they hold carries them.
   private(set) var pageSettings = PageSettings.default
 
-  /// Called as a run-end rebuild begins, so a test can see which settings the tab held then.
-  var willRebuild: (@MainActor () -> Void)?
-
   func setPageSettings(_ settings: PageSettings) {
     pageSettings = settings
 
@@ -564,7 +561,6 @@ final class BrowserTab: NSObject {
   func rebuildAfterRun() {
     guard !isClosed else { return }
 
-    willRebuild?()
     endHungProcess()
     scripts.removeInjections()
     clearScripted()

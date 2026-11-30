@@ -47,6 +47,16 @@
   to the same set. Its Risks entry ties capability names to `uniterm/api-version`. Under "Capability names and the
   unavailable error" they are append-only instead, and a failure after an effect is that proposal's to define.
 
+## ADR Deviations
+
+- ADR-14 P15, no carve-out: no bound across calls exists for the commands that claim the user's attention. Browser
+  input is the most direct case. Each `click`, `scroll`, `press-key`, and `type-text` call moves keyboard focus to the
+  controller's tab, so a script that loops one takes the keyboard from the user's pane for the whole run. Opening tabs
+  and the other commands that claim attention have the same gap. Every call is bounded in what it targets and how large
+  it is, and the user's Revoke and the run's end stop a loop, but P15 says a standing grant is not a bound. No bound
+  across calls is built, and none is chosen here, since the shape of one is the user's decision. See
+  `spec/bugs/20261129-controller-commands-have-no-bound-across-calls.md`. The deviation does not block this proposal.
+
 ## Summary
 
 Controller scripts drive their own browser tabs beyond UTERM-005 M8's navigate and read. They run JavaScript, follow
@@ -120,7 +130,7 @@ Decision: each controller tab keeps a bounded buffer of page events. A script re
 
 - The events are navigation started, committed, finished, and failed, plus server redirect, web content process
   terminated, dialog opened, frame appeared, per "Frames", script finished, per "Commands that wait", capture
-  finished, and cookies finished, per "Large results".
+  finished, and cookies finished, per "Large results". Amended 2026-11-29; see Decision Log.
 - A next-events command takes a tab, a cursor, and a timeout. It replies when events past the cursor exist or the
   timeout passes. The reply carries the events, the new cursor, and how many events were dropped since the cursor.
   With no cursor it answers at once with the buffer's newest position and no events, so a reader starts from now. The
@@ -653,7 +663,7 @@ explicit reader value the script holds. (autonomous)
   chunk, and returns the whole value. `await-bytes` does the same for a PDF and returns its bytes with no parsing,
   and `await-find` for a find. `await-cookies` does it for a cookie read or write. `pdf`, `find-text`,
   `page-settings`, `get-cookies`, and `set-cookie` send their commands. `capabilities` returns the available set, and
-  reads `:bad-argument` as empty.
+  reads `:bad-argument` as empty. Amended 2026-11-29; see Decision Log.
 - Events a helper passes over stay queued in the reader. No helper consumes another's events.
 - A dialog opened during any wait goes to an `:on-dialog` handler. With no handler, the helper raises a structured
   error carrying the dialog. A dialog is never skipped.
@@ -1058,7 +1068,7 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
 **Status:** DONE
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 - A held `WKFrameInfo` still targets its frame later, including a cross-origin frame, or the result is recorded and
   run-script goes main frame only
@@ -1287,8 +1297,11 @@ full-page route and its clamp.
   PDF or find raises `:capture`. The find helper is not named `find`, since that shadows a core function. A helper's handle is guarded
   as `run-script`'s is, so an interrupt frees it.
 - A PDF covers the whole page. WebKit's default rect is the view's bounds, so the PDF takes the content size from the
-  capture world, as UTERM-054's full-page route does, and asks for a rect of that size. A very large page is refused by
-  the byte caps after WebKit wrote it, since no pixel clamp applies to a vector document.
+  capture world, as UTERM-054's full-page route does, and asks for a rect of that size. A page's script can report any
+  content size, and the byte caps apply only after WebKit wrote the document. So the size is cut to the full page
+  image's pixel limits before WebKit is asked, as UTERM-054's full-page route cuts it. A page past them is cropped to
+  its top left, never scaled and never refused, and the `capture-finished` event carries `clamped`. A test shows a page
+  claiming a height of 400 million points is asked for a rect inside the limits.
 - WebKit renders the PDF in its web content process, so the app has no encoding step to move off the main thread. The
   check is amended to say so. The app checks the `%PDF-` header and stores the bytes as handed.
 - A page that waits on a dialog of its own refuses `pdf` and `find` with `failed`, as a capture refuses a blocked page.
@@ -1304,16 +1317,19 @@ full-page route and its clamp.
   naming it, and flagged for the user.
 - Page settings live on the tab. The user agent, zoom, and print media apply to the web view on screen and to every web
   view the tab builds while the run lives, such as after a content process loss. They are never in the description,
-  and a pane rebuilt from one has a tab with the browser's own. Run end and revocation restore every ended tab before
-  any rebuild, since a tab that was only given settings, and a tab a run's end spares, keep their web view. A fresh web
-  view after a rebuild carries none. A user agent must be printable ASCII with no line break, so it cannot add a header.
+  and a pane rebuilt from one has a tab with the browser's own. Run end and revocation restore every ended tab. A tab that was only given settings, and a tab a run's end spares, keep
+  their web view with the browser's own. A fresh web view after a rebuild carries none. A user agent must be printable ASCII with no line break, so it cannot add a header.
 - Browser navigation is at edition 1 and pane capture at edition 2. Each sheet and display text names its new part, so
   an approval at an earlier edition asks again. The pane capture sheet says a find reveals any text the page holds.
 - The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for
   the sheets and the controller path. No UI test shows the sheets with the new text, a PDF, or a find, so none was seen
   on screen.
-- `docs/scripting.md` had no section for the `uniterm/browser` module from M1 to M3. This milestone adds one for the new
-  calls only. The earlier helpers are documented in their docstrings.
+- `docs/scripting.md` had no section for the `uniterm/browser` module from M1 to M3. M4 to M6 first added a section each.
+  A later review merged them into one Browser section that also covers M1 to M3.
+- The order of the run-end reset and the rebuild leaves no observable difference. A rebuilt view that was built with the
+  settings has them reset on it before its load asks the network for anything, so the first request after a rebuild
+  carries the browser's own user agent either way. The test asserts that end state, and a swapped order passes it.
+  The test seam that showed the order is gone, since it pinned a detail nothing could see.
 - See the Decision Log entry of 2026-11-29 from M4 for the amendments.
 
 ### M5: Cookies
@@ -1367,6 +1383,10 @@ Amended 2026-11-29; see Decision Log.
   `docs/scripting.md` has a section.
 - The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for the
   sheet and the controller path. No UI test shows the new sheet text.
+- A host-only cookie is sent to every port on its host, and to https there, as RFC 6265 has it. The origin a call
+  names must be one a tab loaded, but the cookie itself is isolated by host, not by scheme and port. The docs and the
+  sheet say so. The sheet also says a written cookie changes what the user's own tabs on that site send, including
+  their sign-in.
 - See the Decision Log entry of 2026-11-29 from M5 for the amendments.
 
 ### M6: Trusted input
@@ -1444,6 +1464,10 @@ Amended 2026-11-27; see Decision Log.
 - The window-key and focus behavior has no UI test. The route that would carry a real Cmd-W is not reachable from a
   synthesized event, and the unit tests prove the guards on the route and the web view. The UI classes the change
   reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`.
+- Browser input's sheet and display text say a click counts as the user's for downloads and for links to other apps. A
+  click on a download link saves the file with no question, and one on a link to another app is handed on as the
+  user's would be, which may still ask. The pane capture sheet says that held with browser navigation a capture or a PDF
+  shows any site the user is signed in to.
 - See the Decision Log entry of 2026-11-29 from M6 for the amendments and the best guesses.
 
 ## Decision Log
@@ -2001,6 +2025,21 @@ Amended 2026-11-27; see Decision Log.
   - Honored "Each build's review text describes only what that build grants", which the user decided. Browser input's
     sheet describes only its commands, and its edition moved to 1. The Pending override lines on "Widened browser read
     and browser navigation" stand. (autonomous)
+
+- 2026-11-29: From the row review of M4 to M6. (autonomous)
+  - Added `## ADR Deviations` with ADR-14 P15, no carve-out, for the missing bound across calls. It links the bug and
+    picks no fix, since the shape of a bound is the user's decision.
+  - Amended M4's As built bullet on PDF size. It said no pixel clamp applies to a vector document, so a very large page
+    was refused by the byte caps after WebKit wrote it. A page's script can inflate its content size, and WebKit would
+    then be asked for any rect. The size is now cut to the full page image's limits first, crops to the top left as
+    UTERM-054 does, and the event says `clamped`. Cutting matches that route. Refusing would have made the same page
+    fail as a PDF and succeed as an image. Best guess, run. (autonomous)
+  - The browser input, browser cookies, and pane capture sheets gained what a click does to downloads and links, what a
+    written cookie does to the user's own tabs, and what capture with navigation reaches. The sheets name only what this
+    build grants. The editions did not move, since no part joined a kind, and the text only says more of what each
+    already granted. (autonomous)
+  - Amended "Page events" and "Helper names" with the markers they lacked for the capture and cookie additions, and
+    restored the marker date on M3 that an earlier edit moved.
 
 ## References
 

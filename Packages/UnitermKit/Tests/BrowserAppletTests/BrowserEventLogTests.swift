@@ -150,7 +150,8 @@ final class BrowserEventLogTests: XCTestCase {
 
   /// Catches a kind gated by the wrong power. Browser read sees the navigation and frame kinds and
   /// never a dialog's text. Browser script sees dialogs and frames. Pane capture sees only that a
-  /// PDF or a find finished, and browser cookies only that a cookie call finished. Browser navigation sees none.
+  /// PDF or a find finished, and browser cookies only that a cookie call finished. Browser
+  /// navigation sees none.
   func testEachKindIsGatedByThePowerWhoseDataItReveals() {
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserNavigation]), [])
     XCTAssertEqual(

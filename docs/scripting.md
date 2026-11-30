@@ -153,18 +153,89 @@ first `layout`.
   length of `:data`. An empty chunk ends the image. A read does not free the handle. A tab holds 16 handles, so
   `discard-capture` the ones already read. A pane close, the program's end, and its revocation free the rest.
 
-## Browser PDF, Find, and Page Settings
+## Browser
 
-These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` module's helpers
-for them. The module's other helpers are described in their docstrings.
+A browser pane is driven with `send-command` on a tab the program opened, and the `uniterm/browser` module's helpers
+send those commands for you. Every command needs pane control of the tab, and the table of each part names the one
+further permission it needs.
 
-| Command             | Needs                              | Helper                               | Answers                                 |
-| ------------------- | ---------------------------------- | ------------------------------------ | --------------------------------------- |
-| `pdf`               | Pane control, `pane-capture`       | `(browser/pdf tab)`                  | A handle                                |
-| `find`              | Pane control, `pane-capture`       | `(browser/find-text tab text ...)`   | A handle                                |
-| `set-page-settings` | Pane control, `browser-navigation` | `(browser/page-settings tab ...)`    | The settings now in force               |
+- **Ownership.** A program acts only on tabs it opened. `open` makes a tab, selects it, and answers with its identity.
+  A program holds at most 16 open tabs in a pane. The other commands name a tab by that identity. A tab the user opened,
+  or another program did, is refused with `not-owned`. The run's end and a revocation end the program's hold on its tabs.
+- **Tab commands.** `open`, `navigate`, `reload`, `back`, `forward`, and `select` need `browser-navigation`. `read`
+  answers with a tab's address and title and needs `browser-read`.
+- **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
+  permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
+  `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished, and
+  `browser-cookies` for cookies-finished. A reader never sees a kind its program's permissions hide.
+- **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
+  with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
+  refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
+  cap reads as an error. `discard-result` frees a handle, and the run's end, a revocation, and a pane close free the
+  rest. A read needs the permission of the command that made the handle.
+- **Needs.** Each table below has a Needs column. It names the permission beyond pane control.
 
-- `pdf` writes the whole page as one PDF page. `find` looks for text and answers whether a match was found. Each
+### Capabilities
+
+`capabilities` needs no browser permission. It answers with the features this build has, keyed by name, such as
+`browser/events`. A name that is absent is not available, and a command whose capability is off fails with `failed`.
+`(browser/capabilities pane)` returns the set, and reads `:bad-argument` from an older uniterm as empty. A name joins
+the set only once its command works.
+
+### Events and Frames
+
+| Command       | Needs                                                          | Helper                                      |
+| ------------- | -------------------------------------------------------------- | ------------------------------------------- |
+| `next-events` | `browser-read`, or any permission that shows an event kind     | `(browser/events pane tab)` and the waits   |
+| `list-frames` | `browser-read` or `browser-script`                             | `send-command` only                         |
+
+- `next-events` takes a cursor and a timeout. With no cursor it answers at once with the newest position. With one it
+  answers when an event is waiting, and otherwise after the timeout. It is the only command that waits.
+- `(browser/events pane tab &named :cursor)` makes a reader. Make it before the action whose events matter, or pass the
+  cursor `open` answered with to see the load. `wait-for` waits for one kind, and `each-event` calls a handler for each
+  event. Each takes a deadline in milliseconds, and raises `:timeout`, `:hidden-kind` when the program cannot see the
+  kind, `:dialog` when a dialog opens with no `:on-dialog` handler, and `:dropped` when events were lost.
+- A tab keeps 256 events. A full buffer drops its oldest, and the next read says how many were dropped. A reply carries at
+  most 64 events.
+- `list-frames` answers with the frames of the page now shown, each with its ID, origin, and parent.
+
+### Scripts and Results
+
+| Command          | Needs                                                           | Helper                                   |
+| ---------------- | --------------------------------------------------------------- | ---------------------------------------- |
+| `run-script`     | `browser-script`                                                | `(browser/run-script tab source ...)`    |
+| `read-result`    | `browser-script`, `browser-cookies`, or `pane-capture`          | the `await-` helpers                     |
+| `discard-result` | `browser-script`, `browser-cookies`, or `pane-capture`          | the `await-` helpers                     |
+
+- `run-script` runs JavaScript as the body of an async function and answers with a handle. The source is at most 16 KiB.
+  Named `arguments` bind as variables. `frame` names a frame from `list-frames`. `world` is `isolated`, the default, or
+  `page`. A script can read and change anything the page shows, signed in as the user.
+- `(browser/await-result reader handle deadline)` waits for the `script-finished` event, reads every chunk, and returns
+  the value. The text is read as one form and never evaluated. A script that threw raises `:script` with the error.
+  The helper discards the handle on every way out.
+
+### Dialogs
+
+`answer-dialog` needs `browser-script`. It answers an alert, a confirmation, or a prompt that a tab the program opened
+raised, by the ID in its `dialog-opened` event, with `accept` or `dismiss` and optional prompt text. The user sees the
+dialog as well, and the first answer wins. There is no helper. Use `send-command`.
+
+### Injections
+
+`inject-script` and `remove-injection` need `browser-script`. An injection runs a script at document `start` or `end`, in
+the `main` frame or `all` frames, on loads that start after the reply. A tab holds 16. It lasts until it is removed, the
+run ends, or the grant is revoked. There is no helper. Use `send-command`.
+
+### PDF, Find, and Page Settings
+
+| Command             | Needs                | Helper                               | Answers                                 |
+| ------------------- | -------------------- | ------------------------------------ | --------------------------------------- |
+| `pdf`               | `pane-capture`       | `(browser/pdf tab)`                  | A handle                                |
+| `find`              | `pane-capture`       | `(browser/find-text tab text ...)`   | A handle                                |
+| `set-page-settings` | `browser-navigation` | `(browser/page-settings tab ...)`    | The settings now in force               |
+
+- `pdf` writes the whole page as one PDF page. A page that claims a content size past the full page image limits is
+  cut to its top left before WebKit is asked, and its `capture-finished` event carries `clamped`. `find` looks for text and answers whether a match was found. Each
   answers at once with a handle. The result is read under it with `read-result`, and a `capture-finished` event names
   the handle with its byte size. `capture-finished` is visible to a program that holds `pane-capture`, so a program with
   no browser read or script can call `next-events` for it.
@@ -184,19 +255,18 @@ for them. The module's other helpers are described in their docstrings.
   loads that start after the reply. They are never saved in the layout, and the run's end or a revocation restores the
   browser's own, before any rebuild of the tab.
 
-## Browser Cookies
+### Cookies
 
-These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
-Each needs `browser-cookies`.
-
-| Command       | Helper                                                       | Answers  |
-| ------------- | ------------------------------------------------------------ | -------- |
-| `get-cookies` | `(browser/get-cookies tab origin)`                           | A handle |
-| `set-cookie`  | `(browser/set-cookie tab origin name value ...)`             | A handle |
+| Command       | Needs             | Helper                                           | Answers  |
+| ------------- | ----------------- | ------------------------------------------------ | -------- |
+| `get-cookies` | `browser-cookies` | `(browser/get-cookies tab origin)`               | A handle |
+| `set-cookie`  | `browser-cookies` | `(browser/set-cookie tab origin name value ...)` | A handle |
 
 - The `origin` is an http or https address that a tab the program opened has loaded, by scheme, host, and port. Any other
-  origin is refused with `not-owned`, and nothing is read or written. An origin only another program's tab or the user's
-  tab has loaded is refused too.
+  origin is refused with `not-owned`, and nothing is read or written. An origin only another program's tab or the
+  user's tab has loaded is refused too. The check is on the call. A cookie itself is host-only and follows the
+  browser's cookie rules, so one written from `http://localhost:3000` is sent to every port on that host, and to https
+  there. Its isolation is the host's, not the origin's.
 - `get-cookies` returns the cookies the origin sees, HttpOnly ones included. A cookie shows when its domain matches the
   origin's host and a secure cookie meets an https origin. A path is not matched. Each cookie has `name`, `value`,
   `domain`, `host-only`, `path`, `secure`, `http-only`, `same-site`, and `expires`. A session cookie has a null
@@ -213,18 +283,17 @@ Each needs `browser-cookies`.
 - The cookie store is the browser's own, shared with the user's tabs. A cookie a program writes stays after the run ends.
   There is no command to remove a cookie.
 
-## Browser Input
+### Input
 
-These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
-Each needs `browser-input`. The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and
+The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and
 sound, which pages allow only after a user's act, are open to it.
 
-| Command     | Helper                                                 | Answers          |
-| ----------- | ------------------------------------------------------ | ---------------- |
-| `click`     | `(browser/click tab x y &named :count)`                | `{:events n}`    |
-| `scroll`    | `(browser/scroll tab x y &named :delta-x :delta-y)`    | `{:events n}`    |
-| `press-key` | `(browser/press-key tab key &named :modifiers)`        | `{:events n}`    |
-| `type-text` | `(browser/type-text tab text)`                         | `{:events n}`    |
+| Command     | Needs           | Helper                                              | Answers       |
+| ----------- | --------------- | --------------------------------------------------- | ------------- |
+| `click`     | `browser-input` | `(browser/click tab x y &named :count)`             | `{:events n}` |
+| `scroll`    | `browser-input` | `(browser/scroll tab x y &named :delta-x :delta-y)` | `{:events n}` |
+| `press-key` | `browser-input` | `(browser/press-key tab key &named :modifiers)`     | `{:events n}` |
+| `type-text` | `browser-input` | `(browser/type-text tab text)`                      | `{:events n}` |
 
 - Each call acts at once and answers with how many events it sent. Nothing waits and no handle is made.
 - The tab must be the selected one. Another tab has no view on screen, so its call is refused with `failed`. Input never

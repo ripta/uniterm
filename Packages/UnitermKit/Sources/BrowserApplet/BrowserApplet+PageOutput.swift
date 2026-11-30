@@ -11,6 +11,11 @@ import WebKit
 ///
 /// WebKit renders a PDF in its own web content process and hands the finished document over, so the
 /// app encodes nothing and holds the bytes as they came.
+///
+/// A page reports its own content size, so the number is untrusted, and the byte caps apply only
+/// after WebKit has written the document. The size is cut to the same pixel limits as a full page
+/// image before WebKit is asked. A page past them is cropped to its top left, never scaled and
+/// never refused, and the capture-finished event says the PDF was cut.
 extension BrowserApplet {
   private static let findTextBytes = 1024
 
@@ -21,11 +26,14 @@ extension BrowserApplet {
     let (_, handle) = try reserveOutput(for: command, on: owned)
     let web = owned.webView
     let capture = webCapture
+    let limits = (pixels: capture.maximumPixels, side: capture.maximumSide)
 
     capture.contentSize(web) { [weak self] size in
       guard let self else { return }
 
-      guard let size, size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite
+      guard let size, size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite,
+        case .success(let geometry) = FullPageGeometry.make(
+          content: size, scale: 1, maximumPixels: limits.pixels, maximumSide: limits.side)
       else {
         finishOutput(
           handle, on: owned.id, command: "pdf",
@@ -34,8 +42,8 @@ extension BrowserApplet {
       }
 
       let rect = CGRect(
-        x: 0, y: 0, width: max(size.width, web.bounds.width),
-        height: max(size.height, web.bounds.height))
+        x: 0, y: 0, width: max(geometry.rect.width, min(web.bounds.width, CGFloat(limits.side))),
+        height: max(geometry.rect.height, min(web.bounds.height, CGFloat(limits.side))))
 
       capture.pdf(web, rect) { [weak self] data in
         guard let self else { return }
@@ -47,7 +55,8 @@ extension BrowserApplet {
           return
         }
 
-        finishOutput(handle, on: owned.id, command: "pdf", data: data)
+        finishOutput(
+          handle, on: owned.id, command: "pdf", data: data, clamped: geometry.isClamped)
       }
     }
 
@@ -127,14 +136,16 @@ extension BrowserApplet {
     return (caller, handle)
   }
 
-  private func finishOutput(_ handle: String, on tab: AppletTabID, command: String, data: Data) {
+  private func finishOutput(
+    _ handle: String, on tab: AppletTabID, command: String, data: Data, clamped: Bool = false
+  ) {
     pendingOutputs[handle] = nil
 
     guard !closed, results.holds(handle) else { return }
 
     let size = results.complete(handle, with: data)
 
-    recordOutput(handle, on: tab, command: command, size: size)
+    recordOutput(handle, on: tab, command: command, size: size, clamped: clamped)
   }
 
   private func finishOutput(
@@ -148,13 +159,17 @@ extension BrowserApplet {
     recordOutput(handle, on: tab, command: command, size: nil)
   }
 
-  private func recordOutput(_ handle: String, on tab: AppletTabID, command: String, size: Int?) {
-    eventHub.record(
-      .captureFinished,
-      [
-        "handle": .string(handle), "command": .string(command),
-        "size": .number(Double(size ?? 0)), "error": .bool(size == nil),
-      ], on: tab)
+  private func recordOutput(
+    _ handle: String, on tab: AppletTabID, command: String, size: Int?, clamped: Bool = false
+  ) {
+    var fields: [String: JSONValue] = [
+      "handle": .string(handle), "command": .string(command),
+      "size": .number(Double(size ?? 0)), "error": .bool(size == nil),
+    ]
+
+    if clamped { fields["clamped"] = .bool(true) }
+
+    eventHub.record(.captureFinished, fields, on: tab)
   }
 
   /// Fails every PDF and find still waiting on a tab whose page process ended, since WebKit may

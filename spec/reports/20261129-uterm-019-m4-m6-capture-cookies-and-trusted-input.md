@@ -185,3 +185,38 @@ UTERM-019 M3 and UTERM-054 M5, which finished earlier in this run.
 
 - The bound across calls, in the bug above.
 - Trusted input on a real site in the running app: pop-ups, the clipboard, fullscreen, and sound.
+
+## Row review
+
+The range runs from "Mark UTERM-054 implemented and move its finished row to history" to "Let a controller click,
+scroll, and type into its browser tabs as trusted input, never reaching window keys". The fixes are in "Record the
+controllers' missing bound across calls, and say on each sheet what the browser powers reach together".
+
+- Reviewer: no correctness or security defect across M4 to M6. The shared result store, the per-kind event gating,
+  the await helpers, the run-end order, revocation, every edition, and the capabilities reply hold together.
+  - PLAUSIBLE, fixed: a PDF's size came from the page's claimed content size before WebKit rendered it. It is now cut
+    to the full-page image limits first, and the event says so. The new test was red with the raw size.
+  - Fixed: `docs/scripting.md` had three browser sections appended by M4 to M6, and none for M1 to M3. It now has one
+    Browser section with a shared intro.
+  - Fixed: a test-only hook in the browser tab. The order it pinned has no visible effect, so a test now checks the
+    end state instead.
+  - Fixed: the docs overstated cookie isolation by port and scheme, a changed amendment date on M3, two passages with
+    no amendment marker, and an over-wide comment.
+- adr-impact:
+  - CONFIRMED, recorded: ADR-14 P15 asks for a bound on how often a program acts, and nothing bounds controller
+    commands across calls. Input makes it sharpest, since each call takes the keyboard. UTERM-019 now has an ADR
+    Deviations section, and the bug "A controller's commands have no bound across calls" lays out the fixes. The
+    user decides.
+  - PLAUSIBLE under ADR-14 P8, fixed: the sheets now say what the browser powers reach. A click can download a file
+    or hand a link to another app as the user's would. A written cookie changes what the user's own signed-in tabs
+    send. Pane capture with navigation shows any site the user is signed in to.
+  - Still open under P8: find under pane capture reads page text. It rests on the user's decision "Widened browser
+    read and browser navigation", which has a Pending override.
+
+### Checks
+
+- Full `caffeinate -dimsu make test-app` on the row: 282 tests, 2 failures, both in `TerminalUITests`. Both passed
+  alone and in their class run, and are logged in `spec/flaky-tests.md`. The run's build may predate the row fixes,
+  which change sheet text, docs, the PDF size, and tests.
+- `make fmt-check`, `make check`, and `make build` pass after the fixes. `caffeinate -dimsu make test-package`: 4308
+  tests, 10 skipped, 0 failures.

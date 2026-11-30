@@ -281,7 +281,7 @@ extension ControllerPermission {
       text =
         "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
         + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
-        + "play sound"
+        + "play sound. A click counts as yours for downloads and for links to other apps"
 
     case .browserCookies:
       text =

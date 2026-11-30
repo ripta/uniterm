@@ -328,6 +328,54 @@ final class BrowserPageOutputTests: XCTestCase {
     _ = held
   }
 
+  /// Catches a PDF asked of WebKit at the size a page claims. A page's script can report a content
+  /// size of any height, and the byte caps apply only after WebKit has written the document. The rect
+  /// WebKit is asked for stays inside the full page image's pixel limits, the call still finishes,
+  /// and the event says the PDF was cut. A page inside the limits is asked for its whole size and
+  /// the event says nothing of a cut.
+  func testAPdfOfAPageThatClaimsAHugeSizeIsCutBeforeWebKitIsAsked() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let live = harness.applet.webCapture
+    let page = PageClaim(size: CGSize(width: 1_000_000, height: 400_000_000))
+
+    harness.applet.webCapture = WebPageCapture(
+      snapshot: live.snapshot, contentSize: { _, done in done(page.size) },
+      pdf: { _, rect, done in
+        page.asked.append(rect)
+        done(Data("%PDF-1.4 synthetic".utf8))
+      })
+
+    let driver = ControllerDriver(harness)
+    let (reference, _) = try await opened(driver, "/a", titled: "A")
+
+    driver.powers.insert(.paneCapture)
+
+    var cursor = try driver.events(on: reference, after: 0).cursor
+    _ = try handle(driver.send("pdf", on: reference, holding: capture), driver)
+
+    let (event, next) = try await driver.waitFor("capture-finished", on: reference, after: cursor)
+
+    cursor = next
+
+    let rect = try XCTUnwrap(page.asked.first)
+
+    XCTAssertEqual(event["error"], .bool(false))
+    XCTAssertEqual(event["clamped"], .bool(true))
+    XCTAssertLessThanOrEqual(rect.width * rect.height, Double(FullPageGeometry.maximumPixels))
+    XCTAssertLessThanOrEqual(rect.width, Double(FullPageGeometry.maximumSide))
+    XCTAssertLessThanOrEqual(rect.height, Double(FullPageGeometry.maximumSide))
+
+    page.size = CGSize(width: 800, height: 5000)
+    _ = try handle(driver.send("pdf", on: reference, holding: capture), driver)
+
+    let (second, _) = try await driver.waitFor("capture-finished", on: reference, after: cursor)
+
+    XCTAssertNil(second["clamped"])
+    XCTAssertEqual(page.asked.last?.height, 5000, "a page inside the limits is asked for whole")
+  }
+
   /// Catches a PDF or a find that pends forever when its page's process ends. WebKit may never
   /// complete the call, so the applet fails the handle itself, with an interrupted error and a
   /// finished event.
@@ -709,10 +757,12 @@ final class BrowserPageOutputTests: XCTestCase {
     XCTAssertTrue(tab.pageSettings.isDefault)
   }
 
-  /// Catches a reset that waits for a rebuild, or one a spared tab skips. A scripted tab holding
-  /// unsent input keeps its web view, and its settings go back at run end. A scripted tab that is
-  /// rebuilt has its settings back before the rebuild begins.
-  func testRunEndResetsASparedTabAndResetsBeforeARebuildBegins() async throws {
+  /// Catches a reset a spared tab skips, or one that leaves the rebuilt tab's new view or its first
+  /// load with the settings. A scripted tab holding unsent input keeps its web view, and its
+  /// settings go back at run end. A scripted tab that is rebuilt has a new view with the browser's
+  /// own zoom, and the load the rebuild starts sends the browser's own user agent. The order of the
+  /// reset and the rebuild is not observable, so this proves the end state and no more.
+  func testRunEndResetsASparedTabAndARebuiltTabFirstLoadsWithNoSettings() async throws {
     let harness = try await make(hosting: .focusedWindow)
     defer { harness.stop() }
 
@@ -733,21 +783,29 @@ final class BrowserPageOutputTests: XCTestCase {
     let second = try driver.run("return 1", on: rebuilt)
 
     _ = try await driver.outcome(of: second, on: rebuilt)
-    _ = try driver.fields(settings(driver, on: rebuilt, ["zoom": .number(3)]))
-
-    var atRebuild: (PageSettings, CGFloat)?
-
-    rebuiltTab.willRebuild = { atRebuild = (rebuiltTab.pageSettings, rebuiltTab.webView.pageZoom) }
+    _ = try driver.fields(
+      settings(driver, on: rebuilt, ["zoom": .number(3), "user-agent": .string("agent-x")]))
 
     let sparedView = sparedTab.webView
+    let oldView = rebuiltTab.webView
 
     harness.applet.grantDidEnd(driver.grant)
 
     XCTAssertTrue(sparedTab.webView === sparedView, "the tab with unsent input was rebuilt")
     XCTAssertEqual(sparedView.pageZoom, 1)
     XCTAssertTrue(sparedTab.pageSettings.isDefault)
-    XCTAssertEqual(atRebuild?.0, .default)
-    XCTAssertEqual(atRebuild?.1, 1, "the old view still had its zoom when the rebuild began")
+    XCTAssertTrue(rebuiltTab.webView !== oldView, "the scripted tab was not rebuilt")
+
+    await harness.eventually("the rebuilt tab loads its page again") {
+      harness.count("GET", "/a") >= 2
+    }
+
+    let agent = harness.server.requests.last { $0.path == "/a" }?.headers["user-agent"]
+
+    XCTAssertFalse(agent?.contains("agent-x") ?? false, "the first load after the rebuild used it")
+    XCTAssertEqual(rebuiltTab.webView.pageZoom, 1, "the new view was built while the zoom held")
+    XCTAssertTrue((rebuiltTab.webView.customUserAgent ?? "").isEmpty)
+    XCTAssertTrue(rebuiltTab.pageSettings.isDefault)
   }
 
   /// Catches settings that outlive a revocation, which ends the run as the grant's end does.
@@ -796,4 +854,13 @@ final class BrowserPageOutputTests: XCTestCase {
     XCTAssertEqual(tab.webView.customUserAgent, "agent-x")
     XCTAssertEqual(tab.webView.pageZoom, 2)
   }
+}
+
+/// What a stand-in page claims as its content size, and the rects WebKit was asked to print.
+@MainActor
+private final class PageClaim {
+  var size: CGSize
+  var asked: [CGRect] = []
+
+  init(size: CGSize) { self.size = size }
 }

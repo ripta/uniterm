@@ -66,7 +66,8 @@ final class ControllerReviewTextTests: XCTestCase {
 
   /// Catches an input sheet that hides what the kind sends or what user activation unlocks. It names
   /// mouse clicks, scrolling, and key presses, and that the page sees them as the user's. It names
-  /// pop-ups, clipboard writes, fullscreen, and sound. It says no window or menu key goes out, and
+  /// pop-ups, clipboard writes, fullscreen, and sound. It says a click counts as the user's for
+  /// downloads and links to other apps. It says no window or menu key goes out, and
   /// it never says the kind grants nothing. The kind is at edition 1 and grants commands, so an
   /// approval made at edition 0 asks again.
   func testTheBrowserInputSheetNamesTheInputAndWhatUserActivationUnlocks() {
@@ -75,6 +76,7 @@ final class ControllerReviewTextTests: XCTestCase {
     for word in [
       "mouse clicks, scrolling, and key presses", "as if you made them", "pop-up windows",
       "writing to your clipboard", "entering fullscreen", "playing sound", "no window or menu key",
+      "saves the file with no question", "hands the link on as yours would",
     ] {
       XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }
@@ -91,7 +93,8 @@ final class ControllerReviewTextTests: XCTestCase {
   /// browser's PDF output and find in page add. It says the image shows the output of earlier
   /// commands in the tab the program runs in. It says a PDF writes the whole page and a find
   /// searches it, selecting and scrolling to a match, and that searches reveal any text the page
-  /// holds. The kind is at edition 2, so an approval made at edition 0 or 1 asks again, and it
+  /// holds, and that held with browser navigation it shows any site the user is signed in to. The
+  /// kind is at edition 2, so an approval made at edition 0 or 1 asks again, and it
   /// holds power.
   func testThePaneCaptureSheetNamesWhatACaptureOfTheSourcePaneReveals() {
     let sheet = ControllerReviewText.summary(Self.review(requested: [.paneCapture]))
@@ -102,6 +105,7 @@ final class ControllerReviewTextTests: XCTestCase {
 
     for word in [
       "PDF", "whole page", "search the page", "selects and scrolls", "any text the page",
+      "Held with browser navigation, a capture or a PDF shows any site you are signed in to",
     ] {
       XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }
@@ -127,6 +131,7 @@ final class ControllerReviewTextTests: XCTestCase {
     for word in [
       "session cookies, HttpOnly ones included", "work outside uniterm", "every site",
       "browser navigation, browser script, or browser input", "stays after the run ends",
+      "changes what your own tabs on that site send, including your sign-in",
     ] {
       XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }

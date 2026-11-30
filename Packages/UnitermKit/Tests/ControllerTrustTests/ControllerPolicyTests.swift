@@ -683,7 +683,10 @@ final class ControllerPolicyTests: XCTestCase {
 
     XCTAssertFalse(input.contains("grants nothing"), input)
 
-    for word in ["mouse", "key", "scrolling", "pop-ups", "clipboard", "fullscreen", "sound"] {
+    for word in [
+      "mouse", "key", "scrolling", "pop-ups", "clipboard", "fullscreen", "sound", "downloads",
+      "links to other apps",
+    ] {
       XCTAssertTrue(input.contains(word), input)
     }
 
