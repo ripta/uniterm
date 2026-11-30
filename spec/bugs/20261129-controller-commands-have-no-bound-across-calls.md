@@ -31,6 +31,8 @@ This needs a design call:
   refusal once it is spent.
 - A rule that a controller's input never takes focus back from a pane the user focused after the controller's last
   call, until the user returns to the controller's tab.
+  This weakens the program's action, which ADR-15, still proposed, rules out: "Once a program may act, its action is
+  not weakened, delayed, or hidden." The budget above is a bound on authority, so it fits both ADRs.
 - Accept the gap, and amend ADR-14 P15 to count the user's Revoke as the bound. Only the user decides that.
 
 Found during UTERM-019 M6, whose input commands make the gap reachable by the keyboard.
