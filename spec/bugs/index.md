@@ -73,7 +73,7 @@
 | [20261127-chosen-open-check-misses-full-load-failures](20261127-chosen-open-check-misses-full-load-failures.md) | A file that passes the open check but fails its full load still replaces the pane's old file | fixed |
 | [20261127-image-load-messages-say-image-twice](20261127-image-load-messages-say-image-twice.md) | The image viewer's load messages say "image" twice | fixed |
 | [20261127-input-records-lost-to-log-quarantine](20261127-input-records-lost-to-log-quarantine.md) | The unified log can drop every input record of a UI test iteration, and the kept log shows no sign of it | fixed |
-| [20261127-reaper-log-test-reads-no-entries-in-some-full-runs](20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md) | The reaper's log test reads no log entries in some full package runs | open |
+| [20261127-reaper-log-test-reads-no-entries-in-some-full-runs](20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md) | The reaper's log test reads no log entries in some full package runs | fixed |
 | [20261127-terminal-test-exits-silently-under-make-select](20261127-terminal-test-exits-silently-under-make-select.md) | A terminal test ends the test process with no result under `make test-package-select` | open |
 | [20261127-ui-test-run-fails-in-a-fresh-checkout](20261127-ui-test-run-fails-in-a-fresh-checkout.md) | A local UI test run fails at once in a checkout with no test build folder | fixed |
 | [20261127-closing-a-terminal-whose-shell-is-stopped-may-hang-the-app](20261127-closing-a-terminal-whose-shell-is-stopped-may-hang-the-app.md) | Closing a terminal whose shell is stopped may block the main thread until the shell continues | fixed |

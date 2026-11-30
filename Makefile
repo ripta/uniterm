@@ -100,10 +100,14 @@ test-ci: ## Verify CI change detection, result gating, the package test time lim
 .PHONY: test
 test: test-ci test-package test-helper-sandbox test-app ## Run CI gating, package tests, helper sandbox tests, and app UI tests
 
+# The log store tests run in a test process of their own. A full run's web views log enough that
+# the unified log quarantines the main test process, and a quarantined process reads nothing back.
 .PHONY: test-package
-test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds
+test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags)
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests
+	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests
 
 # An empty list fails instead of falling back to the whole suite, so a partial run never passes for
 # a full one.
@@ -209,13 +213,17 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-janet-isolation check-janet-vendor check-test-defaults check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit and Janet boundaries, the vendored Janet, test defaults domains, UI test wheels, external versions, and that the sandbox is off
+check: check-ghosttykit-imports check-janet-isolation check-janet-vendor check-test-defaults check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit and Janet boundaries, the vendored Janet, test defaults domains, log store tests, UI test wheels, external versions, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh
 
 .PHONY: check-test-defaults
 check-test-defaults: ## Fail when a test opens a named defaults domain without TestDefaults, which leaks a plist
 	scripts/check-test-defaults.sh
+
+.PHONY: check-log-store-tests
+check-log-store-tests: ## Fail when a package test reads the log store outside a LogStoreTests class, or test-package stops running those classes alone
+	scripts/check-log-store-tests.sh
 
 .PHONY: check-ui-wheel
 check-ui-wheel: ## Fail when a UI test sends an XCUI wheel outside the shared call, which skips its pointer settle

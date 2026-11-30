@@ -1,8 +1,7 @@
 # The reaper's log test reads no log entries in some full package runs
 
-**Status:** open
-**Triaged:** 2026-11-27 (not reproducible alone; fails only in some full runs; see investigation notes)
-**Validation:** confirmed in one run; the unified log quarantined the test process 30 seconds into a failing run
+**Status:** fixed 2026-11-30
+**Fixed:** 2026-11-30
 
 ## Observed
 
@@ -92,4 +91,35 @@ Triage run on 2026-11-27.
 `WebContentProcessTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess` read no log entries in a run of the
 `BrowserAppletTests` target: `a kill by id was not logged`, at `BrowserHungProcessTests.swift:142`. The run held 508
 tests and took 105 s. The test passed alone right after, in 1.6 s. It looks like the same unified-log quarantine as
-above. That was not confirmed.
+above. It was confirmed later that night: `log show` for the run has "QUARANTINED DUE TO HIGH LOGGING VOLUME" from
+`xctest` at 23:03:40, before the test ran.
+
+## Triage 2026-11-30
+
+The quarantine is confirmed as the cause in three runs:
+
+- 2026-11-29 23:03:40: the `BrowserAppletTests` run above. The test read nothing.
+- 2026-11-29 23:42:14: a full `make test-package`, about a minute in.
+- 2026-11-29 23:51:36: a second full `make test-package`. The log tests ran in their own process after the fix and
+  passed.
+
+The volume is WebKit's, not uniterm's. In the 86 s before the 23:03:40 quarantine, the test process wrote 281,837
+entries. The largest sources were WebKit's `ResourceLoading`, `ProcessSuspension`, `Network`, and `Loading` categories,
+and ShareKit. uniterm's own subsystem was a tiny share. Cutting that volume would mean turning off WebKit's release
+logging, and no per-process switch for it was found. That was not checked further.
+
+## Fix note
+
+The user chose to run the log tests in a test process of their own.
+
+- The two tests that read the store moved into `ProcessReaperLogStoreTests` and `WebContentProcessLogStoreTests`. Both
+  read through one `OwnLog`, in a new `LogTestSupport` test target. The browser test had its own copy of the read loop
+  before.
+- `make test-package` runs the main suite with `--skip LogStoreTests`, then runs `--filter LogStoreTests` in a second
+  `swift test`. That process logs little, so it is not quarantined.
+- `scripts/check-log-store-tests.sh`, run by `make check`, fails when a test reads `OSLogStore` outside a
+  `*LogStoreTests.swift` file or LogTestSupport. It also fails when the `test-package` recipe stops skipping and
+  separately running those classes. It failed on the code before the fix for all four reasons.
+- The check pins the fix, not the bug. A quarantine cannot be triggered on demand.
+- `make test-package-select` still runs whatever it names in one process. A selection that mixes log store tests with
+  heavy WebKit tests can still be quarantined.
