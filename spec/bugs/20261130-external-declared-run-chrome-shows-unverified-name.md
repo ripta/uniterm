@@ -1,8 +1,8 @@
 # Pane chrome names a declared file started outside uniterm by its self-declared name, with no verified ID
 
-**Status:** open
-**Validation:** confirmed by trace; not run
-**Estimate:** small; one design decision
+**Status:** fixed 2026-11-30
+**Fixed:** 2026-11-30
+**Estimate:** small; no open design decisions
 
 ## Observed
 
@@ -37,7 +37,11 @@ it, and have it open a pane.
 
 ## Fix
 
-The design call is which rule wins for an external run that has a verified identity:
+Decided by the user on 2026-11-30: show the kind and the verified ID, and keep "external". A declared file started
+outside uniterm reads "<name>, external declared file <id> (PID n)". An external program with no verified identity
+keeps "<name>, external (PID n)".
+
+The design call was which rule wins for an external run that has a verified identity:
 
 - Show the kind and the verified ID, and keep "external": "<name>, external declared file <id> (PID n)". This follows
   UTERM-022's rule. UTERM-069 M1's as-built line "The badge names an external program as "<name>, external (PID n)""
@@ -47,3 +51,13 @@ The design call is which rule wins for an external run that has a verified ident
 UTERM-076's menu bar header, and its icon's tooltip and accessibility label, use the same chrome name. A file that
 declares `:name "Wi-Fi"` and shows the `wifi` symbol would get the tooltip "Wi-Fi, external (PID 412)". UTERM-076's M1
 tooltip check and M2 header check wait on this fix.
+
+## Fix note
+
+Fixed on 2026-11-30 in "Name an external declared file by its kind and ID".
+
+- The regression test is `DeclaredFileRunTests.testADeclaredFileStartedOutsideUnitermIsNamedByItsKindAndID`. It
+  removes the test's session root, so the run has no tab to bind to, as one started from Terminal.app has. It failed
+  before the fix with "Wi-Fi, external (PID n)" and passes after it.
+- A direct client keeps "<name>, external (PID n)". `ExternalApprovalTests` and `ExternalSourceTests` still pin that.
+- The name was checked through the host only, not in the running app's badge.
