@@ -133,17 +133,21 @@ final class DocumentHelperJob {
     var assembler = DocumentReplyAssembler(request: request, limits: settings.limits.replyLimits)
     var sawHello = false
 
+    // A send fails only once the helper's end of the socket has closed. The reader then reports why
+    // the helper ended: a bad frame it refused, or an exit. That report decides the result below, so
+    // a send that loses the race to the reader's kill never hides a misbehaving helper. The kill
+    // makes sure the report comes.
     do {
       try spawned.socket.send(DocumentAppMessage.hello(version: DocumentProtocol.version).frame())
       try spawned.socket.send(
         DocumentAppMessage.decode(request: request, kind: kind).frame(),
         descriptor: file.descriptor)
-    } catch {
-      return .failure(.helper(.crashed("The document reader stopped answering.")))
-    }
 
-    liveness.markBusy()
-    startWatchdog()
+      liveness.markBusy()
+      startWatchdog()
+    } catch {
+      spawned.kill()
+    }
 
     for await event in stream.stream {
       if cancelled { return .failure(.cancelled) }
