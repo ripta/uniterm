@@ -904,6 +904,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   UI_TESTS='WindowSlotUITests'` on the same head passed all 3 tests.
 - Suspected cause: the test reads the slot frames before the bar finishes laying out at its new edge. That would be a
   missing completion signal. It is not confirmed.
+- Seen again: 2026-12-01, once, in a local full `make test-app` during the UTERM-032 M2 work-queue run. That change
+  touches remembered approvals, not the status bar. The test failed at `WindowSlotUITests.swift:271` with "(410.0,
+  752.0, 688.0, 16.0) runs into (461.0, 755.0, 17.5, 10.0), light, bottom". The other 288 tests passed.
 - Status: unresolved.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
