@@ -627,7 +627,7 @@ final class BrowserEventsTests: XCTestCase {
     else { return XCTFail("the user's tab answered") }
 
     XCTAssertEqual(refused.code, .notOwned)
-    XCTAssertTrue(users.frames.frames.isEmpty, "an unowned tab grew a frame table")
+    XCTAssertTrue(users.frames.live.isEmpty, "an unowned tab grew a frame table")
 
     harness.applet.grantDidEnd(grant)
 
