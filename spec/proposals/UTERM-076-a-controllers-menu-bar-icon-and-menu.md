@@ -19,8 +19,6 @@
   kind's internal edition
 - [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md), for the source key the caps
   and the bucket use
-- [The bug on an external declared file's chrome name](../bugs/20261130-external-declared-run-chrome-shows-unverified-name.md),
-  which M1's tooltip check and M2's header check wait on. It carries a design decision of its own
 
 ## Impacts
 
@@ -445,8 +443,8 @@ Amended 2026-11-30; see Decision Log. (addition)
 - uniterm's header and Revoke line carry uniterm's app icon, a bitmap. Script entries may carry only SF Symbols and
   never a subtitle, so no script line can copy the look of uniterm's.
 - uniterm's lines keep their order while the drop-down is open, whatever the script changes.
-- The header names a windowless declared run by its kind and verified ID, as a run in a uniterm tab is named. Today
-  chrome names such a run by its declared name alone. See [the bug](../bugs/20261130-external-declared-run-chrome-shows-unverified-name.md).
+- The header names a windowless declared run by its kind and verified ID, as pane chrome names it: "<name>, external
+  declared file <id> (PID n)". See [the fixed bug](../bugs/20261130-external-declared-run-chrome-shows-unverified-name.md).
 
 Rationale: the menu belongs to one controller, so one header names it wherever the menu is read. A kind word on each
 row names only the kind, so two runs' menus read the same, which fails UTERM-024's rule. A windowless run has no pane
@@ -619,11 +617,6 @@ None.
 - **UTERM-024 is built before this proposal** — likelihood: medium, impact: low. This proposal amends UTERM-024's
   read gate, its `each-command` rule, and its event shape. Mitigation: the amendments are written into UTERM-024 itself,
   with a Decision Log entry there, so whoever builds UTERM-024 first builds them.
-- **The chrome-name bug's open decision may reopen how the menu names its controller** — likelihood: medium, impact:
-  medium. The menu's header and the icon's tooltip name a windowless declared run by its kind and verified ID. One of
-  the bug's options keeps "<name>, external (PID n)" for every external run, and then the header cannot both match
-  pane chrome and show the ID. Mitigation: the bug is a dependency. If its fix keeps UTERM-069's format, "How the menu
-  names its controller" reopens before M1 starts.
 - **A tinted icon reads poorly on one menu bar appearance** — likelihood: medium, impact: low. On the palette route, a
   tinted icon is a non-template image, so macOS does not adapt it, and a color can lose contrast on a light or dark bar. Mitigation:
   each name maps to a dynamic system color that uniterm redraws on an appearance change, and M1 checks both bars and
@@ -880,6 +873,9 @@ None.
 - 2026-11-30: Accepted by the user. At the user's direction, the UTERM-024 amendments in Impacts were written into
   UTERM-024, with a note on its "Palette only" decision.
 - 2026-11-30: Scheduled as M1-M2 in queue.md.
+- 2026-11-30: The chrome-name bug is fixed. The user chose that a declared file started outside uniterm reads
+  "<name>, external declared file <id> (PID n)". Removed it from Dependencies, and removed the risk that its decision
+  could reopen "How the menu names its controller". The header bullet there now quotes the format.
 
 ## References
 
