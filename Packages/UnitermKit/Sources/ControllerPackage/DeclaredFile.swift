@@ -1,4 +1,3 @@
-import CryptoKit
 import Darwin
 import Foundation
 import ScriptWire
@@ -177,191 +176,24 @@ public struct FileDeclaration: Equatable, Sendable {
   }
 }
 
-/// A private copy of one script file, made for one run.
+/// The byte-level rules of a declared script file: its size cap, its sidecar signature, and the
+/// read that signing makes.
 ///
-/// The app opens the file's resolved path without following a link, requires a regular file within
-/// the size cap, and copies it into a new folder while it hashes the bytes it copied. The copy is
-/// then read back and checked, and made read-only. The version is the SHA-256 of the whole file.
-/// Changing the source at any point cannot change what the run loads.
-///
-/// Read-only files that the user owns are no barrier to a process of the same user that means
-/// harm. The copy keeps ordinary edits out, and nothing more.
-public struct DeclaredFileSnapshot: Sendable {
+/// The command reads the file and its `.sig` once, with the invoker's own access, and sends the
+/// bytes. The app opens no path for a declared file. It hashes the bytes it receives, and verifies
+/// the signature over them, so a signature that covers other bytes never marks a file as signed.
+public enum DeclaredFileBytes {
   /// The most bytes a declared file may hold. It is a packaged file's cap.
   public static let maxBytes = ControllerDescriptor.maxFileBytes
 
-  /// The copy's name inside the run's folder.
-  public static let fileName = "script.janet"
-
-  /// The run's private folder, which holds the copy.
-  public let directory: URL
-
-  /// The SHA-256 of the whole file.
-  public let version: Data
-
-  /// The source file's name, for a title when the declaration names none.
-  public let sourceName: String
-
-  /// The sidecar signature beside the source, when one is there. It verified over the bytes of
-  /// this copy, so a signed snapshot is never signed by a signature that covers other bytes.
-  public let signature: ControllerSignature?
-
-  public var file: URL { directory.appendingPathComponent(Self.fileName) }
-
-  public var versionHex: String { version.hex }
-
-  /// Copies the file at `source` into a new folder under `runsRoot`.
-  public static func create(from source: String, in runsRoot: URL) throws -> DeclaredFileSnapshot {
-    try copy(from: source, in: runsRoot, afterCopying: nil)
-  }
-
-  /// `afterCopying` runs once the source is read and before the copy is checked. Only a test passes
-  /// one, to change the source at a known point.
-  static func copy(
-    from source: String, in runsRoot: URL, afterCopying: (() -> Void)?
-  ) throws -> DeclaredFileSnapshot {
-    guard source.hasPrefix("/") else {
-      throw ControllerPackageError.contents("the script file must be named by an absolute path")
-    }
-
-    // A path under /dev/fd names a descriptor of the process that opens it, which here is the app.
-    // It would copy whatever file the app holds open, and not the file the command meant.
-    guard source != "/dev", !source.hasPrefix("/dev/") else {
-      throw ControllerPackageError.contents(
-        "\(source) is under /dev, which names devices and descriptors and not a file uniterm can copy"
-      )
-    }
-
-    let input = try openRegularFile(source, what: "the file \(source)", limit: maxBytes)
-
-    defer { close(input) }
-
-    let directory = try ControllerSnapshot.makeRunDirectory(in: runsRoot)
-
-    do {
-      let target = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
-
-      guard target >= 0 else {
-        throw ControllerPackageError.io("cannot open the snapshot: \(errnoText())")
-      }
-
-      defer { close(target) }
-
-      let output = openat(
-        target, fileName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-
-      guard output >= 0 else {
-        throw ControllerPackageError.io("cannot write the snapshot: \(errnoText())")
-      }
-
-      var hasher = SHA256()
-      var total = 0
-      var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-
-      do {
-        defer { close(output) }
-
-        while true {
-          let count = Darwin.read(input, &buffer, buffer.count)
-
-          if count < 0, errno == EINTR { continue }
-
-          guard count >= 0 else {
-            throw ControllerPackageError.io("cannot read \(source): \(errnoText())")
-          }
-
-          if count == 0 { break }
-
-          total += count
-
-          guard total <= maxBytes else {
-            throw ControllerPackageError.contents("\(source) is over \(maxBytes) bytes")
-          }
-
-          hasher.update(data: buffer[..<count])
-
-          var offset = 0
-
-          while offset < count {
-            let written = buffer.withUnsafeBytes {
-              write(output, $0.baseAddress! + offset, count - offset)
-            }
-
-            guard written > 0 else {
-              throw ControllerPackageError.io("cannot write the snapshot: \(errnoText())")
-            }
-
-            offset += written
-          }
-        }
-
-        guard fchmod(output, 0o400) == 0 else {
-          throw ControllerPackageError.io("cannot lock the snapshot: \(errnoText())")
-        }
-      }
-
-      afterCopying?()
-
-      let version = Data(hasher.finalize())
-      let copy = try readFile(
-        at: directory.appendingPathComponent(fileName).path, what: "the snapshot",
-        limit: maxBytes)
-
-      guard Data(SHA256.hash(data: copy)) == version else {
-        throw ControllerPackageError.contents("the snapshot of \(source) does not match its source")
-      }
-
-      let signature = try readSignature(besides: source, verifying: copy)
-
-      guard fchmod(target, 0o500) == 0 else {
-        throw ControllerPackageError.io("cannot lock the snapshot: \(errnoText())")
-      }
-
-      return DeclaredFileSnapshot(
-        directory: directory, version: version,
-        sourceName: URL(fileURLWithPath: source).lastPathComponent, signature: signature)
-    } catch {
-      ControllerSnapshot.remove(directory: directory)
-
-      throw error
-    }
-  }
-
-  /// Reads the app's copy once, for the command. The bytes must hash to `version`, the one the app
-  /// verified, or nothing is returned. The command parses and runs these bytes and reads the copy
-  /// no more.
-  public static func read(at path: String, version: Data) throws -> Data {
-    let bytes = try readFile(at: path, what: "the snapshot", limit: maxBytes)
-
-    guard Data(SHA256.hash(data: bytes)) == version else {
-      throw ControllerPackageError.contents(
-        "uniterm's copy of the script file is not the version uniterm verified")
-    }
-
-    return bytes
-  }
-
-  /// Reads a script file in place, for signing: a regular file within the size cap, opened without
-  /// following a link. The caller resolves the path first.
-  public static func bytesForSigning(at path: String) throws -> Data {
-    try readFile(at: path, what: "the file \(path)", limit: maxBytes)
-  }
-
-  /// Removes the snapshot. Safe to call twice.
-  public func remove() {
-    ControllerSnapshot.remove(directory: directory)
-  }
-
-  /// Reads the `.sig` beside `source` and verifies it over `bytes`.
+  /// Reads the `.sig` beside `source`, which the caller has resolved. A file with none gives nil,
+  /// so it runs as unsigned. The file is opened as the script was: no link followed, a regular
+  /// file, and the signature's own size cap.
   ///
-  /// The file is opened as the script was: no link followed, a regular file, and the signature's own
-  /// size cap.
-  ///
-  /// A signature that is there and does not read or verify throws a file-signature error, whatever
-  /// the reason. A bad signature never leaves a file to run as an unsigned one.
-  private static func readSignature(
-    besides source: String, verifying bytes: Data
-  ) throws -> ControllerSignature? {
+  /// A signature that is there and does not read throws a file-signature error, whatever the
+  /// reason. A signature that cannot be read never leaves a file to run as an unsigned one. The
+  /// bytes are not parsed here. The app verifies them over the bytes it received.
+  public static func readSignature(besides source: String) throws -> Data? {
     let path = source + ControllerSignature.fileSuffix
     var info = stat()
 
@@ -374,20 +206,35 @@ public struct DeclaredFileSnapshot: Sendable {
     }
 
     do {
-      let signatureBytes = try readFile(
+      return try readFile(
         at: path, what: "the signature \(path)", limit: ControllerSignature.maxBytes)
-      let signature = try ControllerSignature.parse(signatureBytes)
+    } catch ControllerPackageError.contents(let text) {
+      throw ControllerPackageError.fileSignature(text)
+    } catch ControllerPackageError.io(let text) {
+      throw ControllerPackageError.fileSignature(text)
+    }
+  }
 
-      try signature.verify(bytes, as: .scriptFile)
+  /// Parses a signature the command sent and verifies it over the file bytes the app received. A
+  /// signature that does not parse or verify throws a file-signature error.
+  public static func verify(signature bytes: Data, over file: Data) throws -> ControllerSignature {
+    do {
+      let signature = try ControllerSignature.parse(bytes)
+
+      try signature.verify(file, as: .scriptFile)
 
       return signature
     } catch ControllerPackageError.signature(let text) {
       throw ControllerPackageError.fileSignature(text)
     } catch ControllerPackageError.contents(let text) {
       throw ControllerPackageError.fileSignature(text)
-    } catch ControllerPackageError.io(let text) {
-      throw ControllerPackageError.fileSignature(text)
     }
+  }
+
+  /// Reads a script file in place, for signing: a regular file within the size cap, opened without
+  /// following a link. The caller resolves the path first.
+  public static func bytesForSigning(at path: String) throws -> Data {
+    try readFile(at: path, what: "the file \(path)", limit: maxBytes)
   }
 
   private static func openRegularFile(_ path: String, what: String, limit: Int) throws -> Int32 {

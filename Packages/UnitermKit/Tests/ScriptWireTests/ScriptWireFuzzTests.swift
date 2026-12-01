@@ -36,8 +36,11 @@ final class ScriptWireFuzzTests: XCTestCase {
         ControllerBegin(entry: .janet, package: "/synthetic/package", capabilities: ["fs-read"])
       ).frame(),
       ScriptHelperMessage.fileBegin(
-        FileBegin(path: "/synthetic/tidy.janet", capabilities: ["fs-read"])
+        FileBegin(
+          path: "/synthetic/tidy.janet", name: "tidy.janet", byteCount: 40,
+          signature: Data(repeating: 0x7B, count: 64), capabilities: ["fs-read"])
       ).frame(),
+      ScriptHelperMessage.chunk(Data(repeating: 0x28, count: 40)).frame(),
       ScriptHelperMessage.undeclaredBegin(
         UndeclaredBegin(name: "synthetic.janet", capabilities: ["fs-read"])
       ).frame(),
@@ -68,9 +71,7 @@ final class ScriptWireFuzzTests: XCTestCase {
         ).frame(),
         ScriptAppMessage.controllerRefused("synthetic refusal").frame(),
         ScriptAppMessage.controllerReviewing("synthetic review notice").frame(),
-        ScriptAppMessage.fileAdmitted(
-          snapshot: "/synthetic/run/script.janet", version: Data(repeating: 0x3C, count: 32)
-        ).frame(),
+        ScriptAppMessage.fileRunAdmitted.frame(),
         ScriptAppMessage.undeclaredAdmitted.frame(),
         ScriptAppMessage.openDone.frame(),
         ScriptAppMessage.questionOnlyAdmitted.frame(),

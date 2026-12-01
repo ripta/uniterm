@@ -185,20 +185,21 @@ public enum ScriptHelperMain {
         arguments: invocation.arguments, address: address, environment: environment)
     }
 
-    let source: Data
+    let source: ScriptSource
 
     do {
-      source = try readScript(at: invocation.script)
+      source = try readSource(at: invocation.script)
     } catch {
       return fail(
         "cannot read \(invocation.script): \(error.localizedDescription)", status: Exit.noInput)
     }
 
-    switch DeclaredScript.read(source) {
-    case .declared:
+    switch DeclaredScript.read(source.bytes) {
+    case .declared(let declaration):
       return DeclaredFileCommands.run(
-        script: invocation.script, allowed: invocation.allowed, denied: denied,
-        arguments: invocation.arguments, address: address)
+        script: invocation.script, source: source, declaration: declaration,
+        allowed: invocation.allowed, denied: denied, arguments: invocation.arguments,
+        address: address)
 
     case .invalid(let text):
       return fail("\(invocation.script): \(text)", status: Exit.dataError)
@@ -234,7 +235,7 @@ public enum ScriptHelperMain {
 
     guard
       let failure = ScriptVM.run(
-        name: name, source: source, session: session, sandbox: denied, arguments: script)
+        name: name, source: source.bytes, session: session, sandbox: denied, arguments: script)
     else { return Exit.ok }
 
     return fail(
@@ -242,25 +243,36 @@ public enum ScriptHelperMain {
       status: failure.kind == .interrupted ? Exit.interrupted : Exit.scriptFailed)
   }
 
-  /// Reads an undeclared script until end of file. A pipe, such as process substitution names, has
-  /// no size to ask for up front, so the read cannot be one whole-file call. It stops past the
-  /// same cap a declared file has.
+  /// Reads a script's text. See `readSource`.
   static func readScript(at path: String) throws -> Data {
+    try readSource(at: path).bytes
+  }
+
+  /// Reads a script until end of file, once. A pipe, such as process substitution names, has no
+  /// size to ask for up front, so the read cannot be one whole-file call. It stops past the same
+  /// cap a declared file has, on every read.
+  ///
+  /// The kind of file is asked of the descriptor that was read, never of the path again, so a
+  /// path swapped after the read cannot change what was learned. A declared file that turns out
+  /// not to be a regular file is refused from this answer.
+  static func readSource(at path: String) throws -> ScriptSource {
     let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
 
     defer { try? handle.close() }
 
+    var info = stat()
+    let isRegularFile = fstat(handle.fileDescriptor, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
     var data = Data()
 
     while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty {
       data.append(chunk)
 
-      if data.count > DeclaredFileSnapshot.maxBytes {
-        throw ScriptReadError.tooLarge(DeclaredFileSnapshot.maxBytes)
+      if data.count > DeclaredFileBytes.maxBytes {
+        throw ScriptReadError.tooLarge(DeclaredFileBytes.maxBytes)
       }
     }
 
-    return data
+    return ScriptSource(bytes: data, isRegularFile: isRegularFile)
   }
 
   #if DEBUG
@@ -459,7 +471,14 @@ public enum ScriptHelperMain {
   }
 }
 
-/// Why an undeclared script could not be read.
+/// What one read of a script gave: its bytes, and whether the descriptor they came from is a
+/// regular file.
+struct ScriptSource {
+  let bytes: Data
+  let isRegularFile: Bool
+}
+
+/// Why a script could not be read.
 enum ScriptReadError: LocalizedError {
   case tooLarge(Int)
 

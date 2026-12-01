@@ -384,8 +384,8 @@ public struct ControllerRun: Sendable, Equatable {
   public let window: UInt64?
   public let pane: NodeID?
 
-  /// The run's private snapshot.
-  public let snapshot: URL
+  /// The run's private snapshot. A declared script file and a direct client have none.
+  public let snapshot: URL?
 
   /// True for a program that talks to the socket directly. Nothing verifies the code it runs.
   public internal(set) var isDirectClient = false

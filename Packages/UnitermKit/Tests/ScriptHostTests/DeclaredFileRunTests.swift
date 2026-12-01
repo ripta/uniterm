@@ -1,6 +1,7 @@
 import ControllerPackage
 import ControllerTestSupport
 import ControllerTrust
+import CryptoKit
 import Darwin
 import Foundation
 import PaneModel
@@ -176,7 +177,7 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(review.requested, [.paneControl, .clipboardRead])
     XCTAssertEqual(started.output.text, "", "the file ran before the review was answered")
     XCTAssertTrue(started.process.isRunning)
-    XCTAssertEqual(runFolders.count, 1, "the file was not snapshotted")
+    XCTAssertTrue(runFolders.isEmpty, "a declared file wrote a copy while it waited")
 
     let failure = await host.decideReview(review.id, .allowOnce)
 
@@ -184,7 +185,7 @@ final class DeclaredFileRunTests: XCTestCase {
     expect(await waitUntil { !started.process.isRunning }, "the file never ran")
     XCTAssertEqual(try started.process.exitStatus(), .exited(0), started.errors.text)
     XCTAssertEqual(started.output.text, "ran\n")
-    expect(await waitUntil { self.runFolders.isEmpty }, "the snapshot outlived its run")
+    XCTAssertTrue(runFolders.isEmpty, "a declared file wrote a copy")
   }
 
   /// Catches a review that titles a file by something other than its declared name, and an
@@ -297,9 +298,9 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(host.controllerReviews.count, 0, "the review stayed up")
   }
 
-  /// Catches a command that runs the file at its path and not the copy the app made. The file is
+  /// Catches a command that runs the file at its path and not the bytes it sent. The file is
   /// rewritten while the review waits, and the run still prints what the reviewed bytes print.
-  func testTheCommandRunsTheSnapshotAndAnEditAfterReviewChangesNothing() async throws {
+  func testTheCommandRunsTheBytesItSentAndAnEditAfterReviewChangesNothing() async throws {
     reviewAnswer = nil
 
     let file = try declared(#"(print "reviewed")"#)
@@ -318,6 +319,44 @@ final class DeclaredFileRunTests: XCTestCase {
     await host.decideReview(review.id, .allowForSession)
     expect(await waitUntil { !started.process.isRunning }, "the file never ran")
     XCTAssertEqual(started.output.text, "reviewed\n")
+  }
+
+  /// Catches a version that is not the SHA-256 of the whole file, which would orphan every earlier
+  /// approval, and a version taken from anything the command said. The digest here was computed
+  /// outside the code under test, over the exact text the command reads and sends.
+  func testTheVersionIsTheSHA256OfTheWholeFileAsEarlierApprovalsKeyIt() async throws {
+    reviewAnswer = nil
+
+    let file = try source(
+      "(declare-permissions {:kind :pane-control})\n(print :ran)\n", named: "digest")
+    let started = try start(file)
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review was queued")
+
+    let review = try XCTUnwrap(host.controllerReviews.first)
+
+    XCTAssertEqual(
+      review.identity.version, "687547e1c963f8097c23ed1982b20f9293fcd6430656017ad3a78af1c477b4a9")
+  }
+
+  /// Catches a script read from a pipe that stops running. A script with no declaration is routed
+  /// from the bytes the command read, and it never needed a file to name. `/dev/stdin` stands for
+  /// the process substitution a shell hands the command.
+  func testAnUndeclaredScriptReadFromAPipeStillRuns() async throws {
+    let input = Pipe()
+
+    try input.fileHandleForWriting.write(contentsOf: Data("(print :piped)\n".utf8))
+    try input.fileHandleForWriting.close()
+
+    let started = try start(URL(fileURLWithPath: "/dev/stdin"), input: input)
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !started.process.isRunning }, "the piped script never ran")
+    XCTAssertEqual(try started.process.exitStatus(), .exited(0), started.errors.text)
+    XCTAssertEqual(started.output.text, "piped\n")
   }
 
   /// Catches a remembered version that asks again for the same bytes, and one that covers an edit.
@@ -410,7 +449,7 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertTrue(refused.standardError.contains("cannot declare ffi"), refused.standardError)
 
     XCTAssertTrue(seenReviews.isEmpty)
-    expect(await waitUntil { self.runFolders.isEmpty }, "a refused file left its snapshot")
+    XCTAssertTrue(runFolders.isEmpty, "a refused file wrote a copy")
   }
 
   /// Catches a misspelled declaration form that runs as if nothing was wrong. The binding exists
@@ -719,7 +758,7 @@ final class DeclaredFileRunTests: XCTestCase {
     }
 
     XCTAssertEqual(seenReviews.count, 1, "a refused signature reached a review")
-    expect(await waitUntil { self.runFolders.isEmpty }, "a refused file left its snapshot")
+    XCTAssertTrue(runFolders.isEmpty, "a refused file wrote a copy")
   }
 
   /// Catches a signed file with no `:id` that reaches a review. The signature would have nothing to
@@ -742,7 +781,7 @@ final class DeclaredFileRunTests: XCTestCase {
     }
 
     XCTAssertTrue(seenReviews.isEmpty)
-    expect(await waitUntil { self.runFolders.isEmpty }, "a refused file left its snapshot")
+    XCTAssertTrue(runFolders.isEmpty, "a refused file wrote a copy")
   }
 
   /// Catches an undeclared file that reads its `.sig`. In unsafe mode one runs after its own
@@ -1216,7 +1255,7 @@ final class DeclaredFileRunTests: XCTestCase {
 
   /// Catches an input file the command accepts when it should not, or one that reaches the sheet.
   /// Each refusal comes from the command before the declaration is sent, so no sheet is queued, no
-  /// run starts, and the app's copy of the script is removed.
+  /// run starts, and nothing is written under the runs root.
   func testTheCommandRefusesABadInputBeforeAnySheet() async throws {
     let file = try presenter("")
     let good = try deck()
@@ -1247,13 +1286,12 @@ final class DeclaredFileRunTests: XCTestCase {
 
     XCTAssertEqual(seenReviews.count, 0, "a refused input reached a sheet")
     XCTAssertEqual(seenRuns.count, 0)
-    expect(await waitUntil { self.runFolders.isEmpty }, "a refused run left a copy")
+    XCTAssertTrue(runFolders.isEmpty, "a refused run wrote a copy")
   }
 
   /// Catches a file with no mark taking an argument as its input, and a marked file running
-  /// without one. The command reads the mark from the app's copy, never from its own first read.
-  /// A test cannot change the file between the two reads, so this pins the decision's source and
-  /// not the race.
+  /// without one. The command reads the mark from the bytes of its one read, which it also sends.
+  /// A test cannot change the file mid-read, so this pins where the mark is read and not the race.
   func testAFileWithNoMarkTakesNoInputAndAMarkedFileNeedsOne() async throws {
     let file = try presenter("")
     let before = try await run(file, arguments: [])

@@ -60,10 +60,14 @@ public struct ScriptRetiredNames: Equatable, Sendable {
   /// The names this build retired. A program's window, pane, and tab numbers are gone, and so is
   /// the target that picked the nearest pane when its call arrived. A program names a place by an
   /// identity it was given, which it finds with a query. A file's declaration now carries the
-  /// folder of its input file, so the message that carried none took a new tag.
+  /// folder of its input file, so the message that carried none took a new tag. A script file's
+  /// begin now announces the bytes the command sends, so the begin that named only a path took a new
+  /// tag, and the app's answer that named a copy of the file is gone.
   public static let current = ScriptRetiredNames(
     messages: [
-      Message(sender: .helper, tag: 12, name: "file declaration with no input folder field")
+      Message(sender: .helper, tag: 12, name: "file declaration with no input folder field"),
+      Message(sender: .helper, tag: 11, name: "file begin that names a path for the app to read"),
+      Message(sender: .app, tag: 10, name: "file admitted with a copy of the file"),
     ],
     calls: [Call(tag: 3, name: "list-panes with a window number")],
     targets: [

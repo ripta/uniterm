@@ -234,33 +234,94 @@ final class ScriptSession: @unchecked Sendable {
     }
   }
 
-  /// Connects and asks the app to admit a declared script file. The app authenticates this process,
-  /// reads and copies the file itself, and answers with the copy's path and the SHA-256 of the whole
-  /// file, or with a refusal, which throws `ScriptSessionError.failed`. The run is not admitted
-  /// yet. The caller reads the copy, then reports what it declares with `declare`.
-  static func openFile(path: String, begin: FileBegin) throws -> (
-    session: ScriptSession, snapshot: String, version: Data
-  ) {
+  /// Connects and sends a declared script file: the begin, then the bytes the command read, in
+  /// chunks. The app authenticates this process before it reads a chunk, and it never opens a path
+  /// for the file. Nothing is answered yet. The caller reports what the file declares with
+  /// `declare`, which waits for the app's decision.
+  ///
+  /// The app may refuse while the bytes are still going. It writes its reason and closes, so a send
+  /// that fails reads the reason first, and the refusal throws `ScriptSessionError.failed` in
+  /// place of a closed-connection error.
+  static func openFile(
+    path: String, begin: FileBegin, bytes: Data, stallLimit: TimeInterval = fileSendStallLimit
+  ) throws -> ScriptSession {
     let session = try connect(path: path)
 
     do {
-      try session.socket.send(ScriptHelperMessage.fileBegin(begin).frame())
+      try session.sendFile(begin: begin, bytes: bytes, stallLimit: stallLimit)
 
-      switch try session.readMessage() {
-      case .fileAdmitted(let snapshot, let version):
-        return (session, snapshot, version)
-
-      case .controllerRefused(let text):
-        throw ScriptSessionError.failed(.refused, text)
-
-      default:
-        throw WireError.badValue("the app answered a file run with something else")
-      }
+      return session
     } catch {
       session.close()
 
       throw error
     }
+  }
+
+  /// How long one write of the script's bytes may make no progress before the command gives up.
+  /// It is longer than the app's own deadline from begin to declaration, so the app's refusal
+  /// comes first whenever the app is able to give one.
+  static let fileSendStallLimit: TimeInterval = 30
+
+  /// What the command says when the app stops reading and says nothing.
+  static let appStoppedReadingText =
+    "uniterm stopped reading the script file and did not say why, so the run was not started."
+
+  private func sendFile(begin: FileBegin, bytes: Data, stallLimit: TimeInterval) throws {
+    var timeout = timeval(
+      tv_sec: Int(stallLimit.rounded(.down)),
+      tv_usec: Int32((stallLimit - stallLimit.rounded(.down)) * 1_000_000))
+    let size = socklen_t(MemoryLayout<timeval>.size)
+
+    _ = setsockopt(socket.rawDescriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout, size)
+
+    defer {
+      var none = timeval()
+
+      _ = setsockopt(socket.rawDescriptor, SOL_SOCKET, SO_SNDTIMEO, &none, size)
+    }
+
+    do {
+      try socket.send(ScriptHelperMessage.fileBegin(begin).frame())
+
+      var offset = 0
+
+      while offset < bytes.count {
+        let end = min(offset + ScriptProtocol.maxChunkBytes, bytes.count)
+
+        try socket.send(ScriptHelperMessage.chunk(Data(bytes[offset..<end])).frame())
+        offset = end
+      }
+    } catch {
+      let outcome = refusalWaiting(or: error, wait: min(stallLimit, 2))
+
+      if case WireError.io(let code) = error, code == EAGAIN || code == EWOULDBLOCK,
+        case WireError.io = outcome
+      {
+        throw ScriptSessionError.failed(.failed, Self.appStoppedReadingText)
+      }
+
+      throw outcome
+    }
+  }
+
+  /// What a failed send means. The app writes its refusal and then closes, so the reason may be
+  /// waiting to be read. The wait is bounded, so a connection that failed for another reason
+  /// reports its own error.
+  private func refusalWaiting(or error: any Error, wait: TimeInterval = 2) -> any Error {
+    var descriptor = pollfd(fd: socket.rawDescriptor, events: Int16(POLLIN), revents: 0)
+
+    while poll(&descriptor, 1, Int32(wait * 1000)) > 0, descriptor.revents & Int16(POLLIN) != 0 {
+      guard let message = try? readMessage() else { return error }
+
+      switch message {
+      case .controllerRefused(let text): return ScriptSessionError.failed(.refused, text)
+      case .controllerReviewing: continue
+      default: return error
+      }
+    }
+
+    return error
   }
 
   /// Reports what the file declares, and waits for the app's decision. A run whose powers wait for
@@ -271,14 +332,18 @@ final class ScriptSession: @unchecked Sendable {
     _ json: String, inputFolder: String? = nil,
     onReview: (String) -> Void = { FileHandle.standardError.write(Data("uniterm: \($0)\n".utf8)) }
   ) throws {
-    try socket.send(
-      ScriptHelperMessage.fileDeclaration(json, inputFolder: inputFolder).frame())
+    do {
+      try socket.send(
+        ScriptHelperMessage.fileDeclaration(json, inputFolder: inputFolder).frame())
+    } catch {
+      throw refusalWaiting(or: error)
+    }
 
     var told = false
 
     while true {
       switch try readMessage() {
-      case .controllerAdmitted:
+      case .fileRunAdmitted:
         return
 
       case .controllerRefused(let text):

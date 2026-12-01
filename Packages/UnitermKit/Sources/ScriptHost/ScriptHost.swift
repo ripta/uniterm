@@ -196,10 +196,11 @@ public final class ScriptHost {
   /// Verified runs that wait for the user's startup review, by connection.
   var waitingAdmissions: [UInt64: WaitingAdmission] = [:]
 
-  /// Declared files whose copy the app made and whose declaration has not come, by connection.
+  /// Declared files whose begin the app took and whose declaration has not come, by connection.
   var pendingDeclarations: [UInt64: PendingDeclaration] = [:]
 
-  /// How long the command has to report a declaration once the app has answered its file begin.
+  /// How long the command has, from its file begin, to send the script's bytes and report what the
+  /// file declares.
   var fileDeclarationTimeout: TimeInterval = ScriptListener.declarationTimeout
 
   /// The command processes that have begun a session, admitted or not, and the REPL helpers that
@@ -417,8 +418,8 @@ public final class ScriptHost {
       bindConnection(connection)
       beginFile(connection, request)
 
-    case .fileDeclared(let connection, let json, let inputFolder):
-      receiveDeclaration(connection, json: json, inputFolder: inputFolder)
+    case .fileDeclared(let connection, let json, let inputFolder, let file):
+      receiveDeclaration(connection, json: json, inputFolder: inputFolder, file: file)
 
     case .undeclaredBegun(let connection, let request):
       begin(connection, .undeclared(request))

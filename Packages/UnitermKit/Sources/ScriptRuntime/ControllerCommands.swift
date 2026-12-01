@@ -266,7 +266,7 @@ enum ControllerCommands {
 
     do {
       let key = try keys.key(named: keyName)
-      let bytes = try DeclaredFileSnapshot.bytesForSigning(at: resolved)
+      let bytes = try DeclaredFileBytes.bytesForSigning(at: resolved)
       let declaration: FileDeclaration
 
       switch DeclaredScript.read(bytes) {

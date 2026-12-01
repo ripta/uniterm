@@ -115,6 +115,40 @@ enum ScriptFixtures {
     return peer
   }
 
+  /// A file begin for `bytes`, as the command builds it. `path` is the resolved path the command
+  /// claims, and the app opens nothing at it.
+  static func fileBegin(
+    path: String = "/synthetic/script.janet", bytes: Data, signature: Data? = nil,
+    capabilities: [String] = []
+  ) -> FileBegin {
+    FileBegin(
+      path: path, name: URL(fileURLWithPath: path).lastPathComponent, byteCount: bytes.count,
+      signature: signature, capabilities: capabilities)
+  }
+
+  /// Sends a file begin and then `bytes` in chunks, as the command does. The declaration is the
+  /// caller's to send.
+  static func sendFile(
+    _ peer: FramedSocket, path: String = "/synthetic/script.janet", bytes: Data,
+    signature: Data? = nil, capabilities: [String] = [],
+    chunkSize: Int = ScriptProtocol.maxChunkBytes
+  ) throws {
+    try peer.send(
+      ScriptHelperMessage.fileBegin(
+        fileBegin(path: path, bytes: bytes, signature: signature, capabilities: capabilities)
+      )
+      .frame())
+
+    var offset = 0
+
+    while offset < bytes.count {
+      let end = min(offset + chunkSize, bytes.count)
+
+      try peer.send(ScriptHelperMessage.chunk(Data(bytes[offset..<end])).frame())
+      offset = end
+    }
+  }
+
   /// Reads the app's next message off the main actor, since the read blocks.
   static func readMessage(_ peer: FramedSocket) async throws -> ScriptAppMessage {
     try await Task.detached {

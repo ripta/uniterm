@@ -44,6 +44,11 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
   let socket: FramedSocket
   let slots = DispatchSemaphore(value: maxInFlight)
 
+  /// Holds the reader back from a stream's chunks until the host has authenticated the peer. The
+  /// reader waits on it after a begin that announces bytes, and a close wakes it.
+  private let chunkGate = DispatchSemaphore(value: 0)
+  private var chunksAllowed = false
+
   private let writer: DispatchQueue
   private let lock = NSLock()
   private let onOverflow: @Sendable (ScriptConnection) -> Void
@@ -126,6 +131,27 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
     return closed
   }
 
+  /// Lets the reader go on to the chunks of the stream the connection began. The host calls it only
+  /// once the peer is the bundled command, and the begin passed its checks.
+  func allowChunks() {
+    lock.lock()
+    chunksAllowed = true
+    lock.unlock()
+
+    chunkGate.signal()
+  }
+
+  /// Waits until the host allows the chunks, and returns true. Returns false when the connection
+  /// closed first, which is how a refusal reaches the reader with its chunks unread.
+  func awaitChunkPermission() -> Bool {
+    chunkGate.wait()
+
+    lock.lock()
+    defer { lock.unlock() }
+
+    return chunksAllowed && !closed
+  }
+
   /// Answers a call. Safe from any thread, and never blocks the caller.
   public func reply(id: UInt32, result: ScriptResult) {
     slots.signal()
@@ -200,5 +226,7 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
     for _ in 0..<Self.maxInFlight {
       slots.signal()
     }
+
+    chunkGate.signal()
   }
 }

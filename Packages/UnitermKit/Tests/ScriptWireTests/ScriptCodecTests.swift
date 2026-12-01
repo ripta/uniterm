@@ -113,9 +113,16 @@ final class ScriptCodecTests: XCTestCase {
       .controllerBegin(
         ControllerBegin(
           entry: .native, package: "/tmp/caf\u{00E9}", capabilities: ["fs-read", "net-connect"])),
-      .fileBegin(FileBegin(path: "/Users/synthetic/tidy.janet")),
+      .fileBegin(FileBegin(path: "/Users/synthetic/tidy.janet", name: "tidy.janet", byteCount: 1)),
       .fileBegin(
-        FileBegin(path: "/tmp/caf\u{00E9}.janet", capabilities: ["fs-read", "net-connect"])),
+        FileBegin(
+          path: "/tmp/caf\u{00E9}.janet", name: "caf\u{00E9}.janet", byteCount: 32 * 1024 * 1024,
+          signature: Data(repeating: 0x7B, count: ScriptProtocol.maxSignatureBytes),
+          capabilities: ["fs-read", "net-connect"])),
+      .fileBegin(
+        FileBegin(path: "/tmp/signed.janet", name: "signed.janet", byteCount: 9, signature: Data())),
+      .chunk(Data([0])),
+      .chunk(Data(repeating: 0xC3, count: ScriptProtocol.maxChunkBytes)),
       .fileDeclaration(#"{"permissions":[{"kind":"pane-control"}]}"#, inputFolder: nil),
       .fileDeclaration(
         #"{"permissions":[{"kind":"input-file"}]}"#, inputFolder: "/Users/synthetic/talks"),
@@ -159,8 +166,7 @@ final class ScriptCodecTests: XCTestCase {
         snapshot: "/tmp/run.synthetic", version: Data(repeating: 0xA5, count: 32)),
       .controllerRefused("synthetic refusal"),
       .controllerReviewing("synthetic review notice"),
-      .fileAdmitted(
-        snapshot: "/tmp/run.synthetic/script.janet", version: Data(repeating: 0x5A, count: 32)),
+      .fileRunAdmitted,
       .undeclaredAdmitted,
       .openDone,
       .questionOnlyAdmitted,
@@ -853,15 +859,59 @@ extension ScriptCodecTests {
     XCTAssertEqual(text.utf8.count, limit)
   }
 
-  /// Catches a file begin whose capability count passes the bound, whose path passes the path
-  /// limit, or that carries trailing bytes, being read.
+  /// Catches a file begin whose capability count, path, name, or signature passes its bound, whose
+  /// signature flag is unknown, or that carries trailing bytes, being read.
   func testFileBeginBoundsAreRefusedWhenDecoded() {
-    var many = ByteWriter()
+    func begin(
+      path: String = "/tmp/a.janet", nameBytes: Int = 1,
+      signature: (flag: UInt8, count: Int)? = nil,
+      capabilities: UInt8 = 0, trailing: Bool = false
+    ) -> Data {
+      var body = ByteWriter()
 
-    many.put(string: "/tmp/a.janet", limit: ScriptProtocol.maxDirectoryBytes)
-    many.put(UInt8(ControllerBegin.maxCapabilities + 1))
+      body.put(string: path, limit: ScriptProtocol.maxDirectoryBytes)
+      body.put(UInt16(nameBytes))
+      body.put(raw: Data(repeating: 0x61, count: nameBytes))
+      body.put(UInt32(5))
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 11, body: many.bytes))
+      if let signature {
+        body.put(signature.flag)
+
+        if signature.flag == 1 {
+          body.put(UInt16(signature.count))
+          body.put(raw: Data(repeating: 0x7B, count: signature.count))
+        }
+      } else {
+        body.put(UInt8(0))
+      }
+
+      body.put(capabilities)
+
+      if trailing { body.put(UInt8(0)) }
+
+      return body.bytes
+    }
+
+    XCTAssertNoThrow(try ScriptHelperMessage.decode(type: 19, body: begin()))
+    XCTAssertNoThrow(
+      try ScriptHelperMessage.decode(
+        type: 19,
+        body: begin(
+          nameBytes: ScriptProtocol.maxFileNameBytes,
+          signature: (1, ScriptProtocol.maxSignatureBytes))))
+
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(
+        type: 19, body: begin(capabilities: UInt8(ControllerBegin.maxCapabilities + 1))))
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(
+        type: 19, body: begin(nameBytes: ScriptProtocol.maxFileNameBytes + 1)))
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(
+        type: 19, body: begin(signature: (1, ScriptProtocol.maxSignatureBytes + 1))))
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(type: 19, body: begin(signature: (2, 0))))
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 19, body: begin(trailing: true)))
 
     var long = ByteWriter()
 
@@ -869,15 +919,31 @@ extension ScriptCodecTests {
     long.put(raw: Data(repeating: 0x61, count: ScriptProtocol.maxDirectoryBytes + 1))
     long.put(UInt8(0))
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 11, body: long.bytes))
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 19, body: long.bytes))
+  }
 
-    var trailing = ByteWriter()
+  /// Catches a signature too long for its bound being cut by the encoder. A cut signature would
+  /// still parse as shorter bytes, so the frame carries the true length and the reader refuses it.
+  func testASignatureOverTheBoundIsNeverCutByTheEncoder() {
+    let begin = FileBegin(
+      path: "/tmp/a.janet", name: "a.janet", byteCount: 5,
+      signature: Data(repeating: 0x7B, count: ScriptProtocol.maxSignatureBytes + 1))
+    let frame = ScriptHelperMessage.fileBegin(begin).frame()
 
-    trailing.put(string: "/tmp/a.janet", limit: ScriptProtocol.maxDirectoryBytes)
-    trailing.put(UInt8(0))
-    trailing.put(UInt8(0))
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(type: 19, body: Data(frame.dropFirst(FrameHeader.size))))
+  }
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 11, body: trailing.bytes))
+  /// Catches a chunk that is empty or past its bound being read. An empty chunk would let a peer
+  /// hold a reader with frames that make no progress, and the bound is checked before the body is
+  /// allocated.
+  func testAChunkIsOneToItsBoundInBytes() {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 20, body: Data()))
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(
+        type: 20, body: Data(repeating: 1, count: ScriptProtocol.maxChunkBytes + 1)))
+    XCTAssertEqual(ScriptHelperMessage.bodyLimit(type: 20), ScriptProtocol.maxChunkBytes)
+    XCTAssertEqual(ScriptHelperMessage.bodyLimit(type: 19), ScriptProtocol.maxControlBody)
   }
 
   /// Catches an undeclared begin whose name or capabilities pass their bounds, or that carries
@@ -913,15 +979,20 @@ extension ScriptCodecTests {
     XCTAssertThrowsError(try ScriptAppMessage.decode(type: 11, body: admitted.bytes))
   }
 
-  /// Catches a file's version that is not a SHA-256 being read as an admission.
-  func testAFileAdmissionRefusesAVersionOfTheWrongSize() {
-    for size in [0, 31, 33] {
-      var body = ByteWriter()
+  /// Catches an older command's file begin, which names a path for the app to read, being read
+  /// under the new layout, and an older app's admission that names a copy being read by a newer
+  /// command. Each tag is retired and named, so the user is told to rebuild or update.
+  func testTheOldFileBeginAndAdmissionTagsAreRefusedByName() {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 11, body: Data([0, 0, 0, 0]))) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
 
-      body.put(string: "/tmp/run/script.janet", limit: ScriptProtocol.maxDirectoryBytes)
-      body.put(raw: Data(repeating: 1, count: size))
+      XCTAssertTrue(text.contains("file begin that names a path for the app to read"), text)
+    }
 
-      XCTAssertThrowsError(try ScriptAppMessage.decode(type: 10, body: body.bytes), "\(size)")
+    XCTAssertThrowsError(try ScriptAppMessage.decode(type: 10, body: Data())) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(text.contains("file admitted with a copy of the file"), text)
     }
   }
 

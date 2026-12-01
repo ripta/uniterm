@@ -15,18 +15,26 @@ struct ProcessSessionKey: Hashable, Sendable {
   let version: Int32
 }
 
-/// What a script file's copy and a declaration make together: the thing the user reviews and the
-/// run is bound to.
+/// What a script file's bytes and a declaration make together: the thing the user reviews and the
+/// run is bound to. The app holds no copy of the file. The command runs the bytes it sent.
 struct FileRunArtifact: Sendable {
-  let snapshot: DeclaredFileSnapshot
+  /// The SHA-256 of the bytes the app received.
+  let version: Data
+
+  /// The file's name from its begin, for a title when the declaration names none.
+  let sourceName: String
+
+  /// The signature that verified over the received bytes, when the file came with one.
+  let signature: ControllerSignature?
+
   let declaration: FileDeclaration
   let identity: ControllerIdentity
 
   /// The name the review shows: the declared name, else the file's name.
   let name: String
 
-  /// What the file is a version of: its declared ID, or else its absolute path. A version
-  /// approval stores it to find the file's older versions. It decides no coverage.
+  /// What the file is a version of: its declared ID, or else the path the command claimed. A
+  /// version approval stores it to find the file's older versions. It decides no coverage.
   let versionOf: String
 }
 
@@ -62,8 +70,8 @@ struct DirectClient: Sendable, Equatable {
 }
 
 /// What an admitted run was verified from. A package is the descriptor and its files. A script
-/// file is its one copy and the declaration the command read from it. A direct client is only
-/// what the kernel says about its process.
+/// file is the bytes the app received and the declaration the command read from them. A direct
+/// client is only what the kernel says about its process.
 enum RunArtifact: Sendable {
   case package(ControllerSnapshot)
   case file(FileRunArtifact)
@@ -100,31 +108,29 @@ enum RunArtifact: Sendable {
     }
   }
 
-  /// The run's private folder.
-  var directory: URL {
+  /// The run's private folder. A script file and a direct client have none, since the app wrote
+  /// nothing for either.
+  var directory: URL? {
     switch self {
     case .package(let snapshot): return snapshot.directory
-    case .file(let file): return file.snapshot.directory
-    case .direct(let client): return URL(fileURLWithPath: client.path ?? "/")
+    case .file, .direct: return nil
     }
   }
 
-  /// Removes what the app made for the run. A direct client has nothing of its own, so its
-  /// executable is never touched.
+  /// Removes what the app made for the run. A script file and a direct client have nothing of the
+  /// app's, so a direct client's executable is never touched.
   func remove() {
     switch self {
     case .package(let snapshot): snapshot.remove()
-    case .file(let file): file.snapshot.remove()
-    case .direct: break
+    case .file, .direct: break
     }
   }
 }
 
-/// A declared file the app copied and is waiting to hear about. The deadline refuses a command
-/// that never reports.
+/// A declared file whose begin the app took and whose declaration has not come. The one deadline
+/// runs from the begin to the declaration, and refuses a command that stalls anywhere between.
 struct PendingDeclaration {
   let request: FileBegin
-  let snapshot: DeclaredFileSnapshot
   let deadline: Task<Void, Never>
 }
 
@@ -195,8 +201,11 @@ extension ScriptHost {
 
   // MARK: Admission
 
-  /// Starts the admission of a declared file. The app authenticates the command, and only then
-  /// reads the file. Nothing the connection sends is answered until the run is admitted.
+  /// Starts the admission of a declared file. The app authenticates the command first. The reader
+  /// takes no chunk until `allowChunks`, so a peer that is not the command is refused with its
+  /// bytes unread. Nothing the connection sends is answered until the run is admitted.
+  ///
+  /// The deadline starts here, so it covers the authentication, the stream, and the declaration.
   func beginFile(_ connection: ScriptConnection, _ request: FileBegin) {
     guard let settings = controllerSettings else {
       return refuseController(connection, "This uniterm does not run declared script files.")
@@ -210,70 +219,18 @@ extension ScriptHost {
       return refuseController(connection, "The script file must be named by an absolute path.")
     }
 
+    guard request.byteCount > 0 else {
+      return refuseController(connection, "uniterm refused the script file: it holds no bytes.")
+    }
+
+    guard request.byteCount <= DeclaredFileBytes.maxBytes else {
+      return refuseController(
+        connection,
+        "uniterm refused the script file: it is \(request.byteCount) bytes, over the "
+          + "\(DeclaredFileBytes.maxBytes) a declared file may hold.")
+    }
+
     controllerAdmissions.insert(connection.id)
-
-    Task { @MainActor [weak self] in
-      let outcome = await Task.detached {
-        Self.snapshotFile(request, token: token, settings: settings)
-      }.value
-
-      self?.fileSnapshotted(connection, request, outcome: outcome)
-    }
-  }
-
-  /// Reads the file off the main actor. The peer is authenticated first, so a program that is not
-  /// the bundled command never has a file read or copied for it.
-  nonisolated static func snapshotFile(
-    _ request: FileBegin, token: AuditToken, settings: ControllerSettings
-  ) -> Result<DeclaredFileSnapshot, FileRefusal> {
-    if let refusal = settings.helper.refusal(forPeer: token) { return .failure(.init(refusal)) }
-
-    do {
-      return .success(
-        try DeclaredFileSnapshot.create(from: request.path, in: settings.runsRoot))
-    } catch {
-      return .failure(.init("uniterm refused the script file: \(error)"))
-    }
-  }
-
-  struct FileRefusal: Error, Sendable {
-    let text: String
-
-    init(_ text: String) {
-      self.text = text
-    }
-  }
-
-  private func fileSnapshotted(
-    _ connection: ScriptConnection, _ request: FileBegin,
-    outcome: Result<DeclaredFileSnapshot, FileRefusal>
-  ) {
-    let snapshot: DeclaredFileSnapshot
-
-    switch outcome {
-    case .failure(let refusal):
-      controllerAdmissions.remove(connection.id)
-
-      return refuseController(connection, refusal.text)
-
-    case .success(let made):
-      snapshot = made
-    }
-
-    guard admissionStillWanted(connection) else {
-      controllerAdmissions.remove(connection.id)
-      snapshot.remove()
-
-      return refuseController(connection, "The program that asked for the run is gone.")
-    }
-
-    guard claimAfterFullCheck(connection) else {
-      controllerAdmissions.remove(connection.id)
-      snapshot.remove()
-      onRefusal(.secondSession)
-
-      return refuseController(connection, Self.secondSessionText)
-    }
 
     let wait = fileDeclarationTimeout
     let deadline = Task { @MainActor [weak self] in
@@ -284,9 +241,38 @@ extension ScriptHost {
       self?.declarationTimedOut(connection.id)
     }
 
-    pendingDeclarations[connection.id] = PendingDeclaration(
-      request: request, snapshot: snapshot, deadline: deadline)
-    connection.send(.fileAdmitted(snapshot: snapshot.file.path, version: snapshot.version))
+    pendingDeclarations[connection.id] = PendingDeclaration(request: request, deadline: deadline)
+
+    Task { @MainActor [weak self] in
+      let refusal = await Task.detached { settings.helper.refusal(forPeer: token) }.value
+
+      self?.fileAuthenticated(connection, refusal: refusal)
+    }
+  }
+
+  private func fileAuthenticated(_ connection: ScriptConnection, refusal: String?) {
+    guard pendingDeclarations[connection.id] != nil else { return }
+
+    if let refusal {
+      dropPendingDeclaration(connection.id)
+
+      return refuseController(connection, refusal)
+    }
+
+    guard admissionStillWanted(connection) else {
+      dropPendingDeclaration(connection.id)
+
+      return refuseController(connection, "The program that asked for the run is gone.")
+    }
+
+    guard claimAfterFullCheck(connection) else {
+      dropPendingDeclaration(connection.id)
+      onRefusal(.secondSession)
+
+      return refuseController(connection, Self.secondSessionText)
+    }
+
+    connection.allowChunks()
   }
 
   private func declarationTimedOut(_ id: UInt64) {
@@ -295,15 +281,16 @@ extension ScriptHost {
     }
 
     dropPendingDeclaration(
-      id, refusal: "The uniterm command did not report what the script file declares in time.")
+      id,
+      refusal:
+        "The uniterm command did not send the script file and report what it declares in time.")
   }
 
-  /// Ends a file that waits for its declaration, and removes its copy.
+  /// Ends a file that waits for its bytes or its declaration. Whatever was received goes with it.
   func dropPendingDeclaration(_ id: UInt64, refusal: String? = nil) {
     guard let pending = pendingDeclarations.removeValue(forKey: id) else { return }
 
     pending.deadline.cancel()
-    pending.snapshot.remove()
     controllerAdmissions.remove(id)
 
     if let refusal, let connection = listener.findConnection(id), !connection.isClosed {
@@ -312,8 +299,12 @@ extension ScriptHost {
   }
 
   /// Reads the declaration the command reported, with the strict reader, and goes on to trust and
-  /// review. The command's claim is believed no further than that reading.
-  func receiveDeclaration(_ connection: ScriptConnection, json: String, inputFolder: String?) {
+  /// review. The command's claim is believed no further than that reading. The version is the
+  /// SHA-256 the reader took over the bytes it received, and a signature is verified over those
+  /// bytes.
+  func receiveDeclaration(
+    _ connection: ScriptConnection, json: String, inputFolder: String?, file: ReceivedFile
+  ) {
     guard let settings = controllerSettings,
       let pending = pendingDeclarations.removeValue(forKey: connection.id)
     else { return connection.close() }
@@ -326,7 +317,6 @@ extension ScriptHost {
       declaration = try FileDeclaration.parse(json)
     } catch {
       controllerAdmissions.remove(connection.id)
-      pending.snapshot.remove()
 
       return refuseController(connection, "uniterm refused the script file: \(error)")
     }
@@ -337,7 +327,6 @@ extension ScriptHost {
       permissions = try declaration.requested(inputFolder: inputFolder)
     } catch {
       controllerAdmissions.remove(connection.id)
-      pending.snapshot.remove()
 
       return refuseController(connection, "uniterm refused the script file: \(error)")
     }
@@ -346,18 +335,62 @@ extension ScriptHost {
       !declaration.capabilities.contains($0)
     }) {
       controllerAdmissions.remove(connection.id)
-      pending.snapshot.remove()
 
       return refuseController(
         connection,
         "--allow \(undeclared) is not a capability the file declares, so it cannot be granted.")
     }
 
-    let snapshot = pending.snapshot
+    let arrived = ArrivedFile(
+      request: pending.request, declaration: declaration, permissions: permissions,
+      inputFolder: inputFolder, version: file.version)
 
-    if snapshot.signature != nil, declaration.id == nil {
+    guard let signature = pending.request.signature else {
+      return finishDeclaration(connection, arrived, signature: nil, settings: settings)
+    }
+
+    guard let bytes = file.bytes else {
       controllerAdmissions.remove(connection.id)
-      snapshot.remove()
+
+      return refuseController(
+        connection, "uniterm refused the script file: its signature has no bytes to cover.")
+    }
+
+    Task { @MainActor [weak self] in
+      let outcome = await Task.detached {
+        Result { try DeclaredFileBytes.verify(signature: signature, over: bytes) }
+      }.value
+
+      switch outcome {
+      case .success(let verified):
+        self?.finishDeclaration(connection, arrived, signature: verified, settings: settings)
+
+      case .failure(let error):
+        self?.controllerAdmissions.remove(connection.id)
+        self?.refuseController(connection, "uniterm refused the script file: \(error)")
+      }
+    }
+  }
+
+  /// What a declaration came with once the app had read it, before the signature's check.
+  private struct ArrivedFile: Sendable {
+    let request: FileBegin
+    let declaration: FileDeclaration
+    let permissions: Set<ControllerPermission>
+    let inputFolder: String?
+    let version: Data
+  }
+
+  private func finishDeclaration(
+    _ connection: ScriptConnection, _ arrived: ArrivedFile, signature: ControllerSignature?,
+    settings: ControllerSettings
+  ) {
+    let declaration = arrived.declaration
+    let inputFolder = arrived.inputFolder
+    let permissions = arrived.permissions
+
+    if signature != nil, declaration.id == nil {
+      controllerAdmissions.remove(connection.id)
 
       return refuseController(
         connection,
@@ -368,19 +401,20 @@ extension ScriptHost {
 
     // A file name can hold any character, and the review prints the ID as it prints a validated
     // one, so the name is cleaned before it stands in for an ID.
-    let title = Self.fileTitle(snapshot.sourceName)
+    let title = Self.fileTitle(arrived.request.name)
     let identity = ControllerIdentity(
-      controllerID: declaration.id ?? title, version: snapshot.versionHex,
-      keyFingerprint: snapshot.signature?.keyFingerprint, artifact: .file)
+      controllerID: declaration.id ?? title, version: arrived.version.hex,
+      keyFingerprint: signature?.keyFingerprint, artifact: .file)
     let artifact = FileRunArtifact(
-      snapshot: snapshot, declaration: declaration, identity: identity,
-      name: declaration.name ?? title, versionOf: declaration.id ?? pending.request.path)
-    let capabilities = pending.request.capabilities
+      version: arrived.version, sourceName: arrived.request.name, signature: signature,
+      declaration: declaration, identity: identity, name: declaration.name ?? title,
+      versionOf: declaration.id ?? arrived.request.path)
+    let capabilities = arrived.request.capabilities
     let revision = trustRemovals
     let store = settings.trust
     let versionOf = artifact.versionOf
     let external = !connection.isBound
-    let path = pending.request.path
+    let path = arrived.request.path
 
     Task { @MainActor [weak self] in
       // The home folder's links and the folder's volume are read off the main actor, so the

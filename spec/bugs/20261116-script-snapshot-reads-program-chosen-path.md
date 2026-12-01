@@ -1,6 +1,9 @@
 # The app copies any path a command names into a script snapshot, with uniterm's privacy grants
 
-**Status:** proposed, see [UTERM-034](../proposals/UTERM-034-script-file-read-by-invoker.md). Not reproduced, traced only.
+**Status:** fixed 2026-12-01
+**Fixed:** 2026-12-01, by [UTERM-034](../proposals/UTERM-034-script-file-read-by-invoker.md) M1. Not reproduced before
+the fix, traced only. The fix is pinned by a test that swaps a parent folder for a link after the command's read, and by
+a protocol test that admits a begin naming a path that does not exist.
 **Validation:** not confirmed; nothing was run. The path below is traced through the code. Whether uniterm holds a
 grant for Documents, Desktop, or Downloads depends on the user's Mac.
 **Estimate:** large; two non-trivial design decisions. Who reads the script: the command (sends bytes over the wire,
@@ -49,7 +52,10 @@ difference cannot be reproduced without a TCC grant, so no run showed it. The ca
 
 ## Fix
 
-The fix needs a design call on who reads the script:
+Fixed. The command reads the file with the invoker's own access, once, and sends its bytes and its `.sig` to the app.
+The app hashes the bytes it receives, verifies the signature over them, and opens no path for a declared file. The
+options below were the design call, and the first one was built. The second was rejected, since the unbuilt list would
+refuse scripts kept in Documents.
 
 - The command reads the file with the invoker's own access and sends its bytes to the app, which hashes and snapshots
   them. The app never opens the program's path. This matches UTERM-032's input file.

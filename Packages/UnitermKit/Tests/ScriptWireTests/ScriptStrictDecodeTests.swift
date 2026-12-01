@@ -45,7 +45,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
     .attach(token: Data(repeating: 7, count: ScriptProtocol.tokenBytes)),
     .replLine("(+ 1 2)"), .replEvaluating(true), .pong(3), .memoryLimit,
     .controllerBegin(ControllerBegin(entry: .janet, package: "/synthetic/p")),
-    .fileBegin(FileBegin(path: "/synthetic/f.janet")),
+    .fileBegin(FileBegin(path: "/synthetic/f.janet", name: "f.janet", byteCount: 1)),
     .fileDeclaration("{}", inputFolder: nil),
     .undeclaredBegin(UndeclaredBegin(name: "synthetic.janet")),
     .openBegin(OpenBegin(paths: ["/synthetic/a"])),
@@ -61,8 +61,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
     .ping(4), .stop,
     .controllerAdmitted(snapshot: "/synthetic/s", version: Data(repeating: 1, count: 32)),
     .controllerRefused("synthetic"), .controllerReviewing("synthetic"),
-    .fileAdmitted(snapshot: "/synthetic/s", version: Data(repeating: 1, count: 32)),
-    .undeclaredAdmitted, .openDone, .questionOnlyAdmitted,
+    .fileRunAdmitted, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted,
   ]
 
   /// Catches a decoder that ignores a byte after a message's last field, which a program that
@@ -252,7 +251,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
   /// Catches a declaration that reads as another message, takes a reused tag, or is read loosely.
   /// The declaration has its own tag, 17, and declares a role. A decoder that does not know the tag
   /// refuses it by name with text that says to update uniterm. The next unused tag stands in for
-  /// it here, since this build knows 18. Bytes after the text are refused by name.
+  /// it here, since this build knows 20. Bytes after the text are refused by name.
   func testTheDeclarationHasItsOwnTagAndAnUnknownTagIsRefusedByName() throws {
     let json = #"{"permissions":[]}"#
     let message = ScriptHelperMessage.directDeclaration(json)
@@ -270,10 +269,10 @@ final class ScriptStrictDecodeTests: XCTestCase {
       self.assertAdvises(self.text($0))
     }
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 19, body: body)) {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 21, body: body)) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 19"), said)
+      XCTAssertTrue(said.contains("tag 21"), said)
       self.assertAdvises(said)
     }
   }
@@ -373,7 +372,8 @@ final class ScriptStrictDecodeTests: XCTestCase {
   /// Catches a retired tag that is still assigned to a live message, which would read an old
   /// program's message under a new meaning.
   func testNoRetiredTagIsLive() throws {
-    let live = Set(try Self.helperMessages.map { try Self.parts($0.frame()).type })
+    let chunk = ScriptHelperMessage.chunk(Data([1]))
+    let live = Set(try (Self.helperMessages + [chunk]).map { try Self.parts($0.frame()).type })
     let liveApp = Set(try Self.appMessages.map { try Self.parts($0.frame()).type })
 
     for retired in ScriptRetiredNames.current.messages {
