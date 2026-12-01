@@ -49,9 +49,9 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
     }
   }
 
-  /// The name that joins the capability set, or nil while no command uses the capability. A
-  /// milestone that adds a command sets it here, so the set never lists a capability a script
-  /// could trust and then fail to run. The four direct capabilities each have one command.
+  /// The name that joins the capability set, or nil for a capability no command uses. The set lists
+  /// only names a command needs, so it never lists a capability that a script could trust and then
+  /// fail to run. A capability that gains a command is listed here.
   public var commandCapabilityName: String? {
     switch self {
     case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
@@ -124,8 +124,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
 ///
 /// WebKit routes a whole protocol result through the app's own process before the frontend can
 /// slice it, so the host cannot bound that ingress. The public script API has the same property.
-/// uniterm bounds what it keeps and forwards instead. A capability joins `relayAllowed` only in
-/// the milestone that builds its limits, so each one that is not listed stays unavailable. Bulk
+/// uniterm bounds what it keeps and forwards instead. A capability joins `relayAllowed` only once
+/// its limits are built and tested, so each one that is not listed stays unavailable. Bulk
 /// results stay off for every capability, since no limit on what the host keeps shrinks what
 /// WebKit materializes first.
 enum PrivateIngress {
@@ -147,7 +147,7 @@ enum PrivateIngress {
 
   /// The capabilities that may read a bulk result, such as a response body. Each has explicit size
   /// limits on what it asks WebKit for, what the host keeps, and what it forwards. A capability
-  /// joins only in the milestone that builds those limits. WebKit's relay of the result through
+  /// joins only once those limits are built and tested. WebKit's relay of the result through
   /// the app is not bounded by any of them, so a limit is checked before the request is sent.
   static let bulkAllowed: Set<PrivateCapability> = [.networkRead, .profiler, .rawProtocol]
 

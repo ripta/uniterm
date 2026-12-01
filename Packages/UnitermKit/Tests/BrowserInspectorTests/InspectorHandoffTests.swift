@@ -55,11 +55,12 @@ final class InspectorHandoffTests: XCTestCase {
 
     XCTAssertEqual(connection.lastCleanup, .confirmed)
 
-    let frontend = try XCTUnwrap(try inspector.frontendView())
+    let frontend = try await loadedFrontend(of: inspector)
     let bridge = try await frontend.evaluateJavaScript(
-      "window.\(InspectorBridgeScript.globalName).alive")
+      "window.\(InspectorBridgeScript.globalName) === undefined || window.\(InspectorBridgeScript.globalName).alive === false"
+    )
 
-    XCTAssertEqual(bridge as? Bool, false, "the bridge is retired in the frontend")
+    XCTAssertEqual(bridge as? Bool, true, "the bridge is gone or retired in the frontend")
 
     let forged =
       #"{"session":"old","gen":1,"seq":999,"kind":"event","method":"Console.messageAdded","params":{}}"#
@@ -120,7 +121,8 @@ final class InspectorHandoffTests: XCTestCase {
 
   /// The shipped frontend enables Console for itself. A handoff that switched it off would leave
   /// the user's inspector blind to the page's warnings, and the frontend does not switch it back
-  /// on when it is shown.
+  /// on when it is shown. The handoff reopens the inspector onto the shared stores, so the count
+  /// starts again with the new document.
   func testHandoffLeavesTheDomainsTheFrontendOwnsAlone() async throws {
     let fixture = InspectorFixture()
 
@@ -130,15 +132,19 @@ final class InspectorHandoffTests: XCTestCase {
 
     _ = try await connection.connect()
 
-    let frontend = try frontendView(of: fixture.webView)
+    let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
 
     func warnings(atLeast count: Int) async throws -> Int {
       var seen = 0
+      let end = Date().addingTimeInterval(20)
 
-      for _ in 0..<2000 where seen < count {
-        let value = try await frontend.evaluateJavaScript("WI.consoleManager.warningCount")
+      while seen < count, Date() < end {
+        let frontend = try await loadedFrontend(of: inspector)
+        let value = try? await frontend.evaluateJavaScript("WI.consoleManager.warningCount")
 
         seen = (value as? Int) ?? 0
+
+        if seen < count { try await Task.sleep(for: .milliseconds(25)) }
       }
 
       return seen
@@ -150,16 +156,17 @@ final class InspectorHandoffTests: XCTestCase {
 
     XCTAssertEqual(beforeHandoff, 1, "the frontend had enabled Console itself")
 
-    try PrivateInspector.attach(to: fixture.webView).inspector.show()
+    try inspector.show()
     await connection.end()
 
     XCTAssertEqual(connection.lastCleanup, .confirmed)
 
     _ = try await fixture.webView.evaluateJavaScript("console.warn('after'); 0")
 
-    let afterHandoff = try await warnings(atLeast: 2)
+    let afterHandoff = try await warnings(atLeast: 1)
 
-    XCTAssertEqual(afterHandoff, 2, "the user's inspector still sees the page's warnings")
+    XCTAssertGreaterThanOrEqual(
+      afterHandoff, 1, "the user's inspector still sees the page's warnings")
 
     await connection.close()
   }
@@ -193,6 +200,167 @@ final class InspectorHandoffTests: XCTestCase {
     let reply = try await connection.send("Console.getLoggingChannels")
 
     XCTAssertTrue(reply.resultJSON.contains("channels"))
+
+    await connection.close()
+  }
+
+  /// The frontend of `inspector` once it has loaded, so a read never meets a document that is
+  /// still on its way.
+  private func loadedFrontend(of inspector: PrivateInspector) async throws -> WKWebView {
+    let end = Date().addingTimeInterval(30)
+
+    while Date() < end {
+      try await Task.sleep(for: .milliseconds(100))
+
+      if let frontend = try inspector.frontendView(), !frontend.isLoading,
+        frontend.url?.scheme == "inspector-resource"
+      {
+        return frontend
+      }
+    }
+
+    throw InspectorError.frontendNotReady("the user's inspector never loaded")
+  }
+
+  /// What the user's inspector runs on. It reads and writes nothing in the shared stores. It only
+  /// asks whether the replacement is in place.
+  private func storage(of inspector: PrivateInspector) async throws -> (
+    replaced: Bool, indexedDB: String
+  ) {
+    let source =
+      "return JSON.stringify([window.\(InspectorStorageIsolation.marker) === true, typeof indexedDB, typeof WI])"
+    let end = Date().addingTimeInterval(30)
+
+    while Date() < end {
+      let frontend = try await loadedFrontend(of: inspector)
+
+      if let text = try? await frontend.callAsyncJavaScript(
+        source, arguments: [:], in: nil, contentWorld: .page) as? String,
+        let values = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [Any],
+        values.last as? String == "object", let replaced = values.first as? Bool,
+        let kind = values.dropFirst().first as? String
+      {
+        return (replaced, kind)
+      }
+    }
+
+    throw InspectorError.frontendNotReady("the user's inspector never answered")
+  }
+
+  private func usersInspectorStorage(of webView: WKWebView) async throws -> (
+    replaced: Bool, indexedDB: String
+  ) {
+    let inspector = try PrivateInspector.attach(to: webView).inspector
+
+    try inspector.show()
+
+    defer { try? inspector.hide() }
+
+    return try await storage(of: inspector)
+  }
+
+  /// Catches the hidden frontend's in-memory stores reaching the user's inspector. A watch that
+  /// ends leaves its frontend connected, and WebKit shows that same view when the user opens Inspect
+  /// Element later. Before the release, the user's inspector read `true` and no IndexedDB, so it
+  /// lost their settings, breakpoints, and overrides.
+  func testTheUsersInspectorOpenedAfterAnEndedWatchRunsOnTheSharedStores() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let connection = InspectorConnection(webView: fixture.webView)
+
+    _ = try await connection.connect()
+    await connection.end()
+
+    let storage = try await usersInspectorStorage(of: fixture.webView)
+
+    XCTAssertFalse(storage.replaced, "the user's inspector runs on the bridge's in-memory stores")
+    XCTAssertEqual(storage.indexedDB, "object")
+
+    await connection.close()
+  }
+
+  /// Catches the same leak after a close, where WebKit hands the same view back to the user.
+  func testTheUsersInspectorOpenedAfterAClosedWatchRunsOnTheSharedStores() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let connection = InspectorConnection(webView: fixture.webView)
+
+    _ = try await connection.connect()
+    await connection.close()
+
+    let storage = try await usersInspectorStorage(of: fixture.webView)
+
+    XCTAssertFalse(storage.replaced, "the user's inspector runs on the bridge's in-memory stores")
+    XCTAssertEqual(storage.indexedDB, "object")
+  }
+
+  /// Catches a handoff that leaves the user's now visible inspector on the bridge's in-memory
+  /// stores. The release reopens the inspector after the bridge's cleanup, so WebKit loads a fresh
+  /// frontend, and it is wired to the page like any other.
+  func testAHandoffReopensTheUsersInspectorOntoTheSharedStores() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let connection = InspectorConnection(webView: fixture.webView)
+
+    _ = try await connection.connect()
+
+    let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
+
+    try inspector.show()
+    defer { try? inspector.hide() }
+
+    await connection.end()
+
+    XCTAssertEqual(connection.lastCleanup, .confirmed)
+
+    let reading = try await storage(of: inspector)
+
+    XCTAssertFalse(reading.replaced, "the visible inspector stayed on the in-memory stores")
+    XCTAssertEqual(reading.indexedDB, "object")
+
+    await connection.close()
+  }
+
+  /// Catches a hidden watch that cannot start on a tab where the user's inspector has been open.
+  /// The frontend the user left loaded without the replacement, and a reload of it never answered.
+  /// The connection now reopens the inspector so WebKit loads a document that has the script.
+  func testAWatchStartsOnATabTheUsersInspectorWasOpenOn() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
+
+    try inspector.show()
+
+    let before = try await storage(of: inspector)
+
+    XCTAssertFalse(before.replaced)
+
+    try inspector.hide()
+
+    let connection = InspectorConnection(webView: fixture.webView)
+
+    _ = try await connection.connect()
+
+    let hidden = try frontendView(of: fixture.webView)
+    let reading = try await hidden.callAsyncJavaScript(
+      "return window.\(InspectorStorageIsolation.marker) === true", arguments: [:], in: nil,
+      contentWorld: .page)
+
+    XCTAssertEqual(reading as? Bool, true, "the hidden frontend runs on the shared stores")
+
+    await connection.end()
+
+    let after = try await usersInspectorStorage(of: fixture.webView)
+
+    XCTAssertFalse(after.replaced)
 
     await connection.close()
   }

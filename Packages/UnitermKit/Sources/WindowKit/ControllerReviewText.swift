@@ -307,12 +307,15 @@ enum ControllerReviewText {
     + "the run. While a tab is controlled, its context menu offers Inspect Element."
 
   /// What a review that asks for browser debug says. A pause freezes the page. Evaluation in a paused
-  /// frame runs the program's code in the page, signed in as the user, and a profile and matched CSS
-  /// rules are read from the page. Evaluation with a user gesture needs browser input as well.
+  /// frame runs the program's code in the page, signed in as the user, so it needs browser script as
+  /// well. A profile and matched CSS rules are read from the page. Evaluation with a user gesture
+  /// needs browser input as well. The run's end rebuilds the tab, which cuts what the code started.
   static let browserDebugPausesPages =
     "Browser debug can pause the pages of tabs it opened, for up to 30 seconds each time, and read "
-    + "their call stacks. It can run code in a paused frame as the page, signed in as you, and "
-    + "read what that code returns. It can profile a page for up to 5 seconds and read the CSS "
+    + "their call stacks. With browser script as well, it can run code in a paused frame as the "
+    + "page, signed in as you, and read what that code returns. A gesture for that code needs "
+    + "browser input as well. The effects of that code in the page are cut when the run ends, "
+    + "because the tab is rebuilt. It can profile a page for up to 5 seconds and read the CSS "
     + "rules that match an element. A pause ends at 30 seconds, when you press Resume or Stop in "
     + "the pane, and when the run ends. Heap snapshots are not available. While a tab is debugged, "
     + "its context menu offers Inspect Element."

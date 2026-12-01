@@ -323,9 +323,10 @@ extension ControllerPermission {
     case .browserDebug:
       text =
         "Pause the pages of the browser tabs it opened for up to 30 seconds at a time, read their "
-        + "call stacks, run code in a paused frame, profile them for up to 5 seconds, and read "
-        + "the CSS rules that match an element. Code run in a frame and CSS rules can reveal "
-        + "tokens or personal data, and Inspect Element appears in those tabs' menus while it "
+        + "call stacks, run code in a paused frame, which needs browser script as well, profile "
+        + "them for up to 5 seconds, and read the CSS rules that match an element. Code run in a "
+        + "frame and CSS rules can reveal tokens or personal data. What that code started in the "
+        + "page is cut when the run ends. Inspect Element appears in those tabs' menus while it "
         + "debugs"
 
     case .browserInspectorRaw:

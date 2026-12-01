@@ -142,6 +142,11 @@ enum InspectorLimits {
   static let rawQueuedEvents = 64
   static let rawQueuedBytes = 128 * 1024
 
+  /// The bridge's own control ids take this many numbers from `controlIDOffset`, and then they
+  /// wrap. Raw ids start at `rawIDOffset`, so a control id never reaches them.
+  static let controlIDOffset = 120_000_000
+  static let controlIDSpan = 10_000_000
+
   /// Raw protocol ids sit between the body transfers and the bridge's own control ids, so no id
   /// space overlaps. The span is the most raw commands one bridge issues before it refuses more.
   static let rawIDOffset = 130_000_000

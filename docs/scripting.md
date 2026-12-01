@@ -353,7 +353,7 @@ whose capability is missing is refused with `unsupported`, and the message names
 | `resume`               | `(browser/resume tab)`                               | `browser/debugger`       | `browser-debug`                      |
 | `step`                 | `(browser/step tab kind)`                            | `browser/debugger`       | `browser-debug`                      |
 | `set-pause-on-exceptions` | `(browser/set-pause-on-exceptions tab state)`     | `browser/debugger`       | `browser-debug`                      |
-| `evaluate-on-frame`    | `(browser/evaluate-on-frame tab frame expression &named :gesture)` | `browser/debugger` | `browser-debug`, and `browser-input` with `:gesture` |
+| `evaluate-on-frame`    | `(browser/evaluate-on-frame tab frame expression &named :gesture)` | `browser/debugger` | `browser-debug` and `browser-script`, and `browser-input` with `:gesture` |
 | `get-matched-styles`   | `(browser/get-matched-styles tab selector)`          | `browser/css-rules`      | `browser-debug`                      |
 | `start-profile`        | `(browser/start-profile tab duration-ms)`            | `browser/profiler`       | `browser-debug`                      |
 | `stop-profile`         | `(browser/stop-profile tab)`                         | `browser/profiler`       | `browser-debug`                      |
@@ -503,8 +503,9 @@ whose capability is missing is refused with `unsupported`, and the message names
   page runs none it settles after 2 seconds as a `debugger-resumed` event, which ends the episode. The
   user's own navigation, by address, Reload, Back, or Forward, resumes a paused page first and clears the stopped card.
 - `evaluate-on-frame` runs `expression` in a frame of the current pause, signed in as the user, and answers with a
-  handle. The result is read with `await-debug-result` after a `debugger` event with `state` `result` names it. It is
-  JSON of a `kind` and a `value`: a string up to 4096 characters, a number, a boolean, `undefined`, or `null`, a
+  handle. It runs page code, so it needs `browser-script` as well as `browser-debug`, and a call without it is refused
+  as `permission-missing`. The tab counts as scripted, so the run's end rebuilds it and cuts what the code started. The
+  result is read with `await-debug-result` after a `debugger` event with `state` `result` names it. It is JSON of a `kind` and a `value`: a string up to 4096 characters, a number, a boolean, `undefined`, or `null`, a
   `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
   ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. Without it no
   activation was measured on this build. An expression that never returns leaves the page unable to resume, and the

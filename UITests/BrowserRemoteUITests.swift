@@ -154,6 +154,134 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     add(attachment)
   }
 
+  // MARK: Private capabilities
+
+  private static let loggingPage = """
+    <!doctype html><title>Logging</title><p>logging</p>
+    <script>
+    var n = 0;
+    setInterval(function () { console.log('uniterm-ui-log ' + (n++)); }, 300);
+    </script>
+    """
+
+  /// Catches private capabilities that stay off in the running app, a console watch that delivers
+  /// nothing, and a run-script that needs browser input or opens a pop-up when only browser
+  /// script is granted. The package tests run these paths in test hosts. Only the real app shows
+  /// the capabilities listed and the watch delivering. The script exits with 3 when this macOS
+  /// build has no passing compatibility record, and the test skips.
+  func testPrivateCapabilitiesAreListedAndAConsoleWatchAndAPlainScriptRunInTheRealApp() throws {
+    let command = try bundledCommand()
+
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    try server.write(page: "logging.html", Self.loggingPage)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+
+    let port = try server.start(in: self, app: app)
+    let script = scratch + "-private.janet"
+    let shell = scratch + "-private.sh"
+    let errors = scratch + "-private.err"
+    let status = scratch + "-private.status"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Private Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :browser-console}
+        {:kind :browser-script})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :browser :control :remote-controlled
+                       :url "http://127.0.0.1:\(port)/seed.html"}]}))
+      (def [_ placed] (layout :panes))
+      (def browser (placed :pane-id))
+
+      (def caps (browser/capabilities browser))
+      (def names [:browser/console :browser/network-read :browser/network-control
+                  :browser/debugger :browser/raw-inspector :browser/gesture-script])
+      (each name names
+        (print "cap " name " " (if (get caps name) "yes" "no")))
+      (unless (find |(get caps $) names) (os/exit 3))
+
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/logging.html"}))
+      (def tab (opened :tab-id))
+      (def reader (browser/events browser tab))
+
+      (browser/watch-console tab)
+      (def message (browser/wait-for reader "console-message" 30000))
+      (print "log " (message :text))
+
+      (def handle
+        (browser/run-script tab "var w = window.open('about:blank'); return w === null" :world :page))
+      (print "popup-blocked " (browser/await-result reader handle 20000))
+      """, to: script)
+
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run --socket "\(testSocket)" "\(script)" > "\(status).out" 2> "\(errors)"
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      printf '\\033[H\\033[2J\\033[3J'
+      echo "exit=$code" > "\(status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [script, shell, errors, status, status + ".out"] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(status), "the shell never finished the script")
+    let errorText = (try? String(contentsOfFile: errors, encoding: .utf8)) ?? ""
+    let printed = (try? String(contentsOfFile: status + ".out", encoding: .utf8)) ?? ""
+
+    if result == "exit=3\n" {
+      throw XCTSkip("this macOS build has no passing compatibility record: \(printed)")
+    }
+
+    XCTAssertEqual(result, "exit=0\n", "\(errorText)\n\(printed)")
+
+    let lines = printed.split(separator: "\n").map(String.init)
+
+    for name in [
+      "console", "network-read", "network-control", "debugger", "raw-inspector", "gesture-script",
+    ] {
+      XCTAssertTrue(lines.contains("cap browser/\(name) yes"), "\(name) is off in \(lines)")
+    }
+
+    XCTAssertTrue(lines.contains { $0.hasPrefix("log uniterm-ui-log ") }, "no page log in \(lines)")
+    XCTAssertTrue(
+      lines.contains("popup-blocked true"), "run-script with browser script alone: \(lines)")
+  }
+
   // MARK: A paused page
 
   private static let tickingPage = """

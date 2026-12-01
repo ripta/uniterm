@@ -344,6 +344,42 @@ final class BrowserDebuggerTests: XCTestCase {
     }
   }
 
+  /// Catches an evaluation that leaves its effects running in the user's page after the run, and
+  /// one that runs page code for a controller that holds no browser script.
+  func testEvaluatingInAFrameNeedsBrowserScriptAndTheRunEndRebuildsTheTab() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver)
+
+    _ = try await armed(driver, tab)
+    await paused(driver, tab)
+
+    let debugOnly = controller(harness, powers: [.browserNavigation, .browserRead, .browserDebug])
+    let denied = refusal(
+      debugOnly.send(
+        "evaluate-on-frame", ["frame": .number(0), "expression": .string("1")], on: tab))
+
+    XCTAssertEqual(denied?.code, .permissionMissing)
+    XCTAssertTrue(
+      denied?.message.contains("browser-script") ?? false, "\(String(describing: denied))")
+    XCTAssertFalse(owned.scriptedThisRun, "a refused call marked the tab")
+
+    let view = owned.webView
+
+    _ = try driver.fields(
+      driver.send(
+        "evaluate-on-frame", ["frame": .number(0), "expression": .string("count = -1000")],
+        on: tab))
+
+    XCTAssertTrue(owned.scriptedThisRun)
+
+    harness.applet.grantDidEnd(driver.grant)
+
+    await harness.host.until("the tab is rebuilt") { owned.webView !== view }
+  }
+
   // MARK: Evaluation, rules, profiles
 
   /// Catches a gesture evaluation that works without browser input, and a result that is not

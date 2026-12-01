@@ -677,7 +677,7 @@ final class ControllerPolicyTests: XCTestCase {
   /// and what a page may do after it. Browser navigation names page settings, pane capture names
   /// PDF output and find in page, and browser cookies names reading and writing session cookies,
   /// since this build grants them.
-  /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
+  /// A part joins its kind's text, with an edition bump, once a build grants it.
   func testTheDisplayTextNamesOnlyWhatABuildGrants() {
     let read = ControllerPermission.browserRead.displayText.lowercased()
 

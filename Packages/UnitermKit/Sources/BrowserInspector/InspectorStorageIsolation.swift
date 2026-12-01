@@ -12,6 +12,10 @@ import WebKit
 /// that live in the page's memory. The frontend then starts from its defaults, and nothing it saves
 /// leaves its document. The connection refuses to go on when the replacement is not in place, so a
 /// frontend never runs on the shared store.
+///
+/// The replacement belongs to the bridge's use of the view. When the bridge's session ends, the
+/// script comes off, and a document that still runs on the replacement is reloaded, so the user's
+/// inspector never opens on it.
 @MainActor
 enum InspectorStorageIsolation {
   static let marker = "__unitermStorageIsolated"
@@ -55,6 +59,20 @@ enum InspectorStorageIsolation {
       WKUserScript(
         source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true,
         in: .page))
+  }
+
+  /// Takes the script off `frontend`, and leaves every other user script in place. WebKit hands the
+  /// same view to the user's own inspector later, so a script left on it would put the user's
+  /// settings, breakpoints, and overrides on in-memory stores.
+  static func remove(from frontend: WKWebView) {
+    let controller = frontend.configuration.userContentController
+    let others = controller.userScripts.filter { $0.source != source }
+
+    guard others.count != controller.userScripts.count else { return }
+
+    controller.removeAllUserScripts()
+
+    for script in others { controller.addUserScript(script) }
   }
 
   /// Whether the frontend's current document runs on the replacement stores.

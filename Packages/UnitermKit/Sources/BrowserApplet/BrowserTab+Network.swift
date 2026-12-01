@@ -24,7 +24,8 @@ struct NetworkReferences {
 
   /// The reference for `request`. Every event of one request carries the reference its first event
   /// got, so a controller can correlate them across a commit. A new request that reuses an id, which
-  /// WebKit does across documents, passes `fresh` and gets a new one. A redirect hop keeps the reference of its request.
+  /// WebKit does across documents, passes `fresh` and gets a new one. A redirect hop keeps the
+  /// reference of its request.
   mutating func name(
     for request: String, binding: Binding, prefix: String, fresh: Bool
   ) -> String {

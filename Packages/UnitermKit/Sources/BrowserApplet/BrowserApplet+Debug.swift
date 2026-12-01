@@ -152,10 +152,19 @@ extension BrowserApplet {
           + "page sees your activation")
     }
 
+    if !command.permissions.contains(.browserScript) {
+      throw AppletCommandError(
+        .permissionMissing,
+        "evaluating in a frame runs page code as you, so it needs browser-script as well as "
+          + "browser debug")
+    }
+
     let control = try debugging(owned)
     let handle = try results.reserve(owner: caller, tab: owned.id, kind: command.callerKind)
 
     resultPowers[handle] = .browserDebug
+
+    owned.noteScripted()
 
     let tab = owned.id
 

@@ -892,7 +892,7 @@ extension BrowserApplet: AppletCommandHandling {
       AppletMessageSchema(
         name: "evaluate-on-frame",
         summary:
-          "Evaluates an expression in a frame of the current pause, by the frame's index in the debugger-paused event, and answers with a result handle at once. The page's code runs signed in as the user. The result is read with read-result after a debugger event with state result names it. It is a string up to 4,096 characters, a number, a boolean, or a tag that names the type of an object, never the object. With gesture true the page sees user activation, which needs browser input as well.",
+          "Evaluates an expression in a frame of the current pause, by the frame's index in the debugger-paused event, and answers with a result handle at once. The page's code runs signed in as the user, so it needs browser script as well as browser debug, and the tab is rebuilt when the run ends. The result is read with read-result after a debugger event with state result names it. It is a string up to 4,096 characters, a number, a boolean, or a tag that names the type of an object, never the object. With gesture true the page sees user activation, which needs browser input as well.",
         arguments: AppletObjectSchema([
           "frame": .init(.integer(minimum: 0, maximum: DebugLimits.frames - 1)),
           "expression": .init(.string(maxBytes: DebugLimits.expressionBytes)),

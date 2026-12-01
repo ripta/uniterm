@@ -136,6 +136,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private var developerExtrasBaseline: Bool?
   private weak var handlerView: WKWebView?
   private weak var lastFrontend: WKWebView?
+
+  /// Set when `close()` starts, so a session's release of the frontend skips a reload that the
+  /// close would make pointless.
+  private var closing = false
   private static var lastGeneration: UInt64 = 0
 
   /// The frontend view each inspected view last had, across connections. A watch that ends and
@@ -214,9 +218,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   public func connect() async throws -> InspectorProof {
     guard let inspected else { throw InspectorError.notInspectedView }
 
-    try await letPreviousCloseFinish(of: inspected)
-
     if let previous = session?.cleanup { await previous.value }
+
+    try await letPreviousCloseFinish(of: inspected)
 
     switch state {
     case .connecting, .ready, .needsValidation: throw InspectorError.notReady
@@ -259,7 +263,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     try inspector.connect()
 
-    guard let frontend = try inspector.frontendView() else {
+    guard var frontend = try inspector.frontendView() else {
       throw InspectorError.frontendNotReady("the inspector has no frontend view")
     }
 
@@ -271,13 +275,28 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     try await awaitFrontendLoaded(frontend, freshLoad: watch?.view === frontend ? watch : nil)
 
     if !(await InspectorStorageIsolation.isActive(in: frontend)) {
-      let reload = LoadWatch(frontend)
+      let reopened = LoadWatch(frontend)
 
-      frontend.reload()
+      try inspector.close()
 
-      try await awaitFrontendLoaded(frontend, freshLoad: reload)
+      Self.lastClosed.setObject(Date() as NSDate, forKey: inspected)
 
-      guard await InspectorStorageIsolation.isActive(in: frontend) else {
+      try await letPreviousCloseFinish(of: inspected)
+      try inspector.connect()
+
+      guard let again = try inspector.frontendView() else {
+        throw InspectorError.frontendNotReady("the inspector has no frontend view")
+      }
+
+      frontend = again
+      lastFrontend = again
+      Self.knownFrontends.setObject(again, forKey: inspected)
+
+      InspectorStorageIsolation.install(on: again)
+
+      try await awaitFrontendLoaded(again, freshLoad: reopened.view === again ? reopened : nil)
+
+      guard await InspectorStorageIsolation.isActive(in: again) else {
         throw InspectorError.frontendNotReady(
           "the frontend would not take storage of its own, so it would share the user's inspector")
       }
@@ -1097,7 +1116,44 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       failPending(session, requestId, InspectorError.bridgeEnded(reason))
     }
 
-    session.cleanup = Task { [weak self] in await self?.cleanUp(session, reason: reason) }
+    session.cleanup = Task { [weak self] in
+      await self?.cleanUp(session, reason: reason)
+      await self?.releaseStorageIsolation(of: session)
+    }
+  }
+
+  /// Gives the frontend back to the user's inspector. The script comes off, so a document WebKit
+  /// loads later runs on the shared stores. A document that still runs on the replacement is not
+  /// left for the user to open. A visible one is reloaded in place. A hidden one is closed, and
+  /// WebKit loads a fresh document when the user opens Inspect Element. A close that is about to
+  /// close the inspector leaves that to itself.
+  private func releaseStorageIsolation(of session: Session) async {
+    let frontend = session.frontend
+
+    InspectorStorageIsolation.remove(from: frontend)
+
+    try? await awaitFrontendLoaded(frontend, freshLoad: nil)
+
+    guard await InspectorStorageIsolation.isActive(in: frontend) else { return }
+
+    if userInspectorIsOpen(session) {
+      try? session.inspector.close()
+
+      try? await clock.sleep(for: timeouts.closeSettle)
+      try? session.inspector.show()
+
+      for _ in 0..<100 where !((try? session.inspector.isVisible()) ?? true) {
+        try? await clock.sleep(for: .milliseconds(50))
+      }
+
+      return
+    }
+
+    guard !closing else { return }
+
+    try? session.inspector.close()
+
+    if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
   }
 
   /// Ends a session's host side: nothing more is admitted, nothing waits, no later message counts.
@@ -1187,6 +1243,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// Ends the session, closes the hidden frontend unless the user's inspector is open, restores
   /// the developer-extras preference, and detaches the connection's handler.
   public func close() async {
+    closing = true
+
     await end()
 
     if let session, !userInspectorIsOpen(session) {

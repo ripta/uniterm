@@ -195,6 +195,43 @@ final class InspectorConnectionTests: XCTestCase {
     await connection.close()
   }
 
+  /// Catches control command ids that grow past their span into the raw ids. With a span of three,
+  /// eight resets each send the cache restore as a control command, and the ids stay inside the span while every reset
+  /// still gets its answer.
+  func testControlCommandIdsCycleInsideTheirSpan() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let connection = InspectorConnection(
+      webView: fixture.webView,
+      makeLink: { InspectorBridgeClient(frontend: $0, token: $1, generation: $2, controlIDSpan: 3) }
+    )
+
+    _ = try await connection.connect()
+
+    let client = try XCTUnwrap(connection.session?.client)
+    let before = try await client.deliver(["op": "stats"])
+
+    for round in 0..<8 {
+      let cache = try await client.deliver(
+        ["op": "ctl-cache", "disabled": true, "requestId": 900 + round])
+      let reply = try await client.deliver(["op": "ctl-reset", "scope": "network"])
+
+      XCTAssertEqual(cache["ok"] as? Bool, true, "cache \(round): \(cache)")
+      XCTAssertEqual(reply["ok"] as? Bool, true, "reset \(round): \(reply)")
+    }
+
+    let after = try await client.deliver(["op": "stats"])
+    let sent = (after["ctlSent"] as? NSNumber)?.intValue ?? -1
+
+    XCTAssertGreaterThan(
+      sent, (before["ctlSent"] as? NSNumber)?.intValue ?? 0, "the resets sent no control command")
+    XCTAssertLessThanOrEqual(sent, 3, "a control id left its span")
+
+    await connection.close()
+  }
+
   static let busy =
     #"{"expression":"(function(){var t=Date.now();while(Date.now()-t<600){}return 1})()"}"#
 }

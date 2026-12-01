@@ -24,11 +24,16 @@ final class InspectorBridgeClient: InspectorBridgeLink {
   let token: String
   let generation: UInt64
   private var sequence = 0
+  private let controlIDSpan: Int
 
-  init(frontend: WKWebView, token: String, generation: UInt64) {
+  init(
+    frontend: WKWebView, token: String, generation: UInt64,
+    controlIDSpan: Int = InspectorLimits.controlIDSpan
+  ) {
     self.frontend = frontend
     self.token = token
     self.generation = generation
+    self.controlIDSpan = controlIDSpan
   }
 
   /// Installs the script into the frontend's current document and starts it. A script from an
@@ -37,7 +42,8 @@ final class InspectorBridgeClient: InspectorBridgeLink {
     handlerName: String, expectations: InspectorExpectations, admission: InspectorAdmission
   ) async throws {
     let source = InspectorBridgeScript.source(
-      handlerName: handlerName, expectations: expectations, admission: admission)
+      handlerName: handlerName, expectations: expectations, admission: admission,
+      controlIDSpan: controlIDSpan)
 
     do {
       _ = try await frontend.evaluateJavaScript(source)

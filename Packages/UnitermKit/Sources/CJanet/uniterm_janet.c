@@ -2743,7 +2743,7 @@ static const char browser_helper_source[] =
     "(defn evaluate-on-frame\n"
     "  \"(browser/evaluate-on-frame tab frame expression &named :gesture)\n"
     "\n"
-    "Evaluates expression in the frame with that index of the current pause, signed in as the user, and returns the handle the result is read under. With :gesture true the page sees user activation, which needs browser input as well. Needs browser debug.\"\n"
+    "Evaluates expression in the frame with that index of the current pause, signed in as the user, and returns the handle the result is read under. With :gesture true the page sees user activation, which needs browser input as well. Needs browser debug and browser script, and the tab is rebuilt when the run ends.\"\n"
     "  [tab frame expression &named gesture]\n"
     "  (def body @{:frame frame :expression expression})\n"
     "  (unless (nil? gesture) (put body :gesture gesture))\n"

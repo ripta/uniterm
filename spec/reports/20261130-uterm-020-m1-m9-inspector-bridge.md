@@ -784,3 +784,56 @@ All are in UTERM-020's Decision Log, under "M6 best guesses" and its review roun
 - Fixed: proposal text and the ADR deviation scope.
 - ADR check: ADR-07 and ADR-08 now carry an explicit deviation for the raw relay. Raw's bundling of other inspector
   powers is the user's own 2026-11-11 choice ("five permissions plus raw"), and its review text discloses it.
+
+## Final review of the second run
+
+The row review was also the final review and the ADR review. It covered the run's commits from "Run a controller's
+scripts without the user's activation" through "Let a controller send raw inspector commands to its own tab".
+Another session's commits in the same range were left out. Those cover UTERM-075, UTERM-076, UTERM-024, UTERM-043,
+ADR-17, the chrome-name bug, and the flaky-test logs.
+
+### Findings
+
+- Fixed. `evaluate-on-frame` never marked its tab as scripted, so code a debugging controller ran stayed in the page
+  after the run. It is now cut at run end, and the review text says so.
+- Fixed, confirmed with real WebKit. The hidden inspector's storage isolation stuck to the tab's frontend view. In
+  three orders the user's own Web Inspector then ran on in-memory storage, without the user's settings, breakpoints,
+  or overrides. The orders were after a watch ended, after it closed, and at handoff. The isolation is now released
+  when a session's cleanup ends. A watch started on a tab whose user inspector had been open also failed to connect.
+  That is fixed too.
+- Fixed. The control command id counter could run into the raw id range. Control ids now cycle inside their own span
+  and skip ids still in flight.
+- Fixed. The Decision Log now quotes the prior text of every 2026-12-01 amendment. "ADR Deviations" covers every
+  event relay: console, network, and raw. The Isolation wording says one consistent thing.
+- Fixed. Stale comments and a test that mirrored its own switch.
+- Added. A real-app UI test checks that the private capabilities are listed, that a console watch delivers a page
+  log, and that a plain `run-script` opens no pop-up. It compiles. It has not run, because the screen was locked.
+- Not changed. Real sleeps in a few control and debugger tests have no cheap completion signal to replace them.
+- The ADR check named three possible ADR subjects. Per the bar, none is raised as an ADR. They are listed for the
+  user:
+  - the relay ruling as a standing exception to ADR-07 and ADR-08
+  - the hidden frontend as a private-API bridge
+  - how ADR-14 P8 applies to bundled powers
+
+### Best guesses added for the user's ruling
+
+- `evaluate-on-frame` needs browser script as well as browser debug, to match raw page code.
+- Control ids cycle rather than ending the session, since a refused resume would leave a page paused.
+- A hidden frontend is closed at the end of every session, so a restart reloads it. A visible user inspector is
+  closed and shown again at handoff, so its window flickers once.
+
+### Checks
+
+- Implementer, final round:
+  - `make fmt-check`, `make lint`, `make check`
+  - `make update-adapter-digest`, then `make test-webkit-smoke`
+  - `make build`
+  - `BrowserAppletTests` 3 runs in a row
+  All passed. Each new gate test failed with its gate removed.
+- Coordinator: a full `caffeinate -dimsu make test-package` after the last change exited 0 in 11 minutes.
+- Not run: the full `caffeinate -dimsu make test-app`. It failed to start with "Timed out while enabling automation
+  mode", as did every UI run since about 03:52 local. The screen was locked. Run it once by hand before landing.
+  - The UI classes most at risk are `BrowserRemoteUITests`, which holds the pause-card tests and the new real-app
+    test, and `BrowserUITests`, `BrowserPageUITests`, `ControllerRunUITests`, and `ControllerConsentUITests`.
+  - M9 and the final fixes never ran in any UI test.
+

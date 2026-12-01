@@ -45,6 +45,21 @@
   reads, and `browser-script` for page code, together with the refusal of the commands that have no bound. The user's
   ruling of 2026-11-30 accepts WebKit's relay as unbounded ingress, and this entry applies it to raw. The "Native
   private-call failures" exception is unchanged and does not cover this.
+- ADR-08 and ADR-07, for the relay of every event. WebKit carries each event of a domain the frontend enabled through
+  the app before the frontend can read its size. That covers console messages and exceptions, network events with their
+  headers, and raw events. The host never waits on an event with the main thread, since each arrives as a script message.
+  The user's ruling of 2026-11-30 accepts WebKit's relay as unbounded ingress, and this entry applies it to events.
+  uniterm bounds what the frontend forwards and what the app keeps, and not the relay. The frontend gives each lane a
+  rate limit and a queue that drops its oldest event. Console allows a burst of 256 and 200 a second, with a queue of
+  64 events or 64 KiB. Network allows 512 and 400 a second, with 128 events or 128 KiB, and parses a message up to 4 MiB.
+  Raw allows 128 and 64 a second, with 64 events or 128 KiB. A forwarded message is at most 16 KiB, and an envelope is
+  at most 64 KiB. A console report past 16 KiB arrives with no text. The app keeps 256 typed events for each tab and 512
+  KiB for each run. The raw ring keeps 1,024 events or 1 MiB for each tab, at most 16 KiB each, and 8 MiB for each run.
+  Measured: a flood of 5,000 logs left the typed lane its 334 or 335 events and counted 4,804 on the raw lane as `rate`. No
+  measurement covers the relay of one very large event, such as a console message with a string of many megabytes, so
+  its cost has no ceiling here. What bounds the exposure is the controller's own grant of `browser-console`,
+  `browser-network-read`, or `browser-inspector-raw`, whose review texts name these events. The "Native private-call
+  failures" exception is unchanged and does not cover this.
 
 ## Summary
 
@@ -92,15 +107,16 @@ nobody has curated yet, such as most debugger detail, for a controller the user 
 
 ### Permissions
 
-Decision: five new typed permissions plus one for raw, each separate, per ADR-14. Amended 2026-11-30; see Decision
-Log.
+Decision: five new typed permissions plus one for raw, each separate, per ADR-14. Amended 2026-11-30 and 2026-12-01;
+see Decision Log.
 
 - Browser console covers console messages and exceptions, including workers whose exclusive scope is established
   under "Effective target scope". Amended 2026-11-11; see Decision Log.
 - Browser network read covers observing requests and responses, and reading bodies.
 - Browser network control covers interception, mocking, cache control, and throttling where the WebKit protocol has
   `Network.setEmulatedConditions`.
-- Browser debug covers the debugger, profiles, and CSS matched rules. A heap snapshot is refused as unsupported.
+- Browser debug covers the debugger, profiles, and CSS matched rules. Evaluation in a paused frame runs page code, so
+  it needs browser script as well. A heap snapshot is refused as unsupported.
 - Browser emulation covers timezone and device-scale overrides.
 - Browser inspector raw covers admitted raw protocol reads and events under "Effective target scope". A raw command
   that runs page code or changes the page needs browser script as well. Its review states what raw reads, what page
@@ -183,16 +199,17 @@ Decision: private API fails closed.
 ### Isolation
 
 Decision: the bridge adds no helper process. What it asks WebKit for, keeps, and forwards stays inside explicit size
-limits. Amended 2026-11-30; see Decision Log.
+limits. Amended 2026-11-30 and 2026-12-01; see Decision Log.
 
 - The frontend's JavaScript runs in a WebKit content process, as the browser's own pages do. M1 proves this before
   anything builds on it. If it is false, ADR-07 needs an exception stated with its bound, and the work stops for a
   decision.
-- No bridge call blocks the main thread, per ADR-08. Event volume is bounded before it reaches the app, and a body past
-  its limit is refused before it is fetched. WebKit's relay of a body within the limit crosses the app whole, which
-  the user's ruling of 2026-11-30 accepts as unbounded ingress. It measured a main-thread stall of up to 74 ms at 8 MiB.
-  That stall is WebKit's own relay work, which the limits bound and ADR-08 allows. Amended 2026-11-30; see Decision
-  Log.
+- No bridge call blocks the main thread, per ADR-08. A body past its limit is refused before it is fetched. WebKit
+  relays every inspector message through the app before the frontend can read its size. That covers each event, each
+  body within the limit, and each result. The user's ruling of 2026-11-30 accepts that relay as unbounded ingress, and
+  "ADR Deviations" records it for each kind of relay. uniterm bounds what it asks for, keeps, and forwards, and nothing
+  of its bounds the relay itself. A body of 8 MiB measured a main-thread stall of up to 74 ms, which is WebKit's own
+  relay work.
 - Janet stays in the existing helper, per ADR-10.
 
 ### What is never restored
@@ -1070,6 +1087,8 @@ entries of 2026-11-30 for M8.
   seconds, with the app's main actor stalled for 12 ms and no growth in the app, since the work sat in the page's
   process. A busy page of 1.5 seconds gave 22 KB, +3 MB, and an 8 ms stall. See "ADR Deviations".
 - Existing documents that now disagree with the code are listed in the Decision Log entry of 2026-11-30 for M8.
+- A final review found that `evaluate-on-frame` never marked its tab as scripted, and made it need `browser-script` as
+  well. See the Decision Log entry of 2026-12-01 for the final review.
 
 ### M9: Raw protocol passthrough
 
@@ -1882,6 +1901,63 @@ and `next-raw-events`. The measurements and the best guesses are in the Decision
   8. Two gaps of the first report are closed: the host drops a waiting raw transfer when a typed read starts, and the
      frontend drops it when a profile starts, and the user's inspector ending raw with calls waiting is tested against a
      real inspector. A typed body read in the frontend shares the code of the profile case and has no run of its own.
+
+- 2026-12-01: Final review (work-queue best guess). No decision with a `Decided by` line of user changed. The user
+  rules on guess 2 at the end of the run.
+  1. A bug. `evaluate-on-frame` never marked its tab as scripted, so a debugging controller's evaluated code kept
+     running in the user's page after the run, since the run's end rebuilds only scripted tabs. The command now marks
+     the tab before the evaluation starts. A test shows the tab rebuilt at the run's end. The review text now says the
+     effects of evaluated code are cut when the run ends, and that a gesture needs browser input.
+  2. Best guess: `evaluate-on-frame` also needs `browser-script`, as a raw command that runs page code does. It runs
+     page code as the user, and ADR-14 says one power never silently grants another. A call without it is refused as
+     `permission-missing` and names browser-script. The text said, in "Permissions": "Browser debug covers the
+     debugger, profiles, and CSS matched rules." It now adds that evaluation in a paused frame needs browser script as
+     well. The review text, the policy text, the command's summary, and `docs/scripting.md` say the same. Alternative:
+     browser debug alone covers evaluation. That gives a controller that holds only browser debug what browser script
+     gives. The user should rule.
+  3. A bug. The hidden frontend's replacement of `localStorage` and IndexedDB stayed on the frontend view after the
+     session ended. WebKit shows the same view to the user's own inspector, so an inspector opened after a watch ran
+     on in-memory stores, with no IndexedDB, and lost the user's settings, breakpoints, and overrides. It is measured
+     in the real WebKit in three orders: the user opens the inspector after a watch ended, after a watch closed, and
+     while a watch is live. A session's end now takes the script off the view. A frontend that still runs on the
+     replacement is closed when it is hidden, so WebKit loads a fresh one, and it is closed and shown again when the
+     user's inspector is visible. A reload of the visible frontend did not reconnect it, since it counted no console warning in 20 seconds, so it is not used.
+     The text of "The hidden frontend's storage" is unchanged. This keeps its rule that no route may fall back to the
+     shared store, and adds that the replacement never outlives the bridge's use of the view.
+  4. A bug the same change fixed. A watch could not start on a tab where the user's inspector had been open. The first
+     connect reloaded the frontend the user had left, the reload never answered, and the connect failed. A connect now
+     closes and reopens the inspector when the document it finds lacks the replacement, so WebKit loads one that has
+     the script. A connect also waits for the previous session's cleanup before it waits out the close, since that
+     cleanup can close the inspector.
+  5. A cap. Control command ids ran from `idBase + 120,000,000` upward with no end, so after 10 million commands they
+     would have met the raw ids at `+130,000,000`. A page that loops `debugger;` under a debugging controller grows
+     the count. The ids now cycle inside that span of 10 million, and an id a reply still waits on is skipped. Best
+     guess: cycling is safer than ending the session or refusing commands, since a refused resume or continue leaves a
+     page paused or a request held. When 64 ids in a row are in use, the command fails with `ids-exhausted` and its
+     callback runs, and the drop is counted. A late reply would collide only after 10 million commands, which is not
+     reachable. The cap is tested with a span of 3.
+  6. Amended text. The text said, in "What scripts see": "A raw command sends one inspector protocol message to a
+     controller tab and returns the reply. Its approval review says it grants the admitted inspector powers in that
+     tab, including what the other permissions gate. Unknown effect scopes are refused under "Effective target
+     scope". Amended 2026-11-11; see Decision Log." It now says what raw reads, that page code and page edits need
+     browser script as well, and what page code can do. The text said, in "Permissions": "Browser inspector raw covers
+     admitted raw protocol passthrough under "Effective target scope". Its review states that it includes the other
+     inspector powers, but never other targets or unverified effect scopes." It now says admitted reads and events,
+     that page code needs browser script, and that raw never pauses, intercepts, sets breakpoints, or captures. Both
+     were amended with the review round of M9, and their prior text was not logged then.
+  7. Amended text. The text said, in "Isolation": "No bridge call blocks the main thread, per ADR-08. Event volume is
+     bounded before it reaches the app, and a body past its limit is refused before it is fetched. WebKit's relay of a
+     body within the limit crosses the app whole, which the user's ruling of 2026-11-30 accepts as unbounded ingress.
+     It measured a main-thread stall of up to 74 ms at 8 MiB. That stall is WebKit's own relay work, which the limits
+     bound and ADR-08 allows." Events are not bounded before they reach the app, since WebKit relays each one whole,
+     and the text called a relay "allowed" where "ADR Deviations" calls it accepted as unbounded ingress. The bullet
+     now says one thing: every message crosses the app whole, the user's ruling accepts it, and uniterm bounds only
+     what it asks for, keeps, and forwards. "ADR Deviations" gained an entry that covers every event relay, with the
+     rate limits, queues, field caps, and ring caps after the relay, and one measured flood.
+  8. Comments and tests. Two comments that narrated milestones now state the rule, and a test that mirrored the switch
+     it tested is replaced by one that compares the names a report adds with the private names the commands declare.
+     A UI test in `UITests/BrowserRemoteUITests.swift` lists the private capabilities in the running app, receives a
+     console message from a watched page, and runs a script with browser script alone that opens no pop-up.
 
 ## References
 

@@ -83,22 +83,20 @@ final class PrivateCapabilityCommandTests: XCTestCase {
       BrowserCapabilities.shipped)
   }
 
-  /// A capability with a command is the one the probe lists. The four direct capabilities, the
-  /// console, the network, and network control and its throttling each have one command, and the
-  /// other inspector-backed capabilities have none while their milestones are unbuilt.
-  func testOnlyTheDirectAndTheBuiltInspectorCapabilitiesHaveACommandName() {
-    let direct: Set<PrivateCapability> = [
-      .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
-      .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot,
-      .rawProtocol,
-    ]
+  /// Catches a capability name that joins the set while no command needs it, which a script would
+  /// trust and then fail to run. Catches a command that needs a private name no capability can
+  /// supply. With every capability available, the names the set gains over the shipped set are
+  /// exactly the private names the browser's commands declare.
+  func testTheNamesAReportAddsAreExactlyThePrivateNamesTheCommandsNeed() {
+    let all = PrivateCapabilityReport(available: Set(PrivateCapability.allCases))
+    let added = BrowserCapabilities.set(adding: all).names.subtracting(
+      BrowserCapabilities.shipped.names)
+    let needed = Set(BrowserApplet.remoteSchema.commands.compactMap(\.capability))
+      .subtracting(BrowserCapabilities.shipped.names)
 
-    for capability in PrivateCapability.allCases {
-      if direct.contains(capability) {
-        XCTAssertEqual(capability.commandCapabilityName, capability.capabilityName)
-      } else {
-        XCTAssertNil(capability.commandCapabilityName, capability.capabilityName)
-      }
-    }
+    XCTAssertEqual(added, needed)
+    XCTAssertFalse(
+      added.contains(PrivateCapability.inspectorConnection.capabilityName),
+      "the connection is not a thing a script calls")
   }
 }

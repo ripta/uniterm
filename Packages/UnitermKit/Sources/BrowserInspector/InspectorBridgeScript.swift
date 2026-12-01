@@ -21,7 +21,8 @@ enum InspectorBridgeScript {
   static let handlerName = "unitermInspectorBridge"
 
   static func source(
-    handlerName: String, expectations: InspectorExpectations, admission: InspectorAdmission
+    handlerName: String, expectations: InspectorExpectations, admission: InspectorAdmission,
+    controlIDSpan: Int = InspectorLimits.controlIDSpan
   ) -> String {
     var config: [String: Any] = [
       "handler": handlerName,
@@ -119,6 +120,8 @@ enum InspectorBridgeScript {
       "rawParse": InspectorRawAdmission.parseChars,
       "rawInline": InspectorRawAdmission.inlineBytes,
       "rawPageSize": InspectorRawAdmission.maxPageSize,
+      "ctlIdBase": InspectorLimits.idBase + InspectorLimits.controlIDOffset,
+      "ctlIdSpan": controlIDSpan,
       "rawIdBase": InspectorLimits.idBase + InspectorLimits.rawIDOffset,
       "rawIdSpan": InspectorLimits.rawIDSpan,
       "rawBurst": InspectorLimits.rawBurst,
@@ -471,9 +474,24 @@ enum InspectorBridgeScript {
 
       // A reply the bridge reads itself. The reply is parsed up to the debugger's own limit when
       // parse is set, which a CSS reply needs.
+      // Control ids cycle through the span that sits below the raw ids, and skip one a reply still
+      // waits on. Zero means every id tried is in use, so the caller refuses the command.
+      function nextCtlSeq() {
+        for (var tries = 0; tries < 64; tries++) {
+          B.ctl.seq = B.ctl.seq % CONFIG.ctlIdSpan + 1;
+          if (B.ctl.callbacks[CONFIG.ctlIdBase + B.ctl.seq] === undefined) { return B.ctl.seq; }
+        }
+        return 0;
+      }
+
       function ctlSend(method, params, done, parse, target) {
-        var seq = ++B.ctl.seq;
-        var innerId = CONFIG.idBase + 120000000 + seq;
+        var seq = nextCtlSeq();
+        if (seq === 0) {
+          countDrop("control", "ids-exhausted");
+          setTimeout(function () { try { done({ error: { message: "ids-exhausted" } }); } catch (error) { B.errors++; } }, 0);
+          return;
+        }
+        var innerId = CONFIG.ctlIdBase + seq;
         var outerId = CONFIG.idBase + 1300000000 + seq;
         B.ctl.callbacks[innerId] = { done: done, outer: outerId };
         B.ctl.outers[outerId] = innerId;
@@ -927,8 +945,9 @@ enum InspectorBridgeScript {
       function dbgWorkerEvent(params, head) {
         if (/^\{"method":"Debugger\.paused"/.test(head) && B.validated !== null
           && params.workerId.length > 0 && params.workerId.length <= CONFIG.maxWorkerId) {
-          var seq = ++B.ctl.seq;
-          var commandId = CONFIG.idBase + 120000000 + seq;
+          var seq = nextCtlSeq();
+          if (seq === 0) { countDrop("control", "ids-exhausted"); return true; }
+          var commandId = CONFIG.ctlIdBase + seq;
           B.ctl.callbacks[commandId] = { done: function () { }, outer: 0 };
           var inner = JSON.stringify({ id: commandId, method: "Debugger.resume", params: {} });
           ctlSend("Worker.sendMessageToWorker", { workerId: params.workerId, message: inner }, function () { });
@@ -1735,8 +1754,9 @@ enum InspectorBridgeScript {
         if (live && B.raw.group) { send("Runtime.releaseObjectGroup", { objectGroup: CONFIG.rawGroup }); }
         Object.keys(B.raw.groupWorkers).forEach(function (workerId) {
           if (!live || !B.workers[workerId]) { return; }
-          var seq = ++B.ctl.seq;
-          var message = JSON.stringify({ id: CONFIG.idBase + 120000000 + seq, method: "Runtime.releaseObjectGroup",
+          var seq = nextCtlSeq();
+          if (seq === 0) { countDrop("control", "ids-exhausted"); return; }
+          var message = JSON.stringify({ id: CONFIG.ctlIdBase + seq, method: "Runtime.releaseObjectGroup",
             params: { objectGroup: CONFIG.rawGroup } });
           send("Worker.sendMessageToWorker", { workerId: workerId, message: message });
         });
@@ -2269,7 +2289,7 @@ enum InspectorBridgeScript {
               breakpoints: B.dbg.bpCount, bringCalls: B.bringCalls, profiling: B.prof !== null,
               rawSent: B.raw.seq, rawPending: B.raw.pending, rawSubscriptions: B.raw.subCount, rawGroup: B.raw.group,
               rawQueued: B.lanes.raw.queue.length,
-              ctlCallbacks: Object.keys(B.ctl.callbacks).length });
+              ctlSent: B.ctl.seq, ctlCallbacks: Object.keys(B.ctl.callbacks).length });
           }
           if (command.op.indexOf("dbg-") === 0 || command.op.indexOf("prof-") === 0) { return dbgOp(command); }
           if (command.op.indexOf("ctl-") === 0) {
