@@ -46,7 +46,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
     .replLine("(+ 1 2)"), .replEvaluating(true), .pong(3), .memoryLimit,
     .controllerBegin(ControllerBegin(entry: .janet, package: "/synthetic/p")),
     .fileBegin(FileBegin(path: "/synthetic/f.janet")),
-    .fileDeclaration("{}"),
+    .fileDeclaration("{}", inputFolder: nil),
     .undeclaredBegin(UndeclaredBegin(name: "synthetic.janet")),
     .openBegin(OpenBegin(paths: ["/synthetic/a"])),
     .questionBegin,
@@ -252,7 +252,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
   /// Catches a declaration that reads as another message, takes a reused tag, or is read loosely.
   /// The declaration has its own tag, 17, and declares a role. A decoder that does not know the tag
   /// refuses it by name with text that says to update uniterm. The next unused tag stands in for
-  /// it here, since this build knows 17. Bytes after the text are refused by name.
+  /// it here, since this build knows 18. Bytes after the text are refused by name.
   func testTheDeclarationHasItsOwnTagAndAnUnknownTagIsRefusedByName() throws {
     let json = #"{"permissions":[]}"#
     let message = ScriptHelperMessage.directDeclaration(json)
@@ -270,10 +270,10 @@ final class ScriptStrictDecodeTests: XCTestCase {
       self.assertAdvises(self.text($0))
     }
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 18, body: body)) {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 19, body: body)) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 18"), said)
+      XCTAssertTrue(said.contains("tag 19"), said)
       self.assertAdvises(said)
     }
   }

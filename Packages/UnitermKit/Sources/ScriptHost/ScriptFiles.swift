@@ -312,7 +312,7 @@ extension ScriptHost {
 
   /// Reads the declaration the command reported, with the strict reader, and goes on to trust and
   /// review. The command's claim is believed no further than that reading.
-  func receiveDeclaration(_ connection: ScriptConnection, json: String) {
+  func receiveDeclaration(_ connection: ScriptConnection, json: String, inputFolder: String?) {
     guard let settings = controllerSettings,
       let pending = pendingDeclarations.removeValue(forKey: connection.id)
     else { return connection.close() }
@@ -323,6 +323,17 @@ extension ScriptHost {
 
     do {
       declaration = try FileDeclaration.parse(json)
+    } catch {
+      controllerAdmissions.remove(connection.id)
+      pending.snapshot.remove()
+
+      return refuseController(connection, "uniterm refused the script file: \(error)")
+    }
+
+    let permissions: Set<ControllerPermission>
+
+    do {
+      permissions = try declaration.requested(inputFolder: inputFolder)
     } catch {
       controllerAdmissions.remove(connection.id)
       pending.snapshot.remove()
@@ -363,8 +374,7 @@ extension ScriptHost {
     let artifact = FileRunArtifact(
       snapshot: snapshot, declaration: declaration, identity: identity,
       name: declaration.name ?? title, versionOf: declaration.id ?? pending.request.path)
-    let requested = Self.requested(
-      declaration.permissions, capabilities: pending.request.capabilities)
+    let requested = Self.requested(permissions, capabilities: pending.request.capabilities)
     let revision = trustRemovals
     let store = settings.trust
     let versionOf = artifact.versionOf

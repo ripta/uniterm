@@ -103,6 +103,10 @@ public struct ControllerPolicy: Hashable, Sendable {
     selector: ControllerSelector, name: String, scopes: Set<ControllerPermission>,
     approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
+    // A run's input folder is a run-only power until remembered folders exist, so a policy never
+    // holds one. A request that holds a folder then stays uncovered and asks each time.
+    let scopes = scopes.filter { !$0.isRunOnly }
+
     self.selector = selector
     self.name = name
     self.scopes = scopes
@@ -339,6 +343,14 @@ extension ControllerPermission {
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
+
+    case .inputFile:
+      text = "Take one input file, which uniterm reads for you"
+
+    case .inputFolder(let folder):
+      text =
+        "Let the text viewer show images and PDF pages from \(folder) or a folder inside it, in "
+        + "panes it controls"
 
     case .pathRead(let scope):
       text =

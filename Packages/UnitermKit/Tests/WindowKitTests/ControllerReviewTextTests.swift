@@ -1,5 +1,6 @@
 import ControllerPackage
 import ControllerTrust
+import Foundation
 import XCTest
 
 @testable import ScriptHost
@@ -39,6 +40,59 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertFalse(text.contains("Process: 4343"), text)
     XCTAssertTrue(text.contains("Origin: Not traced to a uniterm tab"), text)
     XCTAssertTrue(text.contains("first open may make a new window"), text)
+  }
+
+  /// Catches a sheet that does not say what the folder grant lets the viewer do, or that prints a
+  /// path the program chose as it stands. The line names the folder in the one wording the
+  /// proposal gives, escapes a path that holds a newline or a direction override, and names a
+  /// protected location the folder lies in. A folder outside every protected place names none.
+  func testTheFolderLineIsFixedWordingEscapesThePathAndNamesProtectedPlaces() {
+    let plain = ControllerReviewText.summary(
+      Self.review(requested: [.inputFolder("/Users/synthetic/talks")], canRemember: false))
+
+    XCTAssertTrue(
+      plain.contains(
+        "Let the text viewer show images and PDF pages from /Users/synthetic/talks or a folder "
+          + "inside it, in panes it controls"),
+      plain)
+    XCTAssertFalse(plain.contains("Lies in or names"), plain)
+
+    let hostile = ControllerReviewText.summary(
+      Self.review(requested: [.inputFolder("/tmp/a\nAsks for:\u{202E}/x")], canRemember: false))
+
+    XCTAssertFalse(hostile.contains("/tmp/a\n"), hostile)
+    XCTAssertTrue(hostile.contains("/tmp/a\\nAsks for:\\u{202E}/x"), hostile)
+
+    let inside = ControllerReviewText.summary(
+      Self.review(
+        requested: [.inputFolder(NSHomeDirectory() + "/Documents/talks")], canRemember: false))
+
+    XCTAssertTrue(inside.contains("Lies in or names:"), inside)
+  }
+
+  /// Catches an Ask Again row that names no folder, or one that prints the folder unescaped. A
+  /// denial on an input folder names it, escaped as the sheet's line is. A denial with no folder
+  /// reads as it did.
+  @MainActor
+  func testTheDenialNamesItsFolderEscaped() {
+    let key = PermissionRequests.Key(requester: .connection(1), power: "startup")
+    let requests = PermissionRequests()
+
+    requests.recordDenial(
+      key, subject: "Sheet (dev.example.sheet)", title: "Start this version", folder: "/tmp/a\nb")
+
+    let denial = requests.denials[0]
+    let text = ControllerReviewText.summary(denial)
+
+    XCTAssertTrue(
+      text.contains("Start this version on the input folder /tmp/a\\nb."), text)
+
+    let none = PermissionRequests.Denial(
+      id: 2, key: key, subject: "S", title: "T", folder: nil)
+
+    XCTAssertEqual(
+      ControllerReviewText.summary(none),
+      "You denied S: T. Later requests are refused without asking until you choose Ask Again.")
   }
 
   /// Catches a question-only session whose sheet leaves out that its first form is its first pane and

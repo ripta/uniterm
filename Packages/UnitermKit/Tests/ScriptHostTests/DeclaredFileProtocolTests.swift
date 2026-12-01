@@ -186,7 +186,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
 
     defer { stray.shutdownAndClose() }
 
-    try stray.send(ScriptHelperMessage.fileDeclaration(json).frame())
+    try stray.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: nil).frame())
     expect(await isClosed(stray), "a stray declaration was accepted")
 
     host.processSessions = [:]
@@ -199,13 +199,13 @@ final class DeclaredFileProtocolTests: XCTestCase {
 
     guard case .fileAdmitted = try await read(peer) else { return XCTFail("not admitted") }
 
-    try peer.send(ScriptHelperMessage.fileDeclaration(json).frame())
+    try peer.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: nil).frame())
 
     guard case .controllerAdmitted = try await read(peer) else {
       return XCTFail("an empty declaration was not admitted")
     }
 
-    try peer.send(ScriptHelperMessage.fileDeclaration(json).frame())
+    try peer.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: nil).frame())
     expect(await isClosed(peer), "a second declaration was accepted")
   }
 
@@ -236,13 +236,60 @@ final class DeclaredFileProtocolTests: XCTestCase {
 
       guard case .fileAdmitted = try await read(peer) else { return XCTFail("not admitted") }
 
-      try peer.send(ScriptHelperMessage.fileDeclaration(json).frame())
+      try peer.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: nil).frame())
 
       guard case .controllerRefused(let text) = try await read(peer) else {
         return XCTFail("\(json) was not refused")
       }
 
       XCTAssertTrue(text.contains(fragment), "\(json): \(text)")
+    }
+
+    expect(await waitUntil { self.runFolders.isEmpty }, "a refused declaration left a copy")
+  }
+
+  /// Catches an app that believes the command about the input file. A declaration that marks one
+  /// and arrives with no folder, a folder that arrives with no mark, and a folder that is not a
+  /// plain absolute path are each refused by the app, and the copy is removed. A marked declaration
+  /// with a plain folder is admitted into review.
+  func testTheAppRefusesAnInputFolderThatDoesNotPairWithTheMark() async throws {
+    try startHost(helper: AcceptingHelper())
+
+    let marked = #"{"permissions":[{"kind":"input-file"}]}"#
+    let plain = #"{"permissions":[{"kind":"pane-control"}]}"#
+    let cases: [(json: String, folder: String?, fragment: String)] = [
+      (marked, nil, "sent no input folder"),
+      (plain, "/Users/synthetic/talks", "does not declare input-file"),
+      (marked, "", "must be an absolute path"),
+      (marked, "talks", "must be an absolute path"),
+      (marked, "/Users/synthetic/../talks", "must be an absolute path"),
+      (marked, "/Users/synthetic/talks/", "must be an absolute path"),
+      (marked, "/Users/synthetic/ta\nlks", "must be an absolute path"),
+      (
+        #"{"permissions":[{"kind":"input-folder"}]}"#, "/Users/synthetic",
+        "not a kind a declaration"
+      ),
+    ]
+
+    for (json, folder, fragment) in cases {
+      host.processSessions = [:]
+
+      let peer = try await connect()
+
+      defer { peer.shutdownAndClose() }
+
+      try peer.send(
+        ScriptHelperMessage.fileBegin(FileBegin(path: try declaredFile().path)).frame())
+
+      guard case .fileAdmitted = try await read(peer) else { return XCTFail("not admitted") }
+
+      try peer.send(ScriptHelperMessage.fileDeclaration(json, inputFolder: folder).frame())
+
+      guard case .controllerRefused(let text) = try await read(peer) else {
+        return XCTFail("\(json) with \(folder ?? "no folder") was not refused")
+      }
+
+      XCTAssertTrue(text.contains(fragment), "\(json) with \(folder ?? "no folder"): \(text)")
     }
 
     expect(await waitUntil { self.runFolders.isEmpty }, "a refused declaration left a copy")
@@ -524,7 +571,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
         while true {
           let frame = try peer.readFrame(limit: ScriptHelperMessage.bodyLimit(type:))
 
-          if frame.type == 12 {
+          if frame.type == 18 {
             sawDeclaration.set()
 
             if let swapped {

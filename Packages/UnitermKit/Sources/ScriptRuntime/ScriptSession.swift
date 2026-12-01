@@ -265,12 +265,14 @@ final class ScriptSession: @unchecked Sendable {
 
   /// Reports what the file declares, and waits for the app's decision. A run whose powers wait for
   /// the user's review is told so once, and `onReview` shows it. The app admits the run or refuses
-  /// it, and a refusal throws `ScriptSessionError.failed`.
+  /// it, and a refusal throws `ScriptSessionError.failed`. `inputFolder` is the canonical folder of
+  /// the input file a file that declares one takes. The text of the input file stays here.
   func declare(
-    _ json: String,
+    _ json: String, inputFolder: String? = nil,
     onReview: (String) -> Void = { FileHandle.standardError.write(Data("uniterm: \($0)\n".utf8)) }
   ) throws {
-    try socket.send(ScriptHelperMessage.fileDeclaration(json).frame())
+    try socket.send(
+      ScriptHelperMessage.fileDeclaration(json, inputFolder: inputFolder).frame())
 
     var told = false
 

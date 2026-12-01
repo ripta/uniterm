@@ -11,6 +11,13 @@ public enum ControllerPermissionReader {
     case controller
     case file
 
+    var place: PermissionPlace {
+      switch self {
+      case .controller: return .package
+      case .file: return .file
+      }
+    }
+
     func unknownKind(_ kind: String) -> String {
       switch self {
       case .controller:
@@ -69,6 +76,12 @@ public enum ControllerPermissionReader {
 
       guard let edition = editions.edition(of: permissionKind) else {
         throw ControllerPackageError.malformed(subject.unknownKind(permissionKind))
+      }
+
+      if let refusal = ControllerPermissionPlacement.refusal(
+        of: permissionKind, in: subject.place)
+      {
+        throw ControllerPackageError.malformed(refusal)
       }
 
       guard fields["version"] == nil else {
@@ -140,6 +153,13 @@ public enum ControllerPermissionReader {
 
       case "ask-user":
         permissionValue = .askUser
+
+      case "input-file":
+        permissionValue = .inputFile
+
+      case "input-folder":
+        throw ControllerPackageError.malformed(
+          "input-folder is not a kind a declaration may name")
 
       case "host-launch":
         guard let executable = fields["executable"], let directory = fields["directory"],

@@ -133,6 +133,24 @@ first `layout`.
 | `capture`            | A tab or pane identity, and `:of`     | A handle, the PNG's size, and whether it was cut |
 | `read-capture`       | A handle, and a byte offset           | A chunk of the PNG, and its offset               |
 | `discard-capture`    | A handle                              | Nothing                                          |
+| `input-text`         | Nothing                               | The text of the run's input file                 |
+| `input-folder`       | Nothing                               | The canonical folder of the run's input file     |
+
+## The Input File
+
+A script file that declares `{:kind :input-file}` takes one input file. It is the first argument after the script's
+file: `uniterm run presenter.janet deck.md --start 3`. Everything after it is the script's own.
+
+- The command reads the file with your own access before the script runs, and the script gets its text from
+  `input-text`. The script gets no file access of its own.
+- The command refuses a missing file, a folder, a FIFO, a path under `/dev`, a file over 8 MiB, and text that is not
+  UTF-8. It also refuses an argument that starts with `-` in the input position. Nothing is shown for approval first.
+- `input-folder` returns the folder of the file's canonical path, with every link resolved. The approval sheet names it.
+  Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls, for that
+  run only. It grants no path read.
+- A run with no input file raises an error from either function. The error says whether to declare `input-file`, to
+  move out of a package, or to use a declared file.
+- A package's `controller.json` cannot declare `input-file`, and no declaration may name the folder kind.
 
 ## Captures
 

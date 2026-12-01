@@ -213,6 +213,18 @@ enum ControllerReviewText {
   ) -> [String] {
     var lines = [prefix + LaunchApprovalText.escaped(permission.displayText) + suffix]
 
+    if case .inputFolder(let folder) = permission.kind {
+      let labels = (try? ReadScope(approved: [folder]))?.protectedLabels().lyingIn ?? []
+
+      if !labels.isEmpty {
+        lines.append(
+          String(repeating: " ", count: prefix.count + 2) + "Lies in or names: "
+            + labels.joined(separator: ", "))
+      }
+
+      return lines
+    }
+
     guard case .pathRead(let scope) = permission.kind else { return lines }
 
     let labels = scope.protectedLabels(resolved: resolved)
@@ -494,6 +506,17 @@ enum ControllerReviewText {
       power,
       "Revoke ends its authority. Its next call is refused.",
     ].joined(separator: "\n")
+  }
+
+  /// What a denial shows. A startup denied on an input folder names the folder, escaped as the
+  /// sheet's own line is, since the program chose the path.
+  static func summary(_ denial: PermissionRequests.Denial) -> String {
+    let place =
+      denial.folder.map { " on the input folder \(LaunchApprovalText.escaped($0))" } ?? ""
+
+    return
+      "You denied \(denial.subject): \(denial.title)\(place). Later requests are refused "
+      + "without asking until you choose Ask Again."
   }
 
   /// What each choice of an undeclared file's review covers.

@@ -32,6 +32,39 @@ public struct FileDeclaration: Equatable, Sendable {
     Set(permissions.compactMap(\.capabilityName))
   }
 
+  /// True when the declaration marks the file as taking an input file.
+  public var takesInputFile: Bool {
+    permissions.contains { $0.kind == .inputFile }
+  }
+
+  /// The permissions a run requests: what the declaration lists, with the input-file mark replaced
+  /// by the folder kind. A run takes its folder from the command, so the mark and the folder must
+  /// arrive together, and the mark never enters a request. Throws `declaration` when one comes
+  /// without the other, or when the folder is not a plain absolute path.
+  public func requested(inputFolder folder: String?) throws -> Set<ControllerPermission> {
+    var result = permissions
+
+    guard takesInputFile else {
+      guard folder == nil else {
+        throw ControllerPackageError.declaration(
+          "the command sent an input folder for a file that does not declare input-file")
+      }
+
+      return result
+    }
+
+    guard let folder else {
+      throw ControllerPackageError.declaration(
+        "the file declares input-file, and the command sent no input folder")
+    }
+
+    try InputFolder.validate(folder)
+    result.remove(.inputFile)
+    result.insert(.inputFolder(folder))
+
+    return result
+  }
+
   /// Reads a declaration. Every rule is checked before it returns, and the first broken one throws
   /// `ControllerPackageError.declaration` with text that names the problem.
   public static func parse(_ json: String) throws -> FileDeclaration {

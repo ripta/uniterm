@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -159,7 +159,9 @@ named binding in the uniterm module. The script's stdin stays the invoker's.
   anything blocks and before any sheet names it. The open never blocks and never makes a terminal the controlling
   terminal.
 - The text, the canonical path, and the folder all come from that one open. The folder is the parent of the file's
-  canonical path. The open descriptor must be the file that canonical path names, or the run is refused.
+  canonical path. The open descriptor must be the file that canonical path names, or the run is refused. The folder
+  must be a plain absolute path: no empty, `.`, or `..` component, no control character, and at most 1024 bytes. The
+  command refuses one that is not, and the app refuses it again. Amended 2026-12-01; see Decision Log.
 - The command sends the folder to the app beside the declaration report, in the same in-place ScriptWire
   change as "Version skew". The app refuses a declaration that marks an input file and arrives with no folder, and a folder that
   arrives with no mark.
@@ -332,7 +334,7 @@ None.
 
 ### M1: An input file granted for one run
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Starts after UTERM-015 M4, for the protected-location list
 - A script that declares an input file gets the named file's text and no file access of its own
@@ -362,6 +364,24 @@ None.
 - The sheet's folder line escapes the program-chosen path
 - The grant covers the deck's own canonical folder and grants no path read under UTERM-015's power. UTERM-030 M2 owns
   the image loads and their checks
+
+**As built:**
+
+- The command reads the input in its own process through one open of the resolved path, with `O_NOFOLLOW`,
+  `O_NONBLOCK`, and `O_NOCTTY`. It refuses a path under `/dev`, a FIFO, a folder, a file over 8 MiB, and text that is
+  not UTF-8 before it sends the declaration, so no sheet names any of them. The cap, the canonical-path rule for links,
+  the wire tag, and the denial comparison are run best guesses. See the Decision Log entry of 2026-12-01.
+- No test can make a terminal node outside `/dev`, and the `/dev` refusal comes first, so the controlling-terminal check
+  is pinned by the open's flags and not by the bug. A test also cannot change the script between the command's first
+  read and the app's snapshot. The check that the snapshot's declaration decides is pinned by where the command reads the
+  mark. Likewise no test can swap the input file at the instant between the command's resolve and its open, so the
+  descriptor check is tested as a pure comparison of device, inode, and name, which pins the fix and not the race.
+- Layout restore never reaches the script host, and a run is not saved state. The restored-pane check is tested as a
+  restart: a new host holds no run, no review, and no grant, and starts no script.
+- Until M2, a run with an input folder is offered Allow Once and Allow for This Run only. A trust choice is refused in
+  the review itself, and a policy drops the folder kind when it is built, so none is written to the trust store.
+- The grant is the folder permission in the live run's standing set, so a revoke and the run's end remove it. The
+  Controllers & Permissions window shows a live run's folder line with the run's other powers.
 
 ### M2: Remembered input folders
 
@@ -523,6 +543,23 @@ None.
 - 2026-11-27: Brought in line with UTERM-063 at the user's direction. The risk "An input file is a new approval
   contract" said "Mitigation: version the declaration under UTERM-021". A declaration names a permission by kind alone
   and carries no version, so the mitigation now says that. "Version skew" already said ScriptWire stays at 0.
+- 2026-12-01 (run best guesses): M1 built. The user decided none of these.
+  - Amended "How the text reaches the script". It said "The folder is the parent of the file's canonical path." It now
+    also requires a plain absolute folder, refused in the command and again in the app. A path with a control character
+    in a folder name is refused, not escaped, since the sheet's line and the denial row escape a path that is allowed
+    and the app's folder kind takes plain paths only.
+  - The size cap is 8 MiB. A deck is text, and the text stays in the command, so the cap guards memory in the helper.
+  - A hard link grants the folder of the name the command used, and a symlink the folder of its target. Both come from
+    the path the open descriptor names, which the command checks against the resolved path by device, inode, and name.
+  - The ScriptWire message that carries the declaration took a new tag, 18, with an optional folder. Tag 12 is retired
+    by name. A folder too long for the frame is sent empty, so the app refuses it and never reads a cut folder.
+  - The startup denial key is the verified version plus the folder, folded as APFS compares names: canonical
+    decomposition, then case folding, in a function for the folder kind alone. `ReadScope.isCovered` is unchanged.
+  - A policy drops a run-only kind when it is built, and the review of a folder run refuses a trust choice with a
+    message. Both are defense in depth beside the review offering no trust choice, so nothing writes a folder to the
+    store before M2.
+  - A program that talks to the socket directly may not declare `input-file`. Only a script file run with `uniterm run`
+    has a command that reads an input file.
 
 ## References
 

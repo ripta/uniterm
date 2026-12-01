@@ -11,6 +11,10 @@ import ScriptWire
 /// reads the copy once, checks its hash before it parses anything, reads the declaration from
 /// those bytes, and reports it to the app. Only when the app admits the run does the command run
 /// the bytes it hashed. It never reads the copy again, and never runs what it read from the path.
+///
+/// A declaration that marks an input file makes the first argument after the script's file the
+/// input file. The command reads it before it reports the declaration, so a missing, oversized, or
+/// unreadable file is refused before the app shows anything.
 enum DeclaredFileCommands {
   static func run(
     script: String, allowed: [String], denied: UInt32, arguments: [String],
@@ -63,15 +67,51 @@ enum DeclaredFileCommands {
       return ScriptHelperMain.fail("\(script): \(text)", status: ScriptHelperMain.Exit.dataError)
     }
 
+    let parsed: FileDeclaration
+
     do {
-      _ = try FileDeclaration.parse(declaration)
-      try session.declare(declaration)
+      parsed = try FileDeclaration.parse(declaration)
     } catch ControllerPackageError.declaration(let text) {
       session.close()
 
       return ScriptHelperMain.fail(
         "\(script): the declaration is not one uniterm reads: \(text)",
         status: ScriptHelperMain.Exit.dataError)
+    } catch {
+      session.close()
+
+      return ScriptHelperMain.fail(
+        "\(script): the declaration is not one uniterm reads: \(error)",
+        status: ScriptHelperMain.Exit.dataError)
+    }
+
+    var input: InputFile?
+
+    if parsed.takesInputFile {
+      guard let argument = arguments.first else {
+        session.close()
+
+        return ScriptHelperMain.fail(
+          "\(script) takes an input file, and none was named. Name it right after the script's "
+            + "file: uniterm run \(script) INPUT-FILE [argument...]",
+          status: ScriptHelperMain.Exit.usage)
+      }
+
+      do {
+        input = try InputFile.read(argument)
+      } catch let refusal as InputFile.Refusal {
+        session.close()
+
+        return ScriptHelperMain.fail(refusal.text, status: refusal.status)
+      } catch {
+        session.close()
+
+        return ScriptHelperMain.fail("\(error)", status: ScriptHelperMain.Exit.noInput)
+      }
+    }
+
+    do {
+      try session.declare(declaration, inputFolder: input?.folder)
     } catch {
       session.close()
 
@@ -96,7 +136,7 @@ enum DeclaredFileCommands {
     guard
       let failure = ScriptVM.runDeclared(
         name: name, source: bytes, session: session, sandbox: denied,
-        arguments: [script] + arguments)
+        arguments: [script] + arguments, input: input)
     else { return ScriptHelperMain.Exit.ok }
 
     return ScriptHelperMain.fail(

@@ -200,6 +200,30 @@ final class ControllerPolicyTests: XCTestCase {
     }
   }
 
+  /// Catches a run's input folder reaching the store before remembered folders exist. A policy
+  /// drops a run-only power when it is built, so a request that holds a folder is never covered and
+  /// asks each time. A hand-written entry of either input kind stays unread, so it grants nothing
+  /// and the file's other entries still apply.
+  func testNoPolicyHoldsAnInputFolderAndAnEntryNamingOneStaysUnread() throws {
+    let folder = ControllerPermission.inputFolder("/Users/synthetic/talks")
+    let policy = Self.policy([.paneControl, folder, .inputFile])
+
+    XCTAssertEqual(policy.scopes, [.paneControl])
+    XCTAssertEqual(policy.uncovered([.paneControl, folder]), [folder])
+
+    let good = String(
+      decoding: ControllerPolicyFile.encode([Self.policy([.paneControl])]), as: UTF8.self)
+
+    for kind in ["input-folder", "input-file"] {
+      let text = good.replacingOccurrences(
+        of: "\"kind\": \"pane-control\"", with: "\"kind\": \"\(kind)\"")
+      let document = try ControllerPolicyFile.read(Data(text.utf8))
+
+      XCTAssertEqual(document.policies, [], kind)
+      XCTAssertEqual(document.kept.count, 1, kind)
+    }
+  }
+
   // MARK: The store
 
   /// Catches a policy file or folder another user can read, or a write that leaves a temp file.

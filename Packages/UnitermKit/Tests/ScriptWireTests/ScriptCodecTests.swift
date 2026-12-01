@@ -116,8 +116,10 @@ final class ScriptCodecTests: XCTestCase {
       .fileBegin(FileBegin(path: "/Users/synthetic/tidy.janet")),
       .fileBegin(
         FileBegin(path: "/tmp/caf\u{00E9}.janet", capabilities: ["fs-read", "net-connect"])),
-      .fileDeclaration(#"{"permissions":[{"kind":"pane-control"}]}"#),
-      .fileDeclaration(""),
+      .fileDeclaration(#"{"permissions":[{"kind":"pane-control"}]}"#, inputFolder: nil),
+      .fileDeclaration(
+        #"{"permissions":[{"kind":"input-file"}]}"#, inputFolder: "/Users/synthetic/talks"),
+      .fileDeclaration("", inputFolder: nil),
       .undeclaredBegin(UndeclaredBegin(name: "tidy.janet")),
       .undeclaredBegin(
         UndeclaredBegin(name: "caf\u{00E9}.janet", capabilities: ["fs-read", "net-connect"])),
@@ -827,6 +829,7 @@ extension ScriptCodecTests {
 
       body.put(UInt32(declared))
       body.put(raw: Data(repeating: byte, count: actual))
+      body.put(UInt8(0))
 
       return body.bytes
     }
@@ -834,17 +837,17 @@ extension ScriptCodecTests {
     let limit = ScriptProtocol.maxDeclarationBytes
 
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 12, body: body(declared: limit + 1, actual: limit + 1)))
+      try ScriptHelperMessage.decode(type: 18, body: body(declared: limit + 1, actual: limit + 1)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 12, body: body(declared: 10, actual: 9)))
+      try ScriptHelperMessage.decode(type: 18, body: body(declared: 10, actual: 9)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 12, body: body(declared: 2, actual: 2, byte: 0xFF)))
+      try ScriptHelperMessage.decode(type: 18, body: body(declared: 2, actual: 2, byte: 0xFF)))
     XCTAssertThrowsError(
-      try ScriptHelperMessage.decode(type: 12, body: body(declared: 2, actual: 3)))
+      try ScriptHelperMessage.decode(type: 18, body: body(declared: 2, actual: 3)))
 
     guard
-      case .fileDeclaration(let text) = try ScriptHelperMessage.decode(
-        type: 12, body: body(declared: limit, actual: limit))
+      case .fileDeclaration(let text, _) = try ScriptHelperMessage.decode(
+        type: 18, body: body(declared: limit, actual: limit))
     else { return XCTFail("a declaration at the bound was not read") }
 
     XCTAssertEqual(text.utf8.count, limit)
@@ -920,5 +923,38 @@ extension ScriptCodecTests {
 
       XCTAssertThrowsError(try ScriptAppMessage.decode(type: 10, body: body.bytes), "\(size)")
     }
+  }
+
+  /// Catches an old command's declaration, which carries no input folder field, being read under
+  /// the new layout. Its tag is retired and named, so the user is told to rebuild or update.
+  func testTheOldFileDeclarationTagIsRefusedByName() {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 12, body: Data([0, 0, 0, 0]))) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(text.contains("file declaration with no input folder field"), text)
+    }
+  }
+
+  /// Catches a folder cut to fit the frame, which would name another folder. A folder past the
+  /// bound is sent empty, so the app refuses it, and a flag byte that is not 0 or 1 is refused.
+  func testAFolderThatDoesNotFitIsNeverCutAndABadFlagIsRefused() throws {
+    let long = "/" + String(repeating: "a", count: ScriptProtocol.maxDirectoryBytes)
+    let frame = ScriptHelperMessage.fileDeclaration("{}", inputFolder: long).frame()
+    let body = frame.dropFirst(FrameHeader.size)
+
+    guard
+      case .fileDeclaration(_, let folder) = try ScriptHelperMessage.decode(
+        type: 18, body: Data(body))
+    else { return XCTFail("the frame was not read") }
+
+    XCTAssertEqual(folder, "")
+
+    var bad = ByteWriter()
+
+    bad.put(UInt32(2))
+    bad.put(raw: Data("{}".utf8))
+    bad.put(UInt8(2))
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 18, body: bad.bytes))
   }
 }

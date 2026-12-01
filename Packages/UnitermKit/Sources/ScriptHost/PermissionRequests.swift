@@ -179,6 +179,10 @@ public final class PermissionRequests {
     public let key: Key
     public let subject: String
     public let title: String
+
+    /// The folder of the input file a denied startup was on, as the program named it. The panel
+    /// escapes it where it shows it.
+    public let folder: String?
   }
 
   public static let maxRows = 64
@@ -290,11 +294,11 @@ public final class PermissionRequests {
   ///
   /// Denials have no count bound, and none is ever dropped to make room. Each one is a user's Deny.
   /// No program can grow the list. Dropping a denial would ask its program again on its own.
-  public func recordDenial(_ key: Key, subject: String, title: String) {
+  public func recordDenial(_ key: Key, subject: String, title: String, folder: String? = nil) {
     guard !isDenied(key) else { return }
 
     lastID += 1
-    denials.append(Denial(id: lastID, key: key, subject: subject, title: title))
+    denials.append(Denial(id: lastID, key: key, subject: subject, title: title, folder: folder))
 
     changes.notify()
   }

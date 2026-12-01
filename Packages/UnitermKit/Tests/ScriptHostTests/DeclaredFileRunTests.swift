@@ -805,4 +805,258 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(result.status, 0, result.standardError)
     XCTAssertEqual(result.standardOutput, "\(link.path)\nextra\n")
   }
+
+  // MARK: The input file
+
+  private func canonical(_ url: URL) -> String {
+    guard let pointer = Darwin.realpath(url.path, nil) else { return url.path }
+
+    defer { free(pointer) }
+
+    return String(cString: pointer)
+  }
+
+  /// A deck in a new folder under the work folder, and the folder's canonical path.
+  private func deck(_ text: String = "# Deck\n", folder name: String = "talks") throws -> (
+    file: URL, folder: String
+  ) {
+    let folder = work.appendingPathComponent("\(name)-\(UUID().uuidString.prefix(6))")
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let file = folder.appendingPathComponent("deck.md")
+
+    try Data(text.utf8).write(to: file)
+
+    return (file, canonical(folder))
+  }
+
+  /// A file that declares only an input file, prints what it was given, and then waits.
+  private func presenter(_ tail: String = "(os/sleep 30)") throws -> URL {
+    try source(
+      """
+      (declare-permissions {:name "Presenter"} {:kind :input-file})
+      (import uniterm)
+      (print (uniterm/input-text))
+      (print (uniterm/input-folder))
+      (flush)
+      \(tail)
+      """, named: "presenter")
+  }
+
+  /// Catches a run with an input file that starts before the user answers, a sheet that does not
+  /// name the folder, and a grant that lasts longer than the run or reaches a path read. Both
+  /// choices put the folder in the run's grant. Revoking ends it, the declared mark never enters
+  /// the request, and the run's grant holds no path-reading power. Only these two choices are
+  /// offered, and a trust choice is refused and writes nothing.
+  func testBothChoicesGrantTheFolderForTheRunAndTheRevokeEndsIt() async throws {
+    let file = try presenter()
+    let talk = try deck("# Deck\nCaf\u{E9}\n")
+
+    for choice in [ControllerReviewChoice.allowOnce, .allowForSession] {
+      reviewAnswer = nil
+      seenReviews = []
+
+      let started = try start(file, arguments: [talk.file.path, "--start", "3"])
+
+      defer { started.process.signal(SIGTERM) }
+
+      expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review was queued")
+
+      let review = try XCTUnwrap(host.controllerReviews.first)
+
+      XCTAssertEqual(review.requested, [.inputFolder(talk.folder)])
+      XCTAssertFalse(review.canRemember)
+      XCTAssertEqual(review.notice, ScriptHost.folderNotRememberedText)
+      XCTAssertEqual(started.output.text, "", "the file ran before the review was answered")
+
+      let refused = await host.decideReview(review.id, .trustVersion)
+
+      XCTAssertEqual(refused, ScriptHost.folderNotRememberedText)
+      XCTAssertEqual(host.controllerReviews.count, 1, "a refused trust choice answered the review")
+
+      let state = await host.rememberedTrust()
+
+      XCTAssertEqual(state.policies, [])
+      let answered = await host.decideReview(review.id, choice)
+
+      XCTAssertNil(answered)
+      expect(
+        await waitUntil { started.output.text.contains(talk.folder) }, "the file never ran")
+      XCTAssertEqual(
+        started.output.text, "# Deck\nCaf\u{E9}\n\n\(talk.folder)\n", started.errors.text)
+
+      let run = try XCTUnwrap(host.allControllerRuns().first)
+
+      XCTAssertEqual(run.scopes, [.inputFolder(talk.folder)])
+      XCTAssertTrue(run.scopes.allSatisfy { $0.kindName != "input-file" })
+      XCTAssertEqual(host.inputFolderGrant(connection: run.connection), talk.folder, "\(choice)")
+      XCTAssertNil(host.readAccess(for: run.connection).scope, "the folder granted a path read")
+
+      host.revokeControllers([run.connection])
+
+      XCTAssertNil(host.inputFolderGrant(connection: run.connection), "a revoke kept the grant")
+      expect(await waitUntil { !started.process.isRunning }, "the revoked run kept running")
+      XCTAssertNil(host.inputFolderGrant(connection: run.connection))
+      seenRuns = []
+    }
+
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: trust.appendingPathComponent("policy.json").path),
+      "a folder grant was written to the trust store")
+  }
+
+  /// Catches a run whose folder was remembered, so it runs without a sheet the next time. A run
+  /// with an input folder asks every time, and nothing of it is written to the trust store.
+  func testAFolderRunAsksEveryTimeAndStoresNothing() async throws {
+    let file = try presenter("")
+    let talk = try deck()
+
+    for count in 1...2 {
+      let result = try await run(file, arguments: [talk.file.path])
+
+      XCTAssertEqual(result.status, 0, result.standardError)
+      XCTAssertEqual(seenReviews.count, count, "a run on the folder started with no sheet")
+    }
+
+    let state = await host.rememberedTrust()
+
+    XCTAssertEqual(state.policies, [])
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: trust.appendingPathComponent("policy.json").path))
+  }
+
+  /// Catches an input file the command accepts when it should not, or one that reaches the sheet.
+  /// Each refusal comes from the command before the declaration is sent, so no sheet is queued, no
+  /// run starts, and the app's copy of the script is removed.
+  func testTheCommandRefusesABadInputBeforeAnySheet() async throws {
+    let file = try presenter("")
+    let good = try deck()
+    let fifo = work.appendingPathComponent("deck.fifo")
+    let binary = work.appendingPathComponent("binary.md")
+
+    XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
+    try Data([0x61, 0xFF, 0x62]).write(to: binary)
+
+    let cases: [(arguments: [String], status: Int32, fragment: String)] = [
+      ([], 64, "takes an input file, and none was named"),
+      (["--start", good.file.path], 64, "input file, which comes first"),
+      ([work.appendingPathComponent("none.md").path], 66, "cannot find the input file"),
+      ([fifo.path], 65, "is a FIFO"),
+      ([binary.path], 65, "not UTF-8"),
+      (["/dev/null"], 65, "under /dev"),
+      ([good.folder], 65, "is a folder"),
+    ]
+
+    for (arguments, status, fragment) in cases {
+      let result = try await run(file, arguments: arguments)
+
+      XCTAssertEqual(Int(result.status), Int(status), "\(arguments): \(result.standardError)")
+      XCTAssertTrue(
+        result.standardError.contains(fragment), "\(arguments): \(result.standardError)")
+      XCTAssertEqual(result.standardOutput, "")
+    }
+
+    XCTAssertEqual(seenReviews.count, 0, "a refused input reached a sheet")
+    XCTAssertEqual(seenRuns.count, 0)
+    expect(await waitUntil { self.runFolders.isEmpty }, "a refused run left a copy")
+  }
+
+  /// Catches a file with no mark taking an argument as its input, and a marked file running
+  /// without one. The command reads the mark from the app's copy, never from its own first read.
+  /// A test cannot change the file between the two reads, so this pins the decision's source and
+  /// not the race.
+  func testAFileWithNoMarkTakesNoInputAndAMarkedFileNeedsOne() async throws {
+    let file = try presenter("")
+    let before = try await run(file, arguments: [])
+
+    XCTAssertEqual(before.status, 64)
+    XCTAssertTrue(before.standardError.contains("takes an input file"))
+
+    let plain = try declared(#"(print "ran")"#)
+    let after = try await run(plain, arguments: ["--start", "3"])
+
+    XCTAssertEqual(after.status, 0, after.standardError)
+    XCTAssertEqual(after.standardOutput, "ran\n", "a file with no mark took an argument as input")
+  }
+
+  /// Catches a startup denial that covers more than the version on the folder the user saw. A run
+  /// of that version on that folder is refused with the denial's words. A run on another folder
+  /// gets a sheet of its own, and the denial names the folder it covers.
+  func testADenialCoversThatVersionOnThatFolderOnly() async throws {
+    reviewAnswer = nil
+
+    let file = try presenter("")
+    let first = try deck(folder: "one")
+    let second = try deck(folder: "two")
+    let sibling = first.file.deletingLastPathComponent().appendingPathComponent("other.md")
+
+    try Data("# Other\n".utf8).write(to: sibling)
+
+    let started = try start(file, arguments: [first.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review was queued")
+
+    await host.decideReview(try XCTUnwrap(host.controllerReviews.first).id, .deny)
+
+    XCTAssertEqual(host.permissionRequests.denials.map(\.folder), [first.folder])
+
+    let again = try await run(file, arguments: [sibling.path])
+
+    XCTAssertNotEqual(again.status, 0)
+    XCTAssertTrue(again.standardError.contains("You denied this version"), again.standardError)
+    XCTAssertTrue(host.controllerReviews.isEmpty, "a denied folder was asked about again")
+
+    let elsewhere = try start(file, arguments: [second.file.path])
+
+    defer { elsewhere.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "another folder got no sheet")
+    XCTAssertEqual(
+      try XCTUnwrap(host.controllerReviews.first).requested, [.inputFolder(second.folder)])
+
+    await host.decideReview(try XCTUnwrap(host.controllerReviews.first).id, .deny)
+  }
+
+  /// Catches a restart that brings back a run or its folder grant. The grant lives in the live
+  /// run, which is not part of any saved state, so a new host holds no run, no review, and no
+  /// grant, and starts no script. The first host is stopped as a quit stops it, with the run live.
+  /// Layout restore never reaches the host, so this is the strongest boundary for the grant.
+  func testARestartRestoresNoRunAndNoFolderGrant() async throws {
+    reviewAnswer = .allowForSession
+
+    let file = try presenter()
+    let talk = try deck()
+    let started = try start(file, arguments: [talk.file.path])
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "the run never started")
+
+    let live = try XCTUnwrap(host.allControllerRuns().first)
+
+    XCTAssertEqual(host.inputFolderGrant(connection: live.connection), talk.folder)
+    XCTAssertFalse(
+      (ControllerRun.self as Any) is Encodable.Type, "a run can be written to saved state")
+
+    host.stop()
+    expect(await waitUntil { !started.process.isRunning }, "the run outlived its host")
+    seenReviews = []
+    seenRuns = []
+
+    try startHost()
+
+    XCTAssertTrue(host.allControllerRuns().isEmpty)
+    XCTAssertTrue(host.controllerReviews.isEmpty)
+    XCTAssertNil(host.inputFolderGrant(connection: live.connection))
+
+    let idle = await waitUntil(timeout: .seconds(2)) {
+      !self.host.allControllerRuns().isEmpty || !self.host.controllerReviews.isEmpty
+    }
+
+    XCTAssertFalse(idle, "a restart started a script")
+    XCTAssertTrue(seenRuns.isEmpty)
+  }
 }

@@ -202,6 +202,20 @@ int uniterm_janet_capability_flags(const char *name, uint32_t *flags) {
  */
 static __thread const uniterm_host *active_host;
 
+/*
+ * What the input functions answer in the running script. The kind of run decides the words of the
+ * error, since each kind of run is told what to do next.
+ */
+typedef enum input_run {
+    INPUT_RUN_UNDECLARED = 0,
+    INPUT_RUN_PACKAGE,
+    INPUT_RUN_FILE_WITHOUT_INPUT,
+    INPUT_RUN_FILE_WITH_INPUT
+} input_run;
+
+static __thread input_run active_input_run;
+static __thread const uniterm_input *active_input;
+
 static int32_t checked_status_level(Janet value) {
     if (janet_keyeq(value, "info")) return UNITERM_STATUS_INFO;
     if (janet_keyeq(value, "warning")) return UNITERM_STATUS_WARNING;
@@ -244,6 +258,55 @@ static Janet cfun_post_status(int32_t argc, Janet *argv) {
     if (status != 0) janet_panicf("%s", error[0] != '\0' ? error : "the host refused the call");
 
     return janet_wrap_nil();
+}
+
+/*
+ * The input file's text and folder. A run with no input file raises, in every kind of run, so a
+ * forgotten declaration never reads as an empty deck.
+ */
+static void require_input(const char *function) {
+    if (active_input_run == INPUT_RUN_FILE_WITH_INPUT && active_input != NULL) return;
+
+    if (active_input_run == INPUT_RUN_FILE_WITH_INPUT) {
+        janet_panicf("uniterm/%s has no input file in this run", function);
+    }
+
+    if (active_input_run == INPUT_RUN_FILE_WITHOUT_INPUT) {
+        janet_panicf("uniterm/%s needs the input-file permission, which this file's "
+                     "(declare-permissions ...) form does not declare. Add {:kind :input-file} to "
+                     "it",
+                     function);
+    }
+
+    if (active_input_run == INPUT_RUN_PACKAGE) {
+        janet_panicf("uniterm/%s is not available to a controller package, which cannot take an "
+                     "input file. Move the code into a script file that declares {:kind "
+                     ":input-file}",
+                     function);
+    }
+
+    janet_panicf("uniterm/%s is available only to a declared script file. Start the file with "
+                 "(declare-permissions {:kind :input-file}) and run it with uniterm run, naming "
+                 "the input file first",
+                 function);
+}
+
+static Janet cfun_input_text(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input("input-text");
+
+    if (active_input->text_length == 0) return janet_cstringv("");
+
+    return janet_wrap_string(janet_string(active_input->text, (int32_t)active_input->text_length));
+}
+
+static Janet cfun_input_folder(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+    require_input("input-folder");
+
+    return janet_cstringv(active_input->folder);
 }
 
 /*
@@ -2002,6 +2065,14 @@ static const JanetReg uniterm_cfuns[] = {
     {"post-status", cfun_post_status,
      "(uniterm/post-status level text)\n\nPosts a message to the status bar. The level is "
      ":info, :warning, or :error."},
+    {"input-text", cfun_input_text,
+     "(uniterm/input-text)\n\nReturns the text of the input file, which uniterm read with your "
+     "own access before the script ran. A file declares {:kind :input-file} to take one, and the "
+     "input file is the first argument after the script's file. Any other run gets an error."},
+    {"input-folder", cfun_input_folder,
+     "(uniterm/input-folder)\n\nReturns the folder the input file is in, as an absolute path "
+     "with every link resolved. It is the folder the text viewer may show images and PDF pages "
+     "from, once you approve the run. Any run with no input file gets an error."},
     {"list-windows", cfun_list_windows,
      "(uniterm/list-windows)\n\nReturns the script's own window as an array of one "
      "{:window-id id :pane-id id :control mode}, with :title and :key when its pane is "
@@ -3202,6 +3273,9 @@ uniterm_script_status uniterm_janet_run(const uniterm_host *host, const char *na
                                         const uint8_t *source, size_t length,
                                         uint32_t sandbox_flags, const char *const *arguments,
                                         size_t argument_count, uniterm_script_failure *failure) {
+    active_input_run = INPUT_RUN_UNDECLARED;
+    active_input = NULL;
+
     return run_entry(host, name, source, length, NULL, sandbox_flags, arguments, argument_count,
                      failure);
 }
@@ -3475,11 +3549,14 @@ uniterm_script_status uniterm_janet_run_package(const uniterm_host *host, const 
     memset(failure, 0, sizeof(*failure));
 
     active_package = package;
+    active_input_run = INPUT_RUN_PACKAGE;
+    active_input = NULL;
 
     int index = package_index(entry);
 
     if (index < 0) {
         active_package = NULL;
+        active_input_run = INPUT_RUN_UNDECLARED;
         fill_failure(failure, 0, 0, "the entry is not a file of the package");
 
         return UNITERM_SCRIPT_START_FAILED;
@@ -3491,6 +3568,7 @@ uniterm_script_status uniterm_janet_run_package(const uniterm_host *host, const 
 
     active_package = NULL;
     package_env = NULL;
+    active_input_run = INPUT_RUN_UNDECLARED;
 
     return status;
 }
@@ -3504,16 +3582,21 @@ uniterm_script_status uniterm_janet_run_declared(const uniterm_host *host, const
                                                  uint32_t sandbox_flags,
                                                  const char *const *arguments,
                                                  size_t argument_count,
+                                                 const uniterm_input *input,
                                                  uniterm_script_failure *failure) {
     static const uniterm_package none = {NULL, NULL, NULL, 0};
 
     active_package = &none;
+    active_input = input;
+    active_input_run = input != NULL ? INPUT_RUN_FILE_WITH_INPUT : INPUT_RUN_FILE_WITHOUT_INPUT;
 
     uniterm_script_status status = run_entry(host, name, source, length, &none, sandbox_flags,
                                              arguments, argument_count, failure);
 
     active_package = NULL;
     package_env = NULL;
+    active_input = NULL;
+    active_input_run = INPUT_RUN_UNDECLARED;
 
     return status;
 }
@@ -3828,6 +3911,9 @@ static void repl_loop(JanetTable *env, const uniterm_repl_host *repl) {
 uniterm_script_status uniterm_janet_repl(const uniterm_host *host, const uniterm_repl_host *repl,
                                          uint32_t sandbox_flags, uniterm_script_failure *failure) {
     memset(failure, 0, sizeof(*failure));
+
+    active_input_run = INPUT_RUN_UNDECLARED;
+    active_input = NULL;
 
     if (janet_init() != 0) {
         fill_failure(failure, 0, 0, "Janet did not start");

@@ -120,3 +120,14 @@ public enum ScriptHelperFunctions {
 
   public static func power(of janetName: String) -> ScriptCallPower? { powers[janetName] }
 }
+
+/// The `uniterm` module's functions that return what the command read from the input file. They
+/// make no wire call. Each one uses the `input-file` permission of the file's own declaration, so
+/// the script lint counts a use of one as a use of it.
+public enum ScriptInputFunctions {
+  /// The permission kind a use of these functions needs.
+  public static let permission = "input-file"
+
+  /// The function names, without a prefix.
+  public static let names: Set<String> = ["input-text", "input-folder"]
+}

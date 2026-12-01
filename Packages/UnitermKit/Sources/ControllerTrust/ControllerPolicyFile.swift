@@ -451,6 +451,14 @@ public enum ControllerPolicyFile {
     case "ask-user":
       permission = .askUser
 
+    case "input-file", "input-folder":
+      if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
+        throw ControllerPolicyFileError.unreadable(refusal)
+      }
+
+      throw ControllerPolicyFileError.unreadable(
+        "this build keeps no remembered input folder, so the entry stays unread")
+
     case "capability":
       let name = try fields["name"]!.string("a capability's name")
 
@@ -676,6 +684,9 @@ public enum ControllerPolicyFile {
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
       .browserInspectorRaw, .askUser:
       break
+
+    case .inputFile, .inputFolder:
+      preconditionFailure("a policy never holds a run-only power")
 
     case .capability(let name):
       members.append(("name", .string(name)))

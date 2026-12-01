@@ -182,20 +182,35 @@ enum PowerCheck {
 // MARK: Startup review
 
 extension ScriptHost {
-  /// The key of a controller version's startup denial.
-  static func startupKey(_ identity: ControllerIdentity) -> PermissionRequests.Key {
+  /// The key of a controller version's startup denial. A run with an input folder is denied on
+  /// that folder alone, compared as APFS compares names, so a run on another folder still gets a
+  /// sheet.
+  static func startupKey(
+    _ identity: ControllerIdentity, inputFolder: String? = nil
+  ) -> PermissionRequests.Key {
     PermissionRequests.Key(
       requester: .controllerVersion(
         controllerID: identity.controllerID, version: identity.version),
-      power: "startup")
+      power: inputFolder.map { "startup\u{0}" + InputFolder.comparisonKey($0) } ?? "startup")
   }
 
   /// The key of a run's startup denial. A direct client's is its code and its declared name. A
-  /// controller's is its verified version.
-  static func startupKey(_ artifact: RunArtifact) -> PermissionRequests.Key {
+  /// controller's is its verified version, and the folder of its input file when it has one.
+  static func startupKey(
+    _ artifact: RunArtifact, inputFolder: String? = nil
+  ) -> PermissionRequests.Key {
     if case .direct(let client) = artifact { return client.key }
 
-    return startupKey(artifact.identity)
+    return startupKey(artifact.identity, inputFolder: inputFolder)
+  }
+
+  /// The folder of the input file a request holds, when it holds one.
+  static func inputFolder(in permissions: some Collection<ControllerPermission>) -> String? {
+    for permission in permissions {
+      if case .inputFolder(let folder) = permission.kind { return folder }
+    }
+
+    return nil
   }
 
   /// Puts a verified run before the user. A review of the same version and powers that already
@@ -219,6 +234,7 @@ extension ScriptHost {
       lastReviewID += 1
 
       let nearest = trust.nearest
+      let folder = Self.inputFolder(in: waiting.requested)
       let uncovered =
         waiting.external
         ? nearest?.uncoveredExternal(waiting.requested) : nearest?.uncovered(waiting.requested)
@@ -228,8 +244,10 @@ extension ScriptHost {
           id: lastReviewID, name: waiting.artifact.name,
           identity: identity, requested: requested, added: uncovered ?? requested,
           revises: nearest?.selector,
-          canRemember: !isDirect && trust.writable && controllerSettings?.trust != nil,
-          notice: isDirect ? nil : trust.notice, waiting: [peer],
+          canRemember: !isDirect && folder == nil && trust.writable
+            && controllerSettings?.trust != nil,
+          notice: isDirect ? nil : folder == nil ? trust.notice : Self.folderNotRememberedText,
+          waiting: [peer],
           versionOf: waiting.artifact.versionOf, older: trust.older, external: waiting.external,
           isDirect: isDirect,
           revisesTabOnly: waiting.external && nearest != nil && nearest?.coversExternal == false,
@@ -248,6 +266,11 @@ extension ScriptHost {
 
     pendingChanged()
   }
+
+  /// What the sheet of a run with an input folder says about the trust choices.
+  static let folderNotRememberedText =
+    "This run's input folder is granted for this run only. Allow Once and Allow for This Run are "
+    + "offered, and nothing is remembered."
 
   /// Resolves the links of a review's read-scope directories off the main thread, then lets the
   /// panel name the protected places a link leads into.
@@ -293,11 +316,16 @@ extension ScriptHost {
       let asksOnly = sessions[first.connection]?.kind == .questionOnly
       let standing =
         choice == .allowOnce && !asksOnly
-        ? waiting.requested.filter { $0.capabilityName != nil } : waiting.requested
+        ? waiting.requested.filter { $0.capabilityName != nil || $0.isInputFolder }
+        : waiting.requested
 
       admitRun(waiting, approval: choice == .allowOnce ? .once : .session, standing: standing)
 
     case .trustVersion, .trustVersionKeepingOlder, .trustIdentity:
+      guard Self.inputFolder(in: review.requested) == nil else {
+        return Self.folderNotRememberedText
+      }
+
       guard !review.isDirect else {
         return
           "A program that talks to the socket directly cannot be trusted. Nothing verifies the "
@@ -399,11 +427,14 @@ extension ScriptHost {
       removeFromReviews(connections)
       let artifact = connections.lazy.compactMap { self.waitingAdmissions[$0]?.artifact }.first
 
+      let folder = Self.inputFolder(in: review.requested)
+
       permissionRequests.recordDenial(
-        artifact.map(Self.startupKey) ?? Self.startupKey(review.identity),
+        artifact.map { Self.startupKey($0, inputFolder: folder) }
+          ?? Self.startupKey(review.identity, inputFolder: folder),
         subject: review.isDirect
           ? "\(review.name) (direct client)" : "\(review.name) (\(review.identity.controllerID))",
-        title: review.isDirect ? "Act as this program" : "Start this version")
+        title: review.isDirect ? "Act as this program" : "Start this version", folder: folder)
 
       for connection in connections {
         guard let waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
@@ -620,6 +651,15 @@ extension ScriptHost {
     return ReadAccess(
       scope: scope, controllerSentRoot: sent, isDeclaredButNotGranted: scope == nil && declared,
       resolvedDirectories: resolvedReadDirectories)
+  }
+
+  /// The folder of the input file that a live run's grant holds, or nil when it holds none. Both
+  /// Allow Once and Allow for This Run put it there, and only for the run. The grant ends when the
+  /// run is revoked or its connection closes, and nothing stores it. It grants no path read.
+  public func inputFolderGrant(connection id: UInt64) -> String? {
+    guard let run = liveRun(id) else { return nil }
+
+    return Self.inputFolder(in: run.standing)
   }
 
   /// Resolves the links in every read-scope directory a live run holds, off the main actor, and

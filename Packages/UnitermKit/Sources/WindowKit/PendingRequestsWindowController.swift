@@ -414,10 +414,7 @@ public final class PendingRequestsWindowController: NSWindowController {
         : question.detail
 
     case .denial(let denial):
-      return
-        "You denied \(denial.subject): \(denial.title). Later requests are refused without "
-        + "asking until you choose Ask Again."
-
+      return ControllerReviewText.summary(denial)
     }
   }
 

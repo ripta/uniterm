@@ -319,7 +319,9 @@ extension ScriptHost {
       return admitRun(waiting, approval: .nothingRequested, standing: [])
     }
 
-    if permissionRequests.isDenied(Self.startupKey(waiting.artifact)) {
+    let folder = Self.inputFolder(in: waiting.requested)
+
+    if permissionRequests.isDenied(Self.startupKey(waiting.artifact, inputFolder: folder)) {
       waiting.artifact.remove()
 
       if waiting.artifact.isDirect {

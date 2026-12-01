@@ -332,6 +332,26 @@ final class ExternalApprovalTests: XCTestCase {
     XCTAssertEqual(host.controllerReviews.count, 0)
   }
 
+  /// Catches a direct client that declares an input file. Only a script file run with the
+  /// command has a command that reads one, so the declaration is refused by name, no review is
+  /// queued, and the mark never reaches a request.
+  func testADirectClientCannotDeclareAnInputFile() async throws {
+    let peer = try await open()
+
+    try peer.send(
+      ScriptHelperMessage.directDeclaration(
+        Self.declaration(permissions: #"[{"kind":"input-file"}]"#)
+      ).frame())
+
+    guard case .controllerRefused(let text) = try await ScriptFixtures.readMessage(peer) else {
+      return XCTFail("the input file was not refused")
+    }
+
+    XCTAssertTrue(text.contains("cannot take an input file"), text)
+    XCTAssertEqual(host.controllerReviews.count, 0)
+    XCTAssertTrue(host.allControllerRuns().isEmpty)
+  }
+
   /// Catches a declaration of no permissions waiting on a sheet that has nothing to show. It asks
   /// for no power, so it is admitted as a controller that asks for none is. It still cannot open a
   /// pane, since pane control is a power.
