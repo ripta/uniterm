@@ -989,6 +989,33 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: 50 of 50 local runs of the test alone passed on #153's head. The rerun of the failed CI jobs passed.
 - Status: unresolved.
 
+### `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 on #154's second head. That head changed only
+  `ProgramCaptureTests`. The test passed on the PR's first head, which had the same product code.
+- Evidence: `BrowserEventsTests.swift:715`, the longest main-thread gap was 2.49 s against its 1 s bound.
+- Checked: not run locally. Whether the gap came from uniterm's handling of the frame reports or from the runner's
+  load is not known. It passed on the rerun of the failed jobs.
+- Status: unresolved.
+
+### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 2 on #154's second head. The same head's attempt 1, and the PR's
+  first head, passed it.
+- Evidence: `MapCaptureTests.swift:407`, no pixel near the pin's blue in either the tab or the pane capture. The wait
+  for the marker view to join the window had passed, so the test did not skip.
+- Suspected cause: the capture ran before the marker view first drew. Not confirmed.
+- Status: unresolved.
+
+### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
+
+- Seen: 2026-12-01, once, in CI `app (1)` attempt 1 on #154's second head. That head changed only a package test. The
+  test passed on the PR's first head, which had the same product code.
+- Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher", the same helper failure as the
+  `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` entry. The run's kept log was
+  not read. It passed on the rerun of the failed jobs.
+- Status: unresolved.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
