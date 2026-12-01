@@ -12,6 +12,9 @@ protocol BrowserTabDelegate: AnyObject {
   /// The page, its title, its loading state, or the history changed.
   func tabDidChange(_ tab: BrowserTab)
 
+  /// A controller's raw session on the tab began, produced a record, or ended.
+  func tab(_ tab: BrowserTab, raw notice: RawNotice)
+
   /// Something the user should hear about, such as a refused navigation or a failed load.
   func tab(_ tab: BrowserTab, notice level: StatusLevel, text: String)
 
@@ -466,6 +469,9 @@ final class BrowserTab: NSObject {
   /// A controller's debugging of the view on screen.
   var debug = DebugState()
 
+  /// A controller's raw protocol hold on the view on screen.
+  var raw = RawState()
+
   /// The body transfer that runs now, if one does. A tab runs one at a time.
   var bodyTransfer: Task<Void, Never>?
 
@@ -508,6 +514,7 @@ final class BrowserTab: NSObject {
     cutNetwork()
     cutNetworkControl()
     cutDebug()
+    cutRaw(reason: "run-ended")
 
     if directSettings.deviceScale != nil, let current {
       do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
@@ -541,6 +548,8 @@ final class BrowserTab: NSObject {
     if directSettings.watchesNetwork { beginNetwork(on: view) }
 
     if directSettings.debugs, debug.handle == nil { beginDebug(on: view) }
+
+    if directSettings.watchesRaw, raw.handle == nil { beginRaw(on: view) }
 
     if directSettings.controlsNetwork, networkControl.handle == nil {
       beginNetworkControl(on: view)
@@ -1055,6 +1064,7 @@ final class BrowserTab: NSObject {
     cutNetwork()
     cutNetworkControl(reason: "view-replaced")
     cutDebug(reason: "view-replaced")
+    cutRaw(reason: "view-replaced")
 
     view.navigationDelegate = nil
     view.uiDelegate = nil

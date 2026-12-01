@@ -139,6 +139,7 @@ final class ControlDispatcherPermissionTests: XCTestCase {
       ("capture", .paneCapture), ("network", .browserNetworkRead),
       ("emulation", .browserEmulation), ("console", .browserConsole),
       ("netcontrol", .browserNetworkControl), ("debug", .browserDebug),
+      ("raw", .browserInspectorRaw),
     ]
 
     for (command, power) in pairs {

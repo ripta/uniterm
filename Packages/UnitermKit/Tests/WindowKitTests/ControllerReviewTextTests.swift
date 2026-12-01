@@ -200,6 +200,32 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserDebug.edition, 0)
   }
 
+  /// Catches a raw sheet that promises more than raw delivers, or hides what page code does. Raw
+  /// reads, page code needs browser script as well, the sheet names what page code can write and
+  /// send and that it stays after the run, and it names what raw never does.
+  func testTheBrowserInspectorRawSheetSaysWhatRawReadsWhatPageCodeDoesAndWhatStaysOut() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInspectorRaw]))
+
+    for sentence in [
+      "reads the DOM, the style sheets, and the storage of the site's own origin in tabs it opened",
+      "console messages and their network events with headers",
+      "With browser script as well, it runs page code as you and edits the page.",
+      "Page code can write that site's storage and cookies, send requests signed in as you, and "
+        + "navigate the page, and what it wrote or sent stays after the run.",
+      "Raw does not pause a page, hold or change a request, set a breakpoint, or capture the page",
+      "The session ends with the run.", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(sentence), "\(sentence): \(sheet)")
+    }
+
+    for claim in ["includes the other inspector powers", "take back", "Everything ends"] {
+      XCTAssertFalse(sheet.contains(claim), "\(claim): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInspectorRaw.edition, 0)
+  }
+
   /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
   /// build, so the sheet names the device scale and the end with the run, and not a zone.
   func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {

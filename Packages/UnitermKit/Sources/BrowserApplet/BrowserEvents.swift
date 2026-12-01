@@ -213,6 +213,7 @@ struct DirectSettings: Equatable, Sendable {
   var watchesNetwork = false
   var controlsNetwork = false
   var debugs = false
+  var watchesRaw = false
   var deviceScale: Double?
 
   var isDefault: Bool { self == DirectSettings() }

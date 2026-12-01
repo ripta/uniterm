@@ -100,6 +100,10 @@ enum ControllerReviewText {
       lines.append(browserDebugPausesPages)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-inspector-raw" }) {
+      lines.append(browserInspectorRawGrantsAdmittedPowers)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -312,6 +316,22 @@ enum ControllerReviewText {
     + "rules that match an element. A pause ends at 30 seconds, when you press Resume or Stop in "
     + "the pane, and when the run ends. Heap snapshots are not available. While a tab is debugged, "
     + "its context menu offers Inspect Element."
+
+  /// What a review that asks for browser inspector raw says. Raw reads the DOM, the style sheets,
+  /// and the main origin's storage of the tabs the program opened, and the events they raise, which
+  /// include console messages and network events with their headers. Running page code and editing
+  /// the page need browser script as well, and page code can do more than the table's refused
+  /// commands do. Raw never pauses, intercepts, sets a breakpoint, or captures.
+  static let browserInspectorRawGrantsAdmittedPowers =
+    "Browser inspector raw reads the DOM, the style sheets, and the storage of the site's own "
+    + "origin in tabs it opened, and the events those pages raise, which include their console "
+    + "messages and their network events with headers. A result can reveal tokens or personal "
+    + "data. With browser script as well, it runs page code as you and edits the page. Page code "
+    + "can write that site's storage and cookies, send requests signed in as you, and navigate "
+    + "the page, and what it wrote or sent stays after the run. Raw does not pause a page, hold "
+    + "or change a request, set a breakpoint, or capture the page, and it uses none of the powers "
+    + "that browser cookies, input, or capture grant. The session ends with the run. While a tab is "
+    + "inspected, its context menu offers Inspect Element."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the

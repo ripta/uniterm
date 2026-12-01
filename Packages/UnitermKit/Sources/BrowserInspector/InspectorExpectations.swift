@@ -288,6 +288,10 @@ struct InspectorRegistrations: Equatable {
   var events: [String: RegisteredEvent?]
   var registryError: String?
 
+  /// The live signature of each raw command the table admits, or nil when it is not registered for
+  /// the page target.
+  var raw: [String: String?] = [:]
+
   /// Each way the frontend's registrations fall short of `expectations`. An empty list means the
   /// connection may report ready.
   func mismatches(against expectations: InspectorExpectations) -> [String] {

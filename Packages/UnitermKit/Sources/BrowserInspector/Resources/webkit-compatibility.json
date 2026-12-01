@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "eae51a83067ad9144ba06c162f5b71abc01373f2ac29b586611b3d6ba42eb99b",
+      "adapterRevision" : "476047999351ffbc49e8bf2fd67643348f086da4df4118a6e04a9eeda5d01915",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -45,7 +45,7 @@
           "result" : "pass"
         },
         "browser/debugger" : {
-          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 6 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
+          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 7 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -79,7 +79,7 @@
           "result" : "pass"
         },
         "browser/heap-snapshot" : {
-          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 185475 bytes, past the forward limit",
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 183043 bytes, past the forward limit",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -178,7 +178,7 @@
           "result" : "fail"
         },
         "browser/profiler" : {
-          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 32000 bytes, +4 MB peak, 1723 ms, main actor stalled 13 ms; /deep 1500 ms profile refused at 46192154 characters, +124 MB peak, 2954 ms, main actor stalled 76 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23046 ms, main actor stalled 12 ms",
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 36624 bytes, +5 MB peak, 1608 ms, main actor stalled 8 ms; /deep 1500 ms profile 497369 bytes, +109 MB peak, 2906 ms, main actor stalled 49 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23050 ms, main actor stalled 9 ms",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -198,7 +198,7 @@
           "result" : "pass"
         },
         "browser/raw-inspector" : {
-          "detail" : "no smoke driver exercises it yet",
+          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 91 ms, main actor stalled 6 ms; 2 MiB of control characters (2097152 chars): too-large, +28 MB peak, 62 ms, main actor stalled 15 ms; past the limit (8388609 chars): too-large, +16 MB ",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -215,7 +215,7 @@
             "capability browser/inspector",
             "class _WKInspector"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/resource-loads" : {
           "detail" : "each load of the observed view arrived once with method, status, and type, with no body. Another view's loads stayed out. Nothing arrived after stop",

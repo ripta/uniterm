@@ -84,6 +84,9 @@ public struct BrowserServices {
   /// small bound reaches it without a flood.
   var eventLimits = BrowserEventLimits()
 
+  /// The bounds on a tab's raw events and a run's raw bytes. A policy value with no setting.
+  var rawLimits = RawEventLimits()
+
   /// The bounds on the results a tab keeps under handles. A policy value with no setting. A test
   /// with a small bound reaches it without a large result.
   var resultLimits = ResultLimits.live

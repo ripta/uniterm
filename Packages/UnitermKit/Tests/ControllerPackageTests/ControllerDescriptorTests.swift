@@ -291,7 +291,8 @@ final class ControllerDescriptorTests: XCTestCase {
         "pane-control", "capability", "clipboard-read", "clipboard-write", "host-launch",
         "path-read", "browser-navigation", "browser-read", "browser-script", "browser-input",
         "browser-cookies", "pane-capture", "browser-network-read", "browser-emulation",
-        "browser-console", "browser-network-control", "browser-debug", "ask-user",
+        "browser-console", "browser-network-control", "browser-debug", "browser-inspector-raw",
+        "ask-user",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
@@ -356,6 +357,7 @@ final class ControllerDescriptorTests: XCTestCase {
     let names = [
       "browser-script", "browser-input", "browser-cookies", "pane-capture", "browser-network-read",
       "browser-emulation", "browser-console", "browser-network-control", "browser-debug",
+      "browser-inspector-raw",
     ]
     let all = names.map { #"{"kind": "\#($0)"}"# }.joined(separator: ",")
 
@@ -364,6 +366,7 @@ final class ControllerDescriptorTests: XCTestCase {
       [
         .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
         .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+        .browserInspectorRaw,
       ])
 
     for name in names {

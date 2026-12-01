@@ -41,6 +41,8 @@ import AppletKit
         AppletMessageSchema(
           name: "debug", summary: "Needs browser debug.", requires: .browserDebug),
         AppletMessageSchema(
+          name: "raw", summary: "Needs browser inspector raw.", requires: .browserInspectorRaw),
+        AppletMessageSchema(
           name: "gated", summary: "Needs a capability the applet may not list.",
           capability: gatedCapability),
         AppletMessageSchema(

@@ -21,6 +21,11 @@ public struct InspectorEvent: Equatable, Sendable {
 /// A reply the frontend forwarded for one command.
 public struct InspectorReply: Equatable, Sendable {
   public var resultJSON: String
+
+  /// A raw result too large to answer inline waits in the frontend under this transfer, with this
+  /// many bytes.
+  var transfer: Int?
+  var transferSize: Int?
 }
 
 enum ReplyOutcome: Equatable {
@@ -45,6 +50,9 @@ enum FrontendMessage: Equatable {
   case controlExpired(id: String)
   case controlLost(count: Int)
   case debugNotice(DebugNotice)
+  case rawEvent(InspectorEvent)
+  case rawReady(requestId: Int, transfer: Int, size: Int)
+  case rawFailed(requestId: Int, reason: String, size: Int?)
 
   static func decode(_ envelope: IngressEnvelope) -> FrontendMessage? {
     let body = envelope.body
@@ -93,6 +101,29 @@ enum FrontendMessage: Equatable {
 
       return .event(
         InspectorEvent(method: method, paramsJSON: params, oversizedBytes: nil, worker: worker))
+
+    case "rawEvent":
+      guard case .event(let event)? = decode(IngressEnvelope(kind: "event", body: body)) else {
+        return nil
+      }
+
+      return .rawEvent(event)
+
+    case "rawReady":
+      guard let requestId = (body["requestId"] as? NSNumber)?.intValue,
+        let transfer = (body["transfer"] as? NSNumber)?.intValue,
+        let size = (body["size"] as? NSNumber)?.intValue, size >= 0
+      else { return nil }
+
+      return .rawReady(requestId: requestId, transfer: transfer, size: size)
+
+    case "rawFailed":
+      guard let requestId = (body["requestId"] as? NSNumber)?.intValue,
+        let reason = body["reason"] as? String, Self.isReason(reason)
+      else { return nil }
+
+      return .rawFailed(
+        requestId: requestId, reason: reason, size: (body["size"] as? NSNumber)?.intValue)
 
     case "worker":
       guard let id = body["id"] as? String, let live = body["live"] as? Bool else { return nil }
@@ -172,7 +203,13 @@ enum FrontendMessage: Equatable {
 
     case "dropped":
       let named = body["feature"] as? String
-      let feature = named == "network" ? "network" : named == "control" ? "control" : "console"
+      let feature =
+        switch named {
+        case "network": "network"
+        case "control": "control"
+        case "raw": "raw"
+        default: "console"
+        }
 
       if let counts = body["counts"] as? [String: Any] {
         var parsed: [String: Int] = [:]
@@ -241,7 +278,14 @@ enum FrontendMessage: Equatable {
       events[name] = .some(RegisteredEvent(parameters: entry["parameters"] as? [String] ?? []))
     }
 
-    return InspectorRegistrations(commands: commands, events: events, registryError: nil)
+    var raw: [String: String?] = [:]
+
+    for (name, value) in (object["raw"] as? [String: Any]) ?? [:] {
+      raw[name] = .some(value as? String)
+    }
+
+    return InspectorRegistrations(
+      commands: commands, events: events, registryError: nil, raw: raw)
   }
 }
 

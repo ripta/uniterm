@@ -52,6 +52,8 @@ extension InspectorConnection {
 
     do { session = try admittedSession() } catch { throw NetworkBodyError.bridgeEnded }
 
+    preemptRaw(session)
+
     guard session.body == nil else { throw NetworkBodyError.busy }
 
     let transfer = BodyTransfer(id: session.nextTransfer)

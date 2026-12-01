@@ -724,7 +724,8 @@ enum ScriptLint {
       "continue-request", "mock-response", "fail-request", "set-cache-disabled",
       "set-network-throttle", "watch-debugger", "set-breakpoint", "remove-breakpoint", "pause",
       "resume", "step", "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
-      "start-profile", "stop-profile", "take-heap-snapshot", "await-debug-result",
+      "start-profile", "stop-profile", "take-heap-snapshot", "await-debug-result", "watch-raw",
+      "raw-subscribe", "send-raw", "next-raw-events", "await-raw-result",
     ]
 
     private enum Lookup {
@@ -831,7 +832,7 @@ enum ScriptLint {
             case "pane-capture": usesCommand || usesCapture
             case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
               "browser-network-read", "browser-emulation", "browser-console",
-              "browser-network-control", "browser-debug":
+              "browser-network-control", "browser-debug", "browser-inspector-raw":
               usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)

@@ -20,7 +20,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M6 | DONE |
 | UTERM-020 M7 | DONE |
 | UTERM-020 M8 | DONE |
-| UTERM-020 M9 | QUEUED |
+| UTERM-020 M9 | DONE |
 
 The first run blocked M5 through M9 on unbounded ingress. The user ruled on 2026-11-30 that they build on the hidden
 bridge, and a second `/work-queue` run, `UTERM-020 M5-M9`, picks them up. Its base is "Record the user's ruling on the
@@ -712,3 +712,75 @@ All are in UTERM-020's Decision Log, under "M6 best guesses" and its review roun
 - Fixed: profile docs were optimistic, and some lines were overlong.
 - ADR check: ADR-08 and ADR-07 were plausible. They are now an explicit deviation with measured exposure. No other
   conflict.
+
+## UTERM-020 M9
+
+### What was built
+
+- A `browser-inspector-raw` permission at edition 0. A controller sends admitted protocol methods to its own tab
+  with `send-raw`, which answers with a result handle. It subscribes to admitted events, which land in a raw ring of
+  their own.
+- A curated table covers every page-target command. 67 of 239 are admitted, and anything absent is refused. The table
+  is hashed into the adapter revision. The smoke driver diffs it against the live registry.
+- Raw has its own lane, in-flight cap of 4, subscription set, ring, and reset scope. A raw reply that fails
+  validation fails only its own call. A flood of 5,000 logs left the typed feature with its own events, and counted
+  4,804 raw drops.
+- Confinement rules:
+  - Contexts are limited to page-world contexts of frames of the main origin.
+  - An object, function, or style sheet id must be one the raw session was handed. Nested argument ids are checked
+    too.
+  - Frames and style sheets of other origins are filtered or refused.
+  - uniterm's own content worlds are unreachable.
+- Raw page code and page edits also need `browser-script`. A gesture also needs `browser-input`. Cookies,
+  navigation, capture, breakpoints, and interception stay refused, including canvas and layer content. The review
+  text says what raw reads, what page code can do, and that those effects outlast the run.
+- Pane Stop now ends a raw session too.
+- The "ADR Deviations" section now covers the raw relay, with M9's measured figures as the stated exposure.
+
+### Measurements
+
+- The page target registers 239 commands and 110 events. Context types are `normal` and `user`. A cross-origin
+  frame has its own target. The objectId format is `{"injectedScriptId":N,"id":M}`. An object the hidden frontend
+  holds answered a guessed id, which is why ids must be issued.
+- A raw `DOM.getDocument` rebinds the tree, so raw answers it from the frontend's own document.
+- Raw results through the relay:
+
+  | Result | App peak growth | Main-actor stall | Outcome |
+  |---|---|---|---|
+  | 4 MiB of ASCII | +8 MB | 7 ms | kept |
+  | 2 MiB of control characters | +27 MB | 15 ms | refused, `too-large` |
+  | 8 MiB plus one byte | +16 MB | 7 ms | refused |
+
+  Larger relays were not measured.
+
+### Checks
+
+- Implementer, final round:
+  - `make fmt-check`, `make lint`, `make check`
+  - `caffeinate -dimsu make test-package`
+  - `make update-adapter-digest`, then `make test-webkit-smoke`
+  - `make build`, `build-for-testing`
+  - `BrowserAppletTests` 3 runs in a row
+  All passed. Each confinement gate test failed with its gate removed.
+- Coordinator:
+  - A full `caffeinate -dimsu make test-package` on M9's first build: exit 0.
+  - `make test-app-select` on the five browser and controller UI classes: not run. Twice it failed to start with "Timed out while enabling automation mode", which means the screen was locked or asleep. The final review's full UI run covers it.
+
+### Best guesses for the user's ruling at the end
+
+- Raw does not imply UTERM-019's powers. Cookies, reload, and snapshots are refused, and a gesture needs browser
+  input.
+- DOM and CSS edits and `Runtime` evaluation count as page state. They need `browser-script` as well as raw. The
+  `resolve*` commands are included, conservatively.
+
+### Review findings
+
+- Fixed: page code ran under raw alone, and the review text claimed confinement it did not have.
+- Fixed: nested object ids went unchecked.
+- Fixed: pane Stop left raw running.
+- Fixed: guessed object ids could read or release the frontend's objects.
+- Fixed: canvas and layer content were readable.
+- Fixed: other-origin frames and style sheets were reachable.
+- Fixed: proposal text and the ADR deviation scope.
+- ADR check: ADR-07 and ADR-08 now carry an explicit deviation for the raw relay. Raw's bundling of other inspector
+  powers is the user's own 2026-11-11 choice ("five permissions plus raw"), and its review text discloses it.

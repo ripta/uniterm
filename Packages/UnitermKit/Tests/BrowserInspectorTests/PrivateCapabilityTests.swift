@@ -156,7 +156,7 @@ final class PrivateCapabilityTests: XCTestCase {
   func testAnInspectorCapabilityStaysOffUntilItsLimitsAreBuilt() {
     let report = probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report()
 
-    for capability in [PrivateCapability.networkThrottle, .heapSnapshot, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .heapSnapshot] {
       guard case .ingress(let why)? = reason(report, capability) else {
         return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
       }
@@ -171,7 +171,7 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .debugging), .available)
     XCTAssertEqual(report.availability(of: .cssRules), .available)
     XCTAssertEqual(report.availability(of: .profiler), .available)
-
+    XCTAssertEqual(report.availability(of: .rawProtocol), .available)
   }
 
   func testNoRelayCapabilityMeansEveryInspectorCapabilityIsOff() {
@@ -189,14 +189,15 @@ final class PrivateCapabilityTests: XCTestCase {
       PrivateIngress.relayAllowed,
       [
         .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging, .cssRules,
-        .profiler,
+        .profiler, .rawProtocol,
       ])
-    XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead, .profiler])
+    XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead, .profiler, .rawProtocol])
     XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .networkRead))
     XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .profiler))
+    XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .rawProtocol))
 
     for capability in PrivateCapability.allCases
-    where capability != .networkRead && capability != .profiler {
+    where capability != .networkRead && capability != .profiler && capability != .rawProtocol {
       XCTAssertFalse(InspectorConnection.bulkResultsAvailable(for: capability), "\(capability)")
     }
 
@@ -206,7 +207,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     let live = PrivateCapabilityReport.current
 
-    for capability in [PrivateCapability.networkThrottle, .heapSnapshot, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .heapSnapshot] {
       XCTAssertFalse(live.isAvailable(capability), capability.rawValue)
     }
   }
@@ -533,9 +534,9 @@ final class PrivateCapabilityTests: XCTestCase {
         + "Debugger.resumed,Network.dataReceived,Network.loadingFailed,"
         + "Network.loadingFinished,Network.requestIntercepted,Network.requestServedFromMemoryCache,"
         + "Network.requestWillBeSent,Network.responseIntercepted,Network.responseReceived",
-      "ingress bulk networkRead,profiler",
+      "ingress bulk networkRead,profiler,rawProtocol",
       "ingress relay consoleEvents,cssRules,debugging,inspectorConnection,networkControl,"
-        + "networkRead,profiler",
+        + "networkRead,profiler,rawProtocol",
     ]
 
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
@@ -720,7 +721,7 @@ final class PrivateCapabilityNamesTests: XCTestCase {
   func testOnlyTheDirectAndTheNamedInspectorCapabilitiesHaveACommandName() {
     let named: Set<PrivateCapability> = [
       .consoleEvents, .networkRead, .networkControl, .networkThrottle, .debugging, .cssRules,
-      .profiler, .heapSnapshot,
+      .profiler, .heapSnapshot, .rawProtocol,
     ]
 
     for capability in PrivateCapability.allCases {

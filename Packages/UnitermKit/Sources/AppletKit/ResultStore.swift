@@ -210,6 +210,25 @@ public final class ResultStore {
     slots[handle] = slot
   }
 
+  /// Raises what a pending slot holds back, as when the size of the result it waits for is known.
+  /// Returns false when the slot is gone or finished, or when the grant's run budget cannot take
+  /// the larger amount, and then the slot keeps what it held.
+  @discardableResult
+  public func growReservation(of handle: String, to bytes: Int) -> Bool {
+    guard var slot = slots[handle], case .pending = slot.phase else { return false }
+
+    guard bytes > slot.reserved else { return true }
+
+    let others = retainedBytes(of: slot.owner) - slot.reserved
+
+    guard bytes <= limits.bytesPerResult, others + bytes <= limits.bytesPerRun else { return false }
+
+    slot.reserved = bytes
+    slots[handle] = slot
+
+    return true
+  }
+
   /// Finishes a slot with its bytes. A result over the per-result or per-run bound is refused, and
   /// the slot reads as failed with the reason. Returns the stored byte count, or nil when the slot
   /// is gone or already finished.

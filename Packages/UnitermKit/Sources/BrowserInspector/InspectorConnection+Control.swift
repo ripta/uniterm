@@ -17,6 +17,7 @@ public enum ControlNotice: Equatable, Sendable {
 public enum ControlScope: String, Sendable {
   case network
   case debug
+  case raw
   case all
 }
 

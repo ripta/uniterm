@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-11
-**Updated:** 2026-11-30
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -31,6 +31,19 @@
   worst case is 130 MB of peak footprint for a 1.5 second profile of the recursive page. What bounds it is the
   controller's own grant of `browser-debug`, whose review names profiles, the 5 second duration, and the refusal of
   a message past 32 Mi characters after it arrives. Nothing bounds the message before it arrives. The "Native
+  private-call failures" exception is unchanged and does not cover this.
+- ADR-08 and ADR-07, for the relay of a raw `send-raw` result. WebKit carries the whole reply of an admitted raw command
+  through the app before the frontend can read its length, and the table bounds no reply's size before it is sent.
+  uniterm bounds only what it keeps and forwards: a result past 8 MiB, or past 32 Mi characters, is refused with its
+  size, and the rest is held in the frontend and pulled in 16 KiB chunks. The host never waits on a reply with the main
+  thread, since the call and its chunks are asynchronous. The exposure is the app's memory while the message crosses.
+  Measured on a debug build in the smoke driver: a result of 4 MiB of ASCII gave +8 MB of peak footprint and a 7 ms
+  stall of the main actor, 2 MiB of control characters (which escape to 12 MiB) gave +27 MB and a 15 ms stall, and a
+  result of 8 MiB + 1 gave +16 MB and was refused. A second run gave +8 MB and a 6 ms stall, and +28 MB and a 15 ms
+  stall, for the first two. Larger relays were not measured, so their cost has no ceiling here.
+  What bounds the exposure is the controller's own grant of `browser-inspector-raw`, whose review names what raw
+  reads, and `browser-script` for page code, together with the refusal of the commands that have no bound. The user's
+  ruling of 2026-11-30 accepts WebKit's relay as unbounded ingress, and this entry applies it to raw. The "Native
   private-call failures" exception is unchanged and does not cover this.
 
 ## Summary
@@ -69,8 +82,9 @@ Decision: typed commands for each area, plus raw protocol passthrough behind its
 - Console, network observation, network control, emulation, and debugging each get typed commands with schemas.
   uniterm's command names stay fixed when WebKit's protocol changes underneath them.
 - A raw command sends one inspector protocol message to a controller tab and returns the reply. Its approval review says
-  it grants the admitted inspector powers in that tab, including what the other permissions gate. Unknown effect
-  scopes are refused under "Effective target scope". Amended 2026-11-11; see Decision Log.
+  it reads the tab's DOM, styles, and the main origin's storage and events, that running page code or editing the page
+  needs browser script as well, and what page code can do. Unknown effect scopes are refused under "Effective target
+  scope". Amended 2026-11-11 and 2026-12-01; see Decision Log.
 - Raw replies are page-controlled data, validated for size and shape like any other reply.
 
 Rationale: typed commands keep the permission split meaningful and hide WebKit's churn. The raw command reaches what
@@ -88,8 +102,10 @@ Log.
   `Network.setEmulatedConditions`.
 - Browser debug covers the debugger, profiles, and CSS matched rules. A heap snapshot is refused as unsupported.
 - Browser emulation covers timezone and device-scale overrides.
-- Browser inspector raw covers admitted raw protocol passthrough under "Effective target scope". Its review states
-  that it includes the other inspector powers, but never other targets or unverified effect scopes.
+- Browser inspector raw covers admitted raw protocol reads and events under "Effective target scope". A raw command
+  that runs page code or changes the page needs browser script as well. Its review states what raw reads, what page
+  code can do, and that raw never pauses, intercepts, sets breakpoints, or captures. Amended 2026-12-01; see Decision
+  Log.
 - Script evaluation with a user gesture falls under UTERM-019's browser input. It grants the same real user activation
   that synthesized input does.
 - An approval stored before these permissions existed covers none of them.
@@ -207,7 +223,8 @@ protect a running terminal session from that failure. Converged in one critic pa
 Whether events from raw subscriptions land in UTERM-019's per-tab buffer, or in a buffer of their own.
 
 Decision: raw subscriptions use a separate ring for each run, tab, and bridge session. Its read command requires
-browser inspector raw at admission and completion. It has its own cursor and dropped count. Typed inspector events
+browser inspector raw at admission and completion. It has its own cursor and dropped count, which is cumulative for the
+session, and its reply carries the ring's generation. Amended 2026-12-01; see Decision Log. Typed inspector events
 enter the typed buffer only under their typed permission. Raw authority can read the raw representation instead.
 
 The raw ring retains at most 1,024 events or 1 MiB of serialized event data, whichever comes first. One raw event is at
@@ -1056,9 +1073,10 @@ entries of 2026-11-30 for M8.
 
 ### M9: Raw protocol passthrough
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- An admitted raw command sends one scoped protocol message and returns its reply; unknown effect scopes are refused
+- An admitted raw command sends one scoped protocol message and returns its reply under a result handle, since it may
+  change the page and so answers at once; unknown effect scopes are refused. Amended 2026-12-01; see Decision Log.
 - A controller without browser inspector raw gets a structured error
 - An oversized or malformed raw reply is refused with a structured error
 - Raw floods cannot exhaust typed/control ingress or evict typed history through raw retention
@@ -1066,6 +1084,79 @@ entries of 2026-11-30 for M8.
 - A pending raw read rechecks its grant and session at completion; subscription churn releases all quota
 - Nested raw messages cannot address other tabs, origins, global storage administration, or unknown targets
 - Stateful raw methods without verified session reset are refused before effects
+
+**As built:**
+
+Result: a controller that holds the new `browser-inspector-raw` permission sends the admitted inspector protocol
+commands to a tab it opened, reads the replies, and reads the raw events the tab raises. The permission is at edition
+0. Its review text says what raw reads, that page code and page edits need `browser-script` as well, what page code can
+do (write the origin's storage and cookies, send requests, and navigate, and what it wrote or sent stays after the
+run), and that raw never pauses, intercepts, sets breakpoints, or captures. `browser/raw-inspector` records a pass
+on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64. Four commands carry it: `watch-raw`, `raw-subscribe`, `send-raw`,
+and `next-raw-events`. The measurements and the best guesses are in the Decision Log entry of 2026-12-01 for M9.
+
+- The table, `InspectorRawAdmission`, names every one of the 239 commands the shipped frontend registers for the page
+  target, and the two `itml` commands. 67 are admitted: reads of the DOM, CSS, layers, canvas, animation, network
+  certificates, resource search, IndexedDB and DOM storage of the main origin, `Runtime` reads and releases, edits of
+  the DOM and style sheets, and the calls that run page code or make objects. The canvas and layer image reads are
+  refused as a capture. A call that runs page code or edits the page needs `browser-script` as well, and is refused as
+  permission-missing without it, by the host and again by the frontend. Every other command is refused with a
+  class: `frontend-owned`, `typed-route`, `unbounded-bulk`, `shared-scope`, `no-reset`, `user-visible`,
+  `navigation-or-capture`, or `unmeasured`. A command the table does not name is `unknown` and refused. A unit test
+  compares the table with a snapshot of the registry, and the smoke driver compares it with the live one. The table,
+  each admitted command's signature, the event rules, and the limits are hashed into the adapter revision. The bridge
+  carries the same table and checks it again before it sends. A signature that drifts fails raw readiness only, with
+  the commands it names, and the console, network, and debug features of the same session go on.
+- The generic `send` is untouched. Raw has its own operation, ids between the body transfers and the bridge's control
+  ids (at most 16 million per bridge), in-flight cap of 4, subscription set of at most 32, event lane (burst 128, 64 a
+  second, a queue of 64 events or 128 KiB that drops its oldest), and reset scope. A reply that fails parsing or the
+  host's bounded check fails only its own call, as `invalid-reply` or `too-large`, and the session lives. Raw calls are
+  at most 4 of the host's 256 pending commands, and a flood of 5,000 logs left the typed lane its 334 events while the raw
+  lane counted 4,804 as `rate`.
+- Contexts and objects are confined in the frontend. A `contextId` must be a context of type `normal` in a frame of the
+  main frame's origin, so uniterm's content worlds, which are of type `user`, are refused, and so is a cross-origin
+  frame. An `objectId`, a `promiseObjectId`, a `functionId`, and each `objectId` in the `arguments` of `callFunctionOn`
+  must read exactly `{"injectedScriptId":N,"id":M}` with N such a context. Anything else is refused as
+  `object-refused`, so an unknown format fails closed. An object id or a style sheet id must also be one that a raw
+  reply or event handed out, or the call is refused as `not-issued`, so the ids that the frontend and the typed
+  debugger hold are out of reach. A `frameId` must be a frame of the main origin, and the resource tree and the style
+  sheet list leave other origins' entries out of their replies. `Debugger.evaluateOnCallFrame` is refused as a typed
+  route, so no call frame id is accepted. A script id is never accepted either, since the three commands that take
+  one are `unmeasured`. A worker call names a live dedicated worker the bridge tracks and only the `Runtime`
+  commands.
+- A call that creates objects uses the group `uniterm-raw` whatever it sends. Ending raw, and any reset that covers it,
+  releases the group on the page and on each worker a call touched. A test shows an object that no longer answers
+  after the reset, while the session stays open. `includeCommandLineAPI` and `saveResult` are refused. A user gesture
+  needs `browser-input`. Storage commands need the main frame's origin, and `IndexedDB.requestData` takes at most 100
+  results a page. No breakpoint is admitted, since the typed commands own that effect. `DOM.getDocument` is answered
+  from the document the frontend holds, since a raw call that WebKit answered would rebind the tree.
+- `send-raw` answers with a handle at once, since the dispatcher lets only a command with no effect wait. A record of
+  kind `result` in the raw ring names the handle, and `read-result` reads the JSON under `browser-inspector-raw`,
+  checked at each read. The Janet helper `await-raw-result` waits on that record and reads the handle with
+  `read-result`, so the two are one path. A reply up to 16 KiB is inline. A larger one waits in the frontend and the host pulls it in
+  16 KiB chunks, up to 8 MiB, in the one body slot. The slot is shared with typed bodies and profiles, which preempt
+  a raw result that waits, and the raw call fails as `preempted`. The call reserves 64 KiB of the run's 32 MiB and raises
+  the reservation to twice the size once it is known. A reply past 8 MiB, or past 32 Mi characters, is refused with its
+  size.
+- The bound applies after WebKit's relay, as it does for bodies and profiles. WebKit sends the whole result through
+  the app before the frontend can measure it, so the limits bound what is kept and forwarded and not the relay. See the
+  Decision Log for the measured cost.
+- Raw events have a ring per run, tab, and bridge session, separate from the typed buffer. It holds 1,024 records or
+  1 MiB, at most 16 KiB each, and 8 MiB for the run. A record that is larger, or would pass the run, is counted as
+  `oversized` or `run-limit` and never stored. The frontend counts what its lane drops as `rate`, `oversized`, or
+  `unsubscribed`. The ring counts what it evicts. A read fits the script reply limit and leaves what does not fit behind
+  the cursor. One read waits per tab, and it checks the permission and the session again when it completes. A restart
+  begins a new generation, and an old cursor is refused. The run's end, a revoke, a replaced view, the tab closing, the
+  user's inspector, Stop in the pane, and `watch-raw` false each discard the ring and fail the waiting read.
+- Raw events never carry the target and worker wrappers, the inspector and tracking events, or the interception events.
+  A copy of each other event reaches raw before the bridge consumes it, so a pause the controller caused is also
+  visible to a controller that holds raw.
+- A call that runs code or changes the page makes the tab count as scripted, so the tab is rebuilt when the run ends.
+- Preemption is tested in two halves: the host drops a waiting raw transfer when a typed read starts, and the frontend
+  drops it when a profile starts. A typed body read in the frontend shares that code and is not run on its own. The
+  user's inspector ending raw with calls waiting is tested against a real inspector.
+- Not tested end to end: a worker reply past the frontend's 128 KiB frame parse limit, which the frontend drops and the
+  call then times out, and the 8 MiB aggregate with a real run (the unit test injects a small one).
 
 ## Decision Log
 
@@ -1671,6 +1762,126 @@ entries of 2026-11-30 for M8.
      places, and a test with a bundle in the macOS layout failed before. The bug dates from the module's first
      milestone, and it left every UI test that depends on a private capability skipped. The digest and the record were
      rewritten.
+- 2026-12-01: M9 best guesses (work-queue best guess). No decision with a `Decided by` line of user changed. The user
+  rules on guesses 1 and 2 at the end of the run, and each number below is marked as measured or as policy.
+  1. Raw does not imply UTERM-019's powers. Cookies, reload, snapshots, and a page load are refused, and a user gesture
+     needs `browser-input`. The review round corrected the review text: it no longer says raw includes the other
+     inspector powers, since raw cannot pause, intercept, or set breakpoints. See the review round below. Alternative:
+     raw grants what UTERM-019 grants too, which the review text would then name. The user should rule.
+  2. DOM and style-sheet edits, and `Runtime.evaluate`, `callFunctionOn`, and `awaitPromise`, count as page state and
+     not as inspector state. They are admitted, and the tab counts as scripted, so run end rebuilds it. A rebuild ends
+     what they added to the document and the heap. The review round found that page code also reaches effects the
+     table refuses elsewhere, and so these now need `browser-script` as well. See the review round below.
+     Alternative: refuse them as `no-reset` until a reset exists for each. The user should confirm.
+  3. No raw breakpoint is admitted. The typed commands own the effect and have the host's timer, so a raw breakpoint
+     would need its own record and recovery. `Debugger.setBreakpoint`, `setBreakpointByUrl`, `removeBreakpoint`, and
+     `evaluateOnCallFrame` are refused as `typed-route`. The plan listed raw breakpoints as tracked and admitted while
+     debugging. This is narrower than the plan.
+  4. `send-raw` answers with a handle at once and the reply is read under the handle. The plan had it wait. The
+     dispatcher lets only a command with no effect wait, and a raw command may change the page. A record of kind
+     `result` in the raw ring says a handle is ready, so a completion never takes room in the typed ring.
+  5. Drift fails raw readiness only. The bridge reports the live signature of each admitted command, and the host
+     compares it with the table's. A mismatch names the commands, the raw attach fails with `raw-drift`, and every other
+     feature of the session goes on. A command the table does not name needs no check, since it is refused.
+  6. A raw result shares the one body slot with typed bodies and profiles. A typed read preempts a raw result that
+     waits, and the raw call fails as `preempted`. A raw result that finds the slot taken fails as `busy`.
+  7. The oversized bound applies after WebKit's relay. The frontend parses a raw reply up to 32 Mi characters (policy),
+     re-serializes it, and refuses one past 8 MiB (policy, as for bodies and profiles) with its size. It answers one
+     up to 16 KiB inline, and anything larger goes through the body transfer in 16 KiB chunks. A reply past the parse
+     limit is refused by its length alone. The relay is not bounded. A method with no bound before WebKit sends is
+     refused, as `unbounded-bulk` or `typed-route`. This rests on the guesses of M8 that the user rules on.
+  8. Raw lane: burst 128, 64 a second, a queue of 64 events or 128 KiB that drops its oldest. At most 4 calls in flight,
+     32 subscriptions, parameters up to 24 KiB, 100 results a page of `IndexedDB.requestData`. All policy. The ring is
+     the proposal's: 1,024 records or 1 MiB, 16 KiB a record, 8 MiB a run. A reply carries at most 48 KiB of records
+     (policy), under the script reply's 63 KiB payload.
+  9. A worker call is admitted for the `Runtime` commands that need no context id, and only for a live dedicated
+     worker the bridge tracks. A worker's objects are checked for the format and not for a context, since a worker has
+     one global. A shared or service worker is never addressed. Measured: a worker evaluation answered through the
+     wrapper. Not measured: a worker's object id format apart from its shape.
+  10. The context rule rests on the measured context types and object id format. Measured on this build: a page's
+      frame has a context of type `normal`, and a named content world has one of type `user` whose name is the world's.
+      The object id reads `{"injectedScriptId":1,"id":1}`, and the id is the context's own. A cross-origin frame has
+      its own `frame` target and a context in the list, so a context counts only in a frame whose origin is the main
+      frame's. A frame the frontend cannot place fails closed. The call frame id was not measured, and no call frame id
+      is accepted.
+  11. `DOM.getDocument` is answered from the document the frontend holds. Measured: a second WebKit answer bound a new
+      root (21, then 25) and a node id of the first failed in the same call chain, while the frontend's own document
+      was node 1. The raw answer carries the root's id, type, name, and child count, and the children come from
+      `DOM.requestChildNodes`. A test shows a second call answers the same root, a node of the first still answers, and
+      the typed matched-rules read still works after the raw traffic.
+  12. DOM storage and cookie writes, `clearObjectStore`, and the logging level are refused as `shared-scope`. Storage
+      reads need the main frame's origin. Measured: an origin of no frame of the page was refused by WebKit itself.
+  13. The three commands that take a script id are `unmeasured` and refused. The frontend's own record marked a
+      content-world script `injected` in one run and not in another, so the check could not be trusted. Reading a
+      script by its id stays with the typed commands, which has none yet.
+  14. Measured relay of a raw `Runtime.evaluate` on a debug build, in the smoke driver: 4,194,304 characters of ASCII
+      gave 4,194,361 bytes kept, +8 MB peak in the app, 104 ms, and the main actor stalled 7 ms. 2,097,152 control
+      characters escape to six bytes each and were refused as `too-large`, with +27 MB, 60 ms, and a 15 ms stall. A
+      result of 8,388,609 characters was refused with +16 MB, 34 ms, and a 7 ms stall. An earlier probe measured +20 MB
+      and 30 ms for 4 MiB. The relay of a result larger than that was not measured, so its cost has no ceiling here.
+  15. Frame targets exist. The frontend lists a target of type `frame` for each iframe and one of type `page`. A raw
+      command goes to the page target only, so a frame target is not addressed, and a context of another origin's frame
+      is refused.
+  16. The registry of the shipped frontend has 239 commands, 110 events, and 25 domains for the page target, and two
+      more commands, `DOM.getDataBindingsForNode` and `DOM.getAssociatedDataForNode`, for `itml` only. The plan counted
+      241.
+  17. A raw event past 16 KiB is counted as `oversized` and not stored, so a console message of 9,000 characters with
+      its parameter copy counts as one. A drop count in a read is cumulative since the session began, and a reader
+      compares it with the last one. The typed buffer's count is since the cursor.
+  18. A frame the frontend does not place and a worker reply past the frontend's 128 KiB frame limit are dropped, so the
+      worker call times out. This was not tested.
+  19. No UI test covers the review sheet's text for raw, since it appears in the package test of the review text and no
+      UI test reads a permission's text. Best guess.
+- 2026-12-01: M9 amended text (work-queue best guess). No decision with a `Decided by` line of user changed.
+  1. M9's first check read "An admitted raw command sends one scoped protocol message and returns its reply". It now
+     says the reply comes under a result handle. See guess 4 above.
+  2. "Raw events" says a raw read "has its own cursor and dropped count". The count is cumulative for the session, and
+     the reply carries the ring's generation. See guess 17.
+  3. The existing documents that disagreed with the code: `docs/scripting.md` gains the four commands, the raw limits,
+     and the table's classes. The adapter digest and the shipped compatibility record were rewritten.
+
+- 2026-12-01: M9 review round (work-queue best guess). No decision with a `Decided by` line of user changed. The user
+  rules on guess 1 here, which is a consequence of M9 guess 2 above.
+  1. Raw commands that run page code or edit the page also need `browser-script`, as a gesture needs `browser-input`.
+     This covers `Runtime.evaluate`, `callFunctionOn`, `awaitPromise`, `getCollectionEntries`, the `resolve*` commands
+     that make objects, the DOM edits, and the style sheet edits. Page code can write the origin's storage and
+     cookies, send requests, and navigate, which the table refuses as `DOMStorage.setDOMStorageItem`, `Page.setCookie`,
+     `Network.loadResource`, and `Page.reload`, and ADR-14 says one power never silently grants another. The host and
+     the frontend each refuse a call without it as permission-missing, naming browser script. The `resolve*` commands
+     only make an object, and need it too, which is conservative. A test shows a call without it refused and a call with
+     it run. The review text, the policy text, and `docs/scripting.md` now say what raw reads, that page code needs
+     browser script, what page code can do and that it stays after the run, and that raw never pauses, intercepts, sets
+     breakpoints, or captures. They no longer say raw includes the other inspector powers or that every effect can be
+     taken back. They say plainly that raw's events include console messages and network events with headers.
+     Alternative: raw page code needs no second power, which gives a controller with only raw what `browser-script`
+     gives. The user should rule.
+  2. An object id inside `arguments` is checked like a top-level one. Measured with a connection that admits every
+     method: WebKit refused a content-world object passed as an argument of a page object's `callFunctionOn`, so it
+     would have refused anyway, and the check is the host's own. A call with a forged argument is refused as
+     `object-refused`, and one with an id the session was not handed as `not-issued`.
+  3. Object ids and style sheet ids are admitted only if a raw reply or event handed them out. Measured: an object the
+     frontend holds in the page world had the id `{"injectedScriptId":1,"id":2}`, and WebKit answered a read of it, so a
+     guessed id reached the frontend's own objects. The bridge scans each reply and each raw event for `objectId`,
+     `promiseObjectId`, and `functionId`, and each reply for `styleSheetId`, and keeps at most 8,192 per scope (the
+     page, each worker, and the style sheets). The set empties when raw ends and when the target changes, so an id
+     from before a reset is `not-issued`. A page that prints text shaped like an id cannot add one, since the text is
+     escaped in the reply. Policy.
+  4. `Canvas.requestContent` and `LayerTree.requestContent` are refused as `navigation-or-capture`, since they return
+     image data of a page's size with no bound before the send, as the snapshot commands do.
+  5. A `frameId` must be a frame of the main origin. Best guess: the replies of `Page.getResourceTree` and
+     `CSS.getAllStyleSheets` are filtered in the frontend and not refused, since a controller still needs the main
+     origin's own tree and sheets. A frame of another origin is cut with its subtree, and a header whose frame is of
+     another origin is cut. Refusing the commands would be simpler, and would take a read away that is safe. A test
+     shows the tree without the cross-origin frame, and that the frame is refused by id. The filter fails closed: a
+     tree whose root is of another origin is refused.
+  6. Stop in the pane ends raw with the reason `user-stopped`, as it ends the other features. It did not.
+  7. The proposal text that disagreed was amended in place: "What scripts see", "Permissions", and "Raw events". The
+     As built block says raw calls are at most 4 of the host's 256 pending. "ADR Deviations" gained an entry that
+     covers the relay of a raw result, with the measured figures. M9's check names `read-result`, and the Janet helper
+     `await-raw-result` waits on the result record and reads with it.
+  8. Two gaps of the first report are closed: the host drops a waiting raw transfer when a typed read starts, and the
+     frontend drops it when a profile starts, and the user's inspector ending raw with calls waiting is tested against a
+     real inspector. A typed body read in the frontend shares the code of the profile case and has no run of its own.
 
 ## References
 

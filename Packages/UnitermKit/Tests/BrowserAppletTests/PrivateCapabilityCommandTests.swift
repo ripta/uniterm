@@ -90,6 +90,7 @@ final class PrivateCapabilityCommandTests: XCTestCase {
     let direct: Set<PrivateCapability> = [
       .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
       .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot,
+      .rawProtocol,
     ]
 
     for capability in PrivateCapability.allCases {

@@ -625,6 +625,7 @@ final class ControllerPolicyTests: XCTestCase {
     let powers: [ControllerPermission] = [
       .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+      .browserInspectorRaw,
     ]
     let policies = [Self.policy(Set(powers))]
     let bytes = ControllerPolicyFile.encode(policies)
@@ -635,7 +636,7 @@ final class ControllerPolicyTests: XCTestCase {
     for name in [
       "browser-script", "browser-input", "browser-cookies", "pane-capture",
       "browser-network-read", "browser-emulation", "browser-console", "browser-network-control",
-      "browser-debug",
+      "browser-debug", "browser-inspector-raw",
     ] {
       XCTAssertTrue(text.contains("\"\(name)\""), name)
     }

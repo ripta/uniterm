@@ -12,6 +12,9 @@ final class BodyTransfer {
   }
 
   let id: Int
+
+  /// A raw result waiting to be pulled. A typed transfer may take its slot.
+  var isRaw = false
   private var inbox: [Message] = []
   private var waiter: CheckedContinuation<Message, Never>?
   private var ended: Message?
@@ -73,6 +76,8 @@ extension InspectorConnection {
 
     do { session = try admittedSession() } catch { throw NetworkBodyError.bridgeEnded }
 
+    preemptRaw(session)
+
     guard session.body == nil else { throw NetworkBodyError.busy }
 
     guard !requestID.isEmpty, requestID.utf8.count <= NetworkLimits.idBytes else {
@@ -95,6 +100,15 @@ extension InspectorConnection {
 
       throw error
     }
+  }
+
+  /// A raw result that waits for its chunks gives way to a typed body or profile, which has no
+  /// other way to run. The raw call fails as preempted.
+  func preemptRaw(_ session: Session) {
+    guard let held = session.body, held.isRaw else { return }
+
+    held.accept(.failed(transfer: held.id, error: .busy))
+    session.body = nil
   }
 
   /// Frees the frontend's copy before the next transfer may start, so a transfer that follows

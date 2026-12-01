@@ -105,6 +105,26 @@ enum InspectorBridgeScript {
         + Int(InspectorLimits.stepSettle.components.attoseconds / 1_000_000_000_000_000),
       "commands": expectations.commands.map(\.name),
       "events": expectations.events.map(\.name),
+      "rawMethods": InspectorRawAdmission.admittedMethods,
+      "rawChangingMethods": InspectorRawAdmission.changingMethods,
+      "rawWorkerMethods": InspectorRawAdmission.workerMethods.sorted(),
+      "rawGroupMethods": InspectorRawAdmission.groupMethods.sorted(),
+      "rawExcludedEvents": InspectorRawAdmission.excludedEvents.sorted(),
+      "rawExcludedDomains": InspectorRawAdmission.excludedEventDomains.sorted(),
+      "rawGroup": InspectorRawAdmission.group,
+      "rawMaxParams": InspectorRawAdmission.maxParameterBytes,
+      "rawMaxPending": InspectorRawAdmission.maxInFlight,
+      "rawMaxSubs": InspectorRawAdmission.maxSubscriptions,
+      "rawMax": InspectorRawAdmission.maxResultBytes,
+      "rawParse": InspectorRawAdmission.parseChars,
+      "rawInline": InspectorRawAdmission.inlineBytes,
+      "rawPageSize": InspectorRawAdmission.maxPageSize,
+      "rawIdBase": InspectorLimits.idBase + InspectorLimits.rawIDOffset,
+      "rawIdSpan": InspectorLimits.rawIDSpan,
+      "rawBurst": InspectorLimits.rawBurst,
+      "rawPerSecond": InspectorLimits.rawPerSecond,
+      "rawQueueEvents": InspectorLimits.rawQueuedEvents,
+      "rawQueueBytes": InspectorLimits.rawQueuedBytes,
     ]
 
     if let methods = admission.methods { config["admittedMethods"] = methods.sorted() }
@@ -133,13 +153,16 @@ enum InspectorBridgeScript {
         alive: true, token: null, generation: 0, seq: 0, hostSeq: 0, validated: null,
         subscribed: {}, inner: {}, outer: {}, pendingCount: 0, original: null, wrapper: null,
         connection: null, dropped: 0, errors: 0,
-        workers: {}, workerCount: 0, drops: { console: {}, network: {}, control: {} },
+        workers: {}, workerCount: 0, drops: { console: {}, network: {}, control: {}, raw: {} },
         dropTimer: null, held: null, incoming: null,
         lanes: {
           console: newLane(CONFIG.burst, CONFIG.perSecond, CONFIG.queueEvents, CONFIG.queueBytes),
           network: newLane(CONFIG.netBurst, CONFIG.netPerSecond, CONFIG.netQueueEvents, CONFIG.netQueueBytes),
-          control: newLane(CONFIG.ctlBurst, CONFIG.ctlPerSecond, 0, 0)
+          control: newLane(CONFIG.ctlBurst, CONFIG.ctlPerSecond, 0, 0),
+          raw: newLane(CONFIG.rawBurst, CONFIG.rawPerSecond, CONFIG.rawQueueEvents, CONFIG.rawQueueBytes)
         },
+        raw: { subscribed: {}, subCount: 0, calls: {}, outers: {}, byRequest: {}, pending: 0, seq: 0,
+          group: false, groupWorkers: {}, issued: {} },
         reqs: {}, reqOrder: [], evicted: 0, body: null, bodySends: 0,
         after: {}, project: {}, dbgIds: {},
         ctl: { rules: {}, ruleCount: 0, held: {}, heldCount: 0, cache: null, quiet: false, seq: 0, callbacks: {}, outers: {}, resetTimer: null },
@@ -158,7 +181,7 @@ enum InspectorBridgeScript {
 
       function flushDrops() {
         B.dropTimer = null;
-        ["console", "network", "control"].forEach(function (feature) {
+        ["console", "network", "control", "raw"].forEach(function (feature) {
           var counts = B.drops[feature];
           B.drops[feature] = {};
           if (Object.keys(counts).length > 0) { post("dropped", { feature: feature, counts: counts }); }
@@ -179,7 +202,7 @@ enum InspectorBridgeScript {
         if (item.oversized !== undefined) { body.oversized = item.oversized; }
         else { body.params = item.params === undefined ? null : item.params; }
         if (item.worker !== undefined) { body.worker = item.worker; }
-        post("event", body);
+        post(item.feature === "raw" ? "rawEvent" : "event", body);
       }
 
       function drain(feature) {
@@ -195,7 +218,7 @@ enum InspectorBridgeScript {
 
       function forwardEvent(feature, method, params, worker, oversized, size) {
         var lane = B.lanes[feature];
-        var item = { method: method, params: params, worker: worker, oversized: oversized, size: size || 0 };
+        var item = { feature: feature, method: method, params: params, worker: worker, oversized: oversized, size: size || 0 };
         if (lane.queue.length === 0 && takeToken(lane)) { sendEvent(item); return; }
         lane.queue.push(item);
         lane.queueBytes += item.size;
@@ -274,6 +297,21 @@ enum InspectorBridgeScript {
             }
             result.events[name] = found;
           });
+          result.raw = {};
+          CONFIG.rawMethods.forEach(function (name) {
+            var domain = domainOf(name), signature = null;
+            var set = domain && domain._supportedCommandsForTargetType._map.get("page");
+            if (set) {
+              Array.from(set).forEach(function (command) {
+                if (command._qualifiedName === name) {
+                  signature = (command._callSignature || []).map(function (p) {
+                    return p.name + ":" + String(p.type) + (p.optional ? "?" : "");
+                  }).join(",");
+                }
+              });
+            }
+            result.raw[name] = signature;
+          });
         } catch (error) {
           result.registryError = String(error && error.message || error);
         }
@@ -323,6 +361,7 @@ enum InspectorBridgeScript {
 
       function tapWorker(params) {
         if (!params || typeof params.workerId !== "string" || typeof params.message !== "string") { return; }
+        if (rawWorkerMessage(params)) { return true; }
         var head = params.message.slice(0, 64);
         if (/^\{"(result|error)"/.test(head) && ctlSettleReply(params.message)) { return true; }
         if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(head)) { return dbgWorkerEvent(params, head); }
@@ -407,7 +446,8 @@ enum InspectorBridgeScript {
       }
 
       function ctlHasState() {
-        return B.ctl.ruleCount > 0 || B.ctl.heldCount > 0 || B.ctl.cache !== null || B.ctl.quiet || dbgCounts();
+        return B.ctl.ruleCount > 0 || B.ctl.heldCount > 0 || B.ctl.cache !== null || B.ctl.quiet || dbgCounts()
+          || rawHasState();
       }
 
       function baselineBreakpoints() {
@@ -480,6 +520,7 @@ enum InspectorBridgeScript {
         B.ctl.callbacks = {}; B.ctl.outers = {}; B.after = {};
         B.dbgIds = {}; B.project = {};
         dbgTargetLost();
+        rawTargetLost();
         Object.keys(callbacks).forEach(function (key) {
           try { callbacks[key].done({}); } catch (error) { B.errors++; }
         });
@@ -669,7 +710,9 @@ enum InspectorBridgeScript {
       // gives the frontend's own breakpoint setting back too.
       function ctlReset(scope) {
         var state = B.ctl, outstanding = 1, failures = 0, continued = 0, finished = false;
-        var network = scope !== "debug", debug = scope !== "network", everything = scope === "all";
+        var everything = scope === "all";
+        var network = scope === "network" || everything, debug = scope === "debug" || everything;
+        var rawScope = scope === "raw" || everything;
         var live = B.validated !== null && mainTargetId() === B.validated;
         function conclude() {
           if (finished) { return; }
@@ -698,6 +741,7 @@ enum InspectorBridgeScript {
           dbgTeardown(live, function (method, params) { outstanding++; ctlSend(method, params, done); }, everything);
           B.dbg.latched = false;
         }
+        if (rawScope) { rawEnd(live, function (method, params) { outstanding++; ctlSend(method, params, done); }); }
         if (everything) {
           if (live && state.quiet) { outstanding++; ctlSend("Debugger.setBreakpointsActive", { active: baselineBreakpoints() }, done); }
           state.quiet = false;
@@ -1267,6 +1311,7 @@ enum InspectorBridgeScript {
         var text = JSON.stringify({ duration: prof.durationMs, frames: frames, samples: samples });
         var bytes = new TextEncoder().encode(text);
         if (bytes.length > CONFIG.profBytes) { profFail("too-large", bytes.length); return; }
+        if (B.body !== null && B.body.raw) { failBody("preempted"); }
         if (B.body !== null) { profFail("busy"); return; }
         var transfer = prof.transfer;
         B.prof = null;
@@ -1289,6 +1334,7 @@ enum InspectorBridgeScript {
 
       function profStart(command) {
         if (B.prof !== null) { return answer(false, { error: "busy" }); }
+        if (B.body !== null && B.body.raw) { failBody("preempted"); }
         if (B.body !== null) { return answer(false, { error: "busy" }); }
         try { if (WI.timelineManager.isCapturing()) { return answer(false, { error: "busy" }); } } catch (error) { }
         if (!Number.isInteger(command.transfer) || command.transfer < 1) { return answer(false, { error: "invalid" }); }
@@ -1325,6 +1371,376 @@ enum InspectorBridgeScript {
           return answer(true);
         }
         return answer(false, { error: "unknown-op" });
+      }
+
+      // Raw passthrough. A raw call has its own id space, in-flight counter, subscription set, and
+      // event lane, so it never takes what the typed features hold. A reply that fails to parse or
+      // to validate fails only its own call. The bridge checks the table and the parameters again,
+      // and it confines every context and object to the page world of the tab's main origin, so
+      // uniterm's own content worlds are out of reach. A check that cannot be answered fails closed.
+
+      function rawMainOrigin() {
+        var frame = WI.networkManager.mainFrame;
+        var origin = frame && frame.securityOrigin;
+        return typeof origin === "string" && origin.length > 0 && origin !== "null" ? origin : null;
+      }
+
+      function rawContext(id) {
+        if (!Number.isInteger(id)) { return false; }
+        var main = rawMainOrigin();
+        if (main === null) { return false; }
+        var found = false;
+        Array.from(WI.networkManager.frames).forEach(function (frame) {
+          if (frame.securityOrigin !== main) { return; }
+          var list = frame.executionContextList;
+          var contexts = list && (list.contexts || list._contexts) || [];
+          contexts.forEach(function (context) {
+            if (context.id === id && context.type === "normal") { found = true; }
+          });
+        });
+        return found;
+      }
+
+      // The ids a raw session was handed, by scope: "page", a worker's id, and "sheet". A call may
+      // name an object or a style sheet only if a raw reply or event gave it out, so the ids the
+      // frontend and the typed debugger hold are out of reach however guessable they are.
+      function rawIssue(scope, key) {
+        var set = B.raw.issued[scope] || (B.raw.issued[scope] = { map: {}, order: [] });
+        if (set.map[key]) { return; }
+        set.map[key] = true; set.order.push(key);
+        while (set.order.length > 8192) { delete set.map[set.order.shift()]; }
+      }
+
+      function rawIssued(scope, key) {
+        var set = B.raw.issued[scope];
+        return !!set && set.map[key] === true;
+      }
+
+      function rawUnescape(text) {
+        try { return JSON.parse('"' + text + '"'); } catch (error) { return null; }
+      }
+
+      function rawScan(scope, text, sheets) {
+        var objects = /"(?:objectId|promiseObjectId|functionId)":"((?:[^"\\]|\\.)*)"/g, match;
+        while ((match = objects.exec(text)) !== null) {
+          var id = rawUnescape(match[1]);
+          if (id !== null) { rawIssue(scope, id); }
+        }
+        if (!sheets) { return; }
+        var styles = /"styleSheetId":"((?:[^"\\]|\\.)*)"/g;
+        while ((match = styles.exec(text)) !== null) {
+          var sheet = rawUnescape(match[1]);
+          if (sheet !== null) { rawIssue("sheet", sheet); }
+        }
+      }
+
+      // Returns null when the id may be used, or the reason it may not.
+      function rawObjectCheck(text, worker) {
+        if (typeof text !== "string" || text.length > 256) { return "object-refused"; }
+        var parsed;
+        try { parsed = JSON.parse(text); } catch (error) { return "object-refused"; }
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { return "object-refused"; }
+        if (Object.keys(parsed).sort().join(",") !== "id,injectedScriptId") { return "object-refused"; }
+        if (!Number.isInteger(parsed.id) || !Number.isInteger(parsed.injectedScriptId)) { return "object-refused"; }
+        if (!worker && !rawContext(parsed.injectedScriptId)) { return "object-refused"; }
+        return rawIssued(worker || "page", text) ? null : "not-issued";
+      }
+
+      function rawFrameIds() {
+        var main = rawMainOrigin(), ids = {};
+        if (main === null) { return ids; }
+        Array.from(WI.networkManager.frames).forEach(function (frame) {
+          if (frame.securityOrigin === main) { ids[frame.id] = true; }
+        });
+        return ids;
+      }
+
+      function rawSheetCheck(id) {
+        return typeof id === "string" && rawIssued("sheet", id) ? null : "not-issued";
+      }
+
+      // A reply that lists frames or style sheets leaves out those of another origin, so a
+      // controller is never handed an id it could not use.
+      function rawFilter(method, result) {
+        var main = rawMainOrigin();
+        if (method === "Page.getResourceTree") {
+          var keep = function (node) {
+            if (!node || !node.frame || main === null || node.frame.securityOrigin !== main) { return null; }
+            if (Array.isArray(node.childFrames)) { node.childFrames = node.childFrames.map(keep).filter(Boolean); }
+            return node;
+          };
+          var tree = keep(result.frameTree);
+          if (tree === null) { return false; }
+          result.frameTree = tree;
+        } else if (method === "CSS.getAllStyleSheets") {
+          var ids = rawFrameIds();
+          result.headers = (Array.isArray(result.headers) ? result.headers : []).filter(function (header) {
+            return header && ids[header.frameId] === true;
+          });
+        }
+        return true;
+      }
+
+      function rawParams(method, params, worker, gesture) {
+        if (!params || typeof params !== "object" || Array.isArray(params)) { return "bad-parameters"; }
+        if (overBytes(JSON.stringify(params), CONFIG.rawMaxParams)) { return "bad-parameters"; }
+        if (params.includeCommandLineAPI === true || params.saveResult === true) { return "bad-parameters"; }
+        if (params.emulateUserGesture === true && gesture !== true) { return "needs-browser-input"; }
+        try {
+          var scope = worker || null;
+          var named = [];
+          ["objectId", "promiseObjectId", "functionId"].forEach(function (key) {
+            if (params[key] !== undefined) { named.push(params[key]); }
+          });
+          if (params.arguments !== undefined) {
+            if (!Array.isArray(params.arguments)) { throw "bad-parameters"; }
+            params.arguments.forEach(function (argument) {
+              if (argument && typeof argument === "object" && argument.objectId !== undefined) { named.push(argument.objectId); }
+            });
+          }
+          if (params.frameId !== undefined && rawFrameIds()[params.frameId] !== true) { throw "frame-refused"; }
+          named.forEach(function (text) {
+            var why = rawObjectCheck(text, scope);
+            if (why !== null) { throw why; }
+          });
+          [params.styleSheetId, params.styleId && params.styleId.styleSheetId, params.ruleId && params.ruleId.styleSheetId]
+            .forEach(function (id) {
+              if (id === undefined || id === null) { return; }
+              var why = rawSheetCheck(id);
+              if (why !== null) { throw why; }
+            });
+          if (params.contextId !== undefined && (worker || !rawContext(params.contextId))) { throw "context-refused"; }
+          if (method.indexOf("IndexedDB.") === 0) {
+            if (params.securityOrigin !== rawMainOrigin()) { throw "origin-refused"; }
+            if (method === "IndexedDB.requestData"
+              && !(Number.isInteger(params.pageSize) && params.pageSize >= 1 && params.pageSize <= CONFIG.rawPageSize)) {
+              throw "bad-parameters";
+            }
+          }
+          if (method === "DOMStorage.getDOMStorageItems") {
+            var storage = params.storageId;
+            if (!storage || typeof storage !== "object" || storage.securityOrigin !== rawMainOrigin()) { throw "origin-refused"; }
+          }
+          if (CONFIG.rawGroupMethods.indexOf(method) >= 0) { params.objectGroup = CONFIG.rawGroup; }
+        } catch (reason) {
+          return typeof reason === "string" ? reason : "context-unknown";
+        }
+        return null;
+      }
+
+      function rawDone(innerId) {
+        var call = B.raw.calls[innerId];
+        if (!call) { return null; }
+        delete B.raw.calls[innerId]; delete B.raw.outers[call.outer]; delete B.raw.byRequest[call.requestId];
+        B.raw.pending--;
+        return call;
+      }
+
+      function rawFail(innerId, reason, size) {
+        var call = rawDone(innerId);
+        if (!call) { return; }
+        var body = { requestId: call.requestId, reason: reason };
+        if (size !== undefined) { body.size = size; }
+        post("rawFailed", body);
+      }
+
+      // The result is re-serialized, so a size is the size the host would keep. A result past the
+      // limit fails with its size. A small one is answered inline. A larger one waits in the one body
+      // slot, which a typed transfer preempts.
+      function rawFinish(innerId, message) {
+        var call = rawDone(innerId);
+        if (!call) { return; }
+        if (message.error !== undefined) {
+          post("reply", { requestId: call.requestId, ok: false, error: message.error });
+          return;
+        }
+        var result = message.result;
+        if (result === null || typeof result !== "object") {
+          post("rawFailed", { requestId: call.requestId, reason: "invalid" });
+          return;
+        }
+        try {
+          if (!rawFilter(call.method, result)) {
+            post("rawFailed", { requestId: call.requestId, reason: "frame-refused" });
+            return;
+          }
+        } catch (error) {
+          post("rawFailed", { requestId: call.requestId, reason: "invalid" });
+          return;
+        }
+        var text = JSON.stringify(result);
+        rawScan(call.worker || "page", text, call.worker === undefined);
+        var size = utf8Length(text);
+        if (size > CONFIG.rawMax) {
+          post("rawFailed", { requestId: call.requestId, reason: "too-large", size: size });
+          return;
+        }
+        if (size <= CONFIG.rawInline) {
+          post("reply", { requestId: call.requestId, ok: true, result: result });
+          return;
+        }
+        if (B.body !== null) {
+          post("rawFailed", { requestId: call.requestId, reason: "busy" });
+          return;
+        }
+        var bytes = new TextEncoder().encode(text);
+        var body = { transfer: call.transfer, innerId: 0, outerId: 0, state: "ready", limit: CONFIG.rawMax, maxChars: 0,
+          retentionMs: 30000, timer: null, waitTimer: null, bytes: bytes, size: bytes.length, text: true, raw: true };
+        B.body = body;
+        body.timer = setTimeout(function () { if (B.body === body) { clearBody(); } }, 30000);
+        post("rawReady", { requestId: call.requestId, transfer: call.transfer, size: bytes.length });
+      }
+
+      function rawParseable(tail, length) {
+        if (length > CONFIG.rawParse) { return false; }
+        var match = /"id":(\d+)\}$/.exec(tail);
+        return !!match && B.raw.calls[Number(match[1])] !== undefined;
+      }
+
+      // A document the frontend already holds answers DOM.getDocument. WebKit's own answer would
+      // bind a second tree, which cancels every node id the frontend and the controller hold.
+      function rawGetDocument(innerId) {
+        var finished = false;
+        function got(node) {
+          if (finished) { return; }
+          finished = true;
+          if (!node || !Number.isInteger(node.id)) { rawFail(innerId, "no-document"); return; }
+          var count = typeof node.childNodeCount === "number" ? whole(node.childNodeCount) : 0;
+          rawFinish(innerId, { result: { root: { nodeId: node.id, nodeType: 9, nodeName: "#document",
+            localName: "", nodeValue: "", childNodeCount: count } } });
+        }
+        try {
+          var promise = WI.domManager.requestDocument(got);
+          if (promise && typeof promise.then === "function") { promise.then(got, function () { got(null); }); }
+        } catch (error) { got(null); }
+      }
+
+      function rawOp(command) {
+        if (B.validated === null || mainTargetId() !== B.validated) { return answer(false, { error: "target-needs-validation" }); }
+        if (!Number.isInteger(command.requestId) || !Number.isInteger(command.transfer) || command.transfer < 1) {
+          return answer(false, { error: "invalid" });
+        }
+        var method = command.method;
+        if (typeof method !== "string" || CONFIG.rawMethods.indexOf(method) < 0) { return answer(false, { error: "raw:method-refused" }); }
+        var worker = typeof command.worker === "string" ? command.worker : undefined;
+        if (command.worker !== undefined && command.worker !== null && worker === undefined) { return answer(false, { error: "raw:worker-refused" }); }
+        if (worker !== undefined && (!B.workers[worker] || CONFIG.rawWorkerMethods.indexOf(method) < 0)) {
+          return answer(false, { error: "raw:worker-refused" });
+        }
+        if (B.raw.pending >= CONFIG.rawMaxPending) { return answer(false, { error: "busy" }); }
+        if (B.raw.seq >= CONFIG.rawIdSpan) { return answer(false, { error: "raw:ids-exhausted" }); }
+        var params = command.params === undefined ? {} : command.params;
+        if (CONFIG.rawChangingMethods.indexOf(method) >= 0 && command.script !== true) {
+          return answer(false, { error: "raw:needs-browser-script" });
+        }
+        var refused = rawParams(method, params, worker, command.gesture === true);
+        if (refused !== null) { return answer(false, { error: "raw:" + refused }); }
+        var seq = ++B.raw.seq;
+        var innerId = CONFIG.rawIdBase + seq;
+        var outerId = CONFIG.idBase + 1400000000 + seq;
+        B.raw.calls[innerId] = { requestId: command.requestId, method: method, worker: worker, outer: outerId, transfer: command.transfer };
+        B.raw.outers[outerId] = innerId; B.raw.byRequest[command.requestId] = innerId; B.raw.pending++;
+        if (method !== "Runtime.releaseObject" && method !== "Runtime.releaseObjectGroup" && /^(Runtime|DOM|Canvas|Animation|Network)\./.test(method)) {
+          if (worker !== undefined) { B.raw.groupWorkers[worker] = true; } else { B.raw.group = true; }
+        }
+        if (method === "DOM.getDocument") { rawGetDocument(innerId); return answer(true); }
+        if (worker !== undefined) {
+          var inner = JSON.stringify({ id: innerId, method: method, params: params });
+          ctlSend("Worker.sendMessageToWorker", { workerId: worker, message: inner }, function (reply) {
+            if (reply.error !== undefined) { rawFail(innerId, "refused"); }
+          });
+        } else {
+          rawSend(outerId, innerId, method, params);
+        }
+        return answer(true);
+      }
+
+      function rawSubscribe(command) {
+        var names = Array.isArray(command.events) ? command.events : [];
+        if (names.length > CONFIG.rawMaxSubs) { return answer(false, { error: "raw:too-many-subscriptions" }); }
+        var next = {}, count = 0;
+        for (var i = 0; i < names.length; i++) {
+          var name = names[i];
+          if (typeof name !== "string" || !/^[A-Z][A-Za-z]*\.[a-z][A-Za-z]*$/.test(name)
+            || CONFIG.rawExcludedEvents.indexOf(name) >= 0
+            || CONFIG.rawExcludedDomains.indexOf(name.split(".")[0]) >= 0) {
+            return answer(false, { error: "raw:event-refused" });
+          }
+          if (!next[name]) { next[name] = true; count++; }
+        }
+        var lane = B.lanes.raw;
+        lane.queue = lane.queue.filter(function (item) {
+          if (next[item.method]) { return true; }
+          lane.queueBytes -= item.size;
+          countDrop("raw", "unsubscribed");
+          return false;
+        });
+        B.raw.subscribed = next; B.raw.subCount = count;
+        return answer(true);
+      }
+
+      function rawEvent(innerText) {
+        var match = /^\{"method":"([A-Za-z]+\.[A-Za-z]+)"/.exec(innerText.slice(0, 64));
+        if (!match || !B.raw.subscribed[match[1]]) { return; }
+        if (overBytes(innerText, CONFIG.maxForwarded)) { countDrop("raw", "oversized"); return; }
+        var parsed = JSON.parse(innerText);
+        rawScan("page", innerText, false);
+        forwardEvent("raw", match[1], parsed.params, undefined, undefined, innerText.length);
+      }
+
+      // A worker message is a reply to a raw call when its id is one, and an event otherwise.
+      function rawWorkerMessage(params) {
+        var head = params.message.slice(0, 64);
+        if (/^\{"(result|error)"/.test(head)) {
+          var match = /"id":(\d+)\}$/.exec(params.message.slice(-48));
+          var call = match ? B.raw.calls[Number(match[1])] : undefined;
+          if (!call || call.worker !== params.workerId) { return false; }
+          if (params.message.length > CONFIG.rawParse) { rawFail(Number(match[1]), "too-large", params.message.length); }
+          else { rawFinish(Number(match[1]), JSON.parse(params.message)); }
+          return true;
+        }
+        var event = /^\{"method":"([A-Za-z]+\.[A-Za-z]+)"/.exec(head);
+        if (event && B.raw.subscribed[event[1]] && B.workers[params.workerId]) {
+          if (overBytes(params.message, CONFIG.maxForwarded)) { countDrop("raw", "oversized"); return false; }
+          var inner = JSON.parse(params.message);
+          rawScan(params.workerId, params.message, false);
+          forwardEvent("raw", event[1], inner.params, params.workerId, undefined, params.message.length);
+        }
+        return false;
+      }
+
+      function rawHasState() {
+        return B.raw.group || B.raw.subCount > 0 || B.raw.pending > 0 || Object.keys(B.raw.groupWorkers).length > 0;
+      }
+
+      function rawTargetLost() {
+        Object.keys(B.raw.calls).forEach(function (id) { rawFail(Number(id), "target"); });
+        B.raw.group = false; B.raw.groupWorkers = {}; B.raw.issued = {};
+        if (B.body !== null && B.body.raw) { clearBody(); }
+      }
+
+      // Ends everything raw holds. The calls fail, the subscriptions and the queue go, and the
+      // object group is released on the page and on each worker a call touched. `send` counts the
+      // replies the reset waits for.
+      function rawEnd(live, send) {
+        var calls = B.raw.calls;
+        B.raw.calls = {}; B.raw.outers = {}; B.raw.byRequest = {}; B.raw.pending = 0;
+        Object.keys(calls).forEach(function (id) {
+          post("rawFailed", { requestId: calls[id].requestId, reason: "bridge-ended" });
+        });
+        if (B.body !== null && B.body.raw) { clearBody(); }
+        B.raw.subscribed = {}; B.raw.subCount = 0;
+        var lane = B.lanes.raw;
+        lane.queue = []; lane.queueBytes = 0;
+        if (live && B.raw.group) { send("Runtime.releaseObjectGroup", { objectGroup: CONFIG.rawGroup }); }
+        Object.keys(B.raw.groupWorkers).forEach(function (workerId) {
+          if (!live || !B.workers[workerId]) { return; }
+          var seq = ++B.ctl.seq;
+          var message = JSON.stringify({ id: CONFIG.idBase + 120000000 + seq, method: "Runtime.releaseObjectGroup",
+            params: { objectGroup: CONFIG.rawGroup } });
+          send("Worker.sendMessageToWorker", { workerId: workerId, message: message });
+        });
+        B.raw.group = false; B.raw.groupWorkers = {}; B.raw.issued = {};
       }
 
       // Network observation. The request table is updated before any rate limit, so a projection
@@ -1540,6 +1956,7 @@ enum InspectorBridgeScript {
       // Returns true when the bridge consumed the message, so the frontend never sees it.
       function tapTarget(targetId, innerText) {
         var early = innerText.slice(0, 64);
+        if (B.raw.subCount > 0 && targetId === B.validated) { rawEvent(innerText); }
         if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(early)) { return dbgEvent(targetId, innerText, early); }
         if (/^\{"method":"ScriptProfiler\./.test(early)) { return profEvent(targetId, innerText, early); }
         if (targetId !== B.validated) {
@@ -1552,12 +1969,13 @@ enum InspectorBridgeScript {
         var network = /^\{"method":"Network\./.test(head);
         if (network && innerText.length > CONFIG.netParse) { countDrop("network", "oversized"); return false; }
         if (overBytes(innerText, CONFIG.maxForwarded) && !wrapped && !network && !(B.body && bodyReplyId(innerText.slice(-48), B.body))
-          && !dbgParseable(innerText.slice(-48), innerText.length)) {
+          && !dbgParseable(innerText.slice(-48), innerText.length) && !rawParseable(innerText.slice(-48), innerText.length)) {
           tapOversized(innerText.length, innerText.slice(0, 160), innerText.slice(-48));
           return false;
         }
         var message = JSON.parse(innerText);
         if (B.body && message.id === B.body.innerId) { gotBody(message); return false; }
+        if (B.raw.calls[message.id] !== undefined) { rawFinish(message.id, message); return false; }
         var internal = B.ctl.callbacks[message.id];
         if (internal) {
           delete B.ctl.callbacks[message.id]; delete B.ctl.outers[internal.outer]; delete B.dbgIds[message.id];
@@ -1590,6 +2008,7 @@ enum InspectorBridgeScript {
         var idMatch = /"id":(\d+)\}$/.exec(tail);
         if (idMatch && isOurs(Number(idMatch[1]))) {
           var innerId = Number(idMatch[1]);
+          if (B.raw.calls[innerId] !== undefined) { rawFail(innerId, "too-large", bytes); return; }
           var internal = B.ctl.callbacks[innerId];
           if (internal) {
             delete B.ctl.callbacks[innerId]; delete B.ctl.outers[internal.outer]; delete B.dbgIds[innerId];
@@ -1620,6 +2039,10 @@ enum InspectorBridgeScript {
           if (!head) { return false; }
           var tail = text.slice(-64).replace(/\\"/g, "\"");
           var inner = text.slice(head[0].length, head[0].length + 160).replace(/\\"/g, "\"");
+          if (head[1] === B.validated && B.raw.subCount > 0) {
+            var rawHead = /^\{"method":"([A-Za-z]+\.[A-Za-z]+)"/.exec(inner);
+            if (rawHead && B.raw.subscribed[rawHead[1]]) { countDrop("raw", "oversized"); }
+          }
           var isDebugger = /^\{"method":"Debugger\./.test(inner), isProfiler = /^\{"method":"ScriptProfiler\./.test(inner);
           if (isDebugger || isProfiler) {
             var paused = /^\{"method":"Debugger\.paused"/.test(inner);
@@ -1638,6 +2061,10 @@ enum InspectorBridgeScript {
           if (dbgParseable(stripped, text.length)) {
             var bigReply = JSON.parse(text);
             return tapTarget(bigReply.params.targetId, bigReply.params.message);
+          }
+          if (rawParseable(stripped, text.length)) {
+            var rawReply = JSON.parse(text);
+            return tapTarget(rawReply.params.targetId, rawReply.params.message);
           }
           if (B.body && B.body.state === "waiting" && bodyReplyId(stripped, B.body)) { gotBodyText(text); return false; }
           if (/^\{"method":"Network\./.test(inner)) {
@@ -1663,6 +2090,8 @@ enum InspectorBridgeScript {
             var callback = B.ctl.callbacks[internalId];
             delete B.ctl.outers[parsed.id]; delete B.ctl.callbacks[internalId];
             if (callback) { callback.done({ error: parsed.error }); }
+          } else if (parsed.error !== undefined && B.raw.outers[parsed.id] !== undefined) {
+            rawFinish(B.raw.outers[parsed.id], { error: parsed.error });
           } else if (parsed.error !== undefined && B.outer[parsed.id] !== undefined) {
             var requestId = B.outer[parsed.id];
             Object.keys(B.inner).forEach(function (key) {
@@ -1676,7 +2105,7 @@ enum InspectorBridgeScript {
             delete B.outer[parsed.id];
             post("reply", { requestId: requestId, ok: false, error: parsed.error });
           } else {
-            delete B.outer[parsed.id]; delete B.ctl.outers[parsed.id];
+            delete B.outer[parsed.id]; delete B.ctl.outers[parsed.id]; delete B.raw.outers[parsed.id];
           }
         }
         return false;
@@ -1737,6 +2166,7 @@ enum InspectorBridgeScript {
       function bodyOpen(command) {
         if (B.validated === null) { return answer(false, { error: "target" }); }
         if (!B.subscribed["Network.loadingFinished"]) { return answer(false, { error: "not-watching" }); }
+        if (B.body !== null && B.body.raw) { failBody("preempted"); }
         if (B.body !== null) { return answer(false, { error: "busy" }); }
         if (!Number.isInteger(command.transfer) || command.transfer < 1) { return answer(false, { error: "invalid" }); }
         var entry = typeof command.ref === "string" ? B.reqs[command.ref] : undefined;
@@ -1837,6 +2267,8 @@ enum InspectorBridgeScript {
               rules: B.ctl.ruleCount, held: B.ctl.heldCount, cache: B.ctl.cache,
               debugging: B.dbg.on, latched: B.dbg.latched, paused: B.dbg.paused !== null,
               breakpoints: B.dbg.bpCount, bringCalls: B.bringCalls, profiling: B.prof !== null,
+              rawSent: B.raw.seq, rawPending: B.raw.pending, rawSubscriptions: B.raw.subCount, rawGroup: B.raw.group,
+              rawQueued: B.lanes.raw.queue.length,
               ctlCallbacks: Object.keys(B.ctl.callbacks).length });
           }
           if (command.op.indexOf("dbg-") === 0 || command.op.indexOf("prof-") === 0) { return dbgOp(command); }
@@ -1850,11 +2282,13 @@ enum InspectorBridgeScript {
             if (command.op === "ctl-answer") { return ctlAnswer(command); }
             if (command.op === "ctl-cache") { return ctlCache(command); }
             if (command.op === "ctl-reset") {
-              ctlReset(command.scope === "network" || command.scope === "debug" ? command.scope : "all");
+              ctlReset(["network", "debug", "raw"].indexOf(command.scope) >= 0 ? command.scope : "all");
               return answer(true);
             }
             return answer(false, { error: "unknown-op" });
           }
+          if (command.op === "raw-send") { return rawOp(command); }
+          if (command.op === "raw-subscribe") { return rawSubscribe(command); }
           if (command.op === "body-open") { return bodyOpen(command); }
           if (command.op === "body-chunk") { return bodyChunk(command); }
           if (command.op === "body-release") {
@@ -1867,6 +2301,7 @@ enum InspectorBridgeScript {
             if (B.inner[releaseInner] !== undefined) { delete B.inner[releaseInner]; B.pendingCount--; }
             delete B.after[releaseInner]; delete B.project[releaseInner]; delete B.dbgIds[releaseInner];
             delete B.outer[CONFIG.idBase + 500000000 + command.requestId];
+            if (B.raw.byRequest[command.requestId] !== undefined) { rawDone(B.raw.byRequest[command.requestId]); }
             return answer(true);
           }
           if (command.op === "dispose") {

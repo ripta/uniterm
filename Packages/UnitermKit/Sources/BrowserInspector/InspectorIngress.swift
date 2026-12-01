@@ -135,6 +135,18 @@ enum InspectorLimits {
   /// page counts as running. A test shortens it before it connects.
   nonisolated(unsafe) static var stepSettle = Duration.seconds(2)
 
+  /// The raw lane has its own bucket and queue, so raw events never take the typed lanes' tokens.
+  /// The numbers are policy values with no setting.
+  static let rawBurst = 128
+  static let rawPerSecond = 64
+  static let rawQueuedEvents = 64
+  static let rawQueuedBytes = 128 * 1024
+
+  /// Raw protocol ids sit between the body transfers and the bridge's own control ids, so no id
+  /// space overlaps. The span is the most raw commands one bridge issues before it refuses more.
+  static let rawIDOffset = 130_000_000
+  static let rawIDSpan = 16_000_000
+
   /// The pause between closing a view's inspector and connecting to it again.
   static let closeSettle = Duration.milliseconds(250)
 

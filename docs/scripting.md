@@ -358,6 +358,10 @@ whose capability is missing is refused with `unsupported`, and the message names
 | `start-profile`        | `(browser/start-profile tab duration-ms)`            | `browser/profiler`       | `browser-debug`                      |
 | `stop-profile`         | `(browser/stop-profile tab)`                         | `browser/profiler`       | `browser-debug`                      |
 | `take-heap-snapshot`   | `(browser/take-heap-snapshot tab)`                   | `browser/heap-snapshot`  | `browser-debug`                      |
+| `watch-raw`            | `(browser/watch-raw tab &opt on)`                    | `browser/raw-inspector`  | `browser-inspector-raw`              |
+| `raw-subscribe`        | `(browser/raw-subscribe tab events)`                 | `browser/raw-inspector`  | `browser-inspector-raw`              |
+| `send-raw`             | `(browser/send-raw tab method &named :params :worker)` | `browser/raw-inspector` | `browser-inspector-raw`              |
+| `next-raw-events`      | `(browser/next-raw-events tab &named :cursor :generation :timeout-ms)` | `browser/raw-inspector` | `browser-inspector-raw` |
 | `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
 | `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
 | `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
@@ -518,6 +522,48 @@ whose capability is missing is refused with `unsupported`, and the message names
 - `take-heap-snapshot` is refused with `unsupported`, naming `browser/heap-snapshot`. A snapshot has no size parameter,
   so there is no bound to check before WebKit sends it. On this build a snapshot of a small page was 185 KB, and a
   real page is far larger.
+- `watch-raw` starts raw protocol access to the tab, or with false ends it. It opens the same hidden inspector as the
+  watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A raw record with `state`
+  `ready`, read with `next-raw-events`, says calls work. `browser-inspector-raw` reads the DOM, the style sheets, and
+  the main origin's storage of tabs the program opened, and the events they raise, which include console messages and
+  network events with their headers. A command that runs page code or edits the page needs `browser-script` as well,
+  and is refused with `permission-missing` without it. Page code runs as the user and can write that origin's storage
+  and cookies, send requests, and navigate, and what it wrote or sent stays after the run. Raw does not pause a page,
+  hold or change a request, set a breakpoint, or capture, and it grants nothing that cookies, input, or capture grant.
+- `send-raw` sends one protocol command of uniterm's admitted table and answers at once with a handle, since a call may
+  change the page. The reply is JSON, read with `await-raw-result`. A record of kind `result` in the raw ring names the
+  handle. The table names every command the frontend registers for the page, and a command it does not name is refused
+  before anything is sent. A refusal names its class: `frontend-owned` for a domain switch or a target route,
+  `typed-route` for what a typed command already owns, `unbounded-bulk`, `shared-scope` for cookies and storage
+  writes, `no-reset` for inspector state uniterm cannot take back, `user-visible`, `navigation-or-capture` (which
+  includes the canvas and layer image reads), `unmeasured`, and `unknown`. A call that creates objects uses the object
+  group `uniterm-raw` whatever it sends, and ending raw releases the group. `includeCommandLineAPI` and `saveResult`
+  are refused. `emulateUserGesture` needs `browser-input` as well. A `contextId` or object id, including one in the
+  `arguments` of `callFunctionOn`, must name a page-world context of the tab's main origin, so uniterm's own content
+  worlds are out of reach, and a format the frontend does not know is refused. An object id or style sheet id must be
+  one a raw reply or event handed out, or the call is refused as `not-issued`, so ids that the frontend or the typed
+  debugger hold are out of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and
+  `CSS.getAllStyleSheets` leave other origins' frames and sheets out of their replies. Storage commands
+  need the main frame's origin, and `IndexedDB.requestData` takes at most 100 results a page. `:worker` names a live
+  dedicated worker the bridge tracks, for the `Runtime` commands only. `DOM.getDocument` answers from the document the
+  frontend holds, since WebKit's own answer would cancel every node id the frontend and the program hold. A call that
+  runs code or changes the page makes the tab count as scripted, so it is rebuilt when the run ends. Four calls run at
+  once, and a fifth is refused with `busy`.
+- A raw reply is checked after WebKit has relayed it whole through the app, so the limits bound what is kept and
+  forwarded and not the relay. A reply up to 16 KiB is read inline. A larger one waits in the frontend and the host
+  pulls it in chunks, up to 8 MiB. A reply past 8 MiB, or past the frontend's parse limit of 32 Mi characters, is
+  refused with `too-large` and its size. A reply that fails the host's check, such as a value nested past 32 levels,
+  fails its own call with `invalid-reply`, and the session goes on. A typed body or profile read takes the transfer
+  slot from a raw result that waits for it, and that raw call fails as `preempted`. A raw result counts toward the
+  run's 32 MiB.
+- `raw-subscribe` replaces the raw subscriptions with up to 32 event names. A name may not be a target or worker
+  wrapper, an inspector or tracking event, or an interception event, and raw cannot turn a domain on, so only the
+  frontend's own domains raise events. `next-raw-events` reads the raw ring, which holds 1,024 records or 1 MiB for the
+  tab's session, with at most 16 KiB each and 8 MiB for the run. An event past 16 KiB, one the lane's rate dropped, and
+  an evicted one are counted by reason in `dropped` and never stored. Raw events never enter the typed event buffer.
+  A read fits the script reply limit and leaves what does not fit behind the cursor. One read waits per tab, and a
+  waiting read checks `browser-inspector-raw` and its session again when it completes. Ending raw, the run, a revoked
+  grant, a replaced view, the tab closing, or the user's inspector discards the ring.
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input

@@ -36,8 +36,21 @@ public enum InspectorError: Error, Equatable, Sendable, CustomStringConvertible 
   /// The frontend refused a control operation, by the fixed name it gave.
   case controlRefused(String)
 
+  /// The frontend refused a raw call before it sent anything, by the fixed name it gave.
+  case rawRefused(String)
+
+  /// A raw call the frontend could not complete: a result past the limit, a busy slot, or a reply
+  /// it could not use. Only that call fails.
+  case rawFailed(String, size: Int?)
+
+  /// A raw reply that failed the host's check. Only that call fails, and the session goes on.
+  case invalidReply(String)
+
   public var description: String {
     switch self {
+    case .rawRefused(let why): return "the raw call is refused: \(why)"
+    case .rawFailed(let why, _): return "the raw call failed: \(why)"
+    case .invalidReply(let why): return "the raw reply is not usable: \(why)"
     case .missingClass(let name): return "private class \(name) is missing"
     case .missingSelector(let owner, let selector):
       return "private selector \(owner) \(selector) is missing"

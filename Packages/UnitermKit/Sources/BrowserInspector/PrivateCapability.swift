@@ -55,7 +55,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   public var commandCapabilityName: String? {
     switch self {
     case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
-      .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot:
+      .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot,
+      .rawProtocol:
       return capabilityName
     default: return nil
     }
@@ -134,18 +135,21 @@ enum PrivateIngress {
   /// for each held request, which the frontend caps at 64 held and 128 in a burst, and it reads no
   /// bulk result. The debugger carries one small report for each pause, with at most 16 frames, and
   /// the frontend consumes every pause the controller did not cause. Matched CSS rules and a profile
-  /// are cut by the frontend before they cross. Throttling and heap snapshots are never listed.
-  /// This WebKit has no throttling command, and a heap snapshot has no size bound before it is sent.
+  /// are cut by the frontend before they cross. Raw passthrough keeps a result up to 8 MiB and
+  /// forwards it in chunks, holds at most four calls and 32 subscriptions, and puts its events in a
+  /// lane and a ring of their own, with a limit on each event. WebKit relays a raw result whole
+  /// before any of that applies. Throttling and heap snapshots are never listed. This WebKit has no
+  /// throttling command, and a heap snapshot has no size bound before it is sent.
   static let relayAllowed: Set<PrivateCapability> = [
     .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging, .cssRules,
-    .profiler,
+    .profiler, .rawProtocol,
   ]
 
   /// The capabilities that may read a bulk result, such as a response body. Each has explicit size
   /// limits on what it asks WebKit for, what the host keeps, and what it forwards. A capability
   /// joins only in the milestone that builds those limits. WebKit's relay of the result through
   /// the app is not bounded by any of them, so a limit is checked before the request is sent.
-  static let bulkAllowed: Set<PrivateCapability> = [.networkRead, .profiler]
+  static let bulkAllowed: Set<PrivateCapability> = [.networkRead, .profiler, .rawProtocol]
 
   static let reason =
     "WebKit routes a full protocol result through the app's process before the frontend can slice "

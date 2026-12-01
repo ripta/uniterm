@@ -64,6 +64,9 @@ final class ScriptLintTests: XCTestCase {
       ("browser-debug", "(browser/set-breakpoint t 3 :url \"http://x.test/a.js\")"),
       ("browser-debug", "(browser/evaluate-on-frame t 0 \"1\")"),
       ("browser-debug", "(browser/start-profile t 100)"),
+      ("browser-inspector-raw", "(browser/watch-raw t)"),
+      ("browser-inspector-raw", "(browser/send-raw t \"Runtime.evaluate\")"),
+      ("browser-inspector-raw", "(browser/next-raw-events t)"),
       ("browser-input", "(browser/run-gesture-script t \"return 1\")"),
     ]
 

@@ -106,6 +106,20 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// What the frontend reports about the debugger, apart from its events.
   public var debugHandler: (@MainActor (DebugNotice) -> Void)?
 
+  /// Receives each raw event, in place of a stream. Raw events never take the typed handlers' path.
+  var rawEventHandler: (@MainActor (InspectorEvent) -> Void)?
+
+  /// Receives what the raw lane discarded, by reason.
+  var rawLossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
+
+  /// What the live frontend's registrations lack of the raw table, by item. A frontend that
+  /// drifted fails raw readiness only, and every other feature goes on.
+  public internal(set) var rawProblems: [String] = []
+
+  /// The signature of each raw command the adapter expects. A test sets a different one to make
+  /// the frontend look as if it drifted.
+  var rawExpectations = InspectorRawAdmission.signatures
+
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
 
@@ -301,6 +315,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     let problems = ready.registrations.mismatches(against: expectations)
 
     if !problems.isEmpty { throw InspectorError.metadataMismatch(problems) }
+
+    rawProblems = InspectorRawAdmission.mismatches(
+      live: ready.registrations.raw, expected: rawExpectations)
 
     guard try inspector.inspectedView() === inspected else { throw InspectorError.notInspectedView }
 
@@ -556,6 +573,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       throw endRevalidation(session, InspectorError.metadataMismatch(problems))
     }
 
+    rawProblems = InspectorRawAdmission.mismatches(
+      live: registrations.raw, expected: rawExpectations)
+
     try await validate(session, target: target, epoch: epoch)
 
     state = .ready
@@ -642,9 +662,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   /// Sends one operation to the bridge and waits for the reply of the protocol command it makes.
   /// `method` names that command, and the reply is checked against its schema.
-  func transmit(_ session: Session, method: String, operation: [String: Any]) async throws
-    -> InspectorReply
-  {
+  func transmit(
+    _ session: Session, method: String, operation: [String: Any], raw: Bool = false
+  ) async throws -> InspectorReply {
     guard session.pending.count < InspectorLimits.maxPending else {
       throw InspectorError.tooManyPending
     }
@@ -671,7 +691,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
         }
 
         session.pending[requestId] = PendingCommand(
-          method: method, continuation: continuation, timer: timer)
+          method: method, continuation: continuation, timer: timer, raw: raw)
 
         Task { [weak self] in
           guard let self else { return }
@@ -699,6 +719,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   }
 
   private static func error(forRefusal reason: String?) -> InspectorError {
+    if let reason, reason.hasPrefix("raw:") { return .rawRefused(String(reason.dropFirst(4))) }
+
     switch reason {
     case "target-not-validated": return .targetNotValidated
     case "target-needs-validation": return .targetNeedsValidation
@@ -755,6 +777,12 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     guard case .success(let envelope) = result else { return }
 
+    if session.admitting, let (requestId, problem) = rawReplyProblem(in: envelope, for: session) {
+      failPending(session, requestId, InspectorError.invalidReply(problem), releasing: true)
+
+      return
+    }
+
     if session.admitting, let violation = violation(in: envelope, for: session) {
       invalidate(session, violation)
 
@@ -788,6 +816,49 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       deliver(event)
 
+    case .rawEvent(let event):
+      guard session.admitting else { return }
+
+      if let worker = event.worker, !session.liveWorkers.contains(worker) {
+        rawLossHandler?("worker-unknown", 1)
+
+        return
+      }
+
+      if let json = event.paramsJSON, let data = json.data(using: .utf8),
+        let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+      {
+        do { try InspectorSchemas.validateBounded(value) } catch {
+          rawLossHandler?("invalid", 1)
+
+          return
+        }
+      }
+
+      rawEventHandler?(event)
+
+    case .rawReady(let requestId, let transfer, let size):
+      guard session.admitting, let pending = session.pending[requestId], pending.raw else { return }
+
+      session.pending[requestId] = nil
+      pending.timer.cancel()
+
+      guard size <= InspectorRawAdmission.maxResultBytes else {
+        pending.continuation.resume(throwing: InspectorError.rawFailed("too-large", size: size))
+
+        return
+      }
+
+      pending.continuation.resume(
+        returning: InspectorReply(resultJSON: "{}", transfer: transfer, transferSize: size))
+
+    case .rawFailed(let requestId, let reason, let size):
+      guard session.admitting, let pending = session.pending[requestId], pending.raw else { return }
+
+      session.pending[requestId] = nil
+      pending.timer.cancel()
+      pending.continuation.resume(throwing: InspectorError.rawFailed(reason, size: size))
+
     case .worker(let id, let live):
       guard session.admitting else { return }
 
@@ -812,6 +883,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
         switch feature {
         case "network": networkLossHandler?(reason, counts[reason] ?? 0)
         case "control": controlLossHandler?(reason, counts[reason] ?? 0)
+        case "raw": rawLossHandler?(reason, counts[reason] ?? 0)
         default: lossHandler?(reason, counts[reason] ?? 0)
         }
       }
@@ -880,7 +952,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
         return "a reply with no request id"
       }
 
-      guard let pending = session.pending[requestId], body["oversized"] == nil else { return nil }
+      guard let pending = session.pending[requestId], !pending.raw, body["oversized"] == nil else {
+        return nil
+      }
 
       if (body["ok"] as? Bool) == true {
         guard let result = body["result"] else { return "a reply with no result" }
@@ -911,13 +985,25 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
         body["params"] ?? NSNull(), against: InspectorSchemas.events[method],
         what: "\(method) params")
 
+    case "rawEvent":
+      guard let method = body["method"] as? String, InspectorRawAdmission.admits(event: method)
+      else {
+        return "a raw event that is not admitted"
+      }
+
+      if let worker = body["worker"], !((worker as? String).map(Self.isWorkerID) ?? false) {
+        return "a raw event with a bad worker"
+      }
+
+      return nil
+
     case "worker":
       guard let id = body["id"] as? String, Self.isWorkerID(id) else { return "a bad worker id" }
 
       return nil
 
     case "ready", "failed", "targetChanged", "dropped", "bodyReady", "bodyFailed", "bodyChunk",
-      "ctlReset", "ctlApplied", "ctlExpired", "ctlLost", "dbgNotice":
+      "ctlReset", "ctlApplied", "ctlExpired", "ctlLost", "dbgNotice", "rawReady", "rawFailed":
       return nil
 
     default:
@@ -1149,6 +1235,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var body: BodyTransfer?
     var nextTransfer = 1
 
+    /// The raw calls in flight. A raw call never counts against the typed pending limit alone, and
+    /// at most four wait at once.
+    var rawInFlight = 0
+
     /// Whether the frontend holds control state, so a retirement resets it first, and the waiter for
     /// the reset's report. The bridge keeps breakpoints inactive from the first validation, so it
     /// is true from the start and a reset that finds nothing else to undo is quick.
@@ -1191,6 +1281,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var method: String
     var continuation: CheckedContinuation<InspectorReply, Error>
     var timer: Task<Void, Never>
+
+    /// A raw call. Its reply is page data, so a reply that fails the check fails this call only.
+    var raw = false
   }
 
   /// Resumes a continuation once, with whichever of two racing tasks finishes first.

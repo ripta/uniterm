@@ -101,6 +101,7 @@ enum AdapterRevision {
     )
 
     lines.append(InspectorSchemas.canonical)
+    lines.append(InspectorRawAdmission.canonical)
 
     for (name, admission, expectations) in surfaces {
       let script = InspectorBridgeScript.source(

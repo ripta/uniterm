@@ -328,6 +328,14 @@ extension ControllerPermission {
         + "tokens or personal data, and Inspect Element appears in those tabs' menus while it "
         + "debugs"
 
+    case .browserInspectorRaw:
+      text =
+        "Read the DOM, style sheets, and own-origin storage of the browser tabs it opened, and the "
+        + "events those pages raise, including console messages and network events with headers. "
+        + "With browser script as well, run page code in them as you, which can write storage and "
+        + "cookies, send requests, and navigate, and edit their pages. Results can reveal tokens "
+        + "or personal data, and Inspect Element appears in those tabs' menus while it runs"
+
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
 

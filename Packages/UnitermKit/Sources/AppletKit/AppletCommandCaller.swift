@@ -40,6 +40,10 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// tab's page.
   case browserDebug = "browser-debug"
 
+  /// Raw inspector protocol reads and events of a browser tab's page, within the admitted table.
+  /// A raw command that runs page code or changes the page needs browser script as well.
+  case browserInspectorRaw = "browser-inspector-raw"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

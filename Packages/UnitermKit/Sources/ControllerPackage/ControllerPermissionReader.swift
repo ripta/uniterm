@@ -132,6 +132,9 @@ public enum ControllerPermissionReader {
       case "browser-debug":
         permissionValue = .browserDebug
 
+      case "browser-inspector-raw":
+        permissionValue = .browserInspectorRaw
+
       case "browser-network-control":
         permissionValue = .browserNetworkControl
 

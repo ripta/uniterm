@@ -945,7 +945,8 @@ final class BrowserRemoteTests: XCTestCase {
         "set-cache-disabled", "set-network-throttle", "watch-debugger", "set-breakpoint",
         "remove-breakpoint", "pause", "resume", "step", "set-pause-on-exceptions",
         "evaluate-on-frame", "get-matched-styles", "start-profile", "stop-profile",
-        "take-heap-snapshot", "run-gesture-script", "set-device-scale",
+        "take-heap-snapshot", "watch-raw", "raw-subscribe", "send-raw", "next-raw-events",
+        "run-gesture-script", "set-device-scale",
         "set-timezone", "capabilities",
       ])
 
@@ -996,9 +997,14 @@ final class BrowserRemoteTests: XCTestCase {
             "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
             "start-profile", "stop-profile", "take-heap-snapshot",
           ].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserInspectorRaw,
+          ["watch-raw", "raw-subscribe", "send-raw", "next-raw-events"].contains(command.name),
+          command.name)
       }
 
-      XCTAssertEqual(command.mayWait, command.name == "next-events", command.name)
+      XCTAssertEqual(
+        command.mayWait, ["next-events", "next-raw-events"].contains(command.name), command.name)
 
       guard case .object(let fields) = command.example else {
         return XCTFail("\(command.name) has no example object")

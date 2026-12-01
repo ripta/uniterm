@@ -222,6 +222,7 @@ extension BrowserTab {
 
     cutNetworkControl(reason: reason)
     cutDebug(reason: reason)
+    cutRaw(reason: reason)
   }
 
   // MARK: Breakpoints

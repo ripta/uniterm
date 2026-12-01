@@ -178,6 +178,18 @@ extension BrowserApplet: AppletCommandHandling {
     case "take-heap-snapshot":
       return try takeHeapSnapshot(command)
 
+    case "watch-raw":
+      return try watchRaw(command)
+
+    case "raw-subscribe":
+      return try rawSubscribe(command)
+
+    case "send-raw":
+      return try sendRaw(command)
+
+    case "next-raw-events":
+      return try nextRawEvents(command)
+
     case "run-gesture-script":
       return try runGestureScript(command)
 
@@ -550,7 +562,9 @@ extension BrowserApplet: AppletCommandHandling {
         ]),
         example: .object(["handle": .string("h1"), "offset": .number(0)]),
         requires: .browserScript,
-        orAny: [.browserCookies, .paneCapture, .browserNetworkRead, .browserDebug],
+        orAny: [
+          .browserCookies, .paneCapture, .browserNetworkRead, .browserDebug, .browserInspectorRaw,
+        ],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "discard-result",
@@ -559,7 +573,9 @@ extension BrowserApplet: AppletCommandHandling {
         arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
         example: .object(["handle": .string("h1")]),
         requires: .browserScript,
-        orAny: [.browserCookies, .paneCapture, .browserNetworkRead, .browserDebug],
+        orAny: [
+          .browserCookies, .paneCapture, .browserNetworkRead, .browserDebug, .browserInspectorRaw,
+        ],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "answer-dialog",
@@ -911,6 +927,49 @@ extension BrowserApplet: AppletCommandHandling {
         summary:
           "Would take a heap snapshot of a tab this controller opened. This build refuses the command as unsupported, naming the capability, since a snapshot has no size bound before WebKit sends it.",
         example: .object([:]), requires: .browserDebug, capability: "browser/heap-snapshot"),
+      AppletMessageSchema(
+        name: "watch-raw",
+        summary:
+          "Starts or stops raw protocol access to a tab this controller opened. It opens a hidden Web Inspector on the tab and turns on its developer tools support, so the page's context menu offers Inspect Element. A record with state ready in next-raw-events says the frontend is up. With enabled false it ends the session, releases the objects the raw calls made, and discards the raw events.",
+        arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
+        example: .object(["enabled": .bool(true)]), requires: .browserInspectorRaw,
+        capability: "browser/raw-inspector"),
+      AppletMessageSchema(
+        name: "raw-subscribe",
+        summary:
+          "Replaces the raw event subscriptions of a tab with the events named, at most 32. A record with state subscribed in next-raw-events says the list is in force. A name may not be a target or worker wrapper, an inspector or tracking event, or an interception event. Only the frontend's own domains raise events, since a raw call cannot turn a domain on.",
+        arguments: AppletObjectSchema([
+          "events": .init(.array(of: .string(maxBytes: 64), maxCount: 32))
+        ]),
+        example: .object(["events": .array([.string("Console.messageAdded")])]),
+        requires: .browserInspectorRaw, capability: "browser/raw-inspector"),
+      AppletMessageSchema(
+        name: "send-raw",
+        summary:
+          "Sends one inspector protocol command of the admitted table to a tab this controller opened, or to one of its live dedicated workers, and answers at once with a result handle. The result is the command's reply as JSON, read with read-result under browser inspector raw after a record with kind result names the handle. A reply past 8 MiB is refused with its size, after WebKit has relayed it through the app. A command that is not in the table, whose effect cannot be confined to the tab, or that installs inspector state that cannot be taken back, is refused before anything is sent. A call that runs code, or changes the page, needs browser script as well, and makes the tab count as scripted. An object id or a style sheet id must be one a raw reply or event handed out, and a frame must be of the main origin. A parameter that asks for a user gesture needs browser input as well.",
+        arguments: AppletObjectSchema([
+          "method": .init(.string(maxBytes: 96)),
+          "params": .init(.json(maxBytes: 24 * 1024, maxDepth: 16), required: false),
+          "worker": .init(.string(maxBytes: 128), required: false),
+        ]),
+        example: .object([
+          "method": .string("Runtime.evaluate"),
+          "params": .object(["expression": .string("1 + 1"), "returnByValue": .bool(true)]),
+        ]), requires: .browserInspectorRaw, capability: "browser/raw-inspector"),
+      AppletMessageSchema(
+        name: "next-raw-events",
+        summary:
+          "Answers with the raw records of a tab that come after a cursor, the new cursor, the ring's generation, and how many records were dropped since the session began, by reason. A record is an event with its method and params, a state, or a result that names a handle. With no cursor it answers at once with the newest position. With one, it answers at once when a record is waiting and otherwise after the timeout. One call waits per tab. A call that waits fails when the session ends or its grant lapses.",
+        arguments: AppletObjectSchema([
+          "cursor": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991), required: false),
+          "generation": .init(
+            .integer(minimum: 1, maximum: 9_007_199_254_740_991), required: false),
+          "timeout-ms": .init(
+            .integer(minimum: 0, maximum: BrowserEventLimits.maximumWaitMilliseconds),
+            required: false),
+        ]),
+        example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
+        requires: .browserInspectorRaw, capability: "browser/raw-inspector"),
       AppletMessageSchema(
         name: "run-gesture-script",
         summary:

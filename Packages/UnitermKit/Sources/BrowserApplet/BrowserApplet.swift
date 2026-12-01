@@ -92,6 +92,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   var tabOwners: [AppletTabID: AppletCaller] = [:] {
     didSet {
       eventHub.reconcile(owners: tabOwners)
+      rawHub.reconcile(owners: tabOwners)
 
       for tab in tabs {
         let owned = tabOwners[tab.id] != nil
@@ -151,6 +152,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// The page events of the tabs controllers opened, and the next-events calls waiting on them.
   private(set) lazy var eventHub = BrowserEventHub(
     limits: services.eventLimits, scheduler: services.waitScheduler)
+
+  /// The raw events of the tabs controllers opened, in rings of their own, and the calls waiting on
+  /// them.
+  private(set) lazy var rawHub = BrowserRawHub(
+    limits: services.rawLimits, scheduler: services.waitScheduler)
 
   /// The grants that can act on the pane now, as the host last told. A tab carries the authority
   /// marker when its owner is among them.
@@ -399,6 +405,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     closed = true
     events.close()
     eventHub.close()
+    rawHub.close()
     forgetResults(all: true)
 
     for owner in Set(tabOwners.values).union(popupOwners.values) { endWorkers(of: owner) }
@@ -1130,6 +1137,24 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     syncDialog(restoringFocus: false)
     refresh()
+  }
+
+  func tab(_ tab: BrowserTab, raw notice: RawNotice) {
+    switch notice {
+    case .began(let owner):
+      guard let owner = owner ?? tabOwners[tab.id] else { return }
+
+      rawHub.begin(tab: tab.id, owner: owner)
+
+    case .record(let value):
+      rawHub.record(value, on: tab.id)
+
+    case .dropped(let reason, let count):
+      rawHub.noteDrop(reason, count: count, on: tab.id)
+
+    case .ended(let reason):
+      rawHub.end(tab: tab.id, reason: reason)
+    }
   }
 
   func tab(_ tab: BrowserTab, recorded kind: BrowserEventKind, fields: [String: JSONValue]) {

@@ -38,11 +38,15 @@ public enum InspectorFeature: Hashable, Sendable, CaseIterable {
   case network
   case networkControl
   case debugger
+  case raw
 
   /// The protocol events the feature needs the frontend to forward. The frontend counts and drops
-  /// the rest.
+  /// the rest. Raw subscriptions are separate, so the raw feature needs none of the typed ones.
   var events: [String] {
     switch self {
+    case .raw:
+      return []
+
     case .console:
       return ["Console.messageAdded"]
 
@@ -63,6 +67,7 @@ public enum InspectorFeature: Hashable, Sendable, CaseIterable {
     case .network: return .networkRead
     case .networkControl: return .networkControl
     case .debugger: return .debugging
+    case .raw: return .rawProtocol
     }
   }
 }
@@ -96,6 +101,7 @@ public final class InspectorTabSession {
   private var reported = false
   private var closing: Task<Void, Never>?
   private let makeLink: InspectorConnection.LinkFactory?
+  private let rawExpectations: [String: String]
 
   public convenience init(view: WKWebView, timeouts: InspectorConnection.Timeouts = .init()) {
     self.init(view: view, timeouts: timeouts, makeLink: nil)
@@ -103,9 +109,11 @@ public final class InspectorTabSession {
 
   init(
     view: WKWebView, timeouts: InspectorConnection.Timeouts,
-    makeLink: InspectorConnection.LinkFactory?
+    makeLink: InspectorConnection.LinkFactory?,
+    rawExpectations: [String: String] = InspectorRawAdmission.signatures
   ) {
     self.makeLink = makeLink
+    self.rawExpectations = rawExpectations
     self.view = view
     self.timeouts = timeouts
   }
@@ -159,6 +167,17 @@ public final class InspectorTabSession {
 
     let mine = tokenSerial
 
+    if feature == .raw, !connection.rawProblems.isEmpty {
+      listeners[feature] = nil
+      tokens[feature] = nil
+
+      if opened || listeners.isEmpty { await shutDown() }
+
+      throw InspectorStartFailure(
+        end: .connectFailed(
+          "raw-drift: " + connection.rawProblems.prefix(3).joined(separator: "; ")))
+    }
+
     do {
       try await connection.subscribe(to: subscription())
     } catch {
@@ -209,6 +228,15 @@ public final class InspectorTabSession {
     connection.debugHandler = { [weak self] notice in
       self?.listeners[.debugger]?.onDebug?(notice)
     }
+    connection.rawEventHandler = { [weak self] event in
+      guard let self, !reported else { return }
+
+      listeners[.raw]?.onEvent(event)
+    }
+    connection.rawLossHandler = { [weak self] reason, count in
+      self?.listeners[.raw]?.onLoss(reason, count)
+    }
+    connection.rawExpectations = rawExpectations
 
     self.connection = connection
     reported = false
@@ -260,6 +288,8 @@ public final class InspectorTabSession {
     if listeners.isEmpty {
       await shutDown()
     } else if let connection, !reported {
+      if feature == .raw { _ = await connection.resetControl(scope: .raw) }
+
       try? await connection.subscribe(to: subscription())
     }
   }
