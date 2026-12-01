@@ -1,3 +1,4 @@
+import ControllerPackage
 import Foundation
 import ScriptWire
 
@@ -81,6 +82,19 @@ public struct ReceivedFile: Sendable, Equatable {
   }
 }
 
+/// A controller package as the app received it, every listed file hashed against the digest the
+/// descriptor lists. A native entry's files were written to a snapshot as they arrived. A Janet
+/// entry has no snapshot, since the command runs the bytes it already holds.
+public struct ReceivedPackage: Sendable {
+  public let controller: VerifiedController
+  public let snapshot: ControllerSnapshot?
+
+  public init(controller: VerifiedController, snapshot: ControllerSnapshot?) {
+    self.controller = controller
+    self.snapshot = snapshot
+  }
+}
+
 /// What the listener hands to the main actor, in order. Every event is already decoded and
 /// checked.
 public enum ScriptEvent: Sendable {
@@ -88,6 +102,9 @@ public enum ScriptEvent: Sendable {
 
   /// A helper declared the connection a controller run, in place of naming a script.
   case controllerBegun(ScriptConnection, ControllerBegin)
+
+  /// The command's controller stream ended and every listed file verified.
+  case packageReceived(ScriptConnection, ReceivedPackage)
 
   /// A helper declared the connection a run of a declared script file.
   case fileBegun(ScriptConnection, FileBegin)

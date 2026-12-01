@@ -285,7 +285,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
   func testAStreamThatStallsBetweenTheBeginAndTheDeclarationIsRefusedAfterABound() async throws {
     try startHost(helper: AcceptingHelper())
 
-    host.fileDeclarationTimeout = 0.3
+    host.transferDeadline = 0.3
 
     let peer = try await connect()
 
@@ -311,7 +311,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
   func testABeginWhoseBytesNeverComeIsRefusedAfterABound() async throws {
     try startHost(helper: AcceptingHelper())
 
-    host.fileDeclarationTimeout = 0.3
+    host.transferDeadline = 0.3
 
     let peer = try await connect()
 
@@ -337,7 +337,7 @@ final class DeclaredFileProtocolTests: XCTestCase {
   func testAStreamWhoseDeclarationNeverArrivesIsRefusedAfterABound() async throws {
     try startHost(helper: AcceptingHelper())
 
-    host.fileDeclarationTimeout = 0.3
+    host.transferDeadline = 0.3
 
     let peer = try await connect()
 
@@ -572,8 +572,9 @@ final class DeclaredFileProtocolTests: XCTestCase {
     defer { controller.shutdownAndClose() }
 
     try controller.send(
-      ScriptHelperMessage.controllerBegin(ControllerBegin(entry: .janet, package: "/tmp/none"))
-        .frame())
+      ScriptHelperMessage.controllerBegin(
+        ControllerBegin(entry: .janet, descriptorBytes: 1, countsBytes: 1)
+      ).frame())
 
     guard case .controllerRefused(let controllerText) = try await read(controller) else {
       return XCTFail("a second controller begin was not refused")
@@ -759,8 +760,9 @@ final class DeclaredFileProtocolTests: XCTestCase {
           ScriptHelperMessage.fileBegin(ScriptFixtures.fileBegin(bytes: script)).frame())
       } else {
         try peer.send(
-          ScriptHelperMessage.controllerBegin(ControllerBegin(entry: .janet, package: "/tmp/none"))
-            .frame())
+          ScriptHelperMessage.controllerBegin(
+            ControllerBegin(entry: .janet, descriptorBytes: 1, countsBytes: 1)
+          ).frame())
       }
 
       guard case .controllerRefused(let text) = try await read(peer) else {

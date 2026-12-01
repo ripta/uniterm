@@ -139,9 +139,10 @@ final class ControllerRunTests: XCTestCase {
   // MARK: Janet
 
   /// Catches a Janet run that is admitted without its package verified, that runs something other
-  /// than the shared fixture as the app read it, or that keeps its snapshot after it ends. The
-  /// command keeps its own output and exit status.
-  func testTheBundleCommandRunsTheSharedJanetFixtureFromAVerifiedSnapshot() async throws {
+  /// than the shared fixture as the command read it, or that makes a snapshot at all. The app
+  /// writes nothing under the runs root for a Janet package, admitted or not. The command keeps its
+  /// own output and exit status.
+  func testTheBundleCommandRunsTheSharedJanetFixtureWithNoSnapshotWritten() async throws {
     let result = try await runJanet(
       try ControllerFixtures.copy("janet-hello"), allow: ["fs-read"])
 
@@ -160,9 +161,10 @@ final class ControllerRunTests: XCTestCase {
     XCTAssertEqual(admitted.window, 1)
     XCTAssertEqual(admitted.pane, NodeID(rawValue: 1))
     XCTAssertEqual(admitted.sourceRoot, TestSessionRoot.identity)
-
-    expect(await waitUntil { self.runFolders.isEmpty }, "the snapshot outlived its run")
-    XCTAssertTrue(host.allControllerRuns().isEmpty)
+    XCTAssertNil(admitted.snapshot, "a Janet run was given a snapshot")
+    XCTAssertFalse(
+      FileManager.default.fileExists(atPath: runs.path), "the app wrote under the runs root")
+    expect(await waitUntil { self.host.allControllerRuns().isEmpty }, "the run never ended")
   }
 
   /// Catches a script digest or path that a peer claims standing in for verification. A program
@@ -186,9 +188,10 @@ final class ControllerRunTests: XCTestCase {
 
     try peer.send(ScriptHelperMessage.hello(version: ScriptProtocol.version).frame())
     _ = try await read(peer)
+    let contents = try PackageSource.read(at: package.path)
+
     try peer.send(
-      ScriptHelperMessage.controllerBegin(ControllerBegin(entry: .janet, package: package.path))
-        .frame())
+      ScriptHelperMessage.controllerBegin(contents.begin(entry: .janet, capabilities: [])).frame())
 
     guard case .controllerRefused(let text) = try await read(peer) else {
       return XCTFail("a raw peer was answered with something other than a refusal")
@@ -340,8 +343,8 @@ final class ControllerRunTests: XCTestCase {
 
   /// Catches an admitted run whose later loads read the package's original path. The entry
   /// imports a module only after the test has rewritten the source and swapped the folder, and the
-  /// run still gets the snapshot's copy.
-  func testAnAdmittedRunsLaterImportsComeFromItsSnapshot() async throws {
+  /// run still gets the bytes the command read at the start.
+  func testAnAdmittedRunsLaterImportsComeFromTheBytesTheCommandRead() async throws {
     let package = try janetPackage([
       "main.janet": """
       (print "ready")
@@ -397,9 +400,9 @@ final class ControllerRunTests: XCTestCase {
     return (process, lines)
   }
 
-  /// Catches a revoke that leaves a Janet run's authority, or that strands its snapshot. The run's
-  /// calls are refused from the revoke on, and its snapshot goes once the command ends.
-  func testRevokingAJanetRunEndsItsAuthorityAndItsSnapshotGoesAtClose() async throws {
+  /// Catches a revoke that leaves a Janet run's authority, or that makes a snapshot for the run.
+  /// The run's calls are refused from the revoke on, and the app wrote nothing for it.
+  func testRevokingAJanetRunEndsItsAuthority() async throws {
     let package = try janetPackage([
       "main.janet": """
       (import uniterm)
@@ -423,14 +426,14 @@ final class ControllerRunTests: XCTestCase {
     host.revokeControllers([run.connection])
 
     XCTAssertNil(host.controllerRun(connection: run.connection))
-    XCTAssertEqual(runFolders.count, 1, "the revoke took the snapshot from a live helper")
+    XCTAssertTrue(runFolders.isEmpty, "the app wrote a snapshot for a Janet run")
 
     try input.fileHandleForWriting.write(contentsOf: Data("go\n".utf8))
 
     expect(await waitUntil { !process.isRunning }, "the run never ended")
     XCTAssertEqual(lines.text, "ready\nfalse\n")
     XCTAssertFalse(windows.calls.contains(.listWindows))
-    expect(await waitUntil { self.runFolders.isEmpty }, "the revoked run's snapshot stayed")
+    XCTAssertTrue(runFolders.isEmpty)
   }
 
   /// Catches a command that relays signals or loses them in the package loader. Ctrl-C's SIGINT,
@@ -670,8 +673,8 @@ final class ControllerRunTests: XCTestCase {
     var made: [String: URL] = [:]
 
     for instance in [running, ended] {
-      let snapshot = try ControllerSnapshot.create(
-        from: ControllerFixtures.package("janet-hello").path,
+      let snapshot = try ControllerFixtures.snapshot(
+        of: ControllerFixtures.package("janet-hello"),
         in: root.appendingPathComponent(instance.folderName))
 
       made[instance.folderName] = snapshot.directory

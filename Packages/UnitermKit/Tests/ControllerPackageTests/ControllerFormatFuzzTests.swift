@@ -6,7 +6,8 @@ import XCTest
 @testable import ControllerPackage
 
 /// A seeded mutation fuzzer for the controller formats: the descriptor in both formats, the
-/// signature file, and the Mach-O load commands. Each input is a valid document or image with bytes flipped, cut, or
+/// signature file, the table of files that follows a package's descriptor, and the Mach-O load
+/// commands. Each input is a valid document or image with bytes flipped, cut, or
 /// inserted.
 ///
 /// `make test-package` runs it at a small count. `make fuzz` runs it under the address sanitizer
@@ -54,6 +55,33 @@ final class ControllerFormatFuzzTests: XCTestCase {
       }
 
       _ = try? ControllerSignature.parse(data)
+    }
+  }
+
+  /// Catches a mutated table of listed files that traps the manifest check or reads past its end. A
+  /// table that passes names exactly the listed files, in path order, each within the caps.
+  func testMutatedTablesOfFilesCheckWithoutTrapping() throws {
+    var random = SplitMix64(seed: seed &+ 3)
+    let package = ControllerFixtures.package("janet-hello")
+    let descriptor = try Data(contentsOf: package.appendingPathComponent("controller.json"))
+    let parsed = try ControllerDescriptor.parse(descriptor)
+    let table = PackageManifest.encodeCounts(
+      for: parsed, sizes: ["main.janet": 120, "lib/greet.janet": 80])
+
+    for iteration in 0..<iterations {
+      var bytes = [UInt8](table)
+
+      for _ in 0..<Int(random.next() % 4) { mutate(&bytes, using: &random) }
+
+      if let manifest = try? PackageManifest.check(
+        descriptor: descriptor, signature: nil, counts: Data(bytes), entry: .janet,
+        capabilities: [])
+      {
+        XCTAssertEqual(
+          manifest.files.map(\.path), parsed.files.keys.sorted(),
+          "seed \(seed), iteration \(iteration)")
+        XCTAssertLessThanOrEqual(manifest.totalBytes, ControllerDescriptor.maxPackageBytes)
+      }
     }
   }
 

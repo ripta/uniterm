@@ -19,23 +19,44 @@ public enum MachOLoadCheck {
   /// The deepest chain of packaged libraries followed.
   static let maxDepth = 32
 
+  /// The packaged files a check may reach: every listed path, and a read of one file's bytes. The
+  /// read may check the bytes against their digest, so a library is judged on what the run loads.
+  struct Packaged {
+    let listed: Set<String>
+    let read: (String) throws -> Data
+  }
+
   /// Throws unless the entry and every packaged library it reaches load only packaged files and
   /// system libraries. `files` holds every packaged file's bytes by its packaged path.
   public static func check(entry: String, files: [String: Data]) throws {
-    guard let bytes = files[entry] else {
+    try check(
+      entry: entry, packaged: Packaged(listed: Set(files.keys), read: { files[$0] ?? Data() }))
+  }
+
+  /// The same check over a package that sits on disk. `listed` is every path the descriptor
+  /// lists, so a library beside a system candidate is found without being read. `read` returns one
+  /// listed file's bytes, and a library is read only when the check reaches it.
+  public static func check(
+    entry: String, listed: Set<String>, read: @escaping (String) throws -> Data
+  ) throws {
+    try check(entry: entry, packaged: Packaged(listed: listed, read: read))
+  }
+
+  static func check(entry: String, packaged: Packaged) throws {
+    guard packaged.listed.contains(entry) else {
       throw ControllerPackageError.loadBoundary("the native entry \(entry) is not packaged")
     }
 
     var checked = Set<String>()
 
     try check(
-      image: entry, bytes: bytes, executableFolder: folder(of: entry), inheritedRpaths: [],
-      files: files, checked: &checked, depth: 0)
+      image: entry, bytes: try packaged.read(entry), executableFolder: folder(of: entry),
+      inheritedRpaths: [], files: packaged, checked: &checked, depth: 0)
   }
 
   private static func check(
     image: String, bytes: Data, executableFolder: String, inheritedRpaths: [String],
-    files: [String: Data], checked: inout Set<String>, depth: Int
+    files: Packaged, checked: inout Set<String>, depth: Int
   ) throws {
     guard depth <= maxDepth else {
       throw ControllerPackageError.loadBoundary("\(image) loads libraries too deeply nested")
@@ -67,7 +88,9 @@ public enum MachOLoadCheck {
           "\(image) loads \(library), which is outside the package and the system")
       }
 
-      let packagedCandidates = candidates.filter { !isSystem($0) && files[packaged($0)] != nil }
+      let packagedCandidates = candidates.filter {
+        !isSystem($0) && files.listed.contains(packaged($0))
+      }
 
       guard candidates.contains(where: isSystem) || !packagedCandidates.isEmpty else {
         throw ControllerPackageError.loadBoundary(
@@ -79,7 +102,9 @@ public enum MachOLoadCheck {
       for candidate in packagedCandidates {
         let path = packaged(candidate)
 
-        guard checked.insert(path).inserted, let library = files[path] else { continue }
+        guard checked.insert(path).inserted else { continue }
+
+        let library = try files.read(path)
 
         try check(
           image: path, bytes: library, executableFolder: executableFolder, inheritedRpaths: rpaths,

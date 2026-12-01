@@ -10,10 +10,11 @@ import SourceAccess
 
 /// A native controller's launch, between the command's request and the entry's own connection.
 ///
-/// The command asks for the run, the app verifies and snapshots the package, and the command then
-/// execs the snapshot's entry in the same process. The entry's connection is bound to the run only
-/// when it comes from that process, with the same start time, after an exec, running the very code
-/// the snapshot holds at the snapshot's path.
+/// The command asks for the run and sends the package it read. The app verifies the bytes and
+/// writes the snapshot from them, and the command then execs the snapshot's entry in the same
+/// process. The entry's connection is bound to the run only when it comes from that process, with
+/// the same start time, after an exec, running the very code the snapshot holds at the snapshot's
+/// path.
 struct NativeLaunch {
   let snapshot: ControllerSnapshot
   let scopes: Set<ControllerPermission>
@@ -53,9 +54,13 @@ extension ScriptHost {
     controllerRuns.values.sorted { $0.connection < $1.connection }
   }
 
-  /// Starts the admission of a controller run. Nothing the connection sends is answered until the
-  /// app has authenticated the command, verified the package, and made its snapshot, all off the
-  /// main actor.
+  /// Starts the admission of a controller run. The app authenticates the command first. The reader
+  /// takes no chunk until `allowChunks`, so a peer that is not the command is refused with its bytes
+  /// unread. Nothing the connection sends is answered until the run is admitted.
+  ///
+  /// The deadline starts here and is sized for the largest package. It covers the authentication
+  /// and the stream, and ends when the last listed file verifies. The user's review that follows is
+  /// never bounded by it.
   func beginController(_ connection: ScriptConnection, _ request: ControllerBegin) {
     guard let settings = controllerSettings else {
       return refuseController(connection, "This uniterm does not run controller packages.")
@@ -65,22 +70,102 @@ extension ScriptHost {
       return refuseController(connection, "uniterm cannot tell which program asked.")
     }
 
-    guard request.package.hasPrefix("/") else {
-      return refuseController(connection, "The package must be named by an absolute path.")
-    }
-
     if request.entry == .native, nativeLaunches.count >= Self.maxNativeLaunches {
       return refuseController(connection, "Too many native controllers are starting at once.")
     }
 
     controllerAdmissions.insert(connection.id)
 
+    let wait =
+      transferDeadline
+      ?? ScriptListener.declarationTimeout(forBytes: ControllerDescriptor.maxPackageBytes)
+    let deadline = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(wait))
+
+      guard !Task.isCancelled else { return }
+
+      self?.packageTimedOut(connection.id)
+    }
+
+    pendingPackages[connection.id] = PendingPackage(request: request, deadline: deadline)
+
+    Task { @MainActor [weak self] in
+      let refusal = await Task.detached { settings.helper.refusal(forPeer: token) }.value
+
+      self?.packageAuthenticated(connection, refusal: refusal, runsRoot: settings.runsRoot)
+    }
+  }
+
+  private func packageAuthenticated(
+    _ connection: ScriptConnection, refusal: String?, runsRoot: URL
+  ) {
+    guard pendingPackages[connection.id] != nil else { return }
+
+    if let refusal {
+      dropPendingPackage(connection.id)
+
+      return refuseController(connection, refusal)
+    }
+
+    guard admissionStillWanted(connection) else {
+      dropPendingPackage(connection.id)
+
+      return refuseController(connection, "The program that asked for the run is gone.")
+    }
+
+    guard claimAfterFullCheck(connection) else {
+      dropPendingPackage(connection.id)
+      onRefusal(.secondSession)
+
+      return refuseController(connection, Self.secondSessionText)
+    }
+
+    connection.allowChunks(StreamGrant(runsRoot: runsRoot))
+  }
+
+  private func packageTimedOut(_ id: UInt64) {
+    guard let connection = listener.findConnection(id), !connection.isClosed else {
+      return dropPendingPackage(id)
+    }
+
+    dropPendingPackage(
+      id, refusal: "The uniterm command did not send the package and have it verified in time.")
+  }
+
+  /// Ends a package that waits for its bytes to verify. The reader removes what it wrote when its
+  /// connection closes.
+  func dropPendingPackage(_ id: UInt64, refusal: String? = nil) {
+    guard let pending = pendingPackages.removeValue(forKey: id) else { return }
+
+    pending.deadline.cancel()
+    controllerAdmissions.remove(id)
+
+    if let refusal, let connection = listener.findConnection(id), !connection.isClosed {
+      refuseController(connection, refusal)
+    }
+  }
+
+  /// A package whose every listed file verified. The deadline ends here. The code identity of a
+  /// native entry and the lookup of remembered policies run off the main actor, and only then does
+  /// the review start.
+  func receivePackage(_ connection: ScriptConnection, _ received: ReceivedPackage) {
+    guard let settings = controllerSettings,
+      let pending = pendingPackages.removeValue(forKey: connection.id)
+    else {
+      received.snapshot?.remove()
+
+      return connection.close()
+    }
+
+    pending.deadline.cancel()
+
+    let request = pending.request
     let revision = trustRemovals
     let external = !connection.isBound
 
     Task { @MainActor [weak self] in
       let outcome = await Task.detached {
-        Self.admit(request, token: token, settings: settings, external: external)
+        Self.admit(received, request: request, settings: settings, external: external)
       }.value
 
       self?.finishController(connection, request, outcome: outcome, trustRevision: revision)
@@ -89,7 +174,7 @@ extension ScriptHost {
 
   /// What admission found, off the main actor.
   enum Admission: Sendable {
-    case admitted(ControllerSnapshot, entryHash: Data?, entryPath: String?, trust: TrustLookup)
+    case admitted(PackageArtifact, entryHash: Data?, entryPath: String?, trust: TrustLookup)
     case refused(String)
   }
 
@@ -216,48 +301,21 @@ extension ScriptHost {
       unreadable: state.unreadable)
   }
 
+  /// Looks up what the policies say of a package whose bytes verified, and reads a native entry's
+  /// code identity from its snapshot.
   nonisolated static func admit(
-    _ request: ControllerBegin, token: AuditToken, settings: ControllerSettings,
+    _ received: ReceivedPackage, request: ControllerBegin, settings: ControllerSettings,
     external: Bool = false
   ) -> Admission {
-    if let refusal = settings.helper.refusal(forPeer: token) { return .refused(refusal) }
-
-    let snapshot: ControllerSnapshot
-
-    do {
-      snapshot = try ControllerSnapshot.create(from: request.package, in: settings.runsRoot)
-    } catch {
-      return .refused("uniterm refused the controller: \(error)")
-    }
-
-    let descriptor = snapshot.controller.descriptor
-    let wanted: ControllerEntryKind = request.entry == .janet ? .janet : .native
-
-    guard descriptor.entryKind == wanted else {
-      snapshot.remove()
-
-      return .refused(
-        wanted == .janet
-          ? "This package's entry is native. Run it with uniterm controller run."
-          : "This package's entry is Janet. Run it with uniterm run.")
-    }
-
-    if let undeclared = request.capabilities.first(where: { !descriptor.capabilities.contains($0) })
-    {
-      snapshot.remove()
-
-      return .refused(
-        "--allow \(undeclared) is not a capability the controller declares, so it cannot be "
-          + "granted.")
-    }
-
+    let controller = received.controller
+    let artifact = PackageArtifact(controller: controller, snapshot: received.snapshot)
     let trust = lookUp(
-      requested(descriptor, capabilities: request.capabilities),
-      for: snapshot.controller.identity, versionOf: snapshot.controller.identity.controllerID,
-      external: external, in: settings.trust)
+      requested(controller.descriptor, capabilities: request.capabilities),
+      for: controller.identity, versionOf: controller.identity.controllerID, external: external,
+      in: settings.trust)
 
-    guard wanted == .native else {
-      return .admitted(snapshot, entryHash: nil, entryPath: nil, trust: trust)
+    guard let snapshot = received.snapshot else {
+      return .admitted(artifact, entryHash: nil, entryPath: nil, trust: trust)
     }
 
     guard let entry = CodeIdentity.ofFile(at: snapshot.entryURL),
@@ -269,7 +327,7 @@ extension ScriptHost {
         "The native entry has no valid code signature, so uniterm cannot tell it runs.")
     }
 
-    return .admitted(snapshot, entryHash: entry.codeDirectoryHash, entryPath: path, trust: trust)
+    return .admitted(artifact, entryHash: entry.codeDirectoryHash, entryPath: path, trust: trust)
   }
 
   private func finishController(
@@ -283,19 +341,12 @@ extension ScriptHost {
       return refuseController(connection, text)
 
     case .admitted(let made, let hash, let path, let lookup):
-      guard claimAfterFullCheck(connection) else {
-        made.remove()
-        onRefusal(.secondSession)
-
-        return refuseController(connection, Self.secondSessionText)
-      }
-
       proceed(
         WaitingAdmission(
           connection: connection, artifact: .package(made), entryHash: hash, entryPath: path,
           requested: Self.requested(
             made.controller.descriptor, capabilities: request.capabilities),
-          claim: ReviewClaim(path: request.package, arguments: nil, origin: "")),
+          claim: ReviewClaim(path: nil, arguments: nil, origin: "")),
         trust: lookup, trustRevision: trustRevision)
     }
   }
@@ -428,10 +479,11 @@ extension ScriptHost {
     let caller = caller(for: connection)
 
     switch artifact {
-    case .package(let snapshot):
-      let descriptor = snapshot.controller.descriptor
+    case .package(let package):
+      let descriptor = package.controller.descriptor
 
-      if let hash = waiting.entryHash, let path = waiting.entryPath {
+      if let hash = waiting.entryHash, let path = waiting.entryPath, let snapshot = package.snapshot
+      {
         startNativeLaunch(
           NativeLaunch(
             snapshot: snapshot, scopes: waiting.requested, approval: approval, standing: standing,
@@ -442,13 +494,12 @@ extension ScriptHost {
           pid: connection.peer.pid)
       } else {
         controllerRuns[connection.id] = ControllerRun(
-          identity: snapshot.controller.identity, name: descriptor.name,
+          identity: package.controller.identity, name: descriptor.name,
           entryKind: descriptor.entryKind, entryPath: descriptor.entryPath,
           scopes: waiting.requested, approval: approval, standing: standing,
           pid: connection.peer.pid, generation: token.pidVersion, connection: connection.id,
           sourceRoot: connection.binding?.root, window: caller?.window, pane: caller?.pane,
-          snapshot: snapshot.directory)
-        controllerSnapshots[connection.id] = snapshot.directory
+          snapshot: nil)
         runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
         sessions[connection.id, default: Session()].name = Self.label(for: descriptor.name)
       }
@@ -456,7 +507,7 @@ extension ScriptHost {
       if !waiting.reasked {
         connection.send(
           .controllerAdmitted(
-            snapshot: snapshot.directory.path, version: descriptor.versionDigest))
+            snapshot: package.snapshot?.directory.path, version: descriptor.versionDigest))
       }
 
     case .file(let file):
@@ -612,8 +663,8 @@ extension ScriptHost {
     controllersChanged()
   }
 
-  /// Ends a connection's run when the connection goes, and removes a Janet run's snapshot. A
-  /// native run's snapshot stays while its process runs from it.
+  /// Ends a connection's run when the connection goes. A native run's snapshot stays while its
+  /// process runs from it. A Janet run has none.
   func controllerConnectionClosed(_ id: UInt64) {
     controllerAdmissions.remove(id)
     controllerRuns[id] = nil
@@ -621,20 +672,17 @@ extension ScriptHost {
     directClients[id] = nil
     dropWaitingAdmission(id)
     dropPendingDeclaration(id)
-
-    if let snapshot = controllerSnapshots.removeValue(forKey: id) {
-      ControllerSnapshot.remove(directory: snapshot)
-    }
+    dropPendingPackage(id)
   }
 
-  /// Ends the runs of revoked connections, and refuses the runs still waiting for review. A Janet
-  /// run's snapshot stays until its connection closes. Remembered policies are not touched: only
-  /// the Controllers & Permissions window removes them.
+  /// Ends the runs of revoked connections, and refuses the runs still waiting for review.
+  /// Remembered policies are not touched: only the Controllers & Permissions window removes them.
   func controllerRunsRevoked(_ ids: Set<UInt64>) {
     for id in ids {
       controllerRuns[id] = nil
       dropWaitingAdmission(id, refusal: "You revoked this run before it started.")
       dropPendingDeclaration(id, refusal: "You revoked this program before it started.")
+      dropPendingPackage(id, refusal: "You revoked this run before it started.")
       dropUndeclared(id, refusal: "You revoked this run before it started.")
     }
   }
@@ -645,9 +693,6 @@ extension ScriptHost {
 
     nativeLaunches = [:]
 
-    for snapshot in controllerSnapshots.values { ControllerSnapshot.remove(directory: snapshot) }
-
-    controllerSnapshots = [:]
     controllerRuns = [:]
     runArtifacts = [:]
     directClients = [:]
@@ -660,6 +705,10 @@ extension ScriptHost {
     for pending in pendingDeclarations.values { pending.deadline.cancel() }
 
     pendingDeclarations = [:]
+
+    for pending in pendingPackages.values { pending.deadline.cancel() }
+
+    pendingPackages = [:]
     controllerReviews = []
   }
 }

@@ -2,15 +2,15 @@
 
 **Status:** accepted
 **Created:** 2026-11-23
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
 - UTERM-004, for controller packages, `controller.json`, the signature file, and the run snapshot
 - UTERM-015, for "The path-reading power", which says a program never borrows uniterm's macOS privacy grants
 - UTERM-034, whose "Who reads the script" and "Where the sidecar signature is read" settle the declared-file case
-- UTERM-034 M1, for the chunk messages a byte stream rides on. Neither proposal is built. Whichever lands first builds
-  them, and the other reuses them.
+- UTERM-034 M1, for the chunk messages a byte stream rides on. UTERM-034 M1 built them, and this proposal's M1 reuses
+  them. Amended 2026-12-01; see Decision Log.
 
 ## Impacts
 
@@ -90,10 +90,11 @@ Decision: the command reads the package and sends its bytes. A Janet package get
 - The app reads no chunk before it authenticates the peer as the bundled command. It parses `controller.json` and
   verifies the signature first. It refuses on the descriptor before it accepts any file bytes, for an entry kind that
   does not match the command or an undeclared `--allow`.
-- `controller.json` declares no sizes, so the command sends each listed file's byte count with the descriptor, before
-  any file bytes. The app refuses a count over the per-file cap, or a sum over the package cap, before it reads a file.
-  It refuses a file whose bytes run past or short of its count. A count is a claim the app enforces, never a trusted
-  size.
+- `controller.json` declares no sizes, so the command sends each listed file's byte count in a table of paths and
+  counts that follows the descriptor and the signature in the same stream, before any file bytes. The app refuses a
+  table that does not name the listed files exactly, a count over the per-file cap, or a sum over the package cap,
+  before it reads a file. It refuses a file whose bytes run past or short of its count. A count is a claim the app
+  enforces, never a trusted size. Amended 2026-12-01; see Decision Log.
 - The app hashes each file as it arrives and checks it against its listed digest. It never takes a digest from the
   command, per ADR-14 P9. The version stays the SHA-256 of `controller.json`.
 - A Janet entry gets no snapshot. Once admitted, the command runs the files it read, which it already holds as the
@@ -217,16 +218,16 @@ None.
 - **Several proposals change the same wire in place** — likelihood: medium, impact: low. UTERM-019, UTERM-029,
   UTERM-032, UTERM-034, and UTERM-054 each change ScriptWire. Mitigation: ScriptWire stays at 0, each change takes a
   new name when its meaning changes, and the strict decoders refuse any name they do not know.
-- **The chunk messages are designed for one file** — likelihood: medium, impact: low. UTERM-034 M1 designs them for a
-  declared script. A package needs many files and a descriptor in one stream. Mitigation: whichever proposal lands
-  first builds them for both. UTERM-034 M1 checks that its chunks carry a package, and this M1 checks that the package
-  and the declared file share one mechanism.
+- **The chunk messages are designed for one file** — likelihood: medium, impact: low. UTERM-034 M1 built them for a
+  declared script, and the message fits a package. The reader, the received-file type, and the one-shot gate were
+  written for one file. Mitigation: this M1 generalizes them rather than adding a second mechanism, and checks that the
+  package and the declared file share one. Amended 2026-12-01; see Decision Log.
 
 ## Milestones
 
 ### M1: The command reads a controller package
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The app never opens a path for a controller package, its descriptor, or its signature.
 
@@ -286,6 +287,41 @@ The app never opens a path for a controller package, its descriptor, or its sign
 - The bugs `spec/bugs/20261122-package-snapshot-opens-program-chosen-folder.md` and
   `spec/bugs/20261123-package-admission-read-has-no-bound.md` are closed by this milestone's commit
 
+**As built:**
+
+- The package travels as one stream after a begin that names no path: the descriptor, the signature when there is one,
+  a table of listed paths and byte counts, and then each listed file in path order. A chunk never spans two of them.
+  Each of the begin and the admission took a new ScriptWire tag, and the old tags are retired by name. The app answers a
+  program that sends the retired begin with a refusal that names it, which the older command prints.
+- The declared file and the package share one reader, one received-bytes path, and one gate that holds the reader from
+  the chunks until the host has authenticated the peer. The gate now carries what the host grants. Only a native package
+  needs a folder. The descriptor, signature, and table checks run on the reader's own thread, after the three small
+  segments are read and before any file chunk, so no second gate or main-actor round trip stands between them and the
+  files. Each file is hashed against the digest the descriptor lists as its chunks arrive, and a native file is written
+  as well. One chunk is all that is held.
+- A Janet package writes nothing under the runs root, admitted or refused. A native package's snapshot is written from
+  the received bytes. The load check then reads the entry and its libraries back from that copy, with every listed
+  path known and each read checked against its digest. After it, `verifyCopy` and the lock run as before. The reader
+  removes the partial folder on every path that does not hand the snapshot over. The host removes a finished snapshot
+  whose pending entry the deadline had already dropped.
+- The transfer deadline is 69 seconds: 5 seconds plus half a second for each of 128 MiB, from the same rule as the
+  declared file's. It runs from the begin until the last listed file verifies. A review left open past it is not
+  refused. The command's own stall limit for a package write is 75 seconds, above the deadline, so the app's refusal
+  comes first whenever the app can give one.
+- `ControllerSnapshot.create(from:)` is gone, since no code in the app opens a package folder. The command, the signer,
+  and the tests read through one shared reader. A native command still loads the snapshot's files after the admission,
+  as before, and checks the admitted version against the descriptor it sent. The review of a package shows no "Path"
+  line, since the begin carries none.
+- The begin has no path field, so no app test can swap a folder under it. A regression to a path-based read is caught
+  elsewhere: the real command's run, which rewrites and swaps the package's folder after it starts and still imports
+  the bytes it read, the codec's round trip of a begin with no path, the refusal of the retired path-based begin by
+  name, and the Janet admission that writes nothing under the runs root. The protocol tests also cover the 512-file
+  descriptor at the longest path its 64 KiB allows, which is 44 bytes in that fixture, with a signature. A table that
+  names other files, and counts over the file and package caps, are refused before a file byte is read. A short, long,
+  or extra file is refused, and the partial folder goes.
+- The check on a Mac where uniterm holds a Documents grant and the invoking program does not is the user's to run. It
+  was not run here.
+
 ## Decision Log
 
 - 2026-11-23: Filed as a draft from bug `20261122-package-snapshot-opens-program-chosen-folder`. The user asked for a
@@ -342,6 +378,34 @@ The app never opens a path for a controller package, its descriptor, or its sign
     the relaunch text, under today's exact match".
   - Amended the Impacts lines for UTERM-056 and the proposals that also bump ScriptWire, and the two risks on native
     controllers and on several proposals bumping one version.
+
+- 2026-12-01: Amended the Dependencies line on UTERM-034 M1 and the risk "The chunk messages are designed for one
+  file". Both said "Neither proposal is built. Whichever lands first builds them, and the other reuses them" and
+  "whichever proposal lands first builds them for both". UTERM-034 M1 landed first and built the chunk messages. This
+  M1 reuses them. The risk now says the message fits a package and the reader, received-file type, and gate were the
+  parts written for one file, and that this M1 generalizes them.
+- 2026-12-01: (run best guess) Amended "Who opens the package". It said "the command sends each listed file's byte count
+  with the descriptor, before any file bytes". The counts travel in a table of paths and counts that follows the
+  descriptor and the signature in the same stream. The table cannot ride in the begin or beside the descriptor in one
+  frame, since a descriptor at its cap fills a 64 KiB frame. The app refuses a table that does not name the listed
+  files, in path order, so a count list for other paths is refused, as M1 checks.
+- 2026-12-01: (run best guess) The descriptor, signature, and table checks run on the listener's reader, not on the
+  main actor, and no second gate waits between them and the file chunks. M1's check says the listener reads no file-byte
+  frame until they pass. It reads none, since the same thread reads them, checks them, and then reads the first file.
+  A gate would wait on the thread that does the work.
+- 2026-12-01: (run best guess) The review of a package shows no path. The begin carries none, per "Who opens the
+  package", and the command's claimed path was the only source of the review's "Path" line for a package.
+- 2026-12-01: (run best guess) The command's write of a package may make no progress for 75 seconds before it gives
+  up, where a declared file's limit is 30. The app's one deadline for a package is 69 seconds, and the total is not
+  known at the begin, so the command's limit sits above it and the app's refusal text wins whenever the app can give
+  one. A shorter limit would make the command report "uniterm stopped reading" for a stall the app was about to
+  refuse with its own words. A dead app costs the command up to 75 seconds, not 30.
+- 2026-12-01: (run best guess) A package that fails a content check, such as a digest, a signature, a table, or a cap,
+  is refused with a `controllerRefused` written on the socket, and the host is not told of a protocol violation. The
+  host's `refuseController` also sets `sessions[id].refused`, which this path does not. The only reader of that flag
+  drops a `.request` event for the connection. The package's reader stops at the refusal and the connection closes, and
+  no request is read before a package is admitted, so no event is left for the flag to drop. No user-visible behavior
+  depends on it here.
 
 ## References
 

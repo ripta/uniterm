@@ -109,10 +109,14 @@ final class ScriptCodecTests: XCTestCase {
       .pong(0),
       .pong(UInt32.max),
       .memoryLimit,
-      .controllerBegin(ControllerBegin(entry: .janet, package: "/Users/synthetic/slides")),
+      .controllerBegin(ControllerBegin(entry: .janet, descriptorBytes: 812, countsBytes: 60)),
       .controllerBegin(
         ControllerBegin(
-          entry: .native, package: "/tmp/caf\u{00E9}", capabilities: ["fs-read", "net-connect"])),
+          entry: .native, capabilities: ["fs-read", "net-connect"], descriptorBytes: 64 * 1024,
+          signatureBytes: ScriptProtocol.maxSignatureBytes, countsBytes: 64 * 1024)),
+      .controllerBegin(
+        ControllerBegin(
+          entry: .janet, descriptorBytes: 1, signatureBytes: 0, countsBytes: 1)),
       .fileBegin(FileBegin(path: "/Users/synthetic/tidy.janet", name: "tidy.janet", byteCount: 1)),
       .fileBegin(
         FileBegin(
@@ -164,6 +168,7 @@ final class ScriptCodecTests: XCTestCase {
       .stop,
       .controllerAdmitted(
         snapshot: "/tmp/run.synthetic", version: Data(repeating: 0xA5, count: 32)),
+      .controllerAdmitted(snapshot: nil, version: Data(repeating: 0x5A, count: 32)),
       .controllerRefused("synthetic refusal"),
       .controllerReviewing("synthetic review notice"),
       .fileRunAdmitted,
@@ -993,6 +998,26 @@ extension ScriptCodecTests {
       guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
 
       XCTAssertTrue(text.contains("file admitted with a copy of the file"), text)
+    }
+  }
+
+  /// Catches an older command's controller begin, which names a package path for the app to read,
+  /// being read under the new layout, and an older app's admission that names a snapshot for every
+  /// entry being read by a newer command. Each tag is retired and named, so the user is told to
+  /// rebuild or update.
+  func testTheOldControllerBeginAndAdmissionTagsAreRefusedByName() {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 10, body: Data([1, 0, 0]))) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(
+        text.contains("controller begin that names a package path for the app to read"), text)
+    }
+
+    XCTAssertThrowsError(try ScriptAppMessage.decode(type: 7, body: Data())) {
+      guard case WireError.notRecognized(let text) = $0 else { return XCTFail("\($0)") }
+
+      XCTAssertTrue(
+        text.contains("controller admitted that names a snapshot for every entry"), text)
     }
   }
 

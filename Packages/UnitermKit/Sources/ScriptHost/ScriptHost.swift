@@ -179,10 +179,6 @@ public final class ScriptHost {
   /// connection. Their calls wait for the user's answer instead of being refused.
   var directClients: [UInt64: DirectClient] = [:]
 
-  /// The snapshot of each Janet run, by connection. It outlives the run's authority, which a revoke
-  /// ends, and goes when the connection closes, since the helper may still load from it until then.
-  var controllerSnapshots: [UInt64: URL] = [:]
-
   /// Connections that asked for a controller run the host has not answered yet.
   var controllerAdmissions: Set<UInt64> = []
 
@@ -199,10 +195,15 @@ public final class ScriptHost {
   /// Declared files whose begin the app took and whose declaration has not come, by connection.
   var pendingDeclarations: [UInt64: PendingDeclaration] = [:]
 
-  /// Replaces how long the command has, from its file begin, to send the script's bytes and report
-  /// what the file declares. Without it the deadline follows the announced byte count, per
-  /// `ScriptListener.declarationTimeout(forBytes:)`. Only tests set it.
-  var fileDeclarationTimeout: TimeInterval?
+  /// Controller packages whose begin the app took and whose files have not all verified, by
+  /// connection.
+  var pendingPackages: [UInt64: PendingPackage] = [:]
+
+  /// Replaces how long the command has to send a stream. For a declared file that runs from its
+  /// begin to its declaration, and follows the announced byte count, per
+  /// `ScriptListener.declarationTimeout(forBytes:)`. For a package it runs from the begin until
+  /// the last listed file verifies, and is sized for the largest package. Only tests set it.
+  var transferDeadline: TimeInterval?
 
   /// The command processes that have begun a session, admitted or not, and the REPL helpers that
   /// attached. A command opens its session before any script code runs, so a second begin from the
@@ -418,6 +419,9 @@ public final class ScriptHost {
       watchPeer(of: connection)
       bindConnection(connection)
       beginFile(connection, request)
+
+    case .packageReceived(let connection, let package):
+      receivePackage(connection, package)
 
     case .fileDeclared(let connection, let json, let inputFolder, let file):
       receiveDeclaration(connection, json: json, inputFolder: inputFolder, file: file)

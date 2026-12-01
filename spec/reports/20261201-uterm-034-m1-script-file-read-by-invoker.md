@@ -97,3 +97,11 @@ Carried to UTERM-057 M1's brief, not acted on here:
 Checks: `make fmt-check`, `make lint`, `make check`, `proposals.py check`, 89 selected package tests, and the full
 `caffeinate -dimsu make test-package` all pass. The screen was locked, so no UI test ran. This row's UI suite stays
 owed.
+
+## Owed UI suite: paid
+
+At 19:05 UTC, a probe run of one `ScriptRunUITests` case passed. The screen was usable again. The full
+`caffeinate -dimsu make test-app` then ran on "Mark UTERM-034 implemented and move its row to history" and passed: 289
+tests, 0 failures, 1856 s. That covers this row's milestone and its row-review fix. UTERM-057 M1's implementer was already
+working in the same tree. If any of its early edits were present when the build ran, they were built in too. The run
+did not check.

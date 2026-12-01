@@ -126,6 +126,26 @@ enum ScriptFixtures {
       signature: signature, capabilities: capabilities)
   }
 
+  /// Sends a controller begin and then each segment in chunks, as the command does. A chunk never
+  /// spans two segments. The caller reads the app's answer.
+  static func sendPackage(
+    _ peer: FramedSocket, begin: ControllerBegin, segments: [Data],
+    chunkSize: Int = ScriptProtocol.maxChunkBytes
+  ) throws {
+    try peer.send(ScriptHelperMessage.controllerBegin(begin).frame())
+
+    for bytes in segments {
+      var offset = 0
+
+      while offset < bytes.count {
+        let end = min(offset + chunkSize, bytes.count)
+
+        try peer.send(ScriptHelperMessage.chunk(Data(bytes[offset..<end])).frame())
+        offset = end
+      }
+    }
+  }
+
   /// Sends a file begin and then `bytes` in chunks, as the command does. The declaration is the
   /// caller's to send.
   static func sendFile(

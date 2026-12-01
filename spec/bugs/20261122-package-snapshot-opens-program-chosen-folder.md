@@ -1,6 +1,12 @@
 # The app opens a package folder the command names, with uniterm's privacy grants
 
-**Status:** proposed. [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) settles the design.
+**Status:** fixed 2026-12-01
+**Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. Not reproduced before
+the fix, traced only. The begin no longer carries a path, so the app has none to open. The tests that catch a regression
+to a path-based read are the real command's run that swaps the package's folder after it starts and still imports the
+bytes it read (`testAnAdmittedRunsLaterImportsComeFromTheBytesTheCommandRead`), the refusal of the retired path-based
+begin by name, and the Janet admission that writes nothing under the runs root. The check on a Mac with a Documents
+grant is the user's.
 **Estimate:** large; two non-trivial design decisions. Who opens the package: the command opens the folder and passes
 its descriptor to the app (a new descriptor-passing path on the socket, and an app that walks a descriptor it did not
 open), or the command reads the listed files and sends their bytes (changes `ControllerBegin` in
@@ -47,6 +53,11 @@ does not:
 
 ## Fix
 
-The fix needs a design call on who opens the package. The command can open the folder with the invoker's access and
+Fixed. The command reads the package once, through one opened directory descriptor and with the invoker's own access,
+and sends its bytes. The app hashes each file as it arrives against the digests `controller.json` lists, and opens no
+path for a package. A Janet package gets no snapshot, and a native package's snapshot is written from the received
+bytes. The options below were the design call. The second was built.
+
+The fix needed a design call on who opens the package. The command can open the folder with the invoker's access and
 pass its descriptor to the app, which walks it with the existing `openat` code. Or the command can read the listed files
 and send them. UTERM-034 settles the declared-file case. Its choice is a precedent here, not a ruling.

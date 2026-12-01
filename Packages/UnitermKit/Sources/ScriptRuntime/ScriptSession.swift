@@ -190,22 +190,28 @@ final class ScriptSession: @unchecked Sendable {
     }
   }
 
-  /// Connects and asks the app to admit a controller run. The app authenticates this process,
-  /// verifies the package itself, and answers with the run's snapshot and the version it verified,
-  /// or with a refusal, which throws `ScriptSessionError.failed`. Nothing of the package is read
-  /// before that answer.
+  /// Connects and asks the app to admit a controller run, and sends the package the command read:
+  /// the begin, then the descriptor, the signature, the table of files, and each file, in chunks.
+  /// The app authenticates this process before it reads a chunk, and it never opens a path for the
+  /// package. It answers with the version of the descriptor it received, and with a snapshot for a
+  /// native entry. A refusal throws `ScriptSessionError.failed`.
   ///
-  /// A run whose powers wait for the user's review is told so once, and `onReview` shows it.
+  /// The app may refuse while the bytes are still going. It writes its reason and closes, so a send
+  /// that fails reads the reason first, and the refusal throws in place of a closed-connection
+  /// error. A run whose powers wait for the user's review is told so once, and `onReview` shows it.
   static func openController(
-    path: String, begin: ControllerBegin,
+    path: String, begin: ControllerBegin, segments: [Data],
+    stallLimit: TimeInterval = packageSendStallLimit,
     onReview: (String) -> Void = { FileHandle.standardError.write(Data("uniterm: \($0)\n".utf8)) }
   ) throws -> (
-    session: ScriptSession, snapshot: String, version: Data
+    session: ScriptSession, snapshot: String?, version: Data
   ) {
     let session = try connect(path: path)
 
     do {
-      try session.socket.send(ScriptHelperMessage.controllerBegin(begin).frame())
+      try session.sendStream(
+        first: ScriptHelperMessage.controllerBegin(begin).frame(), segments: segments,
+        stallLimit: stallLimit, stoppedText: appStoppedReadingPackageText)
 
       var told = false
 
@@ -248,7 +254,9 @@ final class ScriptSession: @unchecked Sendable {
     let session = try connect(path: path)
 
     do {
-      try session.sendFile(begin: begin, bytes: bytes, stallLimit: stallLimit)
+      try session.sendStream(
+        first: ScriptHelperMessage.fileBegin(begin).frame(), segments: [bytes],
+        stallLimit: stallLimit, stoppedText: appStoppedReadingText)
 
       return session
     } catch {
@@ -268,7 +276,21 @@ final class ScriptSession: @unchecked Sendable {
   static let appStoppedReadingText =
     "uniterm stopped reading the script file and did not say why, so the run was not started."
 
-  private func sendFile(begin: FileBegin, bytes: Data, stallLimit: TimeInterval) throws {
+  /// How long one write of a package's bytes may make no progress before the command gives up. The
+  /// app's one deadline for a package is sized for the largest package, 69 seconds under
+  /// `ScriptListener.declarationTimeout(forBytes:)`, and the total is not known at the begin. The
+  /// limit is longer than that, so the app's refusal comes first whenever the app is able to give
+  /// one.
+  static let packageSendStallLimit: TimeInterval = 75
+
+  static let appStoppedReadingPackageText =
+    "uniterm stopped reading the package and did not say why, so the run was not started."
+
+  /// Sends a begin frame and then each segment in chunks, with each write bounded by a stall limit.
+  /// A chunk never spans two segments, since the app counts each segment's bytes on its own.
+  private func sendStream(
+    first: Data, segments: [Data], stallLimit: TimeInterval, stoppedText: String
+  ) throws {
     var timeout = timeval(
       tv_sec: Int(stallLimit.rounded(.down)),
       tv_usec: Int32((stallLimit - stallLimit.rounded(.down)) * 1_000_000))
@@ -283,15 +305,17 @@ final class ScriptSession: @unchecked Sendable {
     }
 
     do {
-      try socket.send(ScriptHelperMessage.fileBegin(begin).frame())
+      try socket.send(first)
 
-      var offset = 0
+      for bytes in segments {
+        var offset = 0
 
-      while offset < bytes.count {
-        let end = min(offset + ScriptProtocol.maxChunkBytes, bytes.count)
+        while offset < bytes.count {
+          let end = min(offset + ScriptProtocol.maxChunkBytes, bytes.count)
 
-        try socket.send(ScriptHelperMessage.chunk(Data(bytes[offset..<end])).frame())
-        offset = end
+          try socket.send(ScriptHelperMessage.chunk(Data(bytes[offset..<end])).frame())
+          offset = end
+        }
       }
     } catch {
       let outcome = refusalWaiting(or: error, wait: min(stallLimit, 2))
@@ -299,7 +323,7 @@ final class ScriptSession: @unchecked Sendable {
       if case WireError.io(let code) = error, code == EAGAIN || code == EWOULDBLOCK,
         case WireError.io = outcome
       {
-        throw ScriptSessionError.failed(.failed, Self.appStoppedReadingText)
+        throw ScriptSessionError.failed(.failed, stoppedText)
       }
 
       throw outcome

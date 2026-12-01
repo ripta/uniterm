@@ -660,8 +660,7 @@ final class ControllerConsentTests: XCTestCase {
     let claim = try XCTUnwrap(review.claims.values.first)
 
     XCTAssertEqual(claim.origin, "Not traced to a uniterm tab")
-    XCTAssertEqual(
-      claim.path.map { URL(fileURLWithPath: $0).lastPathComponent }, printer.lastPathComponent)
+    XCTAssertNil(claim.path, "a package's begin names no path, so its review shows none")
 
     await host.decideReview(review.id, .trustVersion)
 
@@ -858,8 +857,6 @@ final class ControllerConsentTests: XCTestCase {
 
     reviewAnswer = .deny
 
-    let runs = work.appendingPathComponent("runs").path
-    let before = Set((try? FileManager.default.contentsOfDirectory(atPath: runs)) ?? [])
     let lock = open(trust.appendingPathComponent("policy.lock").path, O_RDWR | O_CLOEXEC)
 
     XCTAssertGreaterThanOrEqual(lock, 0)
@@ -867,12 +864,12 @@ final class ControllerConsentTests: XCTestCase {
 
     let second = Task { try await self.run(waiter) }
 
+    // The package has verified, and its policy lookup waits on the lock, once the begin is
+    // recorded and its transfer is no longer pending.
     expect(
       await waitUntil(timeout: .seconds(20)) {
-        !Set((try? FileManager.default.contentsOfDirectory(atPath: runs)) ?? []).subtracting(
-          before
-        ).isEmpty
-      }, "the second run made no snapshot")
+        !self.host.controllerAdmissions.isEmpty && self.host.pendingPackages.isEmpty
+      }, "the second run never reached its policy lookup")
 
     let forgetting = Task { await self.host.forgetPolicy(selector) }
 

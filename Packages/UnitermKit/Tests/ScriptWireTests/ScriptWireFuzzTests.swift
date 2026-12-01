@@ -33,7 +33,9 @@ final class ScriptWireFuzzTests: XCTestCase {
       ScriptHelperMessage.pong(7).frame(),
       ScriptHelperMessage.memoryLimit.frame(),
       ScriptHelperMessage.controllerBegin(
-        ControllerBegin(entry: .janet, package: "/synthetic/package", capabilities: ["fs-read"])
+        ControllerBegin(
+          entry: .janet, capabilities: ["fs-read"], descriptorBytes: 700, signatureBytes: 90,
+          countsBytes: 50)
       ).frame(),
       ScriptHelperMessage.fileBegin(
         FileBegin(

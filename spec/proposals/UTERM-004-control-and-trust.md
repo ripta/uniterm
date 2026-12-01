@@ -573,6 +573,7 @@ Janet VM and existing listener; do not add a CLI terminal-I/O or signal relay.
   unlisted code, escapes, symlinks, special files, and ambiguous paths or fields. Retain the read-only snapshot for
   the run. Ordinary edits or updates to the source cannot change later normal loading. User-owned read-only files
   are not OS-immutable against a malicious process of the same user.
+  Superseded in part by UTERM-057; see Decision Log.
 - Managed script modules and native packaged libraries resolve only inside the snapshot. Uniterm's bundled runtime
   and standard library, and OS system libraries, are explicit platform exceptions. Runtime contract versions are part
   of approval semantics. Cwd searches, ambient module paths, startup hooks, and loader injection cannot select
@@ -584,6 +585,7 @@ Janet VM and existing listener; do not add a CLI terminal-I/O or signal relay.
   run time with `dlopen` is not checked and can come from anywhere its privileges reach. An entry whose dependency
   boundary cannot be established is refused persistent admission; there is no silent downgrade of its guarantee.
   Amended 2026-11-11; see Decision Log.
+  Superseded in part by UTERM-057; see Decision Log.
 - The bundle's command is signed with the hardened runtime and holds no get-task-allow. Its one entitlement is for
   unsigned executable memory, which `--allow ffi-jit` needs. On that command, while System Integrity Protection is on,
   dyld removes every `DYLD_` variable before any of its code runs, with no message, so neither the command nor the
@@ -597,6 +599,7 @@ Janet VM and existing listener; do not add a CLI terminal-I/O or signal relay.
   directory, arguments, signals, and exit status. Before user code runs, the app authenticates the bundle helper,
   independently verifies the artifact, and supplies its verified snapshot/run binding over the existing connection.
   The fixed helper loader evaluates only after admission and sandbox selection. No script output relay is added.
+  Superseded in part by UTERM-057; see Decision Log.
 - A client-supplied digest or script path proves nothing. A foreign interpreter cannot borrow persistent script
   trust by claiming an approved artifact. The initial managed script loader is Janet. Other interpreters need an
   equally verifiable loader before receiving script-specific persistent trust. Generic peers retain explicit
@@ -612,6 +615,7 @@ Janet VM and existing listener; do not add a CLI terminal-I/O or signal relay.
   `uniterm` command with a new app, and a new command with an old app, run nothing. No deploy order is needed. The
   descriptor and signature formats start at 1. Amended 2026-11-12; see Decision Log.
   Superseded in part by UTERM-056; see Decision Log.
+  Superseded in part by UTERM-057; see Decision Log.
 - Unix-stream peer lookup is not immutable per-message sender attestation. Generation checks and notifications do
   not make check-and-effect atomic against exec or deliberately transferred sockets. Such races and injection remain
   within the stated same-user limitation. No atomic per-message or OS-sandbox guarantee is claimed.
@@ -987,6 +991,7 @@ Superseded in part by UTERM-036; see Decision Log.
 
 - Binary and Janet controller fixtures verify descriptor, packaged entry, and dependencies before persistent admission
 - Ordinary source replacement before, during, or after snapshot creation cannot substitute unverified packaged code
+  Superseded in part by UTERM-057; see Decision Log.
 - Duplicate descriptor fields, path aliases, escapes, symlinks, missing files, and unlisted code fail closed
 - The real Janet loader rejects ambient dependencies, delayed external imports, and startup injection paths. The real
   native load check rejects load commands and search paths that reach outside the package and the system. Amended
@@ -1000,6 +1005,7 @@ Superseded in part by UTERM-036; see Decision Log.
   trust
 - App, signer, and loader share deterministic descriptor interpretation and signature verification fixtures
 - Original-path updates cannot alter the retained snapshot used by an admitted run
+  Superseded in part by UTERM-057; see Decision Log.
 
 **As built:**
 
@@ -1015,11 +1021,13 @@ Superseded in part by UTERM-036; see Decision Log.
   that changes during the copy. The test that changes the source mid-copy uses a hook between files, not a race. The
   first draft listed a folder through a duplicated descriptor. That shared the folder's read offset, so the second
   listing of the copy saw nothing and its folders stayed writable. The read-only test caught it.
+  Superseded in part by UTERM-057; see Decision Log.
 - Each instance keeps its snapshots in a folder of its own under the user's caches, named for its process, and a
   launch removes only the folders of instances that have ended. A Janet run's snapshot goes when its connection
   closes, also after a revoke. A native run's goes when its process exits or execs again. Review of the first draft
   found that a revoke stranded a Janet run's snapshot, and that a launch removed every instance's runs. Each test
   failed with its fix reverted.
+  Superseded in part by UTERM-057; see Decision Log.
 - `uniterm run` takes a package folder. The command sends `controller-begin` and reads nothing of the package before
   the app answers. It then loads the snapshot and checks its descriptor against the version the app verified. Janet's
   module paths and loaders are replaced with one resolver and one loader that serve the package's files from memory.
@@ -1028,6 +1036,7 @@ Superseded in part by UTERM-036; see Decision Log.
   same folder does load the ambient module. SIGINT stops a package in its entry and inside a module load. The loader
   lives in Janet's own module tables, which a script can change. A package granted fs-read can therefore put a file
   loader back and import from disk. That is the accepted case of a trusted program interpreting external input.
+  Superseded in part by UTERM-057; see Decision Log.
 - `uniterm controller run` asks the app to admit a native package, then execs the snapshot's entry in its own process.
   The entry keeps the command's terminal, folder, and arguments, and its exit status and signals are the process's
   own. The entry's connection gets the run only when it comes from that process with the same start time, after an
@@ -1712,6 +1721,33 @@ Superseded in part by UTERM-036; see Decision Log.
   script asks a find query for the nearest pane or tab, which orders by the pane model's shared rule and searches only
   the places the caller may address, then names the identity it gets back. The rule, its filter, and the tie order
   stand.
+
+- 2026-12-01: Superseded in part by UTERM-057. The command reads a package once, with the invoker's own access, and
+  sends its bytes. The app opens no folder the program named. A Janet package gets no snapshot, and the command runs the
+  bytes it sent once the app admits the version of the descriptor it received. A native package's snapshot is written
+  by the app from the bytes it received. This replaces these passages:
+  - "Verified artifact and run binding": "Copy to a fresh private snapshot, then verify its completed contents against
+    the descriptor. Reject missing or unlisted code, escapes, symlinks, special files, and ambiguous paths or fields.
+    Retain the read-only snapshot for the run." Only a native package keeps a snapshot. The command rejects a link, a
+    special file, and an unlisted file before it sends, and the app checks each file's bytes against the descriptor's
+    digests as they arrive.
+  - "Managed script modules and native packaged libraries resolve only inside the snapshot." A Janet package's modules
+    resolve only inside the files the command read and sent. Native libraries still resolve inside the snapshot.
+  - "Native entries start from the verified snapshot. ... the app authenticates the bundle helper, independently
+    verifies the artifact, and supplies its verified snapshot/run binding over the existing connection." The app
+    verifies the bytes it received. It supplies a snapshot only for a native entry.
+  - "The run request is a `controller-begin` message, which ScriptWire version 8 added. It names the entry kind, the
+    package path, and the requested capabilities, and no digest. The app answers with the snapshot's folder and the
+    version it verified". The begin names the entry kind and the capabilities and no path, and the package arrives in
+    chunks after it. The app answers with the version of the descriptor it received, and with a snapshot's folder
+    only for a native entry. An older command's begin, which names a path, is refused by name.
+  - M5's checks "Ordinary source replacement before, during, or after snapshot creation cannot substitute unverified
+    packaged code" and "Original-path updates cannot alter the retained snapshot used by an admitted run". The app
+    reads no source folder, so no replacement of one can reach what it verified. A Janet run has no snapshot to alter.
+  - M5's As built sentences that name a snapshot for a Janet run, or the app's own read of the package: "The app copies
+    a package from bytes it reads once", "A Janet run's snapshot goes when its connection closes", and "It then loads
+    the snapshot and checks its descriptor against the version the app verified". The command checks that the admitted
+    version is the digest of the descriptor it sent.
 
 ## References
 

@@ -62,12 +62,18 @@ public struct ScriptRetiredNames: Equatable, Sendable {
   /// identity it was given, which it finds with a query. A file's declaration now carries the
   /// folder of its input file, so the message that carried none took a new tag. A script file's
   /// begin now announces the bytes the command sends, so the begin that named only a path took a new
-  /// tag, and the app's answer that named a copy of the file is gone.
+  /// tag, and the app's answer that named a copy of the file is gone. A controller's begin does the
+  /// same for a package, and the app's admission names a snapshot only for a native entry.
   public static let current = ScriptRetiredNames(
     messages: [
       Message(sender: .helper, tag: 12, name: "file declaration with no input folder field"),
       Message(sender: .helper, tag: 11, name: "file begin that names a path for the app to read"),
       Message(sender: .app, tag: 10, name: "file admitted with a copy of the file"),
+      Message(
+        sender: .helper, tag: 10,
+        name: "controller begin that names a package path for the app to read"),
+      Message(
+        sender: .app, tag: 7, name: "controller admitted that names a snapshot for every entry"),
     ],
     calls: [Call(tag: 3, name: "list-panes with a window number")],
     targets: [
@@ -79,6 +85,11 @@ public struct ScriptRetiredNames: Equatable, Sendable {
   /// numbers, since a program from before the reset names a version above this one.
   public static let advice =
     "Rebuild the program against this uniterm, or update uniterm if the program is the newer one."
+
+  /// True when the table retires this helper message tag by name.
+  public func retiresHelperMessage(tag: UInt8) -> Bool {
+    messages.contains { $0.sender == .helper && $0.tag == tag }
+  }
 
   func refusal(messageTag tag: UInt8, from sender: Sender) -> WireError {
     let sentBy = sender == .helper ? "program" : "uniterm"

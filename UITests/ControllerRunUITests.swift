@@ -2,11 +2,12 @@ import CryptoKit
 import XCTest
 
 /// Runs a controller package in the real app: the bundled command, from the first pane's terminal,
-/// asks the app to admit the package, then runs its Janet entry from the app's verified snapshot.
+/// reads the package and sends its bytes, then runs its Janet entry from them once the app has
+/// verified them and admitted the run.
 ///
 /// What only the real app shows is the bundle's own command passing the app's code check, which a
 /// package test can only stand in for with a copy it signs itself. The package tests prove the
-/// loader, the snapshot, and the refusals one by one.
+/// loader, the stream, and the refusals one by one.
 @MainActor
 final class ControllerRunUITests: UnitermUITestCase {
   /// Catches a bundled command the app does not recognize as its own, and a package changed after

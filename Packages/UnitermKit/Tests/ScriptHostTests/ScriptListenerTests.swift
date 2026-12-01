@@ -39,6 +39,48 @@ final class ScriptListenerTests: XCTestCase {
     return socket
   }
 
+  /// Catches a refusal frame sent to a peer that the app owes none, or one withheld from an older
+  /// command. A peer whose first frame carries a retired tag is told its name before the close. A
+  /// peer whose first frame carries a tag nobody used is closed with no frame at all.
+  func testOnlyARetiredTagBeforeTheBeginGetsANamedRefusal() throws {
+    let listener = try ScriptListener.startWithoutCommandIdentityForTests(directory: directory)
+
+    defer { listener.stop() }
+
+    var retired = ScriptHelperMessage.pong(1).frame()
+
+    retired[0] = 10
+
+    let older = try hello(to: listener.path)
+
+    defer { older.shutdownAndClose() }
+
+    try older.send(retired)
+
+    let frame = try older.readFrame(limit: ScriptAppMessage.bodyLimit(type:))
+
+    guard
+      case .controllerRefused(let text) = try ScriptAppMessage.decode(
+        type: frame.type, body: frame.body)
+    else { return XCTFail("a retired tag was not answered with a refusal") }
+
+    XCTAssertTrue(text.contains("controller begin that names a package path"), text)
+
+    var unknown = ScriptHelperMessage.pong(1).frame()
+
+    unknown[0] = 99
+
+    let stranger = try hello(to: listener.path)
+
+    defer { stranger.shutdownAndClose() }
+
+    try stranger.send(unknown)
+
+    XCTAssertThrowsError(try stranger.readFrame(limit: ScriptAppMessage.bodyLimit(type:))) {
+      guard case WireError.closed = $0 else { return XCTFail("a frame or another error: \($0)") }
+    }
+  }
+
   /// Catches the command and the app disagreeing about where the well-known address is. The
   /// command derives it from the home folder, and the app from Application Support.
   func testTheCommandAndTheAppAgreeOnTheWellKnownAddress() throws {

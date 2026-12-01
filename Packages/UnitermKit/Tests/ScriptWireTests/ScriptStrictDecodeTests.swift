@@ -44,7 +44,8 @@ final class ScriptStrictDecodeTests: XCTestCase {
     .request(id: 2, call: .postStatus(level: .info, text: "synthetic")),
     .attach(token: Data(repeating: 7, count: ScriptProtocol.tokenBytes)),
     .replLine("(+ 1 2)"), .replEvaluating(true), .pong(3), .memoryLimit,
-    .controllerBegin(ControllerBegin(entry: .janet, package: "/synthetic/p")),
+    .controllerBegin(
+      ControllerBegin(entry: .janet, descriptorBytes: 10, signatureBytes: 5, countsBytes: 6)),
     .fileBegin(FileBegin(path: "/synthetic/f.janet", name: "f.janet", byteCount: 1)),
     .fileDeclaration("{}", inputFolder: nil),
     .undeclaredBegin(UndeclaredBegin(name: "synthetic.janet")),
@@ -199,10 +200,9 @@ final class ScriptStrictDecodeTests: XCTestCase {
 
     var entry = ByteWriter()
     entry.put(UInt8(9))
-    entry.put(string: "/p", limit: 16)
     entry.put(UInt8(0))
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 10, body: entry.bytes)) {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 21, body: entry.bytes)) {
       XCTAssertTrue(self.text($0).contains("controller entry kind 9"))
     }
   }
@@ -251,7 +251,7 @@ final class ScriptStrictDecodeTests: XCTestCase {
   /// Catches a declaration that reads as another message, takes a reused tag, or is read loosely.
   /// The declaration has its own tag, 17, and declares a role. A decoder that does not know the tag
   /// refuses it by name with text that says to update uniterm. The next unused tag stands in for
-  /// it here, since this build knows 20. Bytes after the text are refused by name.
+  /// it here, since this build knows 21. Bytes after the text are refused by name.
   func testTheDeclarationHasItsOwnTagAndAnUnknownTagIsRefusedByName() throws {
     let json = #"{"permissions":[]}"#
     let message = ScriptHelperMessage.directDeclaration(json)
@@ -269,10 +269,10 @@ final class ScriptStrictDecodeTests: XCTestCase {
       self.assertAdvises(self.text($0))
     }
 
-    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 21, body: body)) {
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 22, body: body)) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 21"), said)
+      XCTAssertTrue(said.contains("tag 22"), said)
       self.assertAdvises(said)
     }
   }

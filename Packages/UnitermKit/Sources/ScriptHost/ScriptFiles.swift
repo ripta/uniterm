@@ -69,17 +69,25 @@ struct DirectClient: Sendable, Equatable {
   }
 }
 
+/// A controller package that was received and verified. A native entry has a snapshot the app
+/// wrote from the bytes it received, since it must run from disk. A Janet entry has none: the
+/// command runs the bytes it sent, and the app wrote nothing for it.
+struct PackageArtifact: Sendable {
+  let controller: VerifiedController
+  let snapshot: ControllerSnapshot?
+}
+
 /// What an admitted run was verified from. A package is the descriptor and its files. A script
 /// file is the bytes the app received and the declaration the command read from them. A direct
 /// client is only what the kernel says about its process.
 enum RunArtifact: Sendable {
-  case package(ControllerSnapshot)
+  case package(PackageArtifact)
   case file(FileRunArtifact)
   case direct(DirectClient)
 
   var identity: ControllerIdentity {
     switch self {
-    case .package(let snapshot): return snapshot.controller.identity
+    case .package(let package): return package.controller.identity
     case .file(let file): return file.identity
     case .direct(let client): return client.identity
     }
@@ -87,7 +95,7 @@ enum RunArtifact: Sendable {
 
   var name: String {
     switch self {
-    case .package(let snapshot): return snapshot.controller.descriptor.name
+    case .package(let package): return package.controller.descriptor.name
     case .file(let file): return file.name
     case .direct(let client): return client.name
     }
@@ -102,26 +110,26 @@ enum RunArtifact: Sendable {
   /// What the artifact is a version of: a package's ID, or a file's declared ID or path.
   var versionOf: String {
     switch self {
-    case .package(let snapshot): return snapshot.controller.identity.controllerID
+    case .package(let package): return package.controller.identity.controllerID
     case .file(let file): return file.versionOf
     case .direct(let client): return client.name
     }
   }
 
-  /// The run's private folder. A script file and a direct client have none, since the app wrote
-  /// nothing for either.
+  /// The run's private folder. A Janet package, a script file, and a direct client have none,
+  /// since the app wrote nothing for them.
   var directory: URL? {
     switch self {
-    case .package(let snapshot): return snapshot.directory
+    case .package(let package): return package.snapshot?.directory
     case .file, .direct: return nil
     }
   }
 
-  /// Removes what the app made for the run. A script file and a direct client have nothing of the
-  /// app's, so a direct client's executable is never touched.
+  /// Removes what the app made for the run. A Janet package, a script file, and a direct client
+  /// have nothing of the app's, so a direct client's executable is never touched.
   func remove() {
     switch self {
-    case .package(let snapshot): snapshot.remove()
+    case .package(let package): package.snapshot?.remove()
     case .file, .direct: break
     }
   }
@@ -131,6 +139,14 @@ enum RunArtifact: Sendable {
 /// runs from the begin to the declaration, and refuses a command that stalls anywhere between.
 struct PendingDeclaration {
   let request: FileBegin
+  let deadline: Task<Void, Never>
+}
+
+/// A controller package whose begin the app took and whose files have not all verified. The one
+/// deadline runs from the begin until the last listed file verifies, and refuses a command that
+/// stalls anywhere between. It never covers the user's review.
+struct PendingPackage {
+  let request: ControllerBegin
   let deadline: Task<Void, Never>
 }
 
@@ -233,7 +249,7 @@ extension ScriptHost {
     controllerAdmissions.insert(connection.id)
 
     let wait =
-      fileDeclarationTimeout ?? ScriptListener.declarationTimeout(forBytes: request.byteCount)
+      transferDeadline ?? ScriptListener.declarationTimeout(forBytes: request.byteCount)
     let deadline = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(wait))
 
