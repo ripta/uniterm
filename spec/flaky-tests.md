@@ -915,6 +915,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: a post from a bound terminal session does dictionary lookups and builds a label, with no process
   inspection, so the status budget does not slow the posting step. A two-note step that never finishes points at
   the typed command not reaching the shell.
+- Seen again: 2026-12-01, in CI `app (1)` attempt 2 of #155, which changes no UI or message history code. It ran past
+  XCTest's 2-minute allowance and was ended as hung, after the loss strip had shown. Each element query took about
+  5 s on that runner, from 82 s into the test onward. The other 42 tests in the shard passed after the restart.
 - Status: unresolved.
 
 ### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
