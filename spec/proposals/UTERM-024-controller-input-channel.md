@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-11-30
 
 ## Dependencies
 
@@ -156,6 +156,9 @@ for a controller command names the controller it came from, in the text pane chr
 text with the kind of program and its PID. A claimed ID never appears without them. A controller cannot style that name
 or leave it out. Amended 2026-11-16; see Decision Log.
 
+Note, 2026-11-30: "menu bar item" here means an item in uniterm's main menu. A controller's own icon in the macOS menu
+bar, and its drop-down, are UTERM-076's.
+
 Rationale: a palette row that names its controller cannot pass for uniterm's own command, and the user knows which
 program acts. UTERM-022's requester header is the precedent. A command's key is carried where the key arrives, so it
 needs no menu item. The user chose palette only, and asked that rows say where they came from.
@@ -197,8 +200,9 @@ Decision: a ScriptWire host call. ScriptHost holds the pending read for the conn
 
 - The host fails a pending read through its one path for ended authority, the same path that run end, revocation,
   a closed connection, and the source session's end already take.
-- Before a read completes, the host checks again that the caller still holds the power to declare commands and is the
-  same run. A caller that fails the check gets the read failed as ended, never the events.
+- Before a read completes, the host checks again that the caller still holds the power to declare commands, either
+  `:controller-commands` or UTERM-076's `:menu-bar`, and is the same run. A caller that fails the check gets the read
+  failed as ended, never the events. Amended 2026-11-30; see Decision Log.
 - A read counts against its connection's in-flight calls, not against a window's pending applet replies.
 
 Rationale: the host already knows the caller, its run, and its authority. No applet stands behind a controller's
@@ -222,6 +226,9 @@ Decision: a per-run cursor buffer, in UTERM-019's shape. (autonomous)
 - An event carries the command's name, the node ID of the member pane whose content had focus, and the input: the
   palette, or the key that triggered it. Node IDs are unique within a window, and a controller's groups are all in its
   own window, per UTERM-004 "Same window only".
+- An event from UTERM-076's menu bar drop-down has the input `:menu-bar` and carries no pane and no window. An event
+  from a drop-down group or list entry also carries that entry's string value. An event with no entry carries no value
+  field. Amended 2026-11-30; see Decision Log.
 - The raw read returns the dropped count. The shipped Janet helper raises a structured error carrying that count, as
   UTERM-019's helpers do.
 
@@ -539,7 +546,8 @@ None.
 - A string where a keyword belongs inside `:commands`, or the reverse, refuses the file
 - A version that changes only titles, or which command a key triggers, reuses a stored approval
 - `next-command` advances its reader past a drop before raising, so the next call does not raise again.
-  `each-command` stops by its stop rule. A handler key that names no declared command is refused
+  `each-command` stops by its stop rule. A handler key that names no declared command is refused. A command declared
+  under UTERM-076's `:menu-bar` counts as declared. Amended 2026-11-30; see Decision Log
 
 ### M2: Keys
 
@@ -735,6 +743,16 @@ Amended 2026-11-20; see Decision Log.
   The risk "A new ScriptWire version, permission kind, Janet functions, and event shape are published contracts" now
   reads "New ScriptWire messages, ..." and says an added event field lands in place at 0 and takes a new version only
   after the declaration. "Version skew" already said ScriptWire stays at 0.
+- 2026-11-30: From UTERM-076's acceptance, at the user's direction. UTERM-076 gives a controller an icon in the macOS
+  menu bar with a drop-down whose commands are declared under a new `:menu-bar` kind.
+  - "Where the read lives" accepts `:menu-bar` as the power to declare commands. It had read "the caller still holds
+    the power to declare commands and is the same run", so a controller holding only `:menu-bar` would have every read
+    failed.
+  - "The event model" gains the `:menu-bar` input, an event with no pane or window, and a value field for a drop-down
+    group or list entry.
+  - M1's `each-command` check counts `:menu-bar` commands as declared.
+  - "Palette only, with the controller named" gains a note that its "no menu bar item" means uniterm's main menu. Its
+    text is unchanged.
 
 ## References
 
