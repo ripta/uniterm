@@ -513,6 +513,39 @@ final class HelperClientTests: XCTestCase {
     XCTAssertTrue(text.contains("tooLong"), text)
   }
 
+  /// Catches a failed send that hides why the helper ended. A helper that sends a bad frame is
+  /// killed by the reader, and a send that loses that race fails on a closed socket. The pane must
+  /// still hear that the helper misbehaved, not that it stopped answering.
+  ///
+  /// The main thread waits, blocked, until the reader has killed and reaped the helper. So the open
+  /// always sends to a dead helper, and the reader's report is still queued behind it. The hello
+  /// that starting sends can lose the same race, so its result is not checked.
+  func testASendThatLosesToTheReadersKillReportsTheMisbehavior() async throws {
+    let location = try Harness.scriptHelper(
+      writing: "\\001\\000\\000\\000\\004\\000\\002\\000\\000\\003\\020\\000\\000\\000")
+    let (client, log) = makeClient(Harness.settings(location: location))
+
+    client.ensureRunning()
+
+    let pid = try XCTUnwrap(client.processID)
+    let deadline = ContinuousClock.now + .seconds(10)
+
+    while kill(pid, 0) == 0, ContinuousClock.now < deadline {
+      usleep(5_000)
+    }
+
+    XCTAssertNotEqual(kill(pid, 0), 0, "the reader never ended the helper")
+
+    client.open(try openedFile(ImageFixtures.png(), in: folder))
+    await expectEventually { log.ended != nil }
+
+    guard case .misbehaved(let text) = log.ended else {
+      return XCTFail("\(String(describing: log.ended))")
+    }
+
+    XCTAssertTrue(text.contains("tooLong"), text)
+  }
+
   /// Catches a decode in flight raising the read limit past the image it asked for. With a 64 pixel
   /// request, the limit is the bytes of a 64 pixel image, and not the app's whole image cap.
   func testTheReadLimitFollowsTheRequestInFlight() async throws {

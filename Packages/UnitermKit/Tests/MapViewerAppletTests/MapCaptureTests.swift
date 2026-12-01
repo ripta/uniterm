@@ -93,6 +93,25 @@ final class MapCaptureTests: XCTestCase {
     return condition()
   }
 
+  /// Waits until MapKit shows a marker view for each of the map's `count` pins. MapKit adds a new
+  /// marker view to the window hidden and shows it a moment later, and a capture leaves out a hidden
+  /// marker, as the screen does. So a view in the window is not yet a pin on screen.
+  private func waitForShownMarkers(_ applet: MapViewerApplet, count: Int) async throws {
+    let map = applet.content.mapView
+    let shown = await waitFor {
+      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
+
+      return markers.count == count
+        && markers.allSatisfy { annotation in
+          guard let view = map.view(for: annotation), view.window != nil else { return false }
+
+          return !view.isHiddenOrHasHiddenAncestor
+        }
+    }
+
+    try XCTSkipUnless(shown, "MapKit never showed the marker views in the test window")
+  }
+
   private func count(
     in image: CGImage, near color: ThemeColor, rows: Range<Int>? = nil, columns: Range<Int>? = nil
   ) -> Int {
@@ -333,14 +352,7 @@ final class MapCaptureTests: XCTestCase {
     applet.content.replacePins(
       layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
 
-    let map = applet.content.mapView
-    let built = await waitFor {
-      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
-
-      return markers.count == 2 && markers.allSatisfy { map.view(for: $0)?.window != nil }
-    }
-
-    try XCTSkipUnless(built, "MapKit built no marker views in the test window")
+    try await waitForShownMarkers(applet, count: 2)
 
     return applet
   }
@@ -387,14 +399,7 @@ final class MapCaptureTests: XCTestCase {
     applet.content.replacePins(
       layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
 
-    let map = applet.content.mapView
-    let built = await waitFor {
-      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
-
-      return markers.count == 1 && markers.allSatisfy { map.view(for: $0)?.window != nil }
-    }
-
-    try XCTSkipUnless(built, "MapKit built no marker views in the test window")
+    try await waitForShownMarkers(applet, count: 1)
 
     let blue = ThemePalette.latte[.blue]
 

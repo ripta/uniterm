@@ -188,14 +188,44 @@ final class BrowserFrameTable {
   /// Told of each frame once its parent is known, or at once for a main frame.
   var onAppeared: ((Frame) -> Void)?
 
-  private(set) var frames: [Frame] = []
+  /// Every frame the table keeps, by token. Each report finds what it needs here and in the
+  /// indexes below, never by walking the list, so a page that makes a thousand frames costs the main
+  /// thread the same per report as one that makes two.
+  private var byToken: [String: Entry] = [:]
+
+  /// The waiting subframes that announced each link nonce, oldest first. It holds exactly the
+  /// subframes whose parent is not known yet.
+  private var byNonce: [String: [String]] = [:]
+
+  /// Waiting and linked subframes, each with the oldest at the top, for dropping past a capacity.
+  private var waiting = OldestFrames()
+  private var linked = OldestFrames()
+  private var waitingCount = 0
+  private var linkedCount = 0
   private var serial = 0
 
+  private struct Entry {
+    var frame: Frame
+    let serial: Int
+
+    var isWaiting: Bool { !frame.isMain && frame.parent == nil }
+    var isLinked: Bool { !frame.isMain && frame.parent != nil }
+  }
+
   /// The frames of the page on screen, oldest first.
-  var live: [Frame] { frames }
+  var live: [Frame] { byToken.values.sorted { $0.serial < $1.serial }.map(\.frame) }
 
   func reset() {
-    frames = []
+    clear()
+  }
+
+  private func clear() {
+    byToken = [:]
+    byNonce = [:]
+    waiting = OldestFrames()
+    linked = OldestFrames()
+    waitingCount = 0
+    linkedCount = 0
   }
 
   /// A report from a document's reporter. Anything that is not a well-formed report is dropped.
@@ -233,7 +263,9 @@ final class BrowserFrameTable {
       attach(link: link, toFrameWith: token, secret: secret, reportedBy: info)
 
     case "gone":
-      frames.removeAll { $0.token == token && $0.secret == secret }
+      guard byToken[token]?.frame.secret == secret else { return }
+
+      forget(token)
 
     default:
       return
@@ -248,11 +280,11 @@ final class BrowserFrameTable {
   private func add(
     token: String, secret: String, nonce: String, info: WKFrameInfo, restored: Bool
   ) {
-    guard !frames.contains(where: { $0.token == token }) else { return }
+    guard byToken[token] == nil else { return }
 
     // A restored page reports its frames in no fixed order, so a main frame that is restored
     // never clears the ones that reported before it.
-    if info.isMainFrame, !restored { frames.removeAll() }
+    if info.isMainFrame, !restored { clear() }
 
     serial += 1
 
@@ -261,33 +293,77 @@ final class BrowserFrameTable {
       parent: nil,
       isMain: info.isMainFrame, info: info)
 
-    frames.append(frame)
+    byToken[token] = Entry(frame: frame, serial: serial)
 
     if frame.isMain {
       onAppeared?(frame)
-    } else if frames.filter({ !$0.isMain && $0.parent == nil }).count > Self.waitingCapacity,
-      let drop = frames.firstIndex(where: { !$0.isMain && $0.parent == nil })
-    {
-      frames.remove(at: drop)
+      return
     }
+
+    byNonce[nonce, default: []].append(token)
+    waiting.insert(token, serial: serial)
+    waitingCount += 1
+
+    if waitingCount > Self.waitingCapacity,
+      let drop = waiting.popOldest(where: { self.isCurrent($0, $1, waiting: true) })
+    {
+      forget(drop)
+    }
+
+    waiting.prune(keeping: waitingCount) { self.isCurrent($0, $1, waiting: true) }
   }
 
   private func attach(
     link: String, toFrameWith parentToken: String, secret: String, reportedBy info: WKFrameInfo
   ) {
-    guard let parent = frames.first(where: { $0.token == parentToken && $0.secret == secret }),
-      let index = frames.firstIndex(where: { $0.nonce == link && $0.parent == nil && !$0.isMain }),
-      frames[index].id != parent.id
+    guard let parent = byToken[parentToken]?.frame, parent.secret == secret,
+      let child = byNonce[link]?.first, child != parentToken,
+      var entry = byToken[child]
     else { return }
 
-    frames[index].parent = parent.id
-    onAppeared?(frames[index])
+    unindexNonce(of: entry.frame)
+    entry.frame.parent = parent.id
+    byToken[child] = entry
+    waitingCount -= 1
+    linkedCount += 1
+    linked.insert(child, serial: entry.serial)
 
-    if frames.filter({ !$0.isMain && $0.parent != nil }).count > Self.capacity,
-      let drop = frames.firstIndex(where: { !$0.isMain && $0.parent != nil })
+    onAppeared?(entry.frame)
+
+    if linkedCount > Self.capacity,
+      let drop = linked.popOldest(where: { self.isCurrent($0, $1, waiting: false) })
     {
-      frames.remove(at: drop)
+      forget(drop)
     }
+
+    linked.prune(keeping: linkedCount) { self.isCurrent($0, $1, waiting: false) }
+  }
+
+  /// Whether a heap entry still names the frame it was made for, in the state its heap orders. A
+  /// frame restored from the back-forward cache keeps its token but gets a new serial, so an entry
+  /// from before it left is stale.
+  private func isCurrent(_ token: String, _ serial: Int, waiting: Bool) -> Bool {
+    guard let entry = byToken[token], entry.serial == serial else { return false }
+
+    return waiting ? entry.isWaiting : entry.isLinked
+  }
+
+  /// Takes a frame off the list, and out of every index and count that holds it.
+  private func forget(_ token: String) {
+    guard let entry = byToken.removeValue(forKey: token) else { return }
+
+    if entry.isWaiting {
+      unindexNonce(of: entry.frame)
+      waitingCount -= 1
+    } else if entry.isLinked {
+      linkedCount -= 1
+    }
+  }
+
+  private func unindexNonce(of frame: Frame) {
+    byNonce[frame.nonce]?.removeAll { $0 == frame.token }
+
+    if byNonce[frame.nonce]?.isEmpty == true { byNonce[frame.nonce] = nil }
   }
 
   /// The origin WebKit attributes to a frame, as scheme, host, and port. An opaque origin, which
@@ -302,5 +378,73 @@ final class BrowserFrameTable {
     return BrowserEventFields.cut(
       "\(origin.protocol)://\(origin.host)\(port)", to: BrowserEventLimits.originBytes
     ).text
+  }
+}
+
+/// Frames ordered by serial, the oldest at the top. A frame that left the list or changed state
+/// stays in the heap until it reaches the top or a prune clears it. The caller says which tokens
+/// are still current, so a stale entry is skipped, and the heap never holds more than about twice
+/// the frames it orders.
+private struct OldestFrames {
+  private var heap: [(serial: Int, token: String)] = []
+
+  mutating func insert(_ token: String, serial: Int) {
+    heap.append((serial, token))
+    siftUp(heap.count - 1)
+  }
+
+  /// Removes and returns the oldest current token.
+  mutating func popOldest(where isCurrent: (String, Int) -> Bool) -> String? {
+    while let top = heap.first {
+      removeTop()
+
+      if isCurrent(top.token, top.serial) { return top.token }
+    }
+
+    return nil
+  }
+
+  /// Rebuilds the heap from its current entries once stale ones outnumber them.
+  mutating func prune(keeping current: Int, where isCurrent: (String, Int) -> Bool) {
+    guard heap.count > 2 * current + 64 else { return }
+
+    let kept = heap.filter { isCurrent($0.token, $0.serial) }
+
+    heap = []
+
+    for item in kept { insert(item.token, serial: item.serial) }
+  }
+
+  private mutating func removeTop() {
+    heap.swapAt(0, heap.count - 1)
+    heap.removeLast()
+
+    var index = 0
+
+    while true {
+      let left = 2 * index + 1
+      let right = left + 1
+      var smallest = index
+
+      if left < heap.count, heap[left].serial < heap[smallest].serial { smallest = left }
+      if right < heap.count, heap[right].serial < heap[smallest].serial { smallest = right }
+      if smallest == index { return }
+
+      heap.swapAt(index, smallest)
+      index = smallest
+    }
+  }
+
+  private mutating func siftUp(_ start: Int) {
+    var index = start
+
+    while index > 0 {
+      let parent = (index - 1) / 2
+
+      if heap[parent].serial <= heap[index].serial { return }
+
+      heap.swapAt(parent, index)
+      index = parent
+    }
   }
 }

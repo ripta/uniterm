@@ -221,9 +221,6 @@ final class ImageHelperClient {
 
       process = spawned
       types = nil
-
-      try spawned.socket.send(AppMessage.hello(version: ImageProtocol.version).frame())
-
       activePumps += 1
 
       Task { @MainActor [weak self] in
@@ -234,9 +231,27 @@ final class ImageHelperClient {
         self?.activePumps -= 1
       }
 
-      return true
+      return sent(AppMessage.hello(version: ImageProtocol.version), on: spawned)
     } catch {
       end(.unavailable("The image decoder could not start (\(error))."), lost: nil)
+      return false
+    }
+  }
+
+  /// Sends `message` and returns whether it went. A send fails only once the helper's end of the
+  /// socket has closed. The reader then reports why the helper ended: a bad frame it refused, or an
+  /// exit. That report wins, so a send that loses the race to the reader's kill never hides a
+  /// misbehaving helper behind "stopped answering". The kill makes sure the report comes.
+  @discardableResult
+  private func sent(
+    _ message: AppMessage, on process: HelperProcess, descriptor: Int32? = nil
+  ) -> Bool {
+    do {
+      try process.socket.send(message.frame(), descriptor: descriptor)
+
+      return true
+    } catch {
+      process.kill()
       return false
     }
   }
@@ -262,17 +277,11 @@ final class ImageHelperClient {
 
     if !liveness.isBusy { markBusy() }
 
-    do {
-      try withExtendedLifetime(file) {
-        try process.socket.send(
-          AppMessage.open(source: id, keeping: keeping).frame(), descriptor: file.descriptor)
-      }
-    } catch {
-      end(.crashed("The image decoder stopped answering."), lost: nil)
-      return nil
+    let went = withExtendedLifetime(file) {
+      sent(AppMessage.open(source: id, keeping: keeping), on: process, descriptor: file.descriptor)
     }
 
-    return id
+    return went ? id : nil
   }
 
   /// Shows a source the helper opened earlier, as when the pane steps to an image it already holds.
@@ -530,11 +539,7 @@ final class ImageHelperClient {
         frame: UInt32(request.frame))
     }
 
-    do {
-      try process.socket.send(message.frame())
-    } catch {
-      end(.crashed("The image decoder stopped answering."), lost: request)
-    }
+    sent(message, on: process)
   }
 
   private func refuse(_ request: DecodeRequest, _ text: String) {
