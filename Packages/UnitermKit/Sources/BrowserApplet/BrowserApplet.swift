@@ -69,7 +69,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// a queued one could outlive the tab it asked about. A question that finds another up is refused
   /// instead, the way its own kind already is. The question about more script-opened tabs is the
   /// exception: it keeps its list and asks again once this clears.
-  private var isQuestionUp = false {
+  var isQuestionUp = false {
     didSet {
       guard oldValue, !isQuestionUp else { return }
 
@@ -89,7 +89,66 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// The tabs controllers opened, by the grant that opened each. A tab a page opened, a tab
   /// reopened with Cmd-Shift-T, and a restored tab never enter it. It empties when the pane's
   /// control moves to a new generation and when a grant ends.
-  var tabOwners: [AppletTabID: AppletCaller] = [:]
+  var tabOwners: [AppletTabID: AppletCaller] = [:] {
+    didSet {
+      eventHub.reconcile(owners: tabOwners)
+
+      for tab in tabs {
+        let owned = tabOwners[tab.id] != nil
+
+        if owned { tab.startReportingFrames() }
+
+        guard tab.frames.isRecording != owned else { continue }
+
+        tab.frames.isRecording = owned
+
+        if !owned { tab.frames.reset() }
+      }
+    }
+  }
+
+  /// Tabs a run scripted that its end spared, for unsent input or a post result. Each keeps a marker
+  /// while the document on screen is one the run scripted.
+  var sparedTabs: Set<AppletTabID> = []
+
+  /// Tabs whose rebuild waits for an open dialog. They show the marker meanwhile.
+  var rebuildWaiting: Set<AppletTabID> = []
+
+  /// Pop-ups a scripted page opened while a run lived, by the grant that scripted the page.
+  var popupOwners: [AppletTabID: AppletCaller] = [:]
+
+  /// The run-start record of service worker registrations, per grant.
+  let workers = ServiceWorkerLedger()
+
+  /// How each run's worker removal ended, newest last. A removal that did not finish in its bound is
+  /// recorded as timed out.
+  var workerRemovals: [WorkerRemoval] = []
+
+  /// How the record reads and removes registrations. A test replaces it.
+  lazy var serviceWorkerData = ServiceWorkerData.live(dataStore)
+
+  /// Called from the task that serializes a result, so a test can see which thread it runs on.
+  var onConvert: (@Sendable () -> Void)?
+
+  /// The results of the scripts controllers ran, under handles. A result finishes outside the event
+  /// buffer, so no burst of events can push it out.
+  private(set) lazy var results = ResultStore(limits: services.resultLimits)
+
+  public func shareResults(_ budget: ResultBudget) {
+    results.share(budget)
+  }
+
+  /// The power each handle's result is read under. A handle made by a script is read by browser
+  /// script, and a later kind of work names its own.
+  var resultPowers: [String: AppletCommandPermission] = [:]
+
+  /// The PDFs and finds still waiting on WebKit, with the tab each runs in. A page process that
+  /// ends fails them, since WebKit may never complete a call to it.
+  var pendingOutputs: [String: (tab: AppletTabID, command: String)] = [:]
+
+  /// The page events of the tabs controllers opened, and the next-events calls waiting on them.
+  private(set) lazy var eventHub = BrowserEventHub(
+    limits: services.eventLimits, scheduler: services.waitScheduler)
 
   /// The grants that can act on the pane now, as the host last told. A tab carries the authority
   /// marker when its owner is among them.
@@ -272,9 +331,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
     content.tabBar.onNew = { [weak self] in self?.openTab() }
     content.dialogView.onAnswer = { [weak self] dialog, answer in
-      self?.dialogs.settle(dialog, answer)
-      self?.syncDialog(restoringFocus: true)
-      self?.refresh()
+      self?.answer(dialog, with: answer)
     }
     content.dialogView.onStop = { [weak self] dialog in self?.stopDialogs(from: dialog) }
   }
@@ -335,6 +392,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   public func close() {
     closed = true
     events.close()
+    eventHub.close()
+    forgetResults(all: true)
+
+    for owner in Set(tabOwners.values).union(popupOwners.values) { endWorkers(of: owner) }
+
     downloads.cancelAll()
     dialogs.dismissAll()
     content.dialogView.hide()
@@ -869,6 +931,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     let removed = tabs.remove(at: index)
 
     tabOwners[removed.id] = nil
+    popupOwners[removed.id] = nil
+    sparedTabs.remove(removed.id)
+    rebuildWaiting.remove(removed.id)
+    forgetResults(tab: removed.id)
     removed.close()
     removed.delegate = nil
 
@@ -1046,6 +1112,18 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     refresh()
   }
 
+  func tab(_ tab: BrowserTab, recorded kind: BrowserEventKind, fields: [String: JSONValue]) {
+    eventHub.record(kind, fields, on: tab.id)
+
+    if kind == .contentProcessTerminated { failPendingOutputs(on: tab.id) }
+  }
+
+  func tab(_ tab: BrowserTab, scriptedDocumentLoadedFrom host: String) {
+    guard let owner = tabOwners[tab.id] ?? popupOwners[tab.id] else { return }
+
+    workers.noteScripted(host: host, by: owner)
+  }
+
   func tab(_ tab: BrowserTab, download: WKDownload) {
     guard !closed else {
       download.cancel { _ in }
@@ -1055,14 +1133,31 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     downloads.adopt(download, from: tab)
   }
 
-  func tab(_ tab: BrowserTab, present dialog: PageDialog) {
+  @discardableResult
+  func tab(_ tab: BrowserTab, present dialog: PageDialog) -> Bool {
     guard !closed else {
       dialog.answer(.dismissed)
-      return
+      return false
     }
 
-    dialogs.hold(dialog)
+    let held = dialogs.hold(dialog)
+
     syncDialog(restoringFocus: false)
+    refresh()
+
+    return held
+  }
+
+  /// Answers a dialog the user answered. A tab that waits to be rebuilt is rebuilt instead, so the
+  /// old page never resumes on the answer.
+  private func answer(_ dialog: PageDialog, with answer: PageDialog.Answer) {
+    if let tab = dialog.tab, rebuildWaiting.contains(tab.id) {
+      rebuild(tab)
+    } else {
+      dialogs.settle(dialog, answer)
+    }
+
+    syncDialog(restoringFocus: true)
     refresh()
   }
 
@@ -1070,6 +1165,13 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// once finds its next dialog dismissed. The dialog on show is answered as Cancel would answer
   /// it, and the page's other waiting dialogs are dismissed too.
   private func stopDialogs(from dialog: PageDialog) {
+    if let tab = dialog.tab, rebuildWaiting.contains(tab.id) {
+      rebuild(tab)
+      syncDialog(restoringFocus: true)
+      refresh()
+      return
+    }
+
     dialog.tab?.stopDialogs()
 
     dialogs.settle(dialog, .dismissed)
@@ -1088,10 +1190,14 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     let view = content.dialogView
 
     if view.shown === wanted {
+      if let wanted { view.show(controllerDrives: drivenByController(wanted)) }
+
       if wanted == nil, restoringFocus, !closed { focus() }
 
       return
     }
+
+    let driven = wanted.map { drivenByController($0) } ?? false
 
     guard let wanted else {
       view.hide()
@@ -1103,7 +1209,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let hadFocus = hasFocus
 
-    view.show(wanted)
+    view.show(wanted, controllerDrives: driven)
 
     if hadFocus { content.window?.makeFirstResponder(view.preferredResponder) }
   }
@@ -1135,6 +1241,12 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if !byUser { popup.scriptGroup = opener }
 
     tabs.insert(popup, at: position)
+
+    if opener.isScripted, let owner = tabOwners[opener.id] ?? popupOwners[opener.id] {
+      popupOwners[popup.id] = owner
+      popup.startReportingFrames()
+      popup.noteOpenedByScriptedPage()
+    }
 
     // A pop-up from the tab the user is looking at opens selected. One from a background tab opens
     // beside its opener and says so, so a page the user is not looking at cannot move the
@@ -1474,13 +1586,17 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   private static func published(
     _ tabs: [BrowserTab], titles: [String], selected: Int, authority: PaneAuthority = .none,
-    owners: [AppletTabID: AppletCaller] = [:]
+    owners: [AppletTabID: AppletCaller] = [:], runEnded: Set<AppletTabID> = []
   ) -> AppletTabList {
     let all = zip(tabs, titles).map { tab, title in
       var published = AppletTab(id: tab.id, title: title)
 
       if let marker = authority.marker(forTabOwnedBy: owners[tab.id]) {
         published.markers.insert(marker)
+      }
+
+      if runEnded.contains(tab.id) {
+        published.markers.insert(AppletMarker(kind: .runEnded, actions: [.rebuildTab]))
       }
 
       return published
@@ -1527,7 +1643,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       + (downloadSegment().map { [$0] } ?? [])
 
     publishedTabs = Self.published(
-      tabs, titles: titles, selected: selectedIndex, authority: authority, owners: tabOwners)
+      tabs, titles: titles, selected: selectedIndex, authority: authority, owners: tabOwners,
+      runEnded: Set(tabs.filter(showsRunEnded).map(\.id)))
     content.show(tabs: publishedTabs.all, selected: selectedIndex)
 
     let shown = Shown(

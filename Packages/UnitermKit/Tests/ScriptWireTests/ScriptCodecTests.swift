@@ -68,6 +68,12 @@ final class ScriptCodecTests: XCTestCase {
       .waitForm(form: top),
       .discardForm(form: 0),
       .discardForm(form: top),
+      .capture(of: .tab, place: tab),
+      .capture(of: .pane, place: pane),
+      .capture(of: .fullPage, place: nearest),
+      .readCapture(handle: "h1", offset: 0),
+      .readCapture(handle: String(repeating: "h", count: ScriptCall.maxHandleBytes), offset: top),
+      .discardCapture(handle: "h7"),
     ]
   }()
 
@@ -569,6 +575,38 @@ extension ScriptCodecTests {
     for value in values {
       XCTAssertEqual(try ScriptValue.decode(try value.encoded()), value)
     }
+  }
+
+  /// Catches a byte value that does not survive the wire, or one that is cut as a string would be. A
+  /// chunk taken at a byte offset can start or end inside a UTF-8 sequence, so every byte value must
+  /// travel as it is.
+  func testBytesTravelWholeIncludingBytesThatAreNotUTF8() throws {
+    let all = Data((0...255).map { UInt8($0) })
+    let split = Data("\u{00E9}".utf8).prefix(1)
+
+    for data in [Data(), all, split, Data(repeating: 0xFF, count: ScriptValue.maxByteStringBytes)] {
+      let value = ScriptValue.record(["data": .bytes(data), "offset": .integer(7)])
+
+      XCTAssertEqual(try ScriptValue.decode(try value.encoded()), value)
+    }
+  }
+
+  /// Catches a byte value past its bound that is sent or read. A reply is better refused than cut.
+  func testBytesPastTheBoundAreRefusedInBothDirections() throws {
+    let long = Data(count: ScriptValue.maxByteStringBytes + 1)
+
+    XCTAssertThrowsError(try ScriptValue.bytes(long).encoded())
+
+    var wire = Data([8])
+
+    for shift in stride(from: 24, through: 0, by: -8) {
+      wire.append(UInt8((long.count >> shift) & 0xFF))
+    }
+
+    wire.append(long)
+
+    XCTAssertThrowsError(try ScriptValue.decode(wire))
+    XCTAssertThrowsError(try ScriptValue.decode(Data([8, 0, 0, 0, 5, 1, 2])))
   }
 
   /// Catches a find with an empty title, which would match nothing and read as a filter. The shim

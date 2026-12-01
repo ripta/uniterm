@@ -64,6 +64,22 @@ enum ControllerReviewText {
       lines.append(browserReadShowsAddresses)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-script" }) {
+      lines.append(browserScriptRunsInPages)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-input" }) {
+      lines.append(browserInputActsAsYou)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-cookies" }) {
+      lines.append(browserCookiesReturnSessions)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "pane-capture" }) {
+      lines.append(paneCaptureShowsPanes)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -193,11 +209,60 @@ enum ControllerReviewText {
   /// the controller's own sandbox does not limit what a page it opens can reach.
   static let navigationIsNetworkAccess =
     "Browser navigation is network access signed in as you. It reaches whatever the browser can, "
-    + "whatever this controller's own sandbox allows."
+    + "whatever this controller's own sandbox allows. It can also change a tab's user agent, which "
+    + "every site it loads there sees, its zoom, and whether the page renders as print media."
 
-  /// What a review that asks for browser read says. An address can carry a token.
+  /// What a review that asks for browser read says. An address can carry a token. The page events
+  /// carry the addresses of loads and frames, and the origins of the frames a page embeds.
   static let browserReadShowsAddresses =
-    "Browser read returns the addresses of tabs it opened. An address may carry a token."
+    "Browser read returns the addresses of tabs it opened, and follows what those tabs do: loads, "
+    + "redirects, failures, a page process that stopped, and the frames a page embeds, with their "
+    + "origins. An address may carry a token."
+
+  /// What a review that asks for browser script says. The script runs as the user is signed in. The
+  /// kind also covers the events that carry a dialog's message and the frames a page embeds, since
+  /// next-events and list-frames take it in place of browser read.
+  static let browserScriptRunsInPages =
+    "Browser script runs JavaScript in the tabs it opened. It can read and change anything a page "
+    + "shows, signed in as you. It answers a page's dialogs. It also sees each dialog's message, "
+    + "and the frames a page embeds with their origins, through page events and the frame list, "
+    + "even with no browser read."
+
+  /// What a review that asks for pane capture says. A capture of the pane the program runs in shows
+  /// the user's visible terminal output, including what earlier commands printed, which no other
+  /// power gives. The text names only what a capture grants.
+  static let paneCaptureShowsPanes =
+    "Pane capture takes an image of what a pane or tab it controls shows. An image of the tab it "
+    + "runs in shows everything visible there, including the output of earlier commands. Any other "
+    + "tab must be one it opened. It never shows a file of yours outside the paths it may read. In "
+    + "a browser tab it opened it can also write the whole page as a PDF, and search the page for "
+    + "text, which selects and scrolls to a match. Searches reveal any text the page holds. Held "
+    + "with browser navigation, a capture or a PDF shows any site you are signed in to, since "
+    + "navigation can load any site."
+
+  /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
+  /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the
+  /// program's own tabs have loaded, and navigation, script, or input widens that to every site.
+  static let browserCookiesReturnSessions =
+    "Browser cookies returns session cookies, HttpOnly ones included, which work outside uniterm "
+    + "and sign in as you. It reaches only the sites that tabs it opened have loaded. Held with "
+    + "browser navigation, browser script, or browser input, it reaches every site, since those "
+    + "can load any site. It can also write cookies. A cookie it writes goes into the browser's own "
+    + "store and stays after the run ends. It also changes what your own tabs on that site send, "
+    + "including your sign-in."
+
+  /// What a review that asks for browser input says. Input a program sends reaches a page as the
+  /// user's own does, so the page treats it as a real click or key press by the user. That carries
+  /// user activation, which unlocks what pages gate on a user's act.
+  static let browserInputActsAsYou =
+    "Browser input sends mouse clicks, scrolling, and key presses to the browser tabs it opened, as "
+    + "if you made them. A click moves keyboard focus to the tab. The page sees real input from "
+    + "you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
+    + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
+    + "form field is entered as if you typed it. A click it makes counts as yours for the "
+    + "browser's own checks, so a click on a download link saves the file with no question, and a "
+    + "click on a link to another app hands the link on as yours would. It sends no window or menu "
+    + "key."
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

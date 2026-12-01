@@ -15,6 +15,11 @@ public indirect enum ScriptValue: Equatable, Sendable {
   case integer(UInt64)
   case number(Double)
   case string(String)
+
+  /// Bytes, which reach Janet as an immutable string of any content. A chunk of a PNG, a PDF, or a
+  /// result's serialized text rides this, and a chunk cut at a byte offset may split a UTF-8
+  /// sequence, which a `string` would refuse.
+  case bytes(Data)
   case array([ScriptValue])
   case record([String: ScriptValue])
 
@@ -25,6 +30,7 @@ public indirect enum ScriptValue: Equatable, Sendable {
     case tooManyElements(Int)
     case keyNotAllowed(String)
     case tooDeep
+    case bytesTooLong(Int)
   }
 
   /// How deeply values nest. The shim checks the same number.
@@ -32,6 +38,10 @@ public indirect enum ScriptValue: Equatable, Sendable {
 
   /// The longest string a value may hold, in UTF-8 bytes.
   public static let maxStringBytes = 4096
+
+  /// The longest byte string a value may hold. A record that carries one beside a few small fields
+  /// still fits a reply.
+  public static let maxByteStringBytes = 56 * 1024
 
   /// The longest record key, in bytes. Keys are short ASCII names.
   public static let maxKeyBytes = 32
@@ -49,6 +59,7 @@ public indirect enum ScriptValue: Equatable, Sendable {
     case array = 5
     case record = 6
     case number = 7
+    case bytes = 8
   }
 
   /// Bytes for the reply. A string past the limit is cut at a character boundary, since a title
@@ -90,6 +101,15 @@ public indirect enum ScriptValue: Equatable, Sendable {
       writer.put(Tag.string.rawValue)
       writer.put(UInt32(bytes.count))
       writer.put(raw: Data(bytes))
+
+    case .bytes(let data):
+      guard data.count <= Self.maxByteStringBytes else {
+        throw EncodingError.bytesTooLong(data.count)
+      }
+
+      writer.put(Tag.bytes.rawValue)
+      writer.put(UInt32(data.count))
+      writer.put(raw: data)
 
     case .array(let elements):
       guard elements.count <= Int(UInt16.max) else {
@@ -194,6 +214,23 @@ public indirect enum ScriptValue: Equatable, Sendable {
       }
 
       return .string(text)
+
+    case .bytes:
+      let count = Int(try reader.u32())
+
+      guard count <= maxByteStringBytes else {
+        throw WireError.tooLong(declared: count, limit: maxByteStringBytes)
+      }
+
+      guard reader.remaining >= count else { throw WireError.truncated }
+
+      var bytes = Data()
+
+      for _ in 0..<count {
+        bytes.append(try reader.u8())
+      }
+
+      return .bytes(bytes)
 
     case .array:
       let count = Int(try reader.u16())

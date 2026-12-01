@@ -230,7 +230,7 @@ extension ScriptHost {
         + "for a pane, so name that pane, or a pane it may control."
 
     case .openTab(let pane, _), .send(let pane, _, _), .sendCommand(let pane, _, _, _, _),
-      .requestLayout(let pane, _):
+      .requestLayout(let pane, _), .capture(_, let pane):
       switch pane {
       case .ownWindow:
         refusal =

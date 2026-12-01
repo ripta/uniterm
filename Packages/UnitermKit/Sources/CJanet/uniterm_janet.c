@@ -266,13 +266,17 @@ enum {
     CALL_OPEN_FORM = 11,
     CALL_WAIT_FORM = 12,
     CALL_DISCARD_FORM = 13,
-    CALL_FIND = 15
+    CALL_FIND = 15,
+    CALL_CAPTURE = 16,
+    CALL_READ_CAPTURE = 17,
+    CALL_DISCARD_CAPTURE = 18
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
 #define MAX_ID 9007199254740991.0
 #define MAX_VALUE_DEPTH 8
 #define MAX_VALUE_STRING 4096
+#define MAX_VALUE_BYTES (56 * 1024)
 #define MAX_VALUE_KEY 32
 #define MAX_VALUE_FIELDS 64
 #define MAX_JSON_DEPTH 16
@@ -550,6 +554,20 @@ static int skip_value(const uint8_t **cursor, const uint8_t *end, int depth) {
         return 1;
     }
 
+    case 8: {
+        if (end - *cursor < 4) return 0;
+
+        uint32_t length = 0;
+
+        for (int step = 0; step < 4; step++) length = (length << 8) | *(*cursor)++;
+
+        if (length > MAX_VALUE_BYTES || (size_t)(end - *cursor) < length) return 0;
+
+        *cursor += length;
+
+        return 1;
+    }
+
     case 5: {
         if (end - *cursor < 2) return 0;
 
@@ -651,6 +669,18 @@ static Janet decode_value(const uint8_t **cursor) {
         return text;
     }
 
+    case 8: {
+        uint32_t length = 0;
+
+        for (int step = 0; step < 4; step++) length = (length << 8) | *(*cursor)++;
+
+        Janet bytes = janet_wrap_string(janet_string(*cursor, (int32_t)length));
+
+        *cursor += length;
+
+        return bytes;
+    }
+
     case 5: {
         uint32_t count = ((uint32_t)(*cursor)[0] << 8) | (*cursor)[1];
 
@@ -722,7 +752,7 @@ static int call_interrupted;
  * a value: its first byte is 1 when text follows and 0 when there is none, and the text is
  * returned as a string of any length the frame holds.
  */
-static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
+static Janet invoke_reply_inner(JanetBuffer *request, int structured, int raw) {
     const uniterm_host *host = active_host;
 
     if (host == NULL || host->call == NULL) janet_panic("this function is not available");
@@ -795,6 +825,56 @@ static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
     free(reply);
 
     return value;
+}
+
+/*
+ * Result handles a browser helper owns until it hands the value back. A helper that makes a handle
+ * and waits on it registers the handle here. When an interrupt cuts the form short, the shim sends
+ * the discard the helper's own cleanup would have, since Janet pauses an interrupted fiber and runs
+ * no cleanup. A handle the script holds by name from an earlier form is never here, because each form
+ * starts with the table empty.
+ */
+#define MAX_GUARDS 8
+
+typedef struct guarded_handle {
+    Janet tab;
+    Janet handle;
+} guarded_handle;
+
+static guarded_handle guards[MAX_GUARDS];
+static int guard_count;
+
+static void guard_reset(void) {
+    for (int index = 0; index < guard_count; index++) {
+        janet_gcunroot(guards[index].tab);
+        janet_gcunroot(guards[index].handle);
+    }
+
+    guard_count = 0;
+}
+
+static void release_guards_if_interrupted(void);
+
+static Janet invoke_reply(JanetBuffer *request, int structured, int raw) {
+    if (guard_count == 0) return invoke_reply_inner(request, structured, raw);
+
+    JanetTryState state;
+    Janet result = janet_wrap_nil();
+
+    if (janet_try(&state) == JANET_SIGNAL_OK) {
+        result = invoke_reply_inner(request, structured, raw);
+        janet_restore(&state);
+    } else {
+        Janet failure = state.payload;
+
+        janet_restore(&state);
+        release_guards_if_interrupted();
+        janet_panicv(failure);
+    }
+
+    release_guards_if_interrupted();
+
+    return result;
 }
 
 static Janet invoke_call(JanetBuffer *request, int structured) {
@@ -1435,6 +1515,76 @@ static Janet cfun_discard_form(int32_t argc, Janet *argv) {
 }
 
 /*
+ * A capture takes a place and one option, :of, which is :tab, the default, :pane, or :full-page. The
+ * app checks which place each one needs. The reply is held until the image is ready, so the call
+ * returns a struct with the handle the image is read under.
+ */
+static Janet cfun_capture(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 3);
+
+    uint8_t of = 1;
+
+    if (argc == 3) {
+        if (!janet_keyeq(argv[1], "of")) janet_panic("the only option is :of");
+
+        if (janet_keyeq(argv[2], "tab")) {
+            of = 1;
+        } else if (janet_keyeq(argv[2], "pane")) {
+            of = 2;
+        } else if (janet_keyeq(argv[2], "full-page")) {
+            of = 3;
+        } else {
+            janet_panic("the :of must be :tab, :pane, or :full-page");
+        }
+    } else if (argc == 2) {
+        janet_panic("each option needs a value, as in :of :pane");
+    }
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_CAPTURE);
+    put_u8(request, of);
+    put_target(request, argv[0]);
+
+    return invoke_call(request, 1);
+}
+
+static JanetString capture_handle(Janet value) {
+    if (!janet_checktype(value, JANET_STRING)) janet_panic("the handle must be a string");
+
+    JanetString handle = janet_unwrap_string(value);
+
+    check_text(handle, "the handle", UNITERM_JANET_MAX_RESULT_HANDLE_BYTES, 1);
+
+    return handle;
+}
+
+static Janet cfun_read_capture(int32_t argc, Janet *argv) {
+    janet_arity(argc, 1, 2);
+
+    JanetString handle = capture_handle(argv[0]);
+    uint64_t offset = argc > 1 ? checked_id(argv[1], "the offset") : 0;
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_READ_CAPTURE);
+    put_text(request, handle);
+    put_id(request, offset);
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_discard_capture(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    JanetBuffer *request = janet_buffer(48);
+
+    put_u16(request, CALL_DISCARD_CAPTURE);
+    put_text(request, capture_handle(argv[0]));
+
+    return invoke_call(request, 1);
+}
+
+/*
  * Asking a form from a struct.
  *
  * The converter writes the struct as the spec's JSON, and checks the spelling Janet scripts use
@@ -1759,6 +1909,92 @@ static Janet cfun_ask(int32_t argc, Janet *argv) {
     return form_result(result);
 }
 
+
+/* Sends the discard for one guarded handle, and swallows a failure, since the form is stopping. */
+static void send_guard_discard(Janet tab, Janet handle) {
+    JanetTryState state;
+
+    if (janet_try(&state) == JANET_SIGNAL_OK) {
+        json_context context = {"the handle", 256, 1};
+        JanetBuffer *json = janet_buffer(48);
+
+        janet_buffer_push_cstring(json, "{\"handle\":");
+        json_value(json, handle, 0, &context);
+        janet_buffer_push_u8(json, '}');
+
+        JanetBuffer *request = janet_buffer(json->count + 128);
+
+        put_u16(request, CALL_SEND_COMMAND);
+        put_target(request, tab);
+        put_text(request, janet_cstring("browser"));
+        put_u32(request, 0);
+        put_u32(request, 0);
+        put_text(request, janet_cstring("discard-result"));
+        put_u32(request, (uint32_t)json->count);
+        janet_buffer_push_bytes(request, json->data, json->count);
+        invoke_call(request, 1);
+    }
+
+    janet_restore(&state);
+}
+
+/* After a call, frees every guarded handle when an interrupt is waiting or cut the call short. */
+static void release_guards_if_interrupted(void) {
+    if (guard_count == 0) return;
+    if (!call_interrupted && !uniterm_janet_interrupt_pending()) return;
+
+    guarded_handle held[MAX_GUARDS];
+    int count = guard_count;
+
+    memcpy(held, guards, sizeof(held[0]) * (size_t)count);
+    guard_count = 0;
+
+    for (int index = 0; index < count; index++) send_guard_discard(held[index].tab, held[index].handle);
+
+    for (int index = 0; index < count; index++) {
+        janet_gcunroot(held[index].tab);
+        janet_gcunroot(held[index].handle);
+    }
+}
+
+static Janet cfun_guard_handle(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+
+    if (!janet_checktypes(argv[1], JANET_TFLAG_STRING)) janet_panic("the handle must be a string");
+    if (guard_count >= MAX_GUARDS) janet_panic("too many handles are guarded at once");
+
+    janet_gcroot(argv[0]);
+    janet_gcroot(argv[1]);
+    guards[guard_count].tab = argv[0];
+    guards[guard_count].handle = argv[1];
+    guard_count++;
+
+    return janet_wrap_nil();
+}
+
+static Janet cfun_unguard_handle(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    for (int index = 0; index < guard_count; index++) {
+        if (!janet_equals(guards[index].handle, argv[0])) continue;
+
+        janet_gcunroot(guards[index].tab);
+        janet_gcunroot(guards[index].handle);
+
+        for (int next = index; next + 1 < guard_count; next++) guards[next] = guards[next + 1];
+
+        guard_count--;
+        break;
+    }
+
+    return janet_wrap_nil();
+}
+
+static const JanetReg browser_internal_cfuns[] = {
+    {"guard-handle", cfun_guard_handle, "(guard-handle tab handle)\n\nFor the browser helpers."},
+    {"unguard-handle", cfun_unguard_handle, "(unguard-handle handle)\n\nFor the browser helpers."},
+    {NULL, NULL, NULL}};
+
 static const JanetReg uniterm_cfuns[] = {
     {"api-version", cfun_api_version,
      "(uniterm/api-version)\n\nThe version of the host API. It stays 0 until uniterm's "
@@ -1858,6 +2094,25 @@ static const JanetReg uniterm_cfuns[] = {
     {"discard-form", cfun_discard_form,
      "(uniterm/discard-form form)\n\nFrees a form's handle. A form still open closes as ended, "
      "and a wait on it fails as :ended."},
+    {"capture", cfun_capture,
+     "(uniterm/capture place &named of)\n\nTakes an image of a tab or a pane as a PNG, and returns "
+     "{:handle h :size bytes :clamped bool :scale pixels-per-point} once it is ready. The :of is "
+     ":tab, the default, :pane, or :full-page. A tab or full-page capture names a tab identity, or "
+     ":own-tab for the tab the script runs in, and shows that tab's content alone. A pane capture "
+     "names a pane identity, and shows the whole pane with its tab bar. The image may show only "
+     "tabs the script opened and the tab it runs in, and only files it may read. The call waits "
+     "until the image is ready, at most ten seconds. Capturing needs the pane-capture permission, "
+     "and the pane's remote control. A failure raises a struct of :kind and :message, where the "
+     "message begins with the reason, such as outside-tab-scope. Read the PNG with "
+     "uniterm/read-capture, and free it with uniterm/discard-capture."},
+    {"read-capture", cfun_read_capture,
+     "(uniterm/read-capture handle &opt offset)\n\nReads one chunk of a capture's PNG, from a byte "
+     "offset that defaults to 0. Returns {:data bytes :offset n}. A chunk may hold fewer bytes than "
+     "the most it can, so the next offset is the offset plus the length of :data. An empty :data "
+     "ends the image. Reading does not free the handle."},
+    {"discard-capture", cfun_discard_capture,
+     "(uniterm/discard-capture handle)\n\nFrees a capture's handle. Each tab holds a few handles, so "
+     "free the ones you have read."},
     {"ask", cfun_ask,
      "(uniterm/ask form)\n\nShows a form to the user, waits for the answer, and returns the result "
      "as a struct. The form is a struct such as {:title \"Deploy\" :items [{:id :region :text "
@@ -1996,6 +2251,368 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
 }
 
 /*
+ * The browser helpers, which `(import uniterm/browser)` finds as a built-in module. The source
+ * runs in a scope that sees the core environment and `send-command`, as `uniterm/send-command`
+ * does, so a helper holds no host access of its own.
+ */
+static const char *const browser_helper_names[] = {"capabilities", "events", "wait-for",
+                                                    "each-event", "run-script", "await-result", "pdf",
+                                                    "find-text", "await-bytes", "await-find", "page-settings",
+                                                    "get-cookies", "set-cookie", "await-cookies",
+                                                    "click", "scroll", "press-key", "type-text"};
+
+static const char browser_helper_source[] =
+    "(defn capabilities\n"
+    "  \"(browser/capabilities pane)\n"
+    "\n"
+    "Returns the capabilities this build of the browser has, as a struct keyed by capability, such as {:browser/events true}. The pane is a browser pane identity. A uniterm that predates the browser capabilities refuses the command as :bad-argument, which reads as an empty set, so a script can check before it relies on something. Any other failure is raised as it came.\"\n"
+    "  [pane]\n"
+    "  (def outcome (protect (send-command pane :browser [0 0] :capabilities)))\n"
+    "  (cond\n"
+    "    (outcome 0) (get (outcome 1) :available {})\n"
+    "    (and (struct? (outcome 1)) (= ((outcome 1) :kind) :bad-argument)) {}\n"
+    "    (error (outcome 1))))\n"
+    "\n"
+    "(def- longest-wait 30000)\n"
+    "\n"
+    "(defn- failure [kind message & more]\n"
+    "  (error (struct :kind kind :message message ;more)))\n"
+    "\n"
+    "(defn- millis-left [limit]\n"
+    "  (math/ceil (* 1000 (- limit (os/clock)))))\n"
+    "\n"
+    "(defn- fetch [reader timeout on-drop]\n"
+    "  (def reply\n"
+    "    (send-command (reader :tab) :browser [0 0] :next-events\n"
+    "                  {:cursor (reader :cursor) :timeout-ms timeout}))\n"
+    "  (when (nil? reply) (failure :interrupted \"the wait was interrupted\"))\n"
+    "  (array/concat (reader :queue) (reply :events))\n"
+    "  (put reader :cursor (reply :cursor))\n"
+    "  (def dropped (reply :dropped))\n"
+    "  (when (> dropped 0)\n"
+    "    (if on-drop\n"
+    "      (on-drop dropped)\n"
+    "      (failure :dropped (string dropped \" page events were dropped before they were read\")\n"
+    "               :dropped dropped))))\n"
+    "\n"
+    "(defn- take-matching [reader accept? on-dialog]\n"
+    "  (def queue (reader :queue))\n"
+    "  (var found nil)\n"
+    "  (var index 0)\n"
+    "  (while (and (nil? found) (< index (length queue)))\n"
+    "    (def event (queue index))\n"
+    "    (cond\n"
+    "      (accept? event)\n"
+    "      (do (array/remove queue index) (set found event))\n"
+    "\n"
+    "      (= (event :kind) \"dialog-opened\")\n"
+    "      (do\n"
+    "        (array/remove queue index)\n"
+    "        (if on-dialog\n"
+    "          (on-dialog event)\n"
+    "          (failure :dialog \"a dialog opened while waiting\" :dialog event)))\n"
+    "\n"
+    "      (++ index)))\n"
+    "  found)\n"
+    "\n"
+    "(defn- take-event [reader kind on-dialog]\n"
+    "  (take-matching reader |(= ($ :kind) kind) on-dialog))\n"
+    "\n"
+    "(defn events\n"
+    "  \"(browser/events pane tab &named :cursor)\n"
+    "\n"
+    "Returns a reader for the page events of a tab this script opened. The reader starts from now, so make it before the action whose events matter, and no event between the action and the first read is missed. A tab the script has just opened has already begun loading, so pass the :cursor that the open command answered with, and the reader starts there and sees the load. The pane is a browser pane identity and the tab is the tab's identity. A uniterm with no page events raises an :unsupported failure.\"\n"
+    "  [pane tab &named cursor]\n"
+    "  (unless ((capabilities pane) :browser/events)\n"
+    "    (failure :unsupported \"this uniterm does not report browser page events\"))\n"
+    "  (def head\n"
+    "    (send-command tab :browser [0 0] :next-events\n"
+    "                  (if cursor {:cursor cursor :timeout-ms 0} {})))\n"
+    "  (def reader @{:tab tab :cursor (head :cursor) :kinds (head :kinds) :queue @[]})\n"
+    "  (when cursor\n"
+    "    (array/concat (reader :queue) (head :events))\n"
+    "    (when (> (head :dropped) 0)\n"
+    "      (failure :dropped (string (head :dropped) \" page events were dropped before they were read\")\n"
+    "               :dropped (head :dropped))))\n"
+    "  reader)\n"
+    "\n"
+    "(defn wait-for\n"
+    "  \"(browser/wait-for reader kind deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Waits up to deadline milliseconds for the next event of kind, a string such as \\\"navigation-finished\\\", and returns it. Events passed over stay queued in the reader. A dialog that opens while waiting goes to :on-dialog, and with no handler it raises a :dialog failure that carries it. Dropped events go to :on-drop, and with no handler raise a :dropped failure that carries the count. A kind the caller's permissions hide raises a :hidden-kind failure at once. A deadline that passes raises a :timeout failure.\"\n"
+    "  [reader kind deadline &named on-dialog on-drop]\n"
+    "  (def kind (string kind))\n"
+    "  (unless (find |(= $ kind) (reader :kinds))\n"
+    "    (failure :hidden-kind (string \"this controller's permissions do not show \" kind \" events\")))\n"
+    "  (def limit (+ (os/clock) (/ deadline 1000)))\n"
+    "  (var found (take-event reader kind on-dialog))\n"
+    "  (while (nil? found)\n"
+    "    (def left (millis-left limit))\n"
+    "    (when (<= left 0) (failure :timeout (string \"no \" kind \" event came in \" deadline \" ms\")))\n"
+    "    (fetch reader (min longest-wait left) on-drop)\n"
+    "    (set found (take-event reader kind on-dialog)))\n"
+    "  found)\n"
+    "\n"
+    "(defn each-event\n"
+    "  \"(browser/each-event reader handler &named :deadline :stop-on :on-dialog :on-drop)\n"
+    "\n"
+    "Calls handler with each event, in order, until the handler returns :stop, an event of kind :stop-on has been handled, or :deadline milliseconds pass, which is 30000 when not given. It returns :stopped or :deadline. A dialog goes to :on-dialog, and with no handler raises a :dialog failure that carries it. Dropped events go to :on-drop, and with no handler raise a :dropped failure. A handler may call wait-for on the same reader.\"\n"
+    "  [reader handler &named deadline stop-on on-dialog on-drop]\n"
+    "  (default deadline 30000)\n"
+    "  (def limit (+ (os/clock) (/ deadline 1000)))\n"
+    "  (def queue (reader :queue))\n"
+    "  (var outcome nil)\n"
+    "  (while (nil? outcome)\n"
+    "    (if (empty? queue)\n"
+    "      (let [left (millis-left limit)]\n"
+    "        (if (<= left 0)\n"
+    "          (set outcome :deadline)\n"
+    "          (fetch reader (min longest-wait left) on-drop)))\n"
+    "      (let [event (queue 0)]\n"
+    "        (array/remove queue 0)\n"
+    "        (if (= (event :kind) \"dialog-opened\")\n"
+    "          (if on-dialog\n"
+    "            (on-dialog event)\n"
+    "            (failure :dialog \"a dialog opened while waiting\" :dialog event))\n"
+    "          (when (or (= (handler event) :stop) (and stop-on (= (event :kind) (string stop-on))))\n"
+    "            (set outcome :stopped))))))\n"
+    "  outcome)\n"
+    "\n"
+    "(defn- parse-one [text]\n"
+    "  (def p (parser/new))\n"
+    "  (def [consumed] (protect (do (parser/consume p text) (parser/consume p \"\\n\"))))\n"
+    "  (unless (and consumed (= (parser/status p) :root))\n"
+    "    (failure :malformed \"the result is not one complete form\"))\n"
+    "  (unless (parser/has-more p)\n"
+    "    (failure :malformed \"the result holds no form\"))\n"
+    "  (def value (parser/produce p))\n"
+    "  (when (parser/has-more p)\n"
+    "    (failure :malformed \"the result holds more than one form\"))\n"
+    "  value)\n"
+    "\n"
+    "(defn- discard [tab handle]\n"
+    "  (protect (send-command tab :browser [0 0] :discard-result {:handle handle})))\n"
+    "\n"
+    "(defn- read-whole [tab handle error-kind]\n"
+    "  (def out @\"\")\n"
+    "  (var offset 0)\n"
+    "  (var done false)\n"
+    "  (while (not done)\n"
+    "    (def chunk (send-command tab :browser [0 0] :read-result {:handle handle :offset offset}))\n"
+    "    (when (chunk :pending)\n"
+    "      (failure :malformed \"the result was not finished when it was read\"))\n"
+    "    (when (chunk :error)\n"
+    "      (failure error-kind (get-in chunk [:error :message] \"the call failed\") :error (chunk :error)))\n"
+    "    (def data (chunk :data))\n"
+    "    (if (zero? (length data))\n"
+    "      (set done true)\n"
+    "      (do\n"
+    "        (buffer/push out data)\n"
+    "        (set offset (+ offset (length data))))))\n"
+    "  (string out))\n"
+    "\n"
+    "(defn run-script\n"
+    "  \"(browser/run-script tab source &named :arguments :frame :world)\n"
+    "\n"
+    "Runs JavaScript in a tab this script opened, and returns the handle the result is read under.\n"
+    "\n"
+    "The source is the body of an async function. :arguments is a struct of named values the source can use. :frame names a frame from list-frames. :world is :isolated, the default, or :page.\n"
+    "\n"
+    "A handle made here belongs to the form that made it until the form ends. A Ctrl-C that stops the form while it waits frees a handle no later form holds. Pass it to await-result, or discard it with discard-result.\"\n"
+    "  [tab source &named arguments frame world]\n"
+    "  (def body @{:source source})\n"
+    "  (when arguments (put body :arguments arguments))\n"
+    "  (when frame (put body :frame frame))\n"
+    "  (when world (put body :world world))\n"
+    "  (def handle ((send-command tab :browser [0 0] :run-script body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn- await-handle [reader handle deadline on-dialog on-drop finished-kind error-kind read]\n"
+    "  (def tab (reader :tab))\n"
+    "  (defer (do (unguard-handle handle) (discard tab handle))\n"
+    "    (unless (find |(= $ finished-kind) (reader :kinds))\n"
+    "      (failure :hidden-kind (string \"this controller's permissions do not show \" finished-kind \" events\")))\n"
+    "    (def limit (+ (os/clock) (/ deadline 1000)))\n"
+    "    (def finished?\n"
+    "      |(and (= ($ :kind) finished-kind) (= ($ :handle) handle)))\n"
+    "    (var found (take-matching reader finished? on-dialog))\n"
+    "    (var lost false)\n"
+    "    (def noted-drop (or on-drop (fn [n] (set lost true))))\n"
+    "    (while (and (nil? found) (not lost))\n"
+    "      (def left (millis-left limit))\n"
+    "      (when (<= left 0) (failure :timeout (string \"no result came in \" deadline \" ms\")))\n"
+    "      (fetch reader (min longest-wait left) noted-drop)\n"
+    "      (set found (take-matching reader finished? on-dialog)))\n"
+    "    (read (read-whole tab handle error-kind))))\n"
+    "\n"
+    "(defn await-result\n"
+    "  \"(browser/await-result reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Waits up to deadline milliseconds for the result behind a handle, reads every chunk, and returns the whole value. The handle is discarded on every way out. It takes a handle from run-script. A find-text handle goes to await-find, and a pdf handle to await-bytes.\n"
+    "\n"
+    "The text is read with a parser that takes exactly one complete form and never evaluates it. An object arrives as a struct with string keys, a JavaScript null as :null, and NaN and the infinities as the strings \\\"NaN\\\", \\\"Infinity\\\", and \\\"-Infinity\\\".\n"
+    "\n"
+    "A script that threw, or whose result was refused, raises a :script failure that carries the :error. A dialog that opens while waiting goes to :on-dialog, and with no handler raises a :dialog failure. Events dropped while waiting go to :on-drop, and with no handler are not an error, since the result outlives the event.\n"
+    "\n"
+    "A deadline that passes raises a :timeout failure. A controller that does not see script-finished events raises a :hidden-kind failure at once.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"script-finished\" :script parse-one))\n"
+    "\n"
+    "(defn await-bytes\n"
+    "  \"(browser/await-bytes reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Like await-result for the handle pdf made, and returns the document's raw bytes as a string, with no parsing. It waits for a capture-finished event, so a controller without pane capture raises a :hidden-kind failure at once. A PDF that failed raises a :capture failure that carries the :error.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"capture-finished\" :capture identity))\n"
+    "\n"
+    "(defn await-find\n"
+    "  \"(browser/await-find reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Waits for the answer to a find-text handle and returns {\\\"match-found\\\" true} or {\\\"match-found\\\" false}, read as one form like await-result. It waits for a capture-finished event, so a controller without pane capture raises a :hidden-kind failure at once. A find that failed raises a :capture failure that carries the :error.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"capture-finished\" :capture parse-one))\n"
+    "\n"
+    "(defn pdf\n"
+    "  \"(browser/pdf tab)\n"
+    "\n"
+    "Writes the whole page of a tab this script opened as a PDF, and returns the handle the document is read under. Needs pane capture. Pass the handle to await-bytes, or discard it with discard-result. A handle made here belongs to the form that made it until the form ends, as run-script's does.\"\n"
+    "  [tab]\n"
+    "  (def handle ((send-command tab :browser [0 0] :pdf {}) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn find-text\n"
+    "  \"(browser/find-text tab text &named :case-sensitive :backwards :wraps)\n"
+    "\n"
+    "Looks for text in the page of a tab this script opened, and returns the handle the answer is read under. Needs pane capture. A match is selected in the page and scrolled into view. Pass the handle to await-find. :wraps is true unless given as false.\"\n"
+    "  [tab text &named case-sensitive backwards wraps]\n"
+    "  (def body @{:text text})\n"
+    "  (unless (nil? case-sensitive) (put body :case-sensitive case-sensitive))\n"
+    "  (unless (nil? backwards) (put body :backwards backwards))\n"
+    "  (unless (nil? wraps) (put body :wraps wraps))\n"
+    "  (def handle ((send-command tab :browser [0 0] :find body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn await-cookies\n"
+    "  \"(browser/await-cookies reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Like await-result for the handle get-cookies or set-cookie made. A read returns an array of cookies and a write returns the cookie as written, each a struct with string keys: \\\"name\\\", \\\"value\\\", \\\"domain\\\", \\\"host-only\\\", \\\"path\\\", \\\"secure\\\", \\\"http-only\\\", \\\"same-site\\\", and \\\"expires\\\", where a session cookie has :null for \\\"expires\\\". It waits for a cookies-finished event, so a controller without browser cookies raises a :hidden-kind failure at once. A call that failed raises a :cookies failure that carries the :error.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"cookies-finished\" :cookies parse-one))\n"
+    "\n"
+    "(defn get-cookies\n"
+    "  \"(browser/get-cookies tab origin)\n"
+    "\n"
+    "Reads the cookies an origin sees, HttpOnly ones included, and returns the handle the list is read under. The origin is an http or https address that a tab this script opened has loaded, and any other origin raises an error. Needs browser cookies. Pass the handle to await-cookies. A handle made here belongs to the form that made it until the form ends, as run-script's does.\"\n"
+    "  [tab origin]\n"
+    "  (def handle ((send-command tab :browser [0 0] :get-cookies {:origin origin}) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn set-cookie\n"
+    "  \"(browser/set-cookie tab origin name value &named :domain :path :secure :http-only :same-site :expires)\n"
+    "\n"
+    "Writes one cookie for an origin that a tab this script opened has loaded, and returns the handle the cookie as written is read under. The cookie belongs to the origin's host alone. A :domain is refused, even the host's own, since a cookie with a domain would reach hosts this script's tabs have not loaded. :path is / unless given. :same-site is :lax or :strict. :expires is seconds since 1970 and must lie in the future, and with none the cookie lasts until the browser quits. The cookie goes into the browser's own store, so it stays after the run ends. Needs browser cookies. Pass the handle to await-cookies.\"\n"
+    "  [tab origin name value &named domain path secure http-only same-site expires]\n"
+    "  (def body @{:origin origin :name name :value value})\n"
+    "  (unless (nil? domain) (put body :domain domain))\n"
+    "  (unless (nil? path) (put body :path path))\n"
+    "  (unless (nil? secure) (put body :secure secure))\n"
+    "  (unless (nil? http-only) (put body :http-only http-only))\n"
+    "  (unless (nil? same-site) (put body :same-site (string same-site)))\n"
+    "  (unless (nil? expires) (put body :expires expires))\n"
+    "  (def handle ((send-command tab :browser [0 0] :set-cookie body) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn click\n"
+    "  \"(browser/click tab x y &named :count)\n"
+    "\n"
+    "Clicks a point of the page of a tab this script opened, as the user's click does, and returns {:events n}. x and y are points from the page's top-left corner and must lie inside it. :count 2 or 3 is a double or triple click. The click moves keyboard focus to the tab, and the page sees trusted mouse events with user activation, which lets it open a pop-up, write the clipboard, enter fullscreen, or play sound. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab x y &named count]\n"
+    "  (def body @{:x x :y y})\n"
+    "  (unless (nil? count) (put body :count count))\n"
+    "  (send-command tab :browser [0 0] :click body))\n"
+    "\n"
+    "(defn scroll\n"
+    "  \"(browser/scroll tab x y &named :delta-x :delta-y)\n"
+    "\n"
+    "Scrolls the page of a tab this script opened with a scroll wheel at a point, and returns {:events n}. The deltas are in points. A positive :delta-y scrolls down and a positive :delta-x scrolls right. Name at least one that is not zero. The tab must be the selected one. A scroll sent before the page's first frame may be dropped with no sign. Needs browser input.\"\n"
+    "  [tab x y &named delta-x delta-y]\n"
+    "  (def body @{:x x :y y})\n"
+    "  (unless (nil? delta-x) (put body :delta-x delta-x))\n"
+    "  (unless (nil? delta-y) (put body :delta-y delta-y))\n"
+    "  (send-command tab :browser [0 0] :scroll body))\n"
+    "\n"
+    "(defn press-key\n"
+    "  \"(browser/press-key tab key &named :modifiers)\n"
+    "\n"
+    "Presses and releases one key in a tab this script opened, and returns {:events n}. key is one character, or a name given as a keyword or string: :enter, :tab, :escape, :backspace, :delete, :space, :left, :right, :up, :down, :home, :end, :page-up, or :page-down. :modifiers is a tuple of :shift, :alt, and :control. :command is refused, since a command key is a window or menu key, which no script's input reaches. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab key &named modifiers]\n"
+    "  (def body @{:key (string key)})\n"
+    "  (unless (nil? modifiers) (put body :modifiers (tuple ;(map string modifiers))))\n"
+    "  (send-command tab :browser [0 0] :press-key body))\n"
+    "\n"
+    "(defn type-text\n"
+    "  \"(browser/type-text tab text)\n"
+    "\n"
+    "Types text into a tab this script opened, one key press per character, and returns {:events n}. A newline is the enter key. The text is at most 512 characters. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. Needs browser input.\"\n"
+    "  [tab text]\n"
+    "  (send-command tab :browser [0 0] :type-text {:text text}))\n"
+    "\n"
+    "(defn page-settings\n"
+    "  \"(browser/page-settings tab &named :user-agent :zoom :print-media)\n"
+    "\n"
+    "Changes how a tab this script opened identifies itself and renders, and returns the settings now in force as {:user-agent s :zoom n :print-media b}. Name at least one. An empty :user-agent restores the browser's own. :zoom runs from 0.25 to 5. The settings last until the run ends, and apply to loads that start after the call. Needs browser navigation.\"\n"
+    "  [tab &named user-agent zoom print-media]\n"
+    "  (def body @{})\n"
+    "  (unless (nil? user-agent) (put body :user-agent user-agent))\n"
+    "  (unless (nil? zoom) (put body :zoom zoom))\n"
+    "  (unless (nil? print-media) (put body :print-media print-media))\n"
+    "  (send-command tab :browser [0 0] :set-page-settings body))\n"
+    "\n"
+    "\n";
+
+static void register_browser_module(JanetTable *env, JanetTable *uniterm_module) {
+    JanetTable *module = janet_table(0);
+    JanetTable *scope = janet_table(0);
+    Janet ignored;
+
+    janet_gcroot(janet_wrap_table(module));
+    janet_gcroot(janet_wrap_table(scope));
+
+    scope->proto = env;
+    janet_table_put(scope, janet_csymbolv("send-command"),
+                    janet_table_get(uniterm_module, janet_csymbolv("send-command")));
+    janet_cfuns(scope, NULL, browser_internal_cfuns);
+
+    if (helper_gc_stress) janet_collect();
+
+    if (janet_dostring(scope, browser_helper_source, "uniterm-browser-module", &ignored) != 0) {
+        janet_gcunroot(janet_wrap_table(scope));
+        janet_gcunroot(janet_wrap_table(module));
+        janet_panic("the uniterm/browser module's helpers did not install");
+    }
+
+    for (size_t index = 0; index < sizeof(browser_helper_names) / sizeof(browser_helper_names[0]);
+         index++) {
+        Janet name = janet_csymbolv(browser_helper_names[index]);
+
+        janet_table_put(module, name, janet_table_get(scope, name));
+    }
+
+    Janet cache_binding = janet_table_get(env, janet_csymbolv("module/cache"));
+    Janet cache_value = janet_table_get(janet_unwrap_table(cache_binding), janet_ckeywordv("value"));
+
+    janet_table_put(janet_unwrap_table(cache_value), janet_cstringv("uniterm/browser"),
+                    janet_wrap_table(module));
+    janet_gcunroot(janet_wrap_table(scope));
+    janet_gcunroot(janet_wrap_table(module));
+}
+
+/*
  * Makes `(import uniterm)` find the module without a file. Janet's import checks the module cache
  * before it looks for a path, so a table placed there is the module.
  */
@@ -2011,6 +2628,9 @@ static void register_module(JanetTable *env) {
 
     janet_table_put(janet_unwrap_table(cache_value), janet_cstringv("uniterm"),
                     janet_wrap_table(module));
+
+    register_browser_module(env, module);
+
     janet_gcunroot(janet_wrap_table(module));
 }
 
@@ -2368,9 +2988,12 @@ static int package_join(const char *base, const char *relative, char *out, size_
 }
 
 /*
- * The one module path. `uniterm` is the bundled module. A path that starts with ./ or ../ is a
- * file of the package, as `<path>.janet` or `<path>/init.janet`. Anything else, such as a bare
- * name Janet would look for on its system path or an absolute path, finds nothing.
+ * The one module path. `uniterm` and `uniterm/browser` are the bundled modules, and a packaged file
+ * of either name is never read.
+ *
+ * Only a path that starts with ./ or ../ names a file of the package, as `<path>.janet` or
+ * `<path>/init.janet`. Anything else finds nothing, such as a bare name Janet would look for on its
+ * system path or an absolute path.
  */
 static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 1);
@@ -2378,6 +3001,8 @@ static Janet cfun_package_resolve(int32_t argc, Janet *argv) {
     const char *path = (const char *)janet_getstring(argv, 0);
 
     if (strcmp(path, "uniterm") == 0) return janet_cstringv("uniterm");
+
+    if (strcmp(path, "uniterm/browser") == 0) return janet_cstringv("uniterm/browser");
 
     if (strncmp(path, "./", 2) != 0 && strncmp(path, "../", 3) != 0) return janet_wrap_nil();
 
@@ -2651,6 +3276,7 @@ static uniterm_script_status run_entry(const uniterm_host *host, const char *nam
         }
 
         evaluating = 1;
+        guard_reset();
 
         if (installed) __atomic_store_n(&interrupt_evaluating, 1, __ATOMIC_SEQ_CST);
 
@@ -2754,6 +3380,7 @@ static int repl_run_form(JanetTable *env, Janet form, JanetString where, size_t 
     janet_gcroot(janet_wrap_fiber(fiber));
 
     repl_report_running(repl, 1);
+    guard_reset();
     __atomic_store_n(&interrupt_evaluating, 1, __ATOMIC_SEQ_CST);
 
     JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);

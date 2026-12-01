@@ -23,13 +23,13 @@ was dropped. Another session's uncommitted history fix had held the rebase until
 | UTERM-064 M1 (carry-over) | M1 | DONE; row reviewed; UTERM-064 implemented |
 | Paused run's final review (carry-over) | | DONE |
 | UTERM-047 M1-M2 | M1, M2 | DONE; row reviewed; UTERM-047 implemented |
-| UTERM-070 M1-M5 | M1 | IN PROGRESS |
-| UTERM-070 M1-M5 | M2, M3, M4 | QUEUED |
-| UTERM-070 M1-M5 | M5 | not built; the user's check, split to its own row |
-| UTERM-019 M1-M2 | M1, M2 | QUEUED |
-| UTERM-019 M3 | M3 | QUEUED |
-| UTERM-054 M5 | M5 | QUEUED |
-| UTERM-019 M4-M6 | M4, M5, M6 | QUEUED |
+| UTERM-070 M1-M5 | M1, M2, M3, M4 | DONE; row reviewed; split, M1-M4 moved to history |
+| UTERM-070 M5 | M5 | not built; the user's check, queued as its own row |
+| UTERM-019 M1-M2 | M1, M2 | DONE; row reviewed; moved to history |
+| UTERM-019 M3 | M3 | DONE; row reviewed; moved to history |
+| UTERM-054 M5 | M5 | DONE; row reviewed; UTERM-054 implemented |
+| UTERM-019 M4-M6 | M4, M5, M6 | DONE; row reviewed; UTERM-019 implemented |
+| Run final review | | DONE |
 
 Base of each row: UTERM-047 M1-M2 starts at "Mark UTERM-064 implemented and move its finished row to history", or at
 the paused run's final-review fix commit if one lands.
@@ -264,3 +264,46 @@ evicted status source at once".
 
 - `20261129-history-cursor-lost-on-a-status-change`, filed, needs a design call on where the cursor goes when its row
   leaves the filter.
+
+## Final review of the run
+
+The range runs from "Deprioritizing CI-triggered checks that have not triggered in a while" to "Mark UTERM-019
+implemented and move its finished row to history". Seven commits in it are other sessions': "Mark a closed pane in an
+open message history", "Trace the split nudge to weights that ignore the new divider", "Name the split nudge fix's
+open choice between split and close", "Say when a change needs the full UI suite", "Log a window slot layout flake from
+the landing run", "Stop the browser controller tests' web server once its shell is gone", and "File a bug: an
+unresolved host clears the browser's address bar". The fixes are in "Count every program's results in one budget for
+the whole app, and post a failed capture's notice under the program's own source".
+
+- Reviewer: no blocking problem. Capture during an aside load shows the old file and checks its read scope. The
+  edition table matches both proposals. Every user decision keeps its wording. The proposal, index, queue, and history
+  agree.
+  - CONFIRMED in code, fixed: the 32 MiB per-run cap and the 16 handles per tab were counted inside each result store.
+    A window kept one for captures and each browser pane kept its own, so one grant could keep a cap's worth in each.
+    The docs promise one program's results together at most 32 MiB. One app-wide budget now sums every store. Driver
+    owner numbers were unique only per window, so the window set now issues them, and two windows' drivers never
+    share a cap. Each new test was shown red against split budgets.
+  - PLAUSIBLE, fixed: a failed program capture posted its notice as uniterm's own line, which UTERM-047's per-source
+    budget never limits. It now posts under the program's own status source.
+  - Fixed: a Pending override in UTERM-019 said browser script unlocks dialog and frame events only from M3. M3 built
+    them, so the work honors the user's decision as written, and that line is removed. The other override under the
+    decision stands.
+- adr-impact: no conflict beyond the recorded ADR-14 P15 deviation.
+  - ADVISORY: ADR-16's Consequences say `send` answers with nothing and listings do not say who made a place. Both
+    stopped being true with UTERM-064. ADR-16 is proposed, and only the user amends it.
+  - ADVISORY: ADR-15 is proposed, yet UTERM-019, UTERM-047, and UTERM-054 rest decisions on it.
+  - PLAUSIBLE under ADR-14 P1: a controller's cookie write changes the user's own tabs on that site. The cookies sheet
+    says so. UTERM-019's ADR Deviations section does not list it.
+  - UTERM-019 still cites ADR-09 for rules ADR-14 now holds. Those citations predate the run.
+  - The bug on the missing bound gained a note: its focus option weakens a program's action, against ADR-15. The
+    budget option fits both.
+- No ADR candidate passes the bar.
+
+### Checks
+
+- `make fmt-check`, `make check`, and `make build` pass after the fixes. External versions stay at 0.
+- `caffeinate -dimsu make test-package`: 4317 tests, 10 skipped, 0 failures.
+- Scoped `caffeinate -dimsu make test-app-select` on `BrowserRemoteUITests`, `BrowserUITests`,
+  `ControllerConsentUITests`, and `ExecPaneUITests`: 28 tests, 1 failure. That test failed again alone. Both times
+  the app quit cleanly right after a key that did not come from the test runner. The class then passed, 3 tests.
+  Logged in `spec/flaky-tests.md`. The full suite was not rerun, at the user's request to scope UI runs.

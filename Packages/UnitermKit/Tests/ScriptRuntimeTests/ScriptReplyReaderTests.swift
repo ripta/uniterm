@@ -91,6 +91,14 @@ final class ScriptReplyReaderTests: XCTestCase {
         "(assert (and (= (v :a) false) (= (v :bc) \"z\")))"
       ),
       (
+        "bytes that are not UTF-8", [8, 0, 0, 0, 3, 0xFF, 0, 0xC3],
+        "(assert (and (string? v) (= (length v) 3) (= (v 0) 255) (= (v 1) 0) (= (v 2) 195)))"
+      ),
+      (
+        "a record that carries bytes", [6, 0, 1, 1, 0x64, 8, 0, 0, 0, 2, 1, 2],
+        "(assert (= (string/bytes (v :d)) [1 2]))"
+      ),
+      (
         "eight levels", [UInt8]([5, 0, 1]).repeated(8) + [0],
         "(assert (array? v))"
       ),
@@ -113,6 +121,15 @@ final class ScriptReplyReaderTests: XCTestCase {
     assertRejected([5, 0, 2, 0], "an array missing an element")
     assertRejected([6, 0, 1, 1, 0x61], "a record missing a value")
     assertRejected([6, 0], "a record with no count")
+  }
+
+  /// Catches a byte string that the reader believes without checking its length against the bytes
+  /// that remain, or against its bound.
+  func testByteStringsPastTheirLengthOrBoundAreRefused() {
+    assertRejected([8, 0, 0, 0, 9, 0x61], "bytes longer than the reply")
+    assertRejected([8, 0, 0], "bytes with no length")
+    assertRejected(
+      [8, 0, 0, 0xE1, 0] + [UInt8](repeating: 0, count: 0xE100), "bytes past their bound")
   }
 
   /// Catches a count that the reader believes without checking it against the bytes that remain,

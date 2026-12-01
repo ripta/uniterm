@@ -257,10 +257,9 @@ extension MainWindowController {
     }
 
     attachment.run += 1
-    lastDriverOwner += 1
 
     let run = attachment.run
-    let owner = GroupOwner(driver: lastDriverOwner)
+    let owner = GroupOwner(driver: nextDriverOwner())
 
     attachment.owner = owner
     attachment.revoked = false
@@ -411,6 +410,7 @@ extension MainWindowController {
 
     launchAuthority.paneClosed(ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane))
     dispatcher.revalidatePending()
+    programCapturesEnded(pane: pane)
   }
 
   // MARK: What a driver asks of the window
@@ -558,7 +558,8 @@ extension MainWindowController {
 
             return CommandCaller(
               identity: grant,
-              permissions: WindowScripting.appletPermissions(held.union(once)))
+              permissions: WindowScripting.appletPermissions(held.union(once)),
+              standing: WindowScripting.appletPermissions(held), kind: .driver)
           },
           tab: named,
           reply: { [weak self] result in

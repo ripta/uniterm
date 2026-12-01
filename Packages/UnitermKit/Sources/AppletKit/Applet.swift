@@ -340,6 +340,12 @@ public protocol Applet: AnyObject {
   /// `appletTabsDidChange`.
   func authorityDidChange(_ authority: PaneAuthority)
 
+  /// Gives the applet the accounting its window keeps for the results programs hold. An applet that
+  /// keeps results under handles counts them in it, so a grant's run cap and a tab's handle cap hold
+  /// across the applet and the window's own captures. The host calls it as the applet takes a pane,
+  /// before any program can address it.
+  func shareResults(_ budget: ResultBudget)
+
   /// Performs a marker's action on one of the applet's tabs. Returns false when the applet has no
   /// such tab, or the tab's marker does not offer the action now.
   func performMarkerAction(
@@ -356,6 +362,8 @@ extension Applet {
   public func hostBadgeReachDidChange(_ width: CGFloat) {}
 
   public func authorityDidChange(_ authority: PaneAuthority) {}
+
+  public func shareResults(_ budget: ResultBudget) {}
 
   public func performMarkerAction(
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID

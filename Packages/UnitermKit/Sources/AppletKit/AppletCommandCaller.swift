@@ -9,8 +9,21 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// Opening browser tabs and moving them. That is network access signed in as the user.
   case browserNavigation = "browser-navigation"
 
-  /// Reading the addresses and titles of browser tabs.
+  /// Reading the addresses and titles of browser tabs, and the page events that carry addresses.
   case browserRead = "browser-read"
+
+  /// Running script in a browser tab, answering its dialogs, and the events and frame list that carry
+  /// a dialog's message and the frames a page embeds.
+  case browserScript = "browser-script"
+
+  /// Sending mouse, key, and scroll input to a browser tab.
+  case browserInput = "browser-input"
+
+  /// Reading and writing a browser tab's cookies.
+  case browserCookies = "browser-cookies"
+
+  /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
+  case paneCapture = "pane-capture"
 }
 
 /// Names one caller's grant over a pane, and nothing else about the caller. An applet that keeps
@@ -32,9 +45,24 @@ public struct CommandCaller: Sendable, Equatable {
   public let identity: AppletCaller?
   public let permissions: Set<AppletCommandPermission>
 
-  public init(identity: AppletCaller?, permissions: Set<AppletCommandPermission> = []) {
+  /// Which kind of program sent the command. A result an applet keeps is kept in the form this
+  /// kind reads.
+  public let kind: AppletCallerKind
+
+  /// The powers the grant holds for its whole run. `permissions` also holds a power the user
+  /// allowed once for this one command, which is not among them. An applet that keeps something
+  /// across commands keeps it only under a standing power.
+  public let standing: Set<AppletCommandPermission>
+
+  /// With no `standing`, every power the caller holds stands.
+  public init(
+    identity: AppletCaller?, permissions: Set<AppletCommandPermission> = [],
+    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script
+  ) {
+    self.kind = kind
     self.identity = identity
     self.permissions = permissions
+    self.standing = standing.map { $0.intersection(permissions) } ?? permissions
   }
 
   /// A caller with no grant and no power.

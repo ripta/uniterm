@@ -79,6 +79,21 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// carry a token.
   case browserRead
 
+  /// The controller runs JavaScript in the browser tabs it opened, injects scripts, and answers
+  /// their page dialogs. A script can read and change anything the page shows, signed in as the
+  /// user.
+  case browserScript
+
+  /// The controller sends mouse, key, and scroll input to the browser tabs it opened.
+  case browserInput
+
+  /// The controller reads and writes the cookies of the browser tabs it opened, session cookies
+  /// and HttpOnly ones included.
+  case browserCookies
+
+  /// The controller captures what a pane shows. One power covers every applet.
+  case paneCapture
+
   /// The controller shows the user forms and reads their answers. The power has no scope. It opens
   /// no pane of the controller's own and grants no pane control.
   case askUser
@@ -94,6 +109,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .pathRead: return "path-read"
     case .browserNavigation: return "browser-navigation"
     case .browserRead: return "browser-read"
+    case .browserScript: return "browser-script"
+    case .browserInput: return "browser-input"
+    case .browserCookies: return "browser-cookies"
+    case .paneCapture: return "pane-capture"
     case .askUser: return "ask-user"
     }
   }
@@ -104,7 +123,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   public var scopeName: String {
     switch self {
     case .paneControl, .clipboardRead, .clipboardWrite, .pathRead, .browserNavigation,
-      .browserRead, .askUser:
+      .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture, .askUser:
       return ""
     case .capability(let name): return name
     case .hostLaunch(let scope): return scope.executable
@@ -115,6 +134,15 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 /// The edition of each permission kind this build knows. An edition is internal: only uniterm
 /// reads it. It moves when a kind's meaning grows, so an approval made at an older edition no
 /// longer covers the kind and the user is asked again. A descriptor never names one.
+///
+/// A kind's edition moves in the milestone that adds a part to its meaning, so a review names only
+/// what the build grants and an older approval asks again before it covers the new part. Browser
+/// read and browser script are at edition 1, since page events and frames joined the first, and
+/// running script, answering dialogs, and the events and frames they unlock joined the second.
+/// Browser navigation is at edition 1, since user agent, zoom, and print-media emulation joined it.
+/// Pane capture is at edition 2, since the capture calls joined it first, and PDF output and find
+/// in page joined it next. Browser cookies and browser input are at edition 1, since their
+/// commands joined them. Every other kind is at edition 0.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 
@@ -122,11 +150,19 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     self.table = table
   }
 
-  /// Every kind this build knows, at edition 0.
+  /// Every kind this build knows, with the edition of its current meaning.
   public static let current = ControllerPermissionEditions([
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
-    "host-launch": 0, "path-read": 0, "browser-navigation": 0, "browser-read": 0, "ask-user": 0,
+    "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
+    "browser-script": 1, "browser-input": 1, "browser-cookies": 1, "pane-capture": 2,
+    "ask-user": 0,
   ])
+
+  /// The kinds whose review text says this build grants nothing for them. A permission of one of
+  /// these holds no command power, so a sheet that says nothing is granted stays true even where
+  /// an applet's own table already names the kind. The set is empty now that every kind grants
+  /// commands.
+  public static let grantingNothing: Set<String> = []
 
   /// The kind's edition, or nil when this build does not know the kind.
   public func edition(of kind: String) -> Int? { table[kind] }
@@ -158,6 +194,10 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let clipboardWrite = ControllerPermission(.clipboardWrite)
   public static let browserNavigation = ControllerPermission(.browserNavigation)
   public static let browserRead = ControllerPermission(.browserRead)
+  public static let browserScript = ControllerPermission(.browserScript)
+  public static let browserInput = ControllerPermission(.browserInput)
+  public static let browserCookies = ControllerPermission(.browserCookies)
+  public static let paneCapture = ControllerPermission(.paneCapture)
   public static let askUser = ControllerPermission(.askUser)
 
   public static func capability(_ name: String) -> ControllerPermission {
@@ -199,6 +239,10 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
       return "5" + scope.directories.joined(separator: "\u{0}")
     case .browserNavigation: return "6"
     case .browserRead: return "7"
+    case .browserScript: return "7a"
+    case .browserInput: return "7b"
+    case .browserCookies: return "7c"
+    case .paneCapture: return "7d"
     case .askUser: return "8"
     }
   }

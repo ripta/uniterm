@@ -1,0 +1,69 @@
+# A typed address whose host does not resolve disappears from the address bar
+
+**Status:** open
+
+## Observed
+
+The user types an address into a browser pane's address bar and presses Return. The host name does not resolve. The
+status bar shows a warning such as "Could not load http://nosuchhost.invalid/. A server with the specified hostname
+could not be found." The address bar no longer holds what the user typed.
+
+- In a new tab with no page, the bar goes empty.
+- In a tab that already shows a page, the bar goes back to that page's address.
+
+Either way the user loses the text. They cannot fix a typo in the host name without typing the whole address again.
+
+## Cause
+
+A failed load that builds no error page ends in `BrowserTab.report(_:for:isProvisional:)`
+(`Packages/UnitermKit/Sources/BrowserApplet/BrowserTab.swift:1032`). It posts the warning only.
+
+`LoadFailure` classifies a host that does not resolve, code -1003, as `.other`, so `loadErrorPage(for:failing:)` returns
+nil (`BrowserTab.swift:1065`). No error page holds the failed address.
+
+The tab's state change then calls `BrowserApplet.tabDidChange(_:)`
+(`Packages/UnitermKit/Sources/BrowserApplet/BrowserApplet.swift:994`). That calls
+`content.show(address: Self.address(of: changed))`. `address(of:)` (`BrowserApplet.swift:1555`) reads
+`tab.currentURL`, which is the web view's `url`.
+
+- After a provisional failure in a new tab, `url` is nil. `hasBegunLoading` is true, so the stored address is skipped
+  too. The bar gets the empty string.
+- In a tab with a page, `url` is still the old page's address. The bar gets that.
+
+`BrowserView.show(address:replacingEdit:)` keeps the bar only while the user edits. `BrowserApplet.beginTypedLoad`
+moves focus to the web view right after the submit, so the edit has already ended and the text is overwritten.
+
+The same path likely applies to any typed load that fails into a warning and no error page. Only the unresolved host
+was tested.
+
+## Repro
+
+A temporary package test in `BrowserAppletTests` used `BrowserHarness`. It set the address field's text, called
+`applet.submit(address:)`, waited for the load to stop and the warning to post, then read the field. `.invalid` is
+reserved by RFC 6761 and never resolves.
+
+| Typed | Tab before | Expected bar | Actual bar |
+|---|---|---|---|
+| `http://nosuchhost.invalid/` | new, no page | the typed address | empty |
+| `nosuchhost.invalid` | new, no page | the typed address | empty |
+| `http://nosuchhost.invalid/` | showing a fixture page | the typed address | the fixture page's address |
+
+Run with `make test-package-select PACKAGE_TESTS='ProbeUnresolvedHostTests'` on 2026-11-29. The probe was removed
+afterwards.
+
+By hand: open a browser pane, press Cmd-L, type `nosuchhost.invalid`, and press Return.
+
+## Fix
+
+Keep the failed address in the bar after a typed load fails. The design calls:
+
+- What the bar holds. Options: the text the user typed, or the failing URL the browser resolved it to, such as
+  `https://nosuchhost.invalid/` for `nosuchhost.invalid`. Safari and Chrome show the failing URL.
+- Whether the bar marks it. Options: plain text, or the red invalid mark that `markAddress(invalid:)` already gives a
+  refused address.
+- Where the address lives. The tab already keeps `failedLoad` for a failure that builds an error page. Options: extend
+  it to every failed typed load and have `address(of:)` read it, or add a failure page for an unresolved host so the
+  existing error-page path covers it.
+- When it clears. A tab switch, Escape, and the next load each need a defined result.
+
+A regression test would repeat the three repro rows in `BrowserAddressTests`.

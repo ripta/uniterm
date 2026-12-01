@@ -556,9 +556,13 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(PermissionContainment.uncovered(both, by: both), [])
     XCTAssertEqual(
       PermissionContainment.uncovered(
-        [ControllerPermission(.browserRead, edition: 1)], by: both
+        [ControllerPermission(.browserRead, edition: 2)], by: both
       ).count,
       1, "an approval at another edition is never covered")
+    XCTAssertEqual(
+      PermissionContainment.uncovered(
+        [.browserRead], by: [.paneControl, ControllerPermission(.browserRead, edition: 0)]),
+      [.browserRead], "an approval made before page events grew browser read is not covered")
   }
 
   /// Catches a browser power lost in the file, written with a field it should not carry, or read
@@ -612,6 +616,157 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(
       decoded[0].uncovered([.paneControl, .browserNavigation, .browserRead]),
       [.browserNavigation, .browserRead])
+  }
+
+  /// Catches a new power lost in the file, covered by another power, or one that covers another.
+  /// ADR-09 keeps each of browser script, browser input, browser cookies, and pane capture its
+  /// own power, and an approval stored before they existed holds none of them.
+  func testTheFourNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
+    let powers: [ControllerPermission] = [
+      .browserScript, .browserInput, .browserCookies, .paneCapture,
+    ]
+    let policies = [Self.policy(Set(powers))]
+    let bytes = ControllerPolicyFile.encode(policies)
+    let text = String(decoding: bytes, as: UTF8.self)
+
+    XCTAssertEqual(try ControllerPolicyFile.decode(bytes), policies)
+
+    for name in ["browser-script", "browser-input", "browser-cookies", "pane-capture"] {
+      XCTAssertTrue(text.contains("\"\(name)\""), name)
+    }
+
+    for power in powers {
+      for other in powers where other != power {
+        XCTAssertEqual(PermissionContainment.uncovered([power], by: [other]), [power])
+      }
+
+      XCTAssertEqual(PermissionContainment.uncovered([power], by: [power]), [])
+      XCTAssertEqual(
+        PermissionContainment.uncovered([power], by: [.browserRead, .browserNavigation]), [power])
+    }
+
+    let before = [Self.policy([.paneControl, .browserNavigation, .browserRead])]
+    let decoded = try ControllerPolicyFile.decode(ControllerPolicyFile.encode(before))
+
+    XCTAssertEqual(decoded[0].uncovered(Set(powers)), powers.sorted())
+  }
+
+  /// Catches display text for browser script that hides what it grants. It names running
+  /// JavaScript, dialogs, and the page as the signed-in user.
+  func testBrowserScriptDisplayTextNamesWhatItGrants() {
+    let text = ControllerPermission.browserScript.displayText.lowercased()
+
+    for word in [
+      "javascript", "dialogs", "signed in as you", "change", "dialog's message", "page events",
+      "frames", "origins", "frame list", "no browser read",
+    ] {
+      XCTAssertTrue(text.contains(word), text)
+    }
+
+    XCTAssertFalse(text.contains("grants nothing"), text)
+  }
+
+  /// Catches review text that hides what a new power grants, or text that names a part no build
+  /// grants yet. Browser read names only what it grants now. Browser input names the input it sends
+  /// and what a page may do after it. Browser navigation names page settings, pane capture names
+  /// PDF output and find in page, and browser cookies names reading and writing session cookies,
+  /// since this build grants them.
+  /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
+  func testTheDisplayTextNamesOnlyWhatABuildGrants() {
+    let read = ControllerPermission.browserRead.displayText.lowercased()
+
+    for word in ["event", "frame"] {
+      XCTAssertFalse(read.contains(word), read)
+    }
+
+    let input = ControllerPermission.browserInput.displayText.lowercased()
+
+    XCTAssertFalse(input.contains("grants nothing"), input)
+
+    for word in [
+      "mouse", "key", "scrolling", "pop-ups", "clipboard", "fullscreen", "sound", "downloads",
+      "links to other apps",
+    ] {
+      XCTAssertTrue(input.contains(word), input)
+    }
+
+    let cookies = ControllerPermission.browserCookies.displayText.lowercased()
+
+    XCTAssertFalse(cookies.contains("grants nothing"), cookies)
+
+    for word in ["read and write", "cookies", "session", "httponly"] {
+      XCTAssertTrue(cookies.contains(word), cookies)
+    }
+
+    let capture = ControllerPermission.paneCapture.displayText.lowercased()
+
+    XCTAssertFalse(capture.contains("grants nothing"), capture)
+
+    for word in ["image", "earlier commands", "read that file"] {
+      XCTAssertTrue(capture.contains(word), capture)
+    }
+
+    for word in ["pdf", "find text"] {
+      XCTAssertTrue(capture.contains(word), capture)
+    }
+
+    let navigation = ControllerPermission.browserNavigation.displayText.lowercased()
+
+    for word in ["user agent", "zoom", "print-media"] {
+      XCTAssertTrue(navigation.contains(word), navigation)
+    }
+  }
+
+  /// Catches an approval that a growth of a browser kind does not ask again about. An approval
+  /// stored at browser navigation edition 0, browser read edition 0, or pane capture edition 1
+  /// covers none of the kinds as this build means them, so the user is asked again before the new
+  /// parts: page settings, page events, PDF output with find in page, cookies, and input. An approval stored at
+  /// the build's own editions covers them.
+  func testAnApprovalAskedAgainWhenAGrowthMovesABrowserKindsEdition() throws {
+    let stored: Set<ControllerPermission> = [
+      .paneControl, ControllerPermission(.browserNavigation, edition: 0),
+      ControllerPermission(.browserRead, edition: 0),
+      ControllerPermission(.paneCapture, edition: 1),
+      ControllerPermission(.browserCookies, edition: 0),
+      ControllerPermission(.browserInput, edition: 0),
+    ]
+    let decoded = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([Self.policy(stored)]))
+
+    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 1, "page settings grew it")
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 1, "page events grew it")
+    XCTAssertEqual(ControllerPermission.paneCapture.edition, 2, "PDF output and find grew it")
+    XCTAssertEqual(ControllerPermission.browserCookies.edition, 1, "its commands grew it")
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 1, "its commands grew it")
+    XCTAssertEqual(
+      Set(
+        decoded[0].uncovered([
+          .paneControl, .browserNavigation, .browserRead, .paneCapture, .browserCookies,
+          .browserInput,
+        ])), [.browserNavigation, .browserRead, .paneCapture, .browserCookies, .browserInput])
+
+    let all: Set<ControllerPermission> = [
+      .paneControl, .browserNavigation, .browserRead, .paneCapture, .browserCookies, .browserInput,
+    ]
+    let current = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([Self.policy(all)]))
+
+    XCTAssertEqual(current[0].uncovered(all), [])
+  }
+
+  /// Catches an approval of browser script made before it held commands that still covers them. The
+  /// approval at edition 0 covers nothing at edition 1, so the user is asked again before a run
+  /// can run script, answer dialogs, or see dialog and frame events through browser script.
+  func testAnApprovalOfBrowserScriptAtEditionZeroAsksAgain() throws {
+    let stored: Set<ControllerPermission> = [
+      .paneControl, ControllerPermission(.browserScript, edition: 0),
+    ]
+    let decoded = try ControllerPolicyFile.decode(
+      ControllerPolicyFile.encode([Self.policy(stored)]))
+
+    XCTAssertEqual(
+      decoded[0].uncovered([.paneControl, .browserScript]), [.browserScript])
+    XCTAssertEqual(decoded[0].uncovered([.paneControl]), [])
   }
 
   /// Catches a path-reading scope that an older build would read. A build that lacks the kind

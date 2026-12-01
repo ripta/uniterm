@@ -84,7 +84,8 @@ final class BrowserWindowTests: XCTestCase {
   private func command(
     _ fixture: ScriptingFixture, _ controller: MainWindowController, _ pane: NodeID,
     _ name: String, _ arguments: String = "{}", tab: String? = nil, as caller: ScriptCaller? = nil,
-    holding powers: Set<ControllerPermission>? = nil
+    holding powers: Set<ControllerPermission>? = nil,
+    standing: Set<ControllerPermission>? = nil
   ) async throws -> ScriptValue {
     let target =
       tab.map { ScriptTarget.place($0) }
@@ -92,11 +93,14 @@ final class BrowserWindowTests: XCTestCase {
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue))
 
     let held = powers ?? both
+    var stands: (@MainActor () -> Set<ControllerPermission>)?
+
+    if let standing { stands = { standing } }
 
     return try await fixture.scripting.sendCommand(
       to: target, appletType: "browser", schemaVersion: ScriptSchemaVersion(major: 0),
       command: name, arguments: arguments, caller: caller ?? fixture.caller,
-      powers: { held }, stillAllowed: {})
+      powers: { held }, standing: stands, stillAllowed: {})
   }
 
   private func failure(
@@ -208,6 +212,266 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertEqual(error?.kind, .notFound)
   }
 
+  /// Catches a held permission at an edition other than the build's that still unlocks a command.
+  /// What the build means by a kind is its own edition's meaning, so a permission held at another
+  /// edition holds no power here.
+  func testAPermissionHeldAtAnotherEditionUnlocksNoCommand() {
+    let other: Set<ControllerPermission> = [
+      ControllerPermission(.browserNavigation, edition: 0),
+      ControllerPermission(.browserRead, edition: 0),
+    ]
+
+    XCTAssertEqual(WindowScripting.appletPermissions(other), [])
+    XCTAssertEqual(
+      WindowScripting.appletPermissions([.browserNavigation, .browserRead]),
+      [.browserNavigation, .browserRead])
+  }
+
+  /// Catches a capabilities reply that does not reach a script as a record keyed by capability,
+  /// one that needs a power, or one that cannot be encoded for the wire. The caller holds only
+  /// pane control. The set reaches the wire as a record of keywords, and names exactly what this
+  /// build implements.
+  func testCapabilitiesReachAScriptAsARecordKeyedByCapabilityWithNoBrowserPower() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, _) = try await openBrowser(fixture, controller, first)
+
+    let reply = try await command(
+      fixture, controller, pane, "capabilities", holding: [.paneControl])
+
+    guard case .record(let fields) = reply, case .record(let names)? = fields["available"] else {
+      return XCTFail("capabilities answered \(reply)")
+    }
+
+    XCTAssertEqual(
+      Set(names.keys),
+      [
+        "browser/events", "browser/frames", "browser/run-script", "browser/inject-script",
+        "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+        "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+      ])
+    XCTAssertTrue(names.values.allSatisfy { $0 == .bool(true) })
+    XCTAssertNoThrow(try reply.encoded(), "an empty record fits the wire")
+
+    let decoded = try ScriptValue.decode(try reply.encoded())
+
+    XCTAssertEqual(decoded, reply)
+  }
+
+  /// Catches a capability name a script record cannot hold. Each name this proposal lists is a key
+  /// the wire accepts, and a reply holding all of them stays inside the record's field limit.
+  func testEveryListedCapabilityNameEncodesAsARecordKey() throws {
+    let names = [
+      "browser/events", "browser/run-script", "browser/inject-script", "browser/frames",
+      "browser/dialogs", "browser/pdf", "browser/find", "browser/page-settings",
+      "browser/cookie-store", "browser/pointer-input", "browser/key-input",
+    ]
+    let reply = ScriptValue.record([
+      "available": .record(Dictionary(uniqueKeysWithValues: names.map { ($0, .bool(true)) }))
+    ])
+
+    XCTAssertEqual(try ScriptValue.decode(try reply.encoded()), reply)
+  }
+
+  /// Catches a command of a new power that runs for a controller holding only browser navigation
+  /// and browser read. Each is refused as a missing permission, by name, and none reaches the
+  /// applet.
+  func testAControllerHoldingOnlyNavigationAndReadIsRefusedEveryNewPowersCommand() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let panes = try await layOut(
+      fixture, controller, anchor: first.paneID,
+      node: #"{"open":"fixture-powered","control":"remote-controlled"}"#, holding: both)
+    let node = try XCTUnwrap(panes.last)
+    let reference = ScriptPaneReference(window: controller.scriptWindowID, pane: node.rawValue)
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: node) as? PoweredFixture)
+
+    let older: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
+
+    for (name, power) in [
+      ("script", "browser-script"), ("input", "browser-input"),
+      ("cookies", "browser-cookies"), ("capture", "pane-capture"),
+    ] {
+      let error = await failure {
+        try await fixture.scripting.sendCommand(
+          to: fixture.windows.target(reference), appletType: "fixture-powered",
+          schemaVersion: ScriptSchemaVersion(major: 0), command: name, arguments: "{}",
+          caller: fixture.caller, powers: { older }, stillAllowed: {})
+      }
+
+      XCTAssertEqual(error?.kind, .refused, name)
+      XCTAssertTrue(error?.text.contains(power) ?? false, error?.text ?? name)
+    }
+
+    XCTAssertEqual(applet.performed, 0)
+  }
+
+  /// Catches page events that do not reach a script as plain data. An event's kind arrives as a
+  /// string, the cursor and the counts as whole numbers, and the reply names the kinds the caller
+  /// may see, so a helper can tell a hidden kind from a quiet page. The reply fits the wire.
+  func testNextEventsReachesAScriptAsRecordsWithKindsAsStrings() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+
+    let opened = try await command(fixture, controller, pane, "open", url("/a"))
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let reply = try await command(
+      fixture, controller, pane, "next-events", #"{"cursor": 0, "timeout-ms": 0}"#, tab: tab)
+
+    guard case .record(let body) = reply, case .array(let events)? = body["events"],
+      case .array(let kinds)? = body["kinds"]
+    else { return XCTFail("next-events answered \(reply)") }
+
+    XCTAssertEqual(fields["cursor"], .integer(0), "open answers with the buffer's starting cursor")
+    XCTAssertEqual(body["dropped"], .integer(0))
+    XCTAssertTrue(kinds.contains(.string("navigation-finished")))
+    XCTAssertFalse(kinds.contains(.string("dialog-opened")), "browser read sees no dialog text")
+
+    let names = events.compactMap { value -> String? in
+      if case .record(let event) = value, case .string(let kind)? = event["kind"] { return kind }
+
+      return nil
+    }
+
+    XCTAssertTrue(names.contains("navigation-finished"), "\(names)")
+    XCTAssertNoThrow(try reply.encoded())
+  }
+
+  /// Catches a browser read allowed once for one command that starts a standing record of a tab's
+  /// addresses. The script's host marks the powers that stand for the run, and the window hands them
+  /// to the applet beside the ones held for this command.
+  func testAReadAllowedOnceForOneCommandRecordsNothingAfterIt() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+    let opened = try await command(
+      fixture, controller, pane, "open", url("/a"), holding: both,
+      standing: [.paneControl, .browserNavigation])
+
+    guard case .record(let fields) = opened, case .string = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let id = try XCTUnwrap(applet.tabs.last?.id)
+
+    XCTAssertEqual(applet.eventHub.log(for: id)?.newest, 0)
+  }
+
+  /// Catches a run that holds browser read from before page events grew it, and still reads events
+  /// or frames. It gets the refusal that names the power. A run holding browser script reads both,
+  /// since next-events and list-frames take browser script in place of browser read.
+  func testAnOldReadEditionGetsNoEventsAndBrowserScriptAloneGetsThemBoth() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, _) = try await openBrowser(fixture, controller, first)
+    let opened = try await command(fixture, controller, pane, "open", url("/a"))
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"] else {
+      return XCTFail("open answered \(opened)")
+    }
+
+    for name in ["next-events", "list-frames"] {
+      let error = await failure {
+        try await self.command(
+          fixture, controller, pane, name, "{}", tab: tab,
+          holding: [
+            .paneControl, .browserNavigation, ControllerPermission(.browserRead, edition: 0),
+          ])
+      }
+
+      XCTAssertEqual(error?.kind, .refused, name)
+      XCTAssertTrue(error?.text.contains("browser-read") ?? false, error?.text ?? name)
+
+      let reply = try await self.command(
+        fixture, controller, pane, name, "{}", tab: tab,
+        holding: [.paneControl, .browserNavigation, .browserScript])
+
+      guard case .record = reply else { return XCTFail("\(name) answered \(reply)") }
+    }
+  }
+
+  /// Catches a script holding only browser script that cannot see a dialog or answer it, or whose
+  /// result does not arrive as bytes. Through the window's call path, such a run opens a tab, runs a
+  /// script that raises a confirmation, sees the dialog event that browser read would hide, answers
+  /// it, and reads the result as a byte string beside its offset.
+  func testABrowserScriptRunSeesAnswersADialogAndReadsItsResultAsBytes() async throws {
+    let fixture = makeFixture()
+    let (controller, first) = try fixture.openWindow()
+    let (pane, applet) = try await openBrowser(fixture, controller, first)
+    let power: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserScript]
+
+    let opened = try await command(fixture, controller, pane, "open", url("/a"), holding: power)
+
+    guard case .record(let fields) = opened, case .string(let tab)? = fields["tab-id"],
+      case .integer(let start)? = fields["cursor"]
+    else { return XCTFail("open answered \(opened)") }
+
+    await eventually("the page loads") { applet.title == "A" && !applet.tab.isLoading }
+
+    let started = try await command(
+      fixture, controller, pane, "run-script", #"{"source": "return confirm('through the wire')"}"#,
+      tab: tab, holding: power)
+
+    guard case .record(let run) = started, case .string(let handle)? = run["handle"] else {
+      return XCTFail("run-script answered \(started)")
+    }
+
+    var dialog: String?
+    var cursor = start
+    let deadline = ContinuousClock.now + .seconds(15)
+
+    while dialog == nil, ContinuousClock.now < deadline {
+      let reply = try await command(
+        fixture, controller, pane, "next-events", #"{"cursor": \#(cursor), "timeout-ms": 0}"#,
+        tab: tab, holding: power)
+
+      if case .record(let body) = reply {
+        if case .integer(let next)? = body["cursor"] { cursor = next }
+
+        if case .array(let events)? = body["events"] {
+          for case .record(let event) in events where event["kind"] == .string("dialog-opened") {
+            if case .string(let id)? = event["dialog"] { dialog = id }
+          }
+        }
+      }
+
+      await Task.yield()
+    }
+
+    let id = try XCTUnwrap(dialog, "no dialog event reached a script holding browser script")
+
+    _ = try await command(
+      fixture, controller, pane, "answer-dialog", #"{"dialog": "\#(id)", "action": "accept"}"#,
+      tab: tab, holding: power)
+
+    var chunk: ScriptValue?
+
+    while chunk == nil, ContinuousClock.now < deadline {
+      let reply = try await command(
+        fixture, controller, pane, "read-result", #"{"handle": "\#(handle)", "offset": 0}"#,
+        tab: tab, holding: power)
+
+      if case .record(let body) = reply, body["data"] != nil { chunk = reply }
+
+      await Task.yield()
+    }
+
+    guard case .record(let body)? = chunk else { return XCTFail("no chunk") }
+
+    XCTAssertEqual(body["data"], .bytes(Data("true".utf8)))
+    XCTAssertEqual(body["offset"], .integer(0))
+    XCTAssertNoThrow(try chunk?.encoded())
+  }
+
   /// Catches a command that runs without its power, with a message that does not say what to do,
   /// and a power that unlocks the other kind's commands.
   func testACommandWithoutItsPowerIsRefusedWithTheNameOfThePower() async throws {
@@ -247,7 +511,7 @@ final class BrowserWindowTests: XCTestCase {
 
     for (code, kind) in [
       ("permission-missing", ScriptFailureKind.refused), ("not-owned", .refused),
-      ("busy", .busy),
+      ("busy", .busy), ("unsupported-capability", .unsupported),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(
@@ -301,7 +565,12 @@ final class BrowserWindowTests: XCTestCase {
     XCTAssertEqual(power("open"), .browserNavigation)
     XCTAssertEqual(power("select"), .browserNavigation)
     XCTAssertEqual(power("read"), .browserRead)
-    XCTAssertNil(power("scroll"), "an unknown command needs no power to be refused")
+
+    for name in ["click", "scroll", "press-key", "type-text"] {
+      XCTAssertEqual(power(name), .browserInput, name)
+    }
+
+    XCTAssertNil(power("wave"), "an unknown command needs no power to be refused")
 
     let anchor = target
     let paneIdentity = fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)

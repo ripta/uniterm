@@ -129,6 +129,92 @@ final class ControlDispatcherPermissionTests: XCTestCase {
     XCTAssertNil(applet.lastTab)
   }
 
+  /// Catches a new power that unlocks another's commands, or a command that runs without its own
+  /// power. Each of the four powers added with the browser's automation opens only its command.
+  func testEachNewPowerUnlocksOnlyItsOwnCommand() {
+    let dispatch = dispatcher()
+    let applet = PoweredFixture()
+    let pairs: [(command: String, power: AppletCommandPermission)] = [
+      ("script", .browserScript), ("input", .browserInput), ("cookies", .browserCookies),
+      ("capture", .paneCapture),
+    ]
+
+    for (command, power) in pairs {
+      for held in Set(AppletCommandPermission.allCases) {
+        var result: Result<JSONValue, AppletCommandError>?
+
+        dispatch.submit(
+          submission(command), to: applet, authority: { nil },
+          caller: { CommandCaller(identity: self.grant, permissions: [held]) },
+          reply: { result = $0 })
+        turn()
+
+        if held == power {
+          XCTAssertNil(result?.failureCode, "\(command) with \(held.rawValue)")
+        } else {
+          XCTAssertEqual(
+            result?.failureCode, .permissionMissing, "\(command) with \(held.rawValue)")
+        }
+      }
+    }
+  }
+
+  /// Catches a command whose capability is off that reaches the applet, one that answers with
+  /// another code, or a message that does not name the capability. The test builds the pane
+  /// without the capability, and the command runs on a pane that lists it.
+  func testACommandWhoseCapabilityIsOffIsRefusedByNameAndNeverRuns() {
+    let dispatch = dispatcher()
+    let off = PoweredFixture(capabilities: AppletCapabilitySet([]))
+    let on = PoweredFixture()
+    var refused: Result<JSONValue, AppletCommandError>?
+    var allowed: Result<JSONValue, AppletCommandError>?
+
+    dispatch.submit(
+      submission("gated"), to: off, authority: { nil }, reply: { refused = $0 })
+    dispatch.submit(
+      submission("gated"), to: on, authority: { nil }, reply: { allowed = $0 })
+    turn()
+
+    XCTAssertEqual(refused?.failureCode, .unsupportedCapability)
+    XCTAssertEqual(AppletCommandError.Code.unsupportedCapability.rawValue, "unsupported-capability")
+    XCTAssertEqual(off.performed, 0)
+    XCTAssertEqual(dispatch.queuedCount, 0)
+    XCTAssertNil(allowed?.failureCode)
+    XCTAssertEqual(on.performed, 1)
+
+    if case .failure(let error)? = refused {
+      XCTAssertTrue(error.message.contains(PoweredFixture.gatedCapability), error.message)
+    }
+  }
+
+  /// Catches a listed capability that cannot run now answered as unsupported. The set lists it, so
+  /// the failure is the applet's own `failed`, which also means nothing ran.
+  func testAListedCapabilityThatCannotRunNowFailsAndIsNotUnsupported() {
+    let dispatch = dispatcher()
+    let applet = PoweredFixture()
+    var result: Result<JSONValue, AppletCommandError>?
+
+    dispatch.submit(
+      submission("gated-fails"), to: applet, authority: { nil }, reply: { result = $0 })
+    turn()
+
+    XCTAssertEqual(result?.failureCode, .failed)
+  }
+
+  /// Catches a capability check that runs before the permission check and tells a caller with no
+  /// power which capabilities are off.
+  func testAMissingPowerIsRefusedBeforeTheCapabilityIsRevealed() {
+    let dispatch = dispatcher()
+    let applet = PoweredFixture(capabilities: AppletCapabilitySet([]))
+    var result: Result<JSONValue, AppletCommandError>?
+
+    dispatch.submit(
+      submission("gated-powered"), to: applet, authority: { nil }, caller: { .none },
+      reply: { result = $0 })
+
+    XCTAssertEqual(result?.failureCode, .permissionMissing)
+  }
+
   /// Catches a tab reference that does not read back as the ID it came from.
   func testATabReferenceRoundTrips() {
     let tab = AppletTabID(epoch: 0xDEAD_BEEF_0000_0001, serial: 42)
@@ -137,6 +223,30 @@ final class ControlDispatcherPermissionTests: XCTestCase {
 
     for bad in ["", "1", "x-1", "1-x", "1-2-3", "-1"] {
       XCTAssertNil(AppletTabID(reply: bad), bad)
+    }
+  }
+
+  /// Catches a command that takes either of two powers and refuses one of them, or runs for a
+  /// caller that holds neither. Browser read and browser script each serve it, and browser
+  /// navigation does not.
+  func testACommandThatTakesEitherOfTwoPowersRunsForEachAndNeitherElse() {
+    let dispatch = dispatcher()
+    let applet = PoweredFixture()
+
+    for held in Set(AppletCommandPermission.allCases) {
+      var result: Result<JSONValue, AppletCommandError>?
+
+      dispatch.submit(
+        submission("either"), to: applet, authority: { nil },
+        caller: { CommandCaller(identity: self.grant, permissions: [held]) },
+        reply: { result = $0 })
+      turn()
+
+      if held == .browserRead || held == .browserScript {
+        XCTAssertNil(result?.failureCode, held.rawValue)
+      } else {
+        XCTAssertEqual(result?.failureCode, .permissionMissing, held.rawValue)
+      }
     }
   }
 }

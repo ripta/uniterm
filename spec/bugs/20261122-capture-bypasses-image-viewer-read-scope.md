@@ -1,10 +1,9 @@
 # A program's pane capture can show an image the program may not read
 
-**Status:** proposed. UTERM-054 settled the design on 2026-11-26 in
-[What a program's capture shows of a file the program may not read](../proposals/UTERM-054-screenshot-a-pane-or-tab.md),
-and its M5 builds it: a capture leaves out or refuses what the caller may not read
+**Status:** fixed. The UTERM-054 M5 commit fixes the image, text, and data viewers. "Refuse a program's map capture
+when the map shows a file it may not read" fixes the map viewer.
 **Found:** 2026-11-22, during the UTERM-055 critique
-**Estimate:** large; non-trivial design decisions. The fix is a rule in an accepted, unbuilt proposal, not code. Decisions: (1) whether capture refuses for files the caller may not read, or the capture power's review text states that it reads whatever a pane shows and the image viewer's contract narrows to paths and listings; (2) which applets the rule covers (image, text, data, and the map viewer's file layer); (3) for the map viewer, whether a refusal applies or the file layer is left out of the image. Each option is equally correct and changes behavior a program can observe, so none is trivial. No code to touch yet; the change lands in UTERM-054 and UTERM-055 text first.
+**Estimate:** done.
 
 ## Observed
 
@@ -63,3 +62,28 @@ The text viewer and the data viewer state no such contract in code.
 
 The design call moved into UTERM-054 as an open question, with both candidates and the applet and map sub-questions.
 UTERM-054 M5 now waits for it.
+
+## Partly fixed 2026-11-29
+
+UTERM-054 M5 built the decision. Fixed:
+
+- The image viewer refuses a capture with `outside-read-scope` when the caller's scope lacks the source or the image's
+  real path.
+- The text viewer and the data viewer refuse a capture of a file outside the caller's read scope.
+- The map viewer captures without the file's markers, its pin list rows, and the failed-file box for a caller that may
+  not read the map's file. A program's own pins still show.
+- A caller with no read access object, such as an exec driver, reads nothing.
+
+Still open: a caller that may not read the map's file still gets the map at the region the user chose. Loading a file
+fits the region to the file's pins, so the image shows where the file's pins lie and at what zoom. No viewer reply
+carries the region, so the capture is the only way out. UTERM-054's decision does not settle the region. This needs the
+user's call. The options are refusing the capture, blanking the tiles, framing a region the file did not set, or
+keeping it and saying so in the review text and docs.
+
+## Fixed 2026-11-29
+
+The user chose on 2026-11-29 to refuse a map capture whenever the map shows a file the caller may not read, since the
+map's region is fitted to the file's pins and shows the file's extent. The map viewer now refuses with
+`outside-read-scope` before anything is drawn. A map with no file still captures with the program's own pins.
+`MapCaptureTests.testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer` failed with the guard
+disabled and passes with it.

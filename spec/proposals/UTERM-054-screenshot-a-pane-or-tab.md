@@ -1,8 +1,8 @@
 # UTERM-054: Screenshot a Pane or Tab
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-28
+**Updated:** 2026-11-29
 
 ## Dependencies
 
@@ -217,9 +217,10 @@ capture never exists as a separate kind. The amendment moves the browser snapsho
 reply shape, and changes UTERM-019's rule that next-events is the only command that waits. `:browser/snapshot` leaves
 UTERM-019's capability set, since the host capture takes both the viewport and the full page. PDF output and find in
 page stay browser commands under the pane capture power. UTERM-019 M1 has not shipped, so no browser capture kind
-exists and no approval needs an edition move. The power's review text names PDF output and find in page from its first
-edition, even when it ships before UTERM-019 M4 adds them, so an approval never gains a meaning it did not consent to,
-under ADR-14 P10. Amended 2026-11-28; see Decision Log.
+exists and no approval needs an edition move. The power joins the descriptor at edition 0 in UTERM-019 M1, with review
+text that says no command grants it yet. M5 here moves it to edition 1 with the capture text, and UTERM-019 M4 moves it
+to edition 2 with PDF output and find in page. Each move asks an earlier approval again, under ADR-14 P10. Amended
+2026-11-29; see Decision Log.
 (autonomous)
 
 - The power's bound under ADR-14 P15 is its targets, settled in "Which panes a program may capture", plus the result
@@ -294,11 +295,12 @@ Decision: capture is a host-level operation. The host owns the steps "Capture ne
 the pending state, the time bound, cancel, the one-capture-per-pane rule, and PNG encoding. It calls the applet's
 capability with the caller.
 
-- Scripts and descriptor controllers reach it through new ScriptWire calls: capture, read-result, and discard. The
-  Janet helper ships with ScriptWire in the app bundle. A native controller does not; see "Version skew". A capture only reads, so its reply holds until the PNG is ready,
-  under ADR-11, and returns a result handle. The bytes read back in chunks under the byte type that UTERM-019's "Result
-  encoding" adds. The pending path re-checks authority at completion, as `formResult` does, and a result that fails the
-  re-check frees its slot.
+- Scripts and descriptor controllers reach it through new ScriptWire calls: capture, read-capture, and discard-capture.
+  The Janet helper ships with ScriptWire in the app bundle. A native controller does not; see "Version skew". A capture
+  only reads, so its reply holds until the PNG is ready, under ADR-11, and returns a result handle. The bytes read back
+  in chunks under the byte type that UTERM-019's "Result encoding" adds. The pending path re-checks authority at
+  completion, as `formResult` does, and a result that fails the re-check frees its slot. Amended 2026-11-29; see
+  Decision Log.
 - External exec drivers capture under UTERM-055, which adds exec frames in place at exec protocol version 0. This proposal adds no exec frame. Amended 2026-11-22; see Decision Log.
 
 Rationale: one host path serves the user and programs, as "Scripts and controllers capture too" requires. Per-applet
@@ -494,8 +496,10 @@ Decision: (autonomous)
 - A refusal decided before the capture starts goes in the reply only, as every program refusal does today. That covers
   authority, tab scope, and the target states an applet did not prove. Nothing is pending, so nothing shows.
 - A capture that runs shows the same pending state and cancel as the user's.
-- Its failure posts the user's notice, naming the pane and the requester. A run posts at most one capture-failure notice
-  per pane. Later failures in that run go in their replies only, under ADR-14 P15.
+- Its failure posts the user's notice, naming the pane and the requester, under the program's own status source, so the
+  bar labels it with the program and the per-source budget of UTERM-047 counts it. A run posts at most one
+  capture-failure notice per pane. Later failures in that run go in their replies only, under ADR-14 P15. Amended
+  2026-11-29; see Decision Log.
 
 Rationale: one behavior per action, as ADR-15 asks, with the attention bound P15 requires. Hiding a program's capture
 would leave the user no way to cancel it, and would hide a read of the user's pane. Withholding only the failure would
@@ -542,14 +546,18 @@ Sub-questions that follow from the first candidate:
   caller may not read. UTERM-062 checks read scope per tab for titles, so a title the caller may not read is withheld
   everywhere else.
 
-Decision: a capture never shows a file the caller may not read. Where only part of the image comes from such a file,
-that part is left out. Where the pane's content is such a file, the capture is refused with a named reason. The user
-chose this on 2026-11-26, over refusing every such capture and over allowing it with review text that says so.
+Decision: a capture never shows a file the caller may not read. Where the pane's content is such a file, or the image
+shows its extent, the capture is refused with a named reason. The user chose this on 2026-11-26, over refusing every
+such capture and over allowing it with review text that says so. The user chose on 2026-11-29 to refuse the map's
+capture, since the map's region shows the file's extent. Amended 2026-11-29; see Decision Log.
+
+**Decided by:** user, 2026-11-29
 
 - The image viewer, the text viewer's plain text, PDF, and Markdown, and the data viewer refuse a capture whose content
   is a user-opened file outside the caller's read scope. The reason joins the append-only reason kinds.
-- The map viewer captures without the file layer and without its rows in the pin list when the caller may not read the
-  map's file. A program's own pins still show.
+- The map viewer refuses a capture, tab or pane, with `outside-read-scope` when the map shows a file the caller may not
+  read. The user chose on 2026-11-29 to refuse the capture, since the map's region shows the file's extent. A map with
+  no file, or one the caller may read, captures as before, with the program's own pins.
 - Once UTERM-062 gives the viewers tabs, a pane capture's tab bar shows no title for a tab whose file the caller may not
   read, as UTERM-062 withholds that title everywhere else.
 - The check uses the caller's read scope, the same one the viewer's replies and events use, so a capture and a reply
@@ -558,8 +566,8 @@ chose this on 2026-11-26, over refusing every such capture and over allowing it 
 
 Rationale: uniterm already promises that a program learns nothing about a user's file outside its read scope. A capture
 that hands over the pixels would break that promise for any program with the capture power. Leaving out only the
-unreadable part keeps the useful captures: a script that adds its own pins to the user's map can still capture them.
-Refusing every capture would lose that case. Allowing it would shrink the promise to paths and names, and every file
+unreadable part keeps the useful captures: a script that adds its own pins to a map with no file, or with a file it may
+read, can still capture them. Refusing every capture would lose that case. Allowing it would shrink the promise to paths and names, and every file
 the user opens in a granted pane would reach the program.
 
 ## Design Decisions (Open)
@@ -886,9 +894,9 @@ Amended 2026-11-28; see Decision Log.
 
 ### M5: Scripts and controllers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 Waits for UTERM-019 M3, which builds handles and read-result, and for the byte type that UTERM-019's "Result encoding"
 adds.
@@ -902,14 +910,14 @@ adds.
   from the host's lookup of the session root, which maps an external program to none. The browser adopts `TabScoping`
   for this refusal to hold, since M5 asks the applet and never switches on a type. Amended 2026-11-28; see Decision Log
 - The ScriptWire capture call is tested for each source kind. A tab source captures its source tab. An external program
-  is refused a tab outside the tabs it opened, including the tab its origin names. A pane source's capture follows the
-  exec driver's own checks. The applet-level half of this check, `CaptureCaller` and `TabScoping` for each kind, was
-  built by UTERM-069 M1, which builds the host's `captureCaller` for a script's caller. Amended 2026-11-28; see
-  Decision Log
+  is refused a tab outside the tabs it opened, including the tab its origin names. UTERM-069 M1 built the applet-level
+  half of this check, `CaptureCaller` and `TabScoping` for each kind, and the host's `captureCaller` for a script's
+  caller. ScriptWire has no pane source, since an exec driver does not speak it, so a pane source's capture is tested
+  with UTERM-055 M1's exec frames. Amended 2026-11-29; see Decision Log
 - A script without read access to the user's photo in its image viewer pane gets a named refusal, not the image. The
   same holds for a user-opened file in the text viewer and the data viewer
-- A script without read access to the map's file captures the map without the file's pins and without their pin list
-  rows, and its own pins show
+- A script without read access to the map's file is refused with `outside-read-scope`. A map with no file still captures
+  the script's own pins. Amended 2026-11-29; see Decision Log
 - A capture and the viewer's replies agree on what the caller may see, through the same read scope
 - A capture's ScriptWire reply holds until the PNG is ready and returns a handle, and its PNG reads back in chunks
 - A pending capture that fails the authority re-check at completion frees its slot
@@ -919,9 +927,14 @@ adds.
 - A program's capture of a pane outside its allowed targets is refused
 - Pane close and run end free a completed capture result that was never read, under ADR-11
 - A program's reply says when its image was clamped
-- The descriptor format gains the capture kind, unless UTERM-019 M1 added it. Its review text names what a capture of
-  the source pane reveals, and the browser's PDF output and find in page
-- A script's capture of its own questions tab works or returns a named refusal
+- The descriptor format gains the capture kind, unless UTERM-019 M1 added it at edition 0. This milestone moves it to
+  edition 1, and its review text names what a capture of the source pane reveals and nothing about PDF output or find in
+  page. An approval made at edition 0 asks again. UTERM-019 M4 moves it to edition 2 with PDF output and find in page.
+  The kind also leaves the set of kinds the window gives no command power, so a program that holds it can capture.
+  Amended 2026-11-29; see Decision Log.
+- A program never captures a questions pane. The pane is not one a program controls, so a capture that names it is
+  refused as a place the program may not reach, and the applet's tab scope for any program is empty, so a direct call
+  is refused with `outside-tab-scope`. Amended 2026-11-29; see Decision Log
 - A refusal before the capture starts shows nothing to the user
 - A program's running capture shows the pending state and can be cancelled
 - A controller retrying a failing capture posts at most one notice per pane per run, names itself in it, and each reply
@@ -930,6 +943,59 @@ adds.
   full-page capture that names no tab is refused by name. The call takes the tab as an identity, as UTERM-064 M1 builds
   it, and a pane capture shows the pane as the user sees it, its selected tab included, under the tab scope. Amended
   2026-11-28; see Decision Log.
+
+**As built:**
+
+- A script captures through three new ScriptWire calls, `capture`, `read-capture`, and `discard-capture`, which the Janet
+  module offers under those names. A capture names its target as a tab, a pane, or a full page. A tab or full-page
+  capture takes a tab identity or the own-tab alias, and a pane capture takes a pane identity and no tab. A call that
+  names the wrong kind of place is refused by name. The call needs pane control and the pane capture power.
+- The reply is held until the PNG is ready. It is a record of the handle, the PNG's byte size, whether the image was
+  clamped, and its scale. The PNG reads back in chunks of at most 48 KiB as a byte string with its offset, and an
+  empty chunk ends it. A read keeps the handle. A failure of the capture itself raises the usual struct of kind and
+  message. Its message begins with the reason's published name and a colon, since the wire has no reason slot.
+- The host capture is one entry on the window controller. It takes the capture caller and the requester's group owner,
+  so UTERM-055 M1 calls it for a driver. It runs through the service the user's capture uses, so it has the same
+  pending state, cancel, and time bound. The service keys a pending capture by the pane and by who asked. A program's
+  pending capture never refuses the user's, and takes no place in the clipboard's order. A second program capture of
+  one pane is refused as busy. The pane shows the pending state while either asker has a capture running, and its
+  cancel ends both.
+- A capture reserves its result slot when it starts. Each window keeps one store of its own, and counts
+  it in one app-wide budget with every other store, including the browser panes' stores that UTERM-019 built. So a
+  grant's per-run byte cap holds across a capture and a browser PDF and across windows, a tab's handle cap holds across
+  the stores that hold its results, and the per-result cap is each store's own. A refused result frees its slot, and so do a failure, a cancel, a
+  time-out, a revoked grant, a closed pane, and a change of the pane's control. The grant's end and a pane's close
+  also free results already finished and never read. The authority and the held power are checked again as the image
+  lands, and a refusal there frees the slot.
+- A refusal decided before anything is drawn goes in the reply alone, and the pane never shows a pending state for it.
+  The service now marks the pane pending only when the capture is still running after the applet was asked. Each
+  reason knows whether it is a refusal. A capture that ran and failed tells the user once for each pane and grant,
+  naming the pane and the program, and the grant's end spends that allowance again. The notice goes out under the
+  program's own status source, the one its own posts use, so it is labeled with the program and counts against that
+  source's budget. It was first posted as the host, whose lines are never budgeted. A user's cancel raises no notice.
+- A tab capture of a tab outside the program's scope is refused with `outside-tab-scope`, and so is a pane capture whose
+  tab bar shows one. The host resolves a tab for a capture without the scope filter that find and the commands apply, so
+  the applet answers by name instead of the place answering as not found. A tab the program may not capture still shows
+  in the pane's listing, as it did. The browser adopted `TabScoping` with the scope its owner filter always had, and the
+  scope is asked again when the page lands. The questions applet's scope for a program is empty.
+- A capture never shows a file the caller may not read. The image viewer, the text viewer, the data viewer, and the map
+  viewer ask the same predicate the viewers' replies ask, through the read access the capture caller now carries. The
+  image viewer also asks it of the image's real path. A caller with no access object reads nothing. The refusal is a
+  fourteenth published reason, `outside-read-scope`, pinned in the reason-names test. The map viewer refuses a capture,
+  tab or pane, before it draws anything, for a caller that may not read its file. The user chose this on 2026-11-29,
+  since the map's region is fitted to the file's pins after a load and so shows the file's extent. A map with no file,
+  or one the caller may read, captures whole, with the program's own pins.
+- Pane capture is at edition 1 and left the kinds that grant nothing, so a program that holds it can capture and an
+  approval made at edition 0 asks again. Its review text and display text name an image of what a pane or tab it
+  controls shows, the output of earlier commands in the tab it runs in, and files only where it may read them. They say
+  nothing of PDF output or find in page. The script lint counts a capture as pane control and as a use of the declared
+  capture power. The Janet module's documentation and `docs/scripting.md` describe the calls.
+- The bug on the image viewer's read scope is fixed by this milestone's read-scope rule.
+- The UI classes the change reaches are `TerminalUITests`, `BrowserUITests`, and `DataViewerUITests`, which run the
+  user's screenshot commands through the service whose pending state now follows both askers. No UI test drives a
+  program's capture, so the pending state and the cancel of a program's capture were not seen on screen, and no
+  screenshot of one was taken. Whether a real terminal tab, a real web page, and a real map in the app give the images
+  these tests prove with fixtures is left to the user.
 
 ### M6: Amend UTERM-019
 
@@ -1255,6 +1321,83 @@ Lands before UTERM-019 M1 ships, and does not wait for M1 to M5 here.
   pane and no tab, and that a content or full-page capture names a tab, moved here as a new check. M1 built what it
   rests on: identities for panes and tabs, a command to an applet with tabs naming a tab, and a command that acts on the
   pane naming the pane. (autonomous)
+- 2026-11-29: Amended for UTERM-019 M1, which added the `pane-capture` name. (autonomous)
+  - Amended "How a program's capture power relates to browser capture". It said "The power's review text names PDF
+    output and find in page from its first edition, even when it ships before UTERM-019 M4 adds them, so an approval
+    never gains a meaning it did not consent to, under ADR-14 P10." UTERM-019's "Widened browser read and browser
+    navigation", which the user decided, says each build's review text describes only what that build grants. The
+    decision text now gives the power edition 0 with a sheet that says no command grants it, edition 1 at M5 with the
+    capture text, and edition 2 at UTERM-019 M4 with PDF output and find in page. A later bullet below quotes the text
+    that this replaced.
+  - Amended M5's check "Its review text names what a capture of the source pane reveals, and the browser's PDF output
+    and find in page". It now says the kind joins at edition 0 with text that says no command grants it, M5 moves it to
+    edition 1 with the capture text, and UTERM-019 M4 moves it to edition 2 with PDF output and find in page. The
+    decision text changed the same way. It had said the text "names only what a capture grants in the build", which is
+    nothing until M5 builds the call.
+  - The name was added by UTERM-019 M1, so M5 here reuses it, as its check says.
+
+- 2026-11-29: Amended for UTERM-019 M2, which made a kind whose sheet grants nothing hold no power. (autonomous)
+  - Amended M5's check on the descriptor kind, from UTERM-019 M2. It said "This milestone moves it to edition 1, and
+    its review text names what a capture of the source pane reveals and nothing about PDF output or find in page. An
+    approval made at edition 0 asks again." UTERM-019 M2 made a kind whose sheet says this build grants nothing hold no
+    command power. Pane capture is one of those kinds at edition 0, so M5 takes it out of that set when it moves the
+    kind, or a program holding it would still be refused.
+
+- 2026-11-29: M5 built (autonomous, work-queue best guesses).
+  - Amended "Where a program's capture command lives". It said the calls are "capture, read-result, and discard". The
+    calls are `capture`, `read-capture`, and `discard-capture`, so the Janet module has no second function named
+    read-result beside the browser's command of that name. UTERM-055's exec frames keep their own names. (autonomous)
+  - Amended M5's check "The ScriptWire capture call is tested for each source kind". It said "A pane source's capture
+    follows the exec driver's own checks." ScriptWire has no pane source, since an exec driver does not speak it, so the
+    clause is tested with UTERM-055 M1's exec frames. A tab source and an external program are tested here. (autonomous)
+  - Amended M5's check "A script's capture of its own questions tab works or returns a named refusal". A questions
+    pane holds other requesters' tabs and their typed answers, and no program owns a tab in it. The check now says a
+    program never captures one. The pane is unreachable to a program, which answers as a place it may not reach, and the
+    applet's scope for a program is empty. (autonomous)
+  - The ScriptWire failure has no slot for a reason, as UTERM-055 says. A capture's failure carries the reason's name as
+    the start of its message, such as "outside-tab-scope: ...". The message's first word up to the colon is the name a
+    program switches on. A new failure kind or reply form was not added. (autonomous, addition)
+  - A tab or full-page capture that names a tab outside the program's scope is refused with `outside-tab-scope`, which
+    the check names. Find and the commands answer such a tab as not found. The host resolves a capture's tab without the
+    scope filter so the check holds. The tab's identity is already in the pane's listing. (autonomous)
+  - A new reason, `outside-read-scope`, is the fourteenth published name. It is the named reason the read-scope
+    decision asks for. (autonomous)
+  - A capture reserves its result slot when it starts, so a full tab refuses it before any image is drawn. The handle
+    is known to the program only once the reply comes, so no discard can name a pending capture. A time-out, a cancel,
+    and a revocation free the slot themselves. (autonomous)
+  - A refusal decided before anything is drawn shows nothing, and a failure that ran posts one notice for each pane and
+    grant. The reasons that count as refusals are the ones decided from the request and the pane's state: an
+    unselected tab, a hidden pane, a minimized window, content that cannot be captured that way, a tab outside the
+    scope, an unknown tab, and a file outside the read scope. (autonomous)
+  - Settled by the user on 2026-11-29: a caller that may not read the map's file is refused, since the map's region is
+    fitted to the file's pins and shows the file's extent. See the Decision Log of that date.
+  - A handle reserved for one kind of caller is refused to the other for a read and for a discard. The shared result
+    store refused only the read, so the capture's own store of handles refuses the discard too. Closing the window
+    closes each pane, which already ends a program's pending capture and frees its results, so the separate cleanup in
+    the window's close was redundant and was removed. (autonomous)
+  - The capture's review text says an image of the tab the program runs in shows everything visible there, and that
+    any other tab must be one it opened. The first wording said it never shows a tab it did not open, which
+    contradicted the source tab. (autonomous)
+
+- 2026-11-29: From the final review of the run. (autonomous)
+  - Amended "What a program's capture shows the user" and M5's As built. The notice posted as the host, whose lines the
+    status queue never budgets, so a controller failing captures in many panes raised one for each. UTERM-047 keys a
+    program's lines by its source and budgets each source. The notice is now posted under the program's own source,
+    taken from the transport as its other posts are. The one-notice-per-pane-per-grant rule is unchanged. This revises
+    M5's own earlier choice. (autonomous)
+  - Amended M5's As built on the result store. It said the store is the one UTERM-019 built. The window's store counted
+    its bytes and handles alone, so one grant could keep a run's cap in each browser pane and again in captures. The
+    window set now owns one app-wide budget that counts every window's capture store and every browser pane's store
+    together. See the UTERM-019 Decision Log of 2026-11-29 from the final review. (autonomous)
+
+- 2026-11-29: The user decided the map's part of "What a program's capture shows of a file the program may not read".
+  - Amended that decision's map bullet, M5's check on the map, and M5's As built. The decision said "The map viewer
+    captures without the file layer and without its rows in the pin list when the caller may not read the map's file. A
+    program's own pins still show." The M5 build left the region open, since it is fitted to the file's pins after a
+    load and shows the file's extent. The user decided that a capture of a map that shows a file the caller may not
+    read is refused with `outside-read-scope`, tab and pane alike. A map with no file, or one the caller may read,
+    captures as before. The code that drew the map without the file layer is removed. The decision is the user's, so
+    its `**Decided by:**` line names the user and 2026-11-29.
 
 ## References
 

@@ -46,6 +46,10 @@ public enum SystemScreenshotPanel {
 enum ScreenshotOutcome {
   case png(Data, isClamped: Bool)
   case failed(CaptureFailure)
+
+  /// The program that asked lost its authority, or the pane closed, before the capture finished. The
+  /// user never sees this outcome, since only a program's capture can end this way.
+  case ended
 }
 
 /// The host's side of a screenshot: the one capture of a pane at a time, its time bound and cancel,
@@ -65,10 +69,19 @@ public final class ScreenshotService {
     @MainActor ()
     -> Void
 
-  /// A pane of one window.
+  /// Who asked. A program's capture and the user's of one pane are pending side by side, so a
+  /// program's never refuses the user's.
+  enum Requester: Hashable {
+    case user
+    case program
+  }
+
+  /// A pane of one window, for one kind of requester. A program's key is one for the pane, so a
+  /// second program capture of it is refused while one is pending.
   struct Key: Hashable {
     let window: ObjectIdentifier
     let pane: NodeID
+    var requester: Requester = .user
   }
 
   enum Start {
@@ -111,6 +124,7 @@ public final class ScreenshotService {
 
   private struct Pending {
     let sequence: Int
+    let owner: AppletCaller?
     let cancelTimer: @MainActor () -> Void
     let pendingChanged: @MainActor (Bool) -> Void
     let finish: @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
@@ -158,7 +172,7 @@ public final class ScreenshotService {
   /// owns the clipboard. A refused capture takes none.
   func begin(
     _ key: Key, applet: any PaneCapturing, request: CaptureRequest, copies: Bool = false,
-    pendingChanged: @escaping @MainActor (Bool) -> Void,
+    owner: AppletCaller? = nil, pendingChanged: @escaping @MainActor (Bool) -> Void,
     finish: @escaping @MainActor (ScreenshotOutcome, _ sequence: Int) -> Void
   ) -> Start {
     guard pending[key] == nil else { return .busy }
@@ -171,14 +185,17 @@ public final class ScreenshotService {
     }
 
     pending[key] = Pending(
-      sequence: sequence, cancelTimer: cancelTimer, pendingChanged: pendingChanged, finish: finish)
+      sequence: sequence, owner: owner, cancelTimer: cancelTimer, pendingChanged: pendingChanged,
+      finish: finish)
     if copies { copying.insert(sequence) }
-
-    pendingChanged(true)
 
     applet.capture(request) { [weak self] result in
       self?.captured(key, sequence: sequence, result: result)
     }
+
+    // A refusal comes back before anything is drawn, and the capture is over by now. The pane
+    // shows a pending state only for a capture that is still running.
+    if pending[key]?.sequence == sequence { pendingChanged(true) }
 
     return .started
   }
@@ -190,6 +207,39 @@ public final class ScreenshotService {
 
     end(key, sequence: entry.sequence, with: .failed(CaptureFailure(.cancelled)))
     return true
+  }
+
+  /// True while any capture of the pane is pending, the user's or a program's.
+  func isPending(window: ObjectIdentifier, pane: NodeID) -> Bool {
+    pending.keys.contains { $0.window == window && $0.pane == pane }
+  }
+
+  /// Cancels every pending capture of a pane, the user's and a program's alike. A program's gets
+  /// the cancelled reason, as the user's cancel always does.
+  @discardableResult
+  func cancelAll(window: ObjectIdentifier, pane: NodeID) -> Bool {
+    var any = false
+
+    for key in pending.keys where key.window == window && key.pane == pane {
+      any = cancel(key) || any
+    }
+
+    return any
+  }
+
+  /// Ends every pending capture a grant asked for, as its revocation or run end does.
+  func end(owner: AppletCaller) {
+    for (key, entry) in pending where entry.owner == owner {
+      end(key, sequence: entry.sequence, with: .ended)
+    }
+  }
+
+  /// Ends every pending capture of a pane that a program asked for, as the pane's close does.
+  func endPrograms(window: ObjectIdentifier, pane: NodeID) {
+    for (key, entry) in pending
+    where key.window == window && key.pane == pane && key.requester == .program {
+      end(key, sequence: entry.sequence, with: .ended)
+    }
   }
 
   private func captured(_ key: Key, sequence: Int, result: CaptureResult) {

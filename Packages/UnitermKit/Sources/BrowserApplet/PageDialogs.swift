@@ -11,6 +11,15 @@ final class PageDialog {
     case alert
     case confirm
     case prompt(defaultText: String)
+
+    /// The name a script sees for the kind.
+    var eventName: String {
+      switch self {
+      case .alert: return "alert"
+      case .confirm: return "confirm"
+      case .prompt: return "prompt"
+      }
+    }
   }
 
   enum Answer: Equatable {
@@ -33,6 +42,9 @@ final class PageDialog {
   let offersToStop: Bool
 
   weak var tab: BrowserTab?
+
+  /// The ID the dialog's event carries, set when the page raises it.
+  var eventID: String?
 
   private var completion: (@MainActor (Answer) -> Void)?
 
@@ -114,6 +126,40 @@ final class PageDialogs {
   }
 }
 
+/// A button of the dialog card. It tells the card when a press begins, so the card can tell a press
+/// that began on one dialog from a click that lands on the next one.
+@MainActor
+final class DialogButton: NSButton {
+  /// Called when a mouse press or a key press begins on the button.
+  var onPressBegan: () -> Void = {}
+
+  /// Called when the press is over, whether or not it fired the button's action. A press dragged off
+  /// the button and released fires nothing, and the card must not keep its mark for the next dialog.
+  var onPressEnded: () -> Void = {}
+
+  override func mouseDown(with event: NSEvent) {
+    onPressBegan()
+    super.mouseDown(with: event)
+    onPressEnded()
+  }
+
+  /// A key held down repeats. A repeat that began on an earlier dialog must not answer a later one,
+  /// so repeats are swallowed, and only a fresh press counts.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard event.type == .keyDown, event.charactersIgnoringModifiers == keyEquivalent else {
+      return super.performKeyEquivalent(with: event)
+    }
+
+    if event.isARepeat { return true }
+
+    onPressBegan()
+
+    defer { onPressEnded() }
+
+    return super.performKeyEquivalent(with: event)
+  }
+}
+
 /// Shows one dialog over the page, inside the pane. It is not a window sheet, so no other pane
 /// waits on it, and the pane's own tab bar and toolbar stay usable.
 @MainActor
@@ -121,12 +167,22 @@ final class BrowserDialogView: NSView {
   let sourceLabel = NSTextField(wrappingLabelWithString: "")
   let messageLabel = NSTextField(wrappingLabelWithString: "")
   let field = NSTextField()
-  let okButton = NSButton(title: "OK", target: nil, action: nil)
-  let cancelButton = NSButton(title: "Cancel", target: nil, action: nil)
-  let stopButton = NSButton(
+  let okButton = DialogButton(title: "OK", target: nil, action: nil)
+  let cancelButton = DialogButton(title: "Cancel", target: nil, action: nil)
+
+  /// Says that a controller drives the tab, so the user knows a program may answer first.
+  let controllerLabel = NSTextField(wrappingLabelWithString: "")
+  let stopButton = DialogButton(
     title: "Don\u{2019}t show more from this page", target: nil, action: nil)
 
   private(set) var shown: PageDialog?
+
+  /// Counts the dialogs shown. A press that began under one count never answers another.
+  private var shownSerial = 0
+  private var pressBegan: Int?
+
+  static let controllerNote =
+    "A controller drives this tab. It can answer this dialog for you."
 
   /// The user answered the dialog on show.
   var onAnswer: (PageDialog, PageDialog.Answer) -> Void = { _, _ in }
@@ -146,6 +202,19 @@ final class BrowserDialogView: NSView {
 
     sourceLabel.font = .systemFont(ofSize: 13, weight: .semibold)
     sourceLabel.setAccessibilityIdentifier("browser-dialog-source")
+
+    controllerLabel.font = .systemFont(ofSize: 12)
+    controllerLabel.setAccessibilityIdentifier("browser-dialog-controller")
+    controllerLabel.stringValue = Self.controllerNote
+    controllerLabel.isHidden = true
+
+    okButton.onPressBegan = { [weak self] in self?.noteBegan() }
+    cancelButton.onPressBegan = { [weak self] in self?.noteBegan() }
+    stopButton.onPressBegan = { [weak self] in self?.noteBegan() }
+
+    for button in [okButton, cancelButton, stopButton] {
+      button.onPressEnded = { [weak self] in self?.pressBegan = nil }
+    }
 
     messageLabel.font = .systemFont(ofSize: 13)
     messageLabel.isSelectable = true
@@ -179,7 +248,9 @@ final class BrowserDialogView: NSView {
     buttons.orientation = .horizontal
     buttons.spacing = 8
 
-    let stack = NSStackView(views: [sourceLabel, messageLabel, field, buttons, stopButton])
+    let stack = NSStackView(views: [
+      sourceLabel, controllerLabel, messageLabel, field, buttons, stopButton,
+    ])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 10
@@ -217,8 +288,21 @@ final class BrowserDialogView: NSView {
     fatalError("init(coder:) is not used")
   }
 
-  func show(_ dialog: PageDialog) {
+  /// Shows or hides the line that says a controller drives the tab.
+  func show(controllerDrives: Bool) {
+    controllerLabel.isHidden = !controllerDrives
+
+    guard let shown else { return }
+
+    setAccessibilityLabel(
+      sourceLabel.stringValue + " " + (controllerDrives ? Self.controllerNote + " " : "")
+        + shown.message)
+  }
+
+  func show(_ dialog: PageDialog, controllerDrives: Bool = false) {
     shown = dialog
+    shownSerial += 1
+    controllerLabel.isHidden = !controllerDrives
 
     sourceLabel.stringValue = dialog.source.isEmpty ? "A page says" : "\(dialog.source) says"
     messageLabel.stringValue = dialog.message
@@ -232,8 +316,24 @@ final class BrowserDialogView: NSView {
       field.isHidden = true
     }
 
-    setAccessibilityLabel(sourceLabel.stringValue + " " + dialog.message)
+    setAccessibilityLabel(
+      sourceLabel.stringValue + " " + (controllerDrives ? Self.controllerNote + " " : "")
+        + dialog.message)
     isHidden = false
+  }
+
+  private func noteBegan() {
+    pressBegan = shownSerial
+  }
+
+  /// Whether the answer in hand belongs to a press that began on the dialog on show. A click that
+  /// began on an earlier dialog, and lands after a later one replaced it, answers nothing.
+  private func consumePress() -> Bool {
+    defer { pressBegan = nil }
+
+    guard let began = pressBegan else { return true }
+
+    return began == shownSerial
   }
 
   func hide() {
@@ -252,11 +352,12 @@ final class BrowserDialogView: NSView {
     layer?.backgroundColor = palette[.base].nsColor.withAlphaComponent(0.7).cgColor
     card.layer?.backgroundColor = palette[.mantle].cgColor
     sourceLabel.textColor = palette[.text].nsColor
+    controllerLabel.textColor = palette[.peach].nsColor
     messageLabel.textColor = palette[.subtext1].nsColor
   }
 
   @objc func accept() {
-    guard let shown else { return }
+    guard let shown, consumePress() else { return }
 
     if case .prompt = shown.kind {
       onAnswer(shown, .text(field.stringValue))
@@ -266,13 +367,13 @@ final class BrowserDialogView: NSView {
   }
 
   @objc func stop() {
-    guard let shown, shown.offersToStop else { return }
+    guard let shown, shown.offersToStop, consumePress() else { return }
 
     onStop(shown)
   }
 
   @objc func cancel() {
-    guard let shown else { return }
+    guard let shown, consumePress() else { return }
 
     onAnswer(shown, .dismissed)
   }

@@ -44,11 +44,4 @@ enum MediaCaptureScript {
       });
     })();
     """
-
-  /// Adds the script to `controller`. Every web view has its own controller.
-  @MainActor
-  static func install(in controller: WKUserContentController) {
-    controller.addUserScript(
-      WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-  }
 }

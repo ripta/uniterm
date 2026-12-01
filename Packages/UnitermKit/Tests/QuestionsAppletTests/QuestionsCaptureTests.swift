@@ -93,4 +93,20 @@ final class QuestionsCaptureTests: XCTestCase {
       XCTAssertEqual(image.image.width, 960)
     }
   }
+
+  /// Catches a program that reads the answers a user has typed into a form that another requester
+  /// asked. The pane's tabs belong to the requesters that asked, and no program holds one, so a
+  /// program's capture of the tab or the pane is refused with the scope's reason. The user's own
+  /// capture is not.
+  func testAProgramNeverCapturesAQuestionsPane() throws {
+    let (applet, _) = twoQuestions()
+    let program = CaptureCaller(identity: AppletCaller(grant: "connection 1"))
+
+    for target in [CaptureTarget.tab, .pane] {
+      let result = captureNow(applet, CaptureRequest(target: target, caller: program, scale: 2))
+
+      XCTAssertEqual(result?.errorValue?.reason, .outsideTabScope, "\(target)")
+      XCTAssertNil(captureNow(applet, CaptureRequest(target: target, scale: 2))?.errorValue)
+    }
+  }
 }

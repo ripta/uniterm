@@ -67,6 +67,11 @@ public final class ControlDispatcher {
 
   public typealias Reply = @MainActor (Result<JSONValue, AppletCommandError>) -> Void
 
+  /// Takes a reply that may carry bytes beside its fields. A caller that reads bytes as bytes,
+  /// such as a script, uses this. `Reply` receives the same answer with each byte field as a base64
+  /// string.
+  public typealias Answer = @MainActor (Result<AppletReply, AppletCommandError>) -> Void
+
   /// Runs `body` on a later main-thread turn. Tests replace it to step the queue by hand.
   public typealias Scheduler = @MainActor (@escaping @MainActor () -> Void) -> Void
 
@@ -78,19 +83,24 @@ public final class ControlDispatcher {
     let caller: @MainActor () -> CommandCaller
     let tab: AppletTabID?
     let authority: Authority
-    let reply: Reply
+    let reply: Answer
   }
 
   private struct PendingEntry {
     weak var applet: (any AppletCommandHandling)?
     let reply: PendingReply
     let authority: Authority
-    let answer: Reply
+    let answer: Answer
+    let caller: AppletCaller?
   }
 
   public let maximumQueued: Int
   public let deliveriesPerTurn: Int
   public let maximumPending: Int
+
+  /// The most pending replies one grant may hold, so a caller that waits on many tabs cannot fill
+  /// the window's room and starve every other caller.
+  public let maximumPendingPerCaller: Int
 
   /// Called when an applet breaks the contract, such as a pending reply from a command that may
   /// not wait. The default stops a debug build, since it is the applet's bug. Tests replace it.
@@ -105,11 +115,13 @@ public final class ControlDispatcher {
 
   public init(
     maximumQueued: Int = 256, deliveriesPerTurn: Int = 32, maximumPending: Int = 64,
+    maximumPendingPerCaller: Int = 16,
     schedule: @escaping Scheduler = ControlDispatcher.nextMainTurn
   ) {
     self.maximumQueued = maximumQueued
     self.deliveriesPerTurn = deliveriesPerTurn
     self.maximumPending = maximumPending
+    self.maximumPendingPerCaller = maximumPendingPerCaller
     self.schedule = schedule
   }
 
@@ -143,6 +155,18 @@ public final class ControlDispatcher {
     _ submission: AppletCommandSubmission, to applet: any Applet, authority: @escaping Authority,
     reads: CommandReads = .none, caller: @escaping @MainActor () -> CommandCaller = { .none },
     tab: AppletTabID? = nil, reply: @escaping Reply
+  ) {
+    submitCarryingBytes(
+      submission, to: applet, authority: authority, reads: reads, caller: caller, tab: tab,
+      answer: { result in reply(result.map(\.flattened)) })
+  }
+
+  /// Like `submit`, for a caller that reads a reply's bytes
+  /// as bytes.
+  public func submitCarryingBytes(
+    _ submission: AppletCommandSubmission, to applet: any Applet, authority: @escaping Authority,
+    reads: CommandReads = .none, caller: @escaping @MainActor () -> CommandCaller = { .none },
+    tab: AppletTabID? = nil, answer reply: @escaping Answer
   ) {
     switch check(submission, for: applet, authority: authority, reads: reads, caller: caller()) {
     case .failure(let error):
@@ -230,6 +254,10 @@ public final class ControlDispatcher {
     }
 
     if let refusal = Self.missingPermission(of: declared, held: caller.permissions) {
+      return .failure(refusal)
+    }
+
+    if let refusal = Self.missingCapability(of: declared, in: handler.capabilities) {
       return .failure(refusal)
     }
 
@@ -346,7 +374,8 @@ public final class ControlDispatcher {
 
     let command = ValidatedAppletCommand(
       name: entry.command.name, arguments: entry.command.arguments, opened: opened,
-      access: access, caller: caller.identity, tab: entry.tab)
+      access: access, caller: caller.identity, tab: entry.tab,
+      permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind)
     let outcome: AppletCommandReply
 
     do {
@@ -358,7 +387,10 @@ public final class ControlDispatcher {
 
     switch outcome {
     case .immediate(let value):
-      entry.reply(.success(value))
+      entry.reply(.success(AppletReply(value)))
+
+    case .immediateWithBytes(let reply):
+      entry.reply(.success(reply))
 
     case .pending(let reply):
       guard applet.commandSchema.command(named: entry.command.name)?.mayWait == true else {
@@ -383,12 +415,27 @@ public final class ControlDispatcher {
   static func missingPermission(
     of command: AppletMessageSchema?, held: Set<AppletCommandPermission>
   ) -> AppletCommandError? {
-    guard let needed = command?.permission, !held.contains(needed) else { return nil }
+    guard let needed = command?.permission, !held.contains(needed),
+      held.isDisjoint(with: command?.alternatePermissions ?? [])
+    else { return nil }
 
     return AppletCommandError(
       .permissionMissing,
       "the \(command?.name ?? "") command needs the \(needed.rawValue) permission. The "
         + "controller must declare it, and the user must have approved it")
+  }
+
+  /// The refusal for a command whose capability the applet's set lacks, or nil. It names the
+  /// capability. Nothing ran. A listed capability that cannot run now is the applet's `failed`.
+  static func missingCapability(
+    of command: AppletMessageSchema?, in set: AppletCapabilitySet
+  ) -> AppletCommandError? {
+    guard let needed = command?.capability, !set.contains(needed) else { return nil }
+
+    return AppletCommandError(
+      .unsupportedCapability,
+      "the \(command?.name ?? "") command needs the \(needed) capability, which this build of the "
+        + "applet does not have")
   }
 
   // MARK: Reads
@@ -428,18 +475,32 @@ public final class ControlDispatcher {
       return
     }
 
+    let caller = entry.caller().identity
+
+    guard pending.values.filter({ $0.caller == caller }).count < maximumPendingPerCaller else {
+      let busy = AppletCommandError(
+        .busy,
+        "this program already has \(maximumPendingPerCaller) commands waiting for a reply. Try "
+          + "again after one answers.")
+
+      reply.cancel(busy)
+      entry.reply(.failure(busy))
+      return
+    }
+
     let id = nextPendingID
 
     nextPendingID += 1
 
     pending[id] = PendingEntry(
-      applet: applet, reply: reply, authority: entry.authority, answer: entry.reply)
+      applet: applet, reply: reply, authority: entry.authority, answer: entry.reply,
+      caller: caller)
 
     reply.attach { [weak self] result in self?.finish(id, with: result) }
   }
 
   /// Answers a pending reply once. A success reaches the caller only if its authority still holds.
-  private func finish(_ id: Int, with result: Result<JSONValue, AppletCommandError>) {
+  private func finish(_ id: Int, with result: Result<AppletReply, AppletCommandError>) {
     guard let entry = pending.removeValue(forKey: id) else { return }
 
     switch result {

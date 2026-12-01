@@ -462,12 +462,18 @@ final class ExecLayoutTests: XCTestCase {
   }
 
   /// Catches a driver whose menus mix it up with another window's driver of the same owner number.
-  /// Each of two windows runs a driver, and both are owner 1. Each driver's pane lists only its
-  /// own window's viewer, under one header, and its viewer's go-to reaches its own driver's pane.
+  /// The window set now issues owner numbers from one counter, so the real path never repeats one.
+  /// The two windows here count alone, which keeps the menus' own rule proved on its own: they key
+  /// a driver by its window too. Each of two windows runs a driver, and both are owner 1. Each
+  /// driver's pane lists only its own window's viewer, under one header, and its viewer's go-to
+  /// reaches its own driver's pane.
   func testTwoWindowsDriversWithOneOwnerNumberNeverMixTheirMenus() async throws {
     let fixture = try makeFixture()
     let first = try fixture.openWindow()
     let second = try fixture.openWindow()
+
+    first.issueDriverOwner = nil
+    second.issueDriverOwner = nil
 
     let one = try await viewerBeside(fixture, first)
     let two = try await viewerBeside(fixture, second)

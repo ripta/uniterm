@@ -275,19 +275,30 @@ final class ControllerDescriptorTests: XCTestCase {
     }
   }
 
-  /// Catches an edition table that drops a kind or starts a kind past 0. Every kind this build
-  /// knows is at edition 0, and a kind it lacks reads as unknown.
-  func testEveryKindIsAtEditionZeroAndAnUnknownKindIsRefused() throws {
+  /// Catches an edition table that drops a kind or moves a kind it should not. Browser read,
+  /// browser script, and browser navigation are at edition 1, since page events joined the first,
+  /// running script joined the second, and page settings joined the third. Pane capture is at
+  /// edition 2, since the capture calls joined it and PDF output and find in page joined it next.
+  /// Browser cookies and browser input are at edition 1, since their commands joined them. Every
+  /// other kind is at edition 0, since none has gained a part yet, and a kind the table lacks reads as unknown.
+  func testEveryKindIsAtItsEditionAndAnUnknownKindIsRefused() throws {
     XCTAssertEqual(ControllerDescriptor.format, 0)
     XCTAssertEqual(
       ControllerPermissionEditions.current.kinds,
       [
         "pane-control", "capability", "clipboard-read", "clipboard-write", "host-launch",
-        "path-read", "browser-navigation", "browser-read", "ask-user",
+        "path-read", "browser-navigation", "browser-read", "browser-script", "browser-input",
+        "browser-cookies", "pane-capture", "ask-user",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
-      XCTAssertEqual(ControllerPermissionEditions.current.edition(of: kind), 0, kind)
+      XCTAssertEqual(
+        ControllerPermissionEditions.current.edition(of: kind),
+        [
+          "browser-read", "browser-script", "browser-navigation", "browser-cookies",
+          "browser-input",
+        ].contains(kind)
+          ? 1 : (kind == "pane-capture" ? 2 : 0), kind)
     }
 
     XCTAssertNil(ControllerPermissionEditions.current.edition(of: "path-reading"))
@@ -326,6 +337,51 @@ final class ControllerDescriptorTests: XCTestCase {
       try ControllerFixtures.descriptor(ControllerFixtures.formatZeroBrowser))
 
     XCTAssertEqual(descriptor.permissions, [.paneControl, .browserNavigation, .browserRead])
+  }
+
+  /// Catches a new kind that does not read from its name alone, one that takes a field or a
+  /// version, or a kind listed twice. A permission that names a version refuses the whole
+  /// descriptor, as UTERM-063 sets for every kind.
+  func testTheBrowserScriptInputCookiesAndCaptureKindsReadFromTheirNameAlone() throws {
+    let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
+
+    func descriptor(_ permissions: String) -> Data {
+      Data(
+        #"{"format": 0, "id": "dev.uniterm.fixture.web", "name": "X", "entry": {"kind": "janet", "path": "main.janet"}, "files": \#(files), "permissions": [\#(permissions)]}"#
+          .utf8)
+    }
+
+    let names = ["browser-script", "browser-input", "browser-cookies", "pane-capture"]
+    let all = names.map { #"{"kind": "\#($0)"}"# }.joined(separator: ",")
+
+    XCTAssertEqual(
+      try ControllerDescriptor.parse(descriptor(all)).permissions,
+      [.browserScript, .browserInput, .browserCookies, .paneCapture])
+
+    for name in names {
+      for extra in [#", "version": 0"#, #", "name": "x""#, #", "directories": ["/a"]"#] {
+        XCTAssertThrowsError(
+          try ControllerDescriptor.parse(descriptor(#"{"kind": "\#(name)"\#(extra)}"#)),
+          "\(name)\(extra)"
+        )
+      }
+
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(descriptor(#"{"kind": "\#(name)"},{"kind": "\#(name)"}"#)),
+        "\(name) twice"
+      ) { error in
+        XCTAssertTrue("\(error)".contains("is listed twice"), "\(error)")
+      }
+
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(descriptor(#"{"kind": "\#(name)", "version": 0}"#))
+      ) { error in
+        XCTAssertTrue("\(error)".contains("names a version"), "\(error)")
+      }
+    }
+
+    XCTAssertEqual(ControllerPermission.paneCapture.kindName, "pane-capture")
+    XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
   }
 
   /// Catches the ask power reading a scope or a name that it silently accepts. It has no scope

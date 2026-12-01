@@ -80,6 +80,16 @@ final class ScriptLintTests: XCTestCase {
           + "(import uniterm)\n(uniterm/ask {:items []})\n(uniterm/ask-confirm \"Sure?\")\n",
         kinds: [], fragments: []),
       Case(
+        name: "a capture is pane control, and a declared pane capture is used by it",
+        source: declaration(["pane-control", "pane-capture"])
+          + "(import uniterm)\n(def shot (uniterm/capture :own-tab))\n"
+          + "(uniterm/read-capture (shot :handle))\n(uniterm/discard-capture (shot :handle))\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a capture with no pane control declared",
+        source: declaration(["pane-capture"]) + "(import uniterm)\n(uniterm/capture :own-tab)\n",
+        kinds: [.undeclaredPower], fragments: ["uniterm/capture needs pane-control"]),
+      Case(
         name: "posting status needs no power",
         source: declaration([]) + "(import uniterm)\n(uniterm/post-status :info \"hi\")\n",
         kinds: [], fragments: []),
@@ -324,6 +334,102 @@ final class ScriptLintTests: XCTestCase {
 
     XCTAssertEqual(idle.map(\.kind), [.unusedPower])
     XCTAssertTrue(idle[0].message.contains("path-read"))
+  }
+
+  // MARK: The browser module
+
+  /// Catches a call of the `uniterm/browser` module that the lint does not count as a sent command.
+  /// Its `capabilities` helper sends a command to a pane, so a file that declares pane control and
+  /// only calls it uses the power, and a file that calls it without declaring pane control needs
+  /// it. Each way to name the module resolves, and a module of another name or an import of
+  /// `uniterm` alone binds no `browser/` prefix.
+  func testTheBrowserModulesHelperCountsAsASentCommand() {
+    let declared = declaration(["pane-control"])
+    let cases = [
+      Case(
+        name: "declared and used",
+        source: declared + "(import uniterm/browser)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/capabilities p)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/capabilities needs pane-control"]),
+      Case(
+        name: "an alias",
+        source: declared + "(import uniterm/browser :as b)\n(b/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a prefix string",
+        source: declared + "(import uniterm/browser :prefix \"web-\")\n(web-capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "use",
+        source: declared + "(use uniterm/browser)\n(capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a string module name",
+        source: declared + "(import \"uniterm/browser\" :as b)\n(b/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the event helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def r (browser/events p t))\n"
+          + "(browser/wait-for r \"navigation-finished\" 1000)\n"
+          + "(browser/each-event r (fn [e] :stop))\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the result and page helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def h (browser/pdf t))\n"
+          + "(browser/await-bytes r h 1000)\n(browser/find-text t \"x\")\n"
+          + "(browser/await-find r h 1000)\n"
+          + "(browser/page-settings t :zoom 2)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the cookie helpers",
+        source: declared
+          + "(import uniterm/browser)\n(def h (browser/get-cookies t \"https://a.test\"))\n"
+          + "(browser/set-cookie t \"https://a.test\" \"n\" \"v\" :http-only true)\n"
+          + "(browser/await-cookies r h 1000)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the input helpers",
+        source: declared
+          + "(import uniterm/browser)\n(browser/click t 1 2)\n(browser/scroll t 1 2 :delta-y 3)\n"
+          + "(browser/press-key t :enter)\n(browser/type-text t \"x\")\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "a page helper, undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/pdf t)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/pdf needs pane-control"]),
+      Case(
+        name: "the event helpers, undeclared",
+        source: "(declare-permissions)\n(import uniterm/browser)\n(browser/wait-for r \"x\" 1)\n",
+        kinds: [.undeclaredPower], fragments: ["browser/wait-for needs pane-control"]),
+      Case(
+        name: "declared and never called",
+        source: declared + "(import uniterm/browser)\n",
+        kinds: [.unusedPower], fragments: ["pane-control but never uses it"]),
+      Case(
+        name: "importing uniterm alone binds no browser prefix",
+        source: "(declare-permissions)\n(import uniterm)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "another module's browser prefix",
+        source: "(declare-permissions)\n(import json :as browser)\n(browser/capabilities p)\n",
+        kinds: [], fragments: []),
+    ]
+
+    for item in cases {
+      let found = findings(item.source)
+
+      XCTAssertEqual(found.map(\.kind), item.kinds, "\(item.name): \(summary(found))")
+
+      for fragment in item.fragments {
+        XCTAssertTrue(
+          found.contains { $0.message.contains(fragment) }, "\(item.name): \(summary(found))")
+      }
+    }
   }
 
   // MARK: Asking

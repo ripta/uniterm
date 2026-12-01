@@ -26,10 +26,26 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// the applet listed.
   public let tab: AppletTabID?
 
+  /// The powers the caller holds as the command is delivered. A power the caller was granted for
+  /// this one command is among them, so an applet must not treat the set as standing.
+  public let permissions: Set<AppletCommandPermission>
+
+  /// The powers the caller holds for its whole run. See `CommandCaller.standing`.
+  public let standing: Set<AppletCommandPermission>
+
+  /// The kind of program that sent the command. A handle made for one kind is refused to the
+  /// other.
+  public let callerKind: AppletCallerKind
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
-    access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil
+    access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
+    permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil,
+    callerKind: AppletCallerKind = .script
   ) {
+    self.callerKind = callerKind
+    self.permissions = permissions
+    self.standing = standing ?? permissions
     self.name = name
     self.arguments = arguments
     self.opened = opened
@@ -56,6 +72,9 @@ public enum AppletCommandReply {
   /// The reply is ready now.
   case immediate(JSONValue)
 
+  /// The reply is ready now, and carries bytes beside its fields.
+  case immediateWithBytes(AppletReply)
+
   /// The reply comes later, through the pending reply the applet holds. See `PendingReply`.
   case pending(PendingReply)
 }
@@ -79,15 +98,21 @@ public final class PendingReply {
 
   public private(set) var isSettled = false
 
-  private var sink: (@MainActor (Result<JSONValue, AppletCommandError>) -> Void)?
-  private var early: Result<JSONValue, AppletCommandError>?
+  private var sink: (@MainActor (Result<AppletReply, AppletCommandError>) -> Void)?
+  private var early: Result<AppletReply, AppletCommandError>?
 
   public init() {}
 
   /// Answers the command. Returns false when the reply was already settled.
   @discardableResult
   public func complete(_ value: JSONValue) -> Bool {
-    settle(.success(value))
+    settle(.success(AppletReply(value)))
+  }
+
+  /// Answers the command with a reply that carries bytes. Returns false when already settled.
+  @discardableResult
+  public func complete(_ reply: AppletReply) -> Bool {
+    settle(.success(reply))
   }
 
   /// Fails the command, which means nothing ran. Returns false when the reply was already settled.
@@ -98,7 +123,7 @@ public final class PendingReply {
 
   /// Joins the reply to its caller. An applet that settled before this point, inside `perform`,
   /// has its answer delivered now.
-  func attach(_ sink: @escaping @MainActor (Result<JSONValue, AppletCommandError>) -> Void) {
+  func attach(_ sink: @escaping @MainActor (Result<AppletReply, AppletCommandError>) -> Void) {
     self.sink = sink
 
     if let early {
@@ -118,7 +143,7 @@ public final class PendingReply {
   }
 
   @discardableResult
-  private func settle(_ result: Result<JSONValue, AppletCommandError>) -> Bool {
+  private func settle(_ result: Result<AppletReply, AppletCommandError>) -> Bool {
     guard !isSettled else { return false }
 
     isSettled = true
@@ -133,6 +158,29 @@ public final class PendingReply {
 
     return true
   }
+}
+
+/// What an applet can do in this build, by name. The applet computes it once, at startup, from
+/// what it knows without asking anything that can wait. A name is namespaced by applet type and
+/// named for a feature. Names are append-only: one never changes meaning.
+public struct AppletCapabilitySet: Sendable, Equatable {
+  public let names: Set<String>
+
+  public init(_ names: Set<String>) {
+    self.names = names
+  }
+
+  public func contains(_ name: String) -> Bool { names.contains(name) }
+
+  /// The set as a capabilities reply carries it: a record keyed by capability, each value true.
+  /// Only record keys reach a script as keywords, so a list of names would arrive as strings.
+  public var reply: JSONValue {
+    .object([
+      "available": .object(Dictionary(uniqueKeysWithValues: names.map { ($0, .bool(true)) }))
+    ])
+  }
+
+  public static let none = AppletCapabilitySet([])
 }
 
 /// The applet contract's command and event hook. An applet that adopts it publishes its command
@@ -152,6 +200,15 @@ public protocol AppletCommandHandling: Applet {
 
   /// Where the applet emits its events. The applet owns it, and closes it when it closes.
   var events: AppletEventOutlet { get }
+
+  /// What this build of the applet can do. A command that declares a capability the set lacks is
+  /// refused before the applet sees it. An applet that declares no capability on any command needs
+  /// no set.
+  var capabilities: AppletCapabilitySet { get }
+}
+
+extension AppletCommandHandling {
+  public var capabilities: AppletCapabilitySet { .none }
 }
 
 /// Takes the events an applet emits. An attached exec driver is the only sink, since remote

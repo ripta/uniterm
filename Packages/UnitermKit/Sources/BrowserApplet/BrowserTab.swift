@@ -50,7 +50,10 @@ protocol BrowserTabDelegate: AnyObject {
   func tabNeedsDownloadQuestion(_ tab: BrowserTab)
 
   /// A page raised an alert, a confirmation, or a prompt. The applet owns the answer.
-  func tab(_ tab: BrowserTab, present dialog: PageDialog)
+  ///
+  /// Answers whether the applet holds the dialog for an answer. False means the dialog was answered
+  /// at once, because the applet held too many.
+  func tab(_ tab: BrowserTab, present dialog: PageDialog) -> Bool
 
   /// The tab's unsent-input mark changed, so what a close would lose changed.
   func tabUnsentInputDidChange(_ tab: BrowserTab)
@@ -67,6 +70,13 @@ protocol BrowserTabDelegate: AnyObject {
 
   /// Whether the user is looking at the tab: it is selected in a pane that is attached.
   func tabIsViewed(_ tab: BrowserTab) -> Bool
+
+  /// A document loaded in a tab a controller's script touched, or while one of its injections was
+  /// active. The host names the site the run may have registered a worker on.
+  func tab(_ tab: BrowserTab, scriptedDocumentLoadedFrom host: String)
+
+  /// A page event the tab saw. The applet buffers it when the tab belongs to a controller.
+  func tab(_ tab: BrowserTab, recorded kind: BrowserEventKind, fields: [String: JSONValue])
 
   /// Asks whether to replace a web view that stopped answering while it holds input that was not
   /// sent. The page may only be busy. False when the user declines or cannot be asked.
@@ -166,6 +176,19 @@ final class BrowserTab: NSObject {
   var hasUnsentInput: Bool { unsent.isMarked }
 
   let unsent = UnsentInputTracker()
+
+  /// The one owner of the web view's user-script list.
+  let scripts = TabUserScripts()
+
+  /// The documents the tab's frame reporters named. It records only while a controller owns the
+  /// tab.
+  let frames = BrowserFrameTable()
+  private var frameProxy: FrameReportProxy?
+
+  /// The address of the main-frame load in flight, as the last policy decision saw it. WebKit's
+  /// own `url` still names the page on screen until a load commits.
+  private var pendingMainURL: URL?
+  private var dialogSerial = 0
 
   /// How many dialogs the page has raised since its last load. From the second on, a dialog offers
   /// to stop the rest.
@@ -348,8 +371,10 @@ final class BrowserTab: NSObject {
     let controller = WKUserContentController()
 
     configuration.userContentController = controller
-    unsent.install(in: controller)
-    MediaCaptureScript.install(in: controller)
+    scripts.attach(to: controller)
+    unsent.install(in: controller, scripts: scripts)
+
+    if reportsFrames { installFrameReporter(in: controller) }
     unsent.onChange = { [weak self] in
       guard let self else { return }
 
@@ -370,10 +395,187 @@ final class BrowserTab: NSObject {
       delegate?.tab(self, historyButton: button)
     }
 
+    if !pageSettings.isDefault { pageSettings.apply(to: view) }
+
     observe(view)
 
     return view
   }
+
+  /// The settings a controller gave this tab's page. A web view built while they hold carries them.
+  private(set) var pageSettings = PageSettings.default
+
+  func setPageSettings(_ settings: PageSettings) {
+    pageSettings = settings
+
+    if let current { settings.apply(to: current) }
+  }
+
+  /// Returns the page to the browser's own user agent, size, and media type. It also restores the
+  /// view that is on screen, which a run's end spares when it holds unsent input.
+  func resetPageSettings() {
+    guard !pageSettings.isDefault else { return }
+
+    setPageSettings(.default)
+  }
+
+  func record(_ kind: BrowserEventKind, _ fields: [String: JSONValue] = [:]) {
+    delegate?.tab(self, recorded: kind, fields: fields)
+  }
+
+  /// Whether the tab's web views carry the frame reporter. A tab the user browses never does. A
+  /// tab gets it when a controller first owns it, and keeps it for the rest of its life, since
+  /// WebKit removes a user script only together with every other one. A web view built after a
+  /// content process loss installs it again, and that is the one place the reporter is installed.
+  private(set) var reportsFrames = false
+
+  /// Turns the reporter on. It reports the documents the tab loads from now on, so a document
+  /// already on screen is not announced until it loads again.
+  func startReportingFrames() {
+    guard !reportsFrames else { return }
+
+    reportsFrames = true
+
+    if isMaterialized { installFrameReporter(in: webView.configuration.userContentController) }
+  }
+
+  private func installFrameReporter(in controller: WKUserContentController) {
+    let proxy = FrameReportProxy(table: frames)
+
+    frames.onMainDocument = { [weak self] token in self?.mainDocumentAnnounced(token) }
+
+    frameProxy = proxy
+    FrameReporter.install(in: controller, handler: proxy, scripts: scripts)
+    frames.onAppeared = { [weak self] frame in
+      guard let self else { return }
+
+      var fields: [String: JSONValue] = [
+        "frame": .string(frame.id), "origin": .string(frame.origin), "main": .bool(frame.isMain),
+      ]
+
+      if let parent = frame.parent { fields["parent"] = .string(parent) }
+
+      record(.frameAppeared, fields)
+    }
+  }
+
+  // MARK: Controller script
+
+  /// The main documents a controller's script touched, or that loaded while one of its injections
+  /// was active. A document is identified by the token its reporter made. The set outlives the
+  /// run, since the run-end marker follows the document and a page restored from the back-forward
+  /// cache announces the same token.
+  private(set) var scriptedTokens: Set<String> = []
+
+  /// A script touched a document that has no known token, such as one that loaded before a
+  /// controller owned the tab. It clears when a new document commits.
+  private(set) var scriptedUnidentified = false
+
+  /// Whether a controller's script touched any document of this tab since the tab was last rebuilt,
+  /// including one the tab has left, since the back-forward cache can bring it back with its
+  /// listeners alive.
+  private(set) var scriptedThisRun = false
+
+  /// Whether the document on screen is one a controller's code may still run in.
+  var isScripted: Bool {
+    scriptedUnidentified || (frames.mainToken.map { scriptedTokens.contains($0) } ?? false)
+  }
+
+  /// The most scripted documents a tab remembers. A policy value with no setting.
+  private static let scriptedTokenLimit = 256
+
+  /// Notes that a controller's script touched the main document now on screen.
+  func noteScripted() {
+    scriptedThisRun = true
+
+    guard let token = frames.mainToken else {
+      scriptedUnidentified = true
+      return
+    }
+
+    insertScripted(token)
+  }
+
+  /// Notes that this tab's page was opened by a scripted document, so its document counts too.
+  func noteOpenedByScriptedPage() {
+    inheritsScript = true
+  }
+
+  private func insertScripted(_ token: String) {
+    scriptedThisRun = true
+
+    if scriptedTokens.count >= Self.scriptedTokenLimit, let drop = scriptedTokens.first {
+      scriptedTokens.remove(drop)
+    }
+
+    scriptedTokens.insert(token)
+    delegate?.tabDidChange(self)
+  }
+
+  private func mainDocumentAnnounced(_ token: String) {
+    if inheritsScript || !scripts.injections.isEmpty {
+      inheritsScript = false
+      insertScripted(token)
+      noteScriptedHost()
+    } else if scriptedUnidentified || !scriptedTokens.isEmpty {
+      delegate?.tabDidChange(self)
+    }
+  }
+
+  /// Tells the applet the site a scripted tab now shows, so a worker the run registers there is
+  /// removed at run end.
+  private func noteScriptedHost() {
+    guard isMaterialized, let host = webView.url?.host(percentEncoded: false) else { return }
+
+    delegate?.tab(self, scriptedDocumentLoadedFrom: host)
+  }
+
+  /// Set on a pop-up a scripted page opened. Its first document counts as scripted.
+  private var inheritsScript = false
+
+  /// Forgets what was scripted, as when a rebuild ended every document.
+  private func clearScripted() {
+    scriptedThisRun = false
+    scriptedTokens = []
+    scriptedUnidentified = false
+  }
+
+  /// Runs a controller's script and hands the page's answer to `completion`. The body is wrapped,
+  /// so the frame check and the result copy run in the page's own call.
+  func runScript(
+    body: String, arguments: [String: Any], in frame: WKFrameInfo?, world: ScriptWorld,
+    completion: @escaping @MainActor (Result<Any, any Error>) -> Void
+  ) {
+    noteScripted()
+
+    webView.callAsyncJavaScript(
+      body, arguments: arguments, in: frame, in: world.contentWorld,
+      completionHandler: { result in completion(result) })
+  }
+
+  /// Drops the web view and builds a new one at the page's history, as recovery from a lost content
+  /// process does, with no content-process-terminated event, since nothing was lost. The old
+  /// view's process ends first and the old view leaves the window before any open dialog hears its
+  /// answer, so no page code resumes. The tab loads the current entry anew when the user is looking
+  /// at it, and otherwise when it is next shown.
+  func rebuildAfterRun() {
+    guard !isClosed else { return }
+
+    endHungProcess()
+    scripts.removeInjections()
+    clearScripted()
+
+    let hadFocus = current.map { Self.holdsFocus($0) } ?? false
+    let viewed = delegate?.tabIsViewed(self) == true
+
+    replaceWebView()
+    delegate?.tab(self, didLoseContentWithFocus: hadFocus, recovering: viewed)
+
+    if viewed { _ = reload() }
+  }
+
+  /// Whether the page on screen came from a form post, which a rebuild never resends.
+  var showsPostResult: Bool { gate.cameFromForm }
 
   /// The user chose a new-tab item from the context menu.
   func noteUserWindowRequest() {
@@ -597,6 +799,8 @@ final class BrowserTab: NSObject {
 
     unsent.onChange = nil
     unsent.remove()
+    frames.reset()
+    frames.onAppeared = nil
 
     guard isMaterialized else { return }
 
@@ -638,6 +842,7 @@ final class BrowserTab: NSObject {
     gate.cancelPending()
     unsent.clear()
     unsent.remove()
+    frames.reset()
 
     let old = current
 
@@ -730,6 +935,8 @@ final class BrowserTab: NSObject {
 
   /// Replaces the web view, then tells the applet. `hadFocus` is read before the old view leaves.
   private func lose(recovering: Bool) {
+    record(.contentProcessTerminated)
+
     let hadFocus = current.map { Self.holdsFocus($0) } ?? false
 
     replaceWebView()
@@ -799,6 +1006,10 @@ final class BrowserTab: NSObject {
   }
 
   private func committed() {
+    scriptedUnidentified = false
+
+    if scriptedThisRun || !scripts.injections.isEmpty { noteScriptedHost() }
+
     userNavigation.end()
     historyChanged()
     loadState = loadState.withoutError()
@@ -817,6 +1028,22 @@ final class BrowserTab: NSObject {
 
     record.url = stored
     record.title = BrowserDescription.boundedTitle(webView.title)
+  }
+
+  /// Every failed load is an event, including one the user's own action cancelled, since a script
+  /// waiting on the load must hear that it ended.
+  private func recordFailure(_ error: any Error, for url: URL?) {
+    let failure = error as NSError
+    let failing = failure.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+    var fields = BrowserEventFields.address(
+      (failing ?? url ?? pendingMainURL)?.absoluteString ?? "")
+
+    fields["code"] = .number(Double(failure.code))
+    fields["message"] = .string(
+      BrowserEventFields.cut(failure.localizedDescription, to: BrowserEventLimits.failureBytes).text
+    )
+
+    record(.navigationFailed, fields)
   }
 
   /// `isProvisional` is true for a load that failed before the page committed. Only those can put
@@ -896,6 +1123,8 @@ extension BrowserTab: WKNavigationDelegate {
     }
 
     let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+
+    if isMainFrame { pendingMainURL = url }
 
     // WebKit reports a script's click as a followed link, so only a real mouse-up seen in the view
     // makes a link the user's. Every link decision takes the note, whatever it loads, so a click
@@ -1231,6 +1460,9 @@ extension BrowserTab: WKNavigationDelegate {
 
     userNavigation.started()
     endHandOff()
+    record(
+      .navigationStarted,
+      BrowserEventFields.address((pendingMainURL ?? webView.url)?.absoluteString ?? ""))
 
     guard let page = errorPage else { return }
 
@@ -1241,17 +1473,26 @@ extension BrowserTab: WKNavigationDelegate {
     delegate?.tabDidChange(self)
   }
 
+  func webView(
+    _ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!
+  ) {
+    hangRecovery.sawLife()
+    record(.serverRedirect, BrowserEventFields.address(pendingMainURL?.absoluteString ?? ""))
+  }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     hangRecovery.sawLife()
 
     gate.intent = nil
     committed()
     stateChanged()
+    record(.navigationCommitted, BrowserEventFields.address(webView.url?.absoluteString ?? ""))
   }
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     hangRecovery.sawLife()
     historyChanged()
+    record(.navigationFinished, BrowserEventFields.address(webView.url?.absoluteString ?? ""))
   }
 
   /// A page's content process ended, by a crash or because the system reclaimed its memory. The tab
@@ -1272,6 +1513,7 @@ extension BrowserTab: WKNavigationDelegate {
     userNavigation.end()
 
     gate.intent = nil
+    recordFailure(error, for: nil)
     report(error, for: nil, isProvisional: true)
   }
 
@@ -1283,6 +1525,7 @@ extension BrowserTab: WKNavigationDelegate {
     userNavigation.end()
 
     gate.intent = nil
+    recordFailure(error, for: webView.url)
     report(error, for: webView.url)
   }
 }
@@ -1381,8 +1624,15 @@ extension BrowserTab: WKUIDelegate {
       return
     }
 
+    dialogSerial += 1
+
+    let eventID = "d\(dialogSerial)"
+
+    dialog.eventID = eventID
+
     guard !dialogsStopped else {
       dialog.answer(.dismissed)
+      recordDialog(dialog, id: eventID, answered: true)
 
       if !warnedAboutDialogs {
         warnedAboutDialogs = true
@@ -1396,7 +1646,25 @@ extension BrowserTab: WKUIDelegate {
     }
 
     dialogsThisLoad += 1
-    delegate.tab(self, present: dialog)
+
+    let held = delegate.tab(self, present: dialog)
+
+    recordDialog(dialog, id: eventID, answered: !held)
+  }
+
+  /// Tells a controller that a dialog opened. A dialog the browser dismissed at once, over the
+  /// held limit or after the user stopped the page's dialogs, says so, and answering it is an
+  /// error.
+  private func recordDialog(_ dialog: PageDialog, id: String, answered: Bool) {
+    let cut = BrowserEventFields.cut(dialog.message, to: BrowserEventLimits.messageBytes)
+
+    record(
+      .dialogOpened,
+      [
+        "dialog": .string(id), "type": .string(dialog.kind.eventName),
+        "message": .string(cut.text), "message-truncated": .bool(cut.wasCut),
+        "answered": .bool(answered),
+      ])
   }
 }
 

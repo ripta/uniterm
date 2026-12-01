@@ -97,8 +97,22 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// badge until the requester's form resolves.
   var askers: [String: NodeID] = [:]
 
-  /// The last owner ID given to a driver run in this window. Each run that starts takes the next.
+  /// The last owner ID this window gave a driver run itself, when it has no window set to issue them.
   var lastDriverOwner: UInt64 = 0
+
+  /// Issues the number of a driver run's owner. The window set gives every window one counter, so
+  /// no two drivers app-wide share a number, and the grant named after it is unique app-wide. The
+  /// result store's budget sums by grant, so a number two windows both used would make two programs
+  /// spend one cap. A window with no set counts alone.
+  var issueDriverOwner: (@MainActor () -> UInt64)?
+
+  func nextDriverOwner() -> UInt64 {
+    if let issue = issueDriverOwner { return issue() }
+
+    lastDriverOwner += 1
+
+    return lastDriverOwner
+  }
 
   /// The owners whose layout is being prepared now. Each owner has at most one, so a controller
   /// that sends layouts faster than they finish cannot hold more than one layout's applets.
@@ -110,6 +124,30 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The one dispatch every applet command in this window goes through, from a remote caller or
   /// an exec driver. Tests replace it with one they step by hand.
   var dispatcher = ControlDispatcher()
+
+  /// What a grant's results are counted in. The window set gives every window the same budget, so a
+  /// grant's run cap and a tab's handle cap hold across the grant's windows, the window's own
+  /// captures, and its panes' stores.
+  private(set) var resultBudget = ResultBudget()
+
+  /// Counts this window's results in the app's budget, from its capture store to each applet it
+  /// hosts. The window set calls it as it takes the window, before any pane can hold a result.
+  func useResultBudget(_ budget: ResultBudget) {
+    guard budget !== resultBudget else { return }
+
+    resultBudget = budget
+    programCaptures.store.share(budget)
+
+    for entry in hosts.values { entry.applet?.shareResults(budget) }
+  }
+
+  /// The PNGs of the captures programs took in this window, each kept under a handle until it is
+  /// discarded, its grant ends, or its pane closes.
+  lazy var programCaptures = ProgramCaptureHandles(budget: resultBudget)
+
+  /// The panes and grants a capture-failure notice was posted for. A grant posts at most one for a
+  /// pane until it ends.
+  var programCaptureNotices: Set<ProgramCaptureNoticeKey> = []
 
   /// Who may launch which driver. The window set gives every window the same one, so the
   /// Pending Requests panel lists them all.
@@ -592,6 +630,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     applet.host = host
     applet.controlDidChange(paneControls.control(of: pane))
     applet.authorityDidChange(paneAuthority(for: pane, applet: applet))
+    applet.shareResults(resultBudget)
 
     paneArea.paneView(for: pane)?.onControlAction = { [weak self] action in
       self?.runControlAction(action, on: pane)

@@ -91,8 +91,9 @@ fallback. That is the difference between this proposal and the gone-pane case.
 
 Decision: when the focused pane's applet is not of a command's type, choosing the command in the palette runs it in the
 nearest pane of that type in the same window. "Nearest" is one shared function that the palette and the scripts'
-nearest-pane rule both call. It is UTERM-018's metric and tie rule, built by whichever of the two proposals lands first.
-See "Sequencing against UTERM-018". The command never acts in another window. A command whose type matches the focused pane runs there, as today.
+find query's nearest order both call. It is UTERM-018's metric and tie rule, built by whichever of the two proposals
+lands first. See "Sequencing against UTERM-018". The command never acts in another window. A command whose type
+matches the focused pane runs there, as today. Amended 2026-11-29; see Decision Log.
 
 - The palette resolves the target to a pane ID and dispatches by that ID, per ADR-02.
 - Which panes count as candidates: see "Which panes the walk considers".
@@ -102,10 +103,7 @@ See "Sequencing against UTERM-018". The command never acts in another window. A 
 Rationale: the user chose this direction on 2026-11-26. The palette is window-level, and a row labeled with its applet
 type states the target.
 
-**Decided by:** user, 2026-11-26
-**Pending override:** read "the scripts' find query's nearest order" for "the scripts' nearest-pane rule". UTERM-064 M1
-retired `{:nearest}`, and the find query's nearest order calls the same shared function. Recommended by the work-queue
-run (autonomous).
+**Decided by:** user, 2026-11-29
 
 ### Applet command rows name their applet type
 
@@ -158,21 +156,18 @@ Original question: ship on the existing nearest-of-type function, whose ties fol
 lands, or wait for UTERM-018 M1.
 
 Decision: this proposal's M1 builds UTERM-018's shared metric and tie rule, unless UTERM-018 M1 has built them already.
-Whichever of the two lands first builds the function, and the other reuses it. The palette and the scripts' nearest
-rule call it from the start. Scripts' ties change from reading order to UTERM-018's tie rule when it ships.
+Whichever of the two lands first builds the function, and the other reuses it. The palette and the scripts' find
+query's nearest order call it from the start. Amended 2026-11-29; see Decision Log. Scripts' ties change from reading order to UTERM-018's tie rule when it ships.
 
 Rationale: the only option that never ships the pick UTERM-018 rejected. In a flat row [A|B|C] with origin C, every pane
 is two edges away, and reading order picks A over the adjacent B. UTERM-018's tie rule is pure tree topology, tested on
 fixture trees, and needs none of UTERM-018's capability contract or macOS hand-off, so building it here is not
 over-building. Waiting would defer the palette for a reason that is only where the code lives. The change to scripts'
 ties is UTERM-018's accepted change to UTERM-004's tie rule, shipped earlier. It is not a change of meaning under ADR-13
-P1: the script API documents `{:nearest kind}` as the nearest pane the caller may control, with no tie order, and no
-message or reply field changes. (autonomous)
+P1: the script API documents a find query ordered nearest as the nearest pane the caller may control, with no tie
+order, and no message or reply field changes. Amended 2026-11-29; see Decision Log. (autonomous)
 
-**Decided by:** user, 2026-11-26
-**Pending override:** read "the scripts' find query's nearest order" for "the scripts' nearest rule", and "a find query
-ordered nearest" for `{:nearest kind}` in the Rationale. UTERM-064 M1 retired `{:nearest}`. Recommended by the work-queue
-run (autonomous).
+**Decided by:** user, 2026-11-29
 
 ### Whether focus moves to the pane the command ran in
 
@@ -536,6 +531,11 @@ None.
   first, and "Sequencing against UTERM-018", which the user kept at the 2026-11-26 review gate. An earlier edit in this
   run reworded the first decision's clause. It was restored, and each decision now carries a `**Pending override:**`
   line. The user answers them. (autonomous, override pending)
+- 2026-11-29: The user accepted both Pending overrides, and their lines are removed. "A palette command of another
+  applet type runs in the nearest pane of its type" said "the scripts' nearest-pane rule". "Sequencing against
+  UTERM-018" said "the scripts' nearest rule", and its Rationale named `{:nearest kind}`. UTERM-064 M1 retired that
+  target, by the user's choice of 2026-11-26. Both now name the find query's nearest order, which calls the same
+  shared function. The meaning is unchanged.
 
 ## References
 

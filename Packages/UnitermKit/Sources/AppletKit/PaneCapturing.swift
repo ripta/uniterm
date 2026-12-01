@@ -1,4 +1,5 @@
 import AppKit
+import SourceAccess
 
 /// What a screenshot shows of an applet.
 public enum CaptureTarget: Sendable, Equatable {
@@ -37,9 +38,23 @@ public struct CaptureCaller: Sendable, Equatable {
   /// The tab the caller acts for, when it is a program that runs in one of the applet's tabs.
   public let sourceTab: AppletTabID?
 
-  public init(identity: AppletCaller? = nil, sourceTab: AppletTabID? = nil) {
+  /// What the caller may read of the user's files, which is the scope the viewers' replies and
+  /// events use. The user holds no scope, since the user's own capture shows the user's own files.
+  /// A program built with none reads nothing, so a caller that forgets to pass one sees no file.
+  public let access: ReadAccess?
+
+  public init(
+    identity: AppletCaller? = nil, sourceTab: AppletTabID? = nil, access: ReadAccess? = nil
+  ) {
     self.identity = identity
     self.sourceTab = sourceTab
+    self.access = access
+  }
+
+  /// The read scope a capture checks a user's file against, or nil for the user's own command,
+  /// which checks none.
+  public var readAccess: ReadAccess? {
+    identity == nil ? nil : (access ?? ReadAccess.none)
   }
 
   /// The user's own command.
@@ -140,6 +155,27 @@ public enum CaptureReason: String, Sendable, CaseIterable {
   /// The request names a tab that the applet does not have, such as one that closed or one of
   /// another pane.
   case unknownTab = "unknown-tab"
+
+  /// The image would show a file of the user's that the caller's read scope does not hold.
+  case outsideReadScope = "outside-read-scope"
+}
+
+extension CaptureReason {
+  /// True for a reason that is decided from the request and the pane's state before anything is
+  /// drawn: the caller's scope, the tab, or a state the applet did not prove. A program's refusal
+  /// shows nothing to the user. A reason that comes from a capture that ran, such as a time-out or
+  /// a bitmap fault, is a failure, and the user is told of it.
+  public var isRefusal: Bool {
+    switch self {
+    case .unselectedTab, .paneHidden, .windowMinimized, .unsupportedContent, .outsideTabScope,
+      .unknownTab, .outsideReadScope:
+      return true
+
+    case .noContent, .tooLarge, .renderFailed, .timedOut, .cancelled, .pageBlocked,
+      .tilesUnavailable:
+      return false
+    }
+  }
 }
 
 public struct CaptureFailure: Error, Sendable, Equatable {
@@ -165,6 +201,7 @@ public struct CaptureFailure: Error, Sendable, Equatable {
     case .tilesUnavailable: return "the map could not load its tiles."
     case .outsideTabScope: return "the image would show a tab the caller does not own."
     case .unknownTab: return "the pane has no such tab."
+    case .outsideReadScope: return "the image would show a file the caller may not read."
     }
   }
 }
@@ -232,5 +269,16 @@ extension CaptureRequest {
     guard caller.identity != nil else { return nil }
 
     return shown.allSatisfy(scope.contains) ? nil : CaptureFailure(.outsideTabScope)
+  }
+}
+
+extension UserFileSourcing {
+  /// The refusal for a program whose read scope does not hold the pane's user file, or nil. The
+  /// user's own capture and a pane that shows no file of the user's are never refused. It asks the
+  /// predicate the viewers' replies ask, so a capture and a reply agree on what a caller may see.
+  public func readRefusal(for request: CaptureRequest) -> CaptureFailure? {
+    guard let access = request.caller.readAccess else { return nil }
+
+    return access.mayShow(source: userFileSource) ? nil : CaptureFailure(.outsideReadScope)
   }
 }

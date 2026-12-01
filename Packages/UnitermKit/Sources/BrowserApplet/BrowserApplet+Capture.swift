@@ -23,15 +23,37 @@ import AppletKit
 /// stopped in the dialog, and `takeSnapshot` and `createPDF` do not complete until the dialog is
 /// answered. Waiting would run the host's time bound out, and a late image would never be used.
 ///
+/// A program's capture shows only tabs it opened. A tab capture shows the selected tab, and a pane
+/// capture also shows every title in the tab bar, so each of them must be the caller's own. The
+/// scope is asked again when the page lands, since a tab the user opened meanwhile would show its
+/// title in the bar.
+///
 /// The image is composed from what the screen showed when the command ran. The views are drawn
 /// before WebKit starts, so a page that changes while the snapshot runs does not mix two moments.
-extension BrowserApplet: PaneCapturing {
+extension BrowserApplet: PaneCapturing, TabScoping {
   public var capturesFullPage: Bool { true }
+
+  /// The tabs the caller opened. The browser is never a program's source tab, so a source tab adds
+  /// nothing. The user's own command has no scope.
+  public func tabScope(of caller: CaptureCaller) -> Set<AppletTabID> {
+    let all = publishedTabs.all.map(\.id)
+
+    guard let identity = caller.identity else { return Set(all) }
+
+    return Set(all.filter { tabOwners[$0] == identity })
+  }
 
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
     if let refusal = request.refusal(tabs: publishedTabs, takesFullPage: true) {
+      completion(.failure(refusal))
+      return
+    }
+
+    if let refusal = request.scopeRefusal(
+      shown: shownTabs(for: request), scope: tabScope(of: request.caller))
+    {
       completion(.failure(refusal))
       return
     }
@@ -52,7 +74,17 @@ extension BrowserApplet: PaneCapturing {
     let overlays = overlayLayers(scale: request.scale)
 
     if request.target == .fullPage, overlays.isEmpty {
-      webCapture.fullPage(of: web, scale: request.scale) { result in
+      webCapture.fullPage(of: web, scale: request.scale) { [weak self] result in
+        guard let self else {
+          completion(.failure(CaptureFailure(.renderFailed)))
+          return
+        }
+
+        if case .success = result, let refusal = self.landedRefusal(for: request) {
+          completion(.failure(refusal))
+          return
+        }
+
         completion(
           result.map {
             CapturedImage(image: $0.image, scale: request.scale, isClamped: $0.isClamped)
@@ -79,12 +111,22 @@ extension BrowserApplet: PaneCapturing {
       }
     }
 
-    webCapture.viewport(of: web, scale: request.scale) { result in
+    webCapture.viewport(of: web, scale: request.scale) { [weak self] result in
       switch result {
       case .failure(let failure):
         completion(.failure(failure))
 
       case .success(let page):
+        guard let self else {
+          completion(.failure(CaptureFailure(.renderFailed)))
+          return
+        }
+
+        if let refusal = self.landedRefusal(for: request) {
+          completion(.failure(refusal))
+          return
+        }
+
         let layers = base + [.init(image: page, frame: webFrame)] + overlays
 
         completion(
@@ -93,6 +135,19 @@ extension BrowserApplet: PaneCapturing {
           ).map { CapturedImage(image: $0, scale: request.scale) })
       }
     }
+  }
+
+  /// The tabs whose content or title the image shows: the tab named, or the selected one, and for a
+  /// pane every tab, since the whole tab bar is in the image.
+  private func shownTabs(for request: CaptureRequest) -> [AppletTabID] {
+    request.target == .pane
+      ? publishedTabs.all.map(\.id) : [request.tab ?? publishedTabs.selected]
+  }
+
+  /// The refusal for a capture whose scope no longer holds once the page landed, or nil. The tabs
+  /// are read as they are then.
+  private func landedRefusal(for request: CaptureRequest) -> CaptureFailure? {
+    request.scopeRefusal(shown: shownTabs(for: request), scope: tabScope(of: request.caller))
   }
 
   /// The error page, drawn as it shows now. A view that is hidden or empty contributes nothing.

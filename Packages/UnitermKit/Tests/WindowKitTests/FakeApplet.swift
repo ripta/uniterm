@@ -59,6 +59,10 @@ class FakeApplet: Applet {
 
   var selectedTabIndex = 0
 
+  /// Whether a program's scope holds the tab it runs in, as a terminal's does. A plain fake leaves it
+  /// out, so a test can scope a program to others' tabs alone.
+  var scopeIncludesSourceTab = false
+
   /// The grant each tab belongs to, as a browser's tabs do. While any is set, a tab carries the
   /// authority marker of its own grant instead of the one-tab marker.
   var tabOwners: [AppletTabID: AppletCaller] = [:]
@@ -269,6 +273,13 @@ class FakeApplet: Applet {
   /// The grants the host last said can act on the pane. A one-tab fake marks its tab by them, as a
   /// viewer does.
   var authority = PaneAuthority.none
+
+  /// The budget the window gave the applet for the results it keeps under handles.
+  var sharedBudget: ResultBudget?
+
+  func shareResults(_ budget: ResultBudget) {
+    sharedBudget = budget
+  }
 
   func authorityDidChange(_ authority: PaneAuthority) {
     guard authority != self.authority else { return }
@@ -488,12 +499,18 @@ final class WindowEntryView: NSView {
 }
 
 /// Every tab of a fake belongs to whoever asks, until a test gives tabs owners. Then a program's
-/// scope is the tabs it owns, as a browser's is.
+/// scope is the tabs it owns, as a browser's is, plus the tab it runs in when a test turns that on.
 extension FakeApplet: TabScoping {
   func tabScope(of caller: CaptureCaller) -> Set<AppletTabID> {
     guard !tabOwners.isEmpty, let identity = caller.identity else { return Set(tabIDs) }
 
-    return Set(tabOwners.filter { $0.value == identity }.keys)
+    var scope = Set(tabOwners.filter { $0.value == identity }.keys)
+
+    if scopeIncludesSourceTab, let source = caller.sourceTab, tabIDs.contains(source) {
+      scope.insert(source)
+    }
+
+    return scope
   }
 }
 

@@ -307,6 +307,9 @@ public final class ExecDriverChannel: AppletEventSink {
     case .stderrReady:
       recordStderr()
 
+    case .outboundRoom:
+      releaseHeldReads()
+
     case .failed(let failure):
       end(.failed(failure.description))
 
@@ -380,14 +383,18 @@ public final class ExecDriverChannel: AppletEventSink {
         let submission = AppletCommandSubmission(
           appletType: type, schemaVersion: version, name: name, arguments: arguments)
 
-        ask(.command(pane: pane, tab: tab, submission), id: id)
+        holdIfRead(named: name, id: id) { [self] in
+          ask(.command(pane: pane, tab: tab, submission), id: id)
+        }
 
         return
       }
 
-      runOwn(
-        id: id, tab: tab, appletType: type, schemaVersion: version, name: name,
-        arguments: arguments)
+      holdIfRead(named: name, id: id) { [self] in
+        runOwn(
+          id: id, tab: tab, appletType: type, schemaVersion: version, name: name,
+          arguments: arguments)
+      }
 
     case (.connected, .find(let id, let query)):
       ask(.find(query), id: id)
@@ -514,6 +521,9 @@ public final class ExecDriverChannel: AppletEventSink {
 
         return authority()
       },
+      caller: { [paneIdentity] in
+        CommandCaller(identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver)
+      },
       tab: tab,
       reply: { [weak self] result in
         guard let self else { return }
@@ -535,7 +545,80 @@ public final class ExecDriverChannel: AppletEventSink {
     host(request) { [weak self] in self?.answer(id: id, with: $0) }
   }
 
+  // MARK: Held reads
+
+  /// A read waiting for room in the outbound queue, in the order the driver sent it.
+  private struct HeldRead {
+    let id: JSONValue
+    let run: @MainActor () -> Void
+  }
+
+  private var heldReads: [HeldRead] = []
+
+  /// The held ids that were released and have not been answered. Each counts for a full chunk
+  /// against the threshold, since its reply is not queued yet.
+  private var runningReads: Set<String> = []
+
+  /// How many reads wait for room.
+  public var heldReadCount: Int { heldReads.count }
+
+  /// Runs a command at once, unless it is a read of a kept result. Such a read waits until the
+  /// outbound queue has room for its reply, and it resolves its handle when it runs, so a handle
+  /// freed while it waited answers as a freed handle does. A read past the held count is refused
+  /// with `busy`, and the driver stays connected.
+  private func holdIfRead(named name: String, id: JSONValue, run: @escaping @MainActor () -> Void) {
+    guard ExecProtocol.heldCommands.contains(name) else { return run() }
+
+    guard heldReads.count < ExecProtocol.maxHeldReads else {
+      return answer(
+        id: id,
+        with: .failure(
+          AppletCommandError(
+            .busy,
+            "\(ExecProtocol.maxHeldReads) reads already wait for room. Send this one again after "
+              + "reading some replies.")))
+    }
+
+    heldReads.append(HeldRead(id: id, run: run))
+    releaseHeldReads()
+  }
+
+  private func hasRoomForRead() -> Bool {
+    guard let transport else { return false }
+
+    return transport.retainedOutbound + (runningReads.count + 1) * ExecProtocol.heldReadReserve
+      <= ExecProtocol.heldReadThreshold
+  }
+
+  /// Runs held reads in order while the queue has room. When one still waits, the writer is asked to
+  /// say when it next frees room.
+  private func releaseHeldReads() {
+    while isConnected, let next = heldReads.first, hasRoomForRead() {
+      heldReads.removeFirst()
+      runningReads.insert(Self.key(of: next.id))
+      next.run()
+    }
+
+    if isConnected, !heldReads.isEmpty { transport?.requestRoomSignal() }
+  }
+
+  /// Answers every held read with `error` and sends none of them. The window calls it when the run
+  /// that sent them ends, or the user revokes it.
+  public func failHeldReads(_ error: AppletCommandError) {
+    let held = heldReads
+
+    heldReads = []
+
+    for read in held { answer(id: read.id, with: .failure(error)) }
+  }
+
+  private static func key(of id: JSONValue) -> String {
+    (try? String(decoding: JSONEncoder().encode(id), as: UTF8.self)) ?? ""
+  }
+
   private func answer(id: JSONValue, with result: Result<JSONValue, AppletCommandError>) {
+    runningReads.remove(Self.key(of: id))
+
     guard isConnected else { return }
 
     switch result {
@@ -546,6 +629,8 @@ public final class ExecDriverChannel: AppletEventSink {
       transport?.send(
         ExecWire.frame(.error(id: id, code: error.code.rawValue, message: error.message)))
     }
+
+    if !heldReads.isEmpty { releaseHeldReads() }
   }
 
   private func recordStderr() {
@@ -582,6 +667,8 @@ public final class ExecDriverChannel: AppletEventSink {
     guard !isEnded else { return }
 
     phase = .ended(reason)
+    heldReads = []
+    runningReads = []
     stopWatcher?.cancel()
     stopWatcher = nil
     applet?.events.disconnect(self)

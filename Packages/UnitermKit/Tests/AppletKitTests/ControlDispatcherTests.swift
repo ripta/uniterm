@@ -15,10 +15,11 @@ final class ControlDispatcherTests: XCTestCase {
   private var pending: [@MainActor () -> Void] = []
 
   private func dispatcher(
-    perTurn: Int = 32, queued: Int = 256, pendingLimit: Int = 64
+    perTurn: Int = 32, queued: Int = 256, pendingLimit: Int = 64, perCaller: Int = 16
   ) -> ControlDispatcher {
     ControlDispatcher(
-      maximumQueued: queued, deliveriesPerTurn: perTurn, maximumPending: pendingLimit
+      maximumQueued: queued, deliveriesPerTurn: perTurn, maximumPending: pendingLimit,
+      maximumPendingPerCaller: perCaller
     ) { [weak self] body in
       self?.pending.append(body)
     }
@@ -431,6 +432,32 @@ final class ControlDispatcherTests: XCTestCase {
 
     XCTAssertEqual(setup.results.all["a"], .success(.object(["length": .number(2)])))
     XCTAssertEqual(setup.results.all["b"], .success(.object(["length": .number(2)])))
+  }
+
+  /// Catches one caller filling the window's pending room and starving another. A caller past its
+  /// own cap is answered busy with the applet told to drop the wait, and a second caller's wait
+  /// still holds, below the window's cap.
+  func testOneCallerPastItsCapCannotStarveAnother() {
+    let setup = Waiting(
+      dispatch: dispatcher(pendingLimit: 6, perCaller: 2), applet: NotesFixture(), allowed: Flag(),
+      results: Results())
+    let first = AppletCaller(grant: "connection 1")
+    let second = AppletCaller(grant: "connection 2")
+
+    for (tag, caller) in [("a1", first), ("a2", first), ("a3", first), ("b1", second)] {
+      setup.dispatch.submit(
+        submission(
+          "wait-for-notes", .object(["contains": .string("go")]), type: NotesFixture.typeID),
+        to: setup.applet, authority: { nil },
+        caller: { CommandCaller(identity: caller) }, reply: { setup.results.all[tag] = $0 })
+    }
+
+    turn()
+
+    XCTAssertEqual(setup.results.all["a3"]?.failureCode, .busy)
+    XCTAssertNil(setup.results.all["b1"], "the second caller's wait was refused")
+    XCTAssertEqual(setup.dispatch.pendingCount, 3)
+    XCTAssertEqual(setup.applet.cancelledWaits, 1)
   }
 
   /// Catches a dispatcher that is released with callers still waiting, which would leave a

@@ -42,13 +42,19 @@ UTERM-049, and UTERM-062.
 - Every operation that makes or fills a place, in every applet and on every wire, must give the program the place's
   identity. Changing an existing operation's answer lands in place while its wire is at 0, under ADR-13 C1. From
   version 1 it is a new version under ADR-13. Some changes then wait on that wire's version negotiation.
-- Some operations do not meet P1 today. ScriptWire's `send` answers with nothing, and the viewers' commands that show a
-  file do not name a tab.
-- A program has to keep the identities it was given. Listing places does not say who made them, so a program that loses
-  track cannot always tell its own places from the user's.
+- Some operations do not meet P1 today. Until UTERM-062 gives the viewers tabs, the viewers' commands that show a file
+  do not name a tab.
+- A program has to keep the identities it was given. A program that loses track finds its places again with a listing,
+  which says who owns each one.
 - A program learns that a place closed when its next command naming it fails. Nothing tells it sooner.
 - A program's command that names no place has nothing to act on. A program that wants its own place, or a place that
   matches some description, has to find that place's identity first.
+
+## Amendments
+
+- 2026-11-29: Two Consequences no longer held once UTERM-064 shipped, and the user had them updated. ScriptWire's
+  `send` now answers with the identity of the pane and tab it filled. Pane and tab listings now carry each place's
+  owner. The viewers' missing tab identity stays until UTERM-062. No principle changed.
 
 ## Alternatives Considered
 

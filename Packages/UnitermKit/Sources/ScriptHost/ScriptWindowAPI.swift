@@ -4,6 +4,7 @@ import PaneModel
 import QuestionForm
 import ScriptWire
 import SourceAccess
+import StatusKit
 
 /// What a send answers. The reply goes to the script at once. The load settles later, when the
 /// viewer has loaded the file beside what it shows. It returns once the pane shows the file. It
@@ -216,8 +217,28 @@ public protocol ScriptWindowAPI: AnyObject {
     command: String,
     arguments: String, caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    standing: (@MainActor () -> Set<ControllerPermission>)?,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
+
+  /// Captures what a pane or tab shows as a PNG, and answers with a handle once the image is ready.
+  /// The call only reads, so its reply is held. The caller's authority and the powers it holds are
+  /// asked again as the image lands, and a capture that fails either frees its handle. The answer is
+  /// a record of `handle`, `size`, `clamped`, and `scale`.
+  func capture(
+    of target: ScriptCaptureTarget, place: ScriptTarget, caller: ScriptCaller,
+    source: ScriptSourceRequest,
+    access: @escaping @MainActor () -> ReadAccess,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
+  /// One chunk of a capture's PNG, as `data` bytes and the `offset` it starts at. The chunk is
+  /// empty at the end of the image, and a handle not finished answers `pending`.
+  func readCapture(handle: String, offset: UInt64, caller: ScriptCaller) throws -> ScriptValue
+
+  /// Frees a capture's handle. A handle is known to its program only once the capture finished.
+  func discardCapture(handle: String, caller: ScriptCaller) throws -> ScriptValue
 
   /// Lays out the caller's subtree, anchored at a pane the caller may control. The layout is JSON
   /// text. `stillAllowed` runs again before the layout publishes, and a refusal at any step

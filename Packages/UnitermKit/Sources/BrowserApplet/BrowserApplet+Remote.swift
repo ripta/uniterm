@@ -15,10 +15,14 @@ import BrowserModel
 extension BrowserApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
+  public var capabilities: AppletCapabilitySet { services.capabilities }
+
   public func perform(_ command: ValidatedAppletCommand) throws(AppletCommandError)
     -> AppletCommandReply
   {
     guard !closed else { throw AppletCommandError(.notFound, "the pane is closed") }
+
+    eventHub.note(command.caller, standing: command.standing)
 
     switch command.name {
     case "open":
@@ -56,6 +60,60 @@ extension BrowserApplet: AppletCommandHandling {
 
       return .immediate(.object([:]))
 
+    case "capabilities":
+      return .immediate(capabilities.reply)
+
+    case "next-events":
+      return try nextEvents(command)
+
+    case "list-frames":
+      return .immediate(try listFrames(command))
+
+    case "run-script":
+      return try runScript(command)
+
+    case "read-result":
+      return try readResult(command)
+
+    case "discard-result":
+      return try discardResult(command)
+
+    case "answer-dialog":
+      return try answerDialog(command)
+
+    case "pdf":
+      return try pdf(command)
+
+    case "find":
+      return try find(command)
+
+    case "set-page-settings":
+      return try setPageSettings(command)
+
+    case "get-cookies":
+      return try getCookies(command)
+
+    case "set-cookie":
+      return try setCookie(command)
+
+    case "click":
+      return try click(command)
+
+    case "scroll":
+      return try scroll(command)
+
+    case "press-key":
+      return try pressKey(command)
+
+    case "type-text":
+      return try typeText(command)
+
+    case "inject-script":
+      return try injectScript(command)
+
+    case "remove-injection":
+      return try removeInjection(command)
+
     case "read":
       let owned = try ownedTab(of: command)
 
@@ -87,6 +145,74 @@ extension BrowserApplet: AppletCommandHandling {
   /// The longest title a reply carries, in characters. A page chose the title.
   private static let replyTitleLimit = 512
 
+  // MARK: Events
+
+  /// A tab's page events past a cursor. With no cursor it answers at once with the newest position,
+  /// so a reader made before an action starts from now. This is the one command that may wait.
+  private func nextEvents(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    let owned = try ownedTab(of: command)
+    let kinds = BrowserEventKind.visible(to: command.permissions)
+
+    guard !kinds.isEmpty else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the next-events command needs a permission that covers an event kind, such as browser read"
+      )
+    }
+
+    var cursor: UInt64?
+
+    if case .number(let number)? = command.arguments["cursor"] { cursor = UInt64(number) }
+
+    var timeout = BrowserEventLimits.defaultWaitMilliseconds
+
+    if case .number(let number)? = command.arguments["timeout-ms"] { timeout = Int(number) }
+
+    return try eventHub.read(tab: owned.id, cursor: cursor, timeout: timeout, kinds: kinds)
+  }
+
+  /// The frames of the page a tab shows now, oldest first, as many as one reply carries.
+  private func listFrames(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> JSONValue
+  {
+    let owned = try ownedTab(of: command)
+
+    guard !BrowserEventKind.visible(to: command.permissions).isDisjoint(with: [.frameAppeared])
+    else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the list-frames command needs a permission that covers frames, such as browser read")
+    }
+
+    var listed: [JSONValue] = []
+    var size = 0
+
+    for frame in owned.frames.live where frame.isMain || frame.parent != nil {
+      var fields: [String: JSONValue] = [
+        "frame": .string(frame.id), "origin": .string(frame.origin), "main": .bool(frame.isMain),
+      ]
+
+      if let parent = frame.parent { fields["parent"] = .string(parent) }
+
+      let weight = BrowserEvent.size(of: fields)
+
+      guard listed.count < Self.listedFrameLimit, size + weight <= Self.listedFrameBytes else {
+        break
+      }
+
+      listed.append(.object(fields))
+      size += weight
+    }
+
+    return .object(["frames": .array(listed)])
+  }
+
+  /// The most frames one list-frames reply names, and the most bytes it counts for.
+  static let listedFrameLimit = 128
+  static let listedFrameBytes = 32 * 1024
+
   // MARK: Opening
 
   private func open(_ command: ValidatedAppletCommand) throws(AppletCommandError) -> JSONValue {
@@ -108,19 +234,23 @@ extension BrowserApplet: AppletCommandHandling {
     }
 
     tabOwners[id] = caller
+
+    // The buffer starts here, so a reader that starts from this cursor sees the load below.
+    let start = eventHub.log(for: id)?.newest ?? 0
+
     refresh()
 
     // The text passed every check in `typedText`, so a false answer is not expected. The caller
     // still gets the reference, since it owns the tab that now exists.
     commit(address: text, in: opened, caller: .program)
 
-    return .object(["tab": .string(id.replyText)])
+    return .object(["tab": .string(id.replyText), "cursor": .number(Double(start))])
   }
 
   // MARK: Checks
 
   /// The tab the command names, when this grant opened it.
-  private func ownedTab(of command: ValidatedAppletCommand) throws(AppletCommandError)
+  func ownedTab(of command: ValidatedAppletCommand) throws(AppletCommandError)
     -> BrowserTab
   {
     let id = try namedTab(of: command)
@@ -214,12 +344,15 @@ extension BrowserApplet: AppletCommandHandling {
   }
 
   public func grantDidEnd(_ caller: AppletCaller) {
+    endRun(of: caller)
+
     for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
 
     refresh()
   }
 
   private func releaseOwnedTabs() {
+    endRun(of: nil)
     tabOwners.removeAll()
     refresh()
   }
@@ -241,10 +374,13 @@ extension BrowserApplet: AppletCommandHandling {
 
   // MARK: Schema
 
-  /// The browser's remote commands, at schema 1.0.
+  /// The browser's remote commands, at schema 0.0.
   ///
-  /// Open and the tab commands need browser navigation, and read needs browser read. Every
-  /// command answers at once. The commands after open act on the tab the command's target names.
+  /// Open and the tab commands need browser navigation, and read needs browser read. The
+  /// capabilities command needs no power and names the pane.
+  ///
+  /// Every command answers at once. The commands after open act on the tab the command's target
+  /// names.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: BrowserDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
@@ -287,6 +423,205 @@ extension BrowserApplet: AppletCommandHandling {
         summary:
           "Answers with the address and title of a tab this controller opened. An address may carry a token.",
         example: .object([:]), requires: .browserRead),
+      AppletMessageSchema(
+        name: "next-events",
+        summary:
+          "Answers with the page events of a tab this controller opened that come after a cursor, the new cursor, and how many events were dropped before they were read. With no cursor it answers at once with the newest position and no events. With one, it answers at once when an event is waiting and otherwise after the timeout. Navigation events carry addresses, which may carry a token.",
+        arguments: AppletObjectSchema([
+          "cursor": .init(.integer(minimum: 0, maximum: 9_007_199_254_740_991), required: false),
+          "timeout-ms": .init(
+            .integer(minimum: 0, maximum: BrowserEventLimits.maximumWaitMilliseconds),
+            required: false),
+        ]),
+        example: .object(["cursor": .number(0), "timeout-ms": .number(5000)]), mayWait: true,
+        requires: .browserRead, orAny: [.browserScript, .paneCapture, .browserCookies],
+        capability: "browser/events"),
+      AppletMessageSchema(
+        name: "list-frames",
+        summary:
+          "Answers with the frames of the page a tab this controller opened shows now, each with its ID, origin, and parent. An origin may name a site the page embeds.",
+        example: .object([:]), requires: .browserRead, orAny: [.browserScript],
+        capability: "browser/frames"),
+      AppletMessageSchema(
+        name: "run-script",
+        summary:
+          "Runs JavaScript in a tab this controller opened, and answers at once with a handle. The page's value or its error is read under the handle with read-result, after a script-finished event names it. The script runs as the body of an async function, so it may await and return, and its named arguments bind as variables. It runs in an isolated controller world unless world is page. It can read and change anything the page shows, signed in as the user. Name a frame by an ID from list-frames to run in it.",
+        arguments: AppletObjectSchema([
+          "source": .init(.string(maxBytes: 16 * 1024)),
+          "arguments": .init(.json(maxBytes: 16 * 1024, maxDepth: 8), required: false),
+          "frame": .init(.string(maxBytes: 32), required: false),
+          "world": .init(.choice(ScriptWorld.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object([
+          "source": .string("return document.title + suffix"),
+          "arguments": .object(["suffix": .string("!")]),
+        ]),
+        requires: .browserScript, capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "read-result",
+        summary:
+          "Reads one chunk of a result kept under a handle, from a byte offset, and answers with the bytes and the offset. A chunk holds at most the ceiling for the caller, and may hold fewer, so the next offset is the offset plus the bytes returned. A result not finished yet answers with pending. A script that raised an error, or whose result was refused, answers with the error. A completed read keeps the result, so a chunk may be read again. A script reads Janet data notation, and an exec driver reads JSON, as base64 in the data field.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "offset": .init(.integer(minimum: 0, maximum: 1 << 40), required: false),
+        ]),
+        example: .object(["handle": .string("h1"), "offset": .number(0)]),
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "discard-result",
+        summary:
+          "Frees the result kept under a handle, which frees a slot of the tab's handle cap.",
+        arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
+        example: .object(["handle": .string("h1")]),
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        capability: "browser/run-script"),
+      AppletMessageSchema(
+        name: "answer-dialog",
+        summary:
+          "Answers an alert, a confirmation, or a prompt that a tab this controller opened raised, by the ID its dialog-opened event carries. Accepting a prompt may carry the text to answer with, and with none it answers with the prompt's own default. The user sees the dialog as well, and the first answer wins, so a dialog the user answered first, or one the browser dismissed at once, answers with an error. A tab that is not selected holds back only the user's view of its dialog.",
+        arguments: AppletObjectSchema([
+          "dialog": .init(.string(maxBytes: 32)),
+          "action": .init(.choice(["accept", "dismiss"])),
+          "text": .init(.string(maxBytes: 4096), required: false),
+        ]),
+        example: .object(["dialog": .string("d1"), "action": .string("accept")]),
+        requires: .browserScript, capability: "browser/dialogs"),
+      AppletMessageSchema(
+        name: "inject-script",
+        summary:
+          "Adds a script to a tab this controller opened, run at document start or end, in the main frame or in every frame, on loads that start after the reply. It lasts until it is removed, the run ends, or the grant is revoked. It runs in an isolated controller world unless world is page. Answers with an ID for remove-injection.",
+        arguments: AppletObjectSchema([
+          "source": .init(.string(maxBytes: 16 * 1024)),
+          "at": .init(.choice(["start", "end"])),
+          "frames": .init(.choice(["main", "all"])),
+          "world": .init(.choice(ScriptWorld.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object([
+          "source": .string("window.addEventListener('load', function () {})"),
+          "at": .string("start"), "frames": .string("main"),
+        ]),
+        requires: .browserScript, capability: "browser/inject-script"),
+      AppletMessageSchema(
+        name: "remove-injection",
+        summary:
+          "Removes an injection this controller added. It applies to loads that start after the reply. The tab's other scripts stay.",
+        arguments: AppletObjectSchema(["injection": .init(.string(maxBytes: 32))]),
+        example: .object(["injection": .string("i1")]),
+        requires: .browserScript, capability: "browser/inject-script"),
+      AppletMessageSchema(
+        name: "pdf",
+        summary:
+          "Writes the whole page of a tab this controller opened as one PDF page, and answers at once with a handle. The document is read under the handle with read-result, after a capture-finished event names it, as raw bytes in chunks. A page that waits on a dialog of its own is refused, and a result over the per-result or per-run byte cap reads as an error. The PDF shows everything the page shows, signed in as the user.",
+        example: .object([:]), requires: .paneCapture, capability: "browser/pdf"),
+      AppletMessageSchema(
+        name: "find",
+        summary:
+          "Looks for text in the page of a tab this controller opened, and answers at once with a handle. Its result, whether a match was found, is read under the handle with read-result, after a capture-finished event names it. A match is selected in the page and scrolled into view, so find changes what the tab shows. Repeated finds reveal any text the page holds.",
+        arguments: AppletObjectSchema([
+          "text": .init(.string(maxBytes: 1024)),
+          "case-sensitive": .init(.boolean, required: false),
+          "backwards": .init(.boolean, required: false),
+          "wraps": .init(.boolean, required: false),
+        ]),
+        example: .object(["text": .string("needle")]), requires: .paneCapture,
+        capability: "browser/find"),
+      AppletMessageSchema(
+        name: "set-page-settings",
+        summary:
+          "Changes how a tab this controller opened identifies itself and renders: its user agent, its page zoom, and whether it matches print media. Name at least one. An empty user agent restores the browser's own. The settings last until the run ends or the grant is revoked, never reach the saved layout, and apply to loads that start after the reply. Answers with the settings now in force.",
+        arguments: AppletObjectSchema([
+          "user-agent": .init(.string(maxBytes: PageSettings.userAgentBytes), required: false),
+          "zoom": .init(
+            .number(
+              minimum: PageSettings.zoomRange.lowerBound, maximum: PageSettings.zoomRange.upperBound
+            ),
+            required: false),
+          "print-media": .init(.boolean, required: false),
+        ]),
+        example: .object(["zoom": .number(1.5)]), requires: .browserNavigation,
+        capability: "browser/page-settings"),
+      AppletMessageSchema(
+        name: "get-cookies",
+        summary:
+          "Reads the cookies an origin sees, HttpOnly ones included, and answers at once with a handle. The origin must be one a tab this controller opened has loaded. Any other origin is refused. The list is read under the handle with read-result, after a cookies-finished event names it, as an array of cookies with their name, value, domain, host-only flag, path, secure and http-only flags, same-site policy, and expiry, which is null for a session cookie. A cookie shows when its domain matches the origin's host and a secure cookie meets an https origin. A path is not matched. The values are session cookies and work outside uniterm.",
+        arguments: AppletObjectSchema(["origin": .init(.string(maxBytes: 2048))]),
+        example: .object(["origin": .string("https://example.com")]),
+        requires: .browserCookies, capability: "browser/cookie-store"),
+      AppletMessageSchema(
+        name: "set-cookie",
+        summary:
+          "Writes one cookie for an origin a tab this controller opened has loaded, and answers at once with a handle. Any other origin is refused. The cookie belongs to the origin's host alone, and is never sent to its subdomains or siblings. A domain argument is refused, even the host's own, since a cookie with a domain would reach hosts the controller's tabs have not loaded. A secure cookie needs an https origin. The path is / unless given. With no expires the cookie lasts until the browser quits, and an expires in the past is refused, since an expired cookie would not remove the one the store holds. The platform cuts a life past about 400 days down to 400. The cookie goes into the browser's own store, so it stays after the run ends and the browser's tabs send it. The handle's result is the cookie as written, read with read-result after a cookies-finished event names it.",
+        arguments: AppletObjectSchema([
+          "origin": .init(.string(maxBytes: 2048)),
+          "name": .init(.string(maxBytes: CookieRules.nameBytes)),
+          "value": .init(.string(maxBytes: CookieRules.valueBytes)),
+          "domain": .init(.string(maxBytes: CookieRules.domainBytes), required: false),
+          "path": .init(.string(maxBytes: CookieRules.pathBytes), required: false),
+          "secure": .init(.boolean, required: false),
+          "http-only": .init(.boolean, required: false),
+          "same-site": .init(.choice(["lax", "strict"]), required: false),
+          "expires": .init(
+            .number(minimum: 0, maximum: 253_402_300_799), required: false),
+        ]),
+        example: .object([
+          "origin": .string("https://example.com"), "name": .string("theme"),
+          "value": .string("dark"),
+        ]),
+        requires: .browserCookies, capability: "browser/cookie-store"),
+      AppletMessageSchema(
+        name: "click",
+        summary:
+          "Clicks a point of the page of a tab this controller opened, as the user's click does, and answers at once. The point is in points from the top-left corner of the page, and must lie inside it. The click moves keyboard focus to the tab, and the page sees trusted mouse events with user activation. A count of 2 or 3 is a double or triple click. The tab must be the selected one. A page may open a pop-up, write the clipboard, enter fullscreen, or play sound for a click, and a link or a download the click starts goes through the same gates as the user's.",
+        arguments: AppletObjectSchema([
+          "x": .init(.number(minimum: 0, maximum: 100_000)),
+          "y": .init(.number(minimum: 0, maximum: 100_000)),
+          "count": .init(
+            .integer(minimum: 1, maximum: TrustedInput.maximumClicks), required: false),
+        ]),
+        example: .object(["x": .number(120), "y": .number(80)]), requires: .browserInput,
+        capability: "browser/pointer-input"),
+      AppletMessageSchema(
+        name: "scroll",
+        summary:
+          "Scrolls the page of a tab this controller opened with a scroll wheel at a point, as the user's wheel does, and answers at once. The deltas are in points, and a positive delta-y scrolls down and a positive delta-x scrolls right. The tab must be the selected one. The scroll moves keyboard focus to the tab, and the page sees a trusted wheel event. A scroll sent before the page's first frame has been committed may be dropped by WebKit with no sign, and the reply still says it was sent.",
+        arguments: AppletObjectSchema([
+          "x": .init(.number(minimum: 0, maximum: 100_000)),
+          "y": .init(.number(minimum: 0, maximum: 100_000)),
+          "delta-x": .init(
+            .number(minimum: -TrustedInput.maximumScroll, maximum: TrustedInput.maximumScroll),
+            required: false),
+          "delta-y": .init(
+            .number(minimum: -TrustedInput.maximumScroll, maximum: TrustedInput.maximumScroll),
+            required: false),
+        ]),
+        example: .object(["x": .number(120), "y": .number(80), "delta-y": .number(400)]),
+        requires: .browserInput, capability: "browser/pointer-input"),
+      AppletMessageSchema(
+        name: "press-key",
+        summary:
+          "Presses and releases one key in a tab this controller opened, as the user's key does, and answers at once. The key is one character or a name: enter, tab, escape, backspace, delete, space, an arrow, home, end, page-up, or page-down. Modifiers are shift, alt, and control. A command key is refused, since a command key is a window or menu key, which no program's input reaches. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. The page sees trusted key events with user activation.",
+        arguments: AppletObjectSchema([
+          "key": .init(.string(maxBytes: 32)),
+          "modifiers": .init(
+            .array(of: .choice(TrustedInput.modifierNames), maxCount: 4), required: false),
+        ]),
+        example: .object(["key": .string("enter")]), requires: .browserInput,
+        capability: "browser/key-input"),
+      AppletMessageSchema(
+        name: "type-text",
+        summary:
+          "Types text into a tab this controller opened, one key press per character, as the user's keys do, and answers at once. A newline is the enter key and a tab is the tab key. The text is at most \(TrustedInput.maximumText) characters. A tab that does not hold keyboard focus takes it first, and when it cannot, nothing is sent. The tab must be the selected one. The page sees trusted key events with user activation, so a form field shows the text as if the user typed it.",
+        arguments: AppletObjectSchema([
+          "text": .init(.string(maxBytes: TrustedInput.maximumText * 16))
+        ]),
+        example: .object(["text": .string("hello")]), requires: .browserInput,
+        capability: "browser/key-input"),
+      AppletMessageSchema(
+        name: "capabilities",
+        summary:
+          "Answers with the capabilities this build of the browser has, as a record keyed by capability name. Needs no permission and takes no arguments. Names the pane.",
+        example: .object([:]), actsOnPane: true),
     ],
     events: [])
 

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-11-29
 
 ## Dependencies
 
@@ -331,6 +331,10 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
 - A capture frame names a pane, by the identity the exec hello and finds return, and no omitted `pane` stands for the
   driver's own. A pane capture (`"of":"pane"`) names a pane and no tab, and one that names a tab is refused by name. A
   content or full-page capture that names no tab is refused by name. Amended 2026-11-28; see Decision Log.
+- A capture from a pane source, which is an exec driver, follows the exec driver's own checks: its per-run capture power,
+  the anchor and the members of its groups as targets, and the tab scope under its group owner. UTERM-054 M5's
+  ScriptWire tests cover a tab source and an external program only, since ScriptWire has no pane source. Amended
+  2026-11-29; see Decision Log.
 - A capture of the anchor needs the capture power, and is refused after Revoke while the driver's own applet commands
   and events keep working
 - A driver holding only the capture power is listed at its anchor, Revoke ends the power, and run start and run end
@@ -455,6 +459,9 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
 - 2026-11-28: Amended M1's capture check. UTERM-064 M1 found no capture frame in the code, so its check that a pane
   capture names a pane and no tab, and that a content or full-page capture names a tab, moved here. A driver's frames
   now name their pane by identity, so the omitted `pane` that named the anchor is gone. (autonomous)
+- 2026-11-29: Amended M1 for UTERM-054 M5. UTERM-054's check "A pane source's capture follows the exec driver's own
+  checks" cannot be tested through ScriptWire, which has no pane source, so it moved here as a new check. It repeats
+  checks this milestone already holds and adds no behavior. (autonomous, work-queue best guess)
 
 ## References
 

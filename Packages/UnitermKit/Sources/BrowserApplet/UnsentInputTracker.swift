@@ -20,6 +20,7 @@ final class UnsentInputTracker {
 
   private var ledger = UnsentInputLedger()
   private weak var controller: WKUserContentController?
+  private weak var scripts: TabUserScripts?
   private var proxy: Proxy?
 
   init() {}
@@ -27,29 +28,29 @@ final class UnsentInputTracker {
   /// Registers the script and the handler on `controller`. A controller takes one handler of a
   /// name in a world, and a second would raise an exception, so every web view gets its own
   /// controller and one install.
-  func install(in controller: WKUserContentController) {
+  func install(in controller: WKUserContentController, scripts: TabUserScripts) {
     guard self.controller == nil else { return }
 
     let proxy = Proxy(tracker: self)
 
     controller.add(proxy, contentWorld: Self.world, name: UnsentInputScript.handlerName)
-    controller.addUserScript(
-      WKUserScript(
-        source: UnsentInputScript.source, injectionTime: .atDocumentStart,
-        forMainFrameOnly: false, in: Self.world))
+    scripts.setUnsentInput(true)
 
     self.controller = controller
+    self.scripts = scripts
     self.proxy = proxy
   }
 
   /// Takes the handler and the script off the controller, so a web view that outlives the tab
-  /// reaches nothing of the tab's.
+  /// reaches nothing of the tab's. The tab's other scripts stay, since the owner of the list
+  /// removes only this one.
   func remove() {
     controller?.removeScriptMessageHandler(
       forName: UnsentInputScript.handlerName, contentWorld: Self.world)
-    controller?.removeAllUserScripts()
+    scripts?.setUnsentInput(false)
 
     controller = nil
+    scripts = nil
     proxy = nil
     ledger.clear()
   }

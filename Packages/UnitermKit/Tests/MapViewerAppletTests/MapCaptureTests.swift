@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import GeoData
 import MapKit
+import SourceAccess
 import Theme
 import XCTest
 
@@ -302,5 +303,108 @@ final class MapCaptureTests: XCTestCase {
     XCTAssertEqual(reason(CaptureRequest(target: .pane, state: .minimized)), .windowMinimized)
     XCTAssertEqual(reason(CaptureRequest(target: .tab, tab: AppletTabID.make())), .unknownTab)
     XCTAssertEqual(reason(CaptureRequest(target: .fullPage)), .unsupportedContent)
+  }
+
+  // MARK: Read scope
+
+  private func pin(_ id: String, _ latitude: Double, _ accent: ThemeToken) -> GeoPin {
+    GeoPin(
+      id: id, coordinate: GeoCoordinate(latitude: latitude, longitude: -122.03), label: id,
+      accent: accent)
+  }
+
+  private func program(reading scope: ReadScope?) -> CaptureCaller {
+    CaptureCaller(
+      identity: AppletCaller(grant: "connection 1"),
+      access: ReadAccess(scope: scope, resolvedDirectories: scope?.resolvedDirectories() ?? [:]))
+  }
+
+  /// A blanked map that shows the user's file with a red pin, and a program's own layer with a blue
+  /// one, each as a live marker view.
+  private func withTwoLayers() async throws -> MapViewerApplet {
+    let applet = shown()
+    let painted = await blankedWithPaint(
+      applet, fill: NSColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1), near: gray)
+    XCTAssertTrue(painted, "the overlay never painted")
+
+    applet.record.path = "/synthetic/user/places.geojson"
+    applet.content.replacePins(
+      layer: .file, pins: [pin("mine", 37.36, .red)], defaultAccent: .green)
+    applet.content.replacePins(
+      layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
+
+    let map = applet.content.mapView
+    let built = await waitFor {
+      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
+
+      return markers.count == 2 && markers.allSatisfy { map.view(for: $0)?.window != nil }
+    }
+
+    try XCTSkipUnless(built, "MapKit built no marker views in the test window")
+
+    return applet
+  }
+
+  /// Catches a capture that shows the user's file to a program that may not read it. The map's region
+  /// is fitted to the file's pins, so any image of the map shows the file's extent. The capture is
+  /// refused before anything is drawn, for the tab and the pane alike. The user's own capture and a
+  /// program whose scope holds the file get both layers, so the check is about the scope.
+  func testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer() async throws {
+    let applet = try await withTwoLayers()
+    let red = ThemePalette.latte[.red]
+    let blue = ThemePalette.latte[.blue]
+    let held = try ReadScope(directories: ["/synthetic/user"])
+    let other = try ReadScope(directories: ["/synthetic/elsewhere"])
+
+    func result(_ caller: CaptureCaller, _ target: CaptureTarget) throws -> CaptureResult {
+      try XCTUnwrap(captureNow(applet, CaptureRequest(target: target, caller: caller, scale: 2)))
+    }
+
+    for target in [CaptureTarget.tab, .pane] {
+      for caller in [program(reading: other), program(reading: nil)] {
+        XCTAssertEqual(
+          try result(caller, target).errorValue?.reason, .outsideReadScope,
+          "\(target) drew a map that shows a file the program may not read")
+      }
+
+      for caller in [CaptureCaller.user, program(reading: held)] {
+        let image = try result(caller, target).get().image
+
+        XCTAssertGreaterThan(count(in: image, near: red), 100, "\(target) lost the file's pin")
+        XCTAssertGreaterThan(count(in: image, near: blue), 100, "\(target) lost the own pin")
+      }
+    }
+  }
+
+  /// Catches a refusal that reaches a map with no file. Its pins are the program's own, so a
+  /// program that reads nothing still gets them.
+  func testAMapWithNoFileStillCapturesAProgramsOwnPins() async throws {
+    let applet = shown()
+    let painted = await blankedWithPaint(
+      applet, fill: NSColor(red: 0.5, green: 0.5, blue: 0.5, alpha: 1), near: gray)
+    XCTAssertTrue(painted, "the overlay never painted")
+
+    applet.content.replacePins(
+      layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
+
+    let map = applet.content.mapView
+    let built = await waitFor {
+      let markers = map.annotations.compactMap { $0 as? MapPinAnnotation }
+
+      return markers.count == 1 && markers.allSatisfy { map.view(for: $0)?.window != nil }
+    }
+
+    try XCTSkipUnless(built, "MapKit built no marker views in the test window")
+
+    let blue = ThemePalette.latte[.blue]
+
+    for target in [CaptureTarget.tab, .pane] {
+      let image = try XCTUnwrap(
+        captureNow(
+          applet, CaptureRequest(target: target, caller: program(reading: nil), scale: 2))
+      ).get().image
+
+      XCTAssertGreaterThan(count(in: image, near: blue), 100, "\(target) lost the program's pin")
+    }
   }
 }

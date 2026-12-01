@@ -27,6 +27,7 @@ allow:
   - prefix: [defaults, read]
   - prefix: [file]
   - prefix: [infocmp]
+  - prefix: [lldb]
   - prefix: [log, show]
   - prefix: [ls]
   - prefix: [lsof]

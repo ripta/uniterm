@@ -91,6 +91,10 @@ public final class MainWindow: NSWindow {
   // MARK: Key route
 
   public override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // A program's synthesized key is never a window key or a menu command. Nothing posts one here,
+    // and this refusal keeps that true if a route ever handed one over.
+    guard !SynthesizedEvents.contains(event) else { return false }
+
     // A focused palette's own keys win over the menu, and they bind nothing while it is closed.
     let controller = windowController as? MainWindowController
 

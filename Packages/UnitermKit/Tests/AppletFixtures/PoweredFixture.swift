@@ -17,7 +17,27 @@ import AppletKit
         AppletMessageSchema(
           name: "look", summary: "Needs browser read and answers with the tab.",
           requires: .browserRead),
+        AppletMessageSchema(
+          name: "either", summary: "Needs browser read or browser script.",
+          requires: .browserRead, orAny: [.browserScript]),
         AppletMessageSchema(name: "free", summary: "Needs no power beyond control."),
+        AppletMessageSchema(
+          name: "script", summary: "Needs browser script.", requires: .browserScript),
+        AppletMessageSchema(
+          name: "input", summary: "Needs browser input.", requires: .browserInput),
+        AppletMessageSchema(
+          name: "cookies", summary: "Needs browser cookies.", requires: .browserCookies),
+        AppletMessageSchema(
+          name: "capture", summary: "Needs pane capture.", requires: .paneCapture),
+        AppletMessageSchema(
+          name: "gated", summary: "Needs a capability the applet may not list.",
+          capability: gatedCapability),
+        AppletMessageSchema(
+          name: "gated-powered", summary: "Needs browser script and a capability.",
+          requires: .browserScript, capability: gatedCapability),
+        AppletMessageSchema(
+          name: "gated-fails", summary: "Needs a listed capability and fails when it runs.",
+          capability: gatedCapability),
         AppletMessageSchema(
           name: "fail", summary: "Refuses with the code it is given.",
           arguments: AppletObjectSchema([
@@ -27,6 +47,12 @@ import AppletKit
       ],
       events: [])
 
+    /// The capability two of the commands need.
+    public nonisolated static let gatedCapability = "fixture/gated"
+
+    /// The capabilities this pane lists. A test turns one off by building the pane without it.
+    public let capabilities: AppletCapabilitySet
+
     /// How many commands reached the applet. A refused command never counts.
     public private(set) var performed = 0
 
@@ -34,7 +60,9 @@ import AppletKit
     public private(set) var lastCaller: AppletCaller?
     public private(set) var lastTab: AppletTabID?
 
-    public init() {
+    public init(capabilities: AppletCapabilitySet = AppletCapabilitySet([gatedCapability])) {
+      self.capabilities = capabilities
+
       super.init(typeID: Self.typeID, title: "Powered fixture", buttonTitle: "Go")
     }
 
@@ -51,6 +79,10 @@ import AppletKit
         let code = AppletCommandError.Code(rawValue: raw)
       {
         throw AppletCommandError(code, "the fixture refused with \(raw)")
+      }
+
+      if command.name == "gated-fails" {
+        throw AppletCommandError(.failed, "the listed capability could not run now")
       }
 
       return .immediate(.object([:]))

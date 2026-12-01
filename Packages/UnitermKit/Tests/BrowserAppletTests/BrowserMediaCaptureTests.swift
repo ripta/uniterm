@@ -115,10 +115,15 @@ final class BrowserMediaCaptureTests: XCTestCase {
     }
   }
 
+  private var keptScripts: [TabUserScripts] = []
+
   private func plainView() -> WKWebView {
     let controller = WKUserContentController()
 
-    MediaCaptureScript.install(in: controller)
+    let scripts = TabUserScripts()
+
+    scripts.attach(to: controller)
+    keptScripts.append(scripts)
 
     let configuration = WKWebViewConfiguration()
 

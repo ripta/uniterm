@@ -63,6 +63,7 @@ enum ScriptAskOutput {
     case .integer(let number): return String(number)
     case .number(let number): return decimal(number)
     case .string(let text): return quoted(text)
+    case .bytes(let data): return quoted(String(decoding: data, as: UTF8.self))
     case .array(let items): return "[" + items.map(json).joined(separator: ",") + "]"
 
     case .record(let fields):
@@ -81,6 +82,7 @@ enum ScriptAskOutput {
     case .integer(let number): return [String(number)]
     case .number(let number): return [decimal(number)]
     case .string(let text): return [text]
+    case .bytes(let data): return [String(decoding: data, as: UTF8.self)]
     case .array(let items): return items.flatMap(lines)
     case .record: return [json(value)]
     }

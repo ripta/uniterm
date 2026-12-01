@@ -38,9 +38,7 @@ extension MainWindowController {
 
     let started = service.begin(
       key, applet: applet, request: request, copies: action == .copy,
-      pendingChanged: { [weak self] pending in
-        self?.paneArea.paneView(for: pane)?.capturePending = pending
-      },
+      pendingChanged: { [weak self] _ in self?.refreshCapturePending(of: pane) },
       finish: { [weak self] outcome, sequence in
         self?.finishScreenshot(
           outcome, sequence: sequence, name: name, action: action, saveRequest: saveRequest)
@@ -54,8 +52,7 @@ extension MainWindowController {
   }
 
   func cancelScreenshot(of pane: NodeID) {
-    commands.screenshots.cancel(
-      ScreenshotService.Key(window: ObjectIdentifier(self), pane: pane))
+    commands.screenshots.cancelAll(window: ObjectIdentifier(self), pane: pane)
   }
 
   private func finishScreenshot(
@@ -65,6 +62,9 @@ extension MainWindowController {
     let service = commands.screenshots
 
     switch outcome {
+    case .ended:
+      return
+
     case .failed(let failure):
       guard failure.reason != .cancelled else { return }
 
@@ -111,7 +111,7 @@ extension MainWindowController {
 
   /// The title a capture is named by: the selected tab's for a tab or full page capture, and the
   /// pane's for a pane capture.
-  private func screenshotName(of applet: any Applet, target: CaptureTarget) -> String {
+  func screenshotName(of applet: any Applet, target: CaptureTarget) -> String {
     guard target != .pane else { return applet.title }
 
     let tabs = applet.publishedTabs
@@ -119,7 +119,7 @@ extension MainWindowController {
     return tabs.all.first { $0.id == tabs.selected }?.title ?? applet.title
   }
 
-  private func screenshotState(of applet: any Applet) -> CaptureViewState {
+  func screenshotState(of applet: any Applet) -> CaptureViewState {
     let view = applet.view
 
     if window?.isMiniaturized == true { return .minimized }

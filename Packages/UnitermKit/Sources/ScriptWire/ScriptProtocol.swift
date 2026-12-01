@@ -409,6 +409,18 @@ extension ByteReader {
   }
 }
 
+/// What a capture shows, as a script names it.
+public enum ScriptCaptureTarget: UInt8, Sendable, Equatable, CaseIterable {
+  /// The selected tab's content alone. The place is a tab identity.
+  case tab = 1
+
+  /// The whole applet view, tab bar included. The place is a pane identity, and no tab.
+  case pane = 2
+
+  /// The whole document of a page. The place is a tab identity.
+  case fullPage = 3
+}
+
 /// A host function call. Each case is one function, named on the wire by a 16-bit code that never
 /// changes meaning. A new function takes a new code and keeps the others.
 public enum ScriptCall: Equatable, Sendable {
@@ -454,6 +466,20 @@ public enum ScriptCall: Equatable, Sendable {
   /// Finds the tabs or panes the caller may name, and answers with their identities.
   case find(ScriptFindQuery)
 
+  /// Captures what a pane or tab shows as a PNG. It only reads, so its reply may come later. The
+  /// reply is a result handle once the image is ready.
+  case capture(of: ScriptCaptureTarget, place: ScriptTarget)
+
+  /// Reads one chunk of a capture's PNG from a byte offset. Reading does not free the handle.
+  case readCapture(handle: String, offset: UInt64)
+
+  /// Frees a capture's handle. A program knows a handle only once its capture finished, so no
+  /// discard names a capture still pending.
+  case discardCapture(handle: String)
+
+  /// The longest result handle a script may name, in UTF-8 bytes.
+  public static let maxHandleBytes = 32
+
   var code: UInt16 {
     switch self {
     case .postStatus: return 1
@@ -470,6 +496,9 @@ public enum ScriptCall: Equatable, Sendable {
     case .waitForm: return 12
     case .discardForm: return 13
     case .find: return 15
+    case .capture: return 16
+    case .readCapture: return 17
+    case .discardCapture: return 18
     }
   }
 
@@ -542,6 +571,17 @@ public enum ScriptCall: Equatable, Sendable {
 
     case .find(let query):
       body.put(find: query)
+
+    case .capture(let target, let place):
+      body.put(target.rawValue)
+      body.put(target: place)
+
+    case .readCapture(let handle, let offset):
+      body.put(string: handle, limit: Self.maxHandleBytes)
+      body.put(id: offset)
+
+    case .discardCapture(let handle):
+      body.put(string: handle, limit: Self.maxHandleBytes)
     }
   }
 
@@ -649,6 +689,22 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 13:
       return .discardForm(form: try reader.id())
+
+    case 16:
+      let targetByte = try reader.u8()
+
+      guard let target = ScriptCaptureTarget(rawValue: targetByte) else {
+        throw ScriptRetiredNames.unknownValue("a capture target", targetByte)
+      }
+
+      return .capture(of: target, place: try reader.target(retired: retired))
+
+    case 17:
+      return .readCapture(
+        handle: try reader.string(limit: maxHandleBytes), offset: try reader.id())
+
+    case 18:
+      return .discardCapture(handle: try reader.string(limit: maxHandleBytes))
 
     default:
       throw retired.refusal(callTag: callTag)

@@ -13,6 +13,12 @@ import AppletKit
 /// the failed-file box are ordinary subviews, so the pane's base image holds them. They are drawn
 /// again only where a marker sits under them, so a marker never covers them.
 ///
+/// A program whose read scope does not hold the map's file is refused with `outsideReadScope`, before
+/// anything is drawn. Leaving out the file's markers, pin list, and failed-file box would not be
+/// enough, since the map's region is fitted to the file's pins after a load. The image would still
+/// show the file's extent. A map with no file, or one the caller may read, captures whole, with the
+/// program's own pins.
+///
 /// A marker that fails to draw fails the capture, since an image without a pin is not the screen.
 ///
 /// A map whose tiles failed to load shows no base map, and an image of it would pass for a plain
@@ -21,7 +27,7 @@ extension MapViewerApplet: PaneCapturing {
   public func capture(
     _ request: CaptureRequest, completion: @escaping @MainActor (CaptureResult) -> Void
   ) {
-    if let refusal = request.refusal(tabs: publishedTabs) {
+    if let refusal = request.refusal(tabs: publishedTabs) ?? readRefusal(for: request) {
       completion(.failure(refusal))
       return
     }
@@ -31,17 +37,19 @@ extension MapViewerApplet: PaneCapturing {
       return
     }
 
-    let isPane = request.target == .pane
-    let root: NSView = isPane ? content : content.mapView
-    let scale = request.scale
+    let root: NSView = request.target == .pane ? content : content.mapView
 
+    completion(draw(request, root: root))
+  }
+
+  private func draw(_ request: CaptureRequest, root: NSView) -> CaptureResult {
+    let isPane = request.target == .pane
+    let scale = request.scale
     let base: CGImage
 
     switch ViewCapture.image(of: root, scale: scale) {
     case .success(let image): base = image
-    case .failure(let failure):
-      completion(.failure(failure))
-      return
+    case .failure(let failure): return .failure(failure)
     }
 
     var layers = [ViewCapture.Layer(image: base, frame: root.bounds)]
@@ -52,24 +60,20 @@ extension MapViewerApplet: PaneCapturing {
       case .success(let image):
         layers.append(.init(image: image, frame: marker.convert(marker.bounds, to: root)))
       case .failure(let failure):
-        completion(.failure(failure))
-        return
+        return .failure(failure)
       }
     }
 
     if isPane {
       switch overlapsOverMarkers(markers, scale: scale) {
       case .success(let found): layers += found
-      case .failure(let failure):
-        completion(.failure(failure))
-        return
+      case .failure(let failure): return .failure(failure)
       }
     }
 
-    completion(
-      ViewCapture.composite(
-        layers, region: root.bounds, parentIsFlipped: root.isFlipped, scale: scale
-      ).map { CapturedImage(image: $0, scale: scale) })
+    return ViewCapture.composite(
+      layers, region: root.bounds, parentIsFlipped: root.isFlipped, scale: scale
+    ).map { CapturedImage(image: $0, scale: scale) }
   }
 
   /// The parts of the place search and the failed-file box that a marker sits under, drawn again so

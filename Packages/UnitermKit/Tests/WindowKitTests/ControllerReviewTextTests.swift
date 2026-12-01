@@ -53,6 +53,167 @@ final class ControllerReviewTextTests: XCTestCase {
       ControllerReviewText.summary(Self.review(requested: [.askUser])).contains("new window"))
   }
 
+  /// Catches a sheet for one power that names another's. Pane control's sheet says nothing of pane
+  /// capture, and browser read's says nothing of browser script.
+  func testTheNewPowersEachAddAnExplanatoryLine() {
+    func text(_ power: ControllerPermission) -> String {
+      ControllerReviewText.summary(Self.review(requested: [power]))
+    }
+
+    XCTAssertFalse(text(.paneControl).contains("Pane capture"))
+    XCTAssertFalse(text(.browserRead).contains("Browser script"))
+  }
+
+  /// Catches an input sheet that hides what the kind sends or what user activation unlocks. It names
+  /// mouse clicks, scrolling, and key presses, and that the page sees them as the user's. It names
+  /// pop-ups, clipboard writes, fullscreen, and sound. It says a click counts as the user's for
+  /// downloads and links to other apps. It says no window or menu key goes out, and
+  /// it never says the kind grants nothing. The kind is at edition 1 and grants commands, so an
+  /// approval made at edition 0 asks again.
+  func testTheBrowserInputSheetNamesTheInputAndWhatUserActivationUnlocks() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
+
+    for word in [
+      "mouse clicks, scrolling, and key presses", "as if you made them", "pop-up windows",
+      "writing to your clipboard", "entering fullscreen", "playing sound", "no window or menu key",
+      "saves the file with no question", "hands the link on as yours would",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 1)
+    XCTAssertTrue(ControllerPermissionEditions.grantingNothing.isEmpty)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserInput, edition: 0), ControllerPermission.browserInput,
+      "an approval at edition 0 is another permission")
+  }
+
+  /// Catches a capture sheet that hides what a capture of the source pane reveals, or what the
+  /// browser's PDF output and find in page add. It says the image shows the output of earlier
+  /// commands in the tab the program runs in. It says a PDF writes the whole page and a find
+  /// searches it, selecting and scrolling to a match, and that searches reveal any text the page
+  /// holds, and that held with browser navigation it shows any site the user is signed in to. The
+  /// kind is at edition 2, so an approval made at edition 0 or 1 asks again, and it
+  /// holds power.
+  func testThePaneCaptureSheetNamesWhatACaptureOfTheSourcePaneReveals() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.paneCapture]))
+
+    for word in ["image", "earlier commands", "Any other tab must be one it opened", "may read"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    for word in [
+      "PDF", "whole page", "search the page", "selects and scrolls", "any text the page",
+      "Held with browser navigation, a capture or a PDF shows any site you are signed in to",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.paneCapture.edition, 2)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("pane-capture"))
+    for older in [0, 1] {
+      XCTAssertNotEqual(
+        ControllerPermission(.paneCapture, edition: older), ControllerPermission.paneCapture,
+        "an approval at edition \(older) is another permission")
+    }
+  }
+
+  /// Catches a cookies sheet that hides what the kind returns or how far it reaches. It says the
+  /// kind returns session cookies, HttpOnly ones included, which work outside uniterm. It says the
+  /// kind reaches every site when held with browser navigation, browser script, or browser input,
+  /// and that a write stays in the browser's store. The kind is at edition 1 and grants a command,
+  /// so an approval made at edition 0 asks again.
+  func testTheBrowserCookiesSheetSaysItReturnsSessionCookiesAndReachesEverySiteWithNavigation() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserCookies]))
+
+    for word in [
+      "session cookies, HttpOnly ones included", "work outside uniterm", "every site",
+      "browser navigation, browser script, or browser input", "stays after the run ends",
+      "changes what your own tabs on that site send, including your sign-in",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserCookies.edition, 1)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("browser-cookies"))
+    XCTAssertNotEqual(
+      ControllerPermission(.browserCookies, edition: 0), ControllerPermission.browserCookies,
+      "an approval at edition 0 is another permission")
+  }
+
+  /// Catches a navigation sheet that hides the page settings it now grants. It names the user
+  /// agent, which every site the tab loads sees, the zoom, and print media. The kind is at edition
+  /// 1, so an approval made at edition 0 asks again.
+  func testTheBrowserNavigationSheetNamesThePageSettingsItNowCovers() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNavigation]))
+
+    for word in ["network access signed in as you", "user agent", "zoom", "print media"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertEqual(ControllerPermission.browserNavigation.edition, 1)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserNavigation, edition: 0), ControllerPermission.browserNavigation,
+      "an approval at edition 0 is another permission")
+  }
+
+  /// Catches a browser script sheet that hides what the kind unlocks. It names running JavaScript
+  /// as the signed-in user, answering dialogs, and the dialog and frame events and the frame list
+  /// that next-events and list-frames give it in place of browser read. It no longer says it grants
+  /// nothing, and the kind is at edition 1, so an approval made at edition 0 asks again.
+  func testTheBrowserScriptSheetNamesTheScriptDialogAndFrameCoverageItUnlocks() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserScript]))
+
+    for word in [
+      "JavaScript", "signed in as you", "dialogs", "dialog's message", "frames",
+      "origins", "page events", "frame list", "no browser read",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
+    XCTAssertFalse(ControllerPermissionEditions.grantingNothing.contains("browser-script"))
+  }
+
+  /// Catches a browser read sheet that names only addresses, so an approval of it looks to cover no
+  /// more than it did before page events and frames joined it. The sheet at edition 1 names what the
+  /// events carry.
+  func testTheBrowserReadSheetNamesTheEventsAndFramesItNowCovers() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserRead]))
+
+    for word in ["loads", "redirects", "failures", "frames", "origins", "token"] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertEqual(ControllerPermission.browserRead.edition, 1)
+  }
+
+  /// Catches a sheet that says nothing is granted for a kind whose power the window still hands out,
+  /// and a kind with a power that the sheet leaves unexplained. The set the window drops and the
+  /// sheets that say so agree.
+  func testTheKindsTheWindowGivesNoPowerAreExactlyTheOnesTheirSheetsSayGrantNothing() {
+    let all = ControllerPermissionEditions.current.kinds
+    let named: [(String, ControllerPermission)] = [
+      ("browser-script", .browserScript), ("browser-input", .browserInput),
+      ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
+      ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
+    ]
+
+    for (kind, permission) in named {
+      XCTAssertTrue(all.contains(kind), kind)
+
+      let says = ControllerReviewText.summary(Self.review(requested: [permission]))
+        .contains("grants nothing")
+
+      XCTAssertEqual(
+        says, ControllerPermissionEditions.grantingNothing.contains(kind), kind)
+    }
+  }
+
   /// Catches a sheet that promises a window to a program that asks for no pane control, which can
   /// open nothing.
   func testTheNewWindowLineAppearsOnlyForPaneControl() {

@@ -265,10 +265,34 @@ extension ControllerPermission {
     case .browserNavigation:
       text =
         "Open and navigate browser tabs, with network access signed in as you, whatever its "
-        + "sandbox allows"
+        + "sandbox allows, and change those tabs' user agent, zoom, and print-media rendering"
 
     case .browserRead:
       text = "Read the addresses and titles of the browser tabs it opened"
+
+    case .browserScript:
+      text =
+        "Run JavaScript in the browser tabs it opened, answer their dialogs, and read and change "
+        + "anything their pages show, signed in as you. It also sees each dialog's message in the "
+        + "page events, and the frames a page embeds, with their origins, in the page events and "
+        + "the frame list, even with no browser read"
+
+    case .browserInput:
+      text =
+        "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
+        + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
+        + "play sound. A click counts as yours for downloads and for links to other apps"
+
+    case .browserCookies:
+      text =
+        "Read and write the cookies of the sites its browser tabs have loaded, session cookies and "
+        + "HttpOnly ones included"
+
+    case .paneCapture:
+      text =
+        "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
+        + "the output of earlier commands, and a file of yours only where it may read that file. "
+        + "Also write a browser tab it opened as a PDF, and find text in it"
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"

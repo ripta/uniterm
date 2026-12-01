@@ -702,6 +702,9 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   is a unit test with a different symptom. The `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
   entry is the nearest wheel failure.
 - Status: unresolved.
+- Seen again: 2026-11-29, in the full local `make test-app` run of 281 tests for the UTERM-070 row review. This time
+  the image half failed, at `ImageViewerUITests.swift:547`: "a scroll of +100 left the center green at 127". UTERM-070
+  M2 had reworked the image viewer's loading, though not its scrolling. Rerun alone on the same tree, it passed.
 
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
@@ -814,7 +817,8 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   unreached process was not logged as an error", and "a refused process was not logged as an error". Each read an
   empty list of log levels. The rerun of the failed jobs, attempt 2, passed this test.
 - Seen before: in full local `make test-package` runs on 2026-11-27 and 2026-11-28, with the same signature. The
-  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them.
+  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them. Again on 2026-11-29, once in a full local run
+  during UTERM-019 M4, with the same empty log read. It passed in the next full run and three times alone.
 - Suspected cause: the same as `20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md`. The unified log
   quarantines the test process for high logging volume and drops its records. The test reads its own process's log
   entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
@@ -917,6 +921,45 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: the test passes alone, three times out of three. Reading the log store under the full suite's load is the
   suspect, not confirmed.
 - Status: unresolved.
+
+### `QuestionsWireUITests.testADeclaredScriptAsksAFormAndReceivesTheAnswer`
+
+- Seen: 2026-11-29, once, in the full local `make test-app` run of 281 tests for the UTERM-070 row review.
+- Evidence: `UnitermUITestCase.swift:297`, "Failed to synthesize event: Timed out while synthesizing event."
+- Checked: passed alone on the same tree. The run's changes do not touch the Questions wire.
+- Status: unresolved.
+
+### UTERM-019 M3 scoped runs with the screen in use (several browser and consent tests)
+
+- Seen: 2026-11-29, in two local scoped runs of `ControllerConsentUITests`, `BrowserRemoteUITests`, `MarkerUITests`,
+  `BrowserUITests`, and `BrowserPageUITests` during the UTERM-019 M3 work-queue run. The first had 5 failures and
+  the second 7, a different set each time.
+- Evidence: Obsidian, WezTerm, Chrome, and Messages were frontmost at many test starts. The messages were input
+  failures: "the page was never requested", a click at an infinite point, a synthesis time-out, and a review that
+  never showed.
+- Checked: every failing test passed alone right after, 17 tests in all.
+- Status: cause found. The screen was in use during the runs.
+
+### `TerminalUITests.testCommandQAsksWhileAProgramRunsAndCancelKeepsTheApp` and `testControlFReachesTheTerminal`
+
+- Seen: 2026-11-29, once each, in the full local `make test-app` run of 282 tests for the UTERM-019 M4-M6 row review.
+- Evidence: `TerminalUITests.swift:155`, "quit never asked", and `TerminalUITests.swift:258`, "the shell never ran
+  the command". Both send a key to a terminal pane. WezTerm was frontmost at each test start, as at every other test
+  start in the run.
+- Checked: both passed alone right after, and the whole `TerminalUITests` class passed, 12 tests. The row changes the
+  main window's key-equivalent route only for synthesized browser events, which a terminal key never is.
+- Status: unresolved. It fails only in the full suite's order.
+
+### `ExecPaneUITests.testWindowShortcutsWorkWhileTheDriverStalls`, quit by outside keys
+
+- Seen: 2026-11-29, twice in a row during the run's final review: once in a scoped run of four classes, once alone.
+- Evidence: the app went from running to "Not Running" mid-flow, with no crash report. The unified log shows a
+  `keyDown` with `source_pid=0` each time, 8 ms and 16 ms before AppKit logged "App termination approved". The test
+  runner's own events carry its pid. So the keys came from the machine's keyboard state, not from XCUI. The log does
+  not name the key.
+- Checked: the uncommitted fixes then in the tree add no termination path, and the first quit came before any driver
+  started. The class then passed whole, 3 tests.
+- Status: cause found. Keys from outside the test quit the app.
 
 ## Fixed
 

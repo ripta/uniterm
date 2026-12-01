@@ -1,8 +1,8 @@
 # UTERM-019: Browser Automation for Controllers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-11
-**Updated:** 2026-11-28
+**Updated:** 2026-11-29
 
 ## Dependencies
 
@@ -47,6 +47,16 @@
   to the same set. Its Risks entry ties capability names to `uniterm/api-version`. Under "Capability names and the
   unavailable error" they are append-only instead, and a failure after an effect is that proposal's to define.
 
+## ADR Deviations
+
+- ADR-14 P15, no carve-out: no bound across calls exists for the commands that claim the user's attention. Browser
+  input is the most direct case. Each `click`, `scroll`, `press-key`, and `type-text` call moves keyboard focus to the
+  controller's tab, so a script that loops one takes the keyboard from the user's pane for the whole run. Opening tabs
+  and the other commands that claim attention have the same gap. Every call is bounded in what it targets and how large
+  it is, and the user's Revoke and the run's end stop a loop, but P15 says a standing grant is not a bound. No bound
+  across calls is built, and none is chosen here, since the shape of one is the user's decision. See
+  `spec/bugs/20261129-controller-commands-have-no-bound-across-calls.md`. The deviation does not block this proposal.
+
 ## Summary
 
 Controller scripts drive their own browser tabs beyond UTERM-005 M8's navigate and read. They run JavaScript, follow
@@ -79,7 +89,7 @@ boundary matters more, not less.
 ### Permissions
 
 Decision: three new typed permissions, separate from M8's browser navigation and browser read and from each other. A
-fourth power, pane capture, is UTERM-054's. Amended 2026-11-28; see Decision Log.
+fourth power, pane capture, is UTERM-054's. Amended 2026-11-29; see Decision Log.
 
 - Browser script covers running JavaScript, injecting scripts, answering page dialogs, and the dialog opened and
   script finished events.
@@ -90,8 +100,11 @@ fourth power, pane capture, is UTERM-054's. Amended 2026-11-28; see Decision Log
 - Navigation and frame events fall under browser read, since they carry URLs. User agent, zoom, and print-media
   emulation fall under browser navigation. A controller approved for either before it grew is asked again. See "Widened
   browser read and browser navigation".
-- Each permission's approval review states its meaning. Browser script says a script can read and change anything the
-  page shows, signed in as the user. Browser cookies says it returns session cookies, including HttpOnly ones.
+- Each permission's approval review states what the build grants, per "Widened browser read and browser navigation".
+  Until the milestone that builds a kind's commands, its review says it grants nothing in that build, and the kind holds
+  no command power. That milestone moves the kind to edition 1 with its full text, and the kind starts to hold power.
+  Browser script then says a script can read and change anything the page shows, signed in as the user. Browser
+  cookies says it returns session cookies, including HttpOnly ones. Amended 2026-11-29; see Decision Log.
 - An approval stored before these permissions existed cannot cover them, per ADR-09.
 
 Rationale: ADR-09 makes each power its own permission, and says one granted power never silently grants another. A
@@ -116,9 +129,14 @@ caller as an error.
 Decision: each controller tab keeps a bounded buffer of page events. A script reads it with a cursor.
 
 - The events are navigation started, committed, finished, and failed, plus server redirect, web content process
-  terminated, dialog opened, and frame appeared, per "Frames".
+  terminated, dialog opened, frame appeared, per "Frames", script finished, per "Commands that wait", capture
+  finished, and cookies finished, per "Large results". Amended 2026-11-29; see Decision Log.
 - A next-events command takes a tab, a cursor, and a timeout. It replies when events past the cursor exist or the
   timeout passes. The reply carries the events, the new cursor, and how many events were dropped since the cursor.
+  With no cursor it answers at once with the buffer's newest position and no events, so a reader starts from now. The
+  reply also names the event kinds the caller may see. Its dropped count covers only kinds the caller may see. The
+  open command answers with the buffer's starting cursor, so a reader can start there and see the load that open
+  began. Amended 2026-11-29; see Decision Log.
 - A full buffer drops its oldest events and counts them. It never grows past its bound, and never blocks the app.
 - The buffer exists only while the tab belongs to the controller. Closing the tab or ending the run discards it.
 - Remote callers still receive no pushed applet events. UTERM-004's "Exec wire format" line stands. This is a reply to
@@ -161,7 +179,10 @@ Rationale: typed arguments rule out injection through string building. Awaiting 
 
 Decision: a script with browser script answers alert, confirm, and prompt dialogs in its tabs.
 
-- A dialog opening appears as a page event. An answer-dialog command accepts, dismisses, or supplies prompt text.
+- A dialog opening appears as a page event. An answer-dialog command accepts, dismisses, or supplies prompt text. A
+  dialog the browser dismissed at once, over the held limit or after the user stopped the page's dialogs, carries
+  `answered`, and answering it is an error. The dialog's card says a controller drives the tab, when the tab's run
+  holds browser script. Amended 2026-11-29; see Decision Log.
 - Waiting for the answer never blocks the main thread, per ADR-08. WebKit's completion handler is held, as
   `PageDialog` already holds it.
 - A tab that is not selected holds back the user's view of its dialogs until it is selected. The script may still
@@ -218,13 +239,27 @@ How a script names a frame for run-script and injection.
 Decision: a frame ID that uniterm assigns to each frame's document. Run-script checks at use that the frame still
 holds that document. Main frame only is the fallback if WebKit cannot target a held frame. (autonomous)
 
-- A document-start script in the controller world runs in every frame and reports in. uniterm keeps the
-  `WKFrameInfo` that WebKit attaches to the message, never a value the page supplies.
+- A document-start script in the controller world runs in every frame of a tab a controller owns, and reports in.
+  uniterm keeps the `WKFrameInfo` that WebKit attaches to the message, never a value the page supplies. A tab the user
+  browses never gets it. A tab gets it when a controller first owns it, so a document already on screen at that
+  moment is not announced until it loads again. Amended 2026-11-29; see Decision Log.
 - The same script makes a random token for its document and keeps it in the controller world, where page script
   cannot read or change it. The report carries the token, and uniterm records it with the ID. Controller code can
   post a report too, but WebKit attributes it to the frame it came from, so it can change only that frame's own token.
+  Each reporter also keeps a secret in its own closure, which no other frame can read. A report that retires a frame
+  or links a child must carry it. Controller code in a same-origin frame can read another frame's token, and the
+  secret stops it from retiring that frame or speaking for it. Amended 2026-11-29; see Decision Log.
 - An ID names one document in one frame. A new document in the same iframe gets a new ID. For a controller-world run,
   the old ID is stale.
+- A subframe's reporter also posts a link nonce, which is not its token, to its parent window. The parent's reporter
+  takes a nonce only from a message whose source is one of the parent's own direct child windows, and reports it under
+  its own token. uniterm joins the two reports. A child may send its parent at most eight nonces. A page can read a
+  nonce, but it cannot make another frame take it, and one child cannot fill the parent's room for the others. A
+  hostile child can still announce itself under its true parent. That names only itself. A subframe whose parent never
+  reports is never announced.
+- A frame leaves the list when its document goes. A document restored from the back-forward cache never reruns the
+  script, so its reporter announces it again on `pageshow`, under a new ID, with the same token. The main frame is
+  announced too, with no parent. Amended 2026-11-29; see Decision Log.
 - A frame-appeared event carries the ID, the frame's origin, and its parent's ID. A list-frames command returns the
   tab's live frames. Both need browser read or browser script, since a script cannot target a frame it
   cannot name.
@@ -299,7 +334,8 @@ command whose WebKit call finishes later returns a handle at once, and its resul
   wait command, and this proposal's M2 reuses it for next-events. A schema entry marks a command that may wait with
   `mayWait`, and dispatch fails a pending reply from any other command. Before a pending reply completes, the
   dispatcher checks the caller's authority again. Revocation, a control change on the pane, run end, and pane close
-  fail it. The dispatcher caps pending replies at 64 per window.
+  fail it. The dispatcher caps pending replies at 64 per window and 16 for one grant, so no caller fills the window's
+  room. Amended 2026-11-29; see Decision Log.
 - Run-script replies at once with a handle. The result goes into a slot for that handle, outside the event buffer, so
   no burst of events can push it out. A script finished event naming the handle enters the buffer. A read-result
   command returns the value or the page's error, in chunks per "Large results". Each tab caps its outstanding runs.
@@ -345,7 +381,8 @@ capability returns a new applet code, `unsupported-capability`, carried on the e
   UTERM-020's to define.
 - The message names the capability. Janet sees `:unsupported`, as it does for a wrong applet type or schema version.
   The script already knows which type and version it sent.
-- Any caller that may command the pane may call the capabilities command. It needs no browser permission.
+- Any caller that may command the pane may call the capabilities command. It needs no browser permission. It names the
+  pane, not a tab, since a script asks before it opens one. Amended 2026-11-29; see Decision Log.
 - Skew: the browser schema is at 0.0, per UTERM-063, so new commands and new reply keys land in place with no bump. An
   older script's message is read with its old meaning or refused by name, never reinterpreted. A script on a build
   without this proposal gets `:bad-argument` from the capabilities command, and nothing runs. The shipped helpers read
@@ -413,6 +450,11 @@ world instead. (autonomous)
 
 - The choice has exactly two values, isolated or page. A script cannot name a world, so it can never reach uniterm's
   own worlds, such as the unsent-input tracker's. The frame reporter runs in the controller world, per "Frames".
+- The page world needs a copier that a document-start script defines, so it is whole only on a document that loaded
+  after the controller owned the tab. On a document that loaded before, a page-world call can return a string, number,
+  boolean, null, or undefined. Any other result is refused, with a message that names the primitive, the isolated
+  world, and a reload as the ways out. The call reads nothing a page can replace. Amended 2026-11-29; see Decision
+  Log.
 - One isolated world serves every controller. A tab belongs to one controller for one live grant, so no two runs
   script the same document.
 
@@ -428,13 +470,19 @@ Original question:
 How many events a tab's buffer keeps, and how much of a URL an event carries. A full URL may carry tokens, which is
 why browser read covers events.
 
-Decision: each tab's buffer is bounded by event count and by bytes, and every event fits one reply. The exact numbers
-are set in M2. (autonomous)
+Decision: each tab's buffer is bounded by event count and by bytes, and every event fits one reply. A tab keeps 256
+events and 128 KiB, a run 512 KiB across its tabs, and a reply carries at most 64 events and 40 KiB. A URL is cut at
+2048 bytes, a dialog message at 1024, a frame origin at 256, and a failure message at 256. A call waits at most 30
+seconds, and 10 seconds when it names no time. Bytes count an event's field text at its worst encoded size, with a
+fixed overhead, so a reply's budget holds for escaped text. A cut falls on a character boundary. (autonomous)
+Amended 2026-11-29; see Decision Log.
 
 - An encoded event always fits one script reply, which holds 63 KiB, with room to spare. A URL over its field cap is
   cut to a prefix and carries a truncated flag. A dialog message has its own cap and flag.
 - A reply carries as many events as fit, and the rest wait for the next read. The cursor always moves forward.
-- The buffer stores only the event kinds the run's permissions cover. Hidden kinds never take its bytes.
+- The buffer stores only the event kinds the run's permissions cover. Hidden kinds never take its bytes. Only a power
+  that stands for the whole run counts. A power the user allowed once for one command starts no record. Amended
+  2026-11-29; see Decision Log.
 - A byte budget per run sits above the per-tab budgets.
 
 Rationale: an event too large for one reply would stop the cursor for good, or would be dropped without a count.
@@ -506,8 +554,9 @@ first. One owner per tab keeps the tab's user-script list. (autonomous)
 
 - Injection returns an ID, and a remove command names it. Each tab caps its injections.
 - One per-tab owner holds the user-script list. It rebuilds the list in a fixed order: uniterm's media-capture,
-  unsent-input, and frame-reporting scripts first, then the controller's injections. Every removal goes through it,
-  since WebKit offers only removal of every script at once.
+  unsent-input, and frame-reporting scripts first, then the controller's injections. The frame-reporting script is in
+  the list once a controller owns the tab. Every removal goes through it, since WebKit offers only removal of every
+  script at once. Amended 2026-11-29; see Decision Log.
 - A web view rebuilt after a content process loss or a hang reinstalls the controller's injections while the run is
   live. After the run ends, a rebuild never reinstalls them. The content process terminated event tells the script a
   rebuild happened.
@@ -593,16 +642,24 @@ Decision: a built-in module, `uniterm/browser`, that follows `uniterm/api-versio
 explicit reader value the script holds. (autonomous)
 
 - `(browser/events pane tab)` returns a reader. It records the buffer's head cursor when it is made, so a script makes
-  it before it navigates or runs a script, and no event between the action and the first read is missed. The reader
+  it before it navigates or runs a script, and no event between the action and the first read is missed. A tab that
+  open has just made has begun loading, so `:cursor` starts the reader at the cursor open answered with. The reader
   takes no version argument and carries none. A changed event shape takes a new event name. The old name is retired and
   refused by name, so an old script never gets a new shape under an old name.
 - `wait-for` takes a reader, an event kind, and a deadline. `each-event` takes a reader, a handler, and a stop rule.
   `await-result` takes a reader, a handle, and a deadline. It waits for the handle's completion event, reads every
-  chunk, and returns the whole value. `capabilities` returns the available set, and reads `:bad-argument` as empty.
+  chunk, and returns the whole value. `await-bytes` does the same for a PDF and returns its bytes with no parsing,
+  and `await-find` for a find. `await-cookies` does it for a cookie read or write. `pdf`, `find-text`,
+  `page-settings`, `get-cookies`, and `set-cookie` send their commands. `capabilities` returns the available set, and
+  reads `:bad-argument` as empty. Amended 2026-11-29; see Decision Log.
 - Events a helper passes over stay queued in the reader. No helper consumes another's events.
 - A dialog opened during any wait goes to an `:on-dialog` handler. With no handler, the helper raises a structured
   error carrying the dialog. A dialog is never skipped.
-- Every wait has a deadline, and loops next-events under its maximum timeout.
+- Every wait has a deadline, and loops next-events under its maximum timeout. A deadline is milliseconds. `wait-for`
+  takes the kind as a string, since an event's kind reaches Janet as one. A failure is a struct of `:kind` and
+  `:message`, with `:timeout`, `:dropped`, `:dialog`, `:hidden-kind`, `:unsupported`, `:capture`, or `:cookies` as the
+  kind. `each-event` stops when its handler returns `:stop`, after the kind named by `:stop-on`, or at its deadline, and
+  returns `:stopped` or `:deadline`. Amended 2026-11-29; see Decision Log.
 - Dropped events are always reported the same way: the helper raises a structured error that carries the dropped
   count, unless the caller passed an `:on-drop` handler. `await-result` checks the result's slot after any drop, since
   the slot outlives the event.
@@ -649,7 +706,10 @@ post-result page count the same from either source.
 - At run start uniterm records which scripted-site data records already hold a service worker registration. At run
   end it removes registrations from sites that had none. A record covers a whole site, so a registration added on
   one host of a site that already had one survives. A registration the user's own tab added during the run is
-  removed too. Changes to other site storage stay, as an accepted risk.
+  removed too. Changes to other site storage stay, as an accepted risk. The scripted sites are the host of every
+  document a scripted tab loads during the run. The end reads the store once and removes exactly the records it read,
+  under a five second bound. A removal that has not finished by then, as one cannot at quit, is logged as not done.
+  Amended 2026-11-29; see Decision Log.
 - The rebuild waits only for an open dialog, since a dialog stops page JavaScript. While it waits, the tab shows the
   marker. Other open questions, such as a download, an external app, or a resend, are answered no by the rebuild, as
   recovery from a content process loss already does.
@@ -672,14 +732,16 @@ descriptor refuses any kind it does not know, so M8 must change it somehow. Rais
 
 Decision: the descriptor's rules live in their owner, UTERM-004 "Verified artifact and run binding". UTERM-063 sets the
 format to 0 and has each permission named by kind alone. UTERM-005 M8 adds browser navigation and browser read by name.
-This proposal's M1 adds the three new names. (addition) Amended 2026-11-28; see Decision Log.
+This proposal's M1 adds the three new names. (addition) Amended 2026-11-29; see Decision Log.
 
 - UTERM-004 holds the name table, the refusal rules, and the edition each approval records. UTERM-063 M1 built them.
 - UTERM-005 M8 adds browser navigation and browser read to the table by name. Its checks require that a descriptor
   naming only those two kinds loads.
-- This proposal's M1 adds browser script, browser input, and browser cookies by name, and moves the editions of browser
-  navigation and browser read. It also adds the pane capture power by name, as `pane-capture`, unless UTERM-054 M5 has
-  added it first. Whichever ships first owns the code, and the other reuses it.
+- This proposal's M1 adds browser script, browser input, and browser cookies by name. It also adds the pane capture
+  power by name, as `pane-capture`, unless UTERM-054 M5 has added it first. Whichever ships first owns the code, and the
+  other reuses it. M2 moves the edition of browser read when it adds events and frames. M4 moves the edition of browser
+  navigation when it adds page settings. UTERM-054 M5 moves the edition of pane capture when it builds capture, and M4
+  moves it again when it adds PDF output and find in page.
 
 Rationale: M8 must change the descriptor, since it refuses any kind it does not know. Pointing accepted M8 at this
 draft's text would let shipped builds read a descriptor no accepted document defines. Writing the rules into UTERM-004,
@@ -704,10 +766,14 @@ text form. Janet callers get Janet data notation, and exec drivers get JSON. (au
   which a ScriptValue string would cut or refuse.
 - Images and PDFs are their raw bytes.
 - `await-result` joins a Janet caller's chunks and reads the text with a parser that requires exactly one complete
-  form. It never calls `eval` or `unmarshal`.
+  form. It never calls `eval` or `unmarshal`. It uses the parser object and checks the parser's state, since core
+  `parse` returns the first form of a longer text. Amended 2026-11-29; see Decision Log.
 - The mapping from a JavaScript value is fixed. Object keys are always strings. JS `null` is `:null` in Janet and
   `null` in JSON, since a Janet struct drops a nil value. NaN and the infinities are the strings `"NaN"`,
-  `"Infinity"`, and `"-Infinity"`. A Date is an ISO 8601 string in UTC.
+  `"Infinity"`, and `"-Infinity"`. A Date is an ISO 8601 string in UTC. `undefined` is `null`, and an object field
+  that holds `undefined`, a function, or a symbol is left out. A lone surrogate is U+FFFD. A function, a symbol, a
+  big integer, a DOM node, and an object that contains itself are refused. Janet's reader drops the sign of a negative
+  zero. Amended 2026-11-29; see Decision Log.
 - The app's serializer enforces the bounds that ScriptValue's limits enforced before: the per-result byte cap, and a
   nesting cap that is the same for both forms. A result past either is refused with a structured error.
 - A handle reads in the form of the caller kind that made it. The byte size, the cap, and the offsets count that form.
@@ -836,11 +902,12 @@ None.
 
 ### M1: Capabilities and permissions
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 
-- A capabilities command returns every capability in this proposal, each reported as available
+- A capabilities command returns every capability this build implements, each reported as available. A name appears
+  only once its command works. Amended 2026-11-29; see Decision Log.
 - The reply comes from startup state, and a test shows it never waits on WebKit
 - A command whose capability is off returns a structured error that names it, and the helper keeps running. The
   test turns a capability off through the applet's capability set, with no test-only switch
@@ -848,22 +915,53 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 - A listed capability that cannot run now returns `failed`, never `unsupported-capability`
 - The shipped helpers read `:bad-argument` from the capabilities command as an empty set
 - The capabilities command needs no browser permission and takes no arguments
-- Browser script, browser input, and browser cookies are typed permissions with review text. The pane capture power
-  joins the descriptor by name with its review text, unless UTERM-054 M5 added it first, and PDF output and find in page
-  need it. Its review text names them from its first edition, so an approval never gains PDF or find later
-- A controller holding only browser read and browser navigation as they were before this proposal grew them gets a
-  structured error from every command in this proposal except capabilities
+- Browser script, browser input, and browser cookies are typed permissions at edition 0, and their review text says
+  this build grants no command for them yet. The pane capture power joins the descriptor by name at edition 0 with the
+  same text, unless UTERM-054 M5 added it first. PDF output and find in page need it. UTERM-054 M5 moves it to edition 1
+  with its capture text, and M4 here moves it to edition 2 with PDF output and find in page. Amended 2026-11-29; see
+  Decision Log.
+- A controller holding only browser read and browser navigation gets a structured error from a command that needs
+  browser script, browser input, browser cookies, or pane capture, and a permission held at an edition other than the
+  build's holds no power. Amended 2026-11-29; see Decision Log.
 - An approval stored before these permissions existed covers none of them
 - This proposal's three permission names and the pane capture name join the descriptor by name alone. A permission that
   names a version refuses the whole descriptor at load
-- Browser read and browser navigation grow, and an approval made before that asks the user again before it covers the
-  new parts
+- Browser read and browser navigation keep edition 0, since M1 adds no part to either, and their review text names
+  only what they grant now. Each moves its edition in the milestone that adds a part, and an approval made before asks
+  the user again then. Amended 2026-11-29; see Decision Log.
 - Each command is gated on its own permission alone. Browser script with only the older browser read still runs
   run-script
 
+**As built:**
+
+- A command's schema now names an optional capability. Shared dispatch refuses a command whose capability the
+  applet's set lacks, after the permission check, so a caller with no power learns nothing about the set. The applet
+  holds the set, which the host passes in with the browser's other services at startup. No browser command declares a
+  capability yet, so the refusal and the `failed` rule are proved on the powered fixture applet. M2 and later declare
+  theirs, and prove each against the browser.
+- The capabilities command names the pane, not a tab, since a script asks before it opens one. It answers at once from
+  the stored set. The reply is `{:available {...}}`, and a name the set lacks is absent, never false. The set is empty
+  in M1, since no named feature works yet. Each later milestone adds its names, so a script that trusts the reply never
+  sends a command that nothing answers.
+- The shipped helpers are a built-in `uniterm/browser` module with one helper, `capabilities`. It is registered beside
+  `uniterm`, from the same place, and M2 adds the event helpers to it. A controller package's loader resolved only
+  `uniterm`, so the import failed there. The loader now resolves the new module by name, and a packaged file of that
+  name is never read. The lint reads the module's imports and counts a helper call as a sent command, so a file that
+  declares pane control and only calls `capabilities` is no longer flagged as never using it.
+- The pane capture name is `pane-capture`, added here, so UTERM-054 M5 reuses it. Every kind is at edition 0, and the
+  review text of browser read and browser navigation names only what each grants in this build. The parts that later
+  milestones add join the text with an edition bump then. See the Decision Log. Browser script, browser input, browser
+  cookies, and pane capture grant no command in this build, so their sheets say so. The milestone that builds each
+  kind's commands gives it edition 1 with its full text, and M4 gives pane capture edition 2 for PDF output and find in
+  page.
+- A permission held at an edition other than the build's holds no command power, in addition to asking again. See the
+  Decision Log.
+- The UI class `ControllerConsentUITests` shows the sheet's text, and `BrowserRemoteUITests` and `MarkerUITests`
+  declare the two browser kinds. They were built but not run here.
+
 ### M2: Page events
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Navigation started, committed, finished, and failed, server redirect, content process terminated, dialog opened, and
   frame appeared each appear in the tab's buffer. List-frames returns the live frames
@@ -878,27 +976,87 @@ Starts after UTERM-005 M8. Amended 2026-11-28; see Decision Log.
 - An exec driver gets a deferred reply matched by request ID, and sees `unsupported-capability` as a code string
 - The per-run event byte budget holds across all of a run's tabs
 - List-frames and frame-appeared are refused or hidden for a caller without the grown browser read or browser script
+- A run holding only browser script, whose review text says this build grants nothing, gets no events or frames from
+  the window. M3 reverses this, since browser script holds power from edition 1. Amended 2026-11-29; see Decision
+  Log.
 - A packaged `uniterm/browser.janet` file cannot shadow the built-in module
 - A full buffer drops its oldest events, and the next reply reports how many
 - A flood of events, such as a page that creates a thousand iframes, never pushes a reply past the reply cap and never
   blocks the main thread
 - A URL over its field cap arrives cut with the truncated flag set, and a script cannot mistake it for a whole URL
-- The buffer never stores event kinds the run's permissions do not cover
+- The buffer never stores event kinds the run's permissions do not cover, and a power allowed once for one command
+  starts no record. Amended 2026-11-29; see Decision Log.
+- A page restored from the back-forward cache lists its frames again, and a child cannot name another frame's parent
+  or keep its siblings from being announced. Amended 2026-11-29; see Decision Log.
+- A reply stays under the script reply cap when every message is control characters, and the dropped count covers only
+  kinds the caller may see. Amended 2026-11-29; see Decision Log.
 - Closing the tab or ending the run discards the buffer, and a later read returns a structured error
 - The shipped helpers wait for one event type and call a handler per event, and both report dropped events
 - `(import uniterm/browser)` works in a script run, a controller package, and the REPL, and its helpers load before the
   sandbox applies
 - A reader made before a navigation sees that load's events, even when the load finishes before the first read
+- A tab's own first load is observable from the cursor that open answers with, even when the load finishes before the
+  first read. Amended 2026-11-29; see Decision Log.
 - A `wait-for` that meets a dialog calls `:on-dialog`, or raises with the dialog when there is none
 - `wait-for` on a kind the caller's permissions hide fails clearly instead of running to its deadline
 - An `each-event` handler that calls `wait-for` on the same reader neither loses nor repeats events
 - A tab the controller did not open has no buffer
+- Browser read moves to edition 1 with the events and frames it grows into, and its review text names them. An approval
+  made at edition 0 asks the user again before it covers them. Amended 2026-11-29; see Decision Log.
+- The capabilities command reports `browser/events` and `browser/frames` once their commands work, and no name before.
+
+**As built:**
+
+- A tab the controller opened keeps a buffer of page events, held by a hub the applet owns. The tab reports each
+  delegate callback to the applet, which stores it when the owner's powers cover its kind. A tab leaving its owner
+  drops the buffer and fails every call waiting on it. Sequence numbers rise by one for each stored event, so the gap
+  after a cursor is the dropped count. The buffer survives a web view rebuild.
+- The numbers are in "Buffer size and event contents". Bounds on count, bytes, and the run are tested with a small
+  budget in place of a flood. The flood check loads a page of a thousand iframes: the replies stayed under 8 KiB, 748
+  events were reported dropped, and the longest gap between main-thread turns stayed under a second. The page does its
+  own work in its content process.
+- The hub learns a caller's powers from the commands it sends, and keeps their union. A power granted for one command
+  counts as seen, and a reply still filters by the powers of the command that asks. A tab's events before its owner's
+  first command are not kept, so a script makes its reader before the action it follows.
+- Browser read sees the navigation, redirect, process loss, and frame kinds. Browser script sees dialog and frame
+  kinds. Browser script holds no command power in this build, since its review text says it grants nothing. A set in
+  the permission editions names the kinds with no power, and the window drops them. M3, M5, M6, and UTERM-054 M5 each
+  take their kind out of it. Next-events and list-frames take browser read or browser script, with browser read the one
+  a program is asked for.
+- Dialog events carry an ID, the kind of dialog, and the message cut to its cap. The ID is what M3's answer command
+  names. No caller can read one until M3, so the shape is checked at the applet's own layer with the power given
+  directly.
+- Frames: a document-start reporter in the controller world reports each document. Its link nonce joins a subframe to
+  its parent, and a parent takes a nonce only from one of its own direct child windows, at most eight from each. The
+  table drops a frame when its document leaves, and a page restored from the back-forward cache announces its frames
+  again on `pageshow`. A spike with a same-origin and a cross-origin iframe proved the parent link and the origin. The
+  first flood run showed that evicting early frames before their parents reported lost 750 of 1000 announcements, so
+  waiting frames have their own cap of 1024. Review found that a child could fill its parent's room, and that a page
+  could relay a nonce to name the wrong parent. Both are tested with a page that does it. A real back navigation
+  showed the page cache applies, and the restored page listed no frames until `pageshow` re-announced them.
+- The reporter is installed on a tab when a controller first owns it, and on a web view rebuilt after that. A tab the
+  user browses carries none.
+- Open answers with the buffer's starting cursor, so a reader made after open sees the load open began. A power the
+  user allowed once for one command starts no record, since the host marks the powers that stand for the run. The
+  dropped count covers only kinds the caller may see, over the last 4096 drops. Events count at their worst encoded
+  size, and a cut keeps a letter with its combining mark.
+- Dispatch gained a per-grant cap on pending replies, an alternate permission on a command, and the caller's held powers
+  on a delivered command. Browser read moved to edition 1, and its sheet names loads, redirects, failures, process loss,
+  frames, and origins. A stored approval at edition 0 asks again, tested at the trust layer.
+- The `uniterm/browser` module gained `events`, `wait-for`, and `each-event`. Deadlines use `os/clock`, which the
+  sandbox allows. The REPL and a script run each stop at a Ctrl-C when the held call returns, and the longest hold is 30
+  seconds. The lint counts the new helpers as sent commands.
+- A driver sees `unsupported-capability` as its code string. The exec check uses a fixture applet, since an exec driver
+  cannot attach to the browser pane itself.
+- The sheets and the UI were not seen on screen, since UI runs could not start. The UI classes reached are
+  `ControllerConsentUITests`, `BrowserRemoteUITests`, and `MarkerUITests`.
+- See the Decision Log entry of 2026-11-29 from M2 for the amendments.
 
 ### M3: Page JavaScript and dialogs
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 - A held `WKFrameInfo` still targets its frame later, including a cross-origin frame, or the result is recorded and
   run-script goes main frame only
@@ -912,6 +1070,10 @@ Amended 2026-11-28; see Decision Log.
 - A report forged by controller code cannot change another frame's ID or token, or push events past the caps
 - A page-world run-script on a frame whose origin changed, or whose origin is opaque, returns a structured error. Its
   origin read uses a value page script cannot override
+- A page-world run-script on a document that loaded before the controller owned the tab returns a string, number,
+  boolean, or null correctly, and refuses any object result with a message that names the ways out. A page that
+  replaced its builtins, or returns a Proxy or a `new String`, never crashes the app or passes an object, and the app
+  still runs the next script
 - PDF, find, and cookie handles count toward the per-tab handle cap
 - Serializing a script's result happens off the main thread
 - A result whose UTF-8 text crosses a chunk boundary inside a multi-byte character arrives whole
@@ -990,12 +1152,112 @@ Amended 2026-11-28; see Decision Log.
   menu or the palette
 - A pop-up opened by a scripted document during the run is rebuilt or marked like the others
 - A relaunch and an undo run none of the controller's injected scripts
+- The capabilities command reports `browser/run-script`, `browser/inject-script`, and `browser/dialogs` once their
+  commands work, and no name before.
+- Browser script moves to edition 1 with its commands and events, and its review text names running script, answering
+  dialogs, and reading and changing the page signed in as the user. An approval made at edition 0 asks the user again
+  before it covers them. The kind starts to hold command power, which it did not at edition 0. Amended 2026-11-29; see
+  Decision Log.
+
+**As built:**
+
+- The byte carrier and the handles are shared applet-contract pieces, so UTERM-054 M5 and UTERM-055 M1 reuse them. An
+  applet reply may carry named byte fields beside its JSON object. A script receives each as an immutable string,
+  through a new byte value on ScriptWire that holds up to 56 KiB. An exec driver receives the same bytes as a base64
+  string in the same field. Dispatch has a second submit for a caller that reads bytes as bytes, and the existing one
+  flattens them. A command now carries whether a script or an exec driver sent it, since a result is kept in the
+  form its caller reads.
+- A result store keeps each result under a handle, outside the event buffer. A slot belongs to one grant, one tab, and
+  one kind of caller. A tab holds 16 handles. A result keeps at most 16 MiB, and a run 32 MiB. One budget for the whole
+  app adds up every store, the panes' stores and each window's capture store, so those two caps hold for a grant across
+  all its windows and for a tab across its stores. Amended 2026-11-29; see Decision Log. A chunk is at most 48 KiB for a
+  script and 512 KiB for a driver. Read-result answers a chunk as `data` and `offset`, which is exactly the key pair
+  UTERM-055 settles for the exec wire, and the end of a result is an empty chunk. An unfinished handle answers
+  `pending`, and a failed one answers the error. A read does not free the slot. PDF, find, and cookie work does not
+  exist yet, so the check that their handles count toward the cap is met by the store's test with a second kind of
+  work. M4 and M5 reserve their handles in the same store and name the permission each handle is read under.
+- Run-script wraps the script's body in the page's own call. The wrapper checks the frame first, and then copies the
+  result into JSON text and returns that string, so WebKit never converts an object the page built. A spike showed
+  that WebKit's own conversion of a result that contains itself crashes the app. Review showed that a copy which calls
+  page globals, or trusts a Date by its string tag, can be made to hand a page object back. The copier now runs from
+  builtins captured before any page script. A page-world call finds it under a random name that a document-start user
+  script defined as neither writable nor configurable, and an isolated call builds it in its own world. It accepts a
+  Date only by the engine's brand check, writes only strings it built, and reads page objects only through the captured
+  builtins. The text is parsed and written off the main thread. A result is written in Janet notation for a script and
+  JSON for a driver. Beyond the stated mapping, `undefined` is null, a field holding `undefined`, a function, or a
+  symbol is left out, a lone surrogate is U+FFFD, and a function, a symbol, a big integer, and a DOM node are refused.
+  Doubles round-trip exactly through Janet's reader, except negative zero, which that reader reads as zero.
+- A spike with a same-origin and a cross-origin frame showed that a held frame object still targets its frame, so
+  frames stay in. It also showed two things the text had not. A frame object kept from an older document still reaches
+  the frame, now holding a newer document, so the in-call token check is what protects. And frame objects have no
+  usable identity, since two objects from one frame are neither identical nor equal. Reports therefore cannot be
+  bound to a frame by its object. Each reporter keeps a secret in its own closure, and a report that retires a frame
+  or links a child must carry it. See the Decision Log.
+- A controller-world run checks the token the frame reporter keeps in that world. A page-world run checks
+  `location.origin`, which the page cannot override, and refuses an opaque origin at once. A call chooses one of two
+  worlds. Argument names must be plain identifiers and may not start with uniterm's own prefix.
+- One owner keeps each tab's user-script list, and rebuilds it in the fixed order. Removing the unsent-input
+  tracker's scripts now leaves the others in place. The frame reporter exposes its token to the controller world.
+  Injections survive a rebuild while the run is live, and the run's end removes them before any rebuild.
+- Dialogs: answer-dialog accepts, dismisses, or supplies prompt text. A dialog the browser dismissed at once reports
+  `answered`, and answering it is an error, as is answering one the user answered first. The card says a controller
+  drives the tab when the tab's owner holds browser script. The card ignores a press that began on an earlier
+  dialog, and a repeated key. The press guard is proved on the card, since AppKit runs the mouse's tracking loop.
+- Run end rebuilds each tab a run scripted, after removing the run's injections, results, and new workers. A tab is
+  scripted when any of its documents was, even one it left, since the back-forward cache can bring it back. A tab
+  holding unsent input or a post result is spared and marked. The marker follows the main document by the token its
+  reporter made, so a same-document navigation keeps it and a page restored from the cache brings it back. A post
+  result's page counts as scripted for this. A pop-up opened by a scripted page belongs to the same run. A rebuild
+  that finds a dialog waits for its answer, and the answer rebuilds the tab with the old view gone first, so the page's
+  next request never reaches the server. "Rebuild Tab" returns at once and asks the unsent-input question in a task.
+  A fresh view takes the focus back. A scripted page in the back-forward cache is gone after the rebuild, and session
+  storage does not survive it. A download, external-app, or resend question open at run end is answered no by the
+  rebuild's own replacement of the view, which recovery from a lost process already does. No test opens each of the
+  three.
+- Service workers: the run-start record is fetched when a run's first script or injection arrives, and that script waits
+  for it. At run end the store is read once, and exactly the records read that the record lacked, on a site a scripted
+  tab loaded a document from during the run, are removed. The removal is bounded at five seconds. A removal not done by
+  then is logged as not done, which is what quit leaves, since it cannot wait. A browser store with no identifier
+  reports no registration records, so the worker tests use a persistent store under a throwaway identifier.
+- The exec hold keys on the command name `read-result`, so it covers a driver's own pane and a member pane, which is
+  the path a browser takes. A held read runs when the outbound queue has room for a full chunk under a 3 MiB threshold.
+  The writer's own signal wakes held reads, with no event needed. A read past 80 held reads is refused as `busy`,
+  and the driver is not ended. Revocation fails every held read. UTERM-055 M1 routes its capture reads through the same
+  hold, and raises the count to cover its pool.
+- Browser script is at edition 1, leaves the set of kinds that grant nothing, and holds command power. Its sheet names
+  running JavaScript as the signed-in user, answering dialogs, and the dialog and frame events and the frame list that
+  next-events and list-frames give it in place of browser read. The capabilities reply names run-script,
+  inject-script, and dialogs. Its display text, which the controllers window shows, names the same coverage as the
+  sheet. The `await-result` helper joins chunks and reads exactly one form with the parser object, since core `parse`
+  ignores a second form. A `run-script` helper returns the handle. A handle a form's `run-script` made, and has not
+  yet been returned to the script's own bindings, is guarded in the shim. When an interrupt is waiting after a call,
+  the shim sends the discard that the interrupted fiber's cleanup would have sent, since Janet pauses such a fiber and
+  runs no cleanup. Each form and each run starts with no guarded handle, so a handle an earlier form made is never
+  freed by a later interrupt.
+- The UI classes reached are `ControllerConsentUITests`, `BrowserRemoteUITests`, `BrowserUITests`, and
+  `MarkerUITests`. No UI test shows the dialog card with a controller note, or the browser script sheet, so neither
+  was seen on screen.
+- A page-world run on a document that loaded before the controller owned the tab has no copier, since the copier is
+  defined at document start. Such a run returns a primitive result as a tagged string that the app reads, and refuses
+  every other result. The run tests the result with `typeof`, joins it to a tag with `+`, and reads `length` only on a
+  primitive string, so it calls nothing the page can replace. The string bound is the copier's. A page-defined function
+  under the copier's random name on such a document would be called, as before, since the name is secret.
+- The run cap and the per-tab handle cap are counted in one budget for the whole app, not inside each store. The window
+  set owns it and gives it to each window, and each window gives it to its capture store and to each applet as the
+  applet takes a pane, through the applet contract. A grant that keeps a PDF in one pane and a capture in another, in
+  one window or two, spends one run cap, and a tab that holds both spends one handle cap. The budget sums its stores and
+  holds them weakly, so a closed pane adds nothing, and a pane that moves to another window stays in the same budget.
+  A driver's owner number was unique only within its window, so two windows' drivers with one number would have been
+  counted as one grant, and one program's results could have failed another's captures. The window set now issues the
+  numbers from one counter, so every driver run has an app-unique owner and grant. The number is internal and on no
+  wire.
+- See the Decision Log entry of 2026-11-29 from M3 for the amendments.
 
 ### M4: Capture and page settings
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-29; see Decision Log.
 
 Builds no snapshot command. A viewport or full-page snapshot is UTERM-054's host capture, and UTERM-054 M2 builds the
 full-page route and its clamp.
@@ -1007,25 +1269,127 @@ full-page route and its clamp.
 - User agent, zoom, and print-media emulation apply to the tab and are never saved in the layout
 - At run end or revocation, user agent, zoom, and print media reset before any run-end rebuild
 - PDF output of an unselected tab either works or returns a structured error
-- PDF encoding happens off the main thread
+- WebKit renders and encodes a PDF off the main thread, in its web content process, and the app only checks the
+  document's header and holds the bytes it was handed. Amended 2026-11-29; see Decision Log.
 - Find in page returns a handle, and its match result arrives under it. The check records whether find moves the scroll
   position or shows a highlight
+- Browser navigation moves to edition 1 with user agent, zoom, and print-media emulation. Pane capture moves to edition
+  2 with PDF output and find in page, after UTERM-054 M5 moved it to edition 1 for capture. Each review text names its
+  new parts, and an approval made at an earlier edition asks the user again before it covers them. Amended 2026-11-29;
+  see Decision Log.
+- The capabilities command reports `browser/pdf`, `browser/find`, and `browser/page-settings` once their commands work,
+  and no name before.
+
+**As built:**
+
+- Three commands join the browser schema in place at 0.0. `pdf` and `find` need pane capture. `set-page-settings` needs
+  browser navigation. Each answers at once, `pdf` and `find` with a handle. The handle is reserved in M3's result store,
+  so it counts toward the tab's 16 handles and the per-result and per-run byte caps, and run end, revocation, and tab
+  close free it. A result over a cap is read as an error that names the cap, and its event says it failed. The result
+  is read with M3's `read-result` under pane capture alone, in the form the caller reads. The bytes of a PDF are
+  raw, and a find's answer is `{match-found: bool}`, in Janet notation for a script and JSON for a driver.
+- A `capture-finished` event names the handle, the command, the byte size, and whether it failed. Pane capture gates it,
+  and `next-events` now accepts pane capture alone, so a controller with no browser read or script can wait for its
+  PDF. Each await helper waits for the one event its handle ends with, and fails at once with `:hidden-kind` when the
+  program cannot see it. New helpers are `pdf`, `find-text`, `await-bytes`, `await-find`, and `page-settings`. A failed
+  PDF or find raises `:capture`. The find helper is not named `find`, since that shadows a core function. A helper's handle is guarded
+  as `run-script`'s is, so an interrupt frees it.
+- A PDF covers the whole page. WebKit's default rect is the view's bounds, so the PDF takes the content size from the
+  capture world, as UTERM-054's full-page route does, and asks for a rect of that size. A page's script can report any
+  content size, and the byte caps apply only after WebKit wrote the document. So the size is cut to the full page
+  image's pixel limits before WebKit is asked, as UTERM-054's full-page route cuts it. A page past them is cropped to
+  its top left, never scaled and never refused, and the `capture-finished` event carries `clamped`. A test shows a page
+  claiming a height of 400 million points is asked for a rect inside the limits.
+- WebKit renders the PDF in its web content process, so the app has no encoding step to move off the main thread. The
+  check is amended to say so. The app checks the `%PDF-` header and stores the bytes as handed.
+- A page that waits on a dialog of its own refuses `pdf` and `find` with `failed`, as a capture refuses a blocked page.
+  A page process that ends fails a handle still waiting, with `interrupted`, since WebKit may never complete the call.
+  A call on a tab that has loaded nothing is refused with `failed`.
+- A PDF and a find of a tab that is not selected work. The test hosts the pane in a window, opens a second tab, and
+  reads both from the first. WebKit completes both for a web view that is not on screen.
+- Find moves the page. A match is selected in the page, which is the highlight, and is scrolled into view. A test
+  records both: the scroll position goes from 0 past 3000 points and the selection holds the match. A miss changes
+  neither. The command's description, the review text, and `docs/scripting.md` say so. WebKit has no public call to clear
+  the selection, so none is built. Find under the pane capture power therefore changes what the tab shows, which
+  "Full-page snapshot" rejected for scroll-and-stitch. It is left as the proposal decided it, with the review text
+  naming it, and flagged for the user.
+- Page settings live on the tab. The user agent, zoom, and print media apply to the web view on screen and to every web
+  view the tab builds while the run lives, such as after a content process loss. They are never in the description,
+  and a pane rebuilt from one has a tab with the browser's own. Run end and revocation restore every ended tab. A tab that was only given settings, and a tab a run's end spares, keep
+  their web view with the browser's own. A fresh web view after a rebuild carries none. A user agent must be printable ASCII with no line break, so it cannot add a header.
+- Browser navigation is at edition 1 and pane capture at edition 2. Each sheet and display text names its new part, so
+  an approval at an earlier edition asks again. The pane capture sheet says a find reveals any text the page holds.
+- The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for
+  the sheets and the controller path. No UI test shows the sheets with the new text, a PDF, or a find, so none was seen
+  on screen.
+- `docs/scripting.md` had no section for the `uniterm/browser` module from M1 to M3. M4 to M6 first added a section each.
+  A later review merged them into one Browser section that also covers M1 to M3.
+- The order of the run-end reset and the rebuild leaves no observable difference. A rebuilt view that was built with the
+  settings has them reset on it before its load asks the network for anything, so the first request after a rebuild
+  carries the browser's own user agent either way. The test asserts that end state, and a swapped order passes it.
+  The test seam that showed the order is gone, since it pinned a detail nothing could see.
+- See the Decision Log entry of 2026-11-29 from M4 for the amendments.
 
 ### M5: Cookies
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-11-29; see Decision Log.
 
 - A script reads and writes cookies, HttpOnly ones included, for an origin currently loaded in its tabs. Each call
   returns a handle, and its completion event is gated by browser cookies
 - A cookie for any other origin is refused with a structured error
 - Browser cookies' review text says it reaches every site when held with browser navigation, browser script, or
   browser input
-- A cookie write with a parent `Domain=` attribute follows RFC 6265 domain matching, and cannot reach an origin the
-  tabs have not loaded
+- A cookie write with a `Domain=` attribute is refused with a structured error, so every write is host-only and no
+  write reaches an origin the tabs have not loaded
+- The capabilities command reports `browser/cookie-store` once its commands work, and no name before.
+- Browser cookies moves to edition 1 with its commands, and its review text says it returns session cookies, HttpOnly
+  ones included. An approval made at edition 0 asks the user again before it covers them. The kind starts to hold
+  command power, which it did not at edition 0. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+- Two commands join the browser schema in place at 0.0, both needing browser cookies: `get-cookies` and `set-cookie`.
+  Each takes an `origin` and answers at once with a handle in M3's result store. It counts toward the tab's 16 handles
+  and the byte caps. It is read and discarded with `read-result` and `discard-result` under browser cookies alone,
+  which was already in those commands' permission lists. The event is `cookies-finished`, with the handle, the command,
+  the byte size, and whether it failed. Browser cookies gates it, and `next-events` accepts browser cookies alone.
+- An origin is a scheme, host, and port, filled with the default port. A call is refused with `not-owned` unless a tab
+  the caller opened last committed that origin. The user's tabs and another controller's tabs do not count. The store
+  holds every site's cookies and filters nothing, so the app filters. A read returns the cookies whose domain matches the
+  origin's host and whose secure flag meets the scheme. It does not match a path.
+- Every write is host-only. A write that names a `domain`, even the host's own, is refused with a structured error that
+  says the cookie would reach hosts the controller's tabs have not loaded and to leave `domain` out. A cookie with a
+  `Domain=` attribute is sent to the host's subdomains, and a parent's reaches the host's siblings, so no domain cookie
+  can honor "limited to the origins in the controller's tabs". The RFC 6265 section 5.3 and public suffix code that an
+  earlier draft of this milestone held is gone, and nothing accepts a domain cookie. WebKit's own store was probed and
+  stores `com`, `co.uk`, and a host that no page loaded, so no rule is left to it.
+- A secure cookie needs an https origin. A name takes no separator, space, or control character, and a value takes no
+  semicolon or non-ASCII byte. The pair is at most 4096 bytes. An `expires` in the past is refused, because the store
+  keeps the cookie it holds when given an expired one, so a write would read as a removal and remove nothing. Foundation
+  cuts a life past about 400 days to 400. There is no command to remove a cookie, which the checks do not ask for. A
+  `same-site` is `lax` or `strict`, since Foundation has no value for `none`.
+- The store is the browser's shared persistent store, per UTERM-005 "Website data". A cookie a controller writes stays
+  after its run ends, as a cookie a page sets during the run does. "Reach of the run-end cleanup" already accepts that
+  other site storage stays. The review text says so. A test pins it.
+- Browser cookies is at edition 1 and left the set of kinds that grant nothing. Its sheet says it returns session
+  cookies, HttpOnly ones included, which work outside uniterm, that it reaches every site when held with browser
+  navigation, browser script, or browser input, and that a written cookie stays. An approval at edition 0 asks again.
+- The capabilities reply adds `browser/cookie-store`. The helpers are `get-cookies`, `set-cookie`, and `await-cookies`,
+  which raises `:hidden-kind` at once and `:cookies` for a failed call. Their handles are guarded as `run-script`'s are.
+  `docs/scripting.md` has a section.
+- The UI classes the change reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`, for the
+  sheet and the controller path. No UI test shows the new sheet text.
+- A host-only cookie is sent to every port on its host, and to https there, as RFC 6265 has it. The origin a call
+  names must be one a tab loaded, but the cookie itself is isolated by host, not by scheme and port. The docs and the
+  sheet say so. The sheet also says a written cookie changes what the user's own tabs on that site send, including
+  their sign-in.
+- See the Decision Log entry of 2026-11-29 from M5 for the amendments.
 
 ### M6: Trusted input
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-11-27; see Decision Log.
 
@@ -1034,12 +1398,75 @@ Amended 2026-11-27; see Decision Log.
 - A synthesized click moves focus as the user's click does, and keys then go to that tab
 - A key press sent to an unfocused tab of the controller first focuses that tab, then reaches the page as trusted
   input. If the focus move fails, the result is a structured error and no key is delivered
-- Input to an unselected tab either reaches the page or returns a structured error
+- Input to an unselected tab returns a structured error, delivers nothing, and does not select the tab. Amended
+  2026-11-29; see Decision Log.
+- Input is bounded. A point must lie inside the page, a click is at most three presses, typed text is at most 512
+  characters, and a scroll is at most 10000 points on each axis. Amended 2026-11-29; see Decision Log.
 - Browser input's review text says trusted input lets a page open pop-ups, write the clipboard, enter fullscreen, and
   play sound
 - A synthesized click counts as the user's click for uniterm's own gates on downloads, pop-ups, and links to other
   apps, as in any tab
 - A synthesized Cmd-W, Cmd-T, or other window key never reaches the window or the app menu
+- The capabilities command reports `browser/pointer-input` and `browser/key-input` once their commands work, and no name
+  before.
+- Browser input moves to edition 1 with its commands, and its review text names synthesized mouse, key, and scroll
+  input and the powers user activation unlocks. An approval made at edition 0 asks the user again before it covers
+  them. The kind starts to hold command power, which it did not at edition 0. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+- Four commands join the browser schema in place at 0.0, all needing browser input: `click`, `scroll`, `press-key`,
+  and `type-text`. Each acts at once and answers with the number of events it sent. None makes a handle or an event.
+  `click` and `scroll` carry `browser/pointer-input`, and `press-key` and `type-text` carry `browser/key-input`. Both
+  names joined the capabilities reply with the commands. The helpers are `click`, `scroll`, `press-key`, and
+  `type-text`, with a section in `docs/scripting.md`.
+- Events are built in the process and handed to the tab's own web view, which runs its handlers for mouse move, press,
+  release, wheel, key down, and key up. Nothing is posted to the application, so no event travels the window's key
+  route. The page logs them as trusted. A mouse-down and a key-down carry user activation. A click handler can open a
+  pop-up, which a page's own script cannot. WebKit reports no activation on a mouse-up or a click in the page's log, so
+  the pop-up test is the proof for a click.
+- A click, a scroll, and a key press move keyboard focus to the tab's view unless it or a view inside it holds focus.
+  The move is `makeFirstResponder`, as the pane's own focus is. A move AppKit refuses answers `failed` and sends
+  nothing. No code path makes the window key or activates the app. A test shows the harness window stays non-key and the app's
+  active state is unchanged, which proves no more than an unordered window allows.
+- The target is a tab the caller opened that is the selected one and is in a window. Any other tab answers `failed`
+  with "not selected", or "no window" when no window shows it. Input never selects a tab. This is the structured-error
+  half of the choice the check left open, since the tab has no view on screen to receive an event.
+- A click is a pointer move, then a press and release for each of one to three clicks, with a rising click count. A
+  scroll is a continuous wheel change of pixel deltas and the end of the gesture. A positive delta scrolls down or
+  right. A web view drops a pixel wheel with no phase, which is built in. It also drops a wheel that arrives before
+  the page's first frame has been committed, and the app has no signal for that. A scroll reply says the events were
+  sent, and a scroll straight after a load may move nothing. The schema summary, the helper, and the docs say so. A
+  test that waits for two rendering updates sees the first scroll land, eight times in eight tries. That is a timing
+  inference, not a signal the app could rely on, so the command does not wait on it.
+- Keys follow a US keyboard. A character with no key is sent with the character and no key code. A letter with shift
+  carries the shifted character. A newline is the enter key. A control character in text is refused.
+- A synthesized key meets four guards. Nothing posts one. The web view's key equivalent returns false for a marked
+  event. The main window's key route returns false for one, before the menu. A command modifier is refused at the
+  command with `bad-argument`, since a command key is a window or menu key. A control or alt chord reaches the page and
+  nothing else.
+- A synthesized click reaches the view's own mouse-up handler, so uniterm's gates see the user's click. A link to
+  another app hands off to the window, a download link downloads with no question, and a pop-up opens a tab.
+- Browser input is at edition 1, and the set of kinds that grant nothing is empty. Its sheet names mouse clicks,
+  scrolling, key presses, what user activation unlocks, and that no window or menu key goes out. The helper that wrote
+  "grants nothing" sheets is gone. An approval at edition 0 asks again. Browser input holds command power now.
+- Input is bounded per call only. Nothing limits how often a script calls it. Each call moves keyboard focus to the
+  controller's tab again, and so takes it from the user's pane. What exists across time is the owned-tabs target, the
+  visible control badge with its Revoke, a revoke that stops queued commands at delivery, and a dispatch queue that
+  delivers a bounded number per turn. None of those caps input, and ADR-14 P15 says a standing grant is not a bound.
+  This gap is the same for every command that claims the user's attention, and input is the most direct case. Best
+  guess, run. See the Decision Log.
+- A Tab key press does what the user's Tab does. At the last focusable element it may move the keyboard to another pane
+  of the same window.
+- Not built: right and middle buttons, a pointer move alone, drag, and a command key. The checks ask for none.
+- The window-key and focus behavior has no UI test. The route that would carry a real Cmd-W is not reachable from a
+  synthesized event, and the unit tests prove the guards on the route and the web view. The UI classes the change
+  reaches are `ControllerConsentUITests`, `BrowserRemoteUITests`, and `BrowserUITests`.
+- Browser input's sheet and display text say a click counts as the user's for downloads and for links to other apps. A
+  click on a download link saves the file with no question, and one on a link to another app is handed on as the
+  user's would be, which may still ask. The pane capture sheet says that held with browser navigation a capture or a PDF
+  shows any site the user is signed in to.
+- See the Decision Log entry of 2026-11-29 from M6 for the amendments and the best guesses.
 
 ## Decision Log
 
@@ -1342,6 +1769,304 @@ Amended 2026-11-27; see Decision Log.
     isolated controller world". UTERM-054's capture reads it in its own `uniterm.capture` world.
   - Amended the off-screen paint risk. It said a failure "falls back to the main frame, or to rasterized PDF output".
     The paint question is answered, so only the held frame keeps a fallback.
+
+- 2026-11-29: From M1. (autonomous)
+  - Amended "Capability names and the unavailable error". The bullet said "Any caller that may command the pane may call
+    the capabilities command. It needs no browser permission." It did not say whether the command names a pane or a
+    tab. It now says the pane, since a tab command needs an owned tab and a script asks before it opens one. This is a
+    choice the text left open, not a change of meaning.
+  - M1 builds the `uniterm/browser` module with `capabilities` alone, so its check on the shipped helpers has something
+    to test. "Helper names" lists the whole module, and M2 adds the rest. Nothing in the text changed.
+  - Shared dispatch checks a command's capability after its permission. A caller with no power gets
+    `permission-missing`, never `unsupported-capability`, so the second answer reveals nothing about the build to a caller
+    that may not use the command. (autonomous, addition)
+  - A permission held at an edition other than the build's holds no command power. Before, the window mapped a held
+    permission to a command power by its kind name alone. Every held permission comes from a run admitted at the current
+    edition, so no run reaches this today. It makes a stale permission hold nothing at the command boundary, and not
+    only at the approval. (autonomous, addition)
+  - Honored "Widened browser read and browser navigation", which the user decided on 2026-11-27 and which says "Each
+    build's review text describes only what that build grants". M1's first build had named parts that no milestone had
+    built, and moved browser read and browser navigation to edition 1. Every kind now stays at edition 0 in M1, and
+    the text of browser read and browser navigation names only what each grants now. The decision's text
+    is unchanged. A `**Pending override:**` line beside it recommends the other reading: a kind means what the running
+    build's edition says, and a sheet names what the approval covers from now on, even where the build cannot act on it
+    yet, which avoids a re-ask at M2 to M4. The user has not answered. (autonomous)
+  - Amended M1's check "Browser script, browser input, and browser cookies are typed permissions with review text. The
+    pane capture power joins the descriptor by name with its review text, unless UTERM-054 M5 added it first, and PDF
+    output and find in page need it. Its review text names them from its first edition, so an approval never gains PDF
+    or find later". It now says the text names what a capture grants in this build, and that PDF output and find in page
+    join it with an edition bump in M4. M4 carries the bump. (autonomous)
+  - Amended M1's check "A controller holding only browser read and browser navigation as they were before this
+    proposal grew them gets a structured error from every command in this proposal except capabilities". M1 grows
+    neither kind, so "as they were before" named nothing. It now says such a controller gets a structured error from a
+    command that needs another power, and that a permission held at another edition holds no power. (autonomous)
+  - Amended M1's check "Browser read and browser navigation grow, and an approval made before that asks the user again
+    before it covers the new parts". M1 grows neither. Browser read moves to edition 1 in M2, with events and frames, and
+    browser navigation moves to edition 1 in M4, with page settings. Each milestone gained that check. An approval made
+    before each asks the user again then. (autonomous)
+  - Amended "Who builds the permission descriptor rules". It said M1 "moves the editions of browser navigation and
+    browser read". M2 and M4 move them when they add parts, and M4 moves the pane capture power's edition too.
+    (autonomous)
+  - Amended M1's check "A capabilities command returns every capability in this proposal, each reported as available".
+    A script that trusts the reply sends the command next, and M1 implements none of the named features, so the reply
+    would claim what nothing answers. The check says "every capability this build implements", and M1's set is empty.
+    M2 to M6 each gained a check that the reply reports their names once their commands work. "A listed capability that
+    cannot run now returns `failed`" is unchanged. (autonomous)
+  - The import of `uniterm/browser` failed in a controller package, since the package loader resolved only the
+    `uniterm` module. The loader now resolves the browser module by name, and a packaged `uniterm/browser.janet` is never
+    read. The lint now reads the module's imports and counts a helper call as a sent command. M2 still owns the check
+    that its helpers load before the sandbox applies. (autonomous)
+  - Applied the same decision to browser script, browser input, and browser cookies, which have no command in M1. A
+    first sheet that described them would let an approval made now cover the commands M3, M5, and M6 add, with no
+    re-ask. Their sheets now say this build grants no command for them. M3 moves browser script to edition 1, M5 moves
+    browser cookies, and M6 moves browser input, each with its full text. Amended M1's check, which said "Browser script,
+    browser input, and browser cookies are typed permissions with review text", and the "Permissions" bullet, which said
+    "Each permission's approval review states its meaning. Browser script says a script can read and change anything
+    the page shows, signed in as the user. Browser cookies says it returns session cookies, including HttpOnly ones."
+    The Pending override line notes that its reading would cover these kinds too. (autonomous)
+  - Applied the same decision to pane capture, which no command grants in M1. UTERM-054 builds the capture calls and M4
+    here builds PDF output and find. Its sheet now says this build grants nothing for it, at edition 0. UTERM-054 M5
+    moves it to edition 1 with the capture text, and M4 here moves it to edition 2 with PDF output and find in page, so
+    each move asks again. Amended M1's check, which said "The pane capture power joins the descriptor by name with
+    review text that names what a capture grants in this build, unless UTERM-054 M5 added it first. PDF output and find
+    in page need it, and join its text with an edition bump in M4", and M4's check, which said "pane capture moves to
+    edition 1 with PDF output and find in page". The Pending override line notes that its reading covers pane capture
+    too. (autonomous)
+  - The permission rule behind these edits is ADR-14 P10: a change in a permission's meaning cannot widen an existing
+    approval, so a kind's edition moves when its meaning grows.
+
+- 2026-11-29: From M2. (autonomous)
+  - Amended "Page events". Its next-events bullet said "A next-events command takes a tab, a cursor, and a timeout. It
+    replies when events past the cursor exist or the timeout passes. The reply carries the events, the new cursor, and
+    how many events were dropped since the cursor." The text left open how a reader finds its start. With no cursor the
+    command now answers at once with the newest position and no events, and every reply names the kinds the caller may
+    see, so a helper can fail on a hidden kind. (autonomous, addition)
+  - Amended "Frames". Its bullets said "A document-start script in the controller world runs in every frame and
+    reports in", and "A frame-appeared event carries the ID, the frame's origin, and its parent's ID." They named no
+    way to know a parent. WebKit's frame object has none. Each subframe's reporter posts a link nonce to its parent
+    window, the parent accepts it only from one of its own direct child windows, and uniterm joins the two reports. A
+    child may send eight. Review found that the first version, which took any message and capped the parent's total at
+    2048, let one child fill the parent's room and let a page relay a nonce to name another frame as the parent. A
+    subframe whose parent never reports is never announced. The main frame is announced too. A restored page
+    announces again on `pageshow`. The reporter now goes on a tab when a controller first owns it, where the text said
+    "every frame" of any tab. The token never leaves the controller world. (autonomous)
+  - Amended "Widened browser read and browser navigation" by a `**Pending override:**` line only. The decision says
+    browser script unlocks frame events and list-frames, and covers dialog events. Its edition 0 sheet says this build
+    grants it nothing, so the window gives it no power, and the user's rule that each build's sheet describes only what
+    it grants decides that. The decision's text is unchanged. (autonomous)
+  - Amended "Page events" again. Its next-events bullet gained that the dropped count covers only kinds the caller may
+    see, and that open answers with the buffer's starting cursor, since a tab's own first load could not be read
+    otherwise. The text said "how many events were dropped since the cursor". A hidden event is not the caller's loss.
+    The helper takes `:cursor` for it, and the other choice, a reader on a fresh tab that starts at its first event,
+    would be hidden state per tab that "Helper names" rules out. (autonomous, addition)
+  - Amended "Buffer size and event contents" again. Its bullet said "The buffer stores only the event kinds the run's
+    permissions cover." Only a power that stands for the whole run counts now, since a power allowed once for one
+    command would otherwise start a standing record of the tab's addresses. Bytes count at the worst encoded size, and
+    a cut falls on a character boundary. (autonomous)
+  - Amended "Injection lifetime". Its bullet said the list holds "uniterm's media-capture, unsent-input, and
+    frame-reporting scripts first". The frame-reporting script is in it once a controller owns the tab.
+    (autonomous)
+  - Amended "Commands that wait". It said "The dispatcher caps pending replies at 64 per window." It now adds 16 for one
+    grant, since the check says one caller cannot fill the room and starve another. (autonomous)
+  - Amended "Buffer size and event contents". It said "The exact numbers are set in M2." The numbers are in the decision.
+    The address cap sits under a script string's 4096 bytes, so the applet cuts it and sets the flag. (autonomous)
+  - Amended "Helper names". Its wait bullet said "Every wait has a deadline, and loops next-events under its maximum
+    timeout." It now says deadlines are milliseconds, kinds are strings, the failures are structs with five kinds, and
+    how each-event stops. `await-result` stays in M3. (autonomous)
+  - Amended "Permissions" and the edition checks of M3, M5, and M6. The text said a kind's review "says it grants
+    nothing in that build" until its milestone. A kind whose sheet says that now holds no command power either, so the
+    sheet stays true where an applet's own table already names the kind. Browser script reads dialog and frame events in
+    the applet's table, and the window gives it no power until M3. Each of M3, M5, and M6 gains the line that its kind
+    starts to hold power. UTERM-054 M5 owes the same for pane capture, and was amended in the same commit.
+    (autonomous, addition)
+  - Amended M2. It gained the check that a run holding only browser script gets no events or frames in this build. No
+    check was weakened.
+  - Honored "Widened browser read and browser navigation", which the user decided. Browser read moved to edition 1 in
+    this milestone, with a sheet that names what it grants now. The Pending override on that decision still stands, and
+    this build follows the decision's text.
+
+- 2026-11-29: From M3. (autonomous)
+  - Amended "Frames". Its bullet said "Controller code can post a report too, but WebKit attributes it to the frame it
+    came from, so it can change only that frame's own token." A frame object has no identity across messages, and
+    controller-world code in a same-origin frame can read another frame's token, so the attribution does not stop it
+    from retiring that frame. Each reporter now keeps a secret in its own closure, and a report that retires a frame or
+    links a child must carry it. (autonomous)
+  - Amended "Result encoding". The mapping bullet gained that `undefined` is null, that a field holding `undefined`, a
+    function, or a symbol is left out, that a lone surrogate is U+FFFD, and that a function, a symbol, a big integer, a
+    DOM node, and a cyclic object are refused. A spike showed that WebKit's own conversion of a cyclic result crashes the
+    app, so the script's body runs in a wrapper that copies the result into JSON text first, with builtins captured
+    before any page script. The bullet on `await-result` said "a
+    parser that requires exactly one complete form", and the Rationale named core `parse`. Core `parse` returns the
+    first form of a longer text, so the helper uses the parser object and checks its state. Janet's reader drops the sign
+    of a negative zero, which the proposal now says. (autonomous, addition)
+  - Withdrew an earlier amendment of "Helper names" and M3's check "`await-result` discards its handle on success, on
+    error, and on interrupt". The first M3 pass said an interrupt cannot discard, since Janet pauses an interrupted
+    fiber and runs no cleanup. The shim can: it sends the discard itself when an interrupt is waiting after a call.
+    Both texts are back as they were. The mechanism guards only the handles the current form made through the
+    `run-script` helper, so a handle a script holds by name from an earlier form is never freed. (autonomous)
+  - Amended "Reach of the run-end cleanup". It said the run's end removes registrations from sites that had none. The
+    first pass read the store twice and removed every site outside a keep set, so a site that registered between the
+    reads went too, and it took the scripted sites from the tab's host at script start. The end now reads once and
+    removes exactly those records, the scripted sites are the host of every document a scripted tab loads, and the
+    removal has a five second bound, past which it is logged as not done. (autonomous)
+  - Amended "Dialogs in controller tabs". It said a dialog opening appears as a page event. A dialog the browser
+    dismissed at once now carries `answered`, so a script knows answering it is an error. The card says a controller
+    drives the tab when the tab's run holds browser script. (autonomous, addition)
+  - Amended "Page events". The list of events named no event for a finished script. M3 adds `script-finished`, with the
+    handle, the result's byte size, and whether it ended in an error. Browser script gates it. (autonomous, addition)
+  - Amended M2's check "A run holding only browser script, whose review text says this build grants nothing, gets no
+    events or frames from the window". M3 moves browser script to edition 1 with command power, so the check no longer
+    holds. The M2 test of it is replaced by a test that browser script alone sees the dialog and frame events and the
+    frame list, and a test that an older browser read edition sees neither. No check was weakened. (autonomous)
+  - Honored "Widened browser read and browser navigation", which the user decided. Browser script moved to edition 1
+    in this milestone, with a sheet that names what it grants now, so an approval made at edition 0 asks again. The
+    Pending override lines on that decision stand. The second names M3 as the milestone where browser script unlocks
+    the dialog and frame events and the frame list, and this build does that. (autonomous)
+  - Choices the text left open. Read-result answers a chunk as `data` and `offset`, a pending handle as `pending`, and
+    a failed one as `error`, with the end of a result an empty chunk. The per-tab handle cap is 16, the per-result cap
+    16 MiB, and the per-run cap 32 MiB. A chunk is 48 KiB for a script and 512 KiB for a driver. The exec hold keys on
+    the command name `read-result`, and refuses past 80 held reads, which is the run cap over the chunk ceiling plus a
+    margin of 16. The held-read threshold is 3 MiB of the 4 MiB bound. Run-script's source is at most 16 KiB, its
+    arguments at most 16 KiB and 8 levels, and a tab holds 16 injections. An injection names its time and its frames,
+    and takes an optional world. Answering a prompt with no text answers its default. (autonomous, addition)
+  - A tab counts as scripted for the run-end rebuild when any of its documents was scripted, including one the tab has
+    left, since the back-forward cache can restore it. The marker follows the main document on screen, by the token its
+    reporter made. A post-result page counts as scripted for the marker, so it keeps the marker and gets it back from
+    the cache. The check's "scripted history entry" is read as that document. (autonomous)
+  - Amended "Content world" and added an M3 check. The text said the page world stays available on request, and said
+    nothing of a document that loaded before the controller owned the tab. Such a document has no copier, and every
+    page-world run on it was refused with "Load it again", which a script holding browser script but not browser
+    navigation cannot do. A page-world run there now returns a primitive and refuses an object, and the message names
+    the ways out. Before, such a run was refused whatever its result. Returning an object there would mean trusting
+    page globals or handing WebKit a page object, so the object result stays refused. (autonomous, addition)
+
+- 2026-11-29: From M4. (autonomous)
+  - Amended M4's check "PDF encoding happens off the main thread". WebKit renders and encodes a PDF in its web content
+    process and hands the finished document back, so the app has no encoding step to run elsewhere. The check now says
+    that, and the app's own part is a header check and a store of the bytes. No test can show WebKit's process, so
+    none pins it. (autonomous)
+  - Amended "Page events". Its list of events named no event for a finished PDF or find. M4 adds `capture-finished`,
+    with the handle, the command, the byte size, and whether it failed. Pane capture gates it, as "Large results" says
+    each command's permission gates its event. Next-events takes pane capture too, so a controller with no read or
+    script can wait for its PDF. The text said "script finished, per Commands that wait" alone. (autonomous, addition)
+  - Amended "Helper names". It listed `capabilities`, `await-result`, and the event helpers. M4 adds `await-bytes`,
+    `await-find`, `pdf`, `find-text`, and `page-settings`. `await-result` stays for run-script handles, and each of the
+    others waits for `capture-finished`. A failure of a PDF or a find raises the new failure kind `:capture`, which the
+    list of failure kinds now names. The find helper is `find-text`, since a helper named `find` would shadow a core
+    function the module uses. (autonomous, addition)
+  - Choices the text left open. The commands are `pdf`, `find`, and one `set-page-settings` that takes any of
+    `user-agent`, `zoom`, and `print-media`, and needs at least one. Zoom runs from 0.25 to 5. A user agent is printable
+    ASCII up to 512 bytes, and an empty one restores the browser's own. Find takes `text` up to 1024 bytes, and the
+    flags `case-sensitive`, `backwards`, and `wraps`, which is true unless given. Its answer is `match-found`. A PDF
+    takes the content size from the capture world and asks WebKit for a rect that size, since the default rect is the
+    view's bounds. A page waiting on its own dialog refuses both calls, as a capture does. (autonomous, addition)
+  - Find changes the page: a match is selected and scrolled to. The check asked that this be recorded, and the as built
+    block records it. "Full-page snapshot" rejected scroll-and-stitch because it moves the page under the capture
+    power, and find under the same power moves it too. The decision that find sits under pane capture is the user's,
+    in "Widened browser read and browser navigation", so it stands. The review text names the selection and the
+    scroll. (autonomous)
+  - Honored "Widened browser read and browser navigation", which the user decided. Browser navigation moved to edition 1
+    with page settings, and pane capture to edition 2 with PDF output and find, each with a sheet and display text that
+    name only what this build grants, so an approval at an earlier edition asks again. The Pending override lines on
+    that decision stand. The first would have left browser navigation at edition 0 with page settings already named in
+    its sheet, so M4 would not ask again. This build follows the decision's text. (autonomous)
+
+- 2026-11-29: From M5. (autonomous)
+  - Amended M5's check "A cookie write with a parent `Domain=` attribute follows RFC 6265 domain matching, and cannot
+    reach an origin the tabs have not loaded". The "Cookies" decision is the user's, and limits access to the origins in
+    the controller's tabs. A cookie with a `Domain=` attribute is sent to the host's subdomains, and a parent domain's
+    reaches the host's siblings, none of which a tab loaded. RFC 6265 also sends a `Domain=` equal to the host to its
+    subdomains. So every write is host-only, and a write that names a domain is refused with a structured error. The
+    check now says that. The decision's text is unchanged. A first build followed RFC domain matching with the system's
+    public suffix list, and was replaced for this reason. Best guess, run. (autonomous)
+  - Choices the text left open. The commands are `get-cookies` and `set-cookie`, each with an `origin` and not a tab's
+    address, so a read needs no path. The origin must be loaded in any tab the caller opened, and the handle belongs to
+    the named tab. A read does not match a path. A past expiry is refused. `same-site` takes `lax` or `strict`. The
+    event is `cookies-finished`. No command removes a cookie. (autonomous, addition)
+  - Amended "Page events" and "Helper names". Both listed events and helpers without the cookie ones. M5 adds
+    `cookies-finished`, `get-cookies`, `set-cookie`, `await-cookies`, and the failure kind `:cookies`. (autonomous,
+    addition)
+  - The shared store. UTERM-005 "Website data" makes one persistent store that every browser pane shares, and the cookie
+    commands act on it. A controller's write therefore reaches the user's own sessions and stays after the run. The
+    proposal did not settle this. M5 leaves it as a page's own cookies are left, which "Reach of the run-end cleanup"
+    accepts as a risk for other site storage, and says so in the review text. Undoing the writes at run end would need a
+    record of what each write replaced and would remove cookies a page set in the same run. Best guess, run. The user may
+    want a cleanup instead. (autonomous, addition)
+  - Honored "Each build's review text describes only what that build grants", which the user decided. Browser cookies'
+    sheet now describes only its commands, and its edition moved to 1 so an approval at edition 0 asks again. The Pending
+    override lines on "Widened browser read and browser navigation" stand. (autonomous)
+
+- 2026-11-29: From M6. (autonomous)
+  - Checked who made the 2026-11-21 change to "Trusted input". Its first entry, that a click moves focus, was a
+    work-queue best guess. Its second entry records the user's decision that a key press to an unfocused tab focuses it
+    first, and that a program's operation is the user's, per the retraction of ADR-12 and ADR-15. The 2026-11-11 choice
+    of input that never takes focus rested on ADR-12. M6 builds the current text. A click moving focus rests on the
+    user's decision as ADR-15 states it, and no entry records the user choosing it alone. Best guess, run.
+  - Amended M6's check "Input to an unselected tab either reaches the page or returns a structured error". It now
+    returns the error and does not select the tab. Only the selected tab's web view is in a window, so an event to any
+    other tab has no view to reach, and the user cannot type into one either. Selecting is the select command's job. The
+    text offered either answer. (autonomous)
+  - Added an M6 check that input is bounded, per ADR-14 P15. A point must lie inside the page, a click is at most three
+    presses, text is at most 512 characters, and a scroll is at most 10000 points per axis. Each call is a handful of
+    events, and the longest is 1024. No limit spans calls, and none was invented. Traced across time. The tab target
+    limits what a call reaches (`ownedTab`), a revoke is checked again at delivery (`ControlDispatcher`, which also
+    delivers a bounded number per turn), and the pane badge offers Revoke (`ControllersWindowController`). ADR-14 P15
+    says a standing grant is not a bound, and none of these caps how often a script moves the keyboard. The other
+    commands have the same gap. It is for the user to raise. Best guess, run. (autonomous, addition)
+  - Choices the text left open. A command modifier is refused for a key press. The user's own Cmd-W and Cmd-T never
+    reach a page, per ADR-04, so a program's none either, and the page-level edit keys need the menu. A control or alt
+    chord reaches the page, even when uniterm reserves the chord for a window key, since it never touches the window.
+    Buttons other than the left are not built. Typing is one key press per character, not an insertion, so the page
+    sees key events. Events reach the web view's own handlers and are never posted. The app does not become active and
+    the window does not become key. A click on a point under a dialog overlay or an error page still reaches the page,
+    since the event goes to the web view directly. (autonomous, addition)
+  - Honored "Each build's review text describes only what that build grants", which the user decided. Browser input's
+    sheet describes only its commands, and its edition moved to 1. The Pending override lines on "Widened browser read
+    and browser navigation" stand. (autonomous)
+
+- 2026-11-29: From the row review of M4 to M6. (autonomous)
+  - Added `## ADR Deviations` with ADR-14 P15, no carve-out, for the missing bound across calls. It links the bug and
+    picks no fix, since the shape of a bound is the user's decision.
+  - Amended M4's As built bullet on PDF size. It said no pixel clamp applies to a vector document, so a very large page
+    was refused by the byte caps after WebKit wrote it. A page's script can inflate its content size, and WebKit would
+    then be asked for any rect. The size is now cut to the full page image's limits first, crops to the top left as
+    UTERM-054 does, and the event says `clamped`. Cutting matches that route. Refusing would have made the same page
+    fail as a PDF and succeed as an image. Best guess, run. (autonomous)
+  - The browser input, browser cookies, and pane capture sheets gained what a click does to downloads and links, what a
+    written cookie does to the user's own tabs, and what capture with navigation reaches. The sheets name only what this
+    build grants. The editions did not move, since no part joined a kind, and the text only says more of what each
+    already granted. (autonomous)
+  - Amended "Page events" and "Helper names" with the markers they lacked for the capture and cookie additions, and
+    restored the marker date on M3 that an earlier edit moved.
+
+- 2026-11-29: From the final review. (autonomous)
+  - Removed the second `**Pending override:**` line under "Widened browser read and browser navigation", which said
+    browser script unlocks no dialog event, frame event, or list-frames until M3. M3 is done and browser script holds
+    those powers at edition 1, so the work now honors the decision's bullets as written and the override no longer
+    applies. The decision's text and the other Pending override, which recommends the other reading of review text,
+    are unchanged. The other override is still unanswered.
+  - Result accounting. The run cap of 32 MiB and the 16 handles per tab were counted inside each result store, and a
+    window keeps one store for captures and each browser pane keeps its own. One grant could keep a cap's worth in
+    each, and again in each window. This breaks what `docs/scripting.md` says, that one program's results together are
+    at most 32 MiB. The window set now owns one budget for the whole app. Each window gets it, passes it to every applet
+    it hosts as the applet takes a pane, and builds its capture store on it, so a grant working in several windows
+    spends one cap. The budget sums its stores, so bytes are counted per grant and handles per tab across all of them.
+    A store that is gone adds nothing. The budget keys by grant, and a driver run's grant is named from its owner
+    number, which each window counted alone. Two windows' drivers with one number would have shared a cap, which the
+    per-window stores never did. The window set now issues the numbers from one counter. The number is on no wire, and
+    the browser's own exec-driver grants are named from the pane identity, which was already app-unique. The rest of
+    "Large results" is unchanged. Best guess, run. (autonomous)
+  - Program capture failure notices. UTERM-054 M5 posted one as the host, whose lines the status queue never budgets.
+    It is now posted under the program's own status source, the producer its own posts use. UTERM-047's per-source
+    budget and label apply, and the one notice per pane per grant rule stands. The amendment is in UTERM-054's Decision
+    Log. (autonomous)
+- 2026-11-29: The user answered three questions the build left open.
+  - The user kept "Widened browser read and browser navigation" as decided on 2026-11-27, and its Pending override is
+    removed. The override recommended that a kind's sheet name its full meaning from its first edition, so approvals
+    ask again less often. Each build's sheet keeps describing only what that build grants.
+  - The user accepted that a find selects its match and scrolls the page, as the user's own find does.
+  - The user accepted that a controller's cookie writes stay in the browser's one persistent store after the run, and
+    change what the user's own tabs on that site send. The cookies sheet says so.
 
 ## References
 

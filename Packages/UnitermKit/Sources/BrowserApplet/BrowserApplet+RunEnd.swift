@@ -1,0 +1,139 @@
+import AppKit
+import AppletKit
+import Foundation
+import OSLog
+
+/// What a run leaves in its tabs, and what ends it.
+///
+/// A script can add a listener or a timer to a controller tab's document. When the run ends or its
+/// grant is revoked, the tab passes to the user, and that code keeps running until the document
+/// unloads. So every tab whose documents the run scripted is rebuilt: a fresh web view at the same
+/// history, with no page code and no back-forward cache. A tab that holds unsent input or that
+/// shows a post result is spared, with a marker and a "Rebuild Tab" action. A rebuild never resends
+/// a form and never asks. A dialog on the page is the one thing it waits for.
+extension BrowserApplet {
+  /// The tabs the run owned, and the pop-ups its scripted pages opened.
+  private func tabs(endedBy caller: AppletCaller?) -> [BrowserTab] {
+    tabs.filter { tab in
+      guard let caller else { return tabOwners[tab.id] != nil || popupOwners[tab.id] != nil }
+
+      return tabOwners[tab.id] == caller || popupOwners[tab.id] == caller
+    }
+  }
+
+  /// A grant's run ended, or the pane's control moved on, so every grant's did. `caller` is nil for
+  /// the second. The run's injections go first, so a fresh document runs none of them, and its
+  /// results and its record of workers end. Every ended tab gets its user agent, zoom, and media
+  /// type back, since a tab that is spared or never scripted keeps its web view. Then each scripted
+  /// tab is rebuilt or marked.
+  func endRun(of caller: AppletCaller?) {
+    let ended = tabs(endedBy: caller)
+
+    for tab in ended { tab.scripts.removeInjections() }
+
+    if let caller {
+      forgetResults(ownedBy: caller)
+      endWorkers(of: caller)
+    } else {
+      forgetResults(all: true)
+
+      for owner in Set(tabOwners.values).union(popupOwners.values) { endWorkers(of: owner) }
+    }
+
+    for tab in ended { tab.resetPageSettings() }
+
+    for tab in ended where tab.scriptedThisRun {
+      popupOwners[tab.id] = nil
+
+      if tab.hasUnsentInput || tab.showsPostResult {
+        // A post result came from a scripted flow, so the page on screen counts as scripted. Its
+        // marker then follows it, and returns with it from the back-forward cache.
+        tab.noteScripted()
+        sparedTabs.insert(tab.id)
+      } else if dialogs.first(for: tab) != nil {
+        rebuildWaiting.insert(tab.id)
+      } else {
+        rebuild(tab)
+      }
+    }
+
+    for tab in ended { popupOwners[tab.id] = nil }
+  }
+
+  /// Starts the removal of the registrations a run added. It never waits, and it is bounded, so a
+  /// store that does not answer cannot outlive the pane. One that cannot finish is recorded.
+  func endWorkers(of owner: AppletCaller) {
+    workers.end(owner, data: serviceWorkerData, schedule: services.waitScheduler) {
+      [weak self] outcome in
+      self?.noteWorkerRemoval(outcome)
+    }
+  }
+
+  private func noteWorkerRemoval(_ outcome: WorkerRemoval) {
+    workerRemovals.append(outcome)
+
+    if workerRemovals.count > 16 { workerRemovals.removeFirst() }
+
+    if outcome == .timedOut {
+      Logger(subsystem: "dev.uniterm.app", category: "browser")
+        .error("a run's service worker removal did not finish in time, so it did not run")
+    }
+  }
+
+  /// Rebuilds a tab now. A rebuild answers no question but an open dialog, which it waits for, so a
+  /// download, an external-app, or a resend question open at run end is answered no by the rebuild
+  /// itself, as recovery from a lost content process answers it.
+  func rebuild(_ tab: BrowserTab) {
+    sparedTabs.remove(tab.id)
+    rebuildWaiting.remove(tab.id)
+
+    tab.rebuildAfterRun()
+    refresh()
+  }
+
+  /// Whether the run-end marker shows on a tab: its run ended, the tab was spared or waits for a
+  /// dialog, and the document on screen is one the run scripted.
+  func showsRunEnded(_ tab: BrowserTab) -> Bool {
+    (sparedTabs.contains(tab.id) || rebuildWaiting.contains(tab.id)) && tab.isScripted
+  }
+
+  // MARK: Marker action
+
+  public func performMarkerAction(
+    _ action: AppletMarkerAction, kind: AppletMarkerKind, on id: AppletTabID
+  ) -> Bool {
+    guard !closed, action == .rebuildTab, kind == .runEnded,
+      let target = tabs.first(where: { $0.id == id }), showsRunEnded(target)
+    else { return false }
+
+    // The call returns at once. The question about unsent input waits for the user in a task, so
+    // it never holds the menu or the palette that asked.
+    Task { @MainActor [weak self, weak target] in
+      guard let self, let target, !closed, tabs.contains(where: { $0 === target }),
+        showsRunEnded(target)
+      else { return }
+
+      guard target.hasUnsentInput else { return rebuild(target) }
+
+      guard !isQuestionUp, let host else { return }
+
+      isQuestionUp = true
+      defer { isQuestionUp = false }
+
+      let request = AppletConfirmation(
+        title: "Rebuild this tab?",
+        detail:
+          "\u{201C}\(Self.title(of: target))\u{201D} has text that was not sent. Rebuilding the "
+          + "tab loses it.",
+        confirmTitle: "Rebuild Tab", cancelTitle: "Keep Tab")
+
+      guard await host.applet(self, confirm: request), !closed,
+        tabs.contains(where: { $0 === target }), showsRunEnded(target)
+      else { return }
+
+      rebuild(target)
+    }
+
+    return true
+  }
+}
