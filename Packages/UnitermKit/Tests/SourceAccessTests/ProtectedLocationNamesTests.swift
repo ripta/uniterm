@@ -5,9 +5,10 @@ import XCTest
 /// The stable names of the protected-location list. A remembered input folder records them, so a
 /// name must never stand for more than the extent it had when it was written.
 final class ProtectedLocationNamesTests: XCTestCase {
-  /// Every name ever issued, with the extent it stands for. An entry whose extent changes, wider or
-  /// narrower, takes a new name, and the old one moves to `retired`. A retired name is never
-  /// reused. The home folder is written as `~`. The Photos library has no path, so it reads "no path".
+  /// Every name ever issued, with the extent it stands for. An entry whose extent changes, wider
+  /// or narrower, takes a new name, and the old one moves to `retired`. A retired name is never
+  /// reused. The home folder is written as `~`. The Photos library has no path, so it reads "no
+  /// path".
   private static let issued: [String: String] = [
     "documents": "~/Documents",
     "desktop": "~/Desktop",
@@ -24,9 +25,9 @@ final class ProtectedLocationNamesTests: XCTestCase {
 
   private static let retired: Set<String> = []
 
-  /// Catches an entry whose extent changed under its name, a new entry with no name in the registry,
-  /// two entries that share a name, and a retired name that came back. Each of these makes a stored
-  /// folder's record say something other than what its sheet showed.
+  /// Catches an entry whose extent changed under its name, a new entry with no name in the
+  /// registry, two entries that share a name, and a retired name that came back. Each of these
+  /// makes a stored folder's record say something other than what its sheet showed.
   func testEveryNameIsPinnedToItsExtent() {
     let home = "/Users/pat"
     let list = ProtectedLocations(home: home)

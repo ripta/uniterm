@@ -92,7 +92,7 @@ Rationale: the presenter needs only images. A wider grant would widen silently a
 ### Approval lifetimes
 
 Decision: the user chooses Allow Once, Allow for This Run, or a remembered trust choice, as UTERM-021 offers a declared
-file. A remembered approval covers the same folder, or one inside it, on later runs, per ADR-09's reuse rule. A
+file. A remembered approval covers the same folder, or one inside it, on later runs, per ADR-14 P10's reuse rule. A
 different folder asks again.
 
 - Allow Once and Allow for This Run grant the folder alike, for that run only. Today Allow Once keeps only Janet
@@ -102,7 +102,7 @@ different folder asks again.
 Amended 2026-11-16; see Decision Log.
 
 Rationale: rehearsing a talk runs the same deck many times. Asking every run trains the user to approve without
-reading, which ADR-09's Context warns against. The user chose this.
+reading, which ADR-14's Context warns against. The user chose this.
 
 ### Protected folders
 
@@ -577,8 +577,9 @@ None.
     the path the open descriptor names, which the command checks against the resolved path by device, inode, and name.
   - The ScriptWire message that carries the declaration took a new tag, 18, with an optional folder. Tag 12 is retired
     by name. A folder too long for the frame is sent empty, so the app refuses it and never reads a cut folder.
-  - The startup denial key is the verified version plus the folder, folded as APFS compares names: canonical
-    decomposition, then case folding, in a function for the folder kind alone. `ReadScope.isCovered` is unchanged.
+  - The startup denial key is the verified version plus the folder, folded as APFS compares names (replaced
+    2026-12-01 by the folder's volume rule; see the entry below): canonical decomposition, then case folding, in a
+    function for the folder kind alone. `ReadScope.isCovered` is unchanged.
   - A policy drops a run-only kind when it is built, and the review of a folder run refuses a trust choice with a
     message. Both are defense in depth beside the review offering no trust choice, so nothing writes a folder to the
     store before M2.
@@ -623,8 +624,14 @@ None.
     main actor, so they name every place the grant subtracts.
   - Amended M1's As built bullet that said "Until M2 ..." with the marker it lacked.
 
+- 2026-12-01 (run best guesses): Correction of a superseded citation. ADR-09 is superseded by ADR-14. Replaced "per
+  ADR-09's reuse rule" with "per ADR-14 P10's reuse rule", "which ADR-09's Context warns against" with "which ADR-14's
+  Context warns against", and the reference "ADR-09: control authority requires authenticated identity and explicit
+  scope" with "ADR-14: a controller controls what it opened, within authenticated identity and explicit scope". ADR-14
+  P10 carries the reuse rule, and its Context carries the habitual-approval warning.
+
 ## References
 
 - ADR-03: restored state never runs a program
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
 - ADR-10: helper sandboxing

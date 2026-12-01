@@ -35,8 +35,8 @@ final class RememberedFolderPolicyTests: XCTestCase {
     recorded.map { .inputFolder(path, recorded: $0) } ?? .inputFolder(path, protected: list)
   }
 
-  /// Catches a folder that does not survive the file: its path, its recorded names, and the policy's
-  /// other powers must read back as written, and an outside-a-tab folder must too.
+  /// Catches a folder that does not survive the file: its path, its recorded names, and the
+  /// policy's other powers must read back as written, and an outside-a-tab folder must too.
   func testAFolderPolicyRoundTripsThroughTheFile() throws {
     let held = policy(
       [.paneControl, talks("/Users/pat/talks"), talks("/Users/pat/work", recorded: [])],
@@ -163,9 +163,9 @@ final class RememberedFolderPolicyTests: XCTestCase {
     XCTAssertEqual(held.uncovered([.paneControl], protected: list), [])
   }
 
-  /// Catches a folder that does not replace the folders it covers, one that is added beside a folder
-  /// that already covers it, and a replacement that drops a folder whose record this build does not
-  /// know.
+  /// Catches a folder that does not replace the folders it covers, one that is added beside a
+  /// folder that already covers it, and a replacement that drops a folder whose record this build
+  /// does not know.
   func testAFolderThatCoversOthersReplacesThem() {
     let small = talks("/Users/pat/talks/a")
     let other = talks("/Users/pat/slides")

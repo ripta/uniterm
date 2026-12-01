@@ -191,3 +191,23 @@ None open. The link-resolved list and the duplicate label were fixed in this mil
 
 `DeclaredFileRunTests` ran in about 97 s. Two revoke tests dominate it, because they wait for a helper's 30-second
 sleep to end. M2's new revoke test waits for the run list to empty instead.
+
+## Row review: UTERM-032 M1-M2
+
+The holistic review found no correctness or security defects. `adr-impact` confirmed the ADR-14 P10 fix holds across
+the range. It kept the ADR-18 P4 note ADVISORY.
+
+Fixed, in "Bring UTERM-032's docs and comments in line with the volume rule":
+
+- `docs/scripting.md` said a different case spelling of a remembered folder is always covered. It now names the volume
+  rule.
+- The `startupKey` doc comment still said names compare "as APFS compares names".
+- M1's As built bullet on the folded denial key now points to its replacement.
+- The proposal cited the superseded ADR-09 in three places. They now cite ADR-14, with a Decision Log entry.
+- Several added comments ran past 100 columns.
+
+Not acted on: the review's note on the flaky-test entry needed no change. `ScriptInputFile.swift` compares the
+descriptor name with a folded rule. The device and inode check also applies there, so it is not a coverage decision.
+
+Checks: `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass. The edits are comments, docs, and
+spec only, so no tests ran.

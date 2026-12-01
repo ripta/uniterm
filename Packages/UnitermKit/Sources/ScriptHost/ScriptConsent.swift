@@ -188,8 +188,8 @@ enum PowerCheck {
 
 extension ScriptHost {
   /// The key of a controller version's startup denial. A run with an input folder is denied on
-  /// that folder alone, compared as APFS compares names, so a run on another folder still gets a
-  /// sheet.
+  /// that folder alone, and the key follows the folder's own volume rule for names. A run on
+  /// another folder still gets a sheet.
   static func startupKey(
     _ identity: ControllerIdentity, inputFolder: InputFolderScope? = nil
   ) -> PermissionRequests.Key {

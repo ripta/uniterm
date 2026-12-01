@@ -41,8 +41,9 @@ public struct FileDeclaration: Equatable, Sendable {
   /// The permissions a run requests: what the declaration lists, with the input-file mark replaced
   /// by the folder kind. A run takes its folder from the command, so the mark and the folder must
   /// arrive together, and the mark never enters a request. The folder records the protected
-  /// locations `protected` lists inside it, and compares names as `comparison` says. Throws `declaration` when one comes without the other,
-  /// or when the folder is not a plain absolute path.
+  /// locations `protected` lists inside it, and compares names as `comparison` says. Throws
+  /// `declaration` when one comes without the other, or when the folder is not a plain absolute
+  /// path.
   public func requested(
     inputFolder folder: String?, protected: ProtectedLocations = .current,
     comparison: PathComparison = .exact

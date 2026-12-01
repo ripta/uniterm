@@ -383,9 +383,9 @@ extension ScriptHost {
     let path = pending.request.path
 
     Task { @MainActor [weak self] in
-      // The home folder's links and the folder's volume are read off the main actor, so the protected
-      // places a folder records are the ones its coverage is later judged against. The mark and the folder were
-      // checked above.
+      // The home folder's links and the folder's volume are read off the main actor, so the
+      // protected places a folder records are the ones its coverage is later judged against. The
+      // mark and the folder were checked above.
       let (requested, trust) = await Task.detached {
         () -> (Set<ControllerPermission>, TrustLookup) in
         let protected =

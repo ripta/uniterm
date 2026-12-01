@@ -339,10 +339,9 @@ public enum InputFolder {
 
   /// True when a run asking for `wanted` is covered by the approved folder: it lies in the folder
   /// or is the folder, by the rule of the requested folder's own volume, and lies in no protected
-  /// location that the approved
-  /// folder does not lie in or name. Every name the approval recorded must be on the current list,
-  /// or the folder asks again. A location the list gained since is excluded at once, since the
-  /// subtraction reads the current list.
+  /// location that the approved folder does not lie in or name. Every name the approval recorded
+  /// must be on the current list, or the folder asks again. A location the list gained since is
+  /// excluded at once, since the subtraction reads the current list.
   public static func isCovered(
     _ wanted: InputFolderScope, by approved: InputFolderScope,
     protected: ProtectedLocations = .current, comparison: PathComparison? = nil
