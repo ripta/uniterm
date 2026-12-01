@@ -76,6 +76,16 @@ fixed ones.
   checks the run's end does not restore the grant. It passed in 0.221 s locally, and its class passed 37 of 37.
 - Status: fixed, awaiting clean CI runs.
 
+### `TerminalPaletteSyncTests.testAppearanceSettingDrivesTheEngine`
+
+- Seen: 2026-12-01, once, in a local full `make test-package` during the UTERM-024 M1 work-queue run. That change
+  touches controller commands and the script wire, not the terminal or its palette.
+- Evidence: the test process stopped inside this test with exit 2 and no failure message. It started just after a full
+  `make test-app` run released the screen.
+- Checked: the class passed alone, and the whole suite passed on the next run.
+- Suspected cause: terminal tests have failed before while the display was off. That is not confirmed here.
+- Status: unresolved.
+
 ### `BrowserInputTests.testTypedTextEntersAFieldThroughTrustedKeyEvents`
 
 - Seen: 2026-12-01, once, in CI `package` attempt 1 of #161. That PR changes the browser's context menu for Download
