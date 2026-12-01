@@ -303,8 +303,9 @@ sound, which pages allow only after a user's act, are open to it.
   WebKit drops a wheel that arrives before the page's first frame has been committed, and it gives no sign. The reply
   says the events were sent either way, so a script that scrolls right after a load may see nothing move. A page that
   has run a rendering update or two is past it.
-- A click moves keyboard focus to the tab, as the user's click does. A key press to a tab that does not hold the keyboard
-  takes it first. When the focus move fails, the call answers with `failed` and sends nothing.
+- A click moves keyboard focus to the tab, as the user's click does. A scroll, a key press, or typed text sent to a tab
+  that does not hold the keyboard takes it first. When the focus move fails, the call answers with `failed` and sends
+  nothing.
 - `press-key` takes one character or a name: `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, `left`, `right`,
   `up`, `down`, `home`, `end`, `page-up`, or `page-down`. `:modifiers` holds `:shift`, `:alt`, and `:control`.
 - `type-text` types one key press per character, at most 512 characters. A newline is the enter key and a tab is the tab
