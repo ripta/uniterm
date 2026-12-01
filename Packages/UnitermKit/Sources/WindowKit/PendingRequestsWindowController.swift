@@ -114,6 +114,29 @@ public final class PendingRequestsWindowController: NSWindowController {
     windows.launchAuthority.onChange = { [weak self] in self?.refresh() }
   }
 
+  /// The frame a panel may take on a screen. It is never taller than the visible area and never
+  /// outside it, so no button sits where a pointer cannot reach.
+  static func fitted(_ frame: NSRect, in visible: NSRect) -> NSRect {
+    var fitted = frame
+
+    fitted.size.height = min(frame.height, visible.height)
+    fitted.size.width = min(frame.width, visible.width)
+    fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
+    fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
+
+    return fitted
+  }
+
+  public override func showWindow(_ sender: Any?) {
+    super.showWindow(sender)
+
+    guard let window, let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+
+    let frame = Self.fitted(window.frame, in: visible)
+
+    if frame != window.frame { window.setFrame(frame, display: true) }
+  }
+
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) has not been implemented")
@@ -201,7 +224,17 @@ public final class PendingRequestsWindowController: NSWindowController {
     footer.detachesHiddenViews = true
     buttons.trailingAnchor.constraint(equalTo: footer.trailingAnchor).isActive = true
 
-    for view in [heading, scrollView, detail, footer] {
+    let detailScroll = NSScrollView()
+    let preferredDetailHeight = detailScroll.heightAnchor.constraint(equalToConstant: 120)
+
+    preferredDetailHeight.priority = .defaultHigh
+
+    detailScroll.documentView = detail
+    detailScroll.hasVerticalScroller = true
+    detailScroll.drawsBackground = false
+    detail.translatesAutoresizingMaskIntoConstraints = false
+
+    for view in [heading, scrollView, detailScroll, footer] {
       view.translatesAutoresizingMaskIntoConstraints = false
       contentView.addSubview(view)
     }
@@ -215,12 +248,17 @@ public final class PendingRequestsWindowController: NSWindowController {
       scrollView.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 12),
       scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
       scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-      scrollView.bottomAnchor.constraint(equalTo: detail.topAnchor, constant: -12),
+      scrollView.bottomAnchor.constraint(equalTo: detailScroll.topAnchor, constant: -12),
 
-      detail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-      detail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-      detail.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12),
-      detail.heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
+      detail.topAnchor.constraint(equalTo: detailScroll.contentView.topAnchor),
+      detail.leadingAnchor.constraint(equalTo: detailScroll.contentView.leadingAnchor),
+      detail.widthAnchor.constraint(equalTo: detailScroll.contentView.widthAnchor),
+
+      detailScroll.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+      detailScroll.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+      detailScroll.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -12),
+      detailScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
+      preferredDetailHeight,
 
       footer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
       footer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
