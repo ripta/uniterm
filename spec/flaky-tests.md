@@ -599,6 +599,10 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   key-window lines show whether another app or a panel held the keyboard. For each timed-out event, the app's records
   show whether uniterm dequeued it, and which first responder held the keyboard then. UTERM-060 M5 reads this entry's
   next Cmd-T stall. It records here whether uniterm recorded the unconfirmed T events.
+- Seen again: 2026-12-01, once, in CI `app (2)` attempt 1 of #151. That PR changes no shortcut or palette code. The
+  test did not run first in its shard. `ShortcutOwnershipUITests` started after `ScriptRunUITests`. It failed at
+  `ShortcutOwnershipUITests.swift:132`, the palette still showing after Escape, as in the first sighting. The rerun of
+  the failed jobs passed. The run's kept log was not read for the unconfirmed events.
 
 ### `DataViewerUITests.testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAFile`
 
@@ -971,6 +975,19 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: the uncommitted fixes then in the tree add no termination path, and the first quit came before any driver
   started. The class then passed whole, 3 tests.
 - Status: cause found. Keys from outside the test quit the app.
+
+### `HelperClientTests.testAnOversizeImageFrameIsRefusedOnItsHeader`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 of #153. That PR changes the image helper client's open message
+  and source eviction, not how the helper starts.
+- Evidence: `HelperClientTests.swift:510`. The client ended `unavailable("The image decoder could not start
+  (closed).")` where the test expects `misbehaved` naming `tooLong`.
+- Suspected cause: a race in `ImageHelperClient.ensureRunning`. It starts the reader thread before it sends hello.
+  The test's scripted helper writes its oversize header at spawn. The reader can refuse that frame and kill the helper
+  before the main thread sends hello. The send then fails with EPIPE, which reads as `closed`, so the client reports
+  the helper as unable to start. Traced from the code, not confirmed by a log.
+- Checked: 50 of 50 local runs of the test alone passed on #153's head. The rerun of the failed CI jobs passed.
+- Status: unresolved.
 
 ## Fixed
 
