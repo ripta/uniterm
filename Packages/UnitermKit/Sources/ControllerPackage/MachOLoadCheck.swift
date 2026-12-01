@@ -28,7 +28,7 @@ public enum MachOLoadCheck {
 
   /// Throws unless the entry and every packaged library it reaches load only packaged files and
   /// system libraries. `files` holds every packaged file's bytes by its packaged path.
-  public static func check(entry: String, files: [String: Data]) throws {
+  static func check(entry: String, files: [String: Data]) throws {
     try check(
       entry: entry, packaged: Packaged(listed: Set(files.keys), read: { files[$0] ?? Data() }))
   }

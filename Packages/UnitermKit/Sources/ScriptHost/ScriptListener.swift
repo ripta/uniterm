@@ -669,7 +669,7 @@ public final class ScriptListener: @unchecked Sendable {
 
     defer { if !handedOver { writer?.abort() } }
 
-    let receiver = PackageReceiver(manifest: manifest, sink: writer)
+    let receiver = PackageReceiver(sink: writer)
 
     for file in manifest.files {
       do {

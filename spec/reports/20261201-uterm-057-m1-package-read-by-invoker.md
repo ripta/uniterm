@@ -74,3 +74,32 @@ These are in UTERM-057's Decision Log as run best guesses.
 
 On a Mac where uniterm holds a Documents grant, run a package in Documents from a program started outside uniterm. The
 read must be refused, or the privacy prompt must name the launching program, not uniterm.
+
+## Row review: UTERM-057 M1
+
+The holistic review found no blocking defects. It confirmed several things:
+
+- One `readChunks` core and one send path serve both the file and the package.
+- No doc describes the old package read.
+- `uniterm controller sign` still works over the shared reader.
+- Every package valid before still runs.
+
+Fixed, in "Tidy UTERM-057's leftovers after the row review":
+
+- The `snapshot` doc on the run omitted Janet package runs.
+- `MachOLoadCheck.check(entry:files:)` and `PackageManifest.totalBytes` are now internal, since only tests read them.
+  `PackageReceiver.manifest` had no reader at all and is gone.
+- The command reads the whole package before it connects, like the declared-file command. With the app down, a read
+  error is reported before "app not running". This is now a run best guess in the Decision Log.
+- The two closed bug files had their header order and line widths fixed.
+
+Not acted on: the fuzz test covers mutated count tables only, not `checkAnnounced` or a mutated stream through the
+reader. Deterministic protocol tests cover those. This meets the plan's fuzz intent.
+
+`adr-impact` found no conflict across the range. It raised one ADVISORY. ADR-14 C2 says "uniterm itself snapshots
+and verifies the script and every file its package declares", and a Janet package now runs from the verified bytes
+with no snapshot. The proposal's settled design chose this, and its ADR Deviations section says none. The user decides
+whether C2 needs an amendment.
+
+Checks: `make fmt-check lint check` and `proposals.py check` pass. `make test-package-select` ran MachOLoadCheckTests,
+ControllerFormatFuzzTests, PackageProtocolTests, ControllerSnapshotTests, and PackageSourceTests: 36 tests, 0 failures.

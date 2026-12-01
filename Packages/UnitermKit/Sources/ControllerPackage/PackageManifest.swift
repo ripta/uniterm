@@ -30,7 +30,7 @@ public struct PackageManifest: Sendable {
   public let files: [File]
 
   /// The sum of every file's count.
-  public let totalBytes: Int
+  let totalBytes: Int
 
   /// The most bytes the table may hold. Each entry costs its path, a two-byte length, and a
   /// four-byte count. A descriptor entry also holds a 71-byte digest, so a table for a descriptor
@@ -207,15 +207,12 @@ public protocol PackageSink: AnyObject {
 /// of a file is ever held. A file that does not match its digest throws when it ends, and the
 /// caller drops whatever the sink wrote.
 public final class PackageReceiver {
-  public let manifest: PackageManifest
-
   private let sink: (any PackageSink)?
   private var current: PackageManifest.File?
   private var hasher = SHA256()
   private var received = 0
 
-  public init(manifest: PackageManifest, sink: (any PackageSink)?) {
-    self.manifest = manifest
+  public init(sink: (any PackageSink)?) {
     self.sink = sink
   }
 

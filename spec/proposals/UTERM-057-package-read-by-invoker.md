@@ -406,6 +406,10 @@ The app never opens a path for a controller package, its descriptor, or its sign
   drops a `.request` event for the connection. The package's reader stops at the refusal and the connection closes, and
   no request is read before a package is admitted, so no event is left for the flag to drop. No user-visible behavior
   depends on it here.
+- 2026-12-01: (run best guess) `ControllerCommands.send` reads the whole package before it connects to the app. With
+  the app down, a package up to the 128 MiB cap is read first, and a read error is reported before "app not running".
+  This matches UTERM-034's declared-file command, which also does its local steps before it connects. Reading first
+  keeps one order for both commands. The cost is the wasted read and the misordered error when the app is down.
 
 ## References
 

@@ -141,7 +141,7 @@ extension ControllerFixtures {
       manifest: manifest, descriptorBytes: contents.descriptorBytes, in: runs)
 
     do {
-      let receiver = PackageReceiver(manifest: manifest, sink: writer)
+      let receiver = PackageReceiver(sink: writer)
 
       for file in manifest.files {
         try receiver.beginFile(file)

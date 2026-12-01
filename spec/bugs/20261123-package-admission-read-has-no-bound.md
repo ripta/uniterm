@@ -1,11 +1,11 @@
 # A controller package read that never returns leaves its admission pending forever
 
 **Status:** fixed 2026-12-01
+**Found:** 2026-11-23, by the design critic reviewing UTERM-057
 **Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. The app no longer reads a
 folder the program chose, so no read in the app can block on one. The command's own read runs in its own process. The
 transfer from the begin until the last listed file verifies has one deadline, which a protocol test pins.
 **Estimate:** large; no open design decisions. UTERM-057 settles them. See "Triage notes".
-**Found:** 2026-11-23, by the design critic reviewing UTERM-057
 
 ## Observed
 
@@ -39,10 +39,10 @@ Not run. Expected repro:
 Fixed. The package arrives as bytes on the socket. The app reads nothing from a program-chosen file system, and a
 transfer that stalls is refused when its one deadline passes and its bytes are dropped.
 
-The fix shared a design call with [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md). When the command reads the
-package and sends its bytes, the app never reads a program-chosen file system, and this bug goes away. When the app
-keeps reading a folder or a passed descriptor, the read needs a bound. Blocking reads cannot be cancelled from Swift, so
-that bound means a thread the app abandons, or a separate process.
+The fix shared a design call with [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md). When the command
+reads the package and sends its bytes, the app never reads a program-chosen file system, and this bug goes away. When
+the app keeps reading a folder or a passed descriptor, the read needs a bound. Blocking reads cannot be cancelled from
+Swift, so that bound means a thread the app abandons, or a separate process.
 
 UTERM-057 settled that call: the command reads the package and sends its bytes. Its M1 closes this bug, and the user
 kept that at the proposal's review gate.

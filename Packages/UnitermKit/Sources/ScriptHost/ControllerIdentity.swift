@@ -384,7 +384,7 @@ public struct ControllerRun: Sendable, Equatable {
   public let window: UInt64?
   public let pane: NodeID?
 
-  /// The run's private snapshot. A declared script file and a direct client have none.
+  /// The run's private snapshot. A declared script file, a direct client, and a Janet package run have none.
   public let snapshot: URL?
 
   /// True for a program that talks to the socket directly. Nothing verifies the code it runs.

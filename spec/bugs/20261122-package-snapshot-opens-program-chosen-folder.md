@@ -1,12 +1,8 @@
 # The app opens a package folder the command names, with uniterm's privacy grants
 
 **Status:** fixed 2026-12-01
-**Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. Not reproduced before
-the fix, traced only. The begin no longer carries a path, so the app has none to open. The tests that catch a regression
-to a path-based read are the real command's run that swaps the package's folder after it starts and still imports the
-bytes it read (`testAnAdmittedRunsLaterImportsComeFromTheBytesTheCommandRead`), the refusal of the retired path-based
-begin by name, and the Janet admission that writes nothing under the runs root. The check on a Mac with a Documents
-grant is the user's.
+**Found:** 2026-11-22, by the design critic reviewing UTERM-034
+**Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. The begin no longer carries a path.
 **Estimate:** large; two non-trivial design decisions. Who opens the package: the command opens the folder and passes
 its descriptor to the app (a new descriptor-passing path on the socket, and an app that walks a descriptor it did not
 open), or the command reads the listed files and sends their bytes (changes `ControllerBegin` in
@@ -16,7 +12,6 @@ open), or the command reads the listed files and sends their bytes (changes `Con
 `ControllerSnapshot.create(from: request.package, ...)` with the path the command sent. Both `runJanet` and `runNative`
 in `ControllerCommands.swift` send only the `realpath` of the folder. Not reproduced, since the result depends on a
 Documents grant on the Mac.
-**Found:** 2026-11-22, by the design critic reviewing UTERM-034
 
 ## Observed
 
