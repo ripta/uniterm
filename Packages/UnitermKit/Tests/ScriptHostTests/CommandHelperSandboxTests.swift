@@ -31,10 +31,13 @@ final class CommandHelperSandboxTests: XCTestCase {
   ///
   /// The command runs a script that prints its own environment, with `DYLD_INSERT_LIBRARIES`
   /// naming an ad hoc signed library of the test's own. With SIP on, dyld drops the variable and
-  /// the library never loads. With SIP off, the library may load into the first image, and the
-  /// command then removes the variable by re-exec. Library validation may also kill the command
-  /// before `main`, which is the second outcome this accepts. The probe prints one line that names
-  /// which happened, so a CI log records it.
+  /// the library never loads. With SIP off, the library loads into the first image, and the
+  /// command then removes the variable by re-exec. A SIP-off CI runner printed `ran-clean
+  /// library-loaded=yes`, so library validation did not kill the command.
+  ///
+  /// The test still accepts a command killed before `main`, since a later macOS release may change
+  /// library validation. The probe prints one line that names which happened, so a CI log records
+  /// it.
   @MainActor
   func testTheShippedCommandCarriesTheHardenedRuntimeAndStartsCleanUnderInjection() async throws {
     guard let command = shippedCommand else {
@@ -103,7 +106,8 @@ final class CommandHelperSandboxTests: XCTestCase {
   private static let injectionBanner = "UNITERM-TEST-LIBRARY-LOADED"
 
   /// An ad hoc signed library whose initializer writes `injectionBanner` to standard error. It is
-  /// not Apple's, so library validation has a say in whether the hardened command loads it.
+  /// not Apple's. A SIP-off CI runner loaded it into the hardened command, so library validation
+  /// did not refuse an ad hoc signed library there.
   private static func makeInjectionLibrary(in folder: URL) throws -> URL {
     let source = folder.appendingPathComponent("injected.c")
     let library = folder.appendingPathComponent("injected.dylib")

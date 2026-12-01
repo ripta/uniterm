@@ -1,7 +1,8 @@
 # Download Linked File in a browser page's context menu saves nothing
 
 **Status:** open
-**Estimate:** small once the design is chosen. It needs a design call on private WebKit API.
+**Estimate:** medium; one non-trivial design decision. It is how uniterm takes over WebKit's Download Linked File: private
+`_webView:contextMenuDidCreateDownload:`, a replaced menu item, or a removed item. See "Triage 2026-11-28".
 
 ## Observed
 
@@ -31,3 +32,27 @@ UTERM-005's M6 As built already calls this route unproven, with no public hook.
   (`NewTabMenu.rewrite` in `BrowserWebView.swift`). The user saves a linked file another way.
 - Replace the item with uniterm's own Download Linked File, which starts the download through a public call such as
   `WKWebView.startDownload(using:)` with the link's URL, and adopts it.
+
+## Triage 2026-11-28
+
+Reproduced. `make test-app-select UI_TESTS='BrowserPageUITests/testDownloadLinkedFileSavesThroughTheBrowsersDownloads'`
+passes through its expected failure: no `linked-file.txt` reaches the test's downloads folder.
+
+What the code and the SDK show:
+
+- No ADR speaks to private API use. The 2026-11-06 ADR candidate in UTERM-005's Decision Log ("shipping code uses no
+  private WebKit or AppKit API") was declined, so no rule forbids it. The product already reads one private property,
+  `_webProcessIdentifier`, behind `responds(to:)` in `WebContentProcess.swift`.
+- `WKWebView.startDownloadUsingRequest:completionHandler:` exists in the macOS SDK's `WKWebView.h` (macOS 11.3 and
+  later), so the replace option has a public download call.
+- `_webView:contextMenuDidCreateDownload:` is absent from the SDK headers. Nothing local confirms the selector exists, so
+  option one needs a probe first.
+- The menu item can be found the way `NewTabMenu.rewrite` finds new-window items, by its identifier. The identifier for
+  the download item was not read from a running menu in this triage and must be confirmed.
+- The replace option needs the link's URL at menu time. WKWebView offers no public hit-test on macOS, and
+  `willOpenMenu` carries only the event. The URL would come from a script hit-test at the click point, which is
+  asynchronous and has to handle frames and shadow DOM. It must also work for Download Image, which has the same flaw.
+
+Decision: which of the three options. Each is observably different. The private selector is unconfirmed and may break
+on a macOS update. Replacement needs a hit-test mechanism and may name files differently from WebKit. Removal drops a
+menu item users see. No option is clearly best, so the user decides.

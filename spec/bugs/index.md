@@ -6,7 +6,7 @@
 | [20261114-policy-file-newer-format-read-as-broken](20261114-policy-file-newer-format-read-as-broken.md) | A newer policy file that holds a boolean, null, or fraction is moved aside as broken | fixed |
 | [20261114-second-ctrl-c-test-flaky-under-full-suite](20261114-second-ctrl-c-test-flaky-under-full-suite.md) | The second-Ctrl-C test sometimes sees the first Ctrl-C end the script | open |
 | [20261114-launcher-rows-short-of-filter-box-with-legacy-scroller](20261114-launcher-rows-short-of-filter-box-with-legacy-scroller.md) | The launcher's rows end 17 points short of the filter box while a legacy scroller shows | fixed |
-| [20261115-loader-variables-reach-hardened-command-with-sip-off](20261115-loader-variables-reach-hardened-command-with-sip-off.md) | A loader variable reaches the hardened `uniterm` command on a Mac with SIP off | proposed |
+| [20261115-loader-variables-reach-hardened-command-with-sip-off](20261115-loader-variables-reach-hardened-command-with-sip-off.md) | A loader variable reaches the hardened `uniterm` command on a Mac with SIP off | fixed |
 | [20261115-sent-markdown-images-escape-sent-folder](20261115-sent-markdown-images-escape-sent-folder.md) | Images in Markdown a script sends resolve anywhere on the volume | fixed |
 | [20261116-script-snapshot-reads-program-chosen-path](20261116-script-snapshot-reads-program-chosen-path.md) | The app copies any path a command names into a script snapshot, with uniterm's privacy grants | proposed |
 | [20261116-pdf-form-fields-take-typed-text](20261116-pdf-form-fields-take-typed-text.md) | The text viewer's PDF body lets the user type into form fields | fixed |
@@ -87,5 +87,7 @@
 | [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | A long request pushes the Pending Requests panel's buttons off the screen | open |
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
 | [20261128-placeholder-pane-ignores-clicks](20261128-placeholder-pane-ignores-clicks.md) | A click on a placeholder pane leaves the keyboard in another pane | open |
-| [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | open |
-| [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open, not confirmed outside one UI test |
+| [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
+| [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open |
+| [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | open, not confirmed |
+| [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | open, not confirmed |

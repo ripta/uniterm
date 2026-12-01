@@ -39,6 +39,17 @@ uniterm is UI-heavy, so the user's hands-on reviews produce a steady stream of t
 - A mockup first helps when the change is a new interaction. A Design canvas artifact works for this.
 - Keep proposals for changes to contracts, ADRs, or rules that cut across applets, such as shortcut ownership.
 
+## Test Scope
+
+The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it only when the change calls for it.
+
+- For a small or local fix, run the regression test and the UI test classes the change reaches, with
+  `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
+- Do not rerun the full `make test-app` suite after every fix.
+- Save a full run for a milestone, a row or final review, or a change to shared UI test helpers or app-wide code.
+- CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
+  skips.
+
 ## External Versions
 
 - Every external version stays at 0 until uniterm's maintainers declare it version 1. An external version is one that a

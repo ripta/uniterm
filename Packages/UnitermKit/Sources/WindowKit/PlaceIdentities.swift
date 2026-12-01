@@ -30,9 +30,10 @@ enum Place: Hashable, Sendable {
 /// text it was given and passes it back. The same place has the same identity for the whole launch,
 /// and no identity is ever given to two places.
 ///
-/// The table maps both ways, and keeps an entry until its pane or window leaves. An identity that
-/// the table does not know, or whose place has closed, names nothing, the same as one from an
-/// earlier launch.
+/// The table maps both ways, and keeps an entry until its tab closes or its pane or window leaves.
+/// The window prunes a pane's tabs each time the applet reports a tab change. An identity that the
+/// table does not know, or whose place has closed, names nothing, the same as one from an earlier
+/// launch.
 @MainActor
 final class PlaceIdentities {
   private let draw: () -> UInt64
@@ -90,6 +91,16 @@ final class PlaceIdentities {
       case .pane(window, pane), .tab(window, pane, _): break
       default: continue
       }
+
+      if let text = identities.removeValue(forKey: place) { places[text] = nil }
+    }
+  }
+
+  /// Forgets the tabs of a pane that its applet no longer publishes. The pane keeps its own
+  /// identity and its open tabs keep theirs.
+  func forgetTabs(in pane: NodeID, of window: UInt64, except open: Set<AppletTabID>) {
+    for place in identities.keys {
+      guard case .tab(window, pane, let tab) = place, !open.contains(tab) else { continue }
 
       if let text = identities.removeValue(forKey: place) { places[text] = nil }
     }

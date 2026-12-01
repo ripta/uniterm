@@ -111,6 +111,29 @@ final class HistoryPanelTests: XCTestCase {
     XCTAssertEqual(panel.lines.count, 4)
   }
 
+  /// Catches an open history that keeps a pane marked open after the pane closes with nothing of
+  /// its own pending. Pane 2's message is the shown one, so the close removes no pending message
+  /// and the status center reports no change. It cannot catch a close path that bypasses the pane
+  /// area's tree change.
+  func testAnOpenHistoryMarksAPaneClosedWhenNothingOfItIsPending() throws {
+    let fixture = try makeFixture()
+    fixture.controller.openPane(.terminalShell, axis: .row)
+    let (one, two) = (fixture.log.made[0], fixture.log.made[1])
+    one.title = "same"
+    two.title = "same"
+
+    two.say(.info, "b")
+    one.say(.info, "a")
+    open(fixture)
+
+    let panel = panel(fixture)
+    XCTAssertEqual(panel.filterTitles, ["All", "same (pane 1)", "same (pane 2)"])
+
+    fixture.controller.dispatch(.close)
+
+    XCTAssertEqual(panel.filterTitles, ["All", "same (pane 1)", "same (pane 2), closed"])
+  }
+
   // MARK: Unseen
 
   /// Catches an unseen signal cleared by merely opening the panel. Sixty errors do not fit in the

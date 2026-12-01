@@ -148,3 +148,45 @@ pane 0.089 s, shipped probe 0.155 s. `LoaderScrubTests` totals about 0 s.
 - UTERM-023 M2 waits on a CI package job that runs the probe and the per-path tests with SIP off, after the user
   pushes.
 - `20261115-loader-variables-reach-hardened-command-with-sip-off` stays open until M2 records the SIP-off outcome.
+
+## Final review
+
+The run's final review and ADR review ran in the next run, a `/work-queue next 6` started on 2026-11-28. Its state is
+in [the UTERM-047 M1-M2 report](20261128-uterm-047-m1-m2-rate-limit-status-per-source.md). This run's recorded base
+was gone after an earlier rebase. The user chose the merge of PR #137, the parent of "Start the command clean of
+loader variables on every Mac", as the base. The review covered this run's own commits in that range, found by subject.
+The fixes are in "Forget a closed tab's identity while its pane stays open" and "Rewrite ADR-02 into principles, and
+restore UTERM-061's decisions with pending overrides".
+
+- Reviewer: no CONFIRMED correctness or security defect across rows.
+  - Fixed: ADR-02 was amended with a bare paragraph and no handle, and UTERM-064's log said the rewrite waited on the
+    user. `design.md` counts a meaning-preserving rewrite as clarifying wording. ADR-02 is now principles P1 to P6. P6
+    is the paragraph the user approved on 2026-11-27, word for word. UTERM-064, now frozen, carries a correction of
+    fact for its old entry.
+  - Fixed: the UTERM-064 row review had reworded two of UTERM-061's decisions that the user made or kept. Their text is
+    restored, and each carries a Pending override with the recommended wording. `proposals.py check` reports the two
+    overrides until the user answers.
+  - PLAUSIBLE, confirmed and fixed: a tab closed in a live pane kept its identity until the pane closed, so a
+    controller that opens and closes tabs in one pane grew the table without bound.
+    `testClosingATabDropsItsIdentityWhileThePaneStaysOpen` failed on the unfixed code with the closed tab's identity
+    still naming a tab, and passes after.
+  - Fixed: the external open's doc comment said any other pane was refused. A pane the program can reach opens beside
+    it.
+  - Dismissed: the implementer suspected `namesOwnPane` was wrong for a program in a window. Only external callers
+    reach `openExternalPane`, and they run in no tab, so the message holds.
+- adr-impact: no CONFIRMED conflicts. Two PLAUSIBLE ones are left for the user, since only the user decides an ADR
+  deviation:
+  - ADR-14 P4 says "Opening a window is a power of its own", and P8 keeps powers separate. UTERM-069's autonomous
+    decision "Whether opening a new window is its own permission" lets pane control cover the window an external
+    program's first pane opens, said in one line on the approval sheet. UTERM-069 has no ADR Deviations entry for it.
+  - ADR-14 C2: with SIP off, an injected library's initializers run once in the discarded first image before the scrub.
+    UTERM-023 lists this under "Leaves undone", but not as a deviation or carve-out.
+  - ADVISORY: ADR-16, still proposed, has Consequences lines that may be stale now that listings name owners.
+- ADR candidates: none pass the bar. The host owning every tab and marker menu is already an Undecided candidate in
+  UTERM-042's Decision Log.
+
+### Checks
+
+- `make fmt-select` on the changed Swift files, `make check`, and `make build` pass.
+- `caffeinate -dimsu make test-package-select` on `PlaceIdentitiesTests` and `WindowScriptingTests`: 36 tests, 0
+  failures.

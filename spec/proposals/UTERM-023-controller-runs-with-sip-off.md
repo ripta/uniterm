@@ -1,6 +1,6 @@
 # UTERM-023: Controller Runs with SIP Off
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
 **Updated:** 2026-11-28
 
@@ -57,9 +57,9 @@ review added three more: no change at all, one refusal before every admitted ses
 
 Decision: the `uniterm` command starts clean, on every Mac. When its process starts, before it parses arguments or
 reads any input, a command that finds a `DYLD_` key in its real process environment execs its own executable once,
-with every `DYLD_` key removed. The run then proceeds as it would on a Mac with SIP on, unless library validation has
-already killed the command over the library. A `DYLD_` key still present after that one re-exec refuses the run with
-the key named. So does a re-exec that fails. Amended 2026-11-28; see Decision Log.
+with every `DYLD_` key removed. The run then proceeds as it would on a Mac with SIP on. A `DYLD_` key still present
+after that one re-exec refuses the run with the key named. So does a re-exec that fails. Amended 2026-11-28; see
+Decision Log.
 
 - The scrub runs first in each executable's `main`, for every mode of the command. That covers every session the app
   admits by the command's identity: controller runs from a package or a native entry, declared script files,
@@ -74,25 +74,25 @@ the key named. So does a re-exec that fails. Amended 2026-11-28; see Decision Lo
 - A malicious process of the same user stays outside the threat model, as UTERM-004 and ADR-14 state. A library that
   hooks the exec, or hides its variable, is that case. No product text claims otherwise.
 - The documents say which mechanism holds where. With SIP on, dyld drops the variables before the command runs. With
-  SIP off, the command drops them by re-exec before it does anything else. With SIP off, a library's initializers may
-  already have run once in the discarded image. If library validation kills the command over a non-Apple library, that
-  happens before `main`, and the documents say so once M2 has recorded the result.
+  SIP off, the command drops them by re-exec before it does anything else. With SIP off, a library's initializers run
+  once in the discarded image. On a SIP-off CI runner, library validation did not kill the hardened command over an ad
+  hoc signed library, and the documents say so.
 
-Rationale: SIP off gives a malicious same-user process no authority it lacks with SIP on, so refusing or warning on
-SIP state guards nothing the design claims. The real failure is that an ordinary loader variable reaches an admitted
-run on three of four session paths. Starting clean restores the stated contract that "loader injection cannot select
-substitute dependencies" on every path and every Mac. It gives the same behavior on a Mac with SIP off as on one with
-SIP on, so a harmless variable in a shell file blocks nothing, unless library validation already kills the command. A
-uniform refusal protects equally but refuses, on a Mac with SIP off, runs that a Mac with SIP on allows. Refusing
-while SIP is off blocks every developer with SIP off. A warning on SIP state misses a declared file with a remembered
-approval, which opens no review. An image-list report is the peer's own description of itself. Changing only the
-documents withdraws a contract the code can keep.
+Rationale: SIP off gives a malicious same-user process no authority it lacks with SIP on, so refusing or warning on SIP
+state guards nothing the design claims. The real failure is that an ordinary loader variable reaches an admitted run on
+three of four session paths. Starting clean restores the stated contract that "loader injection cannot select substitute
+dependencies" on every path and every Mac. It gives the same behavior on a Mac with SIP off as on one with SIP on, so a
+harmless variable in a shell file blocks nothing. A uniform refusal protects equally but refuses, on a Mac with SIP off,
+runs that a Mac with SIP on allows. Refusing while SIP is off blocks every developer with SIP off. A warning on SIP
+state misses a declared file with a remembered approval, which opens no review. An image-list report is the peer's own
+description of itself. Changing only the documents withdraws a contract the code can keep.
 
 Leaves undone: a library that hooks the exec or hides itself is admitted, which is the disclaimed same-user case. An
 ambient library's initializers run once in the discarded image. A variable set on purpose to debug a script is
 ignored silently, as it is with SIP on. A script's subprocesses stop inheriting the user's `DYLD_` variables on a Mac
-with SIP off, as they already do on one with SIP on. Whether library validation kills the command over a non-Apple
-library on a Mac with SIP off is unchecked. If it does, such a run fails before `main` under every candidate.
+with SIP off, as they already do on one with SIP on. Library validation did not kill the command over an ad hoc
+signed library on a SIP-off CI runner. A later macOS release could change that, and such a run would then fail before
+`main` under every candidate.
 
 Converged in 2 critic passes. The critic proposed the re-exec in pass 1, and ranked it first in pass 2 with the scrub
 at one place. The coherence review moved that place to process entry, since the shared session opener runs after
@@ -133,9 +133,10 @@ None.
   its own environment.
 - **A user who sets a `DYLD_` variable on purpose to debug a script finds it ignored** — likelihood: medium, impact:
   low. Accepted: a Mac with SIP on already ignores it, and the documents say so.
-- **Library validation behaves differently than the documents assume** — likelihood: medium, impact: low. The
-  evidence does not settle the likelihood, so it takes the higher rating. Mitigation: M2's check records how the
-  shipped command treats a non-Apple library on a SIP-off runner, and the documents state that result.
+- **Library validation changes in a later macOS release** — likelihood: low, impact: low. A SIP-off CI runner loaded an
+  ad hoc signed library into the hardened command, and the re-exec then ran clean. A release that kills such a command
+  before `main` would fail the run under every candidate, and the shipped-command probe accepts that outcome and
+  prints it in the CI log. Amended 2026-11-28; see Decision Log.
 
 ## Milestones
 
@@ -185,29 +186,56 @@ beside the marker refuses with status 64, and a failed exec refuses with status 
 exec names the error. A marker set by hand beside a `DYLD_` key refuses the same way, since it cannot be told from a
 failed re-exec. The old per-command refusal is gone, and the native entry's child environment still drops `DYLD_` keys.
 The probe prints `loader-probe: outcome=ran-clean library-loaded=yes|no` or `outcome=killed-before-main`, and the first
-local run, with SIP on, printed `ran-clean library-loaded=no`. The SIP-off outcome stays unrecorded, since the run never
-pushes. M2 holds that check. The Janet package, native entry, declared file, undeclared script on a pipe, `uniterm ask`
-with its form on a pipe, and REPL pane each start with a `DYLD_` key set. The first four show the image's own
-environment. `uniterm ask` and the REPL show none of their own, so their tests read the environment the running image
-was exec'd with from outside, through the kernel's argument block, while the command waits. It holds the marker and no
-`DYLD_` key, and the input and the binding survive. The re-exec copies the process's raw environment entries, since a
-dictionary merges repeated keys and drops an entry with no `=`. The spawn helpers that drop the test runner's `DYLD_`
-keys stay, since the command now removes them itself and no test relies on their absence. See Decision Log, 2026-11-28.
-Only the runs on the author's Mac, with SIP on, have happened. No code skips on SIP state.
+local run, with SIP on, printed `ran-clean library-loaded=no`. The SIP-off outcome was recorded later, in M2. The Janet
+package, native entry, declared file, undeclared script on a pipe, `uniterm ask` with its form on a pipe, and REPL pane
+each start with a `DYLD_` key set. The first four show the image's own environment. `uniterm ask` and the REPL show none
+of their own, so their tests read the environment the running image was exec'd with from outside, through the kernel's
+argument block, while the command waits. It holds the marker and no `DYLD_` key, and the input and the binding survive.
+The re-exec copies the process's raw environment entries, since a dictionary merges repeated keys and drops an entry
+with no `=`. The spawn helpers that drop the test runner's `DYLD_` keys stay, since the command now removes them itself
+and no test relies on their absence. See Decision Log, 2026-11-28.
+M1's own runs were on the author's Mac, with SIP on. No code skips on SIP state.
 
 ### M2: The shipped command's CI result is recorded
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The shipped command runs on a SIP-off CI runner with `DYLD_INSERT_LIBRARIES` naming an ad hoc signed test library.
-  The outcome, loaded or killed by library validation, is recorded in the As built block. `make ci-waiting-evidence`
-  reports the probe's `loader-probe:` line from the package job's log
+  The outcome, loaded or killed by library validation, is recorded in the As built block, with the package job's log
+  as the evidence
 - The six start paths of M1's fourth check, each started with a `DYLD_` variable set, hold on a SIP-off runner: the
-  running image's environment holds no `DYLD_` key. The package job runs their tests, and `make ci-waiting-evidence`
-  reports that the job ran them
+  running image's environment holds no `DYLD_` key. The package job runs their tests, and the same log shows each one
+  passed
 - The three loader probes run on a SIP-off runner with no skip, and pass
-- The documents that say which mechanism drops the variables on which Macs say what library validation did, if the
-  command was killed before `main`
+- The documents that say which mechanism drops the variables on which Macs say what library validation did. The
+  command was not killed before `main`, so they say it ran clean
+
+Amended 2026-11-28; see Decision Log.
+
+**As built:**
+
+The result comes from the package job of CI run 46220684608 (job 141214553361). Its log holds `loader-probe:
+outcome=ran-clean library-loaded=yes`. On a SIP-off runner, the ad hoc signed library loaded into the hardened
+command's first image and ran its initializer. Library validation did not kill the command. The re-exec then ran clean.
+Eight other package jobs printed the same line: runs 46219364096, 46216246342, 46211942521 in attempts 1 and 2,
+46204779312, 46203879576, 46203835080, and 46201999118. The command was not killed before `main`, so the check on that
+case did not apply. The documents that say which mechanism drops the variables now say the library loaded and the
+command ran clean.
+
+The same log shows the six start paths passing with `DYLD_` variables set:
+`ControllerRunTests.testAJanetPackageRunStartsCleanWhenALoaderVariableIsSet`,
+`ControllerRunTests.testALoaderVariableNeverReachesTheNativeEntry`,
+`DeclaredFileRunTests.testADeclaredFileStartsCleanWhenALoaderVariableIsSet`,
+`UndeclaredFileTests.testAnUndeclaredScriptStartsCleanAndStillReadsItsPipe`,
+`ScriptAskRunTests.testAnAskStartsCleanAndKeepsItsFormOnAPipeWhenALoaderVariableIsSet`, and
+`ScriptReplTests.testTheReplStillBindsWhenALoaderVariableIsSet`. The real helper's REPL binding test
+`ReplProcessTreeTests.testTheRealHelperStillBindsWhenTheAppsEnvironmentHoldsALoaderVariable` passed too. The three
+loader probes are `CommandHelperSandboxTests.testTheShippedCommandCarriesTheHardenedRuntimeAndStartsCleanUnderInjection`,
+`ControllerRunTests.testAJanetPackageRunStartsCleanWhenALoaderVariableIsSet`, and
+`ControllerRunTests.testALoaderVariableNeverReachesTheNativeEntry`. Each passed. No test skipped on SIP state. The
+shipped-command probe skips in the plain package test pass, where `UNITERM_COMMAND_HELPER` is unset, and passed in the
+`make test-helper-sandbox` pass of the same job. The probe's waiting check is gone from `scripts/ci-waiting-evidence.sh`,
+and the bug is closed. See Decision Log, 2026-11-28.
 
 ## Decision Log
 
@@ -271,6 +299,23 @@ Only the runs on the author's Mac, with SIP on, have happened. No code skips on 
   as new checks, beside the shipped-command probe. M2's queue row and the `make ci-waiting-evidence` check stay as they
   were. The check reports the probe line, and the package job that prints it also runs the per-path tests. If the user
   wants M1 held open instead, M2's added checks return to M1.
+- 2026-11-28 (work-queue best guess): Recorded the CI result and amended the text that hedged on it. The package job
+  of run 46220684608 printed `loader-probe: outcome=ran-clean library-loaded=yes`, so library validation did not kill
+  the command. The settled decision said the run proceeds "unless library validation has already killed the command over
+  the library". It now ends after "as it would on a Mac with SIP on". Its documents bullet said "a library's
+  initializers may already have run once in the discarded image. If library validation kills the command over a
+  non-Apple library, that happens before `main`, and the documents say so once M2 has recorded the result". It now
+  states what CI saw. The rationale lost "unless library validation already kills the command". "Leaves undone" said
+  "Whether library validation kills the command over a non-Apple library on a Mac with SIP off is unchecked". It now
+  says what CI saw and names a later macOS release as the way it could change. The risk "Library validation behaves
+  differently than the documents assume", at medium likelihood, became "Library validation changes in a later macOS
+  release", at low likelihood. M2's first check said `make ci-waiting-evidence` "reports the probe's `loader-probe:`
+  line from the package job's log". The script's check for the probe is retired, as the project's instructions require
+  once a waiting row finishes. The check now names the package job's log as the evidence. Its second check said the
+  same command "reports that the job ran them", and now says the same log shows each test passed. Its fourth check said
+  "if the command was killed before `main`". It was not, so the check now says the documents say it ran clean. The
+  decisions say `proposal-reviewer (autonomous)`, so no user decision changed. If the user wants the waiting check kept,
+  restore it from the commit that retires it.
 
 ## References
 

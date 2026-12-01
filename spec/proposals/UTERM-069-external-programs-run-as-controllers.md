@@ -514,8 +514,9 @@ None.
   tab loses its approval when its link breaks, and the program then waits as an unbound one. A program whose session
   closed while it still runs does the same. One whose process is gone still gets the closed-session refusal.
 - The own-window target is tag 2 of the target form. Janet scripts name it `{:own-window true}`. UTERM-064 M1 sets the
-  alias naming. Superseded in part by UTERM-064; see Decision Log. The host refuses it by name for a tab source and for every call but opening a pane, before any question
-  to the user. An external program that names a pane or a nearest kind to open beside is told to name its window.
+  alias naming. Superseded in part by UTERM-064; see Decision Log. The host refuses it by name for a tab source and for
+  every call but opening a pane, before any question to the user. An external program that names a pane or a nearest
+  kind to open beside is told to name its window.
 - An external program's group wraps only the pane it opened and has no source pane. A group that wrapped the pane it split
   would claim the user's pane. A later open lands beside the program's newest pane still open, or splits the window's
   largest pane and starts a new group.

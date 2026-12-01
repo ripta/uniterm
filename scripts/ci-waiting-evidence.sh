@@ -27,10 +27,6 @@ stall_test="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 # The first main push whose failed shards upload the kept log. Nothing earlier can hold evidence.
 since="2026-11-26T04:23:45Z"
 
-# The shipped command's loader probe prints one "loader-probe:" line into the package job's log. No
-# run created before the probe was written can hold it.
-probe_since="2026-11-28T00:00:00Z"
-
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$cache"
@@ -116,34 +112,6 @@ job_test_lines() {
   cat "$file"
 }
 
-# One line per package job of a run attempt: id, name, and conclusion.
-package_jobs() {
-  local run="$1" attempt="$2" file="$cache/package-jobs-$1-$2.tsv"
-
-  if [[ ! -f "$file" ]]; then
-    "$gh" api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" --jq '
-      .jobs[] | select(.name == "package") | [.id, .name, (.conclusion // "none")] | @tsv' \
-      >"$scratch/package-jobs" || fail "Could not list the package jobs of run $run attempt $attempt."
-    mv "$scratch/package-jobs" "$file"
-  fi
-
-  cat "$file"
-}
-
-# The loader probe's lines from a package job's log, without the log's timestamps. A log GitHub no
-# longer serves prints nothing and fails, and is asked for again next time.
-job_probe_lines() {
-  local job="$1" file="$cache/probe-$1.txt"
-
-  if [[ ! -f "$file" ]]; then
-    "$gh" api "repos/$repo/actions/jobs/$job/logs" >"$scratch/log" 2>/dev/null || return 1
-    grep -o 'loader-probe: .*' "$scratch/log" | tr -d '\r' >"$scratch/probe-lines" || true
-    mv "$scratch/probe-lines" "$file"
-  fi
-
-  cat "$file"
-}
-
 verdict() {
   local lines="$1" test="$2"
 
@@ -167,8 +135,6 @@ landed="$(wheel_landed_at)"
 : >"$scratch/limit"
 : >"$scratch/unread"
 : >"$scratch/wheel-unread"
-: >"$scratch/probe"
-: >"$scratch/probe-seen"
 
 pages "repos/$repo/actions/runs?status=completed&created=%3E%3D$since" .workflow_runs \
   '.workflow_runs[] | select(.name == "ci") | "\(.id) \(.run_attempt) \(.created_at)"' >"$scratch/runs"
@@ -224,26 +190,6 @@ while read -r run attempts created; do
         printf '%s\t%s\t%s\n' "$completed" "$(verdict "$lines" "$wheel_test")" "$where" >>"$scratch/wheel"
       fi
     done < <(attempt_jobs "$run" "$attempt")
-
-    if [[ ! "$created" < "$probe_since" ]]; then
-      while IFS=$'\t' read -r job name _; do
-        [[ -n "$job" ]] || continue
-
-        if grep -qxF "$job" "$scratch/probe-seen"; then
-          continue
-        fi
-        echo "$job" >>"$scratch/probe-seen"
-
-        where="run $run attempt $attempt, $name"
-        if lines="$(job_probe_lines "$job")"; then
-          if [[ -n "$lines" ]]; then
-            sed "s|^|$where: |" <<<"$lines" >>"$scratch/probe"
-          fi
-        else
-          echo "$where" >>"$scratch/unread"
-        fi
-      done < <(package_jobs "$run" "$attempt")
-    fi
   done
 done <"$scratch/runs"
 
@@ -287,15 +233,6 @@ if [[ -s "$scratch/limit" ]]; then
   sed 's/^/  /' "$scratch/limit"
 else
   echo "  WAITING: none."
-fi
-
-echo "The shipped command's loader probe in package job logs since $probe_since:"
-if [[ -s "$scratch/probe" ]]; then
-  echo "  FIRED: read the outcome of each line, ran-clean or killed-before-main, and record it in the"
-  echo "  UTERM-023 As built block and in the documents that say which mechanism drops the variables."
-  sed 's/^/  /' "$scratch/probe"
-else
-  echo "  WAITING: no package job log holds a loader-probe line."
 fi
 
 if [[ -s "$scratch/unread" ]]; then

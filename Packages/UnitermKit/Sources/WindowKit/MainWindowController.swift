@@ -318,6 +318,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.updateMinimumSize()
       self?.updateCommandPaletteInPlace()
       self?.commands.menu?.sync()
+
+      if self?.historyVisible == true {
+        self?.showHistory()
+      }
     }
     paneArea.onLayoutChange = { [weak self] in
       self?.onLayoutChange?()
@@ -1583,6 +1587,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Records the tab as recent when it is the focused pane's. A tab that changes in the
   /// background never counts as recent. Then the palette updates its rows in place, a moment later.
   public func appletTabsDidChange(_ applet: any Applet) {
+    if let pane = paneArea.paneID(for: applet) {
+      placeIdentities.forgetTabs(
+        in: pane, of: scriptWindowID, except: Set(applet.publishedTabs.all.map(\.id)))
+    }
+
     refreshPaneMarkers(of: applet)
 
     if applet === paneArea.applet(for: paneArea.focusedPane) {

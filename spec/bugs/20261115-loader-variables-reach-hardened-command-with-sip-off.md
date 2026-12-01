@@ -1,7 +1,8 @@
 # A loader variable reaches the hardened `uniterm` command on a Mac with SIP off
 
-**Status:** proposed, see [UTERM-023](../proposals/UTERM-023-controller-runs-with-sip-off.md)
+**Status:** fixed 2026-11-28
 **Estimate:** small to medium; one design decision
+**Fixed:** 2026-11-28
 **Triaged:** 2026-11-15 (does not reproduce on a Mac with SIP on; design call moved to a proposal)
 
 ## Observed
@@ -57,3 +58,13 @@ Triage run on 2026-11-15.
   `UNITERM_COMMAND_HELPER` is unset. So the bug cannot reproduce on this machine.
 - The CI evidence above is specific and matches the SIP mechanism. The cause is taken as understood.
 - The choice among the candidates is a design call that changes the trust contract. UTERM-023 holds it.
+
+## Resolution
+
+UTERM-023 settled the design call. The `uniterm` command now execs itself once without its `DYLD_` keys, before it parses
+arguments or reads input. Every mode starts clean on every Mac, so no session path admits a loaded library.
+
+CI recorded the SIP-off result in the package job of run 46220684608. On a runner with SIP off, an ad hoc signed library
+loaded into the hardened command's first image. Library validation did not kill the command, and the re-exec then ran
+clean. The log line was `loader-probe: outcome=ran-clean library-loaded=yes`. Eight more package jobs printed the same.
+The three loader probes and the per-path start tests passed with no SIP skip.

@@ -1,6 +1,6 @@
 # UTERM-064: Programs Name What They Act On
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
 **Updated:** 2026-11-28
 
@@ -85,7 +85,7 @@ Decision: commands take only an identity. A program gets one in two more ways, b
   :nearest}))`.
 
 The pane listing says who owns each tab. The user chose this on 2026-11-26, and changed the example on 2026-11-28.
-(addition)
+(addition) Amended 2026-11-28; see Decision Log.
 
 Rationale: a selector inside a command resolves when the command arrives, after the user may have opened or closed
 tabs. Finding first and then naming fixes the target when the program chose it.
@@ -311,15 +311,18 @@ None.
 - The find query's pane results use the caller's reach, the same filter the other calls apply. The user's own opens
   keep the filter that leaves out the panes in a controller's group. See the Decision Log.
 - A command's reply is rewritten only where it names a tab by the applet's own ID. The browser's `open` answers with the
-  tab, pane, and window identities. No other reply gains keys. The viewers' answers are UTERM-062's.
+  tab, pane, and window identities. No other reply gains keys. The viewers' answers are UTERM-062's. See the Decision Log entry on the
+  viewers' answers.
 - The check on a retired viewer tab identity holds for the one-tab viewers through the same host path as every other
   tab. Viewer tabs beyond one wait for UTERM-062.
-- The own-tab alias is refused by name for an external program and for a call that takes a pane. Its positive path, which
-  needs a live session root, has no package test here.
+- The own-tab alias is refused by name for an external program and for a call that takes a pane. Its positive path is
+  covered by `testOwnTabResolvesToTheTabTheScriptRunsInAndStaysInsideTheScope`: it resolves to the tab the script runs
+  in, and a tab outside the tab scope answers as not open.
 - The browser's `tab` argument is removed. See the Decision Log.
 - A driver's `layout` frame is refused by name when its body does not place the driver's own pane.
 - The UI test scripts moved to identities, and read the new panes from the screen, since a program can no longer print a
-  pane's number. They were built with `build-for-testing` and not run.
+  pane's number. Twelve UI classes ran, 67 tests. Three failed, two REPL
+  tests that typed the old forms and a Questions fixture, and all were fixed and rerun.
 - Closed the exec first-layout bug, `20261127-exec-driver-cannot-name-its-pane-for-a-first-layout`.
 
 ## Decision Log
@@ -399,7 +402,8 @@ None.
   review. (autonomous)
 - 2026-11-28: Marked the frozen proposals this work supersedes in part: UTERM-004, for the `{:nearest kind}` target, and
   UTERM-069, for the `{:own-window true}` form. UTERM-063 needs nothing, since its retired-name mechanism is unchanged.
-  UTERM-018, UTERM-054, and UTERM-055 were amended in place. (autonomous)
+  UTERM-018, UTERM-054, and UTERM-055 were amended in place. A row review found UTERM-061 still held checks on the
+  scripts' nearest rule, and amended it in place too. (autonomous)
 - 2026-11-28: The browser's `tab` argument, which took the applet's own tab text, is removed from its schema, with the
   branch that read it. A program names a tab by identity, in a script's target or a driver's `tab-id`, and the window
   resolves it. No program is handed the applet's tab text any more. (autonomous)
@@ -410,6 +414,21 @@ None.
   (`:first`, `:last`, or `:nearest`), as the pending override recommended. The example now reads
   `(first (find-tabs {:applet :browser :owner :me :order :nearest}))`. The shim refuses `:mine`, `:nearest`, and `:last`
   by name, with text that names the replacement.
+- 2026-11-28: Amended "Finding an identity to name", which carried the user's 2026-11-28 edit without a marker. The
+  marker is added and no word changed. The example before the edit used the
+  booleans `:mine true` and `:nearest true` where it now reads `:owner :me :order :nearest`, as the first-built entry
+  above records.
+- 2026-11-28: The viewers' answers are UTERM-062's. "Every opened or filled place answers with its identity" covers
+  every applet command that shows content in a tab. M1 built the browser's `open` and left the viewers' tab commands,
+  since UTERM-062 builds those commands and their tabs. The decision's text stands, and the viewers' answers wait for
+  UTERM-062. This narrows M1's coverage of the decision, not the decision. (autonomous, run best guess: if the user
+  wants the decision itself narrowed, it needs their answer)
+- 2026-11-28: Corrected the 2026-11-28 entry that said ADR-02's rewrite into principles "waits" for the user's review.
+  The rewrite was made as clarifying wording under "Changing an Accepted ADR" in design.md, which says a rewrite that
+  keeps the meaning counts as clarifying wording. ADR-02 now holds P1 to P6, and the paragraph the user approved on
+  2026-11-27 is P6 word for word. The entry said: "The rewrite into principles with handles waits, since the user
+  approved only the added paragraph, and a rewrite of the accepted ADR's text needs the user's review." Correction of
+  fact in an implemented proposal. (autonomous)
 
 ## References
 

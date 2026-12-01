@@ -1,8 +1,12 @@
 # A setuid program such as `top` cannot find the `xterm-ghostty` terminfo entry
 
 **Status:** open
-**Estimate:** small to medium; needs a design call. Each fix either changes `TERM` for some programs or asks the user
-to install something outside the app.
+**Estimate:** medium; non-trivial decision. The fix is small in code, but the options below change `TERM` or the user's
+shell differently, and none is clearly best. The decision is which behavior wins: a per-program `TERM` list that misses
+the shell pane, a shell hook that adds behavior to the user's shell, a global `TERM` downgrade that drops
+`xterm-ghostty` features, or documentation only. Reviewed 2026-11-28 against `TerminalLaunch.program` in
+`Packages/UnitermKit/Sources/TerminalSurface/TerminalSession.swift`, which hard-codes the `ssh` case only. The repro in
+this file was not rerun in this unattended pass.
 
 ## Observed
 

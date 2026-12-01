@@ -15,8 +15,10 @@ import Foundation
 /// the run, so nothing loops. A re-exec that fails refuses it too.
 ///
 /// With SIP on, dyld has already dropped the keys and this does nothing. With SIP off, a library's
-/// initializers may have run once in the discarded image. If library validation kills the command
-/// over a library, that happens before `main`, and nothing here can change it.
+/// initializers run once in the discarded image. A CI runner with SIP off loaded an ad hoc signed
+/// library into the hardened command this way. Library validation did not kill the command, and
+/// the re-exec then ran clean. A command that library validation did kill would die before `main`,
+/// and nothing here could change that.
 ///
 /// Only each executable's `main` calls `enforce`. No library entry point does, so a test that
 /// runs the command's code in-process never execs the test runner.

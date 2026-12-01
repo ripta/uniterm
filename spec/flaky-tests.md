@@ -644,6 +644,205 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Suspected cause: the lost-key pattern of the entries above.
 - Status: unresolved.
 
+### `BrowserPageUITests.testTheDownloadSegmentShowsTheNamePercentAndCountLight`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 8 of 280, 1 min 33 s into the run. It ran after
+  `testTheDownloadSegmentShowsTheNamePercentAndCountDark`, not first in its class. The same six tests passed together in
+  a rerun with `make test-app-select`, 82 s.
+- Evidence: `BrowserPageUITests.swift:107` failed with "no launcher" after Cmd-D. uniterm was the frontmost app, pid
+  63868, and `terminal` held the keyboard.
+- Evidence: the kept log shows events 615395 and 615396, Key 2 down and Key 2 up, both "confirmed implicitly by
+  confirmation delay timeout". Key 2 is D. The Command key down, event 615394, was confirmed and recorded. Key 2 down
+  went out at 21:23:01.349 and the pair cost 10 s.
+- Evidence: no `input-recording` line exists for either event. The log holds no quarantine line for pid 63868. So AppKit
+  never dequeued the D.
+- Evidence: the frontmost lines show uniterm activated at 21:23:00.034, Mattermost at 21:23:02.391, uniterm at
+  21:23:03.877, WezTerm at 21:23:05.558, and uniterm at 21:23:07.708. The `window_resigned_key` at 21:23:02.390 and the
+  `window_became_key` at 21:23:03.869 match the first two. The key window was back at 21:23:07.693.
+- Evidence: events that do not come from `testmanagerd` carry `source_pid=0`. In this test the log holds 267 such
+  `mouseMoved` records, 3 `flagsChanged`, and a `leftMouseDown` at 21:23:07.678 on the terminal view. That click came 15
+  ms before the key window returned. It also held a `leftMouseUp` at 21:23:11.611. A second click came at 21:23:16.044.
+  The test's own events never click.
+- Suspected cause: unknown. The D arrived 1.3 s after uniterm was activated and while it held the key window. It was
+  never dequeued. Something outside the run changed the frontmost app over the next 6 s. Whether a person caused it is
+  not known. The same pattern shows in the `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField` and
+  `MapViewerUITests.testRightClickAddsAPinThatUndoesAndSaves` entries below, and the
+  `TabsUITests.testClosingATabRunningSomethingAsksFirst` entry.
+- Checked: no entry names this test. The class has none. No uniterm crash report and no `ExcUserFault` file appeared in
+  `~/Library/Logs/DiagnosticReports` between 21:21 and 21:53. The result bundle's `frontmost-record.txt` matches the
+  log's frontmost lines.
+- Status: unresolved.
+
+### `ImageViewerUITests.testScrollMovesAZoomedImageTheWayATableMoves`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 95 of 280, 11 min 19 s into the run. It ran after
+  `testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAnImage`. The rerun with `make test-app-select` passed it.
+- Evidence: `ImageViewerUITests.swift:519` failed with the first visible row "12" before and after a wheel of +100. The
+  test parks the table with a wheel of -600 and one of +300. It then reads the first visible row, sends +100, and reads
+  again. The table is the data viewer's.
+- Evidence: the three wheels went out at 21:32:58.0, 21:33:02.7, and 21:33:10.5. No event went unconfirmed. Wheels are
+  sent without waiting for confirmation. The first two wheels ran while uniterm was frontmost. 10 of the first wheel's
+  28 events and 5 of the second's 14 have `input-recording` lines. AppKit merges scrolls, so the rest prove nothing.
+- Evidence: the third wheel has 4 events, 628034 to 628037, and none has a record. That also proves nothing alone. But
+  WezTerm took the front at 21:33:08.789 and Messages at 21:33:09.818. The `window_resigned_key` came at 21:33:09.101.
+  The wheel went out 0.7 s after Messages. uniterm was not frontmost for it. The `frontmost-record.txt` agrees with the
+  log.
+- Evidence: one `mouseMoved` and one `flagsChanged` came from outside `testmanagerd`, at 21:33:00.469 and 21:33:07.941.
+  The log holds no quarantine line for pid 69158.
+- Suspected cause: the third wheel went out after uniterm lost the front. Whether that stopped the table moving is not
+  proven. The wheel goes to whatever is under the pointer, and the log shows no record of the three events either way.
+  Whether a person caused the activations is not known.
+- Checked: no entry names this test. `ImageViewerScrollTests.testScrollMovesTheImageTheWayAScrollViewMovesItsDocument`
+  is a unit test with a different symptom. The `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
+  entry is the nearest wheel failure.
+- Status: unresolved.
+
+### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 106 of 280, 12 min 43 s into the run. It ran after
+  `testASplitStartsInTheDirectoryOfThePaneItCameFrom`, not first in its class. The rerun with `make test-app-select`
+  passed it.
+- Evidence: `LauncherUITests.swift:115` failed a bare `XCTAssertTrue`. That is the launcher's first appearance after
+  Cmd-D, not the Cmd-2 step.
+- Evidence: the kept log shows events 629686 and 629687, Key 2 down and Key 2 up, both "confirmed implicitly by
+  confirmation delay timeout". They went out at 21:34:10.190 and 21:34:15.265. The Command key down, event 629685, was
+  confirmed and recorded. Command up, event 629688, was recorded too.
+- Evidence: no `input-recording` line exists for either event. The log holds no quarantine line for pid 69840. So AppKit
+  never dequeued the D.
+- Evidence: the test started with Messages frontmost. uniterm activated at 21:34:09.784, Messages at 21:34:12.621, and
+  uniterm at 21:34:14.838. The `window_resigned_key` at 21:34:12.629 matches the Messages activation. The
+  `window_became_key` at 21:34:14.836 matches the return. A `leftMouseDown` with `source_pid=0` hit the terminal view at
+  21:34:14.828, 8 ms before the key window returned.
+- Evidence: the test had 234 `mouseMoved` records with `source_pid=0`.
+- Suspected cause: unknown. It shares the pattern of the
+  `BrowserPageUITests.testTheDownloadSegmentShowsTheNamePercentAndCountLight` entry above. Both lost the D after the
+  Command key, both saw another app take the front, and both regained it at a click from outside the run.
+- Checked: no entry names this test. `LauncherUITests.testEscapeClosesTheEmptyPane` has an unconfirmed Escape in the
+  same class, but its shard log was not read. No uniterm crash report appeared.
+- Status: unresolved.
+
+### `MapViewerUITests.testRightClickAddsAPinThatUndoesAndSaves`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 136 of 280, 15 min 31 s into the run. It ran after
+  `testQuittingAnEditedMapAsksEvenWhenNothingRuns`, not first in its class. The rerun with `make test-app-select` passed
+  it.
+- Evidence: `MapViewerUITests.swift:298` failed with "Cmd-Z did not undo". The test right-clicks, picks "Add Pin Here",
+  sees `pins=4 edited`, then presses Cmd-Z and waits 10 s for `pins=3`.
+- Evidence: the kept log shows events 632467, 632468, and 632469 all "confirmed implicitly by confirmation delay
+  timeout". They are Key 6 down, Key 6 up, and Command up. Key 6 is Z. The Command down, event 632466, was confirmed and
+  recorded. Key 6 down went out at 21:37:00.437.
+- Evidence: none of the three has an `input-recording` line. The log holds no quarantine line for pid 71614. So AppKit
+  never dequeued the Z.
+- Evidence: uniterm was frontmost from 21:36:58.210. WezTerm took the front at 21:37:06.996. The key window events
+  differ from the entries above. The `window_resigned_key` at 21:36:59.923 was window 245207, the menu. No window became
+  key until 21:37:04.102, when a `leftMouseDown` with `source_pid=0` hit the map's chrome view. The Z went out in that 4
+  s gap, at 21:37:00.437.
+- Evidence: the test had 301 `mouseMoved` records with `source_pid=0`.
+- Suspected cause: unknown. The map window was not key when the Z went out. The log does not say why. A click from
+  outside the run made it key again. This could be the menu's dismissal leaving the app with no key window, or an
+  outside input event. The log cannot tell which.
+- Checked: no entry names this test. No `MapViewerUITests` entry records a lost key event. No uniterm crash report
+  appeared.
+- Status: unresolved.
+
+### `MapViewerUITests.testThePinEditorAndItsGlyphPickerInBothFlavors`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 138 of 280, 16 min 22 s into the run. It ran right after
+  `testTheEarlierRunCalloutComesWithAReopenAndGoesWithANewRun`, 50 s after the entry above. The rerun with `make
+  test-app-select` passed it.
+- Evidence: `MapViewerUITests.swift:787` failed with "the callout for Kite Meadow shows []". That is `select`'s 5 s wait
+  after a click on the pin. The call came from the Dark flavor's `openEditor`, after the test closed Settings with
+  Cmd-W.
+- Evidence: no event went unconfirmed. uniterm stayed frontmost from 21:37:48.560 to the end. The log holds no
+  quarantine line for pid 71975. Every `testmanagerd` event in the final 10 s has an `input-recording` line.
+- Evidence: the pin click went out at 21:38:04.168 at screen point (600.0, 1009.5). Its record names `StatusBarView` as
+  the hit view, not the map. The earlier map click at (600.0, 389.5) hit `MKMapView`. So the click for the pin landed on
+  the status bar.
+- Evidence: outside `testmanagerd`, the test had 2 `mouseMoved` records and 2 pairs of `flagsChanged`, at 21:37:58.644
+  and 21:38:08.452. None carries a key.
+- Suspected cause: unknown. The test took the pin's frame from a snapshot and clicked its middle. The log does not show
+  whether the frame was stale after the window changed with Settings closing, or whether the pin sat under the status
+  bar. This failure differs from the four stalls in the entries above and shows no lost event.
+- Checked: no entry names this test. No uniterm crash report appeared.
+- Status: unresolved.
+
+### `TabsUITests.testClosingATabRunningSomethingAsksFirst`
+
+- Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
+  M2 session report". It was test 231 of 280, 27 min 15 s into the run. It ran after
+  `testARightClickOnABackgroundTabOpensItsMenuAndCloseOtherTabsKeepsIt`. The rerun with `make test-app-select` passed
+  it.
+- Evidence: `UnitermUITestCase.swift:396`, the poll in `waitFor`, failed with "Lost connection to the application (pid
+  79066)" and `mach_error=10000003`. The failing wait is the first one, for "CR:42:" in the new tab's terminal.
+- Evidence: the app did not crash. The log says "Target app was terminated" for pid 79066 at 21:49:12.529. No uniterm
+  crash report and no `ExcUserFault` file appeared in `~/Library/Logs/DiagnosticReports` between 21:21 and 21:53. The
+  folder's only recent uniterm report is `unitermkit-manifest-2026-11-28-180843.ips`, from before the run.
+- Evidence: at 21:49:10.062 a `keyDown` with `source_pid=0` reached the terminal. A window of class `_NSAlertPanel`
+  became key 28 ms later. At 21:49:11.962 a `leftMouseDown` with `source_pid=0` hit the alert's `action-button-1`. The
+  app was terminated 0.5 s after the mouse up. The `testmanagerd` events in the test ended with the Return at
+  21:48:57.639. The test sent nothing after it. So the alert was opened and answered from outside the run. What the key
+  was and which button it was are not in the log.
+- Evidence: outside `testmanagerd`, the test had 7 `keyDown` and 7 `keyUp` records, 7 `flagsChanged`, 2 clicks, a drag,
+  and 209 `mouseMoved`. The keys came at 21:49:03.9, 04.5, 07.1, 07.8, 08.5, 08.7, and 10.06. They reached uniterm's
+  terminal.
+- Evidence: the typing itself also stalled. Events 648776, 648777, and 648778 were "confirmed implicitly by confirmation
+  delay timeout". They are Key 15 up, Key 41 down, and Key 41 up, that is R up and the semicolon. Key 15 down was
+  recorded. None of the three has an `input-recording` line. The log holds no quarantine line for pid 79066. The
+  frontmost lines show Messages at 21:48:42.155, 8 ms after the R up, then WezTerm, Chrome, WezTerm, Chrome, and WezTerm
+  again. uniterm returned at 21:48:53.589.
+- Suspected cause: the test run was not left alone. A person's keys and click closed the app under test. The stall in
+  the typing has the same shape as the entries above, with other apps taking the front. Whether the person is the cause
+  of those activations is not known.
+- Checked: no entry names this test. The class has none. The result bundle's `frontmost-record.txt` matches the log.
+- Status: unresolved.
+
+### `WebContentProcessTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess`
+
+- Seen: 2026-11-29, once, in the CI `package` job of PR #147, attempt 1 of run 46232105270. Its head was "Read the
+  docked palette rows in one snapshot", which changes one UI test file and no browser code. The previous head's
+  `package` job passed. Not a shard job.
+- Evidence: `BrowserHungProcessTests.swift:142`, `144`, and `145` failed with "a kill by id was not logged", "an
+  unreached process was not logged as an error", and "a refused process was not logged as an error". Each read an
+  empty list of log levels. The rerun of the failed jobs, attempt 2, passed this test.
+- Seen before: in full local `make test-package` runs on 2026-11-27 and 2026-11-28, with the same signature. The
+  UTERM-041 M1-M2 and UTERM-069 M1-M2 session reports record them.
+- Suspected cause: the same as `20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md`. The unified log
+  quarantines the test process for high logging volume and drops its records. The test reads its own process's log
+  entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
+  cannot be looked for.
+- Status: unresolved.
+
+### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
+
+Fixed by: "Measure stalled emits against the same emits to a reading driver"
+
+- Seen: 2026-11-21, once, in the first CI `package` run of PR #81, which changes no exec driver code.
+- Evidence: `ExecDriverChannelTests.swift:349` failed with "emitting blocked the main thread". 40,000 emits took
+  5.15 s against the test's 5 s wall-clock bound. The rerun passed this test. Locally the same emits take about 0.5 s.
+- Cause: the bound timed the emits themselves, which include encoding every event. A loaded runner slows that, so
+  the bound tracked the runner's speed. The transport was right: its writes run on their own thread.
+- Fix: the test times 10,000 emits to a driver that reads them, then 10,000 to the stalled one, and requires the
+  stalled median cost per emit, over chunks of 1,000, to stay under twice the healthy one. Both runs' 2.6 MB stay
+  under the 4 MiB retained bound. So a reader that falls behind cannot get the healthy driver cut off, and the stalled
+  run is measured before it fails, while emits still take the backed-up path. Unmeasured emits then pass the bound
+  for the failure check. The median keeps one runner pause from counting: a 1 s sleep in each run passed. A send made
+  to sleep 200 µs while more than 64 KiB waited fails it, at 344 µs per emit against 13.5 µs. The test passed 30 of 30
+  with a busy loop on each of 14 cores. The new `drain` driver mode reads and discards stdin. The stall's failure is
+  found among the channel ends, so the healthy channel's close cannot stand in for it.
+- Seen again: 2026-11-29, once, in the CI `package` job of PR #147, attempt 1 of run 46232105270. Its head was "Read
+  the docked palette rows in one snapshot", which changes one UI test file and no exec driver code. The previous head's
+  `package` job passed. Not a shard job.
+- Evidence: `ExecDriverChannelTests.swift:435` failed with "an emit to a stalled driver took 5.472993850708008e-05 s,
+  against 2.4493932723999023e-05 s to a reading one". The bound is twice the healthy cost, 4.9e-05 s. The rerun of the
+  failed jobs, attempt 2, passed this test.
+- Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
+  shifts between the two measured runs can still cross it.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
@@ -748,24 +947,6 @@ Fixed by: "Wait for the child's exec of login before reading its name"
 - Fix: the test reads the name until it turns to `login`, within 10 s, then asserts it. A child that is not `login`
   never takes the name, so it still fails. The race did not reproduce locally, so the test pins the fix, not the
   failure. Both `processStarted` tests passed after the change.
-
-### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
-
-Fixed by: "Measure stalled emits against the same emits to a reading driver"
-
-- Seen: 2026-11-21, once, in the first CI `package` run of PR #81, which changes no exec driver code.
-- Evidence: `ExecDriverChannelTests.swift:349` failed with "emitting blocked the main thread". 40,000 emits took
-  5.15 s against the test's 5 s wall-clock bound. The rerun passed this test. Locally the same emits take about 0.5 s.
-- Cause: the bound timed the emits themselves, which include encoding every event. A loaded runner slows that, so
-  the bound tracked the runner's speed. The transport was right: its writes run on their own thread.
-- Fix: the test times 10,000 emits to a driver that reads them, then 10,000 to the stalled one, and requires the
-  stalled median cost per emit, over chunks of 1,000, to stay under twice the healthy one. Both runs' 2.6 MB stay
-  under the 4 MiB retained bound. So a reader that falls behind cannot get the healthy driver cut off, and the stalled
-  run is measured before it fails, while emits still take the backed-up path. Unmeasured emits then pass the bound
-  for the failure check. The median keeps one runner pause from counting: a 1 s sleep in each run passed. A send made
-  to sleep 200 µs while more than 64 KiB waited fails it, at 344 µs per emit against 13.5 µs. The test passed 30 of 30
-  with a busy loop on each of 14 cores. The new `drain` driver mode reads and discards stdin. The stall's failure is
-  found among the channel ends, so the healthy channel's close cannot stand in for it.
 
 ### `ExecDriverChannelTests.testAnOversizeClipboardWriteIsRefusedAloneAndOneAtTheBoundArrives`
 

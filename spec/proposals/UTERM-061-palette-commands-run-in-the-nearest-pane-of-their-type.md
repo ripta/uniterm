@@ -27,19 +27,18 @@
 - UTERM-018 — "Sources": "Each applet's pane-local Open… stays as it is: it always opens in its own pane." A walked
   pane-local Open still opens in the pane that runs it, but that pane is no longer always the one the user focused.
   UTERM-018's metric and tie rule gain a caller that is not an open. M1's checks say only that UTERM-004's rule "can call
-  the same code". They need a check that the scripts' nearest-pane rule, which the palette shares, calls M1's metric and
-  tie rule. Otherwise M1 can pass while the palette and scripts keep reading-order ties. Whichever of UTERM-018 M1 and
+  the same code". They need a check that the scripts' find query, which orders by the metric the palette shares, calls
+  M1's metric and tie rule. Otherwise M1 can pass while the palette and scripts keep reading-order ties. Whichever of UTERM-018 M1 and
   this proposal's M1 lands first builds the shared metric and tie rule, and the other reuses them. Scripts' ties change
-  to UTERM-018's tie rule with whichever ships first.
+  to UTERM-018's tie rule with whichever ships first. Amended 2026-11-28; see Decision Log.
 - UTERM-005, UTERM-006, UTERM-007, UTERM-008, UTERM-009, UTERM-022, UTERM-001 — every command these applet types
   declare becomes reachable from a pane of another type. Titles shared across types become enabled side by side: "Open…"
   in four viewers, "New Tab" in the terminal and the browser, "Reload" in the browser and the text viewer, the tab
   selection commands in the terminal, the browser, and the Questions pane, and Find in the text and data viewers.
 - UTERM-062 — its tab selection commands for more applet types multiply the same-titled rows, such as "Select Tab 3".
   The ranking penalty on foreign rows and the `applet:` chip carry them.
-- UTERM-064 — its open question "Targets that pick a place when the command arrives" may remove `{:nearest}`. The
-  palette's caller of the shared function stands without it. If `{:nearest}` goes, the scripts' caller and the M1
-  checks on it go with it.
+- UTERM-064 — M1 removed `{:nearest}`. The scripts' caller of the shared function is now the find query's nearest
+  order. The palette's caller stands as written. Amended 2026-11-28; see Decision Log.
 
 ## Summary
 
@@ -103,6 +102,11 @@ See "Sequencing against UTERM-018". The command never acts in another window. A 
 Rationale: the user chose this direction on 2026-11-26. The palette is window-level, and a row labeled with its applet
 type states the target.
 
+**Decided by:** user, 2026-11-26
+**Pending override:** read "the scripts' find query's nearest order" for "the scripts' nearest-pane rule". UTERM-064 M1
+retired `{:nearest}`, and the find query's nearest order calls the same shared function. Recommended by the work-queue
+run (autonomous).
+
 ### Applet command rows name their applet type
 
 Decision: a command an applet type declares shows the type's declared name on the right of its row, such as "Data
@@ -164,6 +168,11 @@ over-building. Waiting would defer the palette for a reason that is only where t
 ties is UTERM-018's accepted change to UTERM-004's tie rule, shipped earlier. It is not a change of meaning under ADR-13
 P1: the script API documents `{:nearest kind}` as the nearest pane the caller may control, with no tie order, and no
 message or reply field changes. (autonomous)
+
+**Decided by:** user, 2026-11-26
+**Pending override:** read "the scripts' find query's nearest order" for "the scripts' nearest rule", and "a find query
+ordered nearest" for `{:nearest kind}` in the Rationale. UTERM-064 M1 retired `{:nearest}`. Recommended by the work-queue
+run (autonomous).
 
 ### Whether focus moves to the pane the command ran in
 
@@ -330,17 +339,16 @@ None.
   selected row, so a click never runs a row the user did not see outlined. VoiceOver hears the target pane's name. Choosing resolves again and refuses on a
   mismatch, so the command never runs in a pane other than the one shown.
 - **Scripts' ties change when the shared tie rule ships** — likelihood: high, impact: low.
-  A script's `{:nearest kind}` with two equally near panes may resolve to a different pane than reading order picked.
+  A script's find query ordered nearest, which replaced `{:nearest kind}`, never ran with reading-order ties.
   Accepted: UTERM-018 settled this change for every caller, and accepting it approved the change to UTERM-004's tie
   rule. The script API documents no tie order, and no message or reply changes. The test that pinned reading-order ties
   becomes the regression test for the new rule.
-- **UTERM-064 removes `{:nearest}` while this proposal is in flight** — likelihood: medium, impact: low.
-  Its open question "Targets that pick a place when the command arrives" may drop the scripts' nearest target.
-  Mitigation: the palette's caller of the shared function does not depend on it. If `{:nearest}` goes first, M1 drops
-  its scripts checks, and the shared function keeps the palette as its caller, with UTERM-018's walk to follow.
+- **UTERM-064 removes `{:nearest}` while this proposal is in flight** — likelihood: medium, impact: low. It happened:
+  UTERM-064 M1 removed the target and ordered its find query by UTERM-018 M1's shared function. Nothing remains to
+  mitigate. M1 here keeps the palette as the shared function's caller. Amended 2026-11-28; see Decision Log.
 - **UTERM-018 M1 lands second and builds a second copy of the metric and tie rule** — likelihood: low, impact: low.
   UTERM-018's text said only that UTERM-004's rule "can call the same code". It did not say to reuse a function this
-  proposal built, or to check that the scripts' rule calls it.
+  proposal built, or to check that the scripts' find query calls it.
   Mitigation: this proposal's M1 reuses the function when UTERM-018 M1 came first. UTERM-018 M1 gained the matching
   check on 2026-11-26.
 - **Two rows read the same to VoiceOver** — likelihood: low, impact: low.
@@ -356,15 +364,15 @@ None.
 - Each applet command's row shows its applet type's declared name, and uniterm's own commands show "Command"
 - With a data viewer focused and a text viewer elsewhere in the window, choosing the text viewer's Open in the palette
   opens the panel for that text viewer pane, and the file lands there
-- The palette and the scripts' nearest-pane rule call one extracted metric-and-tie function, and two panes of the type
-  equally near resolve to the pane that function names
+- The palette and the scripts' find query ordered nearest call one extracted metric-and-tie function, and two panes of
+  the type equally near resolve to the pane that function names Amended 2026-11-28; see Decision Log.
 - A command never runs in a pane of another window, even when the window has no pane of its type
 - A row the walk enables runs when chosen. A row refused at run time says why in the status bar, including a command
   whose own check fails after the last refresh, which today returns silently. That refused row keeps the palette open
   and dims in place
 - The shared function reports to its caller when the origin pane is not in the tree, and never ranks from it. The
-  palette then posts the gone-pane message. A script whose source pane is gone keeps today's answer: its authorized
-  candidates in reading order, then pane ID
+  palette then posts the gone-pane message. A script's find query ordered nearest, run by a caller whose source pane is
+  gone, is refused by name Amended 2026-11-28; see Decision Log.
 - With the origin gone, a foreign row stays enabled with no outline and no no-pane reason, so choosing it can post the
   gone-pane message
 - When the palette's origin pane closes while the palette shows, choosing a foreign command posts the gone-pane
@@ -410,8 +418,8 @@ None.
 - When every pane of the command's type sits in a controller-owned group, the row's reason says so
 - When UTERM-018 M1 has already built the shared metric and tie rule, this milestone reuses them and builds no second
   copy
-- A script's `{:nearest kind}` with two equally near panes resolves by UTERM-018's tie rule, and the test that pinned
-  reading-order ties is rewritten to prove it
+- A script's find query ordered nearest, with two equally near panes, resolves by UTERM-018's tie rule, and the test
+  that pinned reading-order ties is rewritten to prove it. Amended 2026-11-28; see Decision Log.
 - The `applet:` filter chip admits command rows of its type as well as its tabs, and its placeholder and empty notices
   no longer say "tabs"
 - With a text viewer focused and a browser in the window, typing "reload" and pressing Return reloads the text viewer
@@ -516,6 +524,18 @@ None.
   selectable row below, else above, so Return never runs a dimmed row." An automatic move let a second Return run a
   command the user never chose. Second, a command refused when chosen keeps the palette open and dims in place, as a
   stale tab row does, instead of hiding first as a gone pane does. "The palette list holds still" gained both rules.
+- 2026-11-28: Amended for UTERM-064 M1, which removed the scripts' `{:nearest kind}` target and replaced it with a find
+  query ordered by UTERM-018 M1's shared nearest function. Narrowest reading, in the Impacts bullets on UTERM-018 and
+  UTERM-064, the "Scripts' ties change" and
+  "UTERM-064 removes `{:nearest}`" risks, and three M1 checks. The text said "the scripts' nearest-pane rule" called
+  the shared function, and that "A script's `{:nearest kind}` with two equally near panes resolves by UTERM-018's tie
+  rule". The check "A script whose source pane is gone keeps today's answer: its authorized candidates in reading
+  order, then pane ID" is now "A script's find query ordered nearest, run by a caller whose source pane is gone, is
+  refused by name", since the find query refuses a nearest order with no origin and never ranks without one. The
+  palette's side is unchanged. Two settled decisions carry the old wording and stay as the user chose them: the
+  first, and "Sequencing against UTERM-018", which the user kept at the 2026-11-26 review gate. An earlier edit in this
+  run reworded the first decision's clause. It was restored, and each decision now carries a `**Pending override:**`
+  line. The user answers them. (autonomous, override pending)
 
 ## References
 
