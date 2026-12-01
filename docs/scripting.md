@@ -166,10 +166,11 @@ further permission it needs.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
   `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
-  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, network-request, network-response, network-finished, network-watch, and
-  body-finished, `browser-console` for
-  console-message, uncaught-exception, and console-watch, and `browser-network-control` for network-intercepted and
-  network-control. A reader never sees a kind its program's permissions hide.
+  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, network-request,
+  network-response, network-finished, network-watch, and body-finished, `browser-console` for console-message,
+  uncaught-exception, and console-watch, `browser-debug` for debugger-paused, debugger-resumed, and debugger, and
+  `browser-network-control` for network-intercepted and network-control. A reader never sees a kind its program's
+  permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
   refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
@@ -345,6 +346,18 @@ whose capability is missing is refused with `unsupported`, and the message names
 | `fail-request`         | `(browser/fail-request tab intercept &named :error)` | `browser/network-control` | `browser-network-control`            |
 | `set-cache-disabled`   | `(browser/set-cache-disabled tab &opt disabled)`     | `browser/network-control` | `browser-network-control`            |
 | `set-network-throttle` | `(browser/set-network-throttle tab &named :latency-ms ...)` | `browser/network-throttle` | `browser-network-control`    |
+| `watch-debugger`       | `(browser/watch-debugger tab &opt on)`               | `browser/debugger`       | `browser-debug`                      |
+| `set-breakpoint`       | `(browser/set-breakpoint tab line &named :url :url-regex :column)` | `browser/debugger` | `browser-debug`              |
+| `remove-breakpoint`    | `(browser/remove-breakpoint tab breakpoint)`         | `browser/debugger`       | `browser-debug`                      |
+| `pause`                | `(browser/pause tab)`                                | `browser/debugger`       | `browser-debug`                      |
+| `resume`               | `(browser/resume tab)`                               | `browser/debugger`       | `browser-debug`                      |
+| `step`                 | `(browser/step tab kind)`                            | `browser/debugger`       | `browser-debug`                      |
+| `set-pause-on-exceptions` | `(browser/set-pause-on-exceptions tab state)`     | `browser/debugger`       | `browser-debug`                      |
+| `evaluate-on-frame`    | `(browser/evaluate-on-frame tab frame expression &named :gesture)` | `browser/debugger` | `browser-debug`, and `browser-input` with `:gesture` |
+| `get-matched-styles`   | `(browser/get-matched-styles tab selector)`          | `browser/css-rules`      | `browser-debug`                      |
+| `start-profile`        | `(browser/start-profile tab duration-ms)`            | `browser/profiler`       | `browser-debug`                      |
+| `stop-profile`         | `(browser/stop-profile tab)`                         | `browser/profiler`       | `browser-debug`                      |
+| `take-heap-snapshot`   | `(browser/take-heap-snapshot tab)`                   | `browser/heap-snapshot`  | `browser-debug`                      |
 | `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
 | `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
 | `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
@@ -450,13 +463,61 @@ whose capability is missing is refused with `unsupported`, and the message names
   choice, Local Overrides, and stored breakpoints in Web Inspector never reach a controller's tab, and nothing the
   hidden inspector saves reaches the user's. The cache setting lives only while the hidden inspector is connected, so
   when the last watch or control on a tab ends the page caches as usual. The bridge also keeps breakpoints inactive
-  while it runs, so a `debugger` statement in a page does not pause it or bring a window up, and a reset gives the
-  frontend's own setting back.
+  while it runs, except while a controller debugs the tab, so a `debugger` statement in a page does not pause it or
+  bring a window up, and a reset gives the frontend's own setting back.
 - Everything control holds ends with the run, a revoked grant, the tab leaving the controller, a replaced view, the
   tab closing, or the user opening Web Inspector. Rules go, held requests continue unmodified, and the cache returns.
   No request is replayed.
 - `set-network-throttle` is refused with `unsupported`, naming `browser/network-throttle`. This WebKit's inspector
   protocol has no command that slows the network.
+- `watch-debugger` starts controller debugging of the tab, or with false stops it and resumes the page. It opens the same
+  hidden inspector as the watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A
+  `debugger` event with `state` `ready` says breakpoints and pauses work. The frontend consumes every pause, so a
+  page's own `debugger` statement never pauses it and never brings a window up. A pause the page caused is resumed at
+  once and counted in a `foreign-pauses` event. A tab that has a pop-up, or is one, is refused with `shared-page-group`,
+  since a pause measured here stopped a pop-up's timers and a pop-up belongs to no controller. A pop-up that appears
+  while the tab is debugged ends debugging the way a recovery does.
+- `set-breakpoint` sets a breakpoint at a `line` of a script, by its whole `:url` or by a `:url-regex` its address
+  matches, and answers at once with a `breakpoint` reference. A regular expression runs in the page's process, so a
+  backtracking one can stall the page. A program holds 32 breakpoints and patterns of 2048 bytes. A `debugger` event
+  with `state` `breakpoint-resolved` says WebKit found the line, and `breakpoint-failed` says it did not. A breakpoint
+  has no condition and no action, since both would run page code. A pause is one `debugger-paused` event with
+  `episode`, `reason`, `breakpoint` when one of the program's own caused it, `frames`, and `frames-cut`. A frame is
+  `index`, `function`, `url`, `line`, and `column`, and at most 16 are kept. The frame's `index` names it for
+  `evaluate-on-frame` for as long as the page stays in that pause.
+- A pause lasts at most 30 seconds from the first pause of an episode. A step keeps the episode and its deadline. A
+  resume ends it, and a later pause starts a new one. At the deadline the host resumes the page and removes the
+  breakpoints, a `debugger` event with `state` `deadline` and `recovered` says so, and debugging stays off. Every
+  debugger command is refused with `not-found` and `recovered` until `watch-debugger` starts it again. So a recurring
+  breakpoint cannot pause the page a second time. The pane shows a card over a paused page with Resume and Stop.
+  Resume does what the deadline does. Stop ends every inspector feature of the tab, console and network too, with the
+  stop reason `user-stopped`. A paused tab in the background shows a marker in the tab bar. The timer and the pane
+  never wait on the program, so they work while it reads no event and while an evaluation is unanswered. If the
+  frontend cannot confirm a resume, debugging ends with `cleanup-failed`, and the pane says so and offers Reload. The
+  tab is never reloaded on its own.
+  A step sends no resume. One that leaves the outermost frame pauses at the next statement the page runs, and when the
+  page runs none it settles after 2 seconds as a `debugger-resumed` event, which ends the episode. The
+  user's own navigation, by address, Reload, Back, or Forward, resumes a paused page first and clears the stopped card.
+- `evaluate-on-frame` runs `expression` in a frame of the current pause, signed in as the user, and answers with a
+  handle. The result is read with `await-debug-result` after a `debugger` event with `state` `result` names it. It is
+  JSON of a `kind` and a `value`: a string up to 4096 characters, a number, a boolean, `undefined`, or `null`, a
+  `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
+  ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. Without it no
+  activation was measured on this build. An expression that never returns leaves the page unable to resume, and the
+  debugger ends with `cleanup-failed`.
+- `get-matched-styles` answers with a handle for the CSS rules that match the first element a selector finds, at most
+  32 rules with 24 properties each, with their selector, origin, address, and `!important`. A reply the size of a whole
+  page is cut in the frontend, and WebKit has relayed it through the app before the cut.
+- `start-profile` profiles the page for at most 5,000 ms and answers with a handle. The frontend keeps a compact copy of
+  frames and samples, refuses one past 8 MiB with `too-large`, and sends it in chunks. The relay is not bounded.
+  WebKit sends the whole profile through the app before the frontend can measure it, and no option limits a profile's
+  depth or samples. On this debug build a busy page of 1.5 seconds gave 22 KB. A page that recurses 8,000 deep gave a
+  message of 39 MB for 1.5 seconds, which the frontend refused as `too-large`, with a 130 MB peak in the app and the
+  main actor stalled for 67 ms. At the 5 second cap that page delivered nothing in 23 seconds. `stop-profile` ends a
+  profile early. A page being recorded in a user's timeline refuses with `busy`.
+- `take-heap-snapshot` is refused with `unsupported`, naming `browser/heap-snapshot`. A snapshot has no size parameter,
+  so there is no bound to check before WebKit sends it. On this build a snapshot of a small page was 185 KB, and a
+  real page is far larger.
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input

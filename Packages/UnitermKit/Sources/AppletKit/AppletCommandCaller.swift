@@ -36,6 +36,10 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// cache off.
   case browserNetworkControl = "browser-network-control"
 
+  /// Breakpoints, pauses, evaluation in a paused frame, profiles, and matched CSS rules of a browser
+  /// tab's page.
+  case browserDebug = "browser-debug"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

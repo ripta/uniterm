@@ -12,6 +12,14 @@ public enum ControlNotice: Equatable, Sendable {
   case applied(failures: Int)
 }
 
+/// How much a reset puts back. A feature that ends resets its own part, so it never undoes
+/// another feature's state on the same inspector.
+public enum ControlScope: String, Sendable {
+  case network
+  case debug
+  case all
+}
+
 /// What a reset reported. A failure is a command WebKit refused or never answered.
 public struct ControlReset: Equatable, Sendable {
   public var failures: Int
@@ -51,13 +59,13 @@ extension InspectorConnection {
   /// holds continues unchanged, and the cache setting returns to the frontend's own. Nothing is
   /// replayed, and nothing the frontend or the user set is touched. Returns nil when the frontend
   /// did not confirm in time.
-  public func resetControl() async -> ControlReset? {
+  public func resetControl(scope: ControlScope = .all) async -> ControlReset? {
     guard let session else { return ControlReset(failures: 0, continued: 0) }
 
-    return await resetControl(session)
+    return await resetControl(session, scope: scope)
   }
 
-  func resetControl(_ session: Session) async -> ControlReset? {
+  func resetControl(_ session: Session, scope: ControlScope = .all) async -> ControlReset? {
     guard session.controlUsed else { return ControlReset(failures: 0, continued: 0) }
 
     let clock = clock
@@ -73,7 +81,7 @@ extension InspectorConnection {
       }
 
       Task { @MainActor in
-        let answer = try? await session.client.deliver(["op": "ctl-reset"])
+        let answer = try? await session.client.deliver(["op": "ctl-reset", "scope": scope.rawValue])
 
         if (answer?["ok"] as? Bool) != true { session.finishReset(nil) }
       }
@@ -82,7 +90,7 @@ extension InspectorConnection {
     session.resetTimer?.cancel()
     session.resetTimer = nil
 
-    if let report, report.failures == 0 { session.controlUsed = false }
+    if let report, report.failures == 0, scope == .all { session.controlUsed = false }
 
     return report
   }

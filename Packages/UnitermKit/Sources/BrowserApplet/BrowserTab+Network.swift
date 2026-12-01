@@ -283,7 +283,7 @@ extension BrowserTab {
       ])
   }
 
-  private func recordNetworkStop(_ reason: String, detail: String?) {
+  func recordNetworkStop(_ reason: String, detail: String?) {
     var fields: [String: JSONValue] = ["state": .string("stopped"), "reason": .string(reason)]
 
     if let detail {

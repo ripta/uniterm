@@ -44,6 +44,7 @@ enum FrontendMessage: Equatable {
   case controlApplied(failures: Int)
   case controlExpired(id: String)
   case controlLost(count: Int)
+  case debugNotice(DebugNotice)
 
   static func decode(_ envelope: IngressEnvelope) -> FrontendMessage? {
     let body = envelope.body
@@ -149,6 +150,25 @@ enum FrontendMessage: Equatable {
       guard let count = (body["count"] as? NSNumber)?.intValue, count >= 0 else { return nil }
 
       return .controlLost(count: count)
+
+    case "dbgNotice":
+      guard let kind = body["what"] as? String, Self.isReason(kind) else { return nil }
+
+      let reason = body["reason"] as? String
+
+      if let reason, !Self.isReason(reason) { return nil }
+
+      let failures = (body["failures"] as? NSNumber)?.intValue ?? 0
+
+      guard failures >= 0 else { return nil }
+
+      switch kind {
+      case "recovered":
+        return .debugNotice(.recovered(reason: reason ?? "host", failures: failures))
+      case "lost": return .debugNotice(.lost(reason: reason ?? "target"))
+      case "applied": return .debugNotice(.reapplied(failures: failures))
+      default: return nil
+      }
 
     case "dropped":
       let named = body["feature"] as? String

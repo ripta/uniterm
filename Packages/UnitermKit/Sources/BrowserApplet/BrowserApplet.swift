@@ -336,6 +336,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       self?.answer(dialog, with: answer)
     }
     content.dialogView.onStop = { [weak self] dialog in self?.stopDialogs(from: dialog) }
+    content.pauseView.onResume = { [weak self] in self?.tab.resumeFromPane() }
+    content.pauseView.onStop = { [weak self] in self?.tab.stopFromPane() }
+    content.pauseView.onReload = { [weak self] in self?.tab.recoverFromStoppedDebugger() }
   }
 
   /// Puts the selected tab's page, buttons, warning, and address on screen. The web view reports
@@ -349,6 +352,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       canGoBack: tab.canGoBack, canGoForward: tab.canGoForward, isLoading: tab.isLoading)
     content.show(securityWarning: tab.showsSecurityWarning)
     content.show(error: tab.errorPage)
+    syncPause()
     content.show(address: Self.address(of: tab), replacingEdit: replacingEdit)
   }
 
@@ -402,6 +406,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     downloads.cancelAll()
     dialogs.dismissAll()
     content.dialogView.hide()
+    content.pauseView.hide()
 
     for tab in tabs {
       tab.close()
@@ -419,6 +424,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.tabBar.onNew = nil
     content.dialogView.onAnswer = { _, _ in }
     content.dialogView.onStop = { _ in }
+    content.pauseView.onResume = {}
+    content.pauseView.onStop = {}
+    content.pauseView.onReload = {}
   }
 
   public func focus() {
@@ -631,13 +639,22 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     post(.warning, text, from: source)
   }
 
-  func goBack() { goBack(in: tab) }
+  func goBack() {
+    tab.yieldDebuggerToUser()
+    goBack(in: tab)
+  }
 
-  func goForward() { goForward(in: tab) }
+  func goForward() {
+    tab.yieldDebuggerToUser()
+    goForward(in: tab)
+  }
 
   /// A reload, back, or forward onto the result of a form post reaches the tab's gate, which asks
   /// the user before the form goes again.
-  func reload() { reload(in: tab) }
+  func reload() {
+    tab.yieldDebuggerToUser()
+    reload(in: tab)
+  }
 
   @discardableResult
   func goBack(in target: BrowserTab) -> HistoryMove {
@@ -1009,6 +1026,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       content.show(securityWarning: changed.showsSecurityWarning)
       content.show(error: changed.errorPage)
+      syncPause()
       content.show(address: Self.address(of: changed))
     }
 
@@ -1243,6 +1261,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if !byUser { popup.scriptGroup = opener }
 
     tabs.insert(popup, at: position)
+    opener.releaseDebuggingForPopup()
 
     if opener.isScripted, let owner = tabOwners[opener.id] ?? popupOwners[opener.id] {
       popupOwners[popup.id] = owner
@@ -1588,7 +1607,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   private static func published(
     _ tabs: [BrowserTab], titles: [String], selected: Int, authority: PaneAuthority = .none,
-    owners: [AppletTabID: AppletCaller] = [:], runEnded: Set<AppletTabID> = []
+    owners: [AppletTabID: AppletCaller] = [:], runEnded: Set<AppletTabID> = [],
+    paused: Set<AppletTabID> = []
   ) -> AppletTabList {
     let all = zip(tabs, titles).map { tab, title in
       var published = AppletTab(id: tab.id, title: title)
@@ -1596,6 +1616,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       if let marker = authority.marker(forTabOwnedBy: owners[tab.id]) {
         published.markers.insert(marker)
       }
+
+      if paused.contains(tab.id) { published.markers.insert(AppletMarker(kind: .paused)) }
 
       if runEnded.contains(tab.id) {
         published.markers.insert(AppletMarker(kind: .runEnded, actions: [.rebuildTab]))
@@ -1646,7 +1668,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     publishedTabs = Self.published(
       tabs, titles: titles, selected: selectedIndex, authority: authority, owners: tabOwners,
-      runEnded: Set(tabs.filter(showsRunEnded).map(\.id)))
+      runEnded: Set(tabs.filter(showsRunEnded).map(\.id)),
+      paused: Set(tabs.filter(\.isPausedByDebugger).map(\.id)))
     content.show(tabs: publishedTabs.all, selected: selectedIndex)
 
     let shown = Shown(

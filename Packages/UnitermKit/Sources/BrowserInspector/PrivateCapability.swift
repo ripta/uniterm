@@ -23,6 +23,9 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   case networkControl
   case networkThrottle
   case debugging
+  case cssRules
+  case profiler
+  case heapSnapshot
   case rawProtocol
 
   /// The name in the browser's capability set, once a command needs it. The names are append-only
@@ -39,6 +42,9 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
     case .networkControl: return "browser/network-control"
     case .networkThrottle: return "browser/network-throttle"
     case .debugging: return "browser/debugger"
+    case .cssRules: return "browser/css-rules"
+    case .profiler: return "browser/profiler"
+    case .heapSnapshot: return "browser/heap-snapshot"
     case .rawProtocol: return "browser/raw-inspector"
     }
   }
@@ -49,7 +55,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   public var commandCapabilityName: String? {
     switch self {
     case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
-      .networkControl, .networkThrottle:
+      .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot:
       return capabilityName
     default: return nil
     }
@@ -83,7 +89,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
     case .resourceLoads: return ["_WKResourceLoadInfo"]
     case .timezone: return ["_WKProcessPoolConfiguration"]
     case .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .networkThrottle,
-      .debugging, .rawProtocol:
+      .debugging, .cssRules, .profiler, .heapSnapshot, .rawProtocol:
       return ["_WKInspector"]
     default: return []
     }
@@ -92,7 +98,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// Other capabilities that must be available first. An inspector command needs the connection.
   var requires: [PrivateCapability] {
     switch self {
-    case .consoleEvents, .networkRead, .networkControl, .networkThrottle, .debugging, .rawProtocol:
+    case .consoleEvents, .networkRead, .networkControl, .networkThrottle, .debugging, .cssRules,
+      .profiler, .heapSnapshot, .rawProtocol:
       return [.inspectorConnection]
     default: return []
     }
@@ -125,16 +132,20 @@ enum PrivateIngress {
   /// carries only small admitted methods, and console events are bounded by the bridge's rate
   /// limit, the host's field caps, and the applet's ring. Network control carries one small report
   /// for each held request, which the frontend caps at 64 held and 128 in a burst, and it reads no
-  /// bulk result. Throttling is never listed, since this WebKit has no command for it.
+  /// bulk result. The debugger carries one small report for each pause, with at most 16 frames, and
+  /// the frontend consumes every pause the controller did not cause. Matched CSS rules and a profile
+  /// are cut by the frontend before they cross. Throttling and heap snapshots are never listed.
+  /// This WebKit has no throttling command, and a heap snapshot has no size bound before it is sent.
   static let relayAllowed: Set<PrivateCapability> = [
-    .inspectorConnection, .consoleEvents, .networkRead, .networkControl,
+    .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging, .cssRules,
+    .profiler,
   ]
 
   /// The capabilities that may read a bulk result, such as a response body. Each has explicit size
   /// limits on what it asks WebKit for, what the host keeps, and what it forwards. A capability
   /// joins only in the milestone that builds those limits. WebKit's relay of the result through
   /// the app is not bounded by any of them, so a limit is checked before the request is sent.
-  static let bulkAllowed: Set<PrivateCapability> = [.networkRead]
+  static let bulkAllowed: Set<PrivateCapability> = [.networkRead, .profiler]
 
   static let reason =
     "WebKit routes a full protocol result through the app's process before the frontend can slice "

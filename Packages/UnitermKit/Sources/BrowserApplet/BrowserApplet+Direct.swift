@@ -63,20 +63,20 @@ extension BrowserApplet {
   /// one.
   func requireInspectorRoom(for tab: BrowserTab, caller: AppletCaller?) throws(AppletCommandError) {
     guard !tab.directSettings.watchesConsole, !tab.directSettings.watchesNetwork,
-      !tab.directSettings.controlsNetwork
+      !tab.directSettings.controlsNetwork, !tab.directSettings.debugs
     else { return }
 
     let held = tabs.filter {
       tabOwners[$0.id] == caller
         && ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork
-          || $0.directSettings.controlsNetwork)
+          || $0.directSettings.controlsNetwork || $0.directSettings.debugs)
     }.count
 
     guard held < BrowserEventLimits.inspectorTabsPerRun else {
       throw AppletCommandError(
         .busy,
         "this controller already holds a hidden inspector on \(BrowserEventLimits.inspectorTabsPerRun) "
-          + "tabs, for the console, the network, or network control. Stop one first")
+          + "tabs, for the console, the network, network control, or debugging. Stop one first")
     }
   }
 

@@ -406,7 +406,7 @@ public final class NetworkControl {
 
     markEnded()
 
-    if let connection = session.live { _ = await connection.resetControl() }
+    if let connection = session.live { _ = await connection.resetControl(scope: .network) }
 
     await session.detach(.networkControl, token: token)
   }

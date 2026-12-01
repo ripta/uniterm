@@ -183,7 +183,7 @@ extension BrowserTab {
       ])
   }
 
-  private func recordConsoleStop(_ reason: String, detail: String?) {
+  func recordConsoleStop(_ reason: String, detail: String?) {
     var fields: [String: JSONValue] = ["state": .string("stopped"), "reason": .string(reason)]
 
     if let detail {

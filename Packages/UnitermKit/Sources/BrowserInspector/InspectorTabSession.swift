@@ -37,6 +37,7 @@ public enum InspectorFeature: Hashable, Sendable, CaseIterable {
   case console
   case network
   case networkControl
+  case debugger
 
   /// The protocol events the feature needs the frontend to forward. The frontend counts and drops
   /// the rest.
@@ -50,6 +51,9 @@ public enum InspectorFeature: Hashable, Sendable, CaseIterable {
 
     case .networkControl:
       return ControlProtocol.events
+
+    case .debugger:
+      return DebugProtocol.events
     }
   }
 
@@ -58,6 +62,7 @@ public enum InspectorFeature: Hashable, Sendable, CaseIterable {
     case .console: return .consoleEvents
     case .network: return .networkRead
     case .networkControl: return .networkControl
+    case .debugger: return .debugging
     }
   }
 }
@@ -78,6 +83,7 @@ public final class InspectorTabSession {
     var onLoss: @MainActor (String, Int) -> Void
     var onEnd: @MainActor (InspectorWatchEnd) -> Void
     var onControl: (@MainActor (ControlNotice) -> Void)?
+    var onDebug: (@MainActor (DebugNotice) -> Void)?
   }
 
   private weak var view: WKWebView?
@@ -191,10 +197,17 @@ public final class InspectorTabSession {
       self?.listeners[.network]?.onLoss(reason, count)
     }
     connection.controlLossHandler = { [weak self] reason, count in
-      self?.listeners[.networkControl]?.onLoss(reason, count)
+      if reason == "foreign-pause" {
+        self?.listeners[.debugger]?.onDebug?(.foreignPauses(count: count))
+      } else {
+        self?.listeners[.networkControl]?.onLoss(reason, count)
+      }
     }
     connection.controlHandler = { [weak self] notice in
       self?.listeners[.networkControl]?.onControl?(notice)
+    }
+    connection.debugHandler = { [weak self] notice in
+      self?.listeners[.debugger]?.onDebug?(notice)
     }
 
     self.connection = connection
@@ -265,7 +278,9 @@ public final class InspectorTabSession {
   private func route(_ event: InspectorEvent) {
     guard !reported else { return }
 
-    if ControlProtocol.events.contains(event.method) {
+    if DebugProtocol.events.contains(event.method) {
+      listeners[.debugger]?.onEvent(event)
+    } else if ControlProtocol.events.contains(event.method) {
       listeners[.networkControl]?.onEvent(event)
     } else if event.method.hasPrefix("Network.") {
       listeners[.network]?.onEvent(event)

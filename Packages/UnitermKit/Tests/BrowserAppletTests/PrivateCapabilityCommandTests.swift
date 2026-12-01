@@ -89,7 +89,7 @@ final class PrivateCapabilityCommandTests: XCTestCase {
   func testOnlyTheDirectAndTheBuiltInspectorCapabilitiesHaveACommandName() {
     let direct: Set<PrivateCapability> = [
       .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
-      .networkControl, .networkThrottle,
+      .networkControl, .networkThrottle, .debugging, .cssRules, .profiler, .heapSnapshot,
     ]
 
     for capability in PrivateCapability.allCases {

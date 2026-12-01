@@ -937,7 +937,7 @@ final class ScriptBrowserJanetTests: XCTestCase {
   func testEachAwaitHelperFailsAtOnceWhenItsFinishedEventIsHidden() {
     for (helper, kinds) in [
       ("await-bytes", ["script-finished"]), ("await-find", ["script-finished"]),
-      ("await-result", ["capture-finished"]),
+      ("await-result", ["capture-finished"]), ("await-debug-result", ["script-finished"]),
     ] {
       let host = resultHost(text: "", kinds: kinds)
       let outcome = run(
@@ -1221,6 +1221,66 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(sent[8].1, [:])
     XCTAssertEqual(sent[9].1, ["disabled": true])
     XCTAssertEqual(sent[10].1, ["latency-ms": 200])
+  }
+
+  /// Catches a debug helper that sends the wrong command, sends a keyword as a keyword where the
+  /// schema takes a string, or sends a field it was not given. Each of the twelve commands is sent
+  /// once, and `await-debug-result`, which sends none, has its own hidden-kind test.
+  func testDebugHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "breakpoint": .string("b1")]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-debugger "tab-3")
+      (browser/watch-debugger "tab-3" false)
+      (browser/set-breakpoint "tab-3" 4 :url "http://x.test/a.js")
+      (browser/set-breakpoint "tab-3" 4 :url-regex "a[.]js" :column 2)
+      (browser/remove-breakpoint "tab-3" "b1")
+      (browser/pause "tab-3")
+      (browser/resume "tab-3")
+      (browser/step "tab-3" :over)
+      (browser/set-pause-on-exceptions "tab-3" :uncaught)
+      (browser/evaluate-on-frame "tab-3" 0 "1 + 1")
+      (browser/evaluate-on-frame "tab-3" 1 "1" :gesture true)
+      (browser/get-matched-styles "tab-3" "body")
+      (browser/start-profile "tab-3" 200)
+      (browser/stop-profile "tab-3")
+      (browser/take-heap-snapshot "tab-3")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "watch-debugger", "watch-debugger", "set-breakpoint", "set-breakpoint",
+        "remove-breakpoint", "pause", "resume", "step", "set-pause-on-exceptions",
+        "evaluate-on-frame", "evaluate-on-frame", "get-matched-styles", "start-profile",
+        "stop-profile", "take-heap-snapshot",
+      ])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, ["line": 4, "url": "http://x.test/a.js"])
+    XCTAssertEqual(sent[3].1, ["line": 4, "url-regex": "a[.]js", "column": 2])
+    XCTAssertEqual(sent[4].1, ["breakpoint": "b1"])
+    XCTAssertEqual(sent[5].1, [:])
+    XCTAssertEqual(sent[7].1, ["kind": "over"])
+    XCTAssertEqual(sent[8].1, ["state": "uncaught"])
+    XCTAssertEqual(sent[9].1, ["frame": 0, "expression": "1 + 1"])
+    XCTAssertEqual(sent[10].1, ["frame": 1, "expression": "1", "gesture": true])
+    XCTAssertEqual(sent[11].1, ["selector": "body"])
+    XCTAssertEqual(sent[12].1, ["duration-ms": 200])
   }
 
   /// Catches a body wait that parses what it must not. A body-finished event for the handle ends

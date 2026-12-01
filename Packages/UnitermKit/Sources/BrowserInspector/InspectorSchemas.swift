@@ -109,7 +109,53 @@ enum InspectorSchemas {
   ].merging(
     Dictionary(
       uniqueKeysWithValues: ControlProtocol.methods.map { ($0, InspectorSchema.object([:])) })
-  ) { first, _ in first }
+  ) { first, _ in first }.merging(debugResults) { first, _ in first }
+
+  /// The debugger's replies. An evaluation and the matched rules are the frontend's projections,
+  /// so a page's value never crosses as an object.
+  static let debugResults: [String: InspectorSchema] = {
+    var found: [String: InspectorSchema] = [
+      DebugProtocol.setBreakpointByUrl: .object([
+        "breakpointId": .required(.string),
+        "locations": .required(
+          .array(
+            of: .object([
+              "scriptId": .required(.string), "lineNumber": .required(.integer),
+              "columnNumber": .optional(.integer),
+            ]))),
+      ]),
+      DebugProtocol.evaluateOnCallFrame: .object([
+        "kind": .required(.string), "value": .optional(.string), "size": .optional(.integer),
+      ]),
+      DebugProtocol.matchedStyles: .object([
+        "rules": .required(
+          .array(
+            of: .object([
+              "selector": .required(.string), "origin": .required(.string),
+              "url": .optional(.string),
+              "properties": .required(
+                .array(
+                  of: .object([
+                    "name": .required(.string), "value": .required(.string),
+                    "important": .required(.boolean),
+                  ]))),
+              "propertiesCut": .required(.integer),
+            ]))),
+        "rulesCut": .required(.integer),
+      ]),
+    ]
+
+    for method in [
+      DebugProtocol.removeBreakpoint, DebugProtocol.pause, DebugProtocol.resume,
+      DebugProtocol.stepOver, DebugProtocol.stepInto, DebugProtocol.stepOut,
+      DebugProtocol.setPauseOnExceptions, DebugProtocol.startTracking, DebugProtocol.stopTracking,
+      ControlProtocol.setBreakpointsActive,
+    ] {
+      found[method] = .object([:])
+    }
+
+    return found
+  }()
 
   /// The params object each admitted event carries.
   ///
@@ -152,6 +198,25 @@ enum InspectorSchemas {
       "id": .required(.string), "url": .required(.string), "type": .required(.string),
       "frame": .optional(.string), "mime": .required(.string), "status": .optional(.integer),
       "decoded": .required(.integer), "known": .required(.boolean),
+    ]),
+    DebugProtocol.paused: .object([
+      "episode": .required(.integer), "reason": .required(.string),
+      "breakpoint": .optional(.integer), "oversized": .optional(.boolean),
+      "frames": .required(
+        .array(
+          of: .object([
+            "index": .required(.integer), "function": .required(.string),
+            "url": .required(.string), "line": .required(.integer),
+            "column": .required(.integer),
+          ]))),
+      "framesCut": .required(.integer),
+    ]),
+    DebugProtocol.resumed: .object([
+      "episode": .required(.integer), "settled": .optional(.boolean),
+    ]),
+    DebugProtocol.breakpointResolved: .object([
+      "breakpoint": .required(.integer), "line": .required(.integer),
+      "column": .required(.integer),
     ]),
   ]
 

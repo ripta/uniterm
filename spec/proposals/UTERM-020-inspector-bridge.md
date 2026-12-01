@@ -15,6 +15,24 @@
 - UTERM-019 — "Page events": the buffer gains console, exception, and network event types.
 - UTERM-019 — "Trusted input": script evaluation with a user gesture falls under browser input.
 
+## ADR Deviations
+
+- ADR-08, "The main thread never waits on work whose duration uniterm does not bound", for a profile's relay. The host
+  never waits on a profile with the main thread, since the call and its chunks are asynchronous. WebKit carries the whole
+  `ScriptProfiler.trackingComplete` message through the app before the frontend can read its length, and no protocol
+  option limits its depth or its samples. uniterm bounds only the profile's duration, at 5 seconds, and what it keeps and
+  forwards, at 8 MiB. The relay's own cost is not bounded. Measured worst case on a debug build, with a page that
+  recurses 8,000 deep: a 1.5 second profile put a message of 39,034,108 characters through the app, the app's main
+  actor stalled for 67 ms, and nothing was delivered for a 5 second profile in 23 seconds. The user's ruling of
+  2026-11-30 accepts WebKit's relay as unbounded ingress, and this entry applies it to the profiler.
+- ADR-07, "a design that lets one part's failure end the app states why isolation is not possible there, and what bounds
+  the exposure", for the same relay. The relay runs in the app's own process, as the public script API's does, and the
+  frontend cannot read it before it arrives. The exposure is the app's memory while the message crosses. The measured
+  worst case is 130 MB of peak footprint for a 1.5 second profile of the recursive page. What bounds it is the
+  controller's own grant of `browser-debug`, whose review names profiles, the 5 second duration, and the refusal of
+  a message past 32 Mi characters after it arrives. Nothing bounds the message before it arrives. The "Native
+  private-call failures" exception is unchanged and does not cover this.
+
 ## Summary
 
 Controller scripts get console output, network traffic with bodies, request interception, emulation, and debugging in
@@ -68,7 +86,7 @@ Log.
 - Browser network read covers observing requests and responses, and reading bodies.
 - Browser network control covers interception, mocking, cache control, and throttling where the WebKit protocol has
   `Network.setEmulatedConditions`.
-- Browser debug covers the debugger, profilers, heap, and CSS matched rules.
+- Browser debug covers the debugger, profiles, and CSS matched rules. A heap snapshot is refused as unsupported.
 - Browser emulation covers timezone and device-scale overrides.
 - Browser inspector raw covers admitted raw protocol passthrough under "Effective target scope". Its review states
   that it includes the other inspector powers, but never other targets or unverified effect scopes.
@@ -268,11 +286,12 @@ Chunks carry at most 16 KiB of decoded data. JSON and base64 overhead count towa
 frontend into the app's own code. Bulk decoding and slicing happen in the frontend's content process. The host
 independently validates each chunk's size, shape, reference, offset, and remaining quota before forwarding it.
 
-Profiles, heap snapshots, and oversized raw command results use the same bounded result path and per-run budget.
-Their retained representation is capped at 8 MiB per result. No sensitive temporary files or filesystem grants are
+Profiles and oversized raw command results use the same bounded result path and per-run budget. Their retained
+representation is capped at 8 MiB per result. A profile also ends at 5 seconds. A heap snapshot is never asked for,
+since it has no size bound before WebKit sends it. No sensitive temporary files or filesystem grants are
 introduced. Integration reuses UTERM-019's eventual large-result mechanism if it satisfies these bounds. This proposal
 does not decide how UTERM-054's host capture makes snapshots, or how UTERM-019's PDFs or JavaScript values work.
-Amended 2026-11-28; see Decision Log.
+Amended 2026-11-28 and 2026-11-30; see Decision Log.
 
 WebKit materializes the whole protocol result internally before the frontend can reject it. M1 measured that WebKit
 routes that data through uniterm's process. The user ruled on 2026-11-30 that this relay counts as unbounded ingress,
@@ -935,15 +954,105 @@ its own. The measurements and the best guesses are in the Decision Log entries o
 
 ### M8: Debugging
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A script sets a breakpoint, receives the pause as an event, and resumes
-- A profile and a heap snapshot return within their size limits
+- A profile returns within its size limit, and a heap snapshot is refused as unsupported. Amended 2026-11-30; see
+  Decision Log.
 - CSS matched rules return for a node
 - A paused page follows the rule settled under "A paused page"
 - A recurring breakpoint cannot re-pause the page after deadline or user recovery
 - The pause timer and pane controls work while the controller stops reading events
-- Debugger effects cannot pause another tab or shared worker; user-gesture evaluation actions require browser input
+- Debugger effects cannot pause another tab or shared worker; user-gesture evaluation actions require browser input.
+  A tab with a pop-up, or that is one, is refused. Amended 2026-11-30; see Decision Log.
+
+**As built:**
+
+Result: a controller that holds the new `browser-debug` permission debugs a tab it opened. It sets breakpoints, reads a
+pause as an event with its frames, steps, resumes, evaluates in a paused frame, reads the CSS rules that match an
+element, and profiles the page for up to 5 seconds. A pause lasts 30 seconds at most. The host's clock resumes the page
+at the deadline, removes the breakpoints, and keeps debugging off until the controller starts it again, so a recurring
+breakpoint cannot pause the page a second time. The pane covers a paused page with a card that offers Resume and Stop,
+and a paused tab in the background shows a marker. A heap snapshot is built as a command that refuses. `browser/debugger`,
+`browser/css-rules`, and `browser/profiler` record a pass on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64.
+`browser/heap-snapshot` records a fail, with its reason. The measurements and the best guesses are in the Decision Log
+entries of 2026-11-30 for M8.
+
+- `browser-debug` is a new permission kind at edition 0, with review, policy, and Janet text. It names the pause, code
+  run in a frame as the page, the profile, the rules, and the Inspect Element menu. Event kinds `debugger-paused`,
+  `debugger-resumed`, and `debugger` are visible only under it. The relay allows `browser/debugger`,
+  `browser/css-rules`, and `browser/profiler`, and a profile is the second capability that may read a bulk result.
+- The bridge consumes every `Debugger` and `ScriptProfiler` event, so the frontend never sees a pause and never calls
+  `bringToFront`. A pause the controller did not cause is resumed at once and counted in a `foreign-pauses` event.
+  That covers a page's `debugger` statement, a pause of a dedicated worker, and a pause on a target the bridge has not
+  validated. The probe saw the frontend's window stay hidden under a page that paused itself every 50 ms. The bridge
+  also replaces the frontend's `bringToFront` with a counter while it runs. The guard that M7 added,
+  `Debugger.setBreakpointsActive(false)`, is lifted by `watch-debugger` and put back by every recovery and reset, and a
+  reset gives the frontend's own setting back.
+- Ownership of a pause is decided in the frontend, never by the page. A pause is the controller's when its reason is
+  `Breakpoint`, when it asked for a pause or a step, or when it asked to stop on exceptions. Every other pause resumes.
+  A breakpoint has no condition and no action, since either would run page code.
+- The host's 30-second timer runs on an injected clock and starts at the first pause of an episode. A step keeps the
+  episode, and a pause after the controller's own resume starts a new one. The frontend has its own fallback at 40
+  seconds. The timer and the pane never wait on the controller, and the tests show that with a controller that reads
+  nothing. A recovery asks the frontend to resume, remove the breakpoints, give the exception setting back, and turn
+  breakpoints inactive. It waits for the frontend's report, and an unconfirmed one ends the debugger with
+  `cleanup-failed`, which the pane shows as a stopped card with an explicit Reload. Nothing reloads on its own.
+- Resume in the pane does what the deadline does. Stop ends every inspector feature of the tab, console and network
+  too, with the reason `user-stopped`. A user's own page load on a paused tab resumes it first. A paused tab is not
+  counted as hung.
+- A reset has a scope. A feature that ends puts back its own state only, so ending the debugger never removes a network
+  rule, and ending network control never resumes a page.
+- Evaluation wraps the expression in a direct `eval` inside an arrow function in the frame. The wrapper returns one
+  tagged string, so no object of the page's leaves it. A string over 4,096 characters reports its length. With
+  `gesture` the page sees user activation, which needs browser input as well. No breakpoint action exists, so the
+  second gesture path is closed.
+- Matched rules come from the frontend's own document node, a `DOM.querySelector` for the selector, and
+  `CSS.getMatchedStylesForNode`, all inside the bridge. The reply is cut to 32 rules with 24 properties each and 40 KiB.
+  The limits sit under the host's validation caps on nodes and bytes, so they are lower than first planned.
+- A profile is built by the bridge. It asks for samples, compacts them to a frame table and index lists, refuses one
+  past 8 MiB with `too-large`, and sends the rest to the host in chunks through the body transfer. The frontend checks
+  the length of WebKit's message before it parses it. WebKit relays the whole message through the app before that
+  check, so the cap bounds what is kept and forwarded and not the relay. The relay cost is measured in the Decision
+  Log. The bridge consumes the profiler's events, so the frontend's timeline never starts a capture, and it refuses a
+  profile while the timeline is capturing.
+- `take-heap-snapshot` stays in the schema and refuses as unsupported, naming `browser/heap-snapshot`. No code sends
+  `Heap.snapshot`. The smoke driver measured one on a small fixture page and records the capability as failed.
+- A pause freezes every page of its page group, which a pop-up shares with its opener. The probe measured it. Pausing
+  an opener stopped its pop-up's timers in every run. The probe's views of the same process pool and of another pool
+  read as running in some runs and as still in others, so the probe does not show that unrelated views are isolated.
+  Only the pop-up case is claimed. A pop-up belongs to no controller, so `watch-debugger` refuses a tab that has a
+  pop-up or is one, with `shared-page-group`, and a pop-up that appears while a tab is debugged ends debugging as a
+  recovery does.
+- Shared worker, measured: two pages of one site on one store and pool used one shared worker. A pause of the first
+  page did not stall the worker, which answered the second page, and a breakpoint at the worker's own script never
+  paused. A page-target debugger cannot pause or stall a shared worker of the same site in this harness. A service
+  worker was not measured, since the harness registers none.
+- A step does not send a resumed event. A step over the last statement of a function pauses at its closing brace with
+  the reason `other`. A step that leaves the outermost frame pauses at the next statement the page runs, with the
+  same reason, and sends no pause when the page runs none. The frontend counts a step as settled when no pause
+  arrives in 2 seconds. It then reports the page as running, which ends the episode so no deadline recovery fires for
+  a page that runs free, and it stops treating a later pause of the page's own as the controller's. The settle time
+  is policy.
+- A worker's pause arrives wrapped on the page target. Every such pause resumes, tracked worker or not, and the
+  resume's reply is routed back, so a worker that pauses in a loop leaves no callback behind. The same holds for a pause
+  on a target the bridge has not validated.
+- A call that waits for the debugger to start, such as matched rules or a profile, holds a handle. When the wait ends
+  without the debugger, by Stop, a revoke, a replaced view, or a failed connect, the handle fails with the stop reason,
+  and a profile's slot and reservation free.
+- Every navigation the user makes, by address, Reload, Back, or Forward, resumes a paused page first and clears the
+  stopped card. A controller's own navigation does not.
+- Not tested end to end: a pause that is too large to parse, a wrapped pause of a worker past the worker cap, and the
+  stopped card after a failed recovery. The stopped card has a package test of the view and no UI test, since only a
+  hostile page produces it.
+- The profile relay is not bounded, and the cap is 5 seconds. No protocol option limits a profile's depth or its
+  samples, so the cost grows with the page and linearly with the duration. Measured in the smoke driver on a debug
+  build, against a page that recurses 8,000 deep for 40 ms of every 50: a 1.5 second profile sent a message of
+  39,034,108 characters through the app, past the frontend's 32 Mi limit, which refused it. The app's footprint grew
+  130 MB at its peak, and its main actor stalled for 67 ms. At the 5 second cap no profile was delivered in 23
+  seconds, with the app's main actor stalled for 12 ms and no growth in the app, since the work sat in the page's
+  process. A busy page of 1.5 seconds gave 22 KB, +3 MB, and an 8 ms stall. See "ADR Deviations".
+- Existing documents that now disagree with the code are listed in the Decision Log entry of 2026-11-30 for M8.
 
 ### M9: Raw protocol passthrough
 
@@ -1441,6 +1550,127 @@ its own. The measurements and the best guesses are in the Decision Log entries o
      tab. Only Disable Caches was ever measured, and neither applies now.
   8. Sleeps that remain in the applet tests are negative proofs against a real server, and each says so. The cache pauses
      are replaced by `cache-ready`.
+- 2026-11-30: M8 amended text (work-queue best guess). No decision with a `Decided by` line of user changed. The texts
+  said:
+  1. "Permissions": "Browser debug covers the debugger, profilers, heap, and CSS matched rules." A heap snapshot is
+     refused as unsupported, so the sentence now says profiles and names the refusal. See guess 1 below.
+  2. "Response bodies": "Profiles, heap snapshots, and oversized raw command results use the same bounded result path
+     and per-run budget. Their retained representation is capped at 8 MiB per result." Heap snapshots left the list, a
+     profile gained its 10-second end, and the sentence says a snapshot is never asked for.
+  3. M8's check: "A profile and a heap snapshot return within their size limits". It could not be met as written, since
+     a snapshot has no size bound before it is sent. It now reads: a profile returns within its limit, and a heap
+     snapshot is refused as unsupported.
+  4. M8's check: "Debugger effects cannot pause another tab or shared worker; user-gesture evaluation actions require
+     browser input". The probe showed that a pause stops the pop-up of the paused page. The check now adds that a tab
+     with a pop-up, or that is one, is refused.
+- 2026-11-30: M8 best guesses (work-queue best guess). None of these reword a decision. The user rules on guesses 1 and 9
+  at the end of the run, and the user asked to see each limit decided in the milestone that builds it, so every number
+  below is marked as measured or as policy.
+  1. A heap snapshot is not built. The capability `browser/heap-snapshot` stays in the set of names and always reports
+     unavailable. `take-heap-snapshot` refuses as unsupported and names it, and no code sends `Heap.snapshot`. The
+     command has no size parameter, so nothing bounds the result before WebKit sends it, and WebKit relays the whole
+     message through the app first. Measured: a snapshot of a one-line fixture page was 185,260 bytes. The smoke driver
+     records `browser/heap-snapshot` as a fail with that reason. Alternatives: limit after the relay, which cannot bound
+     the stall, or estimate from the memory domain, which can undercount and breaks "a size may run over and never
+     under".
+  2. Debugging is explicit. It starts only with `watch-debugger`, and a set of
+     breakpoints before its ready event is refused with `not-debugging`. Policy.
+  3. Resume in the pane resumes the page and turns controller debugging off for the session. The console and network
+     features stay. Stop ends every inspector feature of the tab with `user-stopped`. Policy. The user should confirm
+     that Stop reaches the console and the network.
+  4. The 30-second deadline runs from the first pause of an episode. A step does not restart it, and a pause after the
+     controller's own resume starts a new episode. The deadline is the proposal's value.
+  5. A pause the controller did not cause is resumed by the frontend at once, counted, and never shown to the
+     controller. The user's stored breakpoints are untouched, since the hidden frontend holds none.
+  6. A breakpoint has no condition and no action. A condition runs page code, which this permission does not grant by
+     itself, and an action's gesture flag would be a second gesture path. Raw passthrough can carry either.
+  7. A breakpoint names its script by address or by regular expression and a line. One by script ID is not offered,
+     since script-parsed events never reach the host. Raw passthrough can set one.
+  8. Limits that are policy, with no measurement behind them: 32 breakpoints, patterns of 2,048 bytes, 16 frames, a
+     function name of 256 bytes, an address of 2,048 bytes, an expression of 16 KiB, a returned string of 4,096
+     characters, a parse limit of 4 MiB for a pause or a reply in the frontend, a profile length of 5 seconds, which a review lowered from 10, a
+     profile parse limit of 32 Mi characters, the frontend's fallback of 40 seconds, and a wait of 2.5 seconds for a
+     recovery. The matched rules are cut to 32 rules and 24 properties each, with a selector and a value of 1 KiB, and
+     40 KiB in all. The rules and property counts came out lower than first planned, since the host's validation
+     allows 4,096 nodes in one value, and 64 rules of 32 properties are 8,500.
+  9. A profile is capped at 8 MiB kept and forwarded, and ends at 5 seconds, lowered from 10 by the review round. The frontend checks the length of WebKit's
+     message before it parses it. The cap applies after WebKit's relay, which carries the whole message through the app
+     whatever the cap. Measured on a debug build: a page that spins for 40 ms of every 50 gave a profile of 28,347 bytes
+     over 1.5 seconds, with the app's peak footprint growing 3 MB and the main actor stalled for 8 ms. A page that
+     recurses 8,000 deep in the same loop gave 386,165 bytes, growth of 59 MB, a stall of 48 ms, and 2.7 seconds. A
+     profile that reaches the 8 MiB cap was not measured. A later run of the recursive page in the smoke driver sent a
+     profile message of 45,156,551 characters through WebKit's relay, past the frontend's parse limit of 32 Mi
+     characters, and the frontend refused it with `too-large` and its size. So the relay cost has no ceiling that this
+     cap sets, and the runs of one page ranged from 386 KB to a message of 45 MB. A test lowers the parse limit and
+     proves the refusal.
+  10. A paused tab does not count as hung, and a page load the user starts on a paused tab resumes it first.
+  11. A pause freezes the pop-up of the paused page and no other page. Measured with a page that opens a pop-up: the
+      opener's pause stopped the pop-up's timer in every run. Views of the same process pool and of another pool read
+      as running in some runs and as still in others, so unrelated views are not shown to be isolated. So
+      `watch-debugger` refuses a tab that has a pop-up or is one, with `shared-page-group`, and a pop-up that opens during
+      debugging ends it as a recovery does. A shared worker of the same site was measured in the review round and a
+      service worker was not. See the entry of the review round.
+  12. Measured: `emulateUserGesture` false gave `navigator.userActivation.isActive` false in a paused frame, and true
+      gave true. The default is no activation.
+  13. Measured: a pause reports the reason `Breakpoint` for a breakpoint, and the pause event reaches the frontend with
+      its frames. A page that pauses itself every 50 ms with `debugger` was resumed each time, and the frontend's window
+      stayed hidden. Its counter advanced slowly, since each tick costs a round trip through the frontend, so a test
+      that reads the page waits for a few seconds and not half of one.
+  14. Not measured: the frontend's default exception breakpoints. The bridge reads `allExceptionsBreakpoint` and
+      `uncaughtExceptionsBreakpoint` from the frontend and falls back to `none`. A recovery gives that back only when the
+      controller changed the setting.
+  15. A reset has a scope, `network`, `debug`, or `all`. Before this, one reset put back everything, so ending the
+      debugger would have removed a network rule on the same inspector. A connection's retirement uses `all`.
+  16. `BrowserServices.debugTiming` carries the clock and the deadline, as `interceptTiming` does. A test fires the 30
+      seconds by moving its clock, and the timer registers its sleep on the turn after a pause arrives, so a test waits
+      a short moment before it moves the clock.
+  17. A bug in the first build: the frontend's report of a recovery used a field named `kind`, which the envelope's own
+      `kind` overwrote, so the host never read it and ended the session with `cleanup-failed`. The field is now `what`.
+      A race in the same path is fixed too, where the report arrived before the host began to wait for it. The tests that
+      resume at the deadline and by the pane failed before both fixes.
+  18. The adapter digest and the shipped compatibility record were rewritten. Existing documents that disagree with the
+      code: the scripting guide's sentence that the bridge keeps breakpoints inactive for as long as it runs now says a
+      debugging controller lifts that.
+- 2026-12-01: M8 review round (work-queue best guess). None of these reword a decision. The user rules on guess 3 at the
+  end of the run.
+  1. Queued calls never settled. A matched-rules call or a profile waits for the debugger to start. When that wait ended
+     without the debugger, the handle stayed pending and the profile's slot stayed held. Each queued call now carries a
+     drop that fails its handle with the stop reason. A test failed before.
+  2. A step sends no resumed event. Measured: a step over the last statement pauses at the closing brace with the reason
+     `other`. A step that leaves the outermost frame pauses at the next statement the page runs, and nothing follows
+     when the page runs none. The old code kept `stepping` and `expect` set, so a later `debugger` statement was taken
+     for the controller's, and the host timer recovered the page 30 seconds after the original pause. The frontend now
+     counts a step settled when no pause comes in 2 seconds (policy), clears both, and reports the page as running with
+     `settled`. The host ends the episode on that report. A pause that arrives while a step is pending replaces the
+     current one in the same episode. A test failed before.
+  3. The profile duration cap is 5 seconds, lowered from 10, a best guess for the ruling. No option bounds a profile's
+     depth or its samples. Measured: the recursive page gave a message of 39,034,108 characters for 1.5 seconds, a 130
+     MB peak in the app, and a 67 ms stall of the main actor, and delivered nothing in 23 seconds at the cap. The relay
+     is not bounded. The new "ADR Deviations" section records ADR-08 and ADR-07 against it, citing the ruling of
+     2026-11-30.
+  4. Worker pauses. Every pause of a dedicated worker resumes, including one past the worker cap or of an untracked
+     worker. The reply to a worker's resume, and to the resume of a pause on a target the bridge has not validated, is
+     routed back and settles its callback. Before, each pause left one callback. A test with a worker that pauses every
+     20 ms failed before.
+  5. Shared worker, measured with two pages of one site on one store and pool: a pause of the first page did not stall
+     the worker, and a breakpoint at the worker's own script did not pause it. A service worker was not measured.
+  6. The user's own navigation, by address, Reload, Back, or Forward, resumes a paused page first and clears the stopped
+     card. A test failed before.
+  7. Found, not fixed. A page that pauses itself with `debugger` from its first moment can beat the bridge during the
+     connect. The frontend shows its window for a pause that arrives before the bridge hooks in, which ends the connect
+     as a user inspector. The driver connected five times and this run lost none, and an earlier run lost one. The fix
+     is to hook earlier or to stop the frontend's window from showing, and either needs a design call. It predates M8.
+  8. Test touchpoints added after the pattern of the network control milestone: a `debug` schema in the powered fixture,
+     the permission tables of the dispatcher and the window tests, the Janet helpers, and `await-debug-result` failing
+     with `hidden-kind`.
+  9. Found and fixed. A running app read no compatibility record, so every private capability was off in the app while
+     the package tests passed. Xcode builds a package's resource bundle in the macOS layout, with its files under
+     `Contents/Resources`, and the reader looked only for a flat bundle, which a test host has. The probe's reason in
+     the app was "no compatibility record". The three new UI tests failed on a missing `import uniterm/browser` in
+     their script, and then skipped because the app reported no private capability. The reader now looks in both
+     places, and a test with a bundle in the macOS layout failed before. The bug dates from the module's first
+     milestone, and it left every UI test that depends on a private capability skipped. The digest and the record were
+     rewritten.
 
 ## References
 

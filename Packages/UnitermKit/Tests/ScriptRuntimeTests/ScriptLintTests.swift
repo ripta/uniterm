@@ -60,6 +60,10 @@ final class ScriptLintTests: XCTestCase {
       ("browser-network-control", "(browser/fail-request t \"i1\")"),
       ("browser-network-control", "(browser/set-cache-disabled t true)"),
       ("browser-network-control", "(browser/set-network-throttle t)"),
+      ("browser-debug", "(browser/watch-debugger t)"),
+      ("browser-debug", "(browser/set-breakpoint t 3 :url \"http://x.test/a.js\")"),
+      ("browser-debug", "(browser/evaluate-on-frame t 0 \"1\")"),
+      ("browser-debug", "(browser/start-profile t 100)"),
       ("browser-input", "(browser/run-gesture-script t \"return 1\")"),
     ]
 

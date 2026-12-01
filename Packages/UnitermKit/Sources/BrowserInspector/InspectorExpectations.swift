@@ -164,6 +164,72 @@ public struct InspectorExpectations: Equatable, Sendable {
     return expectations
   }()
 
+  /// The proof plus the debugger, profiler, and matched-rules commands and events. None of the
+  /// commands is ever admitted through `send`.
+  static let debugger: InspectorExpectations = {
+    var expectations = connectionProof
+
+    expectations.commands += [
+      Command(
+        DebugProtocol.setBreakpointByUrl,
+        parameters: [
+          Parameter("lineNumber", "number"), Parameter("url", "string", optional: true),
+          Parameter("urlRegex", "string", optional: true),
+          Parameter("columnNumber", "number", optional: true),
+        ], reply: ["breakpointId", "locations"]),
+      Command(
+        DebugProtocol.removeBreakpoint, parameters: [Parameter("breakpointId", "string")]),
+      Command(DebugProtocol.pause),
+      Command(DebugProtocol.resume),
+      Command(DebugProtocol.stepOver),
+      Command(DebugProtocol.stepInto),
+      Command(DebugProtocol.stepOut),
+      Command(
+        DebugProtocol.setPauseOnExceptions, parameters: [Parameter("state", "string")]),
+      Command(
+        DebugProtocol.evaluateOnCallFrame,
+        parameters: [
+          Parameter("callFrameId", "string"), Parameter("expression", "string"),
+          Parameter("objectGroup", "string", optional: true),
+          Parameter("includeCommandLineAPI", "boolean", optional: true),
+          Parameter("doNotPauseOnExceptionsAndMuteConsole", "boolean", optional: true),
+          Parameter("returnByValue", "boolean", optional: true),
+          Parameter("generatePreview", "boolean", optional: true),
+          Parameter("saveResult", "boolean", optional: true),
+          Parameter("emulateUserGesture", "boolean", optional: true),
+        ], reply: ["result"]),
+      Command(
+        DebugProtocol.querySelector,
+        parameters: [
+          Parameter("nodeId", "number"), Parameter("selector", "string"),
+        ], reply: ["nodeId"]),
+      Command(
+        DebugProtocol.matchedStyles,
+        parameters: [
+          Parameter("nodeId", "number"), Parameter("includePseudo", "boolean", optional: true),
+          Parameter("includeInherited", "boolean", optional: true),
+        ], reply: ["matchedCSSRules"]),
+      Command(
+        DebugProtocol.startTracking,
+        parameters: [Parameter("includeSamples", "boolean", optional: true)]),
+      Command(DebugProtocol.stopTracking),
+      Command(
+        "Worker.sendMessageToWorker",
+        parameters: [Parameter("workerId", "string"), Parameter("message", "string")]),
+      Command(
+        ControlProtocol.setBreakpointsActive, parameters: [Parameter("active", "boolean")]),
+    ]
+
+    expectations.events += [
+      Event(DebugProtocol.paused, parameters: ["callFrames", "reason"]),
+      Event(DebugProtocol.resumed),
+      Event(DebugProtocol.breakpointResolved, parameters: ["breakpointId", "location"]),
+      Event("ScriptProfiler.trackingComplete", parameters: ["timestamp"]),
+    ]
+
+    return expectations
+  }()
+
   /// What one session expects, whichever features attach to it. A session installs its bridge once,
   /// so it checks every feature's registrations when it connects.
   static let inspector: InspectorExpectations = {
@@ -180,6 +246,12 @@ public struct InspectorExpectations: Equatable, Sendable {
     }
 
     expectations.commands += networkControl.commands.filter { !expectations.commands.contains($0) }
+
+    for event in debugger.events where !expectations.events.contains(event) {
+      expectations.events.append(event)
+    }
+
+    expectations.commands += debugger.commands.filter { !expectations.commands.contains($0) }
 
     return expectations
   }()

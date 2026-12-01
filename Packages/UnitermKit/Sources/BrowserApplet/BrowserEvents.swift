@@ -20,6 +20,9 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case consoleWatch = "console-watch"
   case networkIntercepted = "network-intercepted"
   case networkControl = "network-control"
+  case debuggerPaused = "debugger-paused"
+  case debuggerResumed = "debugger-resumed"
+  case debuggerState = "debugger"
   case networkRequest = "network-request"
   case networkResponse = "network-response"
   case networkFinished = "network-finished"
@@ -75,6 +78,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.browserNetworkControl) {
       kinds.formUnion([.networkIntercepted, .networkControl])
+    }
+
+    if powers.contains(.browserDebug) {
+      kinds.formUnion([.debuggerPaused, .debuggerResumed, .debuggerState])
     }
 
     return kinds
@@ -205,6 +212,7 @@ struct DirectSettings: Equatable, Sendable {
   var watchesConsole = false
   var watchesNetwork = false
   var controlsNetwork = false
+  var debugs = false
   var deviceScale: Double?
 
   var isDefault: Bool { self == DirectSettings() }

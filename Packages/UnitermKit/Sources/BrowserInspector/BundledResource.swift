@@ -45,9 +45,7 @@ enum BundledResource {
     _ name: String, maxBytes: Int, searching directories: [URL] = searchDirectories()
   ) -> Result<Data, Failure> {
     for directory in directories {
-      let file = directory.appendingPathComponent(name)
-
-      guard FileManager.default.fileExists(atPath: file.path) else { continue }
+      guard let file = locate(name, in: directory) else { continue }
 
       guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
         let size = attributes[.size] as? Int
@@ -61,6 +59,18 @@ enum BundledResource {
     }
 
     return .failure(.missing)
+  }
+
+  /// The file in a bundle. A package's bundle is flat in a test host and has its files under
+  /// `Contents/Resources` in an app that Xcode built, so both places are looked in.
+  private static func locate(_ name: String, in directory: URL) -> URL? {
+    for folder in [directory, directory.appendingPathComponent("Contents/Resources")] {
+      let file = folder.appendingPathComponent(name)
+
+      if FileManager.default.fileExists(atPath: file.path) { return file }
+    }
+
+    return nil
   }
 
   private final class BundleAnchor {}

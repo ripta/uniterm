@@ -19,7 +19,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M5 | DONE |
 | UTERM-020 M6 | DONE |
 | UTERM-020 M7 | DONE |
-| UTERM-020 M8 | QUEUED |
+| UTERM-020 M8 | DONE |
 | UTERM-020 M9 | QUEUED |
 
 The first run blocked M5 through M9 on unbounded ingress. The user ruled on 2026-11-30 that they build on the hidden
@@ -622,3 +622,93 @@ All are in UTERM-020's Decision Log, under "M6 best guesses" and its review roun
 - ADR check: no conflict. The `conflict` refusal's leak under ADR-14 P1 went away with separate storage. One
   candidate is named: hidden-frontend state isolation. Per the bar and the memory on ADR candidates, it is not
   raised.
+
+## UTERM-020 M8
+
+### What was built
+
+- A `browser-debug` permission at edition 0, through every touchpoint. `watch-debugger` starts debugging on a tab
+  the controller opened. A controller can then:
+  - set breakpoints by URL or URL regex plus line
+  - pause, step, and resume
+  - evaluate on a frame. The result is primitives only, length-capped before it is sent. A gesture also needs
+    browser input.
+  - read CSS matched rules for a selector
+  - take a profile of at most 5 seconds and 8 MiB
+- Heap snapshots refuse as unsupported. Breakpoints carry no conditions or actions.
+- A session-level pause guard consumes every `Debugger.paused`. It auto-resumes foreign pauses, and stubs the
+  frontend's `bringToFront`. A debugging controller lifts M7's inactive-breakpoint guard. Every teardown restores it.
+- A 30-second host deadline recovers a paused page, and a latch then stops a recurring breakpoint from re-pausing it.
+  A 40-second frontend fallback covers a lost host timer. A step that never pauses again settles after 2 seconds.
+- Debugging is refused for a tab that has a pop-up, or that is one, since a pause stops the pop-up too. A pop-up
+  that opens mid-session ends debugging.
+- Resets are scoped as network, debug, or all, so ending the debugger leaves network rules alone.
+- The pane shows a pause card with Resume and Stop, and a stopped card with Reload. A background paused tab shows a
+  `paused` marker. Reload, Back, Forward, or a typed address on a paused tab resumes the page first.
+
+### Found along the way
+
+- The app read no WebKit compatibility record. Every private capability had been off in the running app since M3.
+  Xcode lays the package's resource bundle out as `Contents/Resources`, and the reader looked only for SwiftPM's flat
+  layout, which the test host uses. All package tests passed throughout. The M8 UI tests were the first to need a
+  private capability in the real app. They found it. The reader now checks both layouts. A regression test failed
+  before the fix. The fix rides the M8 commit, because its test sits in a file M8 also changes.
+- The Pending Requests panel grew past the bottom of the screen for a request that names many powers, so its buttons
+  could not be clicked. That is `20261128-pending-request-buttons-fall-off-screen`. Its detail now scrolls, and the
+  window is kept inside the screen's visible frame. It is committed on its own. The bug file is narrowed to the
+  Controllers window, which has the same shape and has not been seen to overflow.
+- A page that runs `debugger;` from its first moment can beat the bridge during connect and show the frontend's
+  window. Filed as `20261201-debugger-pause-at-connect-shows-inspector`. It needs a design call, and it predates M8.
+- A step that runs to completion left stale state. Queued debug handles never settled when debugging stopped first.
+  Each foreign worker pause leaked one callback. All are fixed, each with a test that failed first.
+
+### Measurements
+
+- Profiles of a page recursing 8,000 deep:
+  - 386 KB in one run.
+  - Refused at 39 million characters in another, with the app growing by 130 MB and a 67 ms main-actor stall.
+  - At the 5-second cap, nothing was delivered.
+  - A busy page profiled to 22 KB, with an 8 ms stall.
+- No protocol option caps profile depth or samples. The proposal now names ADR-08 and ADR-07 under
+  "ADR Deviations", with this measured worst case as the stated exposure.
+- Pausing an opener stopped its pop-up's timers in every run. A shared worker of the same site kept answering
+  another page during a pause, and was never paused. Service workers were not measured.
+
+### Checks
+
+- Implementer:
+  - `make fmt-check`, `make lint`, `make check`
+  - `caffeinate -dimsu make test-package` (before the reader fix)
+  - `make update-adapter-digest`, then `make test-webkit-smoke`
+  - `make build`, `build-for-testing`
+  - `BrowserAppletTests` 3 runs in a row
+  - BrowserInspectorTests and WindowKitTests after the reader fix
+  All passed.
+- Coordinator:
+  - The five browser and controller UI classes. The first run failed on the off-screen panel. The second ran during
+    another session's CPU stress test, and was discarded. The third, at normal load, failed on the missing record.
+    The implementer's final five-class run passed, with all three pause tests passing for real.
+  - I viewed the light, dark, and background-marker screenshots.
+  - Full `caffeinate -dimsu make test-package` after the reader fix: exit 0, 10.7 minutes.
+- One flake, not chased: `BrowserPageUITests.testReturnOnAFocusedLinkToAnotherAppIsRefusedWithANotice` failed once
+  and passed twice.
+- `ControllerConsentUITests` failed with an INFINITY menu-click point in two runs. It did not reproduce at normal
+  load, and the class passed in the final run. The cause is unexplained.
+
+### Best guesses for the user's ruling at the end
+
+- Heap snapshots are off, since there is no pre-send size bound.
+- Profiles are capped at 5 seconds and 8 MiB, after WebKit's relay, which stays unbounded.
+- Pane Stop ends every inspector feature on the tab, not only debugging.
+- The pause card shows WebKit's raw reason text, such as "PauseOnNextStatement".
+
+### Review findings
+
+- Fixed: queued handles never settled.
+- Fixed: a completed step left stale state.
+- Fixed: untracked worker pauses were swallowed, and callbacks leaked.
+- Fixed: missing test touchpoints.
+- Fixed: the stopped card survived user navigation.
+- Fixed: profile docs were optimistic, and some lines were overlong.
+- ADR check: ADR-08 and ADR-07 were plausible. They are now an explicit deviation with measured exposure. No other
+  conflict.

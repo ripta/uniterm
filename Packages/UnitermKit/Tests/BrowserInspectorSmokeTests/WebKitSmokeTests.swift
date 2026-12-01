@@ -20,11 +20,20 @@ final class WebKitSmokeTests: XCTestCase {
   final class Recorder {
     var results: [PrivateCapability: Record.CapabilityResult] = [:]
 
+    /// The record keeps a detail of at most 512 bytes. A longer one is printed whole, and the
+    /// record keeps its start.
     func record(
       _ capability: PrivateCapability, _ outcome: Record.Outcome, _ detail: String
     ) {
+      let kept =
+        detail.utf8.count > 480 ? String(decoding: detail.utf8.prefix(480), as: UTF8.self) : detail
+
+      if kept != detail {
+        print("WEBKIT-SMOKE \(capability.capabilityName) full detail: \(detail)")
+      }
+
       results[capability] = Record.CapabilityResult(
-        outcome: outcome, prerequisites: capability.prerequisites, detail: detail)
+        outcome: outcome, prerequisites: capability.prerequisites, detail: kept)
     }
   }
 
@@ -39,6 +48,7 @@ final class WebKitSmokeTests: XCTestCase {
     await consoleDriver(recorder)
     await networkDriver(recorder)
     await controlDriver(recorder)
+    await debugDriver(recorder)
 
     for capability in PrivateCapability.allCases where recorder.results[capability] == nil {
       recorder.record(capability, .unproven, "no smoke driver exercises it yet")

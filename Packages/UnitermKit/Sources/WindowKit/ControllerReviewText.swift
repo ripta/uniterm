@@ -96,6 +96,10 @@ enum ControllerReviewText {
       lines.append(browserNetworkControlChangesRequests)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-debug" }) {
+      lines.append(browserDebugPausesPages)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -297,6 +301,17 @@ enum ControllerReviewText {
     + "pages of tabs it opened send and receive, signed in as you. It can turn off those pages' "
     + "cache. A request nobody answers continues unchanged after 30 seconds. Everything ends with "
     + "the run. While a tab is controlled, its context menu offers Inspect Element."
+
+  /// What a review that asks for browser debug says. A pause freezes the page. Evaluation in a paused
+  /// frame runs the program's code in the page, signed in as the user, and a profile and matched CSS
+  /// rules are read from the page. Evaluation with a user gesture needs browser input as well.
+  static let browserDebugPausesPages =
+    "Browser debug can pause the pages of tabs it opened, for up to 30 seconds each time, and read "
+    + "their call stacks. It can run code in a paused frame as the page, signed in as you, and "
+    + "read what that code returns. It can profile a page for up to 5 seconds and read the CSS "
+    + "rules that match an element. A pause ends at 30 seconds, when you press Resume or Stop in "
+    + "the pane, and when the run ends. Heap snapshots are not available. While a tab is debugged, "
+    + "its context menu offers Inspect Element."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the

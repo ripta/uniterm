@@ -91,6 +91,50 @@ enum InspectorLimits {
   /// How long the frontend waits for WebKit to answer the commands of one reset, in milliseconds.
   static let resetWaitMilliseconds = 2500
 
+  /// What a controller may hold in the debugger at once. Every number is a policy value with no
+  /// setting. A pause projects at most `maxPausedFrames` frames, each with a cut name and address.
+  static let maxBreakpoints = 32
+  static let maxBreakpointPatternBytes = 2048
+  static let maxPausedFrames = 16
+  static let pausedFunctionBytes = 256
+  static let maxExpressionBytes = 16 * 1024
+
+  /// A pause, a page's evaluation reply, and the matched CSS rules are parsed in the frontend up to
+  /// this many characters. A reply past it fails with its size. The frontend's own content process
+  /// holds the copy, and WebKit's relay has already carried it through the app.
+  static let debugParseChars = 4 * 1024 * 1024
+
+  /// The longest string an evaluation hands back, in characters. A longer string reports its length.
+  static let evalStringChars = 4096
+
+  /// The longest profile, in milliseconds. A profile ends at its duration whether or not anyone
+  /// stops it.
+  static let profileMaxMilliseconds = 5_000
+
+  /// The longest `ScriptProfiler.trackingComplete` message the frontend parses, in characters. A
+  /// profile past it is refused with its size. WebKit's relay carries the message through the app
+  /// before the frontend can look at its length, so this bounds the frontend's copy and nothing
+  /// upstream of it.
+  nonisolated(unsafe) static var profileParseChars = 32 * 1024 * 1024
+
+  /// The matched-rules projection. It is cut to these counts and to a byte budget that fits the
+  /// envelope the host accepts.
+  static let cssRules = 32
+  static let cssProperties = 24
+  static let cssTextBytes = 1024
+  static let cssReplyBytes = 40 * 1024
+  static let cssSelectorBytes = 1024
+
+  /// How long the frontend leaves a paused page paused before it resumes it on its own, in case the
+  /// host's 30-second timer never fires. A test shortens it before it connects.
+  nonisolated(unsafe) static var debugFallback = Duration.seconds(40)
+
+  /// How long the frontend waits after a step for the pause that ends it. WebKit sends no resumed
+  /// event for a step, and a step that leaves the outermost frame pauses at the next statement the
+  /// page runs, which may be never. A step with no pause in this time counts as settled, and the
+  /// page counts as running. A test shortens it before it connects.
+  nonisolated(unsafe) static var stepSettle = Duration.seconds(2)
+
   /// The pause between closing a view's inspector and connecting to it again.
   static let closeSettle = Duration.milliseconds(250)
 

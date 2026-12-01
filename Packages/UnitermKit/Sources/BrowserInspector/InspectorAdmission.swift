@@ -56,7 +56,8 @@ public struct InspectorAdmission: Equatable, Sendable {
   /// it sends.
   public static let established = InspectorAdmission(
     methods: ["Console.getLoggingChannels"],
-    events: Set(["Console.messageAdded"] + NetworkEvents.all + ControlProtocol.events))
+    events: Set(
+      ["Console.messageAdded"] + NetworkEvents.all + ControlProtocol.events + DebugProtocol.events))
 
   /// Any well-formed method and event, for the tests that measure what WebKit does with a large
   /// result. A caller outside this module cannot build it.

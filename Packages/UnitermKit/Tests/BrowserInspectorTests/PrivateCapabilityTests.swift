@@ -156,7 +156,7 @@ final class PrivateCapabilityTests: XCTestCase {
   func testAnInspectorCapabilityStaysOffUntilItsLimitsAreBuilt() {
     let report = probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report()
 
-    for capability in [PrivateCapability.networkThrottle, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .heapSnapshot, .rawProtocol] {
       guard case .ingress(let why)? = reason(report, capability) else {
         return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
       }
@@ -168,6 +168,9 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .consoleEvents), .available)
     XCTAssertEqual(report.availability(of: .networkRead), .available)
     XCTAssertEqual(report.availability(of: .networkControl), .available)
+    XCTAssertEqual(report.availability(of: .debugging), .available)
+    XCTAssertEqual(report.availability(of: .cssRules), .available)
+    XCTAssertEqual(report.availability(of: .profiler), .available)
 
   }
 
@@ -184,11 +187,16 @@ final class PrivateCapabilityTests: XCTestCase {
   func testTheRelayIsAllowedOnlyWhereTheLimitsAreBuilt() {
     XCTAssertEqual(
       PrivateIngress.relayAllowed,
-      [.inspectorConnection, .consoleEvents, .networkRead, .networkControl])
-    XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead])
+      [
+        .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging, .cssRules,
+        .profiler,
+      ])
+    XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead, .profiler])
     XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .networkRead))
+    XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .profiler))
 
-    for capability in PrivateCapability.allCases where capability != .networkRead {
+    for capability in PrivateCapability.allCases
+    where capability != .networkRead && capability != .profiler {
       XCTAssertFalse(InspectorConnection.bulkResultsAvailable(for: capability), "\(capability)")
     }
 
@@ -198,7 +206,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     let live = PrivateCapabilityReport.current
 
-    for capability in [PrivateCapability.networkThrottle, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .heapSnapshot, .rawProtocol] {
       XCTAssertFalse(live.isAvailable(capability), capability.rawValue)
     }
   }
@@ -521,18 +529,20 @@ final class PrivateCapabilityTests: XCTestCase {
       "selector _WKInspector connect v16@0:8",
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
       "proof admitted methods Console.getLoggingChannels",
-      "proof admitted events Console.messageAdded,Network.dataReceived,Network.loadingFailed,"
+      "proof admitted events Console.messageAdded,Debugger.breakpointResolved,Debugger.paused,"
+        + "Debugger.resumed,Network.dataReceived,Network.loadingFailed,"
         + "Network.loadingFinished,Network.requestIntercepted,Network.requestServedFromMemoryCache,"
         + "Network.requestWillBeSent,Network.responseIntercepted,Network.responseReceived",
-      "ingress bulk networkRead",
-      "ingress relay consoleEvents,inspectorConnection,networkControl,networkRead",
+      "ingress bulk networkRead,profiler",
+      "ingress relay consoleEvents,cssRules,debugging,inspectorConnection,networkControl,"
+        + "networkRead,profiler",
     ]
 
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
 
     XCTAssertEqual(
       lines.filter { $0.hasPrefix("selector ") }.count, 25, "a selector joined or left the table")
-    XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 11)
+    XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 14)
     XCTAssertEqual(AdapterRevision.manifest, AdapterRevision.manifest, "the manifest is stable")
   }
 
@@ -637,6 +647,28 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertTrue(directories.contains("/build/debug/UnitermKit_BrowserInspector.bundle"))
   }
 
+  /// Catches an app that never finds its record. Xcode builds a package's resource bundle in the
+  /// macOS layout, with the files under `Contents/Resources`, and a test host's bundle is flat. The
+  /// reader looked only for the flat one, so a running app read no record, and every private
+  /// capability was off in the app while the package tests passed.
+  func testAnAppReadsTheRecordFromABundleInTheMacOSLayout() throws {
+    let base = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "uniterm-record-\(UUID().uuidString)", isDirectory: true)
+    let app = base.appendingPathComponent("uniterm.app", isDirectory: true)
+    let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
+    let deep = resources.appendingPathComponent(BundledResource.bundleName, isDirectory: true)
+      .appendingPathComponent("Contents/Resources", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: deep, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+    try Data(goodRecord.utf8).write(to: deep.appendingPathComponent(Record.resourceName))
+
+    let directories = BundledResource.searchDirectories(
+      mainBundleURL: app, mainResourceURL: resources, anchorBundleURL: app, anchorResourceURL: nil)
+
+    XCTAssertNoThrow(try Record.bundled(searching: directories).get())
+  }
+
   func testAMissingBundleInAnAppIsAFailureEvenWithAPlantedOneBesideIt() throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent(
       "uniterm-record-\(UUID().uuidString)", isDirectory: true)
@@ -687,7 +719,8 @@ final class PrivateCapabilityNamesTests: XCTestCase {
 
   func testOnlyTheDirectAndTheNamedInspectorCapabilitiesHaveACommandName() {
     let named: Set<PrivateCapability> = [
-      .consoleEvents, .networkRead, .networkControl, .networkThrottle,
+      .consoleEvents, .networkRead, .networkControl, .networkThrottle, .debugging, .cssRules,
+      .profiler, .heapSnapshot,
     ]
 
     for capability in PrivateCapability.allCases {

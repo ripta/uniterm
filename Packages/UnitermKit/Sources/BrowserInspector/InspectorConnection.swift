@@ -103,6 +103,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// What the frontend reports about held interceptions, apart from the events themselves.
   public var controlHandler: (@MainActor (ControlNotice) -> Void)?
 
+  /// What the frontend reports about the debugger, apart from its events.
+  public var debugHandler: (@MainActor (DebugNotice) -> Void)?
+
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
 
@@ -705,7 +708,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     case "oversized-command": return .commandTooLarge(InspectorLimits.maxCommandBytes)
     case "stale-session", "replayed": return .bridgeEnded(.ingressViolation(reason ?? ""))
     case "expired", "wrong-stage", "invalid", "headers-unavailable", "too-many-rules",
-      "bad-pattern", "control-active":
+      "bad-pattern", "control-active", "not-debugging", "recovered", "not-paused", "stale-frame",
+      "no-frame", "too-many-breakpoints", "not-ready", "busy", "not-running":
       return .controlRefused(reason ?? "refused")
     default: return .malformed(reason ?? "refused")
     }
@@ -830,6 +834,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       controlHandler?(.lost(count: count))
 
+    case .debugNotice(let notice):
+      guard session.admitting else { return }
+
+      debugHandler?(notice)
+
     case .bodyReady(let transfer, let size, let isText):
       session.body?.accept(.ready(transfer: transfer, size: size, isText: isText))
 
@@ -908,7 +917,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       return nil
 
     case "ready", "failed", "targetChanged", "dropped", "bodyReady", "bodyFailed", "bodyChunk",
-      "ctlReset", "ctlApplied", "ctlExpired", "ctlLost":
+      "ctlReset", "ctlApplied", "ctlExpired", "ctlLost", "dbgNotice":
       return nil
 
     default:

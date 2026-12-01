@@ -183,6 +183,23 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserNetworkControl.edition, 0)
   }
 
+  /// Catches a debug sheet that hides what the power does. A pause freezes the page, code run in a
+  /// paused frame acts as the page signed in as the user, and the sheet says when a pause ends and
+  /// that heap snapshots are not available.
+  func testTheBrowserDebugSheetNamesWhatAPauseAndAFrameEvaluationCanDo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserDebug]))
+
+    for word in [
+      "pause", "30 seconds", "Resume or Stop", "run code in a paused frame", "signed in as you",
+      "5 seconds", "Heap snapshots are not available", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserDebug.edition, 0)
+  }
+
   /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
   /// build, so the sheet names the device scale and the end with the run, and not a zone.
   func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {
@@ -289,6 +306,7 @@ final class ControllerReviewTextTests: XCTestCase {
       ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
       ("browser-network-read", .browserNetworkRead), ("browser-emulation", .browserEmulation),
       ("browser-console", .browserConsole), ("browser-network-control", .browserNetworkControl),
+      ("browser-debug", .browserDebug),
     ]
 
     for (kind, permission) in named {

@@ -57,6 +57,7 @@ extension InspectorConnection {
     case "load-failed": return .failedLoad
     case "expired": return .expired
     case "busy": return .busy
+    case "timed-out": return .timedOut
     case "unsupported": return .unsupported
     case "not-watching": return .notWatching
     case "bridge-ended", "target": return .bridgeEnded
@@ -98,7 +99,7 @@ extension InspectorConnection {
 
   /// Frees the frontend's copy before the next transfer may start, so a transfer that follows
   /// another never finds the first one still held.
-  private func release(_ session: Session, _ transfer: BodyTransfer) async {
+  func release(_ session: Session, _ transfer: BodyTransfer) async {
     if session.admitting {
       _ = try? await session.client.deliver(["op": "body-release", "transfer": transfer.id])
     }
@@ -130,8 +131,16 @@ extension InspectorConnection {
 
     guard case .ready(_, let size, let isText) = first else { throw Self.error(from: first) }
 
-    let limit = isText ? NetworkLimits.textBodyBytes : NetworkLimits.bodyBytes
+    return try await drain(
+      session, transfer, size: size, isText: isText,
+      limit: isText ? NetworkLimits.textBodyBytes : NetworkLimits.bodyBytes)
+  }
 
+  /// Pulls the chunks of a transfer the frontend holds ready, one at a time. The size is checked
+  /// against `limit` first, and every chunk against its offset and the declared size.
+  func drain(_ session: Session, _ transfer: BodyTransfer, size: Int, isText: Bool, limit: Int)
+    async throws -> NetworkBody
+  {
     guard size <= limit else { throw NetworkBodyError.tooLarge(size: size, limit: limit) }
 
     var data = Data()
@@ -172,8 +181,8 @@ extension InspectorConnection {
   }
 
   /// The next message of a transfer, or a timeout failure when none comes in time.
-  private func wait(_ transfer: BodyTransfer) async -> BodyTransfer.Message {
-    let limit = timeouts.body
+  func wait(_ transfer: BodyTransfer, extra: Duration = .zero) async -> BodyTransfer.Message {
+    let limit = timeouts.body + extra
     let clock = clock
 
     let timer = Task { @MainActor [weak transfer] in
@@ -195,7 +204,7 @@ extension InspectorConnection {
     }
   }
 
-  private static func error(from message: BodyTransfer.Message) -> NetworkBodyError {
+  static func error(from message: BodyTransfer.Message) -> NetworkBodyError {
     if case .failed(_, let error) = message { return error }
 
     return .invalid("a body message out of order")

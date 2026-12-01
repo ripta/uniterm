@@ -22,11 +22,13 @@ final class SmokePage: NSObject, WKNavigationDelegate, WKUIDelegate {
   private var finished: [CheckedContinuation<Void, Never>] = []
 
   init(
-    processPool: NSObject? = nil, makesPopups: Bool = false, opensWindowsAutomatically: Bool = false
+    processPool: NSObject? = nil, makesPopups: Bool = false,
+    opensWindowsAutomatically: Bool = false,
+    dataStore: WKWebsiteDataStore? = nil
   ) {
     let configuration = WKWebViewConfiguration()
 
-    configuration.websiteDataStore = .nonPersistent()
+    configuration.websiteDataStore = dataStore ?? .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = opensWindowsAutomatically
 
     if let processPool { configuration.setValue(processPool, forKey: "processPool") }

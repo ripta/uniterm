@@ -142,6 +142,42 @@ extension BrowserApplet: AppletCommandHandling {
     case "set-network-throttle":
       return try setNetworkThrottle(command)
 
+    case "watch-debugger":
+      return try watchDebugger(command)
+
+    case "set-breakpoint":
+      return try setBreakpoint(command)
+
+    case "remove-breakpoint":
+      return try removeBreakpoint(command)
+
+    case "pause":
+      return try pauseDebugger(command)
+
+    case "resume":
+      return try resumeDebugger(command)
+
+    case "step":
+      return try stepDebugger(command)
+
+    case "set-pause-on-exceptions":
+      return try setPauseOnExceptions(command)
+
+    case "evaluate-on-frame":
+      return try evaluateOnFrame(command)
+
+    case "get-matched-styles":
+      return try getMatchedStyles(command)
+
+    case "start-profile":
+      return try startProfile(command)
+
+    case "stop-profile":
+      return try stopProfile(command)
+
+    case "take-heap-snapshot":
+      return try takeHeapSnapshot(command)
+
     case "run-gesture-script":
       return try runGestureScript(command)
 
@@ -480,7 +516,7 @@ extension BrowserApplet: AppletCommandHandling {
         requires: .browserRead,
         orAny: [
           .browserScript, .paneCapture, .browserCookies, .browserNetworkRead, .browserConsole,
-          .browserNetworkControl,
+          .browserNetworkControl, .browserDebug,
         ],
         capability: "browser/events"),
       AppletMessageSchema(
@@ -513,7 +549,8 @@ extension BrowserApplet: AppletCommandHandling {
           "offset": .init(.integer(minimum: 0, maximum: 1 << 40), required: false),
         ]),
         example: .object(["handle": .string("h1"), "offset": .number(0)]),
-        requires: .browserScript, orAny: [.browserCookies, .paneCapture, .browserNetworkRead],
+        requires: .browserScript,
+        orAny: [.browserCookies, .paneCapture, .browserNetworkRead, .browserDebug],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "discard-result",
@@ -521,7 +558,8 @@ extension BrowserApplet: AppletCommandHandling {
           "Frees the result kept under a handle, which frees a slot of the tab's handle cap.",
         arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
         example: .object(["handle": .string("h1")]),
-        requires: .browserScript, orAny: [.browserCookies, .paneCapture, .browserNetworkRead],
+        requires: .browserScript,
+        orAny: [.browserCookies, .paneCapture, .browserNetworkRead, .browserDebug],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "answer-dialog",
@@ -782,6 +820,97 @@ extension BrowserApplet: AppletCommandHandling {
         ]),
         example: .object(["latency-ms": .number(200)]), requires: .browserNetworkControl,
         capability: "browser/network-throttle"),
+      AppletMessageSchema(
+        name: "watch-debugger",
+        summary:
+          "Starts or stops controller debugging of a tab this controller opened. It opens a hidden Web Inspector on the tab and turns on its developer tools support, so the page's context menu offers Inspect Element. A debugger event with state ready says the frontend is up, and breakpoints and pauses work from then on. A page's own debugger statement never pauses it, and a pause nobody asked for resumes at once. A paused page resumes at 30 seconds, when the user presses Resume or Stop in the pane, and when the run ends. After that, debugging stays off until this command starts it again. With enabled false it stops debugging and resumes the page.",
+        arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
+        example: .object(["enabled": .bool(true)]), requires: .browserDebug,
+        capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "set-breakpoint",
+        summary:
+          "Sets a breakpoint at a line of a script of a tab this controller debugs, by the script's whole address or by a regular expression that its address matches, and answers with a reference at once. A debugger event with state breakpoint-resolved says WebKit found the line. A regular expression runs in the page's process, so a backtracking one can stall the page.",
+        arguments: AppletObjectSchema([
+          "url": .init(.string(maxBytes: DebugLimits.patternBytes), required: false),
+          "url-regex": .init(.string(maxBytes: DebugLimits.patternBytes), required: false),
+          "line": .init(.integer(minimum: 0, maximum: 2_147_483_647)),
+          "column": .init(.integer(minimum: 0, maximum: 2_147_483_647), required: false),
+        ]),
+        example: .object(["url": .string("https://example.test/app.js"), "line": .number(10)]),
+        requires: .browserDebug, capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "remove-breakpoint",
+        summary: "Removes a breakpoint that set-breakpoint returned.",
+        arguments: AppletObjectSchema(["breakpoint": .init(.string(maxBytes: 64))]),
+        example: .object(["breakpoint": .string("1-1/b1")]), requires: .browserDebug,
+        capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "pause",
+        summary:
+          "Asks a tab this controller debugs to pause at its next statement. The pause arrives as a debugger-paused event.",
+        example: .object([:]), requires: .browserDebug, capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "resume",
+        summary:
+          "Resumes a paused tab this controller debugs. A later pause starts a new 30-second period.",
+        example: .object([:]), requires: .browserDebug, capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "step",
+        summary:
+          "Steps a paused tab this controller debugs over, into, or out of a call. The next pause arrives as a debugger-paused event, and the 30-second period of the pause keeps running.",
+        arguments: AppletObjectSchema([
+          "kind": .init(.choice(DebugStep.allCases.map(\.rawValue)))
+        ]),
+        example: .object(["kind": .string("over")]), requires: .browserDebug,
+        capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "set-pause-on-exceptions",
+        summary:
+          "Pauses a tab this controller debugs on no exception, on uncaught ones, or on every one.",
+        arguments: AppletObjectSchema([
+          "state": .init(.choice(DebugExceptions.allCases.map(\.rawValue)))
+        ]),
+        example: .object(["state": .string("uncaught")]), requires: .browserDebug,
+        capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "evaluate-on-frame",
+        summary:
+          "Evaluates an expression in a frame of the current pause, by the frame's index in the debugger-paused event, and answers with a result handle at once. The page's code runs signed in as the user. The result is read with read-result after a debugger event with state result names it. It is a string up to 4,096 characters, a number, a boolean, or a tag that names the type of an object, never the object. With gesture true the page sees user activation, which needs browser input as well.",
+        arguments: AppletObjectSchema([
+          "frame": .init(.integer(minimum: 0, maximum: DebugLimits.frames - 1)),
+          "expression": .init(.string(maxBytes: DebugLimits.expressionBytes)),
+          "gesture": .init(.boolean, required: false),
+        ]),
+        example: .object(["frame": .number(0), "expression": .string("1 + 1")]),
+        requires: .browserDebug, capability: "browser/debugger"),
+      AppletMessageSchema(
+        name: "get-matched-styles",
+        summary:
+          "Answers with a result handle for the CSS rules that match the first element a selector finds in a tab this controller opened, at most 32 rules with 24 properties each. The result is read with read-result after a debugger event with state result names it.",
+        arguments: AppletObjectSchema([
+          "selector": .init(.string(maxBytes: DebugLimits.selectorBytes))
+        ]),
+        example: .object(["selector": .string("body")]), requires: .browserDebug,
+        capability: "browser/css-rules"),
+      AppletMessageSchema(
+        name: "start-profile",
+        summary:
+          "Profiles the page of a tab this controller opened for the given milliseconds, at most 5,000, and answers with a result handle at once. The result is a compact record of frames and samples, read with read-result after a debugger event with state result names it. It is refused when over 8 MiB. WebKit relays the whole profile through the app before the cap applies.",
+        arguments: AppletObjectSchema([
+          "duration-ms": .init(.integer(minimum: 1, maximum: DebugLimits.profileMilliseconds))
+        ]),
+        example: .object(["duration-ms": .number(2000)]), requires: .browserDebug,
+        capability: "browser/profiler"),
+      AppletMessageSchema(
+        name: "stop-profile",
+        summary: "Ends a running profile early. Its result still arrives under its handle.",
+        example: .object([:]), requires: .browserDebug, capability: "browser/profiler"),
+      AppletMessageSchema(
+        name: "take-heap-snapshot",
+        summary:
+          "Would take a heap snapshot of a tab this controller opened. This build refuses the command as unsupported, naming the capability, since a snapshot has no size bound before WebKit sends it.",
+        example: .object([:]), requires: .browserDebug, capability: "browser/heap-snapshot"),
       AppletMessageSchema(
         name: "run-gesture-script",
         summary:

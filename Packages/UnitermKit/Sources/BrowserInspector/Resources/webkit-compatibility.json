@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "23690fa0201f97ea3d59f7a7f652a24547b2af73ec4a1f87103b65119d0a1346",
+      "adapterRevision" : "eae51a83067ad9144ba06c162f5b71abc01373f2ac29b586611b3d6ba42eb99b",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -24,8 +24,8 @@
           ],
           "result" : "pass"
         },
-        "browser/debugger" : {
-          "detail" : "no smoke driver exercises it yet",
+        "browser/css-rules" : {
+          "detail" : "the matched rules of an element, with a property and its priority, cut to 32 rules and 24 properties",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -42,7 +42,27 @@
             "capability browser/inspector",
             "class _WKInspector"
           ],
-          "result" : "unproven"
+          "result" : "pass"
+        },
+        "browser/debugger" : {
+          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 6 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
         },
         "browser/device-scale" : {
           "detail" : "a scale of 3 reached only its view, survived a cross-origin load, left a pop-up and another view native, needed the call again on a new view, and cleared back to native",
@@ -57,6 +77,26 @@
             "WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler: v60@0:8@16@24@32@40B48@?52"
           ],
           "result" : "pass"
+        },
+        "browser/heap-snapshot" : {
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 185475 bytes, past the forward limit",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "fail"
         },
         "browser/inspector" : {
           "detail" : "connected, one command and one event, frontend outside the app",
@@ -136,6 +176,26 @@
             "class _WKInspector"
           ],
           "result" : "fail"
+        },
+        "browser/profiler" : {
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 32000 bytes, +4 MB peak, 1723 ms, main actor stalled 13 ms; /deep 1500 ms profile refused at 46192154 characters, +124 MB peak, 2954 ms, main actor stalled 76 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23046 ms, main actor stalled 12 ms",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
         },
         "browser/raw-inspector" : {
           "detail" : "no smoke driver exercises it yet",

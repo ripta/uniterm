@@ -76,6 +76,10 @@ public struct BrowserServices {
   /// deadline by moving its own clock.
   var interceptTiming = InterceptTiming()
 
+  /// How long a debugger pause lasts before the host resumes the page, and the clock that measures
+  /// it. A test fires the deadline by moving its own clock. The deadline has no setting.
+  var debugTiming = InterceptTiming()
+
   /// The bounds on a tab's and a run's page events. A policy value with no setting. A test with a
   /// small bound reaches it without a flood.
   var eventLimits = BrowserEventLimits()

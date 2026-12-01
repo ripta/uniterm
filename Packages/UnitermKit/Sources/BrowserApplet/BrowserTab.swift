@@ -463,6 +463,9 @@ final class BrowserTab: NSObject {
   /// A controller's network control on the view on screen.
   var networkControl = NetworkControlState()
 
+  /// A controller's debugging of the view on screen.
+  var debug = DebugState()
+
   /// The body transfer that runs now, if one does. A tab runs one at a time.
   var bodyTransfer: Task<Void, Never>?
 
@@ -504,6 +507,7 @@ final class BrowserTab: NSObject {
     cutConsole()
     cutNetwork()
     cutNetworkControl()
+    cutDebug()
 
     if directSettings.deviceScale != nil, let current {
       do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
@@ -535,6 +539,8 @@ final class BrowserTab: NSObject {
     if directSettings.watchesConsole { beginConsole(on: view) }
 
     if directSettings.watchesNetwork { beginNetwork(on: view) }
+
+    if directSettings.debugs, debug.handle == nil { beginDebug(on: view) }
 
     if directSettings.controlsNetwork, networkControl.handle == nil {
       beginNetworkControl(on: view)
@@ -880,6 +886,8 @@ final class BrowserTab: NSObject {
   /// `byUser` is true for an address the user typed. Such a load on a web view that already exists
   /// arms the bound for a content process that never answers.
   func load(_ url: URL, assumed: AssumedLoad? = nil, byUser: Bool = false) {
+    if byUser { yieldDebuggerToUser() }
+
     let existed = isMaterialized
     let held = restoredState
 
@@ -1046,6 +1054,7 @@ final class BrowserTab: NSObject {
     cutConsole()
     cutNetwork()
     cutNetworkControl(reason: "view-replaced")
+    cutDebug(reason: "view-replaced")
 
     view.navigationDelegate = nil
     view.uiDelegate = nil
@@ -1930,7 +1939,7 @@ extension BrowserTab: WKUIDelegate {
 extension BrowserTab: HangRecoveryOwner {
   var watchedView: WKWebView? { current }
 
-  var holdsDialog: Bool { delegate?.tabHoldsDialog(self) == true }
+  var holdsDialog: Bool { delegate?.tabHoldsDialog(self) == true || isPausedByDebugger }
 
   var canAsk: Bool { delegate != nil }
 

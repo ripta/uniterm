@@ -942,7 +942,10 @@ final class BrowserRemoteTests: XCTestCase {
         "set-cookie", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
         "watch-console", "watch-network", "get-response-body", "add-interception",
         "remove-interception", "continue-request", "mock-response", "fail-request",
-        "set-cache-disabled", "set-network-throttle", "run-gesture-script", "set-device-scale",
+        "set-cache-disabled", "set-network-throttle", "watch-debugger", "set-breakpoint",
+        "remove-breakpoint", "pause", "resume", "step", "set-pause-on-exceptions",
+        "evaluate-on-frame", "get-matched-styles", "start-profile", "stop-profile",
+        "take-heap-snapshot", "run-gesture-script", "set-device-scale",
         "set-timezone", "capabilities",
       ])
 
@@ -985,6 +988,13 @@ final class BrowserRemoteTests: XCTestCase {
           [
             "add-interception", "remove-interception", "continue-request", "mock-response",
             "fail-request", "set-cache-disabled", "set-network-throttle",
+          ].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserDebug,
+          [
+            "watch-debugger", "set-breakpoint", "remove-breakpoint", "pause", "resume", "step",
+            "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
+            "start-profile", "stop-profile", "take-heap-snapshot",
           ].contains(command.name), command.name)
       }
 

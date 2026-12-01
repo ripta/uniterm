@@ -320,6 +320,14 @@ extension ControllerPermission {
         "Hold, change, answer with a made-up response, or fail the requests of the pages of the "
         + "browser tabs it opened, signed in as you, and turn those pages' cache off"
 
+    case .browserDebug:
+      text =
+        "Pause the pages of the browser tabs it opened for up to 30 seconds at a time, read their "
+        + "call stacks, run code in a paused frame, profile them for up to 5 seconds, and read "
+        + "the CSS rules that match an element. Code run in a frame and CSS rules can reveal "
+        + "tokens or personal data, and Inspect Element appears in those tabs' menus while it "
+        + "debugs"
+
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
 

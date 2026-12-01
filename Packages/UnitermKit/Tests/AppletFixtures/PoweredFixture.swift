@@ -39,6 +39,8 @@ import AppletKit
           name: "netcontrol", summary: "Needs browser network control.",
           requires: .browserNetworkControl),
         AppletMessageSchema(
+          name: "debug", summary: "Needs browser debug.", requires: .browserDebug),
+        AppletMessageSchema(
           name: "gated", summary: "Needs a capability the applet may not list.",
           capability: gatedCapability),
         AppletMessageSchema(

@@ -84,6 +84,25 @@ enum InspectorBridgeScript {
         + Int(InspectorLimits.interceptFallback.components.attoseconds / 1_000_000_000_000_000),
       "resetWaitMs": InspectorLimits.resetWaitMilliseconds,
       "controlMethods": ControlProtocol.methods,
+      "maxBreakpoints": InspectorLimits.maxBreakpoints,
+      "maxBpPattern": InspectorLimits.maxBreakpointPatternBytes,
+      "maxFrames": InspectorLimits.maxPausedFrames,
+      "fnBytes": InspectorLimits.pausedFunctionBytes,
+      "maxExpression": InspectorLimits.maxExpressionBytes,
+      "dbgParse": InspectorLimits.debugParseChars,
+      "evalChars": InspectorLimits.evalStringChars,
+      "profMaxMs": InspectorLimits.profileMaxMilliseconds,
+      "profParse": InspectorLimits.profileParseChars,
+      "profBytes": NetworkLimits.bodyBytes,
+      "cssRules": InspectorLimits.cssRules,
+      "cssProps": InspectorLimits.cssProperties,
+      "cssText": InspectorLimits.cssTextBytes,
+      "cssReply": InspectorLimits.cssReplyBytes,
+      "cssSelector": InspectorLimits.cssSelectorBytes,
+      "dbgFallbackMs": Int(InspectorLimits.debugFallback.components.seconds) * 1000
+        + Int(InspectorLimits.debugFallback.components.attoseconds / 1_000_000_000_000_000),
+      "stepSettleMs": Int(InspectorLimits.stepSettle.components.seconds) * 1000
+        + Int(InspectorLimits.stepSettle.components.attoseconds / 1_000_000_000_000_000),
       "commands": expectations.commands.map(\.name),
       "events": expectations.events.map(\.name),
     ]
@@ -122,8 +141,11 @@ enum InspectorBridgeScript {
           control: newLane(CONFIG.ctlBurst, CONFIG.ctlPerSecond, 0, 0)
         },
         reqs: {}, reqOrder: [], evicted: 0, body: null, bodySends: 0,
-        after: {},
-        ctl: { rules: {}, ruleCount: 0, held: {}, heldCount: 0, cache: null, quiet: false, seq: 0, callbacks: {}, outers: {}, resetTimer: null }
+        after: {}, project: {}, dbgIds: {},
+        ctl: { rules: {}, ruleCount: 0, held: {}, heldCount: 0, cache: null, quiet: false, seq: 0, callbacks: {}, outers: {}, resetTimer: null },
+        dbg: { on: false, latched: false, episode: 0, paused: null, stepping: false, expect: null, bps: {}, bpCount: 0,
+          wk: {}, exc: null, baseExc: undefined, frames: [], fallback: null, css: null, stepTimer: null, stepEpisode: 0 },
+        prof: null, bring: null, bringCalls: 0
       };
 
       function countDrop(feature, reason, count) {
@@ -302,6 +324,8 @@ enum InspectorBridgeScript {
       function tapWorker(params) {
         if (!params || typeof params.workerId !== "string" || typeof params.message !== "string") { return; }
         var head = params.message.slice(0, 64);
+        if (/^\{"(result|error)"/.test(head) && ctlSettleReply(params.message)) { return true; }
+        if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(head)) { return dbgWorkerEvent(params, head); }
         if (/^\{"method":"Console\.messageRepeatCountUpdated"/.test(head)) { countDrop("console", "repeat"); return; }
         var network = /^\{"method":"Network\./.test(head);
         if (!network && !/^\{"method":"Console\.messageAdded"/.test(head)) { return; }
@@ -343,21 +367,31 @@ enum InspectorBridgeScript {
           var requestId = B.inner[innerId];
           post("reply", { requestId: requestId, ok: false, error: { message: reason } });
         });
-        B.inner = {}; B.outer = {}; B.pendingCount = 0; B.after = {};
+        B.inner = {}; B.outer = {}; B.pendingCount = 0; B.after = {}; B.project = {};
       }
 
       function finish(innerId, message) {
         var requestId = B.inner[innerId];
         if (requestId === undefined) { return; }
         delete B.inner[innerId];
+        delete B.dbgIds[innerId];
         B.pendingCount--;
         var after = B.after[innerId];
         if (after) { delete B.after[innerId]; try { after(message); } catch (error) { B.errors++; } }
+        var project = B.project[innerId];
+        delete B.project[innerId];
         Object.keys(B.outer).forEach(function (key) {
           if (B.outer[key] === requestId) { delete B.outer[key]; }
         });
         if (message.error !== undefined) {
           post("reply", { requestId: requestId, ok: false, error: message.error });
+        } else if (project) {
+          var projected;
+          try { projected = project(message.result); } catch (error) {
+            post("reply", { requestId: requestId, ok: false, error: { message: "unusable-result" } });
+            return;
+          }
+          post("reply", { requestId: requestId, ok: true, result: projected });
         } else {
           post("reply", { requestId: requestId, ok: true, result: message.result });
         }
@@ -373,7 +407,7 @@ enum InspectorBridgeScript {
       }
 
       function ctlHasState() {
-        return B.ctl.ruleCount > 0 || B.ctl.heldCount > 0 || B.ctl.cache !== null || B.ctl.quiet;
+        return B.ctl.ruleCount > 0 || B.ctl.heldCount > 0 || B.ctl.cache !== null || B.ctl.quiet || dbgCounts();
       }
 
       function baselineBreakpoints() {
@@ -389,26 +423,32 @@ enum InspectorBridgeScript {
         ctlSend("Debugger.setBreakpointsActive", { active: false }, function () {});
       }
 
-      function rawSend(outerId, innerId, method, params) {
+      function rawSend(outerId, innerId, method, params, target) {
         var inner = JSON.stringify({ id: innerId, method: method, params: params });
         InspectorFrontendHost.sendMessageToBackend(JSON.stringify({ id: outerId,
-          method: "Target.sendMessageToTarget", params: { targetId: B.validated, message: inner } }));
+          method: "Target.sendMessageToTarget", params: { targetId: target || B.validated, message: inner } }));
       }
 
-      function ctlSend(method, params, done) {
+      // A reply the bridge reads itself. The reply is parsed up to the debugger's own limit when
+      // parse is set, which a CSS reply needs.
+      function ctlSend(method, params, done, parse, target) {
         var seq = ++B.ctl.seq;
         var innerId = CONFIG.idBase + 120000000 + seq;
         var outerId = CONFIG.idBase + 1300000000 + seq;
         B.ctl.callbacks[innerId] = { done: done, outer: outerId };
         B.ctl.outers[outerId] = innerId;
-        rawSend(outerId, innerId, method, params);
+        if (parse) { B.dbgIds[innerId] = true; }
+        rawSend(outerId, innerId, method, params, target);
       }
 
-      function ctlHostSend(requestId, method, params, after) {
+      // A command whose reply goes back to the host. A projector turns WebKit's result into the
+      // frontend's own projection first, and the reply is parsed up to the debugger's limit.
+      function ctlHostSend(requestId, method, params, after, project) {
         var innerId = CONFIG.idBase + requestId;
         var outerId = CONFIG.idBase + 500000000 + requestId;
         B.inner[innerId] = requestId; B.outer[outerId] = requestId; B.pendingCount++;
         if (after) { B.after[innerId] = after; }
+        if (project) { B.project[innerId] = project; B.dbgIds[innerId] = true; }
         rawSend(outerId, innerId, method, params);
       }
 
@@ -438,6 +478,8 @@ enum InspectorBridgeScript {
         Object.keys(B.ctl.held).forEach(function (id) { ctlDropHeld(id); });
         var callbacks = B.ctl.callbacks;
         B.ctl.callbacks = {}; B.ctl.outers = {}; B.after = {};
+        B.dbgIds = {}; B.project = {};
+        dbgTargetLost();
         Object.keys(callbacks).forEach(function (key) {
           try { callbacks[key].done({}); } catch (error) { B.errors++; }
         });
@@ -622,8 +664,12 @@ enum InspectorBridgeScript {
         return answer(true);
       }
 
-      function ctlReset() {
+      // A reset has a scope. "network" puts back the rules and the cache. "debug" puts back the
+      // debugger, the profiler, and the matched-rules job. "all" puts back everything, and it
+      // gives the frontend's own breakpoint setting back too.
+      function ctlReset(scope) {
         var state = B.ctl, outstanding = 1, failures = 0, continued = 0, finished = false;
+        var network = scope !== "debug", debug = scope !== "network", everything = scope === "all";
         var live = B.validated !== null && mainTargetId() === B.validated;
         function conclude() {
           if (finished) { return; }
@@ -635,7 +681,7 @@ enum InspectorBridgeScript {
           if (message && message.error !== undefined) { failures++; }
           if (--outstanding === 0) { conclude(); }
         }
-        var held = state.held, rules = state.rules, hadCache = state.cache !== null;
+        var held = network ? state.held : {}, rules = network ? state.rules : {}, hadCache = network && state.cache !== null;
         Object.keys(held).forEach(function (id) {
           if (held[id].timer) { clearTimeout(held[id].timer); }
           if (live) { continued++; outstanding++; ctlSend("Network.interceptContinue", { requestId: id, stage: held[id].stage }, done); }
@@ -648,9 +694,15 @@ enum InspectorBridgeScript {
           }
         });
         if (live && hadCache) { outstanding++; ctlSend("Network.setResourceCachingDisabled", { disabled: baselineCache() }, done); }
-        if (live && state.quiet) { outstanding++; ctlSend("Debugger.setBreakpointsActive", { active: baselineBreakpoints() }, done); }
-        state.quiet = false;
-        state.held = {}; state.heldCount = 0; state.rules = {}; state.ruleCount = 0; state.cache = null;
+        if (debug) {
+          dbgTeardown(live, function (method, params) { outstanding++; ctlSend(method, params, done); }, everything);
+          B.dbg.latched = false;
+        }
+        if (everything) {
+          if (live && state.quiet) { outstanding++; ctlSend("Debugger.setBreakpointsActive", { active: baselineBreakpoints() }, done); }
+          state.quiet = false;
+        }
+        if (network) { state.held = {}; state.heldCount = 0; state.rules = {}; state.ruleCount = 0; state.cache = null; }
         state.resetTimer = setTimeout(function () { failures += Math.max(outstanding, 1); conclude(); }, CONFIG.resetWaitMs);
         done();
       }
@@ -669,6 +721,610 @@ enum InspectorBridgeScript {
         });
         if (B.ctl.cache !== null) { outstanding++; ctlSend("Network.setResourceCachingDisabled", { disabled: B.ctl.cache }, done); }
         done();
+      }
+
+      // Debugger, profiler, and matched rules. The bridge consumes every Debugger and
+      // ScriptProfiler event, so the frontend never sees a pause and never brings a window forward.
+      // A pause the controller did not cause is resumed at once and counted. The host owns the
+      // pause deadline. The frontend's own fallback resumes a page the host forgot.
+
+      function dbgBaselineExceptions() {
+        try {
+          var manager = WI.debuggerManager;
+          if (manager.allExceptionsBreakpoint && manager.allExceptionsBreakpoint.disabled === false) { return "all"; }
+          if (manager.uncaughtExceptionsBreakpoint && manager.uncaughtExceptionsBreakpoint.disabled === false) { return "uncaught"; }
+        } catch (error) { }
+        return "none";
+      }
+
+      function dbgScriptURL(scriptId) {
+        try {
+          var script = WI.debuggerManager.scriptForIdentifier(scriptId, WI.mainTarget);
+          if (script && typeof script.url === "string") { return script.url; }
+        } catch (error) { }
+        return "";
+      }
+
+      // A pause on a target the bridge has not validated, or one it cannot attribute, is resumed at
+      // once. The reply is never read.
+      function dbgForeignResume(targetId) {
+        ctlSend("Debugger.resume", {}, function () { }, false, targetId);
+        countDrop("control", "foreign-pause");
+      }
+
+      function dbgReason(reason) { return cutBytes(typeof reason === "string" ? reason : "other", 32); }
+
+      function dbgPausedOwn(params) {
+        var d = B.dbg;
+        var reason = typeof params.reason === "string" ? params.reason : "other";
+        if (!d.on || d.latched || (d.paused !== null && !d.stepping)) { return false; }
+        if (reason === "Breakpoint" || d.expect !== null) { return true; }
+        return (reason === "Exception" || reason === "assert") && d.exc !== null && d.exc !== "none";
+      }
+
+      function dbgPaused(params) {
+        var d = B.dbg;
+        if (!params || !Array.isArray(params.callFrames) || !dbgPausedOwn(params)) {
+          dbgForeignResume(B.validated);
+          return;
+        }
+        d.expect = null;
+        dbgClearStepTimer();
+        if (!d.stepping) { d.episode++; }
+        d.stepping = false;
+        d.frames = [];
+        var list = params.callFrames, frames = [];
+        for (var i = 0; i < list.length && i < CONFIG.maxFrames; i++) {
+          var frame = list[i] || {}, location = frame.location || {};
+          d.frames.push(typeof frame.callFrameId === "string" ? frame.callFrameId : null);
+          frames.push({ index: i, "function": cutBytes(String(frame.functionName || ""), CONFIG.fnBytes),
+            url: cutBytes(dbgScriptURL(location.scriptId), CONFIG.urlBytes),
+            line: whole(location.lineNumber), column: whole(location.columnNumber) });
+        }
+        var projection = { episode: d.episode, reason: dbgReason(params.reason), frames: frames,
+          framesCut: Math.max(list.length - frames.length, 0) };
+        var data = params.data;
+        if (data && typeof data.breakpointId === "string" && d.wk[data.breakpointId] !== undefined) {
+          projection.breakpoint = d.wk[data.breakpointId];
+        }
+        while (projection.frames.length > 1 && overBytes(JSON.stringify(projection), 40 * 1024)) {
+          projection.frames.pop();
+          projection.framesCut++;
+        }
+        d.paused = { episode: d.episode };
+        if (d.fallback === null) { d.fallback = setTimeout(dbgFallback, CONFIG.dbgFallbackMs); }
+        post("event", { method: "Debugger.paused", params: projection });
+      }
+
+      // A pause too large to parse. It is the controller's when one was asked for, and carries no
+      // frames. Otherwise the page resumes.
+      function dbgPausedOversized() {
+        var d = B.dbg;
+        if (!dbgPausedOwn({ reason: "other" }) || d.expect === null) { dbgForeignResume(B.validated); return; }
+        d.expect = null;
+        if (!d.stepping) { d.episode++; }
+        d.stepping = false;
+        d.frames = [];
+        d.paused = { episode: d.episode };
+        if (d.fallback === null) { d.fallback = setTimeout(dbgFallback, CONFIG.dbgFallbackMs); }
+        post("event", { method: "Debugger.paused", params: { episode: d.episode, reason: "other", oversized: true,
+          frames: [], framesCut: 0 } });
+      }
+
+      function dbgClearStepTimer() {
+        if (B.dbg.stepTimer !== null) { clearTimeout(B.dbg.stepTimer); B.dbg.stepTimer = null; }
+      }
+
+      // WebKit sends no resumed event for a step. A step that leaves the outermost frame pauses
+      // again at the next statement the page runs, and when the page runs none, no pause comes. The
+      // step is settled when none arrives in time, so the page counts as running, the deadline ends,
+      // and a later pause of the page's own is not taken for the controller's.
+      function dbgStepSettled() {
+        var d = B.dbg;
+        d.stepTimer = null;
+        if (!d.stepping) { return; }
+        var episode = d.stepEpisode;
+        d.stepping = false; d.expect = null; d.paused = null; d.frames = [];
+        if (d.fallback !== null) { clearTimeout(d.fallback); d.fallback = null; }
+        post("event", { method: "Debugger.resumed", params: { episode: episode, settled: true } });
+      }
+
+      function dbgResumed() {
+        var d = B.dbg;
+        if (d.paused === null) { return; }
+        var episode = d.paused.episode;
+        d.paused = null;
+        d.frames = [];
+        if (!d.stepping && d.fallback !== null) { clearTimeout(d.fallback); d.fallback = null; }
+        post("event", { method: "Debugger.resumed", params: { episode: episode } });
+      }
+
+      function dbgResolved(params) {
+        var d = B.dbg;
+        if (!params || typeof params.breakpointId !== "string" || d.wk[params.breakpointId] === undefined) { return; }
+        var location = params.location || {};
+        post("event", { method: "Debugger.breakpointResolved", params: { breakpoint: d.wk[params.breakpointId],
+          line: whole(location.lineNumber), column: whole(location.columnNumber) } });
+      }
+
+      // Returns true. A Debugger event never reaches the frontend.
+      function dbgEvent(targetId, innerText, head) {
+        var paused = /^\{"method":"Debugger\.paused"/.test(head);
+        if (targetId !== B.validated) {
+          if (paused) { dbgForeignResume(targetId); }
+          return true;
+        }
+        if (innerText.length > CONFIG.dbgParse) {
+          if (paused) { dbgPausedOversized(); }
+          return true;
+        }
+        var message = JSON.parse(innerText);
+        if (paused) { dbgPaused(message.params); }
+        else if (/^\{"method":"Debugger\.resumed"/.test(head)) { dbgResumed(); }
+        else { dbgResolved(message.params); }
+        return true;
+      }
+
+      // Settles the callback of a reply the bridge asked for itself. A worker's reply arrives wrapped
+      // and a reply from a target the bridge has not validated arrives unwrapped, so each is read by
+      // the id at its end.
+      function ctlSettleReply(text) {
+        var match = /"id":(\d+)\}$/.exec(text.slice(-48));
+        if (!match) { return false; }
+        var id = Number(match[1]), internal = B.ctl.callbacks[id];
+        if (!internal) { return false; }
+        delete B.ctl.callbacks[id]; delete B.ctl.outers[internal.outer]; delete B.dbgIds[id];
+        try { internal.done({}); } catch (error) { B.errors++; }
+        return true;
+      }
+
+      // A dedicated worker's pause arrives wrapped. A controller never debugs a worker, so every
+      // such pause resumes, whether or not the worker is tracked.
+      function dbgWorkerEvent(params, head) {
+        if (/^\{"method":"Debugger\.paused"/.test(head) && B.validated !== null
+          && params.workerId.length > 0 && params.workerId.length <= CONFIG.maxWorkerId) {
+          var seq = ++B.ctl.seq;
+          var commandId = CONFIG.idBase + 120000000 + seq;
+          B.ctl.callbacks[commandId] = { done: function () { }, outer: 0 };
+          var inner = JSON.stringify({ id: commandId, method: "Debugger.resume", params: {} });
+          ctlSend("Worker.sendMessageToWorker", { workerId: params.workerId, message: inner }, function () { });
+          countDrop("control", "foreign-pause");
+        }
+        return true;
+      }
+
+      function dbgFallback() {
+        var d = B.dbg;
+        d.fallback = null;
+        if (d.paused === null && !d.stepping) { return; }
+        d.latched = true;
+        dbgRecoverRun("fallback");
+      }
+
+      // Puts the debugger back. `send` sends one command and counts its reply. A final teardown
+      // leaves breakpoint activity to the caller, which gives the frontend's own setting back.
+      function dbgTeardown(live, send, final) {
+        var d = B.dbg;
+        if (d.fallback !== null) { clearTimeout(d.fallback); d.fallback = null; }
+        dbgClearStepTimer();
+        var wasPaused = d.paused !== null || d.stepping;
+        var bps = d.bps, hadExc = d.exc !== null, wasOn = d.on, baseExc = d.baseExc;
+        d.on = false; d.paused = null; d.stepping = false; d.expect = null; d.bps = {}; d.bpCount = 0;
+        d.wk = {}; d.frames = []; d.exc = null; d.baseExc = undefined;
+        if (live) {
+          if (wasPaused) { send("Debugger.resume", {}); }
+          Object.keys(bps).forEach(function (id) {
+            if (bps[id].wk) { send("Debugger.removeBreakpoint", { breakpointId: bps[id].wk }); }
+          });
+          if (hadExc) { send("Debugger.setPauseOnExceptions", { state: baseExc || "none" }); }
+          if (wasOn && !final) { send("Debugger.setBreakpointsActive", { active: false }); }
+        }
+        var prof = B.prof;
+        B.prof = null;
+        if (prof) {
+          if (prof.timer !== null) { clearTimeout(prof.timer); }
+          if (prof.wait !== null) { clearTimeout(prof.wait); }
+          if (live && (prof.state === "running" || prof.state === "starting")) { send("ScriptProfiler.stopTracking", {}); }
+          post("bodyFailed", { transfer: prof.transfer, reason: "bridge-ended" });
+        }
+        dbgCssEnd(d.css, "bridge-ended");
+      }
+
+      function dbgRecoverRun(reason) {
+        var outstanding = 1, failures = 0, finished = false, timer = null;
+        function conclude() {
+          if (finished) { return; }
+          finished = true;
+          if (timer !== null) { clearTimeout(timer); }
+          post("dbgNotice", { what: "recovered", reason: reason, failures: failures });
+        }
+        function done(message) {
+          if (message && message.error !== undefined) { failures++; }
+          if (--outstanding === 0) { conclude(); }
+        }
+        var live = B.validated !== null && mainTargetId() === B.validated;
+        B.dbg.latched = true;
+        dbgTeardown(live, function (method, params) { outstanding++; ctlSend(method, params, done); }, false);
+        timer = setTimeout(function () { failures += Math.max(outstanding, 1); conclude(); }, CONFIG.resetWaitMs);
+        done();
+      }
+
+      function dbgTargetLost() {
+        var d = B.dbg;
+        dbgClearStepTimer();
+        var hadPause = d.paused !== null || d.stepping;
+        if (d.fallback !== null) { clearTimeout(d.fallback); d.fallback = null; }
+        d.paused = null; d.stepping = false; d.expect = null; d.frames = []; d.wk = {};
+        Object.keys(d.bps).forEach(function (id) { d.bps[id].wk = null; });
+        var prof = B.prof;
+        B.prof = null;
+        if (prof) {
+          if (prof.timer !== null) { clearTimeout(prof.timer); }
+          if (prof.wait !== null) { clearTimeout(prof.wait); }
+          post("bodyFailed", { transfer: prof.transfer, reason: "target" });
+        }
+        dbgCssEnd(d.css, "target");
+        if (hadPause) { post("dbgNotice", { what: "lost", reason: "target" }); }
+      }
+
+      // After a replacement target validates, the breakpoints and the exception state go onto it.
+      function dbgReapply() {
+        var d = B.dbg;
+        if (!d.on || d.latched) { return; }
+        var outstanding = 1, failures = 0;
+        function done(message) {
+          if (message && message.error !== undefined) { failures++; }
+          if (--outstanding === 0) { post("dbgNotice", { what: "applied", failures: failures }); }
+        }
+        outstanding++;
+        ctlSend("Debugger.setBreakpointsActive", { active: true }, done);
+        Object.keys(d.bps).forEach(function (id) {
+          var spec = d.bps[id], params = { lineNumber: spec.line };
+          if (spec.url !== undefined) { params.url = spec.url; } else { params.urlRegex = spec.regex; }
+          if (spec.column !== undefined) { params.columnNumber = spec.column; }
+          outstanding++;
+          ctlSend("Debugger.setBreakpointByUrl", params, function (message) {
+            var wk = message.result && message.result.breakpointId;
+            if (message.error === undefined && typeof wk === "string" && d.bps[id]) { d.bps[id].wk = wk; d.wk[wk] = Number(id); }
+            done(message);
+          });
+        });
+        if (d.exc !== null) { outstanding++; ctlSend("Debugger.setPauseOnExceptions", { state: d.exc }, done); }
+        done();
+      }
+
+      function dbgCounts() {
+        var d = B.dbg;
+        return d.on || d.bpCount > 0 || d.paused !== null || d.stepping || d.exc !== null || B.prof !== null || d.css !== null;
+      }
+
+      function dbgOk(command) {
+        var d = B.dbg;
+        if (!d.on || d.latched) { return answer(false, { error: d.latched ? "recovered" : "not-debugging" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        return null;
+      }
+
+      function dbgOn(command) {
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        var d = B.dbg;
+        d.on = true; d.latched = false;
+        ctlHostSend(command.requestId, "Debugger.setBreakpointsActive", { active: true }, function (message) {
+          if (message.error !== undefined) { d.on = false; }
+        });
+        return answer(true);
+      }
+
+      function dbgBreakpoint(command) {
+        var refused = dbgOk(command);
+        if (refused !== null) { return refused; }
+        var d = B.dbg, id = command.id;
+        if (!Number.isInteger(id) || id < 1 || d.bps[id]) { return answer(false, { error: "invalid" }); }
+        if (d.bpCount >= CONFIG.maxBreakpoints) { return answer(false, { error: "too-many-breakpoints" }); }
+        var hasUrl = typeof command.url === "string" && command.url.length > 0;
+        var hasRegex = typeof command.urlRegex === "string" && command.urlRegex.length > 0;
+        if (hasUrl === hasRegex) { return answer(false, { error: "invalid" }); }
+        var pattern = hasUrl ? command.url : command.urlRegex;
+        if (overBytes(pattern, CONFIG.maxBpPattern)) { return answer(false, { error: "invalid" }); }
+        if (hasRegex) { try { new RegExp(command.urlRegex); } catch (error) { return answer(false, { error: "bad-pattern" }); } }
+        if (!Number.isInteger(command.line) || command.line < 0 || command.line > 2147483647) { return answer(false, { error: "invalid" }); }
+        var column = command.column;
+        if (column !== undefined && (!Number.isInteger(column) || column < 0 || column > 2147483647)) { return answer(false, { error: "invalid" }); }
+        var spec = { line: command.line, wk: null };
+        var params = { lineNumber: command.line };
+        if (hasUrl) { spec.url = command.url; params.url = command.url; } else { spec.regex = command.urlRegex; params.urlRegex = command.urlRegex; }
+        if (column !== undefined) { spec.column = column; params.columnNumber = column; }
+        d.bps[id] = spec; d.bpCount++;
+        ctlHostSend(command.requestId, "Debugger.setBreakpointByUrl", params, function (message) {
+          var wk = message.result && message.result.breakpointId;
+          if (message.error !== undefined || typeof wk !== "string") {
+            if (d.bps[id] === spec) { delete d.bps[id]; d.bpCount--; }
+            return;
+          }
+          spec.wk = wk; d.wk[wk] = id;
+        });
+        return answer(true);
+      }
+
+      function dbgBreakpointRemove(command) {
+        var d = B.dbg, spec = d.bps[command.id];
+        if (!spec) { post("reply", { requestId: command.requestId, ok: true, result: {} }); return answer(true); }
+        if (spec.wk === null) { return answer(false, { error: "not-ready" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        ctlHostSend(command.requestId, "Debugger.removeBreakpoint", { breakpointId: spec.wk }, function (message) {
+          if (message.error === undefined && d.bps[command.id] === spec) {
+            delete d.wk[spec.wk]; delete d.bps[command.id]; d.bpCount--;
+          }
+        });
+        return answer(true);
+      }
+
+      function dbgPause(command) {
+        var refused = dbgOk(command);
+        if (refused !== null) { return refused; }
+        B.dbg.expect = "pause";
+        ctlHostSend(command.requestId, "Debugger.pause", {});
+        return answer(true);
+      }
+
+      function dbgResume(command) {
+        var refused = dbgOk(command), d = B.dbg;
+        if (refused !== null) { return refused; }
+        if (d.paused === null) { return answer(false, { error: "not-paused" }); }
+        if (d.fallback !== null) { clearTimeout(d.fallback); d.fallback = null; }
+        d.stepping = false;
+        dbgClearStepTimer();
+        ctlHostSend(command.requestId, "Debugger.resume", {});
+        return answer(true);
+      }
+
+      var STEPS = { over: "Debugger.stepOver", into: "Debugger.stepInto", out: "Debugger.stepOut" };
+
+      function dbgStep(command) {
+        var refused = dbgOk(command), d = B.dbg;
+        if (refused !== null) { return refused; }
+        if (d.paused === null) { return answer(false, { error: "not-paused" }); }
+        if (!Object.prototype.hasOwnProperty.call(STEPS, command.kind)) { return answer(false, { error: "invalid" }); }
+        d.stepping = true; d.expect = "step"; d.stepEpisode = d.paused.episode;
+        dbgClearStepTimer();
+        d.stepTimer = setTimeout(dbgStepSettled, CONFIG.stepSettleMs);
+        ctlHostSend(command.requestId, STEPS[command.kind], {});
+        return answer(true);
+      }
+
+      function dbgExceptions(command) {
+        var refused = dbgOk(command), d = B.dbg;
+        if (refused !== null) { return refused; }
+        if (["none", "uncaught", "all"].indexOf(command.state) < 0) { return answer(false, { error: "invalid" }); }
+        if (d.baseExc === undefined) { d.baseExc = dbgBaselineExceptions(); }
+        var state = command.state;
+        ctlHostSend(command.requestId, "Debugger.setPauseOnExceptions", { state: state }, function (message) {
+          if (message.error === undefined) { d.exc = state; }
+        });
+        return answer(true);
+      }
+
+      function dbgCap(text) { return text.length > CONFIG.evalChars ? text.slice(0, CONFIG.evalChars) : text; }
+
+      // The expression runs as a direct eval inside an arrow function in the frame, so it sees the
+      // frame's scope. The wrapper returns one tagged string, so no object of the page's ever
+      // leaves it. A string longer than the cap reports its length.
+      function dbgWrap(expression) {
+        return "(()=>{try{var __r=eval(" + JSON.stringify(expression) + ");var __t=typeof __r;"
+          + "if(__t==='string'){return __r.length<=" + CONFIG.evalChars + "?'s:'+__r:'S:'+__r.length}"
+          + "if(__t==='number'||__t==='boolean'||__t==='bigint'||__t==='undefined'){return 'p:'+__t+':'+String(__r)}"
+          + "if(__r===null){return 'p:null:null'}"
+          + "return 'o:'+__t+':'+Object.prototype.toString.call(__r)}"
+          + "catch(__e){return 'e:'+String(__e&&__e.name).slice(0,64)+': '+String(__e&&__e.message).slice(0,256)}})()";
+      }
+
+      function dbgProjectEval(result) {
+        var value = result && result.result;
+        if (!value || value.type !== "string" || typeof value.value !== "string") { throw new Error("shape"); }
+        var text = value.value, rest = text.slice(2);
+        if (text.indexOf("s:") === 0) { return { kind: "string", value: dbgCap(rest) }; }
+        if (text.indexOf("S:") === 0) { return { kind: "string-too-long", size: whole(Number(rest)) }; }
+        if (text.indexOf("p:") === 0) {
+          var colon = rest.indexOf(":");
+          return { kind: rest.slice(0, colon), value: dbgCap(rest.slice(colon + 1)) };
+        }
+        if (text.indexOf("o:") === 0) { return { kind: "object", value: dbgCap(rest) }; }
+        if (text.indexOf("e:") === 0) { return { kind: "error", value: dbgCap(rest) }; }
+        throw new Error("tag");
+      }
+
+      function dbgEval(command) {
+        var refused = dbgOk(command), d = B.dbg;
+        if (refused !== null) { return refused; }
+        if (d.paused === null) { return answer(false, { error: "not-paused" }); }
+        if (command.episode !== d.paused.episode) { return answer(false, { error: "stale-frame" }); }
+        if (!Number.isInteger(command.frame) || command.frame < 0 || command.frame >= d.frames.length
+          || typeof d.frames[command.frame] !== "string") { return answer(false, { error: "no-frame" }); }
+        if (typeof command.expression !== "string" || command.expression.length === 0
+          || overBytes(command.expression, CONFIG.maxExpression)) { return answer(false, { error: "invalid" }); }
+        ctlHostSend(command.requestId, "Debugger.evaluateOnCallFrame", { callFrameId: d.frames[command.frame],
+          expression: dbgWrap(command.expression), objectGroup: "uniterm-debug", includeCommandLineAPI: false,
+          doNotPauseOnExceptionsAndMuteConsole: true, returnByValue: false, generatePreview: false,
+          saveResult: false, emulateUserGesture: command.gesture === true }, undefined, dbgProjectEval);
+        return answer(true);
+      }
+
+      function dbgDocument(callback) {
+        var finished = false;
+        function got(document) {
+          if (finished) { return; }
+          finished = true;
+          callback(document && Number.isInteger(document.id) ? document.id : null);
+        }
+        try {
+          var promise = WI.domManager.requestDocument(got);
+          if (promise && typeof promise.then === "function") { promise.then(got, function () { got(null); }); }
+        } catch (error) { got(null); }
+      }
+
+      function dbgProjectRules(result) {
+        var list = result && Array.isArray(result.matchedCSSRules) ? result.matchedCSSRules : [];
+        var rules = [], cut = 0;
+        for (var i = 0; i < list.length; i++) {
+          if (rules.length >= CONFIG.cssRules) { cut = list.length - i; break; }
+          var rule = list[i] && list[i].rule;
+          if (!rule) { continue; }
+          var style = rule.style || {};
+          var props = Array.isArray(style.cssProperties) ? style.cssProperties : [], out = [], propCut = 0;
+          for (var j = 0; j < props.length; j++) {
+            if (out.length >= CONFIG.cssProps) { propCut = props.length - j; break; }
+            var prop = props[j] || {};
+            out.push({ name: cutBytes(String(prop.name), 256), value: cutBytes(String(prop.value), CONFIG.cssText),
+              important: prop.priority === "important" });
+          }
+          var entry = { selector: cutBytes(String(rule.selectorList && rule.selectorList.text || ""), CONFIG.cssSelector),
+            origin: cutBytes(String(rule.origin || ""), 24), properties: out, propertiesCut: propCut };
+          if (typeof rule.sourceURL === "string" && rule.sourceURL.length > 0) { entry.url = cutBytes(rule.sourceURL, CONFIG.urlBytes); }
+          rules.push(entry);
+        }
+        var projected = { rules: rules, rulesCut: cut };
+        while (rules.length > 0 && overBytes(JSON.stringify(projected), CONFIG.cssReply)) {
+          rules.pop();
+          projected.rulesCut++;
+        }
+        return projected;
+      }
+
+      function dbgCssEnd(job, error, result) {
+        if (!job || B.dbg.css !== job) { return; }
+        clearTimeout(job.timer);
+        B.dbg.css = null;
+        if (error) { post("reply", { requestId: job.requestId, ok: false, error: { message: error } }); }
+        else { post("reply", { requestId: job.requestId, ok: true, result: result }); }
+      }
+
+      function dbgCss(command) {
+        var d = B.dbg;
+        var selector = command.selector;
+        if (typeof selector !== "string" || selector.length === 0 || overBytes(selector, CONFIG.cssSelector)) { return answer(false, { error: "invalid" }); }
+        if (d.css !== null) { return answer(false, { error: "busy" }); }
+        var job = { requestId: command.requestId, timer: null };
+        d.css = job;
+        job.timer = setTimeout(function () { dbgCssEnd(job, "timed-out"); }, CONFIG.bodyWaitMs);
+        dbgDocument(function (root) {
+          if (d.css !== job) { return; }
+          if (root === null) { dbgCssEnd(job, "no-document"); return; }
+          ctlSend("DOM.querySelector", { nodeId: root, selector: selector }, function (found) {
+            if (d.css !== job) { return; }
+            if (found.error !== undefined) { dbgCssEnd(job, "bad-selector"); return; }
+            var node = found.result && found.result.nodeId;
+            if (!Number.isInteger(node) || node <= 0) { dbgCssEnd(job, "no-node"); return; }
+            ctlSend("CSS.getMatchedStylesForNode", { nodeId: node, includePseudo: false, includeInherited: false }, function (reply) {
+              if (d.css !== job) { return; }
+              if (reply.error !== undefined) { dbgCssEnd(job, reply.error.message === "oversized" ? "oversized" : "refused"); return; }
+              var projected;
+              try { projected = dbgProjectRules(reply.result); } catch (error) { dbgCssEnd(job, "unusable-result"); return; }
+              dbgCssEnd(job, null, projected);
+            }, true);
+          });
+        });
+        return answer(true);
+      }
+
+      // Profiles. The frontend asks for samples, keeps a compact copy no larger than the bulk limit,
+      // and sends it to the host in chunks through the body transfer. WebKit has relayed the whole
+      // result through the app by then, so the limit bounds the frontend's copy and nothing upstream.
+      function profFail(reason, size) {
+        var prof = B.prof;
+        if (!prof) { return; }
+        B.prof = null;
+        if (prof.timer !== null) { clearTimeout(prof.timer); }
+        if (prof.wait !== null) { clearTimeout(prof.wait); }
+        var message = { transfer: prof.transfer, reason: reason };
+        if (size !== undefined) { message.size = size; }
+        post("bodyFailed", message);
+      }
+
+      function profStop() {
+        var prof = B.prof;
+        if (!prof || prof.state !== "running") { return; }
+        prof.state = "stopping";
+        if (prof.timer !== null) { clearTimeout(prof.timer); prof.timer = null; }
+        prof.wait = setTimeout(function () { profFail("timed-out"); }, CONFIG.bodyWaitMs);
+        ctlSend("ScriptProfiler.stopTracking", {}, function (message) {
+          if (message.error !== undefined) { profFail("invalid"); }
+        });
+      }
+
+      function profComplete(params) {
+        var prof = B.prof;
+        if (!prof || prof.state !== "stopping") { return; }
+        var traces = params && params.samples && Array.isArray(params.samples.stackTraces) ? params.samples.stackTraces : [];
+        var frames = [], table = {}, samples = [];
+        traces.forEach(function (trace) {
+          var stack = (Array.isArray(trace.stackFrames) ? trace.stackFrames : []).map(function (frame) {
+            var key = String(frame.name) + "|" + String(frame.url) + "|" + frame.line + ":" + frame.column;
+            if (table[key] === undefined) { table[key] = frames.length; frames.push([String(frame.name), String(frame.url), whole(frame.line), whole(frame.column)]); }
+            return table[key];
+          });
+          samples.push([typeof trace.timestamp === "number" ? trace.timestamp : 0, stack]);
+        });
+        var text = JSON.stringify({ duration: prof.durationMs, frames: frames, samples: samples });
+        var bytes = new TextEncoder().encode(text);
+        if (bytes.length > CONFIG.profBytes) { profFail("too-large", bytes.length); return; }
+        if (B.body !== null) { profFail("busy"); return; }
+        var transfer = prof.transfer;
+        B.prof = null;
+        if (prof.wait !== null) { clearTimeout(prof.wait); }
+        var body = { transfer: transfer, innerId: 0, outerId: 0, state: "ready", limit: CONFIG.profBytes, maxChars: 0,
+          retentionMs: 30000, timer: null, waitTimer: null, bytes: bytes, size: bytes.length, text: true };
+        B.body = body;
+        body.timer = setTimeout(function () { if (B.body === body) { clearBody(); } }, 30000);
+        post("bodyReady", { transfer: transfer, size: bytes.length, text: true });
+      }
+
+      // ScriptProfiler events are consumed, so the frontend's timeline never starts a capture. The
+      // message length is checked before it is parsed.
+      function profEvent(targetId, innerText, head) {
+        if (targetId !== B.validated || !/^\{"method":"ScriptProfiler\.trackingComplete"/.test(head)) { return true; }
+        if (innerText.length > CONFIG.profParse) { profFail("too-large", innerText.length); return true; }
+        profComplete(JSON.parse(innerText).params);
+        return true;
+      }
+
+      function profStart(command) {
+        if (B.prof !== null) { return answer(false, { error: "busy" }); }
+        if (B.body !== null) { return answer(false, { error: "busy" }); }
+        try { if (WI.timelineManager.isCapturing()) { return answer(false, { error: "busy" }); } } catch (error) { }
+        if (!Number.isInteger(command.transfer) || command.transfer < 1) { return answer(false, { error: "invalid" }); }
+        if (!Number.isInteger(command.durationMs) || command.durationMs < 1 || command.durationMs > CONFIG.profMaxMs) { return answer(false, { error: "invalid" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        var prof = { transfer: command.transfer, durationMs: command.durationMs, state: "starting", timer: null, wait: null };
+        B.prof = prof;
+        ctlHostSend(command.requestId, "ScriptProfiler.startTracking", { includeSamples: true }, function (message) {
+          if (B.prof !== prof) { return; }
+          if (message.error !== undefined) { B.prof = null; return; }
+          prof.state = "running";
+          prof.timer = setTimeout(profStop, prof.durationMs);
+        });
+        return answer(true);
+      }
+
+      function dbgOp(command) {
+        if (command.op === "dbg-recover") { dbgRecoverRun("host"); return answer(true); }
+        if (B.validated === null || mainTargetId() !== B.validated) { return answer(false, { error: "target-needs-validation" }); }
+        if (!Number.isInteger(command.requestId)) { return answer(false, { error: "invalid" }); }
+        if (command.op === "dbg-on") { return dbgOn(command); }
+        if (command.op === "dbg-bp-set") { return dbgBreakpoint(command); }
+        if (command.op === "dbg-bp-remove") { return dbgBreakpointRemove(command); }
+        if (command.op === "dbg-pause") { return dbgPause(command); }
+        if (command.op === "dbg-resume") { return dbgResume(command); }
+        if (command.op === "dbg-step") { return dbgStep(command); }
+        if (command.op === "dbg-exceptions") { return dbgExceptions(command); }
+        if (command.op === "dbg-eval") { return dbgEval(command); }
+        if (command.op === "dbg-css") { return dbgCss(command); }
+        if (command.op === "prof-start") { return profStart(command); }
+        if (command.op === "prof-stop") {
+          if (B.prof === null || B.prof.state !== "running") { return answer(false, { error: "not-running" }); }
+          profStop();
+          return answer(true);
+        }
+        return answer(false, { error: "unknown-op" });
       }
 
       // Network observation. The request table is updated before any rate limit, so a projection
@@ -883,15 +1539,20 @@ enum InspectorBridgeScript {
 
       // Returns true when the bridge consumed the message, so the frontend never sees it.
       function tapTarget(targetId, innerText) {
+        var early = innerText.slice(0, 64);
+        if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(early)) { return dbgEvent(targetId, innerText, early); }
+        if (/^\{"method":"ScriptProfiler\./.test(early)) { return profEvent(targetId, innerText, early); }
         if (targetId !== B.validated) {
+          if (ctlSettleReply(innerText)) { return true; }
           if (targetId === B.incoming) { hold(targetId, innerText); } else { B.dropped++; }
           return false;
         }
-        var head = innerText.slice(0, 64);
+        var head = early;
         var wrapped = /^\{"method":"Worker\.dispatchMessageFromWorker"/.test(head);
         var network = /^\{"method":"Network\./.test(head);
         if (network && innerText.length > CONFIG.netParse) { countDrop("network", "oversized"); return false; }
-        if (overBytes(innerText, CONFIG.maxForwarded) && !wrapped && !network && !(B.body && bodyReplyId(innerText.slice(-48), B.body))) {
+        if (overBytes(innerText, CONFIG.maxForwarded) && !wrapped && !network && !(B.body && bodyReplyId(innerText.slice(-48), B.body))
+          && !dbgParseable(innerText.slice(-48), innerText.length)) {
           tapOversized(innerText.length, innerText.slice(0, 160), innerText.slice(-48));
           return false;
         }
@@ -899,14 +1560,14 @@ enum InspectorBridgeScript {
         if (B.body && message.id === B.body.innerId) { gotBody(message); return false; }
         var internal = B.ctl.callbacks[message.id];
         if (internal) {
-          delete B.ctl.callbacks[message.id]; delete B.ctl.outers[internal.outer];
+          delete B.ctl.callbacks[message.id]; delete B.ctl.outers[internal.outer]; delete B.dbgIds[message.id];
           internal.done(message);
           return false;
         }
         if (isOurs(message.id)) { finish(message.id, message); return false; }
         if (message.method === "Worker.workerCreated") { trackWorker(message.params, true); return false; }
         if (message.method === "Worker.workerTerminated") { trackWorker(message.params, false); return false; }
-        if (message.method === "Worker.dispatchMessageFromWorker") { tapWorker(message.params); return false; }
+        if (message.method === "Worker.dispatchMessageFromWorker") { return tapWorker(message.params) === true; }
         if (message.method === "Console.messageRepeatCountUpdated") { countDrop("console", "repeat"); return false; }
         if (message.method === "Network.requestIntercepted" || message.method === "Network.responseIntercepted") {
           return ctlIntercept(message.method, message.params);
@@ -918,10 +1579,24 @@ enum InspectorBridgeScript {
         return false;
       }
 
+      // A reply the debugger reads is parsed up to its own limit. A longer one fails its reader.
+      function dbgParseable(tail, length) {
+        if (length > CONFIG.dbgParse) { return false; }
+        var match = /"id":(\d+)\}$/.exec(tail);
+        return !!match && B.dbgIds[Number(match[1])] === true;
+      }
+
       function tapOversized(bytes, head, tail) {
         var idMatch = /"id":(\d+)\}$/.exec(tail);
         if (idMatch && isOurs(Number(idMatch[1]))) {
           var innerId = Number(idMatch[1]);
+          var internal = B.ctl.callbacks[innerId];
+          if (internal) {
+            delete B.ctl.callbacks[innerId]; delete B.ctl.outers[internal.outer]; delete B.dbgIds[innerId];
+            internal.done({ error: { message: "oversized" } });
+            return;
+          }
+          delete B.dbgIds[innerId]; delete B.project[innerId];
           var requestId = B.inner[innerId];
           if (requestId === undefined) { return; }
           delete B.inner[innerId];
@@ -945,8 +1620,25 @@ enum InspectorBridgeScript {
           if (!head) { return false; }
           var tail = text.slice(-64).replace(/\\"/g, "\"");
           var inner = text.slice(head[0].length, head[0].length + 160).replace(/\\"/g, "\"");
+          var isDebugger = /^\{"method":"Debugger\./.test(inner), isProfiler = /^\{"method":"ScriptProfiler\./.test(inner);
+          if (isDebugger || isProfiler) {
+            var paused = /^\{"method":"Debugger\.paused"/.test(inner);
+            if (head[1] !== B.validated) { if (paused) { dbgForeignResume(head[1]); } return true; }
+            var limit = isProfiler ? CONFIG.profParse : CONFIG.dbgParse;
+            if (text.length > limit) {
+              if (paused) { dbgPausedOversized(); }
+              if (/^\{"method":"ScriptProfiler\.trackingComplete"/.test(inner)) { profFail("too-large", text.length); }
+              return true;
+            }
+            var bigEvent = JSON.parse(text);
+            return tapTarget(bigEvent.params.targetId, bigEvent.params.message);
+          }
           if (head[1] !== B.validated) { B.dropped++; return false; }
           var stripped = tail.replace(/"\}\}$/, "");
+          if (dbgParseable(stripped, text.length)) {
+            var bigReply = JSON.parse(text);
+            return tapTarget(bigReply.params.targetId, bigReply.params.message);
+          }
           if (B.body && B.body.state === "waiting" && bodyReplyId(stripped, B.body)) { gotBodyText(text); return false; }
           if (/^\{"method":"Network\./.test(inner)) {
             if (text.length > CONFIG.netParse) { countDrop("network", "oversized"); return false; }
@@ -976,7 +1668,7 @@ enum InspectorBridgeScript {
             Object.keys(B.inner).forEach(function (key) {
               if (B.inner[key] === requestId) {
                 var after = B.after[key];
-                delete B.after[key];
+                delete B.after[key]; delete B.project[key]; delete B.dbgIds[key];
                 delete B.inner[key]; B.pendingCount--;
                 if (after) { after({ error: parsed.error }); }
               }
@@ -1001,11 +1693,19 @@ enum InspectorBridgeScript {
           return B.original.apply(this, arguments);
         };
         connection.dispatch = B.wrapper;
+        try {
+          B.bring = InspectorFrontendHost.bringToFront;
+          InspectorFrontendHost.bringToFront = function () { B.bringCalls++; };
+        } catch (error) { B.bring = null; }
       }
 
       function unhook() {
         if (B.connection && B.connection.dispatch === B.wrapper) { B.connection.dispatch = B.original; }
         B.connection = null;
+        if (B.bring !== null) {
+          try { InspectorFrontendHost.bringToFront = B.bring; } catch (error) { }
+          B.bring = null;
+        }
       }
 
       function waitUntilReady(attempt) {
@@ -1093,6 +1793,13 @@ enum InspectorBridgeScript {
           clearBody();
           Object.keys(B.ctl.held).forEach(function (id) { if (B.ctl.held[id].timer) { clearTimeout(B.ctl.held[id].timer); } });
           if (B.ctl.resetTimer !== null) { clearTimeout(B.ctl.resetTimer); B.ctl.resetTimer = null; }
+          if (B.dbg.fallback !== null) { clearTimeout(B.dbg.fallback); B.dbg.fallback = null; }
+          if (B.dbg.css !== null) { clearTimeout(B.dbg.css.timer); B.dbg.css = null; }
+          if (B.prof !== null) {
+            if (B.prof.timer !== null) { clearTimeout(B.prof.timer); }
+            if (B.prof.wait !== null) { clearTimeout(B.prof.wait); }
+            B.prof = null;
+          }
           B.held = null; B.workers = {}; B.reqs = {}; B.reqOrder = [];
         },
         deliver: function (token, text) {
@@ -1109,6 +1816,7 @@ enum InspectorBridgeScript {
             releaseHeld(command.target);
             ctlQuiet();
             ctlReapply();
+            dbgReapply();
             return answer(true);
           }
           if (command.op === "inspect") {
@@ -1126,8 +1834,12 @@ enum InspectorBridgeScript {
           if (command.op === "stats") {
             return answer(true, { bodySends: B.bodySends, tracked: B.reqOrder.length, evicted: B.evicted,
               body: B.body ? B.body.state : null, errors: B.errors, dropped: B.dropped,
-              rules: B.ctl.ruleCount, held: B.ctl.heldCount, cache: B.ctl.cache });
+              rules: B.ctl.ruleCount, held: B.ctl.heldCount, cache: B.ctl.cache,
+              debugging: B.dbg.on, latched: B.dbg.latched, paused: B.dbg.paused !== null,
+              breakpoints: B.dbg.bpCount, bringCalls: B.bringCalls, profiling: B.prof !== null,
+              ctlCallbacks: Object.keys(B.ctl.callbacks).length });
           }
+          if (command.op.indexOf("dbg-") === 0 || command.op.indexOf("prof-") === 0) { return dbgOp(command); }
           if (command.op.indexOf("ctl-") === 0) {
             if (B.validated === null || mainTargetId() !== B.validated) {
               if (command.op !== "ctl-reset") { return answer(false, { error: "target-needs-validation" }); }
@@ -1137,7 +1849,10 @@ enum InspectorBridgeScript {
             if (command.op === "ctl-rule-remove") { return ctlRuleRemove(command); }
             if (command.op === "ctl-answer") { return ctlAnswer(command); }
             if (command.op === "ctl-cache") { return ctlCache(command); }
-            if (command.op === "ctl-reset") { ctlReset(); return answer(true); }
+            if (command.op === "ctl-reset") {
+              ctlReset(command.scope === "network" || command.scope === "debug" ? command.scope : "all");
+              return answer(true);
+            }
             return answer(false, { error: "unknown-op" });
           }
           if (command.op === "body-open") { return bodyOpen(command); }
@@ -1150,7 +1865,7 @@ enum InspectorBridgeScript {
           if (command.op === "release") {
             var releaseInner = CONFIG.idBase + command.requestId;
             if (B.inner[releaseInner] !== undefined) { delete B.inner[releaseInner]; B.pendingCount--; }
-            delete B.after[releaseInner];
+            delete B.after[releaseInner]; delete B.project[releaseInner]; delete B.dbgIds[releaseInner];
             delete B.outer[CONFIG.idBase + 500000000 + command.requestId];
             return answer(true);
           }
