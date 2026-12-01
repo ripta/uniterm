@@ -1,6 +1,6 @@
 # UTERM-034: Who Reads a Script File
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-19
 **Updated:** 2026-12-01
 
