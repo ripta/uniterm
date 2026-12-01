@@ -261,7 +261,7 @@ final class BrowserPageUITests: UnitermUITestCase {
 
   // MARK: Downloads
 
-  /// Catches WebKit's own Download Linked File item saving outside the browser's download
+  /// Catches a Download Linked File item that saves nothing, or saves outside the browser's download
   /// handling, which would skip the unique name, the quarantine mark, and the message. A real
   /// right-click opens the web view's menu, which offers new tabs and no new window. The file lands
   /// in the test's downloads folder with its contents and a quarantine mark, the page stays, and
@@ -298,34 +298,21 @@ final class BrowserPageUITests: UnitermUITestCase {
 
     let file = downloadsDirectory.appendingPathComponent("linked-file.txt")
 
-    // uniterm never takes the download this item starts. Drop the wrapper once the bug is fixed:
-    // a strict expected failure fails when its block no longer fails. The base class stops at the
-    // first failure, so the expected one must not end the test.
-    continueAfterFailure = true
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { FileManager.default.fileExists(atPath: file.path) },
+      "no linked-file.txt in the test's downloads folder. The server saw "
+        + "\(server.requests("GET /linked-file.txt").count) requests for it, so a count of 1 "
+        + "means the download never reached the network.")
 
-    XCTExpectFailure(
-      "Download Linked File saves nothing. See spec/bugs/20261128-download-linked-file-saves-nothing.md"
-    ) {
-      XCTAssertTrue(
-        pollUntil(timeout: 20) { FileManager.default.fileExists(atPath: file.path) },
-        "no linked-file.txt in the test's downloads folder. The server saw "
-          + "\(server.requests("GET /linked-file.txt").count) requests for it, so a count of 1 "
-          + "means the download never reached the network.")
-    }
-
-    continueAfterFailure = false
-
-    if FileManager.default.fileExists(atPath: file.path) {
-      XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), Self.linkedFile)
-      XCTAssertGreaterThan(
-        getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0), 0,
-        "the file has no quarantine mark")
-      XCTAssertTrue(
-        waitFor(statusMessage(in: window), timeout: 10) {
-          $0.contains("Downloaded linked-file.txt.")
-        },
-        "the status bar never named the download")
-    }
+    XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), Self.linkedFile)
+    XCTAssertGreaterThan(
+      getxattr(file.path, "com.apple.quarantine", nil, 0, 0, 0), 0,
+      "the file has no quarantine mark")
+    XCTAssertTrue(
+      waitFor(statusMessage(in: window), timeout: 10) {
+        $0.contains("Downloaded linked-file.txt.")
+      },
+      "the status bar never named the download")
 
     XCTAssertTrue(
       (addressField(in: window).value as? String ?? "").hasSuffix("/downloads.html"),
@@ -454,6 +441,30 @@ final class BrowserPageUITests: UnitermUITestCase {
     return waitForFile(directory + "/kill-web-content.done", timeout: 10)
   }
 
+  /// Asks the app's debug hook for the state of every web view in the window, and attaches it with
+  /// a screenshot. A failed test calls it before it fails, so the report shows what the browser held.
+  private func attachWebViewState(_ window: XCUIElement, name: String) {
+    let directory = scratch + "-browser-hook"
+
+    try? FileManager.default.removeItem(atPath: directory + "/describe-web-views.done")
+    FileManager.default.createFile(atPath: directory + "/describe-web-views", contents: Data())
+
+    let state = waitForFile(directory + "/describe-web-views.done", timeout: 10) ?? "no answer"
+    let text = XCTAttachment(string: state)
+
+    text.name = "\(name)-web-views.txt"
+    text.lifetime = .keepAlways
+    add(text)
+
+    let shot = XCTAttachment(screenshot: window.screenshot())
+
+    shot.name = "\(name)-window.png"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    print("[web-views] \(name):\n\(state)")
+  }
+
   /// Catches a stopped page that shows nothing, shows the wrong words or a Load over HTTP offer,
   /// posts to the bar, loses the toolbar's address, or clips its Reload button in a narrow pane,
   /// and a Reload that does not bring the page back. The app's debug hook sends SIGKILL to the
@@ -527,8 +538,12 @@ final class BrowserPageUITests: UnitermUITestCase {
 
     reload.click()
 
-    XCTAssertTrue(
-      server.waitForRequest("GET /stop.html", count: 2), "Reload never asked for the page again")
+    if !server.waitForRequest("GET /stop.html", count: 2) {
+      attachWebViewState(window, name: "\(appearance)-after-reload")
+      XCTFail(
+        "Reload never asked for the page again. The heading "
+          + (heading.exists ? "still shows" : "is gone") + ".")
+    }
     XCTAssertTrue(waitUntilGone(heading), "the message stayed after Reload")
     XCTAssertTrue(
       web(in: window).staticTexts["Stop fixture"].appears(timeout: 15), "the page never came back")

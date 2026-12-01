@@ -389,6 +389,7 @@ final class BrowserTab: NSObject {
     view.setAccessibilityIdentifier("browser-web")
     view.onMouseUp = { [weak self] in self?.noteMouseUp() }
     view.onMenuChoice = { [weak self] in self?.noteUserWindowRequest() }
+    view.onDownloadLinkChoice = { [weak self] lookup in self?.downloadLinkedFile(from: lookup) }
     view.onHistoryButton = { [weak self] button in
       guard let self else { return }
 
@@ -822,6 +823,7 @@ final class BrowserTab: NSObject {
     (view as? BrowserWebView)?.onHistoryButton = nil
     (view as? BrowserWebView)?.onMouseUp = nil
     (view as? BrowserWebView)?.onMenuChoice = nil
+    (view as? BrowserWebView)?.onDownloadLinkChoice = nil
     view.removeFromSuperview()
   }
 
@@ -1350,6 +1352,33 @@ extension BrowserTab: WKNavigationDelegate {
     downloadHold.reset()
 
     for decision in held { decision.resolve(false) }
+  }
+
+  /// Downloads the link the user chose from the context menu. Choosing the item is the user's own
+  /// act, so the download starts at once, without the free limit that a page's own downloads meet.
+  /// WebKit's menu action for this item starts a download that no delegate hook sees, so the
+  /// browser starts the download itself and adopts it.
+  func downloadLinkedFile(from lookup: Task<URL?, Never>) {
+    Task { [weak self] in
+      let found = await lookup.value
+
+      guard let self, !isClosed else { return }
+
+      guard let url = found else {
+        delegate?.tab(self, notice: .warning, text: "No link was found where you clicked.")
+        return
+      }
+
+      switch SchemePolicy.decideDownload(url) {
+      case .allow:
+        webView.startDownload(using: URLRequest(url: url)) { [weak self] download in
+          self?.adopt(download)
+        }
+
+      case .refuse(let refusal):
+        delegate?.tab(self, notice: .warning, text: refusal.message(for: url.absoluteString))
+      }
+    }
   }
 
   /// A download no pane holds would run with nobody to name it, so a tab with no delegate ends it.

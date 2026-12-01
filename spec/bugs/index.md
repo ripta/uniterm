@@ -83,7 +83,7 @@
 | [20261128-setuid-programs-cannot-find-xterm-ghostty](20261128-setuid-programs-cannot-find-xterm-ghostty.md) | A setuid program such as `top` cannot find the `xterm-ghostty` terminfo entry | wont-fix |
 | [20261128-browser-focus-lost-after-first-address-load](20261128-browser-focus-lost-after-first-address-load.md) | Focus may leave a new browser pane after its first address loads | open, not confirmed |
 | [20261128-undo-remap-stops-matching-while-retitled](20261128-undo-remap-stops-matching-while-retitled.md) | An App Shortcuts remap of Undo stops working while a text field is being edited | fixed |
-| [20261128-download-linked-file-saves-nothing](20261128-download-linked-file-saves-nothing.md) | Download Linked File in a browser page's context menu saves nothing | open |
+| [20261128-download-linked-file-saves-nothing](20261128-download-linked-file-saves-nothing.md) | Download Linked File in a browser page's context menu saves nothing | fixed |
 | [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | A long request pushes the Pending Requests panel's buttons off the screen | open |
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
 | [20261128-placeholder-pane-ignores-clicks](20261128-placeholder-pane-ignores-clicks.md) | A click on a placeholder pane leaves the keyboard in another pane | open |
@@ -96,3 +96,4 @@
 | [20261129-unresolved-host-clears-the-address-bar](20261129-unresolved-host-clears-the-address-bar.md) | A typed address whose host does not resolve disappears from the address bar | open |
 | [20261129-controller-commands-have-no-bound-across-calls](20261129-controller-commands-have-no-bound-across-calls.md) | A controller's commands have no bound across calls | open |
 | [20261129-damaged-image-data-shows-as-black](20261129-damaged-image-data-shows-as-black.md) | A PNG with damaged pixel data shows as a black image with no warning | open |
+| [20261129-stopped-page-reload-test-fails-in-a-full-class-run](20261129-stopped-page-reload-test-fails-in-a-full-class-run.md) | The stopped-page reload test fails once in a full `BrowserPageUITests` run | open, not confirmed |

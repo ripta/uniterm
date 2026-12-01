@@ -1,6 +1,7 @@
 # Download Linked File in a browser page's context menu saves nothing
 
-**Status:** open
+**Status:** fixed 2026-11-29
+**Fixed:** 2026-11-29
 **Estimate:** medium; one non-trivial design decision. It is how uniterm takes over WebKit's Download Linked File: private
 `_webView:contextMenuDidCreateDownload:`, a replaced menu item, or a removed item. See "Triage 2026-11-28".
 
@@ -56,3 +57,18 @@ What the code and the SDK show:
 Decision: which of the three options. Each is observably different. The private selector is unconfirmed and may break
 on a macOS update. Replacement needs a hit-test mechanism and may name files differently from WebKit. Removal drops a
 menu item users see. No option is clearly best, so the user decides.
+
+## Triage 2026-11-29
+
+Still reproduced: the UI test passed through its expected failure. The user chose to replace the item with the
+browser's own Download Linked File.
+
+The regression test is the same UI test with the expected failure removed. It failed before the fix with "no
+linked-file.txt in the test's downloads folder". It passes now, and it checks the contents, the quarantine mark, the
+status message, and that the page stays.
+
+Fix note: `BrowserWebView.willOpenMenu` takes over the `WKMenuItemIdentifierDownloadLinkedFile` item. A script in a
+client world finds the link under the click, through open shadow roots and same-origin frames. `BrowserTab` starts the
+download with `WKWebView.startDownload(using:)` and adopts it. A link in a frame of another origin is not found, and the
+tab posts "No link was found where you clicked." The download sends no `Referer`, so a site that checks it may refuse.
+Download Image has the same flaw and is not changed.
