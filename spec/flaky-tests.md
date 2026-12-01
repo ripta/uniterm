@@ -76,6 +76,16 @@ fixed ones.
   checks the run's end does not restore the grant. It passed in 0.221 s locally, and its class passed 37 of 37.
 - Status: fixed, awaiting clean CI runs.
 
+### `BrowserInputTests.testTypedTextEntersAFieldThroughTrustedKeyEvents`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 of #161. That PR changes the browser's context menu for Download
+  Linked File, and no key input code.
+- Evidence: `BrowserInputTests.swift:243`, the wait for the field to show the text timed out. The field held
+  `Hello, wörld! 1+`, 16 of the 20 characters, so the last four keys never reached the page in time. The test took
+  19.3 s.
+- Checked: it passed 3 of 3 alone locally on the same head, and it passed on the rerun of the failed jobs.
+- Status: unresolved.
+
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
 - Seen: 2026-12-01, twice in CI, both in shard 0 of 3, where it ran second, after
