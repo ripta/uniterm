@@ -39,6 +39,11 @@ public final class ControllersWindowController: NSWindowController {
   private var resolvedReads: [String: String] = [:]
   private var askedReads: Set<String> = []
 
+  /// The protected places with the home folder's links resolved, read off the main thread the
+  /// first time a row shows an input folder.
+  private var protectedLocations = ProtectedLocations.current
+  private var askedProtected = false
+
   public init(scriptHost: ScriptHost) {
     self.scriptHost = scriptHost
 
@@ -221,6 +226,8 @@ public final class ControllersWindowController: NSWindowController {
       }
     }
 
+    resolveProtectedLocations()
+
     let fresh = wanted.subtracting(askedReads)
 
     guard !fresh.isEmpty, let scope = try? ReadScope(directories: Array(fresh)) else { return }
@@ -233,6 +240,28 @@ public final class ControllersWindowController: NSWindowController {
       guard let self else { return }
 
       resolvedReads.merge(resolved) { $1 }
+      updateDetail()
+    }
+  }
+
+  private func resolveProtectedLocations() {
+    let shown = rows.contains { row in
+      switch row {
+      case .policy(let policy): return policy.scopes.contains { $0.isInputFolder }
+      case .run(let run): return run.scopes.contains { $0.isInputFolder }
+      }
+    }
+
+    guard !askedProtected, shown else { return }
+
+    askedProtected = true
+
+    Task { @MainActor [weak self] in
+      let resolved = await Task.detached { ProtectedLocations.current.resolvingLinks() }.value
+
+      guard let self else { return }
+
+      protectedLocations = resolved
       updateDetail()
     }
   }
@@ -310,7 +339,8 @@ public final class ControllersWindowController: NSWindowController {
             }.count
         }
 
-        return Self.describe(row, resolved: resolvedReads, sharing: sharing)
+        return Self.describe(
+          row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations)
       } ?? ""
   }
 
@@ -335,7 +365,8 @@ public final class ControllersWindowController: NSWindowController {
   /// `sharing` is how many approvals the window lists for the row's selector. Revoke removes them
   /// all, and the detail says so.
   static func describe(
-    _ row: Row, resolved: [String: String] = [:], sharing: Int = 1
+    _ row: Row, resolved: [String: String] = [:], sharing: Int = 1,
+    protected: ProtectedLocations = .current
   ) -> String {
     switch row {
     case .policy(let policy):
@@ -380,7 +411,8 @@ public final class ControllersWindowController: NSWindowController {
       return
         (lines
         + policy.scopes.sorted().flatMap {
-          ControllerReviewText.permissionLines(for: $0, prefix: "  ", resolved: resolved)
+          ControllerReviewText.permissionLines(
+            for: $0, prefix: "  ", resolved: resolved, protected: protected)
         })
         .joined(separator: "\n")
 
@@ -406,7 +438,7 @@ public final class ControllersWindowController: NSWindowController {
         + run.scopes.sorted().flatMap {
           ControllerReviewText.permissionLines(
             for: $0, prefix: "  ", suffix: run.standing.contains($0) ? "" : ", asks each time",
-            resolved: resolved)
+            resolved: resolved, protected: protected)
         }).joined(separator: "\n")
     }
   }

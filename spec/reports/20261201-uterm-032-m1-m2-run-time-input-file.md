@@ -117,3 +117,77 @@ the first full package run with `InvalidTransition`. It passed when rerun alone,
 ### Left to the user
 
 None for this milestone.
+
+## UTERM-032 M2: remembered input folders
+
+Commit: "Remember a script's input folder under its approval".
+
+Each protected location now has a stable name, which a test pins to its extent. A remembered folder lives in the one
+`policy.json`, with the sorted names of the protected locations its sheet left out. A later run on that folder, or on
+one inside it, is admitted without a sheet. A name this build does not know makes the folder ask again, and the entry
+is kept unchanged. One approval holds at most 32 folders. For a folder run, a covering approval is checked before any
+startup denial.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass. The two `proposals.py check` findings are
+  the row-level ones the coordinator settles at the row's finish.
+- The full `caffeinate -dimsu make test-package` passed in 735 s before the review fixes, and in 731 s after them.
+- The full `caffeinate -dimsu make test-app` ran on the tree before the review fixes: 289 tests and 1 failure. The
+  failure was `WindowSlotUITests.testBothWindowSlotsAtEachEdgeForReview`, at `WindowSlotUITests.swift:271`: "(410.0,
+  752.0, 688.0, 16.0) runs into (461.0, 755.0, 17.5, 10.0), light, bottom". It is a known, unresolved entry in
+  `spec/flaky-tests.md`. The milestone does not touch the status bar or its slots. The sighting is logged there.
+- After the review fixes, `make test-app-select` ran `ControllerConsentUITests`, `ScriptRunUITests`,
+  `PendingRequestsUITests`, and `WindowSlotUITests`: 18 tests passed in 176 s. The flaky slot test passed there.
+
+### Scope
+
+The plan's scope ran in full. The review fixes reach coverage, the review sheet, and the Controllers window. They are
+not app-wide code, so they took the UI classes they reach, per the plan's best guess for review fixes.
+
+### Best guesses from the implementer
+
+All of these are in the proposal's Decision Log as run best guesses.
+
+1. One approval holds at most 32 folders, counted after a covering folder replaces held ones. The cap refuses only a
+   remember that grows the count past 32.
+2. A recorded name is lowercase letters, digits, and `-`, at most 32 bytes. An entry holds at most 64 names, and the
+   reader checks their form only.
+3. The Photos library is recorded for every folder. The sheet names it only when `~/Pictures` lies inside the folder.
+4. A folder outside a tab must lie within a policy folder by names alone, with no name gate. This way a policy the
+   build writes always reads back.
+5. A covering folder replaces held folders, except one that records an unknown name.
+6. Names and coverage are computed off the main actor, with the home folder's links resolved.
+7. A covered run's standing grant is the deck's own folder, not the stored one.
+8. `isRunOnly` became `isDeclarationOnly`.
+
+### Review findings
+
+- Fixed, ADR-14 P10 (accepted), from `adr-impact`: the plan's best guess folded names everywhere. On a case-sensitive
+  volume, a remembered `/x/Talks` would have covered `/x/talks`, a folder the user never approved.
+  - Coverage, the startup denial key, and the sheet's labels now use the folder's own volume rule. The rule is asked
+    off the main actor, and comparison is exact when the volume cannot be asked.
+  - The proposal and the Decision Log say the earlier guess was wrong and what replaced it.
+  - This reverses plan best guess 5 for coverage and the denial key.
+- Fixed, confirmed: the sheet and the Controllers window named fewer protected locations than coverage subtracts when
+  the home folder is reached through a link. Both now use the link-resolved list.
+- Fixed, traced and confirmed: a policy already holding more than 32 folders refused every later remember, even one
+  that added no folder.
+- Fixed: a cap refusal while replacing an older version left the trust-removal counters raised.
+- Fixed while fixing the link-resolved list: the "Leaves out" line listed "other apps' containers" twice.
+- Fixed: one missing "Amended" marker, one comment, one 103-column line, and a forwarding wrapper.
+- `adr-impact`, ADVISORY: ADR-18 (proposed) P4 says a build keeps unread only whole entries. A folder that records an
+  unknown name keeps that name as an opaque part inside an entry the build reads. The entry never covers a run, so it
+  grants nothing. ADR-18 does not describe this case. It is left for the user's next ADR review.
+- `adr-impact` named three possible ADR candidates: protected-location names as a stored contract, unknown parts kept
+  inside a readable entry, and admission order against denials. None was recorded. The first two fall under ADR-18's
+  compatibility story and the advisory above. The third is the proposal's own settled decision.
+
+### Bugs found
+
+None open. The link-resolved list and the duplicate label were fixed in this milestone.
+
+### Test cost
+
+`DeclaredFileRunTests` ran in about 97 s. Two revoke tests dominate it, because they wait for a helper's 30-second
+sleep to end. M2's new revoke test waits for the run list to empty instead.

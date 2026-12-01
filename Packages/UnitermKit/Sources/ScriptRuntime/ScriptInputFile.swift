@@ -210,7 +210,9 @@ struct InputFile: Equatable {
   static func descriptorMatches(
     named: String, expected: String, opened: FileIdentity, current: FileIdentity?
   ) -> Bool {
-    current == opened && InputFolder.comparisonKey(named) == InputFolder.comparisonKey(expected)
+    current == opened
+      && InputFolder.comparisonKey(named, using: .alwaysFolding)
+        == InputFolder.comparisonKey(expected, using: .alwaysFolding)
   }
 
   private static func readAll(_ descriptor: Int32, argument: String, limit: Int) throws -> Data {

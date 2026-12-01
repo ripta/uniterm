@@ -2,6 +2,7 @@ import ControllerTestSupport
 import CryptoKit
 import Darwin
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ControllerPackage
@@ -104,13 +105,17 @@ final class DeclaredFileTests: XCTestCase {
   }
 
   /// Catches a denial that two spellings of one folder escape. APFS keeps a name's spelling and
-  /// compares without regard to normalization or case, so the key folds both. Different folders
-  /// keep different keys.
+  /// compares without regard to normalization, and a case-insensitive volume also without regard to
+  /// case. Different folders keep different keys.
   func testTheFolderComparisonKeyFoldsNormalizationAndCase() {
+    let folding = PathComparison.alwaysFolding
+
     XCTAssertEqual(
-      InputFolder.comparisonKey("/Users/me/Caf\u{E9}"),
-      InputFolder.comparisonKey("/users/ME/cafe\u{301}"))
-    XCTAssertEqual(InputFolder.comparisonKey("/a/\u{212A}"), InputFolder.comparisonKey("/A/k"))
+      InputFolder.comparisonKey("/Users/me/Caf\u{E9}", using: folding),
+      InputFolder.comparisonKey("/users/ME/cafe\u{301}", using: folding))
+    XCTAssertEqual(
+      InputFolder.comparisonKey("/a/\u{212A}", using: folding),
+      InputFolder.comparisonKey("/A/k", using: folding))
     XCTAssertNotEqual(InputFolder.comparisonKey("/a/b"), InputFolder.comparisonKey("/a/b/c"))
     XCTAssertNotEqual(InputFolder.comparisonKey("/a/b"), InputFolder.comparisonKey("/a/c"))
   }

@@ -146,8 +146,18 @@ file: `uniterm run presenter.janet deck.md --start 3`. Everything after it is th
 - The command refuses a missing file, a folder, a FIFO, a path under `/dev`, a file over 8 MiB, and text that is not
   UTF-8. It also refuses an argument that starts with `-` in the input position. Nothing is shown for approval first.
 - `input-folder` returns the folder of the file's canonical path, with every link resolved. The approval sheet names it.
-  Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls, for that
-  run only. It grants no path read.
+  Allowing the run lets the text viewer show images and PDF pages from that folder, in panes the run controls. It
+  grants no path read. Allow Once and Allow for This Run grant it for that run only.
+- Trust This Version and Trust This Identity remember the folder. A later run of that file on the same folder, or a
+  folder inside it, starts with no sheet. A run on any other folder asks. A remembered `~` does not cover a deck under
+  `~/Documents`, or under any other place macOS guards. Names compare as APFS compares them, so a different case
+  spelling of the same folder is covered.
+- A remembered folder records which protected places inside it the sheet left out. A uniterm that does not know one of
+  those places asks again for that folder. A place added to the list later is left out at once.
+- One approval holds at most 32 folders. A folder that covers folders already held replaces them. Past the cap the
+  remember is refused with a message, and Allow Once and Allow for This Run still work. The Controllers & Permissions
+  window lists each remembered folder under its approval, and revoking the approval ends the folder's grant in every
+  live run it admitted.
 - A run with no input file raises an error from either function. The error says whether to declare `input-file`, to
   move out of a package, or to use a declared file.
 - A package's `controller.json` cannot declare `input-file`, and no declaration may name the folder kind.

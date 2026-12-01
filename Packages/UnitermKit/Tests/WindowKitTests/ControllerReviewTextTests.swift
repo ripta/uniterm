@@ -1,6 +1,7 @@
 import ControllerPackage
 import ControllerTrust
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ScriptHost
@@ -68,6 +69,72 @@ final class ControllerReviewTextTests: XCTestCase {
         requested: [.inputFolder(NSHomeDirectory() + "/Documents/talks")], canRemember: false))
 
     XCTAssertTrue(inside.contains("Lies in or names:"), inside)
+  }
+
+  /// Catches a folder line that hides what the folder leaves out or lies in. A home folder leaves
+  /// out the places under it. A folder in Documents lies in it. A record of a place this build does
+  /// not list is said plainly.
+  func testAFolderNamesWhatItLeavesOutLiesInAndRecordsThatAreUnknown() {
+    let list = ProtectedLocations(home: "/Users/pat")
+
+    func lines(_ permission: ControllerPermission) -> String {
+      ControllerReviewText.permissionLines(for: permission, prefix: "  ", protected: list)
+        .joined(separator: "\n")
+    }
+
+    let home = lines(.inputFolder("/Users/pat", protected: list))
+
+    XCTAssertTrue(
+      home.contains(
+        "Leaves out: Documents, Desktop, Downloads, iCloud Drive, other apps' containers, the "
+          + "Photos library"), home)
+    XCTAssertFalse(home.contains("Lies in or names"), home)
+
+    let documents = lines(.inputFolder("/Users/pat/Documents/talks", protected: list))
+
+    XCTAssertTrue(documents.contains("Lies in or names: Documents"), documents)
+
+    let future = lines(.inputFolder("/Users/pat/talks", recorded: ["desktop", "future-thing"]))
+
+    XCTAssertTrue(
+      future.contains("does not know: future-thing. It asks again for this folder."), future)
+  }
+
+  /// Catches a sheet that names fewer protected places than the grant subtracts when the home
+  /// folder is reached through a link. The resolved list holds the places under the link's
+  /// target, and the review carries it into the sheet's lines.
+  func testTheSheetNamesPlacesUnderAResolvedHome() {
+    let resolved = ProtectedLocations(home: "/Volumes/Data/me")
+    let folder = ControllerPermission.inputFolder(
+      "/Volumes/Data/me/Documents/talks", protected: resolved)
+    var review = Self.review(requested: [folder], canRemember: false)
+
+    XCTAssertFalse(
+      ControllerReviewText.summary(review).contains("Lies in or names: Documents"),
+      "the plain list named a place under another home")
+
+    review.protectedLocations = resolved
+
+    XCTAssertTrue(
+      ControllerReviewText.summary(review).contains("Lies in or names: Documents"),
+      ControllerReviewText.summary(review))
+  }
+
+  /// Catches labels that follow another rule than the volume's. A case-sensitive folder named
+  /// `documents` is not the place `Documents`, and a case-insensitive one is.
+  func testTheLabelsFollowTheFoldersVolumeRule() {
+    let list = ProtectedLocations(home: "/Users/pat")
+
+    func text(_ comparison: PathComparison) -> String {
+      ControllerReviewText.permissionLines(
+        for: .inputFolder("/Users/pat/documents/talks", protected: list, comparison: comparison),
+        prefix: "  ", protected: list
+      ).joined(separator: "\n")
+    }
+
+    XCTAssertFalse(text(.exact).contains("Lies in or names"), text(.exact))
+    XCTAssertTrue(
+      text(PathComparison(isCaseSensitive: false)).contains("Lies in or names: Documents"))
   }
 
   /// Catches an Ask Again row that names no folder, or one that prints the folder unescaped. A

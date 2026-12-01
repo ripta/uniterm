@@ -57,8 +57,12 @@ final class ControllerPolicyFuzzTests: XCTestCase {
           name: "Fuzz", scopes: [.paneControl], approved: "2026-11-11T10:00:00Z"),
         ControllerPolicy(
           selector: .fileVersion(version: String(repeating: "0f", count: 32)), name: "Fuzz",
-          scopes: [.paneControl, .clipboardRead, .capability("fs-read")],
-          approved: "2026-11-11T10:00:00Z", versionOf: "/tmp/fuzz.janet"),
+          scopes: [
+            .paneControl, .clipboardRead, .capability("fs-read"),
+            .inputFolder("/tmp/fuzz/talks", recorded: ["documents", "photos-library"]),
+          ],
+          approved: "2026-11-11T10:00:00Z", versionOf: "/tmp/fuzz.janet",
+          externalScopes: [.inputFolder("/tmp/fuzz/talks/a", recorded: [])]),
         ControllerPolicy(
           selector: .fileIdentity(
             fileID: "dev.uniterm.fixture.fuzz", keyFingerprint: String(repeating: "e", count: 64)),

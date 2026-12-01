@@ -9,10 +9,19 @@ import Foundation
 public struct ProtectedLocations: Sendable, Equatable {
   /// One protected place and how a person calls it.
   public struct Entry: Sendable, Equatable {
+    /// What a stored approval records to say the place was left out. It is lowercase letters,
+    /// digits, and `-`. A name is never reused, and an entry whose extent changes takes a new one,
+    /// so a recorded name never stands for more than the sheet showed. The list's test pins each
+    /// name to its extent.
+    public let name: String
+
     /// The absolute path, or nil for a place found by name, such as a Photos library.
     public let path: String?
     public let label: String
   }
+
+  /// The name of the Photos library entry, which a path does not find.
+  public static let photosLibraryName = "photos-library"
 
   /// The suffix of a Photos library package, wherever it sits.
   public static let photosLibrarySuffix = ".photoslibrary"
@@ -26,17 +35,20 @@ public struct ProtectedLocations: Sendable, Equatable {
     self.home = home
 
     entries = [
-      Entry(path: home + "/Documents", label: "Documents"),
-      Entry(path: home + "/Desktop", label: "Desktop"),
-      Entry(path: home + "/Downloads", label: "Downloads"),
-      Entry(path: home + "/Library/Mobile Documents", label: "iCloud Drive"),
-      Entry(path: home + "/Library/Containers", label: "other apps' containers"),
-      Entry(path: home + "/Library/Group Containers", label: "other apps' containers"),
-      Entry(path: "/Volumes", label: "removable and network volumes"),
-      Entry(path: "/Network", label: "removable and network volumes"),
-      Entry(path: "/net", label: "removable and network volumes"),
-      Entry(path: "/home", label: "removable and network volumes"),
-      Entry(path: nil, label: "the Photos library"),
+      Entry(name: "documents", path: home + "/Documents", label: "Documents"),
+      Entry(name: "desktop", path: home + "/Desktop", label: "Desktop"),
+      Entry(name: "downloads", path: home + "/Downloads", label: "Downloads"),
+      Entry(name: "icloud-drive", path: home + "/Library/Mobile Documents", label: "iCloud Drive"),
+      Entry(
+        name: "containers", path: home + "/Library/Containers", label: "other apps' containers"),
+      Entry(
+        name: "group-containers", path: home + "/Library/Group Containers",
+        label: "other apps' containers"),
+      Entry(name: "volumes", path: "/Volumes", label: "removable and network volumes"),
+      Entry(name: "network", path: "/Network", label: "removable and network volumes"),
+      Entry(name: "net", path: "/net", label: "removable and network volumes"),
+      Entry(name: "home-automount", path: "/home", label: "removable and network volumes"),
+      Entry(name: Self.photosLibraryName, path: nil, label: "the Photos library"),
     ]
   }
 
@@ -101,6 +113,34 @@ public struct ProtectedLocations: Sendable, Equatable {
     }
 
     return shortest
+  }
+
+  /// The names of every place the build lists. A recorded name outside this set is one that this
+  /// build does not know.
+  public var knownNames: Set<String> { Set(entries.map(\.name)) }
+
+  /// The names of the protected places a scope on `directory` leaves out: each path place strictly
+  /// inside it, and the Photos library, which can sit anywhere below a folder. These are what a
+  /// remembered folder records, so a later build can tell that it would cover more than the sheet
+  /// showed.
+  public func names(strictlyInside directory: [String]) -> [String] {
+    var found = Set<String>()
+
+    for entry in entries {
+      guard let text = entry.path else {
+        found.insert(entry.name)
+
+        continue
+      }
+
+      guard let names = PathComparison.plainComponents(of: text), names.count > directory.count,
+        PathComparison.alwaysFolding.isInside(names, directory)
+      else { continue }
+
+      found.insert(entry.name)
+    }
+
+    return found.sorted()
   }
 
   /// Every protected place a scope directory lies in or names, by label. These are the places the

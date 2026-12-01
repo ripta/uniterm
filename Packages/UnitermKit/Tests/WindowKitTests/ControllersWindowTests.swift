@@ -565,4 +565,39 @@ final class ControllersWindowTests: XCTestCase {
 
     XCTAssertFalse(ControllerReviewText.summary(locked).contains("replaces"))
   }
+
+  /// Catches a window that lists a remembered folder without what the user needs to judge it. Each
+  /// folder is listed under its policy with the protected places it lies in or names, and a record
+  /// this build does not know is called out, since that folder asks again.
+  func testAPolicyListsEachRememberedFolderWithItsProtectedPlaces() {
+    let policy = ControllerPolicy(
+      selector: .fileVersion(version: String(repeating: "cd", count: 32)), name: "Presenter",
+      scopes: [
+        .paneControl, .inputFolder(NSHomeDirectory() + "/Documents/talks"),
+        .inputFolder("/Users/synthetic/slides", recorded: ["documents", "future-thing"]),
+      ], approved: "2026-12-01T10:00:00Z")
+    let detail = ControllersWindowController.describe(.policy(policy))
+
+    XCTAssertTrue(
+      detail.contains("from \(NSHomeDirectory())/Documents/talks or a folder inside it"), detail)
+    XCTAssertTrue(detail.contains("Lies in or names: Documents"), detail)
+    XCTAssertTrue(detail.contains("from /Users/synthetic/slides or a folder inside it"), detail)
+    XCTAssertTrue(
+      detail.contains("does not know: future-thing. It asks again for this folder."), detail)
+  }
+
+  /// Catches a window that names fewer protected places than the grant subtracts when the home
+  /// folder is reached through a link. The window passes the resolved list into the detail.
+  func testTheWindowNamesPlacesUnderAResolvedHome() {
+    let policy = ControllerPolicy(
+      selector: .fileVersion(version: String(repeating: "cd", count: 32)), name: "Presenter",
+      scopes: [.inputFolder("/Volumes/Data/me/Documents/talks", recorded: [])],
+      approved: "2026-12-01T10:00:00Z")
+    let plain = ControllersWindowController.describe(.policy(policy))
+    let resolved = ControllersWindowController.describe(
+      .policy(policy), protected: ProtectedLocations(home: "/Volumes/Data/me"))
+
+    XCTAssertFalse(plain.contains("Lies in or names: Documents"), plain)
+    XCTAssertTrue(resolved.contains("Lies in or names: Documents"), resolved)
+  }
 }

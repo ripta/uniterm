@@ -6,6 +6,7 @@ import Foundation
 import PaneModel
 import ProcessInspection
 import ScriptWire
+import SourceAccess
 
 /// A native controller's launch, between the command's request and the entry's own connection.
 ///
@@ -100,6 +101,10 @@ extension ScriptHost {
     /// The policy for this controller that leaves the least uncovered, to show what is new.
     var nearest: ControllerPolicy?
 
+    /// What `nearest` leaves uncovered of the request, worked out where the lookup ran. A folder's
+    /// coverage resolves the home folder's links, which the main actor does not.
+    var nearestUncovered: [ControllerPermission] = []
+
     /// The version approvals of the same thing at other versions, which trusting this version
     /// offers to replace.
     var older: [ControllerPolicy] = []
@@ -154,7 +159,8 @@ extension ScriptHost {
   /// what the run is a version of, and only finds the older versions to offer to replace.
   nonisolated static func lookUp(
     _ requested: Set<ControllerPermission>, for identity: ControllerIdentity,
-    versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?
+    versionOf: String? = nil, external: Bool = false, in store: ControllerTrustStore?,
+    protected: ProtectedLocations? = nil
   ) -> TrustLookup {
     guard let store, !requested.isEmpty else {
       var none = TrustLookup.none
@@ -167,8 +173,17 @@ extension ScriptHost {
     let state = store.read()
     let matching = state.policies.filter { $0.selector.matches(identity) }
 
+    // A folder is canonical, so the protected places are compared with the home folder's links
+    // resolved. That reads the disk, which this function may do and the main actor may not.
+    let protected =
+      protected
+      ?? (requested.contains { $0.isInputFolder }
+        ? ProtectedLocations.current.resolvingLinks() : .current)
+
     func uncovered(_ policy: ControllerPolicy) -> [ControllerPermission] {
-      external ? policy.uncoveredExternal(requested) : policy.uncovered(requested)
+      external
+        ? policy.uncoveredExternal(requested, protected: protected)
+        : policy.uncovered(requested, protected: protected)
     }
 
     let covering = matching.filter { uncovered($0).isEmpty }.min { first, _ in
@@ -195,7 +210,8 @@ extension ScriptHost {
       } ?? []
 
     return TrustLookup(
-      covering: covering?.selector, nearest: nearest, older: older, writable: state.writable,
+      covering: covering?.selector, nearest: nearest,
+      nearestUncovered: nearest.map(uncovered) ?? [], older: older, writable: state.writable,
       external: external, extendedChoices: extended, notice: state.notice,
       unreadable: state.unreadable)
   }
@@ -319,9 +335,28 @@ extension ScriptHost {
       return admitRun(waiting, approval: .nothingRequested, standing: [])
     }
 
-    let folder = Self.inputFolder(in: waiting.requested)
+    let folder = Self.inputFolderScope(in: waiting.requested)
+    let removed = trustRemoved(since: trustRevision)
+    let isDenied = permissionRequests.isDenied(
+      Self.startupKey(waiting.artifact, inputFolder: folder))
+    let decision = Self.startupDecision(
+      hasFolder: folder != nil, isCovered: trust.covering != nil && !waiting.artifact.isDirect,
+      policyRemoved: removed, isDenied: isDenied)
 
-    if permissionRequests.isDenied(Self.startupKey(waiting.artifact, inputFolder: folder)) {
+    if removed, trust.covering != nil {
+      // The policy that covered the run may be gone, so the user reviews the run instead.
+      trust.covering = nil
+      trust.nearest = nil
+      trust.older = []
+    }
+
+    switch decision {
+    case .admitRemembered:
+      guard let selector = trust.covering else { return queueReview(waiting, trust: trust) }
+
+      admitRun(waiting, approval: .remembered(selector), standing: waiting.requested)
+
+    case .refuseDenied:
       waiting.artifact.remove()
 
       if waiting.artifact.isDirect {
@@ -331,26 +366,37 @@ extension ScriptHost {
             + "Requests, then run it again.")
       }
 
-      return refuseController(
+      refuseController(
         connection,
         "You denied this version of \(identity.controllerID). To be asked again, choose Ask "
           + "Again in Window > Pending Requests, then run it again.")
+
+    case .review:
+      queueReview(waiting, trust: trust)
     }
+  }
 
-    if let selector = trust.covering, !waiting.artifact.isDirect {
-      guard !trustRemoved(since: trustRevision) else {
-        // The policy that covered the run may be gone, so the user reviews the run instead.
-        trust.covering = nil
-        trust.nearest = nil
-        trust.older = []
+  /// What a verified run's startup comes to.
+  enum StartupDecision: Equatable {
+    case admitRemembered
+    case refuseDenied
+    case review
+  }
 
-        return queueReview(waiting, trust: trust)
-      }
+  /// Orders the startup checks. A run on an input folder that a remembered approval covers is
+  /// admitted before any denial is checked, so a denial of another folder cannot turn off the
+  /// user's own trust. Every other run meets its denial first. A policy that went away while the
+  /// run was admitted covers nothing, so such a run meets the denial check and then a review.
+  nonisolated static func startupDecision(
+    hasFolder: Bool, isCovered: Bool, policyRemoved: Bool, isDenied: Bool
+  ) -> StartupDecision {
+    let covers = isCovered && !policyRemoved
 
-      return admitRun(waiting, approval: .remembered(selector), standing: waiting.requested)
-    }
+    if hasFolder && covers { return .admitRemembered }
 
-    queueReview(waiting, trust: trust)
+    if isDenied { return .refuseDenied }
+
+    return covers ? .admitRemembered : .review
   }
 
   /// True when a removal of a remembered policy began or ended after `revision` was taken, or is
