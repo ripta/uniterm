@@ -1,6 +1,6 @@
 # UTERM-057: Who Reads a Controller Package
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-23
 **Updated:** 2026-12-01
 
