@@ -7,6 +7,14 @@ import XCTest
 
 /// The command's send of a script file to an app that stops reading it.
 final class ScriptFileSendTests: XCTestCase {
+  /// Catches a stall limit that drops below the app's deadline for the largest allowed file, which
+  /// would let the command give up before the app can refuse. The app's deadline is 5 seconds plus
+  /// half a second for each of 32 MiB, from `ScriptListener.declarationTimeout(forBytes:)`. This
+  /// module cannot see that function, so the figure is written out.
+  func testTheStallLimitOutlastsTheAppsDeadlineForTheLargestFile() {
+    XCTAssertGreaterThan(ScriptSession.fileSendStallLimit, 5 + 0.5 * 32)
+  }
+
   /// Catches a command that hangs, or reports a broken pipe, when the app takes the begin and then
   /// neither reads nor closes. The send is bounded by a stall limit the test shortens. The command
   /// returns within a few limits, with text that says the app stopped reading, and it reads no

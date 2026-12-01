@@ -243,11 +243,6 @@ public enum ScriptHelperMain {
       status: failure.kind == .interrupted ? Exit.interrupted : Exit.scriptFailed)
   }
 
-  /// Reads a script's text. See `readSource`.
-  static func readScript(at path: String) throws -> Data {
-    try readSource(at: path).bytes
-  }
-
   /// Reads a script until end of file, once. A pipe, such as process substitution names, has no
   /// size to ask for up front, so the read cannot be one whole-file call. It stops past the same
   /// cap a declared file has, on every read.

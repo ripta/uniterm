@@ -232,7 +232,8 @@ extension ScriptHost {
 
     controllerAdmissions.insert(connection.id)
 
-    let wait = fileDeclarationTimeout
+    let wait =
+      fileDeclarationTimeout ?? ScriptListener.declarationTimeout(forBytes: request.byteCount)
     let deadline = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(wait))
 

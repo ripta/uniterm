@@ -73,3 +73,27 @@ These are in UTERM-034's Decision Log as run best guesses.
 
 On a Mac where uniterm holds a Documents grant, run a declared file in Documents from a program started outside
 uniterm. The read must be refused, or the privacy prompt must name the launching program, not uniterm.
+
+## Row review: UTERM-034 M1
+
+The holistic review found no correctness or security defects. `adr-impact` found no conflicts across the range.
+
+Fixed, in "Size the declared file deadline to the bytes it carries":
+
+- The one deadline started before the peer check and covered the whole transfer, yet stayed at 5 s. It is now 5 s plus
+  0.5 s per announced MiB: 21 s at the 32 MiB cap, and 69 s for 128 MiB. The rule takes a total byte count, so
+  UTERM-057 can pass a package's sum. The command's 30 s stall limit stays above the largest file's deadline, and a
+  test pins that. The 2 MiB/s floor is an unmeasured run best guess.
+- The `readScript` wrapper only forwarded to `readSource`, so it is gone.
+
+Carried to UTERM-057 M1's brief, not acted on here:
+
+- The chunk message fits a package, but the listener's `readFileBytes` and its one-shot chunk gate are written for one
+  file. UTERM-057 must generalize them, with staged gates, per-file digests, and a disk sink, rather than add a second
+  mechanism.
+- UTERM-057's text still says neither proposal has built the chunk messages. Its Dependencies line and its Risks
+  entry need updating.
+
+Checks: `make fmt-check`, `make lint`, `make check`, `proposals.py check`, 89 selected package tests, and the full
+`caffeinate -dimsu make test-package` all pass. The screen was locked, so no UI test ran. This row's UI suite stays
+owed.

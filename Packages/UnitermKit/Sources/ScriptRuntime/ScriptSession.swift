@@ -259,8 +259,9 @@ final class ScriptSession: @unchecked Sendable {
   }
 
   /// How long one write of the script's bytes may make no progress before the command gives up.
-  /// It is longer than the app's own deadline from begin to declaration, so the app's refusal
-  /// comes first whenever the app is able to give one.
+  /// It is longer than the app's own deadline for the largest file a begin may announce, 21
+  /// seconds under `ScriptListener.declarationTimeout(forBytes:)`, so the app's refusal comes
+  /// first whenever the app is able to give one.
   static let fileSendStallLimit: TimeInterval = 30
 
   /// What the command says when the app stops reading and says nothing.

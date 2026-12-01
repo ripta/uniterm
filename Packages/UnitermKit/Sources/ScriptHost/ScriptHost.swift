@@ -199,9 +199,10 @@ public final class ScriptHost {
   /// Declared files whose begin the app took and whose declaration has not come, by connection.
   var pendingDeclarations: [UInt64: PendingDeclaration] = [:]
 
-  /// How long the command has, from its file begin, to send the script's bytes and report what the
-  /// file declares.
-  var fileDeclarationTimeout: TimeInterval = ScriptListener.declarationTimeout
+  /// Replaces how long the command has, from its file begin, to send the script's bytes and report
+  /// what the file declares. Without it the deadline follows the announced byte count, per
+  /// `ScriptListener.declarationTimeout(forBytes:)`. Only tests set it.
+  var fileDeclarationTimeout: TimeInterval?
 
   /// The command processes that have begun a session, admitted or not, and the REPL helpers that
   /// attached. A command opens its session before any script code runs, so a second begin from the

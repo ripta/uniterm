@@ -218,7 +218,9 @@ The app never opens a path for a declared script file or its signature.
 - The reader thread parks after a file begin until the host has run the full command check, the one-session claim, and
   the cap check. A peer that is not the command is refused with no chunk frame read, which a counter on the listener
   proves. The one deadline starts in the begin's handler, so it covers the authentication, the stream, and the
-  declaration.
+  declaration. It is sized from the announced byte count: 5 seconds plus 0.5 second for each MiB, rounded up. A file at
+  the 32 MiB cap gets 21 seconds. The rule takes a total byte count, so a package begin that announces several counts
+  can use it on their sum, and 128 MiB gets 69 seconds. A test pins the numbers and a test overrides the deadline.
 - The reader hashes the bytes as they arrive and keeps them only when the begin came with a signature, since only the
   signature check needs them whole. A signed file is held in memory up to the 32 MiB cap while it is verified, off the
   main actor.
@@ -226,7 +228,7 @@ The app never opens a path for a declared script file or its signature.
   file, and the `.sig` beside the resolved path. The app's deadline never spans a slow input read. The kind of file is
   asked of the descriptor the routing read used.
 - A refusal while the command is still sending is reported as the app's text. The command sends with a stall limit of
-  30 seconds on each write, which is longer than the app's own deadline. After a failed write it reads any refusal the
+  30 seconds on each write, which is longer than the app's 21 seconds for the largest file, and a test pins that. After a failed write it reads any refusal the
   app sent. With none, it reports that uniterm stopped reading and did not say why. The test that sends a file of
   several socket buffers to a host that refuses at the begin failed without that read and passes with it. A second test
   has a fake app that takes the begin and then neither reads nor closes, with a shortened limit, and the command ends
@@ -321,6 +323,10 @@ The app never opens a path for a declared script file or its signature.
     and kept nowhere.
   - A run's snapshot is optional. A declared file and a direct client have none, where a direct client held its
     executable's path in the snapshot's place.
+  - The one deadline from begin to declaration grows with the announced bytes: 5 seconds plus 0.5 second for each MiB,
+    rounded up. The fixed 5 seconds also covered authentication and up to 32 MiB of chunks, so a loaded machine could
+    refuse a large file. The 2 MiB per second floor and the 30 second stall limit are unmeasured on a slow machine. If
+    the guess is wrong, the base or the per-MiB allowance changes in one place.
 
 ## References
 

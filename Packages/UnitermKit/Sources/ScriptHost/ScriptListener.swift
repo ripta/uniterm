@@ -17,6 +17,20 @@ public final class ScriptListener: @unchecked Sendable {
   /// turned away. Without a bound, same-user peers could hold every slot by never declaring.
   static let declarationTimeout: TimeInterval = 5
 
+  /// What a declared file's one deadline adds for each MiB the begin announces. It assumes the
+  /// bytes move at no less than 2 MiB a second, which leaves a cap-sized file about 4 times the
+  /// time that authentication, hashing, and a socket on an idle machine take.
+  static let secondsPerMiB: TimeInterval = 0.5
+
+  /// The one deadline for a declared file, from its begin to its declaration. It is the base wait
+  /// plus an allowance for each MiB announced, rounded up. `totalBytes` is the sum of every count
+  /// the begin announces, so a begin for several files uses the same rule.
+  static func declarationTimeout(forBytes totalBytes: Int) -> TimeInterval {
+    let mebibytes = (max(totalBytes, 0) + (1 << 20) - 1) >> 20
+
+    return declarationTimeout + Double(mebibytes) * secondsPerMiB
+  }
+
   /// This instance's own address, `<pid>.sock`.
   public let path: String
 

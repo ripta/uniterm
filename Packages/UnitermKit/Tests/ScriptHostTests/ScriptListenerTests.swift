@@ -278,6 +278,20 @@ final class ScriptListenerTests: XCTestCase {
     XCTAssertThrowsError(try socket.readFrame(limit: ScriptAppMessage.bodyLimit(type:)))
   }
 
+  /// Catches a deadline that stays at the declaration wait while a file's stream, hashing, and
+  /// authentication now run inside it. The deadline is the base plus half a second for each MiB
+  /// announced, rounded up, so a file at the cap gets 21 seconds. It cannot prove that a loaded
+  /// machine meets those numbers.
+  func testTheDeclaredFileDeadlineGrowsWithTheAnnouncedBytes() {
+    let mebibyte = 1 << 20
+
+    XCTAssertEqual(ScriptListener.declarationTimeout(forBytes: 1), 5.5)
+    XCTAssertEqual(ScriptListener.declarationTimeout(forBytes: mebibyte), 5.5)
+    XCTAssertEqual(ScriptListener.declarationTimeout(forBytes: mebibyte + 1), 6)
+    XCTAssertEqual(ScriptListener.declarationTimeout(forBytes: 32 * mebibyte), 21)
+    XCTAssertEqual(ScriptListener.declarationTimeout(forBytes: 128 * mebibyte), 69)
+  }
+
   /// Catches a script that begins again after it has called the host, which would rename its
   /// session. A second begin is refused, so only the first name is ever reported.
   func testBeginAfterACallIsRefusedAndKeepsTheFirstName() async throws {
