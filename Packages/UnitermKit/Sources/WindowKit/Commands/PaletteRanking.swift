@@ -8,6 +8,10 @@ enum PaletteEntryID: Hashable, Sendable {
   case command(CommandID)
   case tab(pane: NodeID, tab: AppletTabID)
 
+  /// Runs one command a controller declared. It holds the owner and the command's name, never a
+  /// title, so a controller that ended is found gone when the row is chosen.
+  case controllerCommand(owner: GroupOwner, name: String)
+
   /// Revokes one controller of a pane. It holds the owner, never the name, so two controllers of
   /// one name stay apart and a controller that ended is found gone.
   case revoke(pane: NodeID, owner: GroupOwner)
@@ -30,6 +34,9 @@ enum PaletteEntryID: Hashable, Sendable {
 struct PaletteEntry: Equatable, Sendable {
   enum Kind: Sendable, Equatable {
     case command
+
+    /// A command a controller declared. Its title is the controller's own text.
+    case controller
     case tab
     case filterKeyword
     case filter
@@ -39,6 +46,7 @@ struct PaletteEntry: Equatable, Sendable {
     var label: String {
       switch self {
       case .command: "Command"
+      case .controller: "Controller"
       case .tab: "Tab"
       case .filterKeyword: "Tab to complete"
       case .filter, .notice: ""
@@ -51,7 +59,7 @@ struct PaletteEntry: Equatable, Sendable {
       switch self {
       case .filter: "Filter"
       case .notice: "Notice"
-      case .command, .tab, .filterKeyword: label
+      case .command, .controller, .tab, .filterKeyword: label
       }
     }
   }
@@ -95,7 +103,7 @@ struct PaletteEntry: Equatable, Sendable {
   /// Return keeps running the best result while Tab completes the hint.
   var isSelectable: Bool {
     switch kind {
-    case .command, .tab, .filter: isEnabled
+    case .command, .controller, .tab, .filter: isEnabled
     case .filterKeyword, .notice: false
     }
   }
@@ -204,7 +212,7 @@ enum PaletteRanking {
     case (.tab, true): 0
     case (.command, true): 1
     case (.tab, false): 2
-    case (.command, false): 3
+    case (.command, false), (.controller, _): 3
     case (.filterKeyword, _), (.filter, _), (.notice, _): 4
     }
   }

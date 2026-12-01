@@ -318,8 +318,9 @@ Decision: the set of keys a controller takes is the scope of its approval. (auto
   set asks again, and the review lists the new keys.
 - Commands, their titles, and which command a key triggers are data. The review shows them, and they never widen the
   approval.
-- A wider approval covers every subset of its keys. It replaces the narrower stored approval it covers, so a policy
-  does not grow with each signed version that adds a key.
+- A wider approval covers every subset of its keys. Approving keys folds them into the one stored approval, so a policy
+  does not grow with each signed version that adds a key. The fold stops at the 64 keys the store reads, and past it
+  the newly approved keys replace the held ones. Amended 2026-12-01; see Decision Log.
 
 Rationale: a key is the one thing a controller takes from the user, so ADR-09's rule that broader scopes need consent
 applies to it. A palette entry or a title grants nothing, and each row is already attributed with uniterm's kind word.
@@ -376,7 +377,8 @@ Decision: commands are fields of the permission entry, and the helpers read thro
 ```
 
 - The kind is `:controller-commands`. Command names and keys are keywords, and titles are strings.
-- A key with modifiers is one keyword, with modifiers first in a fixed order, such as `:cmd-shift-g`. A key that cannot
+- A key with modifiers is one keyword, with modifiers first in the fixed order `cmd`, `ctrl`, `opt`, `shift`, such as
+  `:cmd-shift-g`. A key that cannot
   appear in a keyword has a named token, such as `:cmd-left-bracket`. The modifiers are a closed set, so `:cmd--` is
   Cmd-Minus. An unknown key refuses the file.
 - The declaration's converter types every field inside `:commands`, so a string where a keyword belongs refuses the
@@ -385,7 +387,9 @@ Decision: commands are fields of the permission entry, and the helpers read thro
 - A stored approval holds each key in this keyword spelling, which never changes meaning. A later build that folds
   keys differently, such as through another keyboard layout, moves the kind's edition rather than changing how a
   stored key reads.
-- `(uniterm/read-command-events cursor timeout)` is the raw read. It returns `{:events [...] :cursor n :dropped n}`.
+- `(uniterm/read-command-events cursor timeout)` is the raw read. It returns
+  `{:events [...] :cursor n :dropped n :commands [...]}`, where `:commands` names every declared command. The timeout is
+  in milliseconds. Amended 2026-12-01; see Decision Log.
 - `(uniterm/command-events)` returns a reader that holds its own cursor. `(uniterm/next-command reader &opt timeout)`
   returns one event, or nil on timeout, and raises on a drop. `(uniterm/each-command reader handlers &opt stop)` calls a
   handler per event, as UTERM-019's `each-event` does. Event names come back as keywords, so a handler table keyed by
@@ -511,7 +515,7 @@ None.
 
 ### M1: Commands and the event read
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A Janet controller's declared commands show in the palette, each row naming the controller, only when the palette
   opened from a member pane's content
@@ -532,8 +536,8 @@ None.
   keys. One that takes the same keys, fewer keys, or the same key spelled another way runs without review
 - After a wider key set is approved, every subset of it reuses the approval
 - A declaration with more commands or keys than the bound is refused
-- Approving a wider key set replaces the narrower stored approval it covers, so a policy does not grow with each signed
-  version
+- Approving a wider key set folds it into the narrower stored approval up to the stored bound, and replaces it past
+  that, so a policy does not grow with each signed version. Amended 2026-12-01; see Decision Log
 - A controller's title is neutralized and bounded in the palette, as tab details are
 - A declaration of the new kind without pane control is refused, and its error says to add pane control
 - Revoking a controller while the palette is open removes its rows, and choosing a stale row records nothing
@@ -548,6 +552,22 @@ None.
 - `next-command` advances its reader past a drop before raising, so the next call does not raise again.
   `each-command` stops by its stop rule. A handler key that names no declared command is refused. A command declared
   under UTERM-076's `:menu-bar` counts as declared. Amended 2026-11-30; see Decision Log
+
+**As built:**
+
+- The bounds are run best guesses: 32 commands, 8 keys on one command, 64 keys in all, a name of at most 64 bytes, a
+  title of at most 80 bytes, a read wait of at most 30000 ms, and 64 events in one reply. The buffer's 256 is the
+  settled bound. See the Decision Log entry of 2026-12-01.
+- A cursor holds the run's epoch in its high bits and an event count in its low bits, so a cursor from before the run
+  is told from one past the newest. The raw read's reply also names the declared commands, which `command-events`
+  hands to `each-command` to refuse a handler for an undeclared name.
+- The power to declare commands, and the set of declared names, come from one list of declaring kinds in the package
+  target. UTERM-076's `:menu-bar` joins that list when it lands. Unit tests prove a stand-in kind joins both the power
+  check and the declared names, and the clause that a `:menu-bar` run reads is confirmed when UTERM-076 lands.
+- The controller's own tests of the palette run in real windows with fake applets. The find field is told from content
+  by the type of the first responder, a text field or its editor, and no UI test drives a real find field. The
+  coordinator runs the palette UI classes.
+- Keys are parsed, stored, and approved here. Delivering one to a controller is M2.
 
 ### M2: Keys
 
@@ -753,6 +773,33 @@ Amended 2026-11-20; see Decision Log.
   - M1's `each-command` check counts `:menu-bar` commands as declared.
   - "Palette only, with the controller named" gains a note that its "no menu bar item" means uniterm's main menu. Its
     text is unchanged.
+- 2026-12-01 (autonomous): M1's run best guesses, none of which a user decision settled.
+  - Bounds: 32 commands, 8 keys on one command, 64 keys in all, a command name of at most 64 bytes of lowercase
+    letters, digits, hyphens, and underscores, a title of at most 80 bytes with no control character, a key spelling of
+    at most 48 bytes, a wait of at most 30000 ms, and 64 events in one reply. A declaration of no command, a name or a
+    key bound twice, and a key spelled two ways for one chord are refused. The text only said "the bound".
+  - Modifiers spell in the order `cmd`, `ctrl`, `opt`, `shift`. The reader also takes `command`, `control`, `option`,
+    `alt`, any order, and a capital letter as Shift. The canonical spelling is what an approval stores. The text said
+    "a fixed order" with `:cmd-shift-g` as its one example.
+  - The raw read's reply gains `:commands`, the declared names, beside `:events`, `:cursor`, and `:dropped`. The text
+    listed three fields. `each-command` needs the names to refuse a handler for a command nobody declared, and the
+    script holds no other copy of its declaration. The timeout is in milliseconds, as the browser's is.
+  - `each-command`'s stop rule is a command name, a list of names, or a function of the event, and a handler returning
+    `:stop` stops too. `next-command` with no timeout waits for an event.
+  - An event names its pane by the pane identity a script already holds, and its input by `palette`, or later the key's
+    canonical spelling. The text said "the node ID".
+  - A cursor is an epoch and a count, so a cursor from before the run is refused and not mistaken for a position.
+  - The approval folds approved keys into one entry. The text said a wider approval "replaces the narrower stored
+    approval it covers", which left two entries when two versions each added a key the other lacked. The fold stops at
+    the stored bound of 64 keys, and past it the newly approved set alone is stored, which is the original behavior.
+    A union past the bound would be an entry the reader refuses, and that entry would lose its whole policy. Reading a
+    file holding the old shape needs no change, since no build has stored the kind.
+  - Allow Once gives the run its command power, as it gives its capabilities and input folder, since no use of a
+    command is a moment to ask at. Pane control still asks on its first use.
+  - A program that talks to the socket directly cannot declare commands. The text named only a Janet controller.
+  - The palette lists the rows only when the first responder is in the applet's content and is no text field or
+    field editor. A web page's own text field is not seen, which M2's opt-in rule decides for keys.
+  - A controller's rows carry their own kind, `Controller`. The Commands chip lists them with uniterm's commands.
 
 ## References
 

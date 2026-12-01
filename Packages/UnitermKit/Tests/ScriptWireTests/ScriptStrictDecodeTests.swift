@@ -222,6 +222,64 @@ final class ScriptStrictDecodeTests: XCTestCase {
     }
   }
 
+  /// Catches a read of command events that reads as another call, takes a reused tag, or is read
+  /// loosely. The read has its own call tag, 19. A build that predates it refuses that tag by name
+  /// and says to update uniterm, which the next unused tag stands in for here. A cursor flag other
+  /// than 0 or 1, a cursor under a flag of 0, a wait past the bound, and bytes after the fields are
+  /// each refused before any effect.
+  func testTheCommandEventReadHasItsOwnTagAndIsReadStrictly() throws {
+    func call(flag: UInt8, cursor: UInt64, timeout: UInt32, extra: [UInt8] = []) -> Data {
+      var body = ByteWriter()
+
+      body.put(UInt32(1))
+      body.put(UInt16(19))
+      body.put(flag)
+      body.put(id: cursor)
+      body.put(timeout)
+      body.put(raw: Data(extra))
+
+      return body.bytes
+    }
+
+    XCTAssertEqual(
+      try ScriptHelperMessage.decode(type: 3, body: call(flag: 1, cursor: 7, timeout: 30_000)),
+      .request(id: 1, call: .readCommandEvents(cursor: 7, timeoutMilliseconds: 30_000)))
+    XCTAssertEqual(
+      try ScriptHelperMessage.decode(type: 3, body: call(flag: 0, cursor: 0, timeout: 0)),
+      .request(id: 1, call: .readCommandEvents(cursor: nil, timeoutMilliseconds: 0)))
+
+    XCTAssertEqual(
+      try ScriptHelperMessage.decode(type: 3, body: call(flag: 2, cursor: 0, timeout: 0)),
+      .request(id: 1, call: .cancelCommandEvents))
+
+    for bad in [
+      call(flag: 3, cursor: 0, timeout: 0), call(flag: 2, cursor: 5, timeout: 0),
+      call(flag: 2, cursor: 0, timeout: 1), call(flag: 0, cursor: 5, timeout: 0),
+      call(flag: 1, cursor: 1, timeout: ScriptCall.maxCommandEventWait + 1),
+      call(flag: 1, cursor: 1, timeout: 0, extra: [0]),
+    ] {
+      XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: bad))
+    }
+
+    XCTAssertThrowsError(
+      try ScriptHelperMessage.decode(
+        type: 3,
+        body: {
+          var unused = ByteWriter()
+
+          unused.put(UInt32(1))
+          unused.put(UInt16(20))
+
+          return unused.bytes
+        }())
+    ) {
+      let said = self.text($0)
+
+      XCTAssertTrue(said.contains("tag 20"), said)
+      self.assertAdvises(said)
+    }
+  }
+
   /// Catches an identity that is empty, past its bound, or short of its own length. The message
   /// has one form, so its length byte is checked and nothing follows it.
   func testTheIdentityHasOneForm() throws {

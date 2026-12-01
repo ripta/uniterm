@@ -258,6 +258,7 @@ final class TabSearchTests: XCTestCase {
       case .tab(let pane, _): return entry.title.isEmpty ? "" : "tab:\(pane == first ? 1 : 2)"
       case .command(let id): return id == .fakeActualSize ? "recent-command" : "command"
       case .revoke: return "revoke"
+      case .controllerCommand: return "controller"
       case .goTo: return "go-to"
       case .filterKeyword, .filter, .notice: return "filter"
       }

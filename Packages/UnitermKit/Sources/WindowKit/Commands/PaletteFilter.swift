@@ -68,7 +68,7 @@ enum PaletteFilter: Hashable, Sendable {
     switch self {
     case .applet(let type): entry.kind == .tab && entry.appletTypeID == type.typeID
     case .tabs: entry.kind == .tab
-    case .commands: entry.kind == .command
+    case .commands: entry.kind == .command || entry.kind == .controller
     }
   }
 

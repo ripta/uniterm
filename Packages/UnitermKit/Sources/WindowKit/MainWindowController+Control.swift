@@ -445,6 +445,7 @@ extension MainWindowController {
     }
 
     onSuspensionChange?()
+    dropStaleControllerRows()
   }
 
   /// The badge's mark for a pane, from the control table, the tree, and the live controllers.

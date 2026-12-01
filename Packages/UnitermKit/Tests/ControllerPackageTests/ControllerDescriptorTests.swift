@@ -292,7 +292,7 @@ final class ControllerDescriptorTests: XCTestCase {
         "path-read", "browser-navigation", "browser-read", "browser-script", "browser-input",
         "browser-cookies", "pane-capture", "browser-network-read", "browser-emulation",
         "browser-console", "browser-network-control", "browser-debug", "browser-inspector-raw",
-        "ask-user", "input-file", "input-folder",
+        "ask-user", "input-file", "input-folder", "controller-commands",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {

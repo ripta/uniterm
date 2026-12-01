@@ -1,0 +1,74 @@
+# UTERM-024 M1-M2: controller input channel
+
+Fourth row of the `/work-queue next 6` run that began 2026-12-01. The run state and the plan's best guesses are in
+[the first row's report](20261201-uterm-032-m1-m2-run-time-input-file.md). Every commit is in this repo, on
+`agent/petunia`.
+
+This row's base is "Mark UTERM-057 implemented and move its row to history".
+
+## UTERM-024 M1: commands and the event read
+
+Commit: "Let a controller declare palette commands and read their events".
+
+A declared Janet file may now declare `:controller-commands`, a set of commands with optional keys. They show in the
+palette, naming the controller, when the palette opens from a member pane's content. Choosing one records an event,
+which the controller reads with `uniterm/read-command-events`, or with the `command-events`, `next-command`, and
+`each-command` helpers. `CommandRegistry` stays fixed. Controller commands live in one store in `ScriptHost`, keyed by
+run. Keys are parsed, stored, and approved here. M2 delivers them.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass.
+- `make fuzz` passed twice during the milestone, at 350 to 370 s each, with new command seeds in the declaration and
+  policy fuzzers. After the review fixes, `make fuzz` passed again in 384 s.
+- The first full `make test-package` ran 4865 tests with one failure the change caused. `ControllerDescriptorTests`
+  lists every kind, and it lacked the new one. After the review fixes, the full `caffeinate -dimsu make test-package`
+  passed: 4868 tests, 10 skipped, 0 failures, 741 s.
+- Unowned: an earlier full run that same round exited 2 inside
+  `TerminalPaletteSyncTests.testAppearanceSettingDrivesTheEngine`, with no failure message. It came right after a UI run
+  released the screen. The class passed alone, and the whole suite passed when rerun. The cause is not diagnosed. A
+  passing rerun proves nothing. `spec/flaky-tests.md` has no entry for it, and the run logs one.
+- The full `caffeinate -dimsu make test-app` passed on the tree before the review fixes: 289 tests in 1903 s.
+- At 22:43 UTC, after the fixes, `make test-app-select` on the palette, shortcut, consent, pane-control, and run classes
+  could not start: "Timed out while enabling automation mode". Nobody was at the screen. That scoped run is owed.
+
+### Best guesses from the implementer
+
+These are in the Decision Log and in As built.
+
+1. Bounds:
+   - 32 commands per declaration, 8 keys on one command, and 64 keys in all.
+   - A name of at most 64 bytes, and a title of at most 80 bytes with no control character.
+   - A key spelling of at most 48 bytes.
+   - A wait of at most 30000 ms, and 64 events per reply.
+2. An empty command list is refused. So is a name used twice, and a key bound twice even under two spellings.
+3. Key spelling:
+   - Modifiers come in the order `cmd`, `ctrl`, `opt`, `shift`.
+   - The reader also takes `command`, `control`, `option`, and `alt`, and a capital letter as Shift.
+   - Keys that cannot sit in a keyword use named tokens.
+4. The raw read reply also carries `:commands`, the declared names, so `each-command` can refuse an undeclared
+   handler. The timeout is in milliseconds.
+5. `each-command` stops on a name, a list of names, or a predicate. A handler that returns `:stop` also stops it.
+6. A cursor holds the run's epoch in its high bits, so a cursor from before the run is told apart from one past the
+   newest.
+7. An event's `:pane` is the pane identity string a script already holds. `:input` is `palette` now, and the key's
+   canonical spelling in M2.
+8. Approved keys fold into one stored approval, up to the 64-key bound, and the newly approved set replaces it past
+   that. The settled text said "replaces the narrower approval". That decision was the run's, not the user's, so the
+   run amended it.
+9. Allow Once also gives the run its command power. Direct socket clients cannot declare commands.
+10. Controller rows have their own palette kind. They sort with uniterm's commands that have no recent use.
+11. UTERM-076 `:menu-bar`: one `CommandDeclarers` list feeds the power check and the declared names, and a stand-in
+    kind proves it. The end-to-end clause is confirmed when UTERM-076 lands.
+
+### Review findings
+
+- Fixed, confirmed by a failing test: folding approvals could store 80 keys, which the reader refuses. The policy that
+  held them then became unreadable. The fold now stops at 64 and replaces past it. A check of the reader showed one
+  over-bound entry costs only its own policy, not the whole store, per ADR-18.
+- Fixed, confirmed: an interrupted `read-command-events` held its in-flight slot until the host answered, up to 30 s.
+  Eight Ctrl-Cs would block the connection. The helper now sends a cancel, flag 2 on the read's call code, on each
+  interrupt, as `waitForm` does. A host test runs 12 cancelled reads and then a normal one. It pins the fix, not the
+  original failure.
+- `adr-impact` found no conflict. It noted that M2's key route must respect ADR-04's "Window keys reach uniterm in
+  every applet" and "A user's own remap … wins over every default key". That note went into M2's brief.

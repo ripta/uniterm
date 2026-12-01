@@ -135,6 +135,10 @@ first `layout`.
 | `discard-capture`    | A handle                              | Nothing                                          |
 | `input-text`         | Nothing                               | The text of the run's input file                 |
 | `input-folder`       | Nothing                               | The canonical folder of the run's input file     |
+| `read-command-events` | A cursor, and a timeout in milliseconds | The command events, a cursor, and a drop count |
+| `command-events`     | Nothing                               | A reader that holds its own cursor               |
+| `next-command`       | A reader, and an optional timeout     | The next command event, or nil on timeout        |
+| `each-command`       | A reader, handlers, and an optional stop | `:stopped`                                    |
 
 ## The Input File
 
@@ -162,6 +166,72 @@ file: `uniterm run presenter.janet deck.md --start 3`. Everything after it is th
 - A run with no input file raises an error from either function. The error says whether to declare `input-file`, to
   move out of a package, or to use a declared file.
 - A package's `controller.json` cannot declare `input-file`, and no declaration may name the folder kind.
+
+## Commands
+
+A script file declares commands the user invokes from the command palette. The script reads each invocation as an
+event and acts on it. A key may be bound to a command too, which a later release delivers.
+
+```janet
+(declare-permissions {:id "dev.example.presenter" :name "Presenter"}
+  {:kind :pane-control}
+  {:kind :controller-commands
+   :commands [{:name :next-slide :title "Next Slide" :keys [:right :page-down]}
+              {:name :previous-slide :title "Previous Slide" :keys [:left :page-up]}]})
+```
+
+- `:controller-commands` is a power of its own, and it needs `:pane-control`. A declaration of the first without the
+  second is refused, and the error says to add pane control.
+- A command has a `:name`, a keyword, and a `:title`, a string. It may have `:keys`, a list of keywords. A string where a
+  keyword belongs, or a keyword where a string belongs, refuses the file. So does a name used twice, a key bound twice,
+  and an unknown key.
+- A declaration holds at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+  lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character.
+- A package's `controller.json` cannot declare commands, and the error says so. A program that talks to the socket
+  directly cannot either.
+- The approval sheet lists each command with its name, its title, and its keys. Under Trust This Identity, a signed version
+  that takes a key the approval does not hold asks again, and the sheet lists the new keys. A version that takes the same
+  keys, fewer keys, or the same key spelled another way runs with no sheet. Titles, names, and which command a key
+  triggers never ask again. Approving more keys folds them into the one approval.
+
+A key is one keyword. Its modifiers come first, in the order `cmd`, `ctrl`, `opt`, `shift`, each followed by a hyphen. A
+letter, a digit, and `- = . /` spell themselves, so `:cmd--` is Command-Minus and `:cmd-shift-g` is Command-Shift-G. Any
+other key has a name: `:space`, `:return`, `:enter`, `:tab`, `:escape`, `:delete`, `:forward-delete`, `:insert`, `:up`,
+`:down`, `:left`, `:right`, `:home`, `:end`, `:page-up`, `:page-down`, `:f1` to `:f20`, `:left-bracket`,
+`:right-bracket`, `:left-paren`, `:right-paren`, `:left-brace`, `:right-brace`, `:comma`, `:semicolon`, `:quote`,
+`:double-quote`, `:backtick`, `:tilde`, `:backslash`, `:pipe`, and `:hash`. The reader also takes `command`, `control`,
+`option`, and `alt` for a modifier, in any order, and a capital letter for Shift with the letter. Two spellings of one
+key are one key. The approval keeps the canonical spelling.
+
+The palette lists a controller's commands only when it opens from the content of a pane the controller owns, and that is
+not disconnected. A find field, a sheet, and any pane the controller does not own never list them. Each row shows the
+title the controller wrote, cleaned and cut as a tab's details are, with the word Controller on its right and the
+controller's name beside it. A search for the name finds the rows, and ranks them below a title match.
+
+### Reading the events
+
+`(uniterm/command-events)` returns a reader that starts from now, so make it before the user can invoke anything. It
+holds its own cursor, so two readers never take each other's events.
+
+- `(uniterm/next-command reader &opt timeout)` returns the next event as `{:name :next-slide :pane id :input :palette}`,
+  or nil when the timeout passes. The timeout is in milliseconds. With none, it waits for an event.
+- `(uniterm/each-command reader handlers &opt stop)` calls the handler for each event until it stops. The handlers are a
+  struct from a command name to a function of the event. An event with no handler is skipped. A handler key that names
+  no declared command raises `:bad-argument` before anything is read. The loop stops after a handler returns `:stop`,
+  and after the event the stop rule names. The rule is a command name, a tuple or array of names, or a function of the
+  event that returns true. It returns `:stopped`.
+- The app keeps the last 256 events of a run and drops the oldest. When events were dropped before the next one was read,
+  `next-command` raises a struct of `:kind :dropped` and `:dropped`, the count. The reader has already moved past the
+  drop, and holds the events that came after it, so the next call returns the next event and does not raise again.
+- `(uniterm/read-command-events cursor timeout)` is the raw read. It returns
+  `{:events [...] :cursor n :dropped n :commands [...]}`. A cursor of nil answers at once with the newest cursor and no
+  events. Any other cursor is one an earlier reply gave. The timeout is 0 to 30000 milliseconds. A reply holds at most 64
+  events, and its cursor moves only past those. Reading changes nothing, so a lost reply loses nothing. A cursor past the
+  newest event, or from another run, raises `:bad-argument`.
+- A read fails as `:ended` when the run ends, you revoke it, its source session ends, its source window closes, or the
+  script loses the power to declare commands. It fails at once, and returns no events.
+- Ctrl-C ends a script that waits in `next-command`, and tells the app to drop the read, so a connection that goes on,
+  such as a REPL, keeps its slot.
 
 ## Captures
 

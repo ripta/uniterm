@@ -332,7 +332,8 @@ enum {
     CALL_FIND = 15,
     CALL_CAPTURE = 16,
     CALL_READ_CAPTURE = 17,
-    CALL_DISCARD_CAPTURE = 18
+    CALL_DISCARD_CAPTURE = 18,
+    CALL_READ_COMMAND_EVENTS = 19
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1578,6 +1579,37 @@ static Janet cfun_discard_form(int32_t argc, Janet *argv) {
 }
 
 /*
+ * Reads the events of the commands this run declared. The cursor is nil, to ask for the newest
+ * position, or the one a reply gave. The timeout is a whole number of milliseconds, at most the
+ * longest wait. The app checks the rest, since the cursor means something only to the run's own
+ * buffer.
+ */
+static Janet cfun_read_command_events(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 2);
+
+    JanetBuffer *request = janet_buffer(32);
+    uint64_t timeout = checked_id(argv[1], "the timeout");
+
+    if (timeout > UNITERM_JANET_MAX_COMMAND_WAIT_MS) {
+        janet_panicf("the timeout is at most %d milliseconds", UNITERM_JANET_MAX_COMMAND_WAIT_MS);
+    }
+
+    put_u16(request, CALL_READ_COMMAND_EVENTS);
+
+    if (janet_checktype(argv[0], JANET_NIL)) {
+        put_u8(request, 0);
+        put_id(request, 0);
+    } else {
+        put_u8(request, 1);
+        put_id(request, checked_id(argv[0], "the cursor"));
+    }
+
+    put_u32(request, (uint32_t)timeout);
+
+    return invoke_call(request, 1);
+}
+
+/*
  * A capture takes a place and one option, :of, which is :tab, the default, :pane, or :full-page. The
  * app checks which place each one needs. The reply is held until the image is ready, so the call
  * returns a struct with the handle the image is read under.
@@ -2162,6 +2194,18 @@ static const JanetReg uniterm_cfuns[] = {
      "discarded. The wait has no deadline. A failure raises a struct of :kind and :message, where "
      ":kind is :ended when the form ended before the user answered it, or :not-found for a handle "
      "that is not open."},
+    {"read-command-events", cfun_read_command_events,
+     "(uniterm/read-command-events cursor timeout)\n\nReads the events of the commands this "
+     "script declared, and returns {:events [...] :cursor n :dropped n :commands [...]}. The cursor "
+     "is nil, which answers at once with the newest position and no events, or the :cursor of an "
+     "earlier reply. The timeout is the most milliseconds to wait for an event, from 0 to 30000. "
+     "Each event is {:name \"next-slide\" :pane id :input \"palette\"}, and :commands holds "
+     "the names the script declared. The read only looks, so a reply that is lost loses nothing. "
+     ":dropped counts the events the buffer of 256 dropped before the ones returned. A cursor past "
+     "the newest event, or from before this run, raises :bad-argument. A failure raises a struct "
+     "of :kind and :message, where :kind is :ended when the run ended, was revoked, or lost its "
+     "power to declare commands. Most scripts use uniterm/command-events and "
+     "uniterm/next-command instead."},
     {"discard-form", cfun_discard_form,
      "(uniterm/discard-form form)\n\nFrees a form's handle. A form still open closes as ended, "
      "and a wait on it fails as :ended."},
@@ -2206,7 +2250,8 @@ static const JanetReg uniterm_cfuns[] = {
  * that sees only the core environment and `ask`, and its public bindings join the module.
  */
 static const char *const helper_names[] = {"ask-confirm", "ask-text",  "ask-choose",
-                                           "ask-number",  "ask-color", "ask-file"};
+                                           "ask-number",  "ask-color", "ask-file",
+                                           "command-events", "next-command", "each-command"};
 
 static const char helper_source[] =
     "(defn- answer-of [result]\n"
@@ -2273,7 +2318,70 @@ static const char helper_source[] =
     "path, or nil when the user cancelled or closed the form.\""
     "\n"
     "  [prompt &named mode types]\n"
-    "  (question prompt :file {:mode mode :types types}))\n";
+    "  (question prompt :file {:mode mode :types types}))\n"
+    "\n"
+    "(def- longest-command-wait 30000)\n"
+    "\n"
+    "(defn- command-failure [kind message & more]\n"
+    "  (error (struct :kind kind :message message ;more)))\n"
+    "\n"
+    "(defn- command-millis-left [limit]\n"
+    "  (math/ceil (* 1000 (- limit (os/clock)))))\n"
+    "\n"
+    "(defn- fetch-commands [reader timeout]\n"
+    "  (def reply (read-command-events (reader :cursor) timeout))\n"
+    "  (when (nil? reply) (command-failure :interrupted \"the wait was interrupted\"))\n"
+    "  (put reader :cursor (reply :cursor))\n"
+    "  (each raw (reply :events)\n"
+    "    (array/push (reader :queue)\n"
+    "                {:name (keyword (raw :name)) :pane (raw :pane) :input (keyword (raw :input))}))\n"
+    "  (def dropped (reply :dropped))\n"
+    "  (when (> dropped 0)\n"
+    "    (command-failure :dropped\n"
+    "                     (string dropped \" command events were dropped before they were read\")\n"
+    "                     :dropped dropped)))\n"
+    "\n"
+    "(defn command-events\n"
+    "  \"(uniterm/command-events)\\n\\nReturns a reader for the events of the commands this script declared. The reader starts from now, so make it before the user can invoke a command. It holds its own cursor, so two readers never take each other's events. A script that declares no commands gets an error.\"\n"
+    "  []\n"
+    "  (def head (read-command-events nil 0))\n"
+    "  @{:cursor (head :cursor) :queue @[] :commands (tuple ;(map keyword (head :commands)))})\n"
+    "\n"
+    "(defn next-command\n"
+    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
+    "  [reader &opt timeout]\n"
+    "  (def queue (reader :queue))\n"
+    "  (def limit (when timeout (+ (os/clock) (/ timeout 1000))))\n"
+    "  (var found nil)\n"
+    "  (var done false)\n"
+    "  (while (not done)\n"
+    "    (if (empty? queue)\n"
+    "      (let [left (if limit (max 0 (command-millis-left limit)) longest-command-wait)]\n"
+    "        (fetch-commands reader (min longest-command-wait left))\n"
+    "        (when (and (empty? queue) limit (<= left 0)) (set done true)))\n"
+    "      (do (set found (queue 0)) (array/remove queue 0) (set done true))))\n"
+    "  found)\n"
+    "\n"
+    "(defn- should-stop [stop event]\n"
+    "  (cond\n"
+    "    (nil? stop) false\n"
+    "    (function? stop) (stop event)\n"
+    "    (keyword? stop) (= stop (event :name))\n"
+    "    (find |(= $ (event :name)) stop)))\n"
+    "\n"
+    "(defn each-command\n"
+    "  \"(uniterm/each-command reader handlers &opt stop)\\n\\nCalls the handler for each event, in order, and does not return until it stops. The handlers are a struct or table from a command name to a function of the event, such as {:next-slide next :previous-slide previous}. An event with no handler is skipped. A handler key that names no command the script declared raises a :bad-argument failure before anything is read. It stops after a handler returns :stop, and after the event the stop rule names. The rule is a command name, a tuple or array of names, or a function of the event that returns true, and with none it never stops. It returns :stopped. Dropped events raise as next-command does.\"\n"
+    "  [reader handlers &opt stop]\n"
+    "  (each name (keys handlers)\n"
+    "    (unless (find |(= $ name) (reader :commands))\n"
+    "      (command-failure :bad-argument (string \"no command named \" name \" is declared\") :command name)))\n"
+    "  (var outcome nil)\n"
+    "  (while (nil? outcome)\n"
+    "    (def event (next-command reader))\n"
+    "    (def handler (get handlers (event :name)))\n"
+    "    (def returned (when handler (handler event)))\n"
+    "    (when (or (= returned :stop) (should-stop stop event)) (set outcome :stopped)))\n"
+    "  outcome)\n";
 
 const char *uniterm_janet_module_function(size_t index) {
     size_t cfuns = sizeof(uniterm_cfuns) / sizeof(uniterm_cfuns[0]) - 1;
@@ -2304,6 +2412,8 @@ static void register_helpers(JanetTable *env, JanetTable *module) {
     scope->proto = env;
     janet_table_put(scope, janet_csymbolv("ask"),
                     janet_table_get(module, janet_csymbolv("ask")));
+    janet_table_put(scope, janet_csymbolv("read-command-events"),
+                    janet_table_get(module, janet_csymbolv("read-command-events")));
 
     if (helper_gc_stress) janet_collect();
 

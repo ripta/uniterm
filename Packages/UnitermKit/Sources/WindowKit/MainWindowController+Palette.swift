@@ -33,6 +33,10 @@ extension MainWindowController {
     let palette = contentController.commandPalette
 
     paletteTarget = paneArea.focusedPane
+    paletteOpenedFromContent =
+      paneArea.applet(for: paneArea.focusedPane).map {
+        PaletteFocus.isContent(window.firstResponder, of: $0.view)
+      } ?? false
     recordFocusedTab()
     palette.reset()
     palette.setActive(true)
@@ -58,6 +62,7 @@ extension MainWindowController {
     let holdsKeyboard = Self.holdsKeyboard(palette, in: window)
 
     paletteTarget = nil
+    paletteOpenedFromContent = false
 
     if holdsKeyboard {
       window.makeFirstResponder(nil)
@@ -107,6 +112,46 @@ extension MainWindowController {
     let current = paletteCandidates(target: target).map(\.entry)
 
     palette.updateEntriesInPlace(PaletteListing.updatedInPlace(palette.entries, from: current))
+    dropStaleControllerRows()
+  }
+
+  /// Removes the rows of controller commands that are not live now, and no other row. A controller
+  /// that ended while the palette showed leaves no row to choose. Nothing new is listed, so the
+  /// list never moves under the pointer.
+  func dropStaleControllerRows() {
+    guard let target = paletteTarget else { return }
+
+    let palette = contentController.commandPalette
+    let live = Set(controllerCandidates(target: target, startingAt: 0).map(\.entry.id))
+    let kept = palette.entries.filter { $0.kind != .controller || live.contains($0.id) }
+
+    guard kept.count != palette.entries.count else { return }
+
+    palette.updateEntriesInPlace(kept)
+  }
+
+  /// The rows for the commands of the controller that owns the target pane. They list only when
+  /// the palette opened from the content of a member pane that is not disconnected. The owner is
+  /// the innermost group's, so a pane of a nested group never lists an outer controller's commands.
+  /// The rows hold the controller's own words, neutralized and bounded as a tab's details are, and
+  /// each names the controller as pane chrome does. Asking the host reads a table, so a controller
+  /// that stalled or crashed never delays the palette.
+  private func controllerCandidates(target: NodeID, startingAt start: Int) -> [PaletteCandidate] {
+    guard paletteOpenedFromContent, let owner = owner(of: target), owner.kind == .connection,
+      control(of: target).access == .remoteControlled, let authority = controllerAuthority
+    else { return [] }
+
+    let named = PaletteText.neutralized(controllerName(owner))
+
+    return authority.controllerCommands(of: owner.id).enumerated().map { index, command in
+      let title = PaletteText.neutralized(command.title)
+      let entry = PaletteEntry(
+        id: .controllerCommand(owner: owner, name: command.name), kind: .controller,
+        title: title.isEmpty ? command.name : title, symbolName: PaletteEntry.commandSymbol,
+        detail: named.isEmpty ? nil : named, isEnabled: true)
+
+      return PaletteCandidate(entry: entry, recencyRank: nil, order: start + index)
+    }
   }
 
   /// Every tab and every command the palette can list, in their natural order, before any query
@@ -115,6 +160,8 @@ extension MainWindowController {
     let context = CommandContext(controller: self, pane: target)
     var candidates = tabCandidates(target: target)
     let focusedTypeID = paneArea.applet(for: target)?.typeID
+
+    candidates += controllerCandidates(target: target, startingAt: candidates.count)
 
     for command in commands.commands where command.listedInPalette {
       var appletName: String?
@@ -290,6 +337,9 @@ extension MainWindowController {
     case .tab(let pane, let tab):
       chooseTab(pane: pane, tab: tab, title: entry.title)
 
+    case .controllerCommand(let owner, let name):
+      chooseControllerCommand(owner: owner, name: name, title: entry.title)
+
     case .revoke(let pane, let owner):
       guard canRevokeController(owner: owner, of: pane) else {
         updateCommandPaletteInPlace()
@@ -316,6 +366,44 @@ extension MainWindowController {
     case .filterKeyword, .filter, .notice:
       break
     }
+  }
+
+  /// Records that the user chose a controller's command, once the command is checked to stand. A
+  /// command whose controller ended, was revoked, or lost the pane records nothing. The palette
+  /// stays up, loses the row, and says so. Recording never waits on the controller.
+  private func chooseControllerCommand(owner: GroupOwner, name: String, title: String) {
+    guard let target = paletteTarget else { return }
+
+    guard controllerCommandStands(owner: owner, name: name, in: target) else {
+      dropStaleControllerRows()
+
+      return postControllerCommandGone(title)
+    }
+
+    let pane = placeIdentities.pane(target, in: scriptWindowID)
+
+    hideCommandPalette(restoringFocus: true)
+
+    let recorded =
+      controllerAuthority?.recordCommandEvent(
+        connection: owner.id, command: name, pane: pane, input: .palette) ?? false
+
+    if !recorded { postControllerCommandGone(title) }
+  }
+
+  private func controllerCommandStands(owner: GroupOwner, name: String, in pane: NodeID) -> Bool {
+    guard paletteOpenedFromContent, self.owner(of: pane) == owner,
+      control(of: pane).access == .remoteControlled
+    else { return false }
+
+    return controllerAuthority?.controllerCommands(of: owner.id).contains { $0.name == name }
+      ?? false
+  }
+
+  private func postControllerCommandGone(_ title: String) {
+    statusCenter.post(
+      level: .warning,
+      text: "\u{201C}\(title)\u{201D} belongs to a controller that has ended. Nothing was sent.")
   }
 
   /// Focuses the pane and selects the tab, both by ID. A tab that is gone, or that the applet

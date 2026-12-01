@@ -1,4 +1,5 @@
 import AppletKit
+import ControllerPackage
 import LayoutKit
 import PaneModel
 import ScriptHost
@@ -37,6 +38,18 @@ public protocol ControllerAuthority: AnyObject {
   /// Continues the REPL helper behind the connection.
   func resumeController(_ id: UInt64)
 
+  /// The commands the connection's live run declared, in declaration order. A run that ended, was
+  /// revoked, or lost the power has none, so a window never lists a command of a controller that
+  /// is gone.
+  func controllerCommands(of connection: UInt64) -> [DeclaredCommand]
+
+  /// Records that the user invoked a command of the connection's run from `pane`, an identity the
+  /// window names the pane by. It records nothing and returns false when the run no longer stands
+  /// or never declared the command.
+  func recordCommandEvent(
+    connection: UInt64, command: String, pane: String, input: CommandInput
+  ) -> Bool
+
   /// True when the connection's live controller run may start this program as a driver in a pane
   /// of a group it owns, without asking. It may look at the disk, so it never blocks the main
   /// actor.
@@ -46,6 +59,12 @@ public protocol ControllerAuthority: AnyObject {
 }
 
 extension ControllerAuthority {
+  func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { [] }
+
+  func recordCommandEvent(
+    connection: UInt64, command: String, pane: String, input: CommandInput
+  ) -> Bool { false }
+
   func controllerOriginLine(_ id: UInt64) -> String? { nil }
   func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? { nil }
   func controllerProcessState(_ id: UInt64) -> ControllerProcessState { .other(stopped: false) }

@@ -49,6 +49,10 @@ final class ControllerPolicyFuzzTests: XCTestCase {
               try HostLaunchScope(
                 executable: "/bin/echo", directory: "/tmp", environmentKeys: ["K"])),
             .pathRead(try ReadScope(directories: ["/tmp/a", "/tmp/b"])),
+            .controllerCommands(
+              ControllerCommandSet(approvedKeys: [
+                try ControllerKey(spelling: "right"), try ControllerKey(spelling: "cmd-shift-g"),
+              ])),
           ], approved: "2026-11-11T10:00:00Z", versionOf: "dev.uniterm.fixture.fuzz"),
         ControllerPolicy(
           selector: .identity(

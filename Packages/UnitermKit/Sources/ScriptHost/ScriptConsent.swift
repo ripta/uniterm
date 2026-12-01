@@ -227,6 +227,26 @@ extension ScriptHost {
     inputFolderScope(in: permissions)?.folder
   }
 
+  /// The uncovered permissions with each commands permission cut to the keys the approval does not
+  /// hold, so the sheet lists the new keys and not every key the controller takes. A permission
+  /// that holds no key the approval lacks stays whole, since the approval lacks the kind itself.
+  static func narrowedToNewKeys(
+    _ uncovered: [ControllerPermission], held: Set<ControllerPermission>
+  ) -> [ControllerPermission] {
+    uncovered.map { permission in
+      guard let set = permission.commandSet else { return permission }
+
+      let known = held.filter { $0.edition == permission.edition }.compactMap(\.commandSet)
+        .reduce(into: Set<ControllerKey>()) { $0.formUnion($1.keys) }
+      let new = set.keys.subtracting(known)
+
+      guard !new.isEmpty, !known.isEmpty else { return permission }
+
+      return ControllerPermission(
+        .controllerCommands(ControllerCommandSet(approvedKeys: new)), edition: permission.edition)
+    }
+  }
+
   /// Puts a verified run before the user. A review of the same version and powers that already
   /// waits takes the run too, so a run started again joins the first question.
   func queueReview(_ waiting: WaitingAdmission, trust: TrustLookup) {
@@ -248,7 +268,9 @@ extension ScriptHost {
       lastReviewID += 1
 
       let nearest = trust.nearest
-      let uncovered = nearest == nil ? nil : trust.nearestUncovered
+      let uncovered = nearest.map {
+        Self.narrowedToNewKeys(trust.nearestUncovered, held: $0.scopes)
+      }
 
       controllerReviews.append(
         ControllerReview(
@@ -332,7 +354,9 @@ extension ScriptHost {
       let asksOnly = sessions[first.connection]?.kind == .questionOnly
       let standing =
         choice == .allowOnce && !asksOnly
-        ? waiting.requested.filter { $0.capabilityName != nil || $0.isInputFolder }
+        ? waiting.requested.filter {
+          $0.capabilityName != nil || $0.isInputFolder || $0.commandSet != nil
+        }
         : waiting.requested
 
       admitRun(waiting, approval: choice == .allowOnce ? .once : .session, standing: standing)
@@ -758,7 +782,7 @@ extension ScriptHost {
   }
 
   /// The run a connection is bound to, while its authority holds.
-  private func liveRun(_ id: UInt64) -> ControllerRun? {
+  func liveRun(_ id: UInt64) -> ControllerRun? {
     guard let run = controllerRuns[id], !isRevoked(id),
       let connection = listener.findConnection(id), !connection.isClosed,
       connection.peerGenerationHolds, run.generation == connection.peer.token?.pidVersion
@@ -794,6 +818,7 @@ extension ScriptHost {
     case .clipboardWrite: return .clipboardWrite
     case .paneControl: return .paneControl
     case .askUser: return .askUser
+    case .controllerCommands: return nil
     }
   }
 
@@ -813,6 +838,8 @@ extension ScriptHost {
 
       return .refused(.failure(.refused, "uniterm has not admitted this \(subject) yet."))
     }
+
+    if call.kind.power == .controllerCommands { return commandPowerCheck(call, on: connection) }
 
     let power = Self.power(for: call)
 
@@ -850,6 +877,39 @@ extension ScriptHost {
     guard once.contains(power) || run.standing.contains(power) else { return .needsApproval(power) }
 
     return checkExtraPower(call, on: connection, run: run, once: once)
+  }
+
+  /// Checks the power to declare commands. A run holds it when it declared a command-declaring
+  /// permission and the review gave it, whichever kind declares. It is never asked about on use,
+  /// since the review that admitted the run was the question.
+  private func commandPowerCheck(_ call: ScriptCall, on connection: ScriptConnection) -> PowerCheck
+  {
+    guard let run = controllerRuns[connection.id] else {
+      return .refused(
+        .failure(
+          .refused,
+          "Only a script file that declares controller-commands, and that you approved, can read "
+            + "command events."))
+    }
+
+    guard run.generation == connection.peer.token?.pidVersion, connection.peerGenerationHolds
+    else {
+      return .refused(.failure(.refused, "This controller run has ended."))
+    }
+
+    guard CommandDeclarers.current.holdsPower(run.scopes) else {
+      return .refused(
+        .failure(
+          .refused,
+          "This script did not declare controller-commands in its (declare-permissions ...) form, "
+            + "so it cannot read command events."))
+    }
+
+    guard CommandDeclarers.current.holdsPower(run.standing) else {
+      return .refused(.failure(.refused, Self.commandPowerEndedText))
+    }
+
+    return .allowed
   }
 
   /// The power a command or layout needs beyond control of panes, such as a browser's. A power the

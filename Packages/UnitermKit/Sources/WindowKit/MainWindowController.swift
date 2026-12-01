@@ -75,6 +75,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   var isPaletteVisible: Bool { paletteTarget != nil }
 
+  /// True when keyboard focus was in the content of the target pane as the palette opened, and not
+  /// in a field such as the find bar. A controller's commands list only then, since a find field
+  /// or a sheet keeps what its user types. The palette moves focus out of the pane as it opens, so
+  /// the fact is read before that and fixed until the palette hides.
+  var paletteOpenedFromContent = false
+
   /// The access mode of each pane. The window holds it, never an applet.
   var paneControls = PaneControlTable()
 

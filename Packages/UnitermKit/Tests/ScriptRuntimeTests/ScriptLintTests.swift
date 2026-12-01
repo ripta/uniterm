@@ -508,6 +508,40 @@ final class ScriptLintTests: XCTestCase {
     XCTAssertTrue(idle[0].message.contains("ask-user"))
   }
 
+  // MARK: Commands
+
+  /// Catches a command helper that counts as no use. Each helper and the raw read need
+  /// controller-commands. A file that calls one without declaring it is reported, and a declared
+  /// controller-commands that no call uses is reported unused.
+  func testTheCommandFunctionsCountAsUsingControllerCommands() {
+    let declared =
+      "(declare-permissions {:kind :pane-control} {:kind :controller-commands :commands "
+      + "[{:name :next :title \"Next\"}]})\n(import uniterm)\n"
+
+    for call in [
+      "(uniterm/command-events)", "(uniterm/next-command nil)", "(uniterm/each-command nil {})",
+      "(uniterm/read-command-events nil 0)",
+    ] {
+      let found = findings(declared + "(uniterm/open-pane :terminal :own-window)\n" + call)
+
+      XCTAssertEqual(summary(found), [], call)
+
+      let undeclared = findings(
+        "(declare-permissions {:kind :pane-control})\n(import uniterm)\n" + call)
+
+      XCTAssertTrue(
+        undeclared.contains {
+          $0.kind == .undeclaredPower && $0.message.contains("controller-commands")
+        },
+        "\(call): \(summary(undeclared))")
+    }
+
+    let idle = findings(declared + "(uniterm/open-pane :terminal :own-window)\n")
+
+    XCTAssertTrue(
+      idle.contains { $0.kind == .unusedPower && $0.message.contains("controller-commands") })
+  }
+
   // MARK: The input file
 
   /// Catches an input function that counts as no use. A call to either counts as a use of

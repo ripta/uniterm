@@ -583,13 +583,30 @@ final class ScriptSession: @unchecked Sendable {
       try socket.send(ScriptHelperMessage.request(id: id, call: call).frame())
 
       var waited: UInt64?
+      var interruptible = false
 
-      if case .waitForm(let form) = call { waited = form }
+      switch call {
+      case .waitForm(let form):
+        waited = form
+        interruptible = true
 
-      let message = try awaitReply(id: id, interruptible: waited != nil)
+      case .readCommandEvents:
+        interruptible = true
 
-      if message == nil, let form = waited {
-        try discardAfterInterrupt(form: form, waitID: id)
+      default:
+        break
+      }
+
+      let message = try awaitReply(id: id, interruptible: interruptible)
+
+      if message == nil {
+        if let form = waited {
+          try abandonWait(sending: .discardForm(form: form), waitID: id)
+        } else if case .readCommandEvents = call {
+          // The read holds one of the connection's in-flight slots until the host answers it, and
+          // a connection that goes on, such as a REPL, would run out of them.
+          try abandonWait(sending: .cancelCommandEvents, waitID: id)
+        }
 
         throw ScriptSessionError.interrupted
       }
@@ -636,10 +653,11 @@ final class ScriptSession: @unchecked Sendable {
     }
   }
 
-  /// An interrupt reached a wait for `form`. It sends `discard-form` for the form, which fails the
-  /// wait as ended, and reads both replies by their IDs, in either order. A user's answer that came
-  /// at the same moment is dropped with the wait's reply, since the script is stopping.
-  private func discardAfterInterrupt(form: UInt64, waitID: UInt32) throws {
+  /// An interrupt reached a wait. It sends the call that fails the wait as ended, `discard-form`
+  /// for a form and a cancel for a read of command events, and reads both replies by their IDs, in
+  /// either order. A user's answer that came at the same moment is dropped with the wait's reply,
+  /// since the script is stopping.
+  private func abandonWait(sending call: ScriptCall, waitID: UInt32) throws {
     let discardID = nextRequest
     nextRequest &+= 1
 
@@ -647,8 +665,7 @@ final class ScriptSession: @unchecked Sendable {
     outstanding.insert(discardID)
     mailbox.unlock()
 
-    try socket.send(
-      ScriptHelperMessage.request(id: discardID, call: .discardForm(form: form)).frame())
+    try socket.send(ScriptHelperMessage.request(id: discardID, call: call).frame())
 
     mailbox.lock()
     defer { mailbox.unlock() }

@@ -74,6 +74,10 @@ final class ScriptCodecTests: XCTestCase {
       .readCapture(handle: "h1", offset: 0),
       .readCapture(handle: String(repeating: "h", count: ScriptCall.maxHandleBytes), offset: top),
       .discardCapture(handle: "h7"),
+      .readCommandEvents(cursor: nil, timeoutMilliseconds: 0),
+      .readCommandEvents(cursor: 0, timeoutMilliseconds: 1),
+      .readCommandEvents(cursor: top, timeoutMilliseconds: ScriptCall.maxCommandEventWait),
+      .cancelCommandEvents,
     ]
   }()
 
