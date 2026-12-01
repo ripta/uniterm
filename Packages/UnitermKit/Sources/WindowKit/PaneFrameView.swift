@@ -266,6 +266,28 @@ final class PaneFrameView: NSView {
 
   static let execStripHeight: CGFloat = 28
 
+  /// The host's banner across the pane's top, for a file the user chose that did not load. It sits
+  /// above the applet, which it pushes down. It is never saved with the pane.
+  let loadFailureStrip = NSView()
+  private let loadFailureIcon = NSImageView()
+  let loadFailureLabel = NSTextField(labelWithString: "")
+  let loadFailureKept = NSTextField(labelWithString: "")
+  let loadFailureChoose = NSButton(title: "Choose Another\u{2026}", target: nil, action: nil)
+  let loadFailureDismiss = NSButton(title: "", target: nil, action: nil)
+
+  static let loadFailureHeight: CGFloat = 52
+  static let loadFailureHeightWithoutKept: CGFloat = 34
+
+  /// The failure the banner shows, or nil while it is hidden. Setting a new one replaces the old.
+  var loadFailure: LoadFailureNotice? {
+    didSet {
+      if loadFailure != oldValue { refreshLoadFailure(announce: loadFailure != nil) }
+    }
+  }
+
+  /// Runs when the user presses Choose Another.
+  var onChooseAnother: (() -> Void)?
+
   /// The host's pending-capture pill, a sibling above the applet view. A capture draws the applet's
   /// own views, so the pill is never in the image. Its Cancel never takes the keyboard focus.
   let capturePill = NSView()
@@ -374,6 +396,8 @@ final class PaneFrameView: NSView {
     execStrip.addSubview(execButton)
     addSubview(execStrip)
 
+    configureLoadFailureStrip()
+
     capturePill.wantsLayer = true
     capturePill.layer?.cornerRadius = 6
     capturePill.isHidden = true
@@ -426,7 +450,17 @@ final class PaneFrameView: NSView {
       frame.size.height = max(0, frame.height - Self.execStripHeight)
     }
 
+    let banner = loadFailureStripHeight
+    frame.origin.y += min(banner, frame.height)
+    frame.size.height = max(0, frame.height - banner)
+
     return frame
+  }
+
+  private var loadFailureStripHeight: CGFloat {
+    guard let loadFailure else { return 0 }
+
+    return loadFailure.keptName == nil ? Self.loadFailureHeightWithoutKept : Self.loadFailureHeight
   }
 
   /// The applet's frame for a pane with these bounds: the bounds less the gutter on every side.
@@ -443,6 +477,7 @@ final class PaneFrameView: NSView {
     applet.view.frame = innerFrame
     layoutBadges()
     layoutExecStrip()
+    layoutLoadFailureStrip()
     layoutCapturePill()
     reportBadgeReach()
   }
@@ -467,6 +502,122 @@ final class PaneFrameView: NSView {
 
     reportedBadgeReach = reach
     applet.hostBadgeReachDidChange(reach)
+  }
+
+  private func configureLoadFailureStrip() {
+    loadFailureStrip.wantsLayer = true
+    loadFailureStrip.isHidden = true
+    loadFailureStrip.setAccessibilityElement(true)
+    loadFailureStrip.setAccessibilityRole(.group)
+    loadFailureStrip.setAccessibilityLabel("File did not open")
+    loadFailureStrip.setAccessibilityIdentifier("pane-load-failure-\(paneID)")
+
+    loadFailureIcon.image = NSImage(
+      systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)
+    loadFailureIcon.setAccessibilityElement(false)
+
+    loadFailureLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+    loadFailureLabel.lineBreakMode = .byTruncatingTail
+    loadFailureLabel.setAccessibilityIdentifier("pane-load-failure-text-\(paneID)")
+
+    loadFailureKept.font = .systemFont(ofSize: 11)
+    loadFailureKept.lineBreakMode = .byTruncatingTail
+    loadFailureKept.setAccessibilityIdentifier("pane-load-failure-kept-\(paneID)")
+
+    loadFailureChoose.controlSize = .small
+    loadFailureChoose.bezelStyle = .push
+    loadFailureChoose.target = self
+    loadFailureChoose.action = #selector(chooseAnotherAfterFailure)
+    loadFailureChoose.setAccessibilityIdentifier("pane-load-failure-choose-\(paneID)")
+
+    loadFailureDismiss.isBordered = false
+    loadFailureDismiss.image = NSImage(
+      systemSymbolName: "xmark", accessibilityDescription: "Dismiss")
+    loadFailureDismiss.imagePosition = .imageOnly
+    loadFailureDismiss.target = self
+    loadFailureDismiss.action = #selector(dismissLoadFailure)
+    loadFailureDismiss.setAccessibilityLabel("Dismiss")
+    loadFailureDismiss.setAccessibilityIdentifier("pane-load-failure-dismiss-\(paneID)")
+
+    for view in [
+      loadFailureIcon, loadFailureLabel, loadFailureKept, loadFailureChoose, loadFailureDismiss,
+    ] {
+      loadFailureStrip.addSubview(view)
+    }
+
+    addSubview(loadFailureStrip)
+  }
+
+  private func layoutLoadFailureStrip() {
+    let inner = Self.appletFrame(in: bounds)
+    let height = min(inner.height, loadFailureStripHeight)
+
+    loadFailureStrip.frame = NSRect(
+      x: inner.minX, y: inner.minY, width: inner.width, height: height)
+
+    let width = loadFailureStrip.bounds.width
+    let dismiss: CGFloat = 22
+    let choose = min(width / 3, 130)
+    let textX: CGFloat = 32
+    let textWidth = max(0, width - textX - dismiss - choose - 24)
+    let hasKept = loadFailure?.keptName != nil
+
+    loadFailureIcon.frame = NSRect(x: 8, y: (height - 16) / 2, width: 18, height: 16)
+    loadFailureDismiss.frame = NSRect(
+      x: width - dismiss - 6, y: (height - dismiss) / 2, width: dismiss, height: dismiss)
+    loadFailureChoose.frame = NSRect(
+      x: width - dismiss - choose - 14, y: (height - 22) / 2, width: choose, height: 22)
+    // The strip is not flipped, so its y axis runs up. Offsets below are measured from its top.
+    loadFailureLabel.frame = NSRect(
+      x: textX, y: height - (hasKept ? 8 : 9) - 16, width: textWidth, height: 16)
+    loadFailureKept.frame = NSRect(x: textX, y: height - 28 - 15, width: textWidth, height: 15)
+  }
+
+  private func refreshLoadFailure(announce: Bool) {
+    guard let notice = loadFailure else {
+      loadFailureStrip.isHidden = true
+      applet.view.frame = innerFrame
+      layoutLoadFailureStrip()
+      layoutCapturePill()
+      return
+    }
+
+    loadFailureStrip.isHidden = false
+    loadFailureLabel.stringValue = notice.text
+    loadFailureLabel.toolTip = notice.text
+    loadFailureKept.stringValue = notice.keptLine ?? ""
+    loadFailureKept.isHidden = notice.keptLine == nil
+    loadFailureStrip.setAccessibilityValue(
+      [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "))
+    paintLoadFailure()
+    applet.view.frame = innerFrame
+    layoutLoadFailureStrip()
+    layoutCapturePill()
+
+    if announce {
+      NSAccessibility.post(
+        element: loadFailureStrip, notification: .announcementRequested,
+        userInfo: [
+          .announcement: [notice.text, notice.keptLine].compactMap { $0 }.joined(separator: " "),
+          .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        ])
+    }
+  }
+
+  private func paintLoadFailure() {
+    loadFailureStrip.layer?.backgroundColor = palette[.surface0].cgColor
+    loadFailureIcon.contentTintColor = palette[.yellow].nsColor
+    loadFailureLabel.textColor = palette[.text].nsColor
+    loadFailureKept.textColor = palette[.subtext1].nsColor
+    loadFailureDismiss.contentTintColor = palette[.subtext1].nsColor
+  }
+
+  @objc private func chooseAnotherAfterFailure() {
+    onChooseAnother?()
+  }
+
+  @objc private func dismissLoadFailure() {
+    loadFailure = nil
   }
 
   private func layoutExecStrip() {
@@ -740,6 +891,7 @@ final class PaneFrameView: NSView {
     refreshAskingBadge()
     syncMarkerViews()
     refreshExecStrip()
+    paintLoadFailure()
     refreshCapturePill()
   }
 

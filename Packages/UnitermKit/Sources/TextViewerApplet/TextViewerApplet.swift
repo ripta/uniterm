@@ -52,6 +52,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   public let openPicker: OpenPicker
   public let sourceSwap = SourceSwap()
 
+  public var shownSourceName: String? {
+    record.path.map { ($0 as NSString).lastPathComponent }
+  }
+
   private static let untitled = "Text viewer"
 
   let content: TextViewerView

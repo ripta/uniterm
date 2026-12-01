@@ -350,6 +350,32 @@ final class CommandPaletteTests: XCTestCase {
     XCTAssertEqual(palette.selection, above.id)
   }
 
+  /// Catches Up on the first row stopping there, and Down on the last row stopping there. Both
+  /// wrap to the other end, and a row that cannot run is skipped on the way.
+  func testUpOnTheFirstRowWrapsToTheLastAndDownOnTheLastWrapsToTheFirst() throws {
+    try applet(controller.focusedPane).canOpenTab = false
+    controller.showCommandPalette()
+
+    let selectable = palette.entries.filter(\.isSelectable).map(\.id)
+    let first = try XCTUnwrap(selectable.first)
+    let last = try XCTUnwrap(selectable.last)
+
+    XCTAssertGreaterThan(selectable.count, 1)
+    XCTAssertTrue(palette.entries.contains { !$0.isSelectable })
+
+    for _ in selectable where palette.selection != last {
+      press(#selector(NSResponder.moveDown(_:)))
+    }
+
+    XCTAssertEqual(palette.selection, last)
+
+    press(#selector(NSResponder.moveDown(_:)))
+    XCTAssertEqual(palette.selection, first)
+
+    press(#selector(NSResponder.moveUp(_:)))
+    XCTAssertEqual(palette.selection, last)
+  }
+
   /// Catches an Escape that has nowhere defined to go once the prior pane closed.
   func testEscapeAfterThePriorPaneClosedFocusesTheRemainingPane() throws {
     controller.openPane(.terminalShell, axis: .row)

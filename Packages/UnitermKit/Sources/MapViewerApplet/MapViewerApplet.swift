@@ -43,6 +43,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   public let openPicker: OpenPicker
   public let sourceSwap = SourceSwap()
 
+  public var shownSourceName: String? {
+    guard fileFailure == nil else { return nil }
+
+    return record.path.map { ($0 as NSString).lastPathComponent }
+  }
+
   private static let untitled = "Map"
   private static let limits = GeoJSONLimits()
 

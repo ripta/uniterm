@@ -36,6 +36,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   public let openPicker: OpenPicker
   public let sourceSwap = SourceSwap()
 
+  public var shownSourceName: String? { fileName }
+
   private static let untitled = "Data viewer"
 
   /// The table on screen. It is the pane's own, or the new file's once that has shown its first

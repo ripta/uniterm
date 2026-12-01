@@ -443,17 +443,19 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     guard !enabled.isEmpty else { return }
 
     let current = enabled.firstIndex { $0.id == selection } ?? (step > 0 ? -1 : enabled.count)
-    let next = min(max(current + step, 0), enabled.count - 1)
+    let next = (current + step + enabled.count) % enabled.count
 
     select(enabled[next].id)
   }
 
   /// Selects the first row that can run beyond `row` in the direction of `step`. With none on that
-  /// side, nothing is selected, as Down on the last row moves nowhere.
+  /// side, the selection wraps to the first or last row that can run, as it does from a row.
   private func moveSelection(from row: Int, by step: Int) {
     let beyond = step > 0 ? Array(entries[(row + 1)...]) : Array(entries[..<row].reversed())
+    let wrapped = step > 0 ? entries : entries.reversed()
 
-    guard let next = beyond.first(where: \.isSelectable) else { return }
+    guard let next = beyond.first(where: \.isSelectable) ?? wrapped.first(where: \.isSelectable)
+    else { return }
 
     select(next.id)
   }

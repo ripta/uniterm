@@ -1,0 +1,194 @@
+import AppKit
+import AppletKit
+import PaneModel
+import XCTest
+
+@testable import WindowKit
+
+private struct NoUsableSize: LocalizedError {
+  var errorDescription: String? { "This PNG image has no usable size." }
+}
+
+/// The banner a pane raises when a file the user chose does not load. Each test drives a fixture
+/// applet through the same swap a viewer uses, and reads what the window shows for the pane.
+@MainActor
+final class LoadFailureBannerTests: XCTestCase {
+  private let bad = URL(fileURLWithPath: "/tmp/broken.png")
+  private let good = URL(fileURLWithPath: "/tmp/other.png")
+
+  private func rig() throws -> (WindowFixture, FakeApplet, NodeID) {
+    let fixture = try WindowFixture()
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    applet.shownName = "good.png"
+
+    return (fixture, applet, fixture.controller.focusedPane)
+  }
+
+  private func fail(_ applet: FakeApplet) {
+    applet.beginsAside = { _, _ in Task { throw NoUsableSize() } }
+  }
+
+  /// Catches a failed chosen load that reaches only the status bar. The pane must carry the failed
+  /// file, the reason the status line gives, and the file it kept.
+  func testAFailedChosenLoadRaisesTheBannerWithTheKeptFile() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let notice = try XCTUnwrap(fixture.controller.loadFailure(of: pane))
+    XCTAssertEqual(notice.fileName, "broken.png")
+    XCTAssertEqual(notice.reason, "This PNG image has no usable size.")
+    XCTAssertEqual(notice.keptName, "good.png")
+    XCTAssertEqual(
+      notice.text,
+      "\u{201C}broken.png\u{201D} could not be opened: This PNG image has no usable size.")
+    XCTAssertEqual(notice.keptLine, "Still showing good.png.")
+
+    let warning = try XCTUnwrap(fixture.controller.statusCenter.history.last)
+    XCTAssertEqual(warning.text, notice.text, "the status line stays as the record")
+  }
+
+  /// Catches a banner that claims a kept file the pane never had.
+  func testAnEmptyPaneShowsNoKeptLine() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    applet.shownName = nil
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let notice = try XCTUnwrap(fixture.controller.loadFailure(of: pane))
+    XCTAssertNil(notice.keptLine)
+  }
+
+  /// Catches a banner for a file the user did not ask for. A program's send warns on the status
+  /// bar alone.
+  func testAFailedProgramSendRaisesNoBanner() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+
+    let load = try applet.replaceSource(withSent: bad, startDirectory: "/tmp")
+    _ = try? await load.value
+
+    XCTAssertNil(fixture.controller.loadFailure(of: pane))
+    XCTAssertTrue(
+      try XCTUnwrap(fixture.controller.statusCenter.history.last).text.contains("broken.png"))
+  }
+
+  /// Catches a banner that outlives the failure it reports, for a user's load and a program's.
+  func testALaterSuccessClearsTheBanner() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+    XCTAssertNotNil(fixture.controller.loadFailure(of: pane))
+
+    applet.beginsAside = nil
+    await applet.replaceSource(withDropped: good).value
+    XCTAssertNil(fixture.controller.loadFailure(of: pane), "a user's success clears it")
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+    XCTAssertNotNil(fixture.controller.loadFailure(of: pane))
+
+    applet.beginsAside = nil
+    let load = try applet.replaceSource(withSent: good, startDirectory: "/tmp")
+    try await load.value
+    XCTAssertNil(fixture.controller.loadFailure(of: pane), "a program's success clears it")
+  }
+
+  /// Catches a banner with no way off the pane, or a dismiss that stays up.
+  func testDismissClearsTheBanner() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    XCTAssertFalse(view.loadFailureStrip.isHidden)
+    XCTAssertEqual(view.loadFailureDismiss.accessibilityLabel(), "Dismiss")
+
+    view.loadFailureDismiss.performClick(nil)
+
+    XCTAssertNil(fixture.controller.loadFailure(of: pane))
+    XCTAssertTrue(view.loadFailureStrip.isHidden)
+  }
+
+  /// Catches a Choose Another that opens no chooser, or one for another pane.
+  func testChooseAnotherOpensThePanesOwnChooser() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    view.loadFailureChoose.performClick(nil)
+
+    for _ in 0..<50 where applet.pickerRequests.isEmpty { await Task.yield() }
+
+    XCTAssertEqual(applet.pickerRequests.count, 1)
+  }
+
+  /// Catches two banners on one pane, or a second failure that leaves the first one's text.
+  func testASecondFailureReplacesTheFirst() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+    await applet.replaceSource(withDropped: URL(fileURLWithPath: "/tmp/worse.png")).value
+
+    let notice = try XCTUnwrap(fixture.controller.loadFailure(of: pane))
+    XCTAssertEqual(notice.fileName, "worse.png")
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    let banners = view.subviews.filter { $0 === view.loadFailureStrip }
+    XCTAssertEqual(banners.count, 1)
+  }
+
+  /// Catches a banner that covers the applet. The applet's frame must start below the strip.
+  func testTheBannerPushesTheContentDown() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    let withBanner = applet.view.frame
+
+    XCTAssertGreaterThanOrEqual(withBanner.minY, view.loadFailureStrip.frame.maxY)
+
+    view.loadFailureDismiss.performClick(nil)
+
+    XCTAssertEqual(
+      applet.view.frame.height - withBanner.height, PaneFrameView.loadFailureHeight,
+      accuracy: 20, "the content gets the strip's height back")
+  }
+
+  /// Catches the two lines drawn in the wrong order. The failure line reads above the kept line, in
+  /// the strip's own coordinates, whichever way the strip's y axis runs.
+  func testTheFailureLineSitsAboveTheKeptLine() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    fail(applet)
+    await applet.replaceSource(withDropped: bad).value
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    let strip = view.loadFailureStrip
+    let failureTop =
+      strip.isFlipped ? -view.loadFailureLabel.frame.minY : view.loadFailureLabel.frame.maxY
+    let keptTop =
+      strip.isFlipped ? -view.loadFailureKept.frame.minY : view.loadFailureKept.frame.maxY
+
+    XCTAssertGreaterThan(failureTop, keptTop)
+  }
+}

@@ -141,6 +141,11 @@ public protocol AppletHost: AnyObject {
   /// published tabs. Nil when the host has nothing to offer. The applet's tab bar asks as the user
   /// opens the menu, so the call never waits on an applet or a script.
   func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu?
+
+  /// The user chose a file for the pane and it did not load, or the pane has since loaded a file
+  /// and the failure is over. A notice replaces the one the pane showed. Nil clears it. The status
+  /// bar's warning is posted apart from this call and stays as the record.
+  func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?)
 }
 
 extension AppletHost {
@@ -160,6 +165,9 @@ extension AppletHost {
 
     return .refused
   }
+
+  /// A host with no banner shows nothing. The warning on the status bar still tells the user.
+  public func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?) {}
 
   /// A host with no tab actions offers no menu.
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
