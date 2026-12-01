@@ -987,16 +987,25 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   before the main thread sends hello. The send then fails with EPIPE, which reads as `closed`, so the client reports
   the helper as unable to start. Traced from the code, not confirmed by a log.
 - Checked: 50 of 50 local runs of the test alone passed on #153's head. The rerun of the failed CI jobs passed.
-- Status: unresolved.
+- Cause found: under full CPU load the test failed 1 of 300 runs, on the open send rather than hello. Any send can
+  lose the race to the reader's kill, and the client then reported its own ending over the reader's.
+- Fix: "Report a misbehaving helper even when a send loses the race to its kill", on `agent/flake-fixes`, not yet on
+  main. A failed send leaves the ending to the reader, in the image client and the document job. Its new test makes
+  the open send lose the race every time, and failed before the fix.
+- Status: unresolved until the fix lands and its clean runs count.
 
 ### `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread`
 
 - Seen: 2026-12-01, once, in CI `package` attempt 1 on #154's second head. That head changed only
   `ProgramCaptureTests`. The test passed on the PR's first head, which had the same product code.
 - Evidence: `BrowserEventsTests.swift:715`, the longest main-thread gap was 2.49 s against its 1 s bound.
-- Checked: not run locally. Whether the gap came from uniterm's handling of the frame reports or from the runner's
-  load is not known. It passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Checked: it passed on the rerun of the failed jobs. On an idle machine the longest gap was 0.33 s, and the frame
+  table spent 0.67 s handling 2003 frame reports.
+- Cause found: each frame report scanned the whole frame list several times on the main thread, so the flood cost
+  quadratic work.
+- Fix: "Index a browser tab's frame table so a frame flood never holds the main thread", on `agent/flake-fixes`, not
+  yet on main. On the idle machine the gap fell to 0.029 s and the reports to 0.05 s.
+- Status: unresolved until the fix lands and its clean runs count.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
@@ -1004,8 +1013,12 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   first head, passed it.
 - Evidence: `MapCaptureTests.swift:407`, no pixel near the pin's blue in either the tab or the pane capture. The wait
   for the marker view to join the window had passed, so the test did not skip.
-- Suspected cause: the capture ran before the marker view first drew. Not confirmed.
-- Status: unresolved.
+- Cause found: MapKit adds a new marker view to the window hidden and shows it a moment later. Under full CPU load
+  the test failed 12 of 60 runs, and every failure had the marker hidden at the capture. The capture rightly leaves
+  out a hidden marker. The test waited only for the view to join the window.
+- Fix: "Wait for MapKit to show a marker before capturing it", on `agent/flake-fixes`, not yet on main. It also fixes
+  the same wait in `testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer`.
+- Status: unresolved until the fix lands and its clean runs count.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
