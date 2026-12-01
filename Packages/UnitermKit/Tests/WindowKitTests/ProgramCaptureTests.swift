@@ -86,9 +86,11 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
     held.removeFirst()()
   }
 
+  /// The image's pixel size is fixed, whatever scale the window asks for. A runner's display can be
+  /// 1x or 2x, and the chunking and the run cap's checks need the same PNG size on either.
   func image(for request: CaptureRequest) -> CapturedImage {
-    let width = 100 * Int(request.scale)
-    let height = 80 * Int(request.scale)
+    let width = 200
+    let height = 160
     var bytes = [UInt8](repeating: 0, count: width * height * 4)
 
     for index in bytes.indices { bytes[index] = UInt8.random(in: 0...255) }
@@ -220,11 +222,12 @@ final class ProgramCaptureTests: XCTestCase {
   /// offset the last chunk reached joins to a valid PNG of exactly that size, in chunks no larger
   /// than a script reply holds, and an empty chunk ends the image. A read does not free the handle.
   func testAScriptCapturesATabAndItsPNGReadsBackInChunks() async throws {
+    let scale = try XCTUnwrap(controller.window?.backingScaleFactor)
     let fields = try await capture()
     let handle = try handle(fields)
 
     XCTAssertEqual(fields["clamped"], .bool(false))
-    XCTAssertEqual(fields["scale"], .number(2))
+    XCTAssertEqual(fields["scale"], .number(Double(scale)))
 
     guard case .integer(let size)? = fields["size"] else { return XCTFail("no size") }
 
@@ -254,7 +257,9 @@ final class ProgramCaptureTests: XCTestCase {
 
     XCTAssertEqual(info.width, 200)
     XCTAssertEqual(info.height, 160)
-    XCTAssertEqual(info.pixelsPerMeter, 5669, "the PNG records 144 dpi")
+    XCTAssertEqual(
+      info.pixelsPerMeter, Int((72 * scale / 0.0254).rounded()),
+      "the PNG records 72 dpi per point of the window's scale")
     XCTAssertEqual(applet.requests.last?.caller.identity, grant)
     XCTAssertEqual(applet.requests.last?.tab, applet.publishedTabs.selected)
 
