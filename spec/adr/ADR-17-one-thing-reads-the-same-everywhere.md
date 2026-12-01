@@ -13,15 +13,19 @@ When the wording drifts, the user has to learn two names for one thing. A search
 uses finds nothing. An App Shortcuts remap matches a menu item by its title, so it cannot follow a command whose title
 changes from place to place. The user also cannot tell whether two differently worded items do the same thing.
 
+The rule governs uniterm's own wording. A controller, a script, or a driver is written by its author, and its titles
+are the author's text. uniterm does not hold that text to its own standards. An author may show one action under
+different words in different places.
+
 A rule about where an action may appear is a separate question. Some actions belong in the menu only, some in the
 palette only, and some in a right-click menu only. This ADR does not decide that.
 
 ## Principles
 
-- **P1**: Wherever uniterm shows the same action or the same object, it uses the same words. That covers the main
+- **P1**: Wherever uniterm shows the same action or the same object in its own words, it uses the same words. That covers the main
   menu, the palette, right-click menus, pop-up menus, and markers. One thing then has one name to learn, to search
   for, and to remap. Two wordings would leave the user unsure whether they mean one thing or two.
-- **P2**: Two items that do the same thing read the same, even when different code provides them. What the user sees is
+- **P2**: Two of uniterm's own items that do the same thing read the same, even when different code provides them. What the user sees is
   the action, not the code behind it. Different words would suggest a difference that does not exist.
 
 ## Carve-outs
@@ -46,6 +50,14 @@ palette only, and some in a right-click menu only. This ADR does not decide that
   variant, and a search or a remap finds only one of them.
 - **Show every action in every place, so the wording follows from one list.** That would put actions where they do not
   belong. Where an action appears is a separate decision from how it reads.
+
+## Amendments
+
+- 2026-11-30: Narrowed P1 and P2 to uniterm's own wording, and said so in Context. A program's titles are its author's
+  text, which uniterm does not hold to its standards. The rule's reasons, one name to learn, search, and remap, are
+  about uniterm's own items. Removed from P1: "Wherever uniterm shows the same action or the same object, it uses the
+  same words." Removed from P2: "Two items that do the same thing read the same, even when different code provides
+  them."
 
 ## References
 
