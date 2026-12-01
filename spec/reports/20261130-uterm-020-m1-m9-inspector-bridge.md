@@ -837,3 +837,8 @@ ADR-17, the chrome-name bug, and the flaky-test logs.
     test, and `BrowserUITests`, `BrowserPageUITests`, `ControllerRunUITests`, and `ControllerConsentUITests`.
   - M9 and the final fixes never ran in any UI test.
 
+### Finish
+
+UTERM-020 is `implemented`, and the proposal index says so. Its queue row moved to the end of `history.md`.
+`proposals.py check` reports nothing.
+
