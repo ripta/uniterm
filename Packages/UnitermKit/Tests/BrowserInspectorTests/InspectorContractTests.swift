@@ -58,7 +58,8 @@ final class InspectorContractTests: XCTestCase {
       XCTAssertFalse(established.admits(method: method), method)
     }
 
-    XCTAssertFalse(established.admits(event: "Network.dataReceived"))
+    XCTAssertTrue(established.admits(event: "Network.responseReceived"))
+    XCTAssertFalse(established.admits(event: "Network.webSocketCreated"))
     XCTAssertFalse(established.admits(event: "Debugger.scriptParsed"))
   }
 

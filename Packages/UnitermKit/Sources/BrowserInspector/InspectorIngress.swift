@@ -44,6 +44,31 @@ enum InspectorLimits {
 
   /// The longest worker id the host accepts.
   static let maxWorkerIDBytes = 128
+
+  /// The network lane has its own bucket, so a page load cannot starve console lines. A page
+  /// load sends three to five events for each request.
+  static let networkBurst = 512
+  static let networkPerSecond = 400
+  static let networkQueuedEvents = 128
+  static let networkQueuedBytes = 128 * 1024
+
+  /// The largest network protocol message the frontend parses. A request that carries a large
+  /// body in its post data, or a response with enormous headers, passes this and is counted as
+  /// dropped. The frontend's own content process holds the copy, not the app.
+  static let networkParseBytes = 4 * 1024 * 1024
+
+  /// The most requests the frontend tracks for body reads. The oldest is evicted, and a reference
+  /// to it expires.
+  static let maxTrackedRequests = 1024
+
+  /// The pause between closing a view's inspector and connecting to it again.
+  static let closeSettle = Duration.milliseconds(250)
+
+  /// The longest a fetched body stays in the frontend, from the moment it is ready.
+  static let bodyRetention = Duration.seconds(30)
+
+  /// The most decoded bytes one chunk carries, and the largest chunk's base64 form.
+  static let bodyChunkBytes = 16 * 1024
 }
 
 /// Where a script message came from, reduced to what the gate checks.

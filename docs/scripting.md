@@ -166,7 +166,8 @@ further permission it needs.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
   `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
-  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, and `browser-console` for
+  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, network-request, network-response, network-finished, network-watch, and
+  body-finished, and `browser-console` for
   console-message, uncaught-exception, and console-watch. A reader never sees a kind its program's permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
@@ -334,6 +335,8 @@ whose capability is missing is refused with `unsupported`, and the message names
 | ---------------------- | ---------------------------------------------------- | ------------------------ | ------------------------------------ |
 | `watch-resource-loads` | `(browser/watch-resource-loads tab &opt on)`         | `browser/resource-loads` | `browser-network-read`               |
 | `watch-console`        | `(browser/watch-console tab &opt on)`                | `browser/console`        | `browser-console`                    |
+| `watch-network`        | `(browser/watch-network tab &opt on)`                | `browser/network-read`   | `browser-network-read`               |
+| `get-response-body`    | `(browser/get-response-body tab request)`            | `browser/network-read`   | `browser-network-read`               |
 | `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
 | `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
 | `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
@@ -369,6 +372,42 @@ whose capability is missing is refused with `unsupported`, and the message names
   `watch-console`. A program watches at most 4 tabs at once and is refused with `busy` past that. The run's end, a
   revoked grant, the tab leaving the controller, and the tab closing end the watch. A page whose log line has a shape
   the adapter does not know can end its own watch, so a script that needs every line should watch for `stopped`.
+- `watch-network` starts the report of the tab's network. It shares the tab's hidden Web Inspector with
+  `watch-console`, turns on the page's developer tools support, and so offers Inspect Element until the last watch on
+  the tab ends. It answers at once with `watching`. A `network-watch` event with `state` `ready` follows. Loads from
+  before that are not reported. Each request is a `network-request` event, each response a `network-response` event,
+  and each end or failure a `network-finished` event. All carry `request`, an opaque reference to the request that
+  `get-response-body` takes. A request event carries `url`, `method`, `type`, `frame`, `headers`, `header-count`,
+  `post-bytes`, and, for a redirect hop, `redirect-status` and `redirect-location`. A request body is reported as its
+  size only. A response event carries `status`, `status-text`, `mime`, `source`, and `headers`. A finished event
+  carries `size`, `size-known`, and `failed`, with `error` and `canceled` for a failure. A load WebKit answers from its
+  memory cache is one finished event with `cached` and its `size`. `headers` is a list of `[name value]` pairs cut to
+  32 pairs, 64-byte names, 512-byte values, and 4 KiB together, with `header-count` beside and `headers-truncated` when
+  anything was cut. They include cookies and authorization. A request a dedicated worker makes arrives as a page
+  request. A request of a main document that a cross-site navigation starts is lost before the new page commits, so
+  its response and end may arrive with no request. WebSockets are not reported. A `network-watch` event with `state`
+  `lost` carries the `reason`, `count`, and `total`, and one with `state` `stopped` and a `reason` ends the watch, for
+  the same reasons as the console. A program holds a hidden inspector on at most 4 tabs, for the console or the
+  network or both, and is refused with `busy` past that. The tab's 256-event buffer drops its oldest events and counts
+  them in `dropped`. A caller needs `browser-network-read` to see these events, and a caller that loses it reads none.
+- `get-response-body` reads the body of a finished request by its `request` reference and answers at once with a
+  `handle`. Read it with `read-result` in chunks of at most 48 KiB and free it with `discard-result`. A
+  `body-finished` event names the `handle`, the `size`, whether it is `text`, and on failure a `reason`. The body is
+  decoded, so a gzip response is read as its content. A body may be 2 MiB, and 8 MiB when it is a binary response to
+  a `fetch` or an XHR. WebKit returns a script, a stylesheet, a document, or an image as text whatever its declared
+  type, so only a fetch or an XHR may take the larger limit. The text limit is lower because WebKit relays a body
+  through the app whole, and a body of control characters costs six times its size in the app's memory, which
+  measured 185 MB at 8 MiB. A size of zero is never known, and neither is one WebKit reports for a response its cache
+  answered, so those are refused with `size-unknown`.
+  A body past its limit, a body whose size is not known,
+  a response that has not finished, and a reference from another run, another page, another watch, or an evicted
+  request are refused with an error that names the reason, and nothing is fetched. A request whose own load a
+  cross-site navigation tore has no size to trust, so it is refused with `size-unknown`. A body WebKit no longer holds
+  fails the handle with `expired`, and the request is never made again. A tab reads one body at a time, and is
+  refused with `busy` while one runs. The run's 32 MiB of results counts a body twice while it is in flight, so a
+  body that does not fit is refused with `busy`. The frontend keeps a body for 30 seconds, and the transfer fails
+  with `timed-out` when a chunk does not arrive. The size comes from the bytes WebKit received for an unencoded
+  response, and from the larger of its own counts for an encoded one, so a size may run over and never under.
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input

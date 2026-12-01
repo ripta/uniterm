@@ -19,8 +19,14 @@ public struct InspectorAdmission: Equatable, Sendable {
   /// enables Console itself. A repeat-count update names no message, so the bridge counts it as a
   /// drop and forwards nothing. The Worker events never reach the host as events. The bridge reads
   /// them to learn which dedicated workers are live.
+  ///
+  /// The network events are projections the frontend builds, with fixed fields and caps. The
+  /// frontend reads the data event for sizes and never forwards it. No Network command is
+  /// admitted here. A body is read through the bridge's own transfer, which checks its size before
+  /// it sends.
   public static let established = InspectorAdmission(
-    methods: ["Console.getLoggingChannels"], events: ["Console.messageAdded"])
+    methods: ["Console.getLoggingChannels"],
+    events: Set(["Console.messageAdded"] + NetworkEvents.all))
 
   /// Any well-formed method and event, for the tests that measure what WebKit does with a large
   /// result. A caller outside this module cannot build it.

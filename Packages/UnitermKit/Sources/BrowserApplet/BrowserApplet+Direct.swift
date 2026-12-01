@@ -48,16 +48,7 @@ extension BrowserApplet {
     if case .bool(let flag)? = command.arguments["enabled"] { watch = flag }
 
     if watch, !owned.directSettings.watchesConsole {
-      let held = tabs.filter {
-        tabOwners[$0.id] == command.caller && $0.directSettings.watchesConsole
-      }.count
-
-      guard held < BrowserEventLimits.consoleWatchesPerRun else {
-        throw AppletCommandError(
-          .busy,
-          "this controller already watches the console of \(BrowserEventLimits.consoleWatchesPerRun) "
-            + "tabs. Stop one first")
-      }
+      try requireInspectorRoom(for: owned, caller: command.caller)
     }
 
     let gate = privateGate
@@ -65,6 +56,25 @@ extension BrowserApplet {
     try Self.refusing { try owned.watchConsole(watch, gate: gate) }
 
     return .immediate(.object(["watching": .bool(watch)]))
+  }
+
+  /// Refuses a watch on a tab that has no hidden inspector yet when the controller already holds
+  /// `inspectorTabsPerRun` of them. A tab that watches the console or the network, or both, holds
+  /// one.
+  func requireInspectorRoom(for tab: BrowserTab, caller: AppletCaller?) throws(AppletCommandError) {
+    guard !tab.directSettings.watchesConsole, !tab.directSettings.watchesNetwork else { return }
+
+    let held = tabs.filter {
+      tabOwners[$0.id] == caller
+        && ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork)
+    }.count
+
+    guard held < BrowserEventLimits.inspectorTabsPerRun else {
+      throw AppletCommandError(
+        .busy,
+        "this controller already holds a hidden inspector on \(BrowserEventLimits.inspectorTabsPerRun) "
+          + "tabs, for the console or the network. Stop one first")
+    }
   }
 
   func setDeviceScale(_ command: ValidatedAppletCommand) throws(AppletCommandError)

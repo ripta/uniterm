@@ -64,10 +64,12 @@ enum AdapterRevision {
     lines.append(
       "ingress relay \(PrivateIngress.relayAllowed.map(\.rawValue).sorted().joined(separator: ","))"
     )
-    lines.append("ingress bulk \(PrivateIngress.bulkResultsBounded)")
+    lines.append(
+      "ingress bulk \(PrivateIngress.bulkAllowed.map(\.rawValue).sorted().joined(separator: ","))")
 
     let surfaces: [(String, InspectorAdmission, InspectorExpectations)] = [
       ("proof", .established, .connectionProof), ("console", .established, .console),
+      ("network", .established, .network), ("inspector", .established, .inspector),
     ]
 
     for (name, admission, expectations) in surfaces {

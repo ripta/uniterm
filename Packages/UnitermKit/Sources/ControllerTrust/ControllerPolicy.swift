@@ -298,9 +298,12 @@ extension ControllerPermission {
 
     case .browserNetworkRead:
       text =
-        "Watch the loads the pages of the browser tabs it opened make, with each address, method, "
-        + "type, result, and whether the cache answered, but no headers and no content. An address "
-        + "may carry a token"
+        "Watch every request the pages of the browser tabs it opened make, with each address, "
+        + "method, type, result, and the request and response headers, cookies and authorization "
+        + "included, and read the body of each response, up to 2 MiB, or 8 MiB for a binary "
+        + "response to a fetch. An address, a header, or a "
+        + "body may carry a token, and Inspect Element appears in those tabs' menus while it "
+        + "watches"
 
     case .browserEmulation:
       text =

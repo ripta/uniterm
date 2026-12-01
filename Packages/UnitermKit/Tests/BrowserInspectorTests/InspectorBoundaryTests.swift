@@ -1,3 +1,4 @@
+import BrowserTestSupport
 import Darwin
 import WebKit
 import XCTest
@@ -168,7 +169,7 @@ final class InspectorBoundaryTests: XCTestCase {
     XCTAssertGreaterThan(
       travelled!, Int64(payload / 2), "a large result passes through the app's process")
 
-    XCTAssertFalse(InspectorConnection.bulkResultsAvailable)
+    XCTAssertFalse(InspectorConnection.bulkResultsAvailable(for: .consoleEvents))
 
     await connection.close()
   }

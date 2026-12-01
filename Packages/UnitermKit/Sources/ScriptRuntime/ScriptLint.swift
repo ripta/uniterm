@@ -719,7 +719,8 @@ enum ScriptLint {
       "capabilities", "events", "wait-for", "each-event", "run-script", "await-result",
       "await-bytes", "await-find", "pdf", "find-text", "page-settings", "get-cookies", "set-cookie",
       "await-cookies", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
-      "run-gesture-script", "set-device-scale", "set-timezone", "watch-console",
+      "run-gesture-script", "set-device-scale", "set-timezone", "watch-console", "watch-network",
+      "get-response-body", "await-body",
     ]
 
     private enum Lookup {

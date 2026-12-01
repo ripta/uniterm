@@ -2262,7 +2262,8 @@ static const char *const browser_helper_names[] = {"capabilities", "events", "wa
                                                     "click", "scroll", "press-key", "type-text",
                                                     "watch-resource-loads", "run-gesture-script",
                                                     "set-device-scale", "set-timezone",
-                                                    "watch-console"};
+                                                    "watch-console", "watch-network",
+                                                    "get-response-body", "await-body"};
 
 static const char browser_helper_source[] =
     "(defn capabilities\n"
@@ -2578,6 +2579,29 @@ static const char browser_helper_source[] =
     "Starts, or with false stops, the report of the console of a tab this script opened, and returns {:watching b}. Each console message becomes a console-message event and each error the page does not catch an uncaught-exception event, with :level, :source, :text cut to 1024 bytes, :url, :line, :column, up to 8 :args as text, and for an error up to 4 :frames. A dedicated worker started after the watch began adds :worker. A console-watch event reports :state ready, lost with a :reason and :count, or stopped with a :reason such as user-inspector. A stopped watch starts again only by this call. Messages from before the call are not reported. While a tab is watched its context menu offers Inspect Element. Needs browser console.\"\n"
     "  [tab &opt enabled]\n"
     "  (send-command tab :browser [0 0] :watch-console (if (nil? enabled) {} {:enabled enabled})))\n"
+    "\n"
+    "(defn watch-network\n"
+    "  \"(browser/watch-network tab &opt enabled)\n"
+    "\n"
+    "Starts, or with false stops, the report of the network of a tab this script opened, and returns {:watching b}. Each request becomes a network-request event with :request, :url, :method, :type, :headers as a list of [name value] pairs, :header-count, and :post-bytes, each response a network-response event with :status, :mime, and :headers, and each end or failure a network-finished event with :size and :failed. :request is a reference that get-response-body takes. Headers carry cookies and authorization. A network-watch event reports :state ready, lost with a :reason and :count, or stopped with a :reason such as user-inspector. A stopped watch starts again only by this call. Loads from before the call are not reported. While a tab is watched its context menu offers Inspect Element. Needs browser network read.\"\n"
+    "  [tab &opt enabled]\n"
+    "  (send-command tab :browser [0 0] :watch-network (if (nil? enabled) {} {:enabled enabled})))\n"
+    "\n"
+    "(defn get-response-body\n"
+    "  \"(browser/get-response-body tab request)\n"
+    "\n"
+    "Reads the body of one finished request of a watched tab, by the :request reference of its events, and returns the handle the body is read under. A body past 2 MiB, or past 8 MiB for a binary fetch or XHR, a body whose size is not known, a response that is not finished, and a reference from another run or another page raise an error before anything is fetched. WebKit no longer holding the body is an :expired failure, and the request is never made again. A tab reads one body at a time. Needs browser network read. Pass the handle to await-body. A handle made here belongs to the form that made it until the form ends, as run-script's does.\"\n"
+    "  [tab request]\n"
+    "  (def handle ((send-command tab :browser [0 0] :get-response-body {:request request}) :handle))\n"
+    "  (guard-handle tab handle)\n"
+    "  handle)\n"
+    "\n"
+    "(defn await-body\n"
+    "  \"(browser/await-body reader handle deadline &named :on-dialog :on-drop)\n"
+    "\n"
+    "Like await-result for the handle get-response-body made, and returns the body's raw bytes as a string, with no parsing. It waits for a body-finished event, so a controller without browser network read raises a :hidden-kind failure at once. A body that did not arrive raises a :body failure that carries the :error.\"\n"
+    "  [reader handle deadline &named on-dialog on-drop]\n"
+    "  (await-handle reader handle deadline on-dialog on-drop \"body-finished\" :body identity))\n"
     "\n"
     "(defn run-gesture-script\n"
     "  \"(browser/run-gesture-script tab source &named :world)\n"

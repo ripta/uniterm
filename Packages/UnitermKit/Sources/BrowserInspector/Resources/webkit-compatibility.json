@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "5d43f51b82ea7845d661813c16381327133b4ebcd593ea1e48d41ac2116efc3f",
+      "adapterRevision" : "5fb40a73800a9aada7cacd2e1012dafe000b065344e4c75db95ca8c80f9baa74",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -98,7 +98,7 @@
           "result" : "unproven"
         },
         "browser/network-read" : {
-          "detail" : "no smoke driver exercises it yet",
+          "detail" : "headers, sizes, bodies equal, over-limit refused with no repeat, memory-cache report not made by this WebKit; a refusal grew the app by 0 KB",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -115,7 +115,7 @@
             "capability browser/inspector",
             "class _WKInspector"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/raw-inspector" : {
           "detail" : "no smoke driver exercises it yet",
@@ -164,7 +164,7 @@
         }
       },
       "macOSBuild" : "25G342",
-      "recorded" : "2026-11-30",
+      "recorded" : "2026-12-01",
       "webKitVersion" : "21624 (21624.5.1.11.3)"
     }
   ],

@@ -123,21 +123,28 @@ final class ControllerReviewTextTests: XCTestCase {
     }
   }
 
-  /// Catches a network read sheet that promises more than the build grants. It names the metadata
-  /// of each load and that an address may carry a token, and it says plainly that no header and no
-  /// content is seen. A later uniterm that adds headers moves the edition.
-  func testTheBrowserNetworkReadSheetNamesTheMetadataAndSaysNoHeadersOrContent() {
+  /// Catches a network read sheet that hides what headers and bodies hold. It names the headers,
+  /// cookies, and authorization a request carries, the bodies it can read and their limits, and the
+  /// context menu change. The edition moved when headers and bodies joined, so an older approval
+  /// asks again.
+  func testTheBrowserNetworkReadSheetNamesHeadersCookiesBodiesAndTheirLimits() {
     let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNetworkRead]))
 
     for word in [
-      "each load", "address, method, type, result", "may carry a token",
-      "no headers and no content",
+      "each request", "address, method, type, result", "request and response headers",
+      "cookies and authorization", "body of a response", "2 MiB, or 8 MiB for a binary",
+      "Inspect Element",
     ] {
       XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
     }
 
+    XCTAssertFalse(sheet.contains("no headers"), sheet)
     XCTAssertFalse(sheet.contains("grants nothing"), sheet)
-    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 1)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserNetworkRead, edition: 0),
+      ControllerPermission.browserNetworkRead,
+      "an approval at edition 0 is another permission")
   }
 
   /// Catches a console sheet that hides what a log can hold or the context menu change. A page

@@ -46,16 +46,31 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     public var command: Duration = .seconds(10)
     public var cleanup: Duration = .seconds(3)
 
+    /// How long the host waits for the frontend to say a body is ready, and for each chunk.
+    public var body: Duration = .seconds(15)
+
+    /// How long the frontend keeps a fetched body once it is ready.
+    public var bodyRetention: Duration = InspectorLimits.bodyRetention
+
+    /// How long a connect waits after the same view's inspector was closed. WebKit closes a
+    /// frontend asynchronously and shows no sign when it is done. A connect that follows at once
+    /// sometimes finds the reused frontend shown in a window when its reload finishes.
+    public var closeSettle: Duration = InspectorLimits.closeSettle
+
     public init() {}
   }
 
-  /// Bulk results stay off. WebKit routes a whole protocol result through the app's own process
-  /// before the frontend can slice it, so the host cannot bound that ingress. `InspectorAdmission`
-  /// keeps every method that could return an unbounded result out of `send`. A bulk capability
-  /// needs a design decision first.
+  /// WebKit routes a whole protocol result through the app's own process before the frontend can
+  /// slice it, so the host cannot bound that ingress. uniterm bounds what it asks for, keeps, and
+  /// forwards. `InspectorAdmission` keeps every method that could return an unbounded result out of
+  /// `send`. A capability reads a bulk result only through its own transfer, which checks the
+  /// size before it sends, and only where `PrivateIngress.bulkAllowed` lists it.
   public nonisolated static let bulkResultsUnavailableReason = PrivateIngress.reason
 
-  public nonisolated static let bulkResultsAvailable = PrivateIngress.bulkResultsBounded
+  /// Whether `capability` may read a bulk result, under its own explicit size limits.
+  public nonisolated static func bulkResultsAvailable(for capability: PrivateCapability) -> Bool {
+    PrivateIngress.bulkAllowed.contains(capability)
+  }
 
   nonisolated static let handlerName = InspectorBridgeScript.handlerName
 
@@ -79,6 +94,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// own drops here, and so does the host when it cannot deliver an event.
   public var lossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
 
+  /// The same for what the frontend dropped from the network lane.
+  public var networkLossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
+
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
 
@@ -87,11 +105,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   let timeouts: Timeouts
 
   private weak var inspected: WKWebView?
-  private let clock: any Clock<Duration>
+  let clock: any Clock<Duration>
   private let makeLink: LinkFactory
   private let eventSink: AsyncStream<InspectorEvent>.Continuation
   private let stateSink: AsyncStream<State>.Continuation
-  private var session: Session?
+  var session: Session?
   private var developerExtrasBaseline: Bool?
   private weak var handlerView: WKWebView?
   private weak var lastFrontend: WKWebView?
@@ -101,6 +119,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// starts again builds a new connection, and WebKit hands that connection the old view back,
   /// still showing the old document, before it loads a new one.
   private static let knownFrontends = NSMapTable<WKWebView, WKWebView>.weakToWeakObjects()
+
+  /// When each inspected view's inspector was last closed, so the next connect can let WebKit
+  /// finish closing it.
+  private static let lastClosed = NSMapTable<WKWebView, NSDate>.weakToStrongObjects()
 
   /// The view an earlier connection left, when it still shows a finished document. A view that is
   /// still loading will finish by itself, so the new connection has no old document to wait out.
@@ -168,6 +190,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// short of what the adapter uses.
   public func connect() async throws -> InspectorProof {
     guard let inspected else { throw InspectorError.notInspectedView }
+
+    try await letPreviousCloseFinish(of: inspected)
 
     if let previous = session?.cleanup { await previous.value }
 
@@ -270,6 +294,21 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       frontendRunsOutsideHost: frontendPID != hostPID && frontendPID != inspectedPID,
       registeredCommands: ready.registrations.commands.values.compactMap { $0 }.count,
       registeredEvents: ready.registrations.events.values.compactMap { $0 }.count)
+  }
+
+  /// Waits out what is left of `Timeouts.closeSettle` since this view's inspector was closed. The
+  /// wait is the pause WebKit needs, measured: a connect that began at once failed about one
+  /// restart in four, and a pause of 60 ms did not.
+  private func letPreviousCloseFinish(of inspected: WKWebView) async throws {
+    guard let closed = Self.lastClosed.object(forKey: inspected) else { return }
+
+    let settle = timeouts.closeSettle.components
+    let seconds = Double(settle.seconds) + Double(settle.attoseconds) / 1e18
+    let remaining = seconds - Date().timeIntervalSince(closed as Date)
+
+    guard remaining > 0 else { return }
+
+    try await clock.sleep(for: .seconds(remaining))
   }
 
   /// Closes the frontend a failed connect opened and ends with the reason it failed. When the user
@@ -528,7 +567,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     guard (answer["ok"] as? Bool) == true else { throw InspectorError.malformed("subscribe") }
   }
 
-  private func admittedSession() throws -> Session {
+  func admittedSession() throws -> Session {
     guard let session else { throw InspectorError.notReady }
 
     if session.admitting, userInspectorIsOpen(session) {
@@ -726,10 +765,32 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       session.liveWorkers = []
       state = .needsValidation
 
-    case .dropped(let counts):
+    case .dropped(let counts, let feature):
       guard session.admitting else { return }
 
-      for reason in counts.keys.sorted() { lossHandler?(reason, counts[reason] ?? 0) }
+      for reason in counts.keys.sorted() {
+        if feature == "network" {
+          networkLossHandler?(reason, counts[reason] ?? 0)
+        } else {
+          lossHandler?(reason, counts[reason] ?? 0)
+        }
+      }
+
+    case .bodyReady(let transfer, let size, let isText):
+      session.body?.accept(.ready(transfer: transfer, size: size, isText: isText))
+
+    case .bodyFailed(let transfer, let reason, let size):
+      session.body?.accept(.failed(transfer: transfer, error: Self.bodyError(reason, size: size)))
+
+    case .bodyChunk(let transfer, let offset, let text):
+      guard let data = Data(base64Encoded: text), data.count <= InspectorLimits.bodyChunkBytes
+      else {
+        invalidate(session, "a body chunk that is not base64 within its limit")
+
+        return
+      }
+
+      session.body?.accept(.chunk(transfer: transfer, offset: offset, data: data))
     }
   }
 
@@ -776,7 +837,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       guard admission.admits(event: method) else { return "the event \(method) is not admitted" }
 
       if let worker = body["worker"] {
-        guard let id = worker as? String, Self.isWorkerID(id), method == "Console.messageAdded"
+        guard let id = worker as? String, Self.isWorkerID(id),
+          method == "Console.messageAdded" || NetworkEvents.forwarded.contains(method)
         else { return "an event with a bad worker" }
       }
 
@@ -791,7 +853,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       return nil
 
-    case "ready", "failed", "targetChanged", "dropped":
+    case "ready", "failed", "targetChanged", "dropped", "bodyReady", "bodyFailed", "bodyChunk":
       return nil
 
     default:
@@ -824,7 +886,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   }
 
   /// Ends the session before a message that broke its contract reaches anyone.
-  private func invalidate(_ session: Session, _ why: String) {
+  func invalidate(_ session: Session, _ why: String) {
     stopAdmission(session, reason: .ingressViolation(why))
   }
 
@@ -868,7 +930,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   // MARK: Ending
 
-  private func stopAdmission(_ session: Session, reason: InspectorEnd) {
+  func stopAdmission(_ session: Session, reason: InspectorEnd) {
     guard session.admitting else { return }
 
     session.admitting = false
@@ -877,6 +939,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.liveWorkers = []
 
     if reason == .userInspector { state = .handedOff }
+
+    session.body?.accept(.failed(transfer: session.body?.id ?? 0, error: .bridgeEnded))
 
     for requestId in Array(session.pending.keys) {
       session.abandoned.append(requestId)
@@ -892,6 +956,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     session.endedBecause = session.endedBecause ?? reason
     session.ingress.isLive = false
     session.resumeReady(.failure(InspectorError.bridgeEnded(reason)))
+    session.body?.accept(.failed(transfer: session.body?.id ?? 0, error: .bridgeEnded))
 
     for requestId in Array(session.pending.keys) {
       failPending(session, requestId, InspectorError.bridgeEnded(reason))
@@ -975,6 +1040,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     if let session, !userInspectorIsOpen(session) {
       try? session.inspector.close()
 
+      if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
+
       restoreDeveloperExtras()
     }
 
@@ -1011,6 +1078,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     var visibilityObservation: NSKeyValueObservation?
     var loadObservation: NSKeyValueObservation?
     var cleanup: Task<Void, Never>?
+
+    /// The one body transfer of the session, and the number the next one takes.
+    var body: BodyTransfer?
+    var nextTransfer = 1
     private var readyResult: Result<Ready, Error>?
     private var readyWaiter: CheckedContinuation<Ready, Error>?
 

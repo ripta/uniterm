@@ -17,7 +17,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-020 M4 | DONE |
 | run-script activation fix | DONE |
 | UTERM-020 M5 | DONE |
-| UTERM-020 M6 | QUEUED |
+| UTERM-020 M6 | DONE |
 | UTERM-020 M7 | QUEUED |
 | UTERM-020 M8 | QUEUED |
 | UTERM-020 M9 | QUEUED |
@@ -461,3 +461,85 @@ All are in UTERM-020's Decision Log, under "M5 best guesses (work-queue best gue
   power, and can never add a kind.
 - ADR check: no conflict. One uncovered decision was named, accepting WebKit's unbounded relay. It is not an ADR
   candidate. It is recorded in UTERM-020's Decision Log as the user's, and it binds only this proposal.
+
+## UTERM-020 M6
+
+### What was built
+
+- Console and network share one hidden inspector per tab, through a new tab session. One feature stopping leaves the
+  other running. The user's inspector ends both. A stale handle's stop detaches only its own listener.
+- `watch-network` reports each request, response, and finish with capped headers: 32 headers, 64-byte names,
+  512-byte values, 4 KiB in all. Request bodies are reduced to a byte count. Each request keeps one opaque reference
+  for all its events. The reference is bound to the controller, view, page, and watch.
+- `get-response-body` answers with a handle. WebKit returns a body only whole, so uniterm refuses before it asks:
+  - when the size is unknown, zero, or reported by a cache;
+  - when the load is unfinished;
+  - when the size is over the limit.
+  The limit is 8 MiB only for a Fetch or XHR with a binary type. Everything else gets 2 MiB. Chunks are 16 KiB. A run
+  reserves twice a body's size while it is in flight, within a 32 MiB budget.
+- `browser-network-read` moved to edition 1. Its consent and review text names headers with cookies and
+  authorization, and the two limits.
+
+### Measurements
+
+Each is `getResponseBody` of an 8 MiB response, in a debug build on macOS 26.7.3, arm64, WebKit 21624.5.1.11.3.
+
+| Body | Relay size | Peak app footprint | Main-actor stall |
+| --- | --- | --- | --- |
+| ASCII text | 8.0 MiB | +16 to +42 MB | 11 to 21 ms |
+| Binary, as base64 | 10.7 MiB | +22 to +48 MB | 9 to 26 ms |
+| Control characters | 48 MiB, six times | +185 to +207 MB | 41 to 74 ms |
+
+- A refused body grew the app by 0 KB and sent no command.
+- Control-character text costs far more than ASCII, so text takes 2 MiB, about 50 MB at worst.
+- A script served as `image/png` comes back as text, while a fetch or XHR comes back as base64. That is why the
+  binary limit needs the request type too.
+- WebKit's `responseBodyDecodedSize` overstates by whole MiB at random, so the bridge sizes a body from the bytes it
+  saw.
+
+### Found along the way
+
+- A restarted watch could reuse the old frontend. WebKit sometimes showed it in a real window after its reload. The
+  session then read it as the user's inspector, ended the watch, and left Inspect Element on. The whole browser module
+  failed 3 of 5 runs. The fix waits 250 ms after a close before reconnecting, since no close-confirmed signal exists.
+  A 12-round restart test failed at round 3, 4, 10, or 11 before, and passes now. The module then passed 5 of 5.
+- This is a timing workaround for a race inside private WebKit. A slower machine could need more than 250 ms. If it
+  fails again, the restart test is the place it shows.
+- WebKit answers no inspector command whose id is past 2^31, with no error. Body command ids stay under it.
+- Once, every `getResponseBody` after a navigation timed out. A rerun answered normally. A read that never answers
+  holds its transfer slot until the 15 s timeout, then frees it. A test covers this.
+
+### Checks
+
+- Implementer, final round: `make fmt-check`, `make lint`, `make check`, `caffeinate -dimsu make test-package`,
+  `make update-adapter-digest` then `make test-webkit-smoke`, `make build`, and `build-for-testing`. All passed.
+  `proposals.py check` is clean. `BrowserAppletTests` passed 5 runs in a row.
+- Each new gate test failed with its gate removed. The coverage tests for stale references were not
+  mutation-checked.
+- Coordinator: `make test-app-select` on the five browser and controller UI classes: 34 tests, 0 failures, 4 minutes.
+- Scope changed mid-milestone, at the user's word. Fix rounds run only the touched package modules. Each milestone
+  runs the touched UI classes. The full UI suite runs once, at the final review.
+
+### Best guesses
+
+All are in UTERM-020's Decision Log, under "M6 best guesses" and its review round.
+
+- The text limit is 2 MiB, from the measurement above.
+- Body size comes from the bytes WebKit received, or the larger of its counts for an encoded response.
+- A cross-site navigation loses the new document's request and response on the provisional target, so its body
+  cannot be read.
+- A dedicated worker's loads arrive as page requests with no worker named.
+- Throttling is not M6's. See M7.
+
+### Review findings
+
+- Fixed: a mislabeled script could take the binary limit.
+- Fixed: a cached or zero size counted as known.
+- Fixed: a request straddling a commit got two references.
+- Fixed: stale-reference tests lacked a different grant, a target swap, and exact refusal codes.
+- Fixed: a stale handle could detach a newer watch.
+- Fixed: proposal sentences the 2026-11-30 ruling answers. These were "Native private-call failures", the Risks
+  entry, M1's check, the "Isolation" lead, and the "Response bodies" rationale. Each has a marker and quotes its prior
+  text in the log. "No bridge call blocks the main thread" was left alone. A sentence after it says the stall is
+  WebKit's bounded relay work. "Fallback order" was left as the user wrote it.
+- ADR check: no conflict. The stall fits ADR-08's bounded local work. No ADR candidate.

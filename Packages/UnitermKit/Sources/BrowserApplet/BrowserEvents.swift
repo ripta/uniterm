@@ -18,6 +18,11 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case consoleMessage = "console-message"
   case uncaughtException = "uncaught-exception"
   case consoleWatch = "console-watch"
+  case networkRequest = "network-request"
+  case networkResponse = "network-response"
+  case networkFinished = "network-finished"
+  case networkWatch = "network-watch"
+  case bodyFinished = "body-finished"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -28,10 +33,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// covers frames too, since a script cannot target a frame it cannot name. It covers the event
   /// that a run-script finished, since the event names the script's handle and result size. Pane
   /// capture covers the event that a PDF or a find finished, which names its handle and size the
-  /// same way. Browser cookies covers the event that a cookie read or write finished. Browser network
-  /// read covers the event that a resource load completed. Browser console covers a console
-  /// message, an uncaught error, and the report that a console watch started, lost events, or
-  /// stopped.
+  /// same way. Browser cookies covers the event that a cookie read or write finished. Browser
+  /// network read covers the event that a resource load completed, the network reports, and the end
+  /// of a body fetch. Browser console covers a console message, an uncaught error, and the report
+  /// that a console watch started, lost events, or stopped.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -55,7 +60,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
     }
 
     if powers.contains(.browserNetworkRead) {
-      kinds.insert(.resourceLoaded)
+      kinds.formUnion([
+        .resourceLoaded, .networkRequest, .networkResponse, .networkFinished, .networkWatch,
+        .bodyFinished,
+      ])
     }
 
     if powers.contains(.browserConsole) {
@@ -102,9 +110,9 @@ struct BrowserEventLimits: Sendable, Equatable {
   static let mimeBytes = 128
   static let failureBytes = 256
 
-  /// The most console watches one run holds at once. Each is a hidden inspector frontend in a
-  /// content process.
-  static let consoleWatchesPerRun = 4
+  /// The most tabs one run holds a hidden inspector on at once, for the console, the network, or
+  /// both. Each is a hidden inspector frontend in a content process.
+  static let inspectorTabsPerRun = 4
 }
 
 /// One buffered event. `bytes` is what the event counts for against the buffer's bounds.
@@ -188,6 +196,7 @@ enum ResourceKind: String, CaseIterable, Sendable {
 struct DirectSettings: Equatable, Sendable {
   var watchesResourceLoads = false
   var watchesConsole = false
+  var watchesNetwork = false
   var deviceScale: Double?
 
   var isDefault: Bool { self == DirectSettings() }

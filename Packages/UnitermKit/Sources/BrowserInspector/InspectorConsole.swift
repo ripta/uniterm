@@ -62,206 +62,65 @@ public struct ConsoleEntry: Equatable, Sendable {
   ]
 }
 
-/// Why a console watch stopped without being asked to.
-public enum ConsoleEnd: Equatable, Sendable {
-  case userInspector
-  case frontendGone
-  case invalidMessage(String)
-  case revalidationFailed(String)
-  case connectFailed(String)
-  case cleanupFailed
-
-  /// The fixed name a script sees.
-  public var name: String {
-    switch self {
-    case .userInspector: return "user-inspector"
-    case .frontendGone: return "frontend-gone"
-    case .invalidMessage: return "invalid-message"
-    case .revalidationFailed: return "revalidation-failed"
-    case .connectFailed: return "connect-failed"
-    case .cleanupFailed: return "cleanup-failed"
-    }
-  }
-}
-
-/// Why a watch did not start, once its capability was available.
-public struct ConsoleStartFailure: Error, Equatable, Sendable {
-  public var end: ConsoleEnd
-}
-
-/// A watch on the console of one web view. It opens a hidden inspector on the view, turns on
-/// developer extras for it, and reports each console message and uncaught error as a bounded
-/// `ConsoleEntry`. The watch reports nothing from before it started.
+/// A watch on the console of one web view. It attaches to the view's shared inspector session,
+/// turns on developer extras for the view, and reports each console message and uncaught error as
+/// a bounded `ConsoleEntry`. The watch reports nothing from before it started.
 ///
 /// The frontend's own JavaScript runs in a content process. Every message passes the connection's
 /// gate and schemas before it reaches `onEntry`. A page can end its own watch by logging a value
 /// the schemas refuse, and the end is reported, never hidden.
 @MainActor
 public final class ConsoleWatch {
-  private let connection: InspectorConnection
-  private let onEntry: @MainActor (ConsoleEntry) -> Void
-  private let onLoss: @MainActor (String, Int) -> Void
-  private let onEnd: @MainActor (ConsoleEnd) -> Void
-  private var stateTask: Task<Void, Never>?
+  private let session: InspectorTabSession
+  private var token = 0
   private var stopped = false
-  private var reported = false
-  private var closing: Task<Void, Never>?
 
-  /// Opens the inspector on `view` and subscribes to console events. The capability must be
-  /// available in `gate`'s report, or the call throws the capability's error. Any later failure
-  /// closes the frontend again and throws a `ConsoleStartFailure`.
+  /// Attaches a console watch to `session`, or to a session of its own when none is given. The
+  /// capability must be available in `gate`'s report, or the call throws the capability's error.
+  /// Any later failure leaves the session as it was and throws an `InspectorStartFailure`.
   public static func start(
     on view: WKWebView, gate: PrivateCapabilityGate,
     timeouts: InspectorConnection.Timeouts = InspectorConnection.Timeouts(),
+    session: InspectorTabSession? = nil,
     onEntry: @escaping @MainActor (ConsoleEntry) -> Void,
     onLoss: @escaping @MainActor (String, Int) -> Void,
-    onEnd: @escaping @MainActor (ConsoleEnd) -> Void
+    onEnd: @escaping @MainActor (InspectorWatchEnd) -> Void
   ) async throws -> ConsoleWatch {
     try gate.run(.consoleEvents) {}
 
-    let connection = InspectorConnection(
-      webView: view, expectations: .console, admission: .established, timeouts: timeouts)
-    let watch = ConsoleWatch(
-      connection: connection, onEntry: onEntry, onLoss: onLoss, onEnd: onEnd)
+    let session = session ?? InspectorTabSession(view: view, timeouts: timeouts)
+    let watch = ConsoleWatch(session: session)
 
-    connection.eventHandler = { [weak watch] event in watch?.receive(event) }
-    connection.lossHandler = { [weak watch] reason, count in watch?.onLoss(reason, count) }
+    watch.token = try await session.attach(
+      .console,
+      listener: InspectorTabSession.Listener(
+        onEvent: { event in
+          guard let entry = ConsoleDecoder.entry(from: event) else { return }
 
-    do {
-      _ = try await connection.connect()
-      try await connection.subscribe(to: ["Console.messageAdded"])
-    } catch {
-      await connection.close()
-
-      if let inspectorError = error as? InspectorError,
-        inspectorError == .userInspectorOpen || inspectorError == .bridgeEnded(.userInspector)
-      {
-        throw ConsoleStartFailure(end: .userInspector)
-      }
-
-      let reason = (error as? InspectorError)?.description ?? String(describing: error)
-
-      throw ConsoleStartFailure(end: .connectFailed(reason))
-    }
-
-    watch.observeState()
+          onEntry(entry)
+        }, onLoss: onLoss, onEnd: onEnd))
 
     return watch
   }
 
-  private init(
-    connection: InspectorConnection, onEntry: @escaping @MainActor (ConsoleEntry) -> Void,
-    onLoss: @escaping @MainActor (String, Int) -> Void,
-    onEnd: @escaping @MainActor (ConsoleEnd) -> Void
-  ) {
-    self.connection = connection
-    self.onEntry = onEntry
-    self.onLoss = onLoss
-    self.onEnd = onEnd
+  private init(session: InspectorTabSession) {
+    self.session = session
   }
 
   /// Whether the watch still reports. It is false once the frontend ended it or `stop` ran.
-  public var isActive: Bool {
-    guard !stopped, !reported else { return false }
-
-    switch connection.state {
-    case .ready, .needsValidation: return true
-    default: return false
-    }
-  }
+  public var isActive: Bool { !stopped && session.isActive(.console) }
 
   /// What the connection's gate accepted and refused from the frontend since the watch started.
-  var ingressStats: InspectorIngressStats { connection.ingressStats }
+  var ingressStats: InspectorIngressStats { session.ingressStats }
 
-  /// Stops the watch, closes the hidden frontend unless the user's inspector is open, and restores
-  /// the developer extras the page had. It reports no end.
+  /// Stops the watch. The last feature to leave the session closes the hidden frontend, unless the
+  /// user's inspector is open, and restores the developer extras the page had. It reports no end.
   public func stop() async {
+    guard !stopped else { return }
+
     stopped = true
-    stateTask?.cancel()
 
-    await closing?.value
-    await connection.close()
-  }
-
-  private func receive(_ event: InspectorEvent) {
-    guard !stopped, !reported else { return }
-
-    guard let entry = ConsoleDecoder.entry(from: event) else { return }
-
-    onEntry(entry)
-  }
-
-  private func observeState() {
-    let changes = connection.stateChanges
-
-    stateTask = Task { [weak self] in
-      for await state in changes {
-        guard let self, !Task.isCancelled else { return }
-
-        await self.handle(state)
-      }
-    }
-  }
-
-  private func handle(_ state: InspectorConnection.State) async {
-    guard !stopped, !reported else { return }
-
-    switch state {
-    case .needsValidation:
-      await revalidate()
-
-    case .handedOff:
-      finish(.userInspector)
-
-    case .ended(let reason):
-      switch reason {
-      case .requested: break
-      case .userInspector: finish(.userInspector)
-      case .frontendGone: finish(.frontendGone)
-      case .cleanupFailed: finish(.cleanupFailed)
-      case .ingressViolation(let why): finish(.invalidMessage(why))
-      case .revalidationFailed(let why): finish(.revalidationFailed(why))
-      case .connectFailed(let why): finish(.connectFailed(why))
-      }
-
-    case .idle, .connecting, .ready:
-      break
-    }
-  }
-
-  /// Validates the replacement page target. A target that changes again while this runs asks for
-  /// another round, up to a bound, so a page that keeps swapping targets cannot hold the watch in
-  /// a loop.
-  private func revalidate() async {
-    for _ in 0..<5 {
-      guard !stopped, !reported, connection.state == .needsValidation else { return }
-
-      do {
-        try await connection.revalidateTarget()
-
-        return
-      } catch InspectorError.targetNeedsValidation {
-        continue
-      } catch {
-        guard !stopped, !reported else { return }
-
-        finish(.revalidationFailed(String(describing: error)))
-
-        return
-      }
-    }
-
-    finish(.revalidationFailed("the page target kept changing"))
-  }
-
-  private func finish(_ reason: ConsoleEnd) {
-    guard !reported, !stopped else { return }
-
-    reported = true
-
-    onEnd(reason)
-
-    closing = Task { [connection] in await connection.close() }
+    await session.detach(.console, token: token)
   }
 }
 

@@ -35,8 +35,11 @@ enum FrontendMessage: Equatable {
   case reply(requestId: Int, outcome: ReplyOutcome)
   case event(InspectorEvent)
   case targetChanged(old: String?, new: String?)
-  case dropped([String: Int])
+  case dropped([String: Int], feature: String)
   case worker(id: String, live: Bool)
+  case bodyReady(transfer: Int, size: Int, isText: Bool)
+  case bodyFailed(transfer: Int, reason: String, size: Int?)
+  case bodyChunk(transfer: Int, offset: Int, data: String)
 
   static func decode(_ envelope: IngressEnvelope) -> FrontendMessage? {
     let body = envelope.body
@@ -94,7 +97,33 @@ enum FrontendMessage: Equatable {
     case "targetChanged":
       return .targetChanged(old: body["old"] as? String, new: body["new"] as? String)
 
+    case "bodyReady":
+      guard let transfer = (body["transfer"] as? NSNumber)?.intValue,
+        let size = (body["size"] as? NSNumber)?.intValue, size >= 0,
+        let isText = body["text"] as? Bool
+      else { return nil }
+
+      return .bodyReady(transfer: transfer, size: size, isText: isText)
+
+    case "bodyFailed":
+      guard let transfer = (body["transfer"] as? NSNumber)?.intValue,
+        let reason = body["reason"] as? String, Self.isReason(reason)
+      else { return nil }
+
+      return .bodyFailed(
+        transfer: transfer, reason: reason, size: (body["size"] as? NSNumber)?.intValue)
+
+    case "bodyChunk":
+      guard let transfer = (body["transfer"] as? NSNumber)?.intValue,
+        let offset = (body["offset"] as? NSNumber)?.intValue, offset >= 0,
+        let data = body["data"] as? String
+      else { return nil }
+
+      return .bodyChunk(transfer: transfer, offset: offset, data: data)
+
     case "dropped":
+      let feature = (body["feature"] as? String) == "network" ? "network" : "console"
+
       if let counts = body["counts"] as? [String: Any] {
         var parsed: [String: Int] = [:]
 
@@ -105,12 +134,12 @@ enum FrontendMessage: Equatable {
           parsed[reason] = min(count, 10_000_000)
         }
 
-        return .dropped(parsed)
+        return .dropped(parsed, feature: feature)
       }
 
       guard let reason = body["reason"] as? String, Self.isReason(reason) else { return nil }
 
-      return .dropped([reason: 1])
+      return .dropped([reason: 1], feature: feature)
 
     default:
       return nil

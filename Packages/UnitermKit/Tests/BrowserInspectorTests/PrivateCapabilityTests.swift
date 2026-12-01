@@ -156,7 +156,7 @@ final class PrivateCapabilityTests: XCTestCase {
   func testAnInspectorCapabilityStaysOffUntilItsLimitsAreBuilt() {
     let report = probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report()
 
-    for capability in [PrivateCapability.networkRead, .networkControl, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkControl, .debugging, .rawProtocol] {
       guard case .ingress(let why)? = reason(report, capability) else {
         return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
       }
@@ -166,6 +166,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     XCTAssertEqual(report.availability(of: .inspectorConnection), .available)
     XCTAssertEqual(report.availability(of: .consoleEvents), .available)
+    XCTAssertEqual(report.availability(of: .networkRead), .available)
   }
 
   func testNoRelayCapabilityMeansEveryInspectorCapabilityIsOff() {
@@ -178,10 +179,15 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertNil(probe([entry()]).inspectorSupport(), "no token while the relay is not allowed")
   }
 
-  func testTheRelayIsAllowedOnlyForTheConnectionAndTheConsole() {
-    XCTAssertEqual(PrivateIngress.relayAllowed, [.inspectorConnection, .consoleEvents])
-    XCTAssertFalse(InspectorConnection.bulkResultsAvailable)
-    XCTAssertFalse(PrivateIngress.bulkResultsBounded)
+  func testTheRelayIsAllowedOnlyWhereTheLimitsAreBuilt() {
+    XCTAssertEqual(
+      PrivateIngress.relayAllowed, [.inspectorConnection, .consoleEvents, .networkRead])
+    XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead])
+    XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .networkRead))
+
+    for capability in PrivateCapability.allCases where capability != .networkRead {
+      XCTAssertFalse(InspectorConnection.bulkResultsAvailable(for: capability), "\(capability)")
+    }
 
     for capability in PrivateIngress.relayAllowed {
       XCTAssertEqual(capability.route, .inspector)
@@ -189,7 +195,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     let live = PrivateCapabilityReport.current
 
-    for capability in [PrivateCapability.networkRead, .networkControl, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkControl, .debugging, .rawProtocol] {
       XCTAssertFalse(live.isAvailable(capability), capability.rawValue)
     }
   }
@@ -512,10 +518,11 @@ final class PrivateCapabilityTests: XCTestCase {
       "selector _WKInspector connect v16@0:8",
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
       "proof admitted methods Console.getLoggingChannels",
-      "proof admitted events Console.messageAdded",
-      "console admitted events Console.messageAdded",
-      "ingress relay consoleEvents,inspectorConnection",
-      "ingress bulk false",
+      "proof admitted events Console.messageAdded,Network.dataReceived,Network.loadingFailed,"
+        + "Network.loadingFinished,Network.requestServedFromMemoryCache,Network.requestWillBeSent,"
+        + "Network.responseReceived",
+      "ingress bulk networkRead",
+      "ingress relay consoleEvents,inspectorConnection,networkRead",
     ]
 
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
@@ -675,11 +682,11 @@ final class PrivateCapabilityNamesTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .timezone), .unavailable(.noResult))
   }
 
-  func testOnlyTheDirectCapabilitiesAndTheConsoleHaveACommandName() {
+  func testOnlyTheDirectCapabilitiesTheConsoleAndNetworkReadHaveACommandName() {
     for capability in PrivateCapability.allCases {
       XCTAssertEqual(
         capability.commandCapabilityName,
-        capability.route == .direct || capability == .consoleEvents
+        capability.route == .direct || capability == .consoleEvents || capability == .networkRead
           ? capability.capabilityName : nil, capability.capabilityName)
     }
   }

@@ -442,7 +442,30 @@ final class BrowserTab: NSObject {
   /// The last of the work that opens or closes a watch's inspector, run one piece at a time. A
   /// watch that starts waits for the one before it to close, so it reads the developer extras the
   /// page really had and never the ones the closing watch left on.
-  var consoleChain: Task<Void, Never>?
+  var inspectorChain: Task<Void, Never>?
+
+  /// The hidden inspector the tab's console and network watches share, and the view it belongs
+  /// to. A new view gets a new session.
+  var inspectorSession: InspectorTabSession?
+  weak var inspectorSessionView: WKWebView?
+
+  /// The network watch of the view on screen, with the count that tells a late callback from an old
+  /// watch, the controller that asked for it, and what it has lost since.
+  var networkHandle: NetworkWatch?
+  var networkEpoch = 0
+  var networkOwner: AppletCaller?
+  var networkLostTotal = 0
+
+  /// The opaque references the watch has handed out, each bound to the run, the view, the page, and
+  /// the watch that reported the request.
+  var networkReferences = NetworkReferences()
+
+  /// The body transfer that runs now, if one does. A tab runs one at a time.
+  var bodyTransfer: Task<Void, Never>?
+
+  /// Counts the main-frame documents the tab has committed. A reference to a request of an earlier
+  /// document is stale.
+  private(set) var navigationGeneration = 0
 
   /// Starts or stops the report of this tab's resource loads. It is idempotent.
   func watchResourceLoads(_ watch: Bool, gate: PrivateCapabilityGate) throws {
@@ -476,6 +499,7 @@ final class BrowserTab: NSObject {
   func endDirectControl() {
     stopResourceObservation()
     cutConsole()
+    cutNetwork()
 
     if directSettings.deviceScale != nil, let current {
       do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
@@ -505,6 +529,8 @@ final class BrowserTab: NSObject {
     guard !directSettings.isDefault else { return }
 
     if directSettings.watchesConsole { beginConsole(on: view) }
+
+    if directSettings.watchesNetwork { beginNetwork(on: view) }
 
     if directSettings.watchesResourceLoads {
       do { try attachResourceObservation(to: view) } catch {
@@ -1010,6 +1036,7 @@ final class BrowserTab: NSObject {
     LiveContentViews.remove(view)
     stopResourceObservation()
     cutConsole()
+    cutNetwork()
 
     view.navigationDelegate = nil
     view.uiDelegate = nil
@@ -1706,6 +1733,7 @@ extension BrowserTab: WKNavigationDelegate {
     hangRecovery.sawLife()
 
     gate.intent = nil
+    navigationGeneration += 1
     committed()
     stateChanged()
     record(.navigationCommitted, BrowserEventFields.address(webView.url?.absoluteString ?? ""))

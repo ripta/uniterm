@@ -299,7 +299,7 @@ final class ControllerDescriptorTests: XCTestCase {
         ControllerPermissionEditions.current.edition(of: kind),
         [
           "browser-read": 1, "browser-script": 1, "browser-navigation": 1, "browser-cookies": 1,
-          "browser-input": 2, "pane-capture": 2,
+          "browser-input": 2, "pane-capture": 2, "browser-network-read": 1,
         ][kind] ?? 0, kind)
     }
 
@@ -396,7 +396,7 @@ final class ControllerDescriptorTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserConsole.kind.scopeName, "")
     XCTAssertEqual(ControllerPermission.browserScript.edition, 1)
     XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
-    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 0)
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 1)
     XCTAssertEqual(ControllerPermission.browserEmulation.edition, 0)
   }
 

@@ -88,7 +88,7 @@ final class PrivateCapabilityCommandTests: XCTestCase {
   /// their milestones are unbuilt.
   func testOnlyTheDirectCapabilitiesAndTheConsoleHaveACommandName() {
     let direct: Set<PrivateCapability> = [
-      .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents,
+      .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
     ]
 
     for capability in PrivateCapability.allCases {

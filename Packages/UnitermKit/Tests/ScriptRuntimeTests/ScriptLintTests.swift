@@ -50,6 +50,8 @@ final class ScriptLintTests: XCTestCase {
   func testTheDirectMethodKindsAreUsedByTheirHelpers() {
     let helpers = [
       ("browser-network-read", "(browser/watch-resource-loads t)"),
+      ("browser-network-read", "(browser/watch-network t)"),
+      ("browser-network-read", "(browser/get-response-body t \"r1\")"),
       ("browser-emulation", "(browser/set-device-scale t 2)"),
       ("browser-console", "(browser/watch-console t)"),
       ("browser-input", "(browser/run-gesture-script t \"return 1\")"),

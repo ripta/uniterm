@@ -16,6 +16,10 @@ final class HeldLink: InspectorBridgeLink {
   /// Rewrites the answer to an `inspect` operation, so a test can hand the host a bad one.
   var inspectAnswer: (([String: Any]) -> [String: Any])?
 
+  /// Answers an operation with a fixed reply and never forwards it, so the frontend never acts on
+  /// it and never sends what it would have sent.
+  var cannedAnswers: [String: [String: Any]] = [:]
+
   private(set) var heldOperation: String?
   private(set) var heldRequestId: Int?
   private var gate: CheckedContinuation<Void, Never>?
@@ -37,6 +41,8 @@ final class HeldLink: InspectorBridgeLink {
   func deliver(_ operation: [String: Any]) async throws -> [String: Any] {
     let name = operation["op"] as? String ?? ""
     let moment = holds[name]
+
+    if let canned = cannedAnswers[name] { return canned }
 
     if moment == .before { await hold(name, operation) }
 

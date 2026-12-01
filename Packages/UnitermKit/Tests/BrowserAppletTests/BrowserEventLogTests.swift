@@ -161,7 +161,12 @@ final class BrowserEventLogTests: XCTestCase {
     XCTAssertTrue(BrowserEventKind.visible(to: [.browserRead]).contains(.frameAppeared))
     XCTAssertEqual(BrowserEventKind.visible(to: [.paneCapture]), [.captureFinished])
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserCookies]), [.cookiesFinished])
-    XCTAssertEqual(BrowserEventKind.visible(to: [.browserNetworkRead]), [.resourceLoaded])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserNetworkRead]),
+      [
+        .resourceLoaded, .networkRequest, .networkResponse, .networkFinished, .networkWatch,
+        .bodyFinished,
+      ])
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserEmulation]), [])
     XCTAssertEqual(
       BrowserEventKind.visible(to: [.browserConsole]),

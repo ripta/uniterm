@@ -147,12 +147,17 @@ Decision: private API fails closed.
 
 ### Isolation
 
-Decision: the bridge adds no helper process, and keeps page data out of uniterm's process except as bounded messages.
+Decision: the bridge adds no helper process. What it asks WebKit for, keeps, and forwards stays inside explicit size
+limits. Amended 2026-11-30; see Decision Log.
 
 - The frontend's JavaScript runs in a WebKit content process, as the browser's own pages do. M1 proves this before
   anything builds on it. If it is false, ADR-07 needs an exception stated with its bound, and the work stops for a
   decision.
-- No bridge call blocks the main thread, per ADR-08. Body size and event volume are bounded before they reach it.
+- No bridge call blocks the main thread, per ADR-08. Event volume is bounded before it reaches the app, and a body past
+  its limit is refused before it is fetched. WebKit's relay of a body within the limit crosses the app whole, which
+  the user's ruling of 2026-11-30 accepts as unbounded ingress. It measured a main-thread stall of up to 74 ms at 8 MiB.
+  That stall is WebKit's own relay work, which the limits bound and ADR-08 allows. Amended 2026-11-30; see Decision
+  Log.
 - Janet stays in the existing helper, per ADR-10.
 
 ### What is never restored
@@ -225,15 +230,16 @@ Decision: events contain metadata and opaque request references, never inline re
 requires network read. A reference binds the run, tab, bridge session, navigation generation, and protocol target.
 A missing or evicted WebKit body returns an expired-result error. Fetch never repeats the network request.
 
-A fetched body is at most 8 MiB decoded. Retained text, binary, and base64 representations count toward a 32 MiB per-run
-budget, including in-flight chunks and temporary copies owned by the adapter. One transfer is active per tab. The
-frontend retains it for at most 30 seconds from creation, or until explicit release. Closing, revoking, replacing the
-view, or ending the session invalidates it immediately.
+A fetched body is at most 8 MiB decoded, and a text body at most 2 MiB. Retained text, binary, and base64
+representations count toward a 32 MiB per-run budget, including in-flight chunks and temporary copies owned by the
+adapter. One transfer is active per tab. The frontend retains it for at most 30 seconds from creation, or until
+explicit release. Closing, revoking, replacing the view, or ending the session invalidates it immediately. Amended
+2026-11-30; see Decision Log.
 
 Chunks carry at most 16 KiB of decoded data. JSON and base64 overhead count toward the existing 32 KiB argument and
-64 KiB control-message limits. The full reply fits ScriptWire's reply payload limit. Only bounded chunks cross into
-the app. Bulk decoding and slicing happen in the frontend's content process. The host independently validates each
-chunk's size, shape, reference, offset, and remaining quota before forwarding it.
+64 KiB control-message limits. The full reply fits ScriptWire's reply payload limit. Only bounded chunks cross from the
+frontend into the app's own code. Bulk decoding and slicing happen in the frontend's content process. The host
+independently validates each chunk's size, shape, reference, offset, and remaining quota before forwarding it.
 
 Profiles, heap snapshots, and oversized raw command results use the same bounded result path and per-run budget.
 Their retained representation is capped at 8 MiB per result. No sensitive temporary files or filesystem grants are
@@ -242,13 +248,16 @@ does not decide how UTERM-054's host capture makes snapshots, or how UTERM-019's
 Amended 2026-11-28; see Decision Log.
 
 WebKit materializes the whole protocol result internally before the frontend can reject it. M1 measured that WebKit
-routes that data through uniterm's process. Chunking after an unbounded host callback is not sufficient. This route
-cannot bound host ingress, so it does not enable bulk results. It stops for a design decision before claiming M6/M8.
-Amended 2026-11-30; see Decision Log.
+routes that data through uniterm's process. The user ruled on 2026-11-30 that this relay counts as unbounded ingress,
+as the public script API's already does. A body therefore crosses WebKit's relay whole. uniterm refuses before it
+fetches anything past the limit, when the size is unknown, or when the load is unfinished, and it bounds what it keeps
+and forwards. Each bulk call gets explicit size limits, decided in the milestone that builds it. Amended 2026-11-30; see
+Decision Log.
 
 Rationale: lazy fetch preserves the event budget and fits the existing wire without discarding useful bounded bodies.
-The fixed limits are explicit product bounds, not measured WebKit thresholds. Converged in one critic pass; ingress and
-aggregate-accounting caveats become M1/M6 checks.
+The fixed limits are explicit product bounds. The 2 MiB text limit is measured, from the relay cost of control-character
+text. The others are policy values, not WebKit thresholds. Converged in one critic pass; ingress and aggregate-accounting
+caveats become M1/M6 checks. Amended 2026-11-30; see Decision Log.
 
 ### A paused page
 
@@ -337,8 +346,10 @@ FFI operation. Tested-build admission and ABI/name checks guard each fixed call 
 bounded. Missing names and incompatible signatures are refused without calling the method. Recoverable protocol,
 WebKit completion, validation, and timeout failures become errors. A residual native defect can still end the app.
 
-Frontend JavaScript remains outside the app. This exception does not permit unbounded page data to traverse the app or
-relax the M1 ingress proof. Uniterm does not run unknown-build behavioral probes inside the user's app.
+Frontend JavaScript remains outside the app. This exception does not widen what traverses the app. WebKit's own relay of
+a protocol result through the app is accepted as unbounded ingress under the user's ruling of 2026-11-30, and uniterm
+bounds what it asks for, keeps, and forwards. The exception's scope is unchanged. Uniterm does not run unknown-build
+behavioral probes inside the user's app. Amended 2026-11-30; see Decision Log.
 
 Rationale: keeping the unconditional no-crash promise is false for native traps. Remoting browser hosting adds an
 unproven architecture outside this review's scope. Converged in one critic pass. The residual risk is recorded as
@@ -409,8 +420,9 @@ None.
   intentionally disabled until an app update supplies passing records. Mitigation: release smoke tests cover each
   supported build; errors name the unsupported tuple and preserve public automation.
 - **Unbounded protocol materialization crosses the host** — likelihood: medium, impact: high. Frontend slicing alone
-  cannot bound WebKit's internal routing. Mitigation: M1 measures oversized messages before any bulk capability is
-  enabled; a failing route stops for a design decision.
+  cannot bound WebKit's internal routing. Mitigation: M1 measured oversized messages, and the user's ruling of
+  2026-11-30 accepts the relay as unbounded ingress. Each bulk capability bounds what it asks for, keeps, and forwards,
+  and refuses a result past its limit before it is fetched. Amended 2026-11-30; see Decision Log.
 - **The automation foundation changes during implementation** — likelihood: high, impact: medium. UTERM-019's
   permission descriptor, asynchronous commands, and large-result contract are still in design. Mitigation: integrate
   against its settled contract, reuse compatible result transfer, and recheck admission and wire limits in M3.
@@ -449,7 +461,9 @@ features. A failed proof records the error and keeps its capability unavailable;
 - Whether the user can still open Web Inspector on that tab is recorded
 - The result and the macOS build are recorded in the As built block, and the user rules on the next step
 - A user opening Web Inspector stops hidden-session admission before cleanup; late replies cannot revive it
-- Oversized protocol bodies are measured at the host boundary; full results never enter host callbacks before slicing
+- Oversized protocol bodies are measured at the host boundary; full results never enter host callbacks before slicing.
+  The user's ruling of 2026-11-30 counts WebKit's relay as unbounded ingress, so this holds for what the adapter
+  forwards and not for what WebKit relays. Amended 2026-11-30; see Decision Log.
 - The frontend cannot receive a controller message from the inspected page, another view, or an old session
 - Targets are owned before instrumentation is enabled; replacement targets require fresh validation
 - The shipped frontend exposes the registration metadata the adapter needs, or connection reports unavailable
@@ -755,7 +769,7 @@ the console are the only inspector capabilities allowed over WebKit's relay. The
 
 ### M6: Network observation
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Every request and response of a controller tab appears as a page event with its headers
 - A script with network read gets a response body within the size limit
@@ -764,6 +778,59 @@ the console are the only inspector capabilities allowed over WebKit's relay. The
 - Body expiry and eviction never repeat a request; stale run, tab, target, or navigation references are refused
 - Concurrent tabs, encoding copies, and queued chunks stay inside the aggregate transfer budget
 - An event read cannot expose retained network data after its network-read grant is revoked
+
+**As built:**
+
+Result: a controller that holds `browser-network-read` watches the network of a tab it opened and reads response
+bodies. Requests, responses, and ends arrive as page events with their headers. A body comes back under a result handle,
+within 2 MiB of text or 8 MiB of anything else, and is refused before anything is fetched when it is over, unknown in
+size, or unfinished. WebKit's relay of a body through the app is unbounded ingress, as the user ruled on 2026-11-30, so
+the limits sit on what uniterm asks for, keeps, and forwards. `browser/network-read` records a pass on macOS 26.7.3
+(25G342), WebKit 21624.5.1.11.3, arm64. The measurements and the best guesses are in the Decision Log entries of
+2026-11-30 for M6.
+
+- The console and the network share one hidden inspector for each tab. A second connection would install a second
+  bridge into the same frontend and retire the first. The session connects with the registrations of both features, so
+  a frontend that lacks one feature's metadata fails both. A tab holds one inspector, and four tabs per run is the
+  limit, counting a tab once whatever it watches. The user's inspector ends both watches with `user-inspector`.
+- Network events reach the host as projections with fixed fields and caps, never as WebKit's message. The frontend
+  reads the size of each body into a request table before any rate limit, so a dropped event still counts. The table
+  holds 1,024 requests and evicts the oldest, and a reference to an evicted request expires.
+- A request whose request event the frontend never saw has no size a body fetch can trust. This happens for the main
+  document of a cross-site navigation, whose request and response go out on a provisional target before it commits. The
+  document's end arrives, its request and response do not, and later loads report normally. A load that was already
+  running when the watch started is not reported.
+- WebKit reports a dedicated worker's loads through the page's own network agent, so they arrive as page requests with
+  no worker named. The bridge and the host also accept a wrapped worker report for a live worker. No test produced
+  one on this build.
+- A WebKit memory-cache hit reports `requestServedFromMemoryCache`. This build made none in the smoke page, so that
+  report is covered by its schema and decoder only.
+- A body is read by a dedicated transfer, never by the generic send. The frontend checks the request table before it
+  sends: tracked, finished, size known, within the limit for its type, no other transfer, and the page target still
+  validated. It keeps the decoded bytes for 30 seconds or until released, and checks the decoded size again, since
+  Latin-1 text doubles as UTF-8. The host pulls 16 KiB chunks one at a time through the ingress gate and validates each.
+  One transfer runs per tab. A transfer timeout is 15 seconds for the first reply and for each chunk.
+- WebKit's `responseBodyDecodedSize` overstates a body by whole megabytes at random. An 8 MiB body reported 8, 9, and
+  10 MiB across runs. The frontend takes the bytes WebKit received for an unencoded response, and the larger of its
+  own counts for an encoded one. A response whose headers it did not see counts as encoded. A size may run over and
+  never under.
+- WebKit's inspector refuses a message id past 2^31, so the body transfer's ids sit under it. The first build used
+  larger ones, and `getResponseBody` never answered.
+- A text body of control characters costs six times its size in the relay. That is why text has the lower limit. See the
+  Decision Log. Only a fetch or an XHR with a binary content type takes the 8 MiB limit, since WebKit returns a script
+  or a stylesheet as text whatever the page declared. A size of zero and a size from a cache are never trusted.
+- The body's result handle is reserved against the run's 32 MiB at twice the body's size, for the frontend's copy and
+  the host's assembly. It shrinks to the actual size when the frontend releases its copy. The result store's reserve
+  and complete now count a pending slot's reservation, and a finishing slot does not count its own.
+- A reference binds the controller, the view, the page, and the watch that reported the request. Stale references, from
+  another tab, an earlier page, an earlier view, or an earlier watch, are refused before the frontend is asked. A cut
+  or a lost watch cancels the transfer, and its handle fails with `bridge-ended`.
+- `browser-network-read` moved from edition 0 to 1, so an approval from before asks again. Its sheet and policy text
+  name headers with cookies and authorization, bodies with their limits, and the Inspect Element menu change.
+- Not tested end to end: a wrapped worker report, a memory-cache report, and the user opening Web Inspector in the
+  middle of a transfer. A session test covers the handoff for both watches, and an applet test stops the watch in the
+  middle of a transfer.
+- Existing documents that now disagree with the code are listed in the Decision Log entry of 2026-11-30 for M6.
 
 ### M7: Network control
 
@@ -1046,6 +1113,134 @@ the console are the only inspector capabilities allowed over WebKit's relay. The
   The first two now say M5 allows the relay for the connection and the console only, and that a watched page can end its
   own watch. The third says the capabilities stayed off until M5. The fourth drops its reason, since the inspector is
   no longer off and the route is still untried.
+
+- 2026-11-30: Amended "Response bodies" and "Isolation" for the user's ruling of 2026-11-30 on ingress (work-queue
+  best guess, run amendment). The ruling counts WebKit's relay of a result through the app as unbounded ingress and
+  has uniterm bound what it keeps and forwards. "Response bodies" said "Only bounded chunks cross into the app." Its
+  last paragraph said the route "does not enable bulk results. It stops for a design decision before claiming M6/M8."
+  Both followed M1's result, and the ruling answers them. The text now says a body crosses the relay whole, that
+  uniterm refuses before it fetches anything past the limit, with an unknown size, or unfinished, and that it bounds
+  what it keeps and forwards. "Isolation" said "Body size and event volume are bounded before they reach it" of the
+  main thread. It now says event volume is bounded, a body past its limit is refused before it is fetched, and a body
+  within the limit crosses whole, with the measured stall. No other part of either decision changed. The measured
+  text limit in "Response bodies" is a separate change, recorded in guess 6 of the M6 entry below.
+- 2026-11-30: M6 best guesses (work-queue best guess). None of these reword a decision. Guess 6 sets the text limit
+  that "Response bodies" now states.
+  1. Console and network share one hidden inspector for each tab. The session's bridge is installed once, so it
+     expects the registrations of both features. A frontend that lacks the network metadata fails the console watch
+     too. This follows "Protocol drift", which fails readiness on a mismatch. An `InspectorTabSession` owns the
+     connection, widens its subscription as a feature joins, and closes the frontend when the last one leaves.
+  2. A tab holds one inspector, and the four-tab limit counts tabs, not watches. A tab that watches both counts once.
+  3. The relay allows `browser/network-read`, and `PrivateIngress.bulkAllowed` lists it as the one capability that may
+     read a bulk result. A result is never read by the generic `send`. `Network.getResponseBody` is sent only by the
+     body transfer, after the size check.
+  4. Limits that were measured: the relay cost of an 8 MiB body, below. The text limit follows from it.
+  5. Limits that are policy, with no measurement behind them: 8 MiB of anything that is not text, 32 MiB for a run, 16
+     KiB chunks, 30 seconds of retention, 15 seconds for a reply or a chunk, one transfer for each tab, 32 headers of
+     64-byte names and 512-byte values and 4 KiB together, 2,048 bytes for an address, 1,024 tracked requests, a 4 MiB
+     parse limit for a network message in the frontend, and a burst of 512 events with 400 a second for the network
+     lane. The reservation is twice the body's size while it runs. The network lane has its own bucket so a page load
+     cannot starve the console, and it queues 128 events and 128 KiB, dropping the oldest.
+  6. A text body is limited to 2 MiB, per the pre-approved rule that a text limit falls if control-character text
+     measures far above plain text. At 8 MiB it measured 185 to 207 MB of peak footprint, against 16 to 42 MB for
+     ASCII and 33 to 48 MB for binary. At 2 MiB the worst case is about 50 MB, equal to a binary body at its limit.
+     A type counts as binary only when it is known to be, such as an image, audio, video, a font, a PDF, an archive,
+     or `application/octet-stream`. Every other type, including one the list does not know, gets the text limit. This
+     amends the "at most 8 MiB decoded" of "Response bodies" for text.
+  7. The size is the bytes WebKit received for a response with no content encoding, and the larger of the received
+     bytes, the summed chunk lengths, and WebKit's decoded size for an encoded one. WebKit's decoded size overstated an
+     8 MiB identity body by 0, 1, and 2 MiB in three runs, and a 1 MiB gzip body by 1 MiB, so a plain trust of it
+     refused valid bodies at random. A response whose headers were not seen counts as encoded. A request whose request
+     event was not seen has no trusted size and is refused as `size-unknown`.
+  8. The frontend updates its request table before the rate limit, so a dropped event still counts toward a size. The
+     chunk sum alone could undercount when WebKit's relay loses events, which M5 saw at 87 percent in a flood.
+  9. A refused body returns a synchronous command error when the host's own table decides it, such as too large,
+     unknown, unfinished, a stale reference, or busy. A failure after the transfer starts fails the handle with a fixed
+     name: `too-large`, `expired`, `not-finished`, `size-unknown`, `load-failed`, `bridge-ended`, `timed-out`, `busy`,
+     `unsupported`, `not-watching`, or `invalid`.
+  10. A reference is `<tab id>/r<n>`, bound to the controller, the view, the page, and the watch. A page is a main-frame
+      commit, so a same-document move keeps the reference. A redirect keeps the reference of its request.
+  11. `watch-resource-loads` stays as it was. `watch-network` is its own command and reports the full network. A load
+      shows in both when both are on, as a `resource-loaded` and as the network events.
+  12. A request body is reported as its byte count, never as post data. WebSockets are not reported. A request gives
+      three events, a request, a response, and an end. A failure and a memory-cache load arrive as a
+      `network-finished` event, with `failed` and `cached` set.
+  13. WebKit does not answer a body command whose inner command id passes 2^31, and gives no error. The inner id is
+      the one kept under it, and it shares that range with the ids of the generic send. The outer wrapper's id may
+      pass it. The first build used larger inner ids.
+  14. The transfer's host release now waits for the frontend's release before the tab may start another. A fire and
+      forget release let the next transfer find the old one still held and answer `busy`.
+  15. A cross-site navigation sends the new document's request and response before the page target commits. The
+      frontend drops events from a target it has not validated, so the new document's end arrives with no request.
+      Later loads on the new target report, though a few seconds late in one run. This is how M5's console behaves too.
+  16. `browser-network-read` moved to edition 1 for its headers and bodies, as M4's best guess 1 planned. The sheet
+      and policy text name cookies, authorization, bodies, their limits, and the Inspect Element menu change.
+  17. `BrowserInspector` sources and the shipped compatibility record changed, so the adapter digest and the record
+      were rewritten. `PrivateIngress.bulkResultsBounded` is gone, and `InspectorConnection.bulkResultsAvailable` takes
+      a capability.
+  Measurements, in one place. The platform is macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64, in a debug build.
+  Each is `Network.getResponseBody` of an 8 MiB response through a connection with every method admitted, and the cost
+  is the app process's peak footprint growth, the call's duration, and the longest gap of a main-actor heartbeat. The
+  ranges are across runs of one probe and the smoke driver.
+  - ASCII text: 8,388,668 bytes relayed, +16 to +42 MB, 19 to 52 ms, a stall of 11 to 21 ms
+  - Binary, base64: 11,184,871 bytes, +33 to +48 MB, 25 to 71 ms, a stall of 9 to 26 ms
+  - Control characters, 0x01: 50,331,708 bytes, six times the body, +185 to +207 MB, 174 to 326 ms, a stall of 43 to 74 ms
+  - Quote characters: 16,777,276 bytes, twice the body, +50 MB, 184 ms, a stall of 41 ms (one run)
+  - A refused body of 8 MiB plus one byte: the app grew by 0 KB, with no command sent
+  M1's As built result sentence "Bulk results stay off, and M6 and M8 wait for a design decision" is a record of that
+  day and is left as written.
+- 2026-11-30: Amended five more places for the user's ruling of 2026-11-30 that WebKit's relay counts as unbounded
+  ingress (work-queue best guess, run amendment). The ruling answers each, so no override is pending. The ADR-07
+  exception's own scope is unchanged. Each text said:
+  1. "Native private-call failures": "This exception does not permit unbounded page data to traverse the app or relax
+     the M1 ingress proof." It now says the exception does not widen what traverses the app, that WebKit's relay is
+     accepted under the ruling, and that uniterm bounds what it asks for, keeps, and forwards.
+  2. The Risks entry "Unbounded protocol materialization crosses the host": "Mitigation: M1 measures oversized
+     messages before any bulk capability is enabled; a failing route stops for a design decision." M1 did measure, and
+     the ruling answered the stop. The mitigation now names the ruling and the per-capability limits.
+  3. M1's check "Oversized protocol bodies are measured at the host boundary; full results never enter host callbacks
+     before slicing". The check is annotated, since the ruling accepts the relay. M1's As built stays as a record.
+  4. "Isolation": "the bridge adds no helper process, and keeps page data out of uniterm's process except as bounded
+     messages". It now names the actual bound, the size limits on what it asks for, keeps, and forwards. The bullet
+     "No bridge call blocks the main thread, per ADR-08" is not reworded. A sentence after it now says the measured
+     74 ms stall is WebKit's own relay work, which the limits bound and ADR-08 allows.
+  5. "Response bodies" Rationale: "The fixed limits are explicit product bounds, not measured WebKit thresholds." The 2
+     MiB text limit is now measured, so it says so, and the other limits stay policy.
+  "Fallback order" is left as written.
+- 2026-11-30: M6 review round (work-queue best guess). Findings of the review changed these, none of which reword a
+  decision.
+  1. A mislabeled script served as `image/png` would have taken the 8 MiB limit. Measured on this WebKit with 4 KiB of
+     0x01: a script returns as text whatever its type, a stylesheet with a wrong type is not held at all, a fetch or
+     an XHR is base64 for `image/png` and text for `text/plain`, and an image returns an empty text body. The binary
+     limit now needs both a binary content type and a Fetch or XHR request. Every other type gets the 2 MiB text limit.
+     An image body is read as empty text, which is WebKit's answer, and is limited to 2 MiB.
+  2. A size of zero is never known, and a size from the memory cache's `bodySize` or from a response whose source is
+     not the network is never known. A disk-cache hit could report no bytes received. Neither cache could be provoked in
+     the harness. A second load of a cacheable image went to the network, so those two reports have no measurement and
+     stay unknown. A body of nothing is therefore refused as `size-unknown`.
+  3. Every event of one request carries the reference its first event got, so a request that straddles a commit
+     correlates. A new request that reuses a request id, which WebKit does across documents, gets a new reference. The
+     reference keeps the page it began on, so a body of the document a commit replaced is refused as stale.
+  4. A watch handle detaches only its own listener. A stale handle's stop no longer strips a newer watch of the same
+     feature.
+  5. The session clears its closing task once awaited. The console ready timeouts reproduced in 3 of 5 runs of the whole
+     `BrowserAppletTests` module, and in none of the runs of `BrowserConsoleTests` alone. The failing test is
+     `testStoppingAndStartingAgainEndsWithTheDeveloperExtrasRestored`, which uses no network watch, so the shared chain
+     and a body wait are not the cause. Timed attach and detach calls stayed at 0.2 s and 0.1 s. In the failing run the
+     second watch's frontend gained a visible window, the session read it as the user's inspector and ended the watch
+     with `user-inspector`, and the close that followed saw the window and left the page's developer extras on. That
+     window comes from WebKit handing back the reused frontend. It is the mechanism M5's best guess 14 works around.
+     The cause is traced in guess 6.
+  6. A connect waits 250 ms after the same view's inspector was closed. Reusing the frontend of a view whose inspector
+     was just closed made WebKit show it in a real window after its reload finished. A stress test of 12 stop and
+     start rounds failed at round 3, 4, 10 or 11 in each of 5 runs without the wait. It passed in 4 of 4 runs with it,
+     and the whole `BrowserAppletTests` module passed in 5 of 5 runs. A fresh frontend never showed a window. A pause of
+     60 ms did not help, and neither did hiding the inspector after the close, overriding the frontend's own bring
+     to front call, or restoring the developer extras before the close. The window flips `isVisible` without a
+     `window` change, so no signal marks it. The host cannot tell it from the user's own inspector, so the wait keeps
+     the frontend from ever being reused while WebKit still closes it. The wait is a measured pause, not a signal, and
+     is the cost of reconnecting after a stop. If a wait of 250 ms proves too short, a confirmed-close signal would
+     replace it.
 
 ## References
 

@@ -701,7 +701,10 @@ final class ControllerPolicyTests: XCTestCase {
 
     XCTAssertFalse(network.contains("grants nothing"), network)
 
-    for word in ["loads", "address", "method", "no headers", "no content", "token"] {
+    for word in [
+      "request", "address", "method", "headers", "cookies", "authorization", "body", "8 mib",
+      "token",
+    ] {
       XCTAssertTrue(network.contains(word), network)
     }
 

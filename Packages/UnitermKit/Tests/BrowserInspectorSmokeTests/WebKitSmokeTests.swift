@@ -37,6 +37,7 @@ final class WebKitSmokeTests: XCTestCase {
     await timezoneDriver(recorder)
     await inspectorConnection(recorder)
     await consoleDriver(recorder)
+    await networkDriver(recorder)
 
     for capability in PrivateCapability.allCases where recorder.results[capability] == nil {
       recorder.record(capability, .unproven, "no smoke driver exercises it yet")

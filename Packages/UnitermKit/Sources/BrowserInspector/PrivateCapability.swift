@@ -46,7 +46,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// could trust and then fail to run. The four direct capabilities each have one command.
   public var commandCapabilityName: String? {
     switch self {
-    case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents:
+    case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead:
       return capabilityName
     default: return nil
     }
@@ -121,9 +121,15 @@ enum PrivateIngress {
   /// The capabilities whose rings, rate limits, and field caps are built. The connection itself
   /// carries only small admitted methods, and console events are bounded by the bridge's rate
   /// limit, the host's field caps, and the applet's ring.
-  static let relayAllowed: Set<PrivateCapability> = [.inspectorConnection, .consoleEvents]
+  static let relayAllowed: Set<PrivateCapability> = [
+    .inspectorConnection, .consoleEvents, .networkRead,
+  ]
 
-  static let bulkResultsBounded = false
+  /// The capabilities that may read a bulk result, such as a response body. Each has explicit size
+  /// limits on what it asks WebKit for, what the host keeps, and what it forwards. A capability
+  /// joins only in the milestone that builds those limits. WebKit's relay of the result through
+  /// the app is not bounded by any of them, so a limit is checked before the request is sent.
+  static let bulkAllowed: Set<PrivateCapability> = [.networkRead]
 
   static let reason =
     "WebKit routes a full protocol result through the app's process before the frontend can slice "

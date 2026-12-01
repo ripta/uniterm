@@ -254,13 +254,18 @@ enum ControllerReviewText {
     + "with browser navigation, a capture or a PDF shows any site you are signed in to, since "
     + "navigation can load any site."
 
-  /// What a review that asks for browser network read says. The kind covers the metadata of each
-  /// load that a tab it opened makes. A later uniterm that adds headers or bodies moves the
-  /// kind's edition and asks again.
+  /// What a review that asks for browser network read says. The kind covers each load that a tab it
+  /// opened makes, with its headers, and the bodies of its responses. Headers carry cookies and
+  /// authorization. A body holds whatever the page was sent. Watching a tab turns on its developer
+  /// tools support, which adds Inspect Element to the page's context menu until the run ends.
   static let browserNetworkReadSeesLoads =
-    "Browser network read reports each load that the pages of tabs it opened make, such as scripts, "
-    + "images, and requests a page sends. It sees the address, method, type, result, and whether "
-    + "the cache answered. An address may carry a token. It sees no headers and no content."
+    "Browser network read reports each request that the pages of tabs it opened make, such as "
+    + "scripts, images, and requests a page sends. It sees the address, method, type, result, and "
+    + "the request and response headers, which carry cookies and authorization. It can also read "
+    + "the body of a response, up to 2 MiB, or 8 MiB for a binary response to a fetch, which can hold "
+    + "anything the page was sent, such as an "
+    + "account page or a token. Watching a tab turns on its developer tools support, so the "
+    + "page's context menu offers Inspect Element until the run ends."
 
   /// What a review that asks for browser emulation says. This build covers device scale only.
   static let browserEmulationChangesPages =

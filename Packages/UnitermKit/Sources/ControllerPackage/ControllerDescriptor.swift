@@ -171,7 +171,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
-    "browser-network-read": 0, "browser-emulation": 0, "browser-console": 0, "ask-user": 0,
+    "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0, "ask-user": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of

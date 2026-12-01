@@ -1132,6 +1132,95 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(sent[7].1, ["zone": "Asia/Tokyo"])
   }
 
+  /// Catches a network helper that sends the wrong command or more than it was given. The watch
+  /// sends no flag when none is given, and a body request sends only its reference.
+  func testNetworkHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "watching": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-network "tab-3")
+      (browser/watch-network "tab-3" false)
+      (browser/get-response-body "tab-3" "r7")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(sent.map(\.0), ["watch-network", "watch-network", "get-response-body"])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, ["request": "r7"])
+  }
+
+  /// Catches a body wait that parses what it must not. A body-finished event for the handle ends
+  /// await-body's wait, and the body comes back as the raw bytes, never parsed. A body that did not
+  /// arrive raises a :body failure with the error, and a controller that cannot see the event
+  /// fails at once.
+  func testAwaitBodyReturnsRawBytesAndRaisesABodyFailure() {
+    let body = #"{"a":[1,2]}"#
+    let host = resultHost(
+      text: body,
+      events: [
+        event(
+          "body-finished", 1,
+          [
+            "handle": .string("h1"), "size": .integer(UInt64(body.utf8.count)),
+            "error": .bool(false),
+          ])
+      ], kinds: ["body-finished"])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def raw (browser/await-body reader "h1" 5000))
+      (assert (string? raw))
+      (assert (= raw "\(body.replacingOccurrences(of: "\"", with: "\\\""))"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+
+    let failed = resultHost(
+      text: "",
+      events: [
+        event(
+          "body-finished", 1,
+          ["handle": .string("h1"), "size": .integer(0), "error": .bool(true)])
+      ], kinds: ["body-finished"],
+      readError: .record(["kind": .string("expired"), "message": .string("gone")]))
+    let failedOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-body reader "h1" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :body) (string "kind " (failure :kind)))
+      (assert (= ((failure :error) :kind) "expired"))
+      """, host: failed)
+
+    XCTAssertEqual(failedOutcome.status, UNITERM_SCRIPT_OK, failedOutcome.text)
+
+    let hidden = resultHost(text: "", kinds: ["script-finished"])
+    let hiddenOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-body reader "h1" 60000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :hidden-kind))
+      """, host: hidden)
+
+    XCTAssertEqual(hiddenOutcome.status, UNITERM_SCRIPT_OK, hiddenOutcome.text)
+  }
+
   /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends
   /// await-cookies' wait, and the list parses as one form with string keys and :null for a session
   /// cookie's expiry.

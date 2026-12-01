@@ -685,7 +685,55 @@ final class BrowserConsoleTests: XCTestCase {
 
     _ = driver.send("watch-console", ["enabled": .bool(false)], on: tab)
 
-    await owned.consoleChain?.value
+    await owned.inspectorChain?.value
+
+    XCTAssertFalse(extras(), "the last stop restores what the page had before the first watch")
+  }
+
+  /// Catches a restart that sometimes ends in the user's inspector. The race was between a closing
+  /// frontend and the next connect, so the test restarts one watch many times and every restart
+  /// must come back ready, with the extras on while it runs and restored after each stop.
+  func testManyRestartsAllComeBackReadyAndEveryStopRestoresTheExtras() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver)
+
+    func extras() -> Bool {
+      (owned.webView.configuration.preferences.value(forKey: "developerExtrasEnabled") as? Bool)
+        ?? true
+    }
+
+    try await watch(driver, tab)
+
+    for round in 2...13 {
+      _ = driver.send("watch-console", ["enabled": .bool(false)], on: tab)
+
+      _ = driver.send("watch-console", [:], on: tab)
+
+      await harness.eventually("restart \(round) is ready", seconds: 25) {
+        self.events(driver, tab, kind: "console-watch").filter { $0["state"] == .string("ready") }
+          .count == round
+          || self.events(driver, tab, kind: "console-watch").contains {
+            $0["state"] == .string("stopped")
+          }
+      }
+
+      let stops = events(driver, tab, kind: "console-watch").filter {
+        $0["state"] == .string("stopped")
+      }
+
+      XCTAssertTrue(stops.isEmpty, "restart \(round) ended: \(stops)")
+
+      if !stops.isEmpty { break }
+
+      XCTAssertTrue(extras(), "restart \(round) has the extras on")
+    }
+
+    _ = driver.send("watch-console", ["enabled": .bool(false)], on: tab)
+
+    await owned.inspectorChain?.value
 
     XCTAssertFalse(extras(), "the last stop restores what the page had before the first watch")
   }

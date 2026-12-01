@@ -33,10 +33,10 @@ extension BrowserTab {
   }
 
   /// Runs `work` after everything queued before it has finished.
-  private func enqueueConsole(_ work: @escaping @MainActor () async -> Void) {
-    let prior = consoleChain
+  func enqueueInspector(_ work: @escaping @MainActor () async -> Void) {
+    let prior = inspectorChain
 
-    consoleChain = Task { @MainActor in
+    inspectorChain = Task { @MainActor in
       await prior?.value
       await work()
     }
@@ -53,7 +53,7 @@ extension BrowserTab {
     let built = generation
     let gate = directGate
 
-    enqueueConsole { [weak self, weak view] in
+    enqueueInspector { [weak self, weak view] in
       if let previous { await previous.stop() }
 
       guard let self, let view, epoch == consoleEpoch, !isClosed, generation == built else {
@@ -62,7 +62,7 @@ extension BrowserTab {
 
       do {
         let handle = try await ConsoleWatch.start(
-          on: view, gate: gate,
+          on: view, gate: gate, session: sharedInspectorSession(for: view),
           onEntry: { [weak self] entry in
             guard let self, epoch == consoleEpoch else { return }
 
@@ -82,7 +82,7 @@ extension BrowserTab {
             consoleEpoch += 1
             directSettings.watchesConsole = false
 
-            if let ended { enqueueConsole { await ended.stop() } }
+            if let ended { enqueueInspector { await ended.stop() } }
 
             recordConsoleStop(end.name, detail: Self.detail(of: end))
           })
@@ -120,7 +120,7 @@ extension BrowserTab {
 
     consoleHandle = nil
 
-    enqueueConsole { await handle.stop() }
+    enqueueInspector { await handle.stop() }
   }
 
   private func recordConsole(_ entry: ConsoleEntry) {
@@ -194,7 +194,7 @@ extension BrowserTab {
     record(.consoleWatch, fields)
   }
 
-  private static func detail(of end: ConsoleEnd) -> String? {
+  static func detail(of end: InspectorWatchEnd) -> String? {
     switch end {
     case .invalidMessage(let why), .revalidationFailed(let why), .connectFailed(let why): return why
     case .userInspector, .frontendGone, .cleanupFailed: return nil

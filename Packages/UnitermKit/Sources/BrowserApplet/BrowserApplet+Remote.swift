@@ -112,6 +112,12 @@ extension BrowserApplet: AppletCommandHandling {
     case "watch-resource-loads":
       return try watchResourceLoads(command)
 
+    case "watch-network":
+      return try watchNetwork(command)
+
+    case "get-response-body":
+      return try getResponseBody(command)
+
     case "watch-console":
       return try watchConsole(command)
 
@@ -485,7 +491,7 @@ extension BrowserApplet: AppletCommandHandling {
           "offset": .init(.integer(minimum: 0, maximum: 1 << 40), required: false),
         ]),
         example: .object(["handle": .string("h1"), "offset": .number(0)]),
-        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture, .browserNetworkRead],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "discard-result",
@@ -493,7 +499,7 @@ extension BrowserApplet: AppletCommandHandling {
           "Frees the result kept under a handle, which frees a slot of the tab's handle cap.",
         arguments: AppletObjectSchema(["handle": .init(.string(maxBytes: 32))]),
         example: .object(["handle": .string("h1")]),
-        requires: .browserScript, orAny: [.browserCookies, .paneCapture],
+        requires: .browserScript, orAny: [.browserCookies, .paneCapture, .browserNetworkRead],
         capability: "browser/run-script"),
       AppletMessageSchema(
         name: "answer-dialog",
@@ -650,6 +656,20 @@ extension BrowserApplet: AppletCommandHandling {
         arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
         example: .object(["enabled": .bool(true)]), requires: .browserConsole,
         capability: "browser/console"),
+      AppletMessageSchema(
+        name: "watch-network",
+        summary:
+          "Starts or stops the report of the network of a tab this controller opened. It opens a hidden Web Inspector on the tab and turns on its developer tools support, so the page's context menu offers Inspect Element while the watch runs. Each request becomes a network-request event, each response a network-response event, and each end or failure a network-finished event. They carry the address, method, type, status, and the request and response headers, including cookies and authorization, as name and value pairs cut to 32 headers, 64-byte names, 512-byte values, and 4 KiB together, with the full count beside them. A request body is reported as its size only. Each event names its request by an opaque reference that get-response-body takes. A request a page's dedicated worker made arrives as a page request. Loads from before the watch are not reported, and neither are WebSockets. A network-watch event reports that the watch is ready, that events were lost, and why it stopped, such as when the user opens Web Inspector on the tab. A stopped watch starts again only by this command. At most 4 tabs hold a hidden inspector at once, for the console or the network. The events reach a next-events call only for a caller that holds browser network read. Watching ends with the run, and is never saved. Answers with whether the tab is watched now.",
+        arguments: AppletObjectSchema(["enabled": .init(.boolean, required: false)]),
+        example: .object(["enabled": .bool(true)]), requires: .browserNetworkRead,
+        capability: "browser/network-read"),
+      AppletMessageSchema(
+        name: "get-response-body",
+        summary:
+          "Reads the body of one finished request of a watched tab, by the reference an event gave, and answers with a result handle at once. The body is decoded, as text or as bytes. A body past 2 MiB, or past 8 MiB for a binary response to a fetch or an XHR, a body whose size is not known, and a response that has not finished are refused before anything is fetched, and so is a reference from another run, another page, or an earlier watch. A body WebKit no longer holds is an expired result, and the request is never made again. One body is read at a time on a tab, and the run keeps at most 32 MiB of results together with the bodies in flight. A body-finished event names the handle, the size, and whether it is text, or why it failed. Read the bytes with read-result, and free them with discard-result.",
+        arguments: AppletObjectSchema(["request": .init(.string(maxBytes: 64))]),
+        example: .object(["request": .string("r1")]), requires: .browserNetworkRead,
+        capability: "browser/network-read"),
       AppletMessageSchema(
         name: "run-gesture-script",
         summary:

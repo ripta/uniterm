@@ -79,6 +79,45 @@ public struct InspectorExpectations: Equatable, Sendable {
     return expectations
   }()
 
+  /// The proof plus the network events the frontend reads or forwards, and the one command that
+  /// reads a body. The command is never admitted through `send`. The bridge sends it for a body
+  /// transfer only, and the registration check keeps it in step with the shipped frontend.
+  static let network: InspectorExpectations = {
+    var expectations = connectionProof
+
+    expectations.events += [
+      Event(
+        NetworkEvents.requestWillBeSent,
+        parameters: ["requestId", "frameId", "loaderId", "request", "type"]),
+      Event(NetworkEvents.responseReceived, parameters: ["requestId", "response", "type"]),
+      Event(NetworkEvents.dataReceived, parameters: ["requestId", "dataLength"]),
+      Event(NetworkEvents.loadingFinished, parameters: ["requestId", "metrics"]),
+      Event(NetworkEvents.loadingFailed, parameters: ["requestId", "errorText", "canceled"]),
+      Event(NetworkEvents.servedFromMemoryCache, parameters: ["requestId", "resource"]),
+    ]
+
+    expectations.commands.append(
+      Command(
+        "Network.getResponseBody", parameters: [Parameter("requestId", "string")],
+        reply: ["body", "base64Encoded"]))
+
+    return expectations
+  }()
+
+  /// What one session expects, whichever features attach to it. A session installs its bridge once,
+  /// so it checks every feature's registrations when it connects.
+  static let inspector: InspectorExpectations = {
+    var expectations = console
+
+    for event in network.events where !expectations.events.contains(event) {
+      expectations.events.append(event)
+    }
+
+    expectations.commands += network.commands.filter { !expectations.commands.contains($0) }
+
+    return expectations
+  }()
+
   /// The proof plus `Runtime.evaluate`, which the tests that measure large results send.
   static let measurement: InspectorExpectations = {
     var expectations = connectionProof

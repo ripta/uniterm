@@ -124,7 +124,8 @@ final class InspectorSchemaTests: XCTestCase {
       XCTAssertNotNil(InspectorSchemas.results[method], "no result schema for \(method)")
     }
 
-    for event in InspectorAdmission.established.events ?? [] {
+    for event in InspectorAdmission.established.events ?? []
+    where event != NetworkEvents.dataReceived {
       XCTAssertNotNil(InspectorSchemas.events[event], "no event schema for \(event)")
     }
   }

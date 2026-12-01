@@ -109,8 +109,37 @@ enum InspectorSchemas {
   ]
 
   /// The params object each admitted event carries.
+  ///
+  /// A network event is the frontend's projection of WebKit's, with fixed fields. WebKit's own
+  /// message never reaches the host.
   static let events: [String: InspectorSchema] = [
-    "Console.messageAdded": .object(["message": .required(.reference("Console.ConsoleMessage"))])
+    "Console.messageAdded": .object(["message": .required(.reference("Console.ConsoleMessage"))]),
+    NetworkEvents.requestWillBeSent: .object([
+      "id": .required(.string), "url": .required(.string), "method": .required(.string),
+      "type": .required(.string), "frame": .optional(.string),
+      "headers": .required(.array(of: .array(of: .string))),
+      "headerCount": .required(.integer), "headersCut": .required(.boolean),
+      "postBytes": .optional(.integer), "redirectStatus": .optional(.integer),
+      "redirectLocation": .optional(.string),
+    ]),
+    NetworkEvents.responseReceived: .object([
+      "id": .required(.string), "url": .optional(.string), "status": .required(.integer),
+      "statusText": .required(.string), "mime": .required(.string), "source": .required(.string),
+      "type": .optional(.string), "headers": .required(.array(of: .array(of: .string))),
+      "headerCount": .required(.integer), "headersCut": .required(.boolean),
+    ]),
+    NetworkEvents.loadingFinished: .object([
+      "id": .required(.string), "decoded": .required(.integer), "encoded": .optional(.integer),
+      "known": .required(.boolean),
+    ]),
+    NetworkEvents.loadingFailed: .object([
+      "id": .required(.string), "error": .required(.string), "canceled": .required(.boolean),
+    ]),
+    NetworkEvents.servedFromMemoryCache: .object([
+      "id": .required(.string), "url": .required(.string), "type": .required(.string),
+      "frame": .optional(.string), "mime": .required(.string), "status": .optional(.integer),
+      "decoded": .required(.integer), "known": .required(.boolean),
+    ]),
   ]
 
   /// A line for each definition, result, and event, in a fixed order. The adapter revision hashes
