@@ -647,6 +647,7 @@ which never sends it.
   answering spends nothing, which settles the growth question for both exceptions. The user kept the structured
   Janet failures on `open-pane` and `open-tab`, which keeps that addition.
 - 2026-11-30: The user accepted the proposal.
+- 2026-11-30: Scheduled as M1-M2 in queue.md.
 
 ## References
 

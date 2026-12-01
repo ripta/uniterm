@@ -879,6 +879,7 @@ None.
 - 2026-11-30: No decision earns an ADR. The one candidate was declined, as its entry above records.
 - 2026-11-30: Accepted by the user. At the user's direction, the UTERM-024 amendments in Impacts were written into
   UTERM-024, with a note on its "Palette only" decision.
+- 2026-11-30: Scheduled as M1-M2 in queue.md.
 
 ## References
 
