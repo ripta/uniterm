@@ -212,6 +212,30 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(started.output.text, "")
   }
 
+  /// Catches a declared file started outside uniterm that chrome names by its declared name alone.
+  /// The name proves nothing, so a file that calls itself "Wi-Fi" would read as Apple's. Chrome
+  /// names it by its kind and ID, as it names the same file started in a uniterm tab, and keeps
+  /// "external". Removing the test's session root leaves the run with no tab to bind to, as a run
+  /// started from Terminal.app has.
+  func testADeclaredFileStartedOutsideUnitermIsNamedByItsKindAndID() async throws {
+    TestSessionRoot.remove(from: host)
+
+    let file = try declared(
+      "(print \"started\")\n(flush)\n(os/sleep 30)\n",
+      header: #"{:id "dev.example.watcher" :name "Wi-Fi"}"#)
+    let started = try start(file)
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.allControllerRuns().isEmpty }, "the run never started")
+
+    let run = try XCTUnwrap(host.allControllerRuns().first)
+
+    XCTAssertEqual(
+      host.controllerName(run.connection),
+      "Wi-Fi, external declared file dev.example.watcher (PID \(run.pid))")
+  }
+
   /// Catches a file name that reaches the review as it stands. A name can hold a newline or a
   /// direction override, and the review prints its title and ID, so neither may carry one.
   func testAHostileFileNameIsCleanedBeforeItIsShown() async throws {
