@@ -62,6 +62,42 @@ fixed ones.
 
 ## Potential
 
+### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
+
+- Seen: 2026-12-01, twice in CI, both in shard 0 of 3, where it ran second, after
+  `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. Once in `app (0)` attempt 1 of #159, which changed the
+  palette and the viewers' load failure strip. Once in `app (0)` attempt 3 of #157, which changed the Edit menu's undo
+  titles. Neither PR touches the browser.
+- Evidence: `BrowserPageUITests.swift:251`, "the login did not survive the relaunch". Before the quit, the account page
+  got the cookie. After Cmd-Q and the relaunch, the restored pane asked for `/account` with no cookie. The fixture's
+  cookie is persistent, with `Max-Age=900`.
+- Checked: it passed alone locally on #159's head, and it passed on the reruns of both PRs' failed jobs.
+- Suspected cause: not traced. The app does nothing at quit to make sure WebKit has written the cookie store. If WebKit
+  writes the new cookie only after the app has exited, a real user who quits right after signing in loses the login.
+  That would make this a product bug, not a test flake.
+- Status: unresolved.
+
+### `TextAsideLoadTests.testAReloadOfTheOldFileDuringAnAsideLoadNeitherDropsNorCommitsIt`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 of #159. That PR adds only a read-only source-name property to
+  the text viewer, which this test never reads.
+- Evidence: `TextAsideLoadTests.swift:406`, the old page never reported itself rendered after the reload, and the two
+  page checks after it failed with it. The test took 20.6 s. The same run starved for macOS runners, and several of its
+  jobs were cancelled before they started.
+- Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
+  after that. It passed on the rerun of the failed jobs.
+- Status: unresolved.
+
+### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 4 of #158, which changed only `docs/scripting.md`.
+- Evidence: `HelperClientTests.swift:43`, `44`, `48`, and `49`. The client neither opened nor decoded through the
+  helper, and the size came back nil. The test took 40.2 s. The same job also failed
+  `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread` and
+  `ImageViewerScrollTests.testScrollMovesTheImageTheWayAScrollViewMovesItsDocument`, which points to a loaded runner.
+- Checked: it passed on the rerun of the failed jobs.
+- Status: unresolved.
+
 ### `QuestionsUITests.testEveryAnswerTypeReturnsItsShape`
 
 Fixed by: "Wait for the form's focus before typing its answers" and "Give the Questions form its own Tab order"
@@ -564,6 +600,10 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
 - Seen again: 2026-11-22, once, in a local `make ci-package` of a batch that changes only a script host test. The
   first case of the 0,-40 precise scroll failed "no oracle", as before the fix: the reference scroll view had not
   moved within the two-second bound. The test then passed 20 of 20 alone on the same tree.
+- Seen again: 2026-12-01, twice. Once in CI `package` attempt 4 of #158, which changed only `docs/scripting.md`.
+  Once in the local `make test-package` that checked the browser download batch before its push. Both failed the
+  first case, the 0,40 precise scroll, with "no oracle". The class passed alone right after the local failure, and the
+  CI rerun passed.
 - Status: unresolved. The earlier fix does not cover this sighting.
 
 ### `ShortcutOwnershipUITests.testARemapOntoAnAppletKeyWinsAndWarnsOnce`
@@ -1011,7 +1051,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   quadratic work.
 - Fix: "Index a browser tab's frame table so a frame flood never holds the main thread", landed on main in #155. On
   the idle machine the gap fell to 0.029 s and the reports to 0.05 s.
-- Status: fixed in #155. It moves to Fixed once its clean CI runs count.
+- Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
+  3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
+  rerun passed.
+- Status: unresolved. The fix did not cover this sighting.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
