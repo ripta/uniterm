@@ -33,20 +33,100 @@ public typealias StatusRecordID = UInt64
 /// text off as uniterm's own.
 ///
 /// The name is a label that may change. Identity lives in `key`. A pane's key is its stable pane
-/// ID. The key of an applet or script is an ID the status center issued to that producer, and it
-/// is never reused. `uniterm` is the host itself.
+/// ID. The key of an applet is an ID the status center issued to that producer. The key of a
+/// script is an ID the center issued to the transport identity it posts as, such as a terminal
+/// session. Neither is ever reused. `uniterm` is the host itself.
+///
+/// A script source's name is what the transport established, and the pane is the pane the
+/// transport traced it to, or nil for a source with no pane.
 public enum StatusSource: Sendable, Equatable {
   case pane(id: UInt64, name: String)
   case applet(id: UInt64, name: String)
-  case script(id: UInt64, name: String)
+  case script(id: UInt64, name: String, pane: UInt64?)
   case uniterm
 
   public var label: String {
     switch self {
     case .pane(_, let name): return name
     case .applet(_, let name): return name
-    case .script(_, let name): return name
+    case .script(_, let name, _): return name
     case .uniterm: return "uniterm"
+    }
+  }
+
+  /// The pane whose close ends this source's waiting lines: the pane itself, or the pane a script
+  /// source was traced to. The history filter keys on `paneID` instead, so a script's rows never
+  /// join a pane's own.
+  public var owningPaneID: UInt64? {
+    switch self {
+    case .pane(let id, _): return id
+    case .script(_, _, let pane): return pane
+    case .applet, .uniterm: return nil
+    }
+  }
+
+  /// True when a pane's title would pass for the host on the bar. The bar shows `label: text`, so a
+  /// title that starts with `uniterm` before a separator reads as uniterm speaking.
+  ///
+  /// The title is compared as it draws. Compatibility decomposition folds width variants and other
+  /// look-alike forms, and splits an accented letter from its mark. Case is folded. Combining marks
+  /// and default-ignorable code points draw nothing of their own, so they are dropped. A
+  /// default-ignorable letter, such as a Hangul filler, draws blank and so separates words, as
+  /// whitespace does.
+  public static func readsAsHost(_ name: String) -> Bool {
+    var drawn = String.UnicodeScalarView()
+
+    for scalar in name.decomposedStringWithCompatibilityMapping.unicodeScalars {
+      let properties = scalar.properties
+
+      switch properties.generalCategory {
+      case .nonspacingMark, .spacingMark, .enclosingMark, .format:
+        continue
+
+      case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator:
+        drawn.append(" ")
+        continue
+
+      default:
+        break
+      }
+
+      if properties.isDefaultIgnorableCodePoint {
+        if properties.generalCategory == .otherLetter { drawn.append(" ") }
+
+        continue
+      }
+
+      drawn.append(properties.isWhitespace ? " " : scalar)
+    }
+
+    let text = String(drawn).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let host = "uniterm"
+
+    guard text.hasPrefix(host) else { return false }
+
+    guard let next = text.dropFirst(host.count).first else { return true }
+
+    return !(next.isLetter || next.isNumber)
+  }
+
+  /// The source as the history names it in full. Only the host reads as plain `uniterm`. A pane's
+  /// stable ID follows its title, and an applet's or a script source's issued ID follows its name,
+  /// so two sources never share a full label. A pane whose title would read as the host shows as
+  /// `Pane` and its ID instead.
+  public var historyLabel: String {
+    switch self {
+    case .pane(let id, let name):
+      return "\(Self.readsAsHost(name) ? "Pane \(id)" : name) (pane \(id))"
+
+    case .applet(let id, let name):
+      return "\(name) (applet \(id))"
+
+    case .script(let id, let name, _):
+      return "\(name) (source \(id))"
+
+    case .uniterm:
+      return "uniterm"
     }
   }
 
@@ -62,7 +142,7 @@ public enum StatusSource: Sendable, Equatable {
     switch self {
     case .pane(let id, _): return .pane(id)
     case .applet(let id, _): return .applet(id)
-    case .script(let id, _): return .script(id)
+    case .script(let id, _, _): return .script(id)
     case .uniterm: return .uniterm
     }
   }
@@ -76,8 +156,9 @@ public enum StatusSource: Sendable, Equatable {
     case .applet(let id, let name):
       return .applet(id: id, name: StatusText.bounded(name, maximumBytes: maximumBytes))
 
-    case .script(let id, let name):
-      return .script(id: id, name: StatusText.bounded(name, maximumBytes: maximumBytes))
+    case .script(let id, let name, let pane):
+      return .script(
+        id: id, name: StatusText.bounded(name, maximumBytes: maximumBytes), pane: pane)
 
     case .uniterm:
       return self
@@ -183,8 +264,18 @@ public struct StatusPolicy: Sendable, Equatable {
   /// How long an info or warning message stays once the queue is empty.
   public var idleTimeout: TimeInterval = 5
 
-  /// The pending count above which the bar skips to the newest message.
-  public var backlogLimit = 3
+  /// A source's main budget of bar turns, and how long one turn takes to come back. A short script
+  /// gets its burst, and a long run settles to one fresh turn every `budgetRefill` seconds.
+  public var budgetTurns = 6
+  public var budgetRefill: TimeInterval = 10
+
+  /// A source's error budget, apart from the main one, so a "Failed" after a burst of progress
+  /// lines still gets its turn.
+  public var errorBudgetTurns = 1
+  public var errorBudgetRefill: TimeInterval = 30
+
+  /// How often one kind of line that a program makes uniterm post may reach the bar.
+  public var programLineInterval: TimeInterval = 30
 
   /// The most error records the history keeps.
   public var errorHistoryLimit = 100
@@ -214,8 +305,14 @@ public struct StatusPolicy: Sendable, Equatable {
   public var foldedLimit = 100
   public var foldedBytes = 128 * 1024
 
-  /// The most producers the center issues identities to at once.
+  /// The most producers the center issues identities to at once. Script sources do not count
+  /// against it.
   public var producerLimit = 64
+
+  /// The most script sources the center remembers. A source outlives the connections that post as
+  /// it, so this bounds the memory they hold. The least recently used one is forgotten first, and
+  /// posts as a new source if it returns.
+  public var scriptSourceLimit = 256
 
   public static let standard = StatusPolicy()
 

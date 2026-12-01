@@ -207,6 +207,7 @@ extension ScriptHost {
 
   /// Forgets everything the host keeps for a connection's source.
   func forgetSource(of id: UInt64) {
+    unboundStatusIdentities[id] = nil
     externals[id] = nil
     origins[id] = nil
   }

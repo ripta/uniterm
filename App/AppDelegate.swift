@@ -265,14 +265,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
       let host = ScriptHost(
         listener: listener,
-        issueProducer: { [weak windows] name in
-          windows?.requestProducer(kind: .script, name: name) ?? .noWindow
+        issueProducer: { [weak windows] request in
+          windows?.requestProducer(for: request) ?? .noWindow
         },
         windows: WindowScripting(windows: windows),
         sentContent: makeSentContent(),
         onRefusal: { [weak self] refusal in
           self?.logger.error("a script connection was refused: \(refusal.text, privacy: .public)")
-          self?.windowSet?.post(level: .warning, text: refusal.text)
+          self?.windowSet?.post(.refusal, level: .warning, text: refusal.text)
+        },
+        endStatusSource: { [weak windows] window, key in
+          windows?.endScriptSource(window: window, key: key)
         },
         controllers: makeControllerSettings(helper: command), clipboard: clipboard,
         permissionRequests: windows.permissionRequests, settings: settings)
@@ -774,6 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    windowSet?.settleAppletsForQuit()
     windowSet?.endDriversForQuit()
     scriptHost?.stop()
     layoutPersistence?.saveForQuit()

@@ -1,0 +1,684 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -923,6 +923,10 @@
+ typedef struct {
+   const char* host;
+ } ghostty_action_remote_host_s;
++
++typedef struct {
++  uint64_t count;
++} ghostty_action_notification_drops_s;
+ 
+ // terminal.osc.Command.ProgressReport.State
+ typedef enum {
+@@ -1045,6 +1049,7 @@
+   GHOSTTY_ACTION_RESIZE_WINDOW,
+   GHOSTTY_ACTION_CHILD_STARTED,
+   GHOSTTY_ACTION_REMOTE_HOST,
++  GHOSTTY_ACTION_NOTIFICATION_DROPS,
+ } ghostty_action_tag_e;
+ 
+ typedef union {
+@@ -1084,6 +1089,7 @@
+   ghostty_surface_message_childexited_s child_exited;
+   ghostty_action_child_started_s child_started;
+   ghostty_action_remote_host_s remote_host;
++  ghostty_action_notification_drops_s notification_drops;
+   ghostty_action_progress_report_s progress_report;
+   ghostty_action_command_finished_s command_finished;
+   ghostty_action_start_search_s start_search;
+@@ -1217,6 +1223,7 @@
+ GHOSTTY_API bool ghostty_surface_process_exited(ghostty_surface_t);
+ GHOSTTY_API void ghostty_surface_refresh(ghostty_surface_t);
+ GHOSTTY_API void ghostty_surface_draw(ghostty_surface_t);
++GHOSTTY_API uint64_t ghostty_surface_take_notification_drops(ghostty_surface_t);
+ GHOSTTY_API bool ghostty_surface_capture_frame(ghostty_surface_t,
+                                                ghostty_surface_capture_cb,
+                                                void*);
+diff --git i/src/App.zig w/src/App.zig
+--- i/src/App.zig
++++ w/src/App.zig
+@@ -56,12 +56,6 @@
+ 
+ /// The app-scoped render device, shared by the renderers of all surfaces.
+ device: ?*renderer.Device,
+-
+-// Used to rate limit desktop notifications. Some platforms (notably macOS) will
+-// run out of resources if desktop notifications are sent too fast and the OS
+-// will kill Ghostty.
+-last_notification_time: ?std.Io.Timestamp = null,
+-last_notification_digest: u64 = 0,
+ 
+ /// The conditional state of the configuration. See the equivalent field
+ /// in the Surface struct for more information. In this case, this applies
+diff --git i/src/Surface.zig w/src/Surface.zig
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -27,6 +27,7 @@
+ const unicode = @import("unicode/main.zig");
+ const rendererpkg = @import("renderer.zig");
+ const termio = @import("termio.zig");
++const NotificationBound = @import("termio/NotificationBound.zig");
+ const font = @import("font/main.zig");
+ const Command = @import("Command.zig");
+ const terminal = @import("terminal/main.zig");
+@@ -67,6 +68,10 @@
+ /// value when communicating an ID over DBus as DBus does not allow null/maybe
+ /// values.
+ id: u64,
++
++/// Bounds the desktop notifications this surface sends to the app. The read thread decides before
++/// a notification enters the app mailbox. The app thread settles each one it handles.
++notification_bound: NotificationBound = .{},
+ 
+ /// Allocator
+ alloc: Allocator,
+@@ -1180,7 +1185,20 @@
+ 
+         .child_exited => |v| self.childExited(v),
+ 
++        .notification_drops => {
++            const count = self.notification_bound.takeDropped();
++            if (count == 0) return;
++
++            _ = try self.rt_app.performAction(
++                .{ .surface = self },
++                .notification_drops,
++                .{ .count = count },
++            );
++        },
++
+         .desktop_notification => |notification| {
++            self.notification_bound.handled();
++
+             if (!self.config.desktop_notifications) {
+                 log.info("application attempted to display a desktop notification, but 'desktop-notifications' is disabled", .{});
+                 return;
+@@ -6626,41 +6644,8 @@
+ }
+ 
+ fn showDesktopNotification(self: *Surface, title: [:0]const u8, body: [:0]const u8) !void {
+-    // Wyhash is used to hash the contents of the desktop notification to limit
+-    // how fast identical notifications can be sent sequentially.
+-    const hash_algorithm = std.hash.Wyhash;
+-
+-    const now: std.Io.Timestamp = .now(global.io(), .awake);
+-
+-    // Set a limit of one desktop notification per second so that the OS
+-    // doesn't kill us when we run out of resources.
+-    if (self.app.last_notification_time) |last| {
+-        if (last.durationTo(now).toSeconds() < 1) {
+-            log.warn("rate limiting desktop notifications", .{});
+-            return;
+-        }
+-    }
+-
+-    const new_digest = d: {
+-        var hash = hash_algorithm.init(0);
+-        hash.update(title);
+-        hash.update(body);
+-        break :d hash.final();
+-    };
+-
+-    // Set a limit of one notification per five seconds for desktop
+-    // notifications with identical content.
+-    if (self.app.last_notification_time) |last| {
+-        if (self.app.last_notification_digest == new_digest) {
+-            if (last.durationTo(now).toSeconds() < 5) {
+-                log.warn("suppressing identical desktop notification", .{});
+-                return;
+-            }
+-        }
+-    }
+-
+-    self.app.last_notification_time = now;
+-    self.app.last_notification_digest = new_digest;
++    // The app does not limit notifications here. The read thread of each terminal bounds its own
++    // before they reach the app mailbox, and the embedder decides what an identical repeat means.
+     _ = try self.rt_app.performAction(
+         .{ .surface = self },
+         .desktop_notification,
+diff --git i/src/apprt/action.zig w/src/apprt/action.zig
+--- i/src/apprt/action.zig
++++ w/src/apprt/action.zig
+@@ -370,6 +370,9 @@
+     /// The program reported a working directory that names another host. The embedder
+     /// is told, and the terminal's own working directory does not change.
+     remote_host: RemoteHost,
++
++    /// The terminal dropped desktop notifications past its bound.
++    notification_drops: NotificationDrops,
+ 
+     /// Sync with: ghostty_action_tag_e
+     pub const Key = enum(c_int) {
+@@ -445,6 +448,7 @@
+         resize_window,
+         child_started,
+         remote_host,
++        notification_drops,
+ 
+         test "ghostty.h Action.Key" {
+             try lib.checkGhosttyHEnum(Key, "GHOSTTY_ACTION_");
+@@ -1021,6 +1025,10 @@
+     pid: i64,
+ };
+ 
++pub const NotificationDrops = extern struct {
++    count: u64,
++};
++
+ pub const RemoteHost = struct {
+     host: [:0]const u8,
+ 
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -1991,6 +1991,13 @@
+         surface.draw();
+     }
+ 
++    /// Takes the count of desktop notifications the surface dropped past its bound, plus the ones
++    /// still queued for the app thread. Call it as the terminal closes, before freeing the surface,
++    /// since the app discards a closing surface's queued messages.
++    export fn ghostty_surface_take_notification_drops(surface: *Surface) u64 {
++        return surface.core_surface.notification_bound.takeAll();
++    }
++
+     /// Ask the render thread to draw the surface's current frame and pass
+     /// its pixels to the callback. Returns false when the request could not
+     /// be queued, and then the callback never runs.
+diff --git i/src/apprt/surface.zig w/src/apprt/surface.zig
+--- i/src/apprt/surface.zig
++++ w/src/apprt/surface.zig
+@@ -111,6 +111,10 @@
+ 
+     /// Show a desktop notification.
+     desktop_notification: DesktopNotification,
++
++    /// The terminal dropped desktop notifications past its bound. The surface reads the count
++    /// when it handles this message, so the message carries none.
++    notification_drops: void,
+ 
+     /// Health status change for the renderer.
+     renderer_health: renderer.Health,
+diff --git i/src/termio/NotificationBound.zig w/src/termio/NotificationBound.zig
+--- /dev/null
++++ w/src/termio/NotificationBound.zig
+@@ -0,0 +1,294 @@
++//! Bounds the desktop notifications one terminal sends to the app.
++//!
++//! A program in a terminal can send OSC 9 and OSC 777 as fast as it writes. Each notification
++//! costs a slot in the app mailbox that every terminal shares, and a block of work on the thread
++//! that ticks the app. This bound sits on the terminal's own read thread, before the mailbox, so
++//! one terminal's flood neither fills the mailbox nor stalls another terminal's output.
++//!
++//! Two limits apply together. A token bucket limits the rate, and a cap limits how many
++//! notifications are in flight, meaning sent to the app mailbox and not yet handled on the app
++//! thread. The cap holds even when the app thread is stalled, which the rate alone would not.
++//!
++//! A notification past either limit is dropped and counted. The count belongs to the terminal.
++//! It is read in one of two ways. A timer on the terminal's IO thread asks `due` once no
++//! notification has been dropped for `quiet_ns`. The embedder asks `takeAll` when the terminal
++//! closes, which also counts the notifications still in flight, since a closing surface's queued
++//! messages are never handled.
++const NotificationBound = @This();
++
++const std = @import("std");
++const Atomic = std.atomic.Value;
++
++/// The most notifications a terminal may send at once, and the bucket's size.
++pub const burst: u32 = 4;
++
++/// The most notifications of one terminal that sit in the app mailbox, unhandled. The shared
++/// mailbox holds 64, so a terminal at its cap takes at most a sixteenth of it.
++pub const in_flight_max: u32 = 4;
++
++/// How long the bucket takes to give back one notification. Four a second is the sustained rate.
++pub const refill_ns: u64 = 250 * std.time.ns_per_ms;
++
++/// How long a terminal must go without a drop before its drop count is reported.
++pub const quiet_ns: u64 = 1000 * std.time.ns_per_ms;
++
++pub const quiet_ms: u64 = quiet_ns / std.time.ns_per_ms;
++
++/// The verdict on one notification.
++pub const Verdict = enum {
++    /// Send it.
++    pass,
++
++    /// Drop it. A drop report is already scheduled.
++    drop,
++
++    /// Drop it, and start the timer that reports the drops. The caller must call `disarm` when it
++    /// cannot start the timer.
++    drop_and_arm,
++};
++
++/// What the timer does when it fires.
++pub const Due = enum {
++    /// Nothing is left to report.
++    idle,
++
++    /// A drop happened too recently. Fire again after `quiet_ns`.
++    wait,
++
++    /// Tell the app thread to report the count.
++    report,
++};
++
++/// Owned by the read thread. No other thread touches them.
++tokens: u32 = burst,
++refilled_ns: u64 = 0,
++started: bool = false,
++
++in_flight: Atomic(u32) = .init(0),
++dropped: Atomic(u64) = .init(0),
++last_drop_ns: Atomic(u64) = .init(0),
++armed: Atomic(bool) = .init(false),
++
++/// Decides whether the read thread may send one more notification. `now_ns` is a monotonic clock.
++pub fn admit(self: *NotificationBound, now_ns: u64) Verdict {
++    self.refill(now_ns);
++
++    if (self.tokens > 0 and self.in_flight.load(.acquire) < in_flight_max) {
++        self.tokens -= 1;
++        _ = self.in_flight.fetchAdd(1, .acq_rel);
++        return .pass;
++    }
++
++    return self.drop(now_ns);
++}
++
++/// A notification that passed could not be queued. It leaves the flight and counts as dropped.
++pub fn sendFailed(self: *NotificationBound, now_ns: u64) Verdict {
++    self.handled();
++    return self.drop(now_ns);
++}
++
++/// The app thread took one notification off the mailbox, whether it showed it or not. Never goes
++/// below zero, since `takeAll` may have cleared the count for a closing terminal.
++pub fn handled(self: *NotificationBound) void {
++    var current = self.in_flight.load(.acquire);
++
++    while (current > 0) {
++        current = self.in_flight.cmpxchgWeak(current, current - 1, .acq_rel, .acquire) orelse return;
++    }
++}
++
++/// Runs on the terminal's IO thread when the drop timer fires.
++///
++/// The timer is disarmed before the count is read. A drop that lands after the read finds the
++/// timer disarmed and arms it again, and a drop that lands before it is in the count.
++pub fn due(self: *NotificationBound, now_ns: u64) Due {
++    const last = self.last_drop_ns.load(.acquire);
++
++    if (now_ns -| last < quiet_ns and self.dropped.load(.acquire) > 0) return .wait;
++
++    self.armed.store(false, .seq_cst);
++    if (self.dropped.load(.seq_cst) == 0) return .idle;
++
++    return .report;
++}
++
++/// The report could not be queued. The timer stays armed so the count is reported later.
++pub fn reportFailed(self: *NotificationBound) void {
++    self.armed.store(true, .seq_cst);
++}
++
++/// The timer could not be started. The next drop arms it again.
++pub fn disarm(self: *NotificationBound) void {
++    self.armed.store(false, .seq_cst);
++}
++
++/// Takes the drops counted so far, on the app thread, when it handles a drop report.
++pub fn takeDropped(self: *NotificationBound) u64 {
++    return self.dropped.swap(0, .acq_rel);
++}
++
++/// Takes the whole count for a terminal that is closing: its drops, and the notifications still in
++/// the mailbox, which the app drops with the surface. It runs before the surface leaves the app's
++/// list, so the count reaches the embedder before the embedder frees anything.
++pub fn takeAll(self: *NotificationBound) u64 {
++    return self.dropped.swap(0, .acq_rel) +| self.in_flight.swap(0, .acq_rel);
++}
++
++fn drop(self: *NotificationBound, now_ns: u64) Verdict {
++    _ = self.dropped.fetchAdd(1, .acq_rel);
++    self.last_drop_ns.store(now_ns, .release);
++
++    if (self.armed.swap(true, .seq_cst)) return .drop;
++    return .drop_and_arm;
++}
++
++fn refill(self: *NotificationBound, now_ns: u64) void {
++    if (!self.started) {
++        self.started = true;
++        self.refilled_ns = now_ns;
++        return;
++    }
++
++    const elapsed = now_ns -| self.refilled_ns;
++    const earned: u64 = elapsed / refill_ns;
++    if (earned == 0) return;
++
++    self.tokens = @intCast(@min(@as(u64, burst), self.tokens + earned));
++    self.refilled_ns += earned * refill_ns;
++}
++
++test "a burst passes up to the cap and the rest is dropped" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++    var passed: u32 = 0;
++    var armed_once: u32 = 0;
++
++    for (0..100) |_| {
++        switch (bound.admit(1_000)) {
++            .pass => passed += 1,
++            .drop => {},
++            .drop_and_arm => armed_once += 1,
++        }
++    }
++
++    try testing.expectEqual(in_flight_max, passed);
++    try testing.expectEqual(@as(u32, 1), armed_once);
++    try testing.expectEqual(@as(u64, 96), bound.dropped.load(.acquire));
++}
++
++test "the cap holds while nothing is handled, even as tokens refill" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++    var passed: u32 = 0;
++    var now: u64 = 0;
++
++    for (0..200) |_| {
++        now += 1 * std.time.ns_per_s;
++        if (bound.admit(now) == .pass) passed += 1;
++    }
++
++    try testing.expectEqual(in_flight_max, passed);
++    try testing.expectEqual(in_flight_max, bound.in_flight.load(.acquire));
++}
++
++test "handling a notification frees a slot and the rate refills over time" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++    var now: u64 = 10;
++
++    for (0..burst) |_| try testing.expectEqual(Verdict.pass, bound.admit(now));
++    try testing.expect(bound.admit(now) != .pass);
++
++    for (0..burst) |_| bound.handled();
++    try testing.expect(bound.admit(now) != .pass);
++
++    now += refill_ns;
++    try testing.expectEqual(Verdict.pass, bound.admit(now));
++    try testing.expect(bound.admit(now) != .pass);
++}
++
++test "the sustained rate is the refill rate" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++    var passed: u64 = 0;
++    var now: u64 = 0;
++
++    for (0..10_000) |_| {
++        now += std.time.ns_per_ms;
++        if (bound.admit(now) == .pass) {
++            passed += 1;
++            bound.handled();
++        }
++    }
++
++    // Ten seconds at four a second, plus the first burst.
++    try testing.expect(passed >= 40);
++    try testing.expect(passed <= 40 + burst);
++}
++
++test "drops are reported once the terminal goes quiet" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++
++    for (0..10) |_| _ = bound.admit(5);
++
++    try testing.expectEqual(Due.wait, bound.due(5 + quiet_ns - 1));
++    try testing.expectEqual(Due.report, bound.due(5 + quiet_ns));
++    try testing.expectEqual(@as(u64, 6), bound.takeDropped());
++    try testing.expectEqual(Due.idle, bound.due(5 + 2 * quiet_ns));
++}
++
++test "a drop after the timer disarmed arms it again" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++
++    for (0..5) |_| _ = bound.admit(5);
++    try testing.expectEqual(Due.report, bound.due(5 + quiet_ns));
++
++    try testing.expectEqual(Verdict.drop_and_arm, bound.admit(5 + quiet_ns + 1));
++}
++
++test "a failed report keeps the timer armed" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++
++    for (0..5) |_| _ = bound.admit(5);
++    try testing.expectEqual(Due.report, bound.due(5 + quiet_ns));
++
++    bound.reportFailed();
++    try testing.expectEqual(Verdict.drop, bound.admit(6 + quiet_ns));
++}
++
++test "close takes the drops and the notifications still in flight" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++
++    for (0..10) |_| _ = bound.admit(5);
++
++    try testing.expectEqual(@as(u64, 6 + in_flight_max), bound.takeAll());
++    try testing.expectEqual(@as(u64, 0), bound.takeAll());
++
++    bound.handled();
++    try testing.expectEqual(@as(u32, 0), bound.in_flight.load(.acquire));
++}
++
++test "a failed send counts as a drop and frees its slot" {
++    const testing = std.testing;
++
++    var bound: NotificationBound = .{};
++
++    try testing.expectEqual(Verdict.pass, bound.admit(5));
++    _ = bound.sendFailed(5);
++
++    try testing.expectEqual(@as(u32, 0), bound.in_flight.load(.acquire));
++    try testing.expectEqual(@as(u64, 1), bound.dropped.load(.acquire));
++}
+diff --git i/src/termio/Thread.zig w/src/termio/Thread.zig
+--- i/src/termio/Thread.zig
++++ w/src/termio/Thread.zig
+@@ -20,6 +20,7 @@
+ const internal_os = @import("../os/main.zig");
+ const termio = @import("../termio.zig");
+ const renderer = @import("../renderer.zig");
++const NotificationBound = @import("NotificationBound.zig");
+ 
+ const Allocator = std.mem.Allocator;
+ const log = std.log.scoped(.io_thread);
+@@ -73,6 +74,10 @@
+ sync_reset_c: xev.Completion = .{},
+ sync_reset_cancel_c: xev.Completion = .{},
+ 
++/// This timer reports the desktop notifications a terminal dropped, once it has gone quiet.
++notification_drops: xev.Timer,
++notification_drops_c: xev.Completion = .{},
++
+ flags: packed struct {
+     /// This is set to true only when an abnormal exit is detected. It
+     /// tells our mailbox system to drain and ignore all messages.
+@@ -111,6 +116,10 @@
+     // This timer is used to reset synchronized output modes.
+     var sync_reset_h = try xev.Timer.init();
+     errdefer sync_reset_h.deinit();
++
++    // This timer reports dropped desktop notifications.
++    var notification_drops_h = try xev.Timer.init();
++    errdefer notification_drops_h.deinit();
+ 
+     return Thread{
+         .alloc = alloc,
+@@ -119,6 +128,7 @@
+         .scroll = scroll_h,
+         .coalesce = coalesce_h,
+         .sync_reset = sync_reset_h,
++        .notification_drops = notification_drops_h,
+     };
+ }
+ 
+@@ -128,6 +138,7 @@
+     self.scroll.deinit();
+     self.coalesce.deinit();
+     self.sync_reset.deinit();
++    self.notification_drops.deinit();
+     self.stop.deinit();
+     self.loop.deinit();
+ }
+@@ -344,6 +355,7 @@
+                 try io.kittyClipboardGrant(v.pw, .write);
+             },
+             .start_synchronized_output => self.startSynchronizedOutput(cb),
++            .notification_drops_due => self.startNotificationDropsTimer(cb),
+             .linefeed_mode => |v| self.flags.linefeed_mode = v,
+             .focused => |v| try io.focusGained(data, v),
+             .write_small => |v| try io.queueWrite(
+@@ -384,8 +396,69 @@
+         cb,
+         syncResetCallback,
+     );
++}
++
++fn startNotificationDropsTimer(self: *Thread, cb: *CallbackData) void {
++    switch (self.notification_drops_c.state()) {
++        .active => return,
++
++        .dead => self.notification_drops.run(
++            &self.loop,
++            &self.notification_drops_c,
++            NotificationBound.quiet_ms,
++            CallbackData,
++            cb,
++            notificationDropsCallback,
++        ),
++    }
+ }
+ 
++fn notificationDropsCallback(
++    cb_: ?*CallbackData,
++    _: *xev.Loop,
++    _: *xev.Completion,
++    r: xev.Timer.RunError!void,
++) xev.CallbackAction {
++    _ = r catch |err| switch (err) {
++        error.Canceled => {},
++        else => {
++            log.warn("error during notification drops callback err={}", .{err});
++            return .disarm;
++        },
++    };
++
++    const cb = cb_ orelse return .disarm;
++    const self = cb.self;
++    const bound = &cb.io.surface_mailbox.surface.notification_bound;
++
++    const now: std.Io.Timestamp = .now(global.io(), .awake);
++    const rearm = switch (bound.due(@intCast(@max(now.nanoseconds, 0)))) {
++        .idle => false,
++        .wait => true,
++        .report => report: {
++            const pushed = cb.io.surface_mailbox.push(
++                .{ .notification_drops = {} },
++                .{ .instant = {} },
++            );
++            if (pushed > 0) break :report false;
++
++            bound.reportFailed();
++            break :report true;
++        },
++    };
++
++    if (rearm) self.notification_drops.run(
++        &self.loop,
++        &self.notification_drops_c,
++        NotificationBound.quiet_ms,
++        CallbackData,
++        cb,
++        notificationDropsCallback,
++    );
++
++    return .disarm;
++}
++
+ fn handleResize(self: *Thread, cb: *CallbackData, resize: renderer.Size) void {
+     self.coalesce_data.resize = resize;
+ 
+diff --git i/src/termio/message.zig w/src/termio/message.zig
+--- i/src/termio/message.zig
++++ w/src/termio/message.zig
+@@ -76,6 +76,10 @@
+     /// period of time so that a bad actor can't hang the terminal.
+     start_synchronized_output: void,
+ 
++    /// Send this when a terminal drops a desktop notification and no drop report is scheduled.
++    /// The thread starts a timer that reports the drops once the terminal goes quiet.
++    notification_drops_due: void,
++
+     /// Enable or disable linefeed mode (mode 20).
+     linefeed_mode: bool,
+ 
+diff --git i/src/termio/stream_handler.zig w/src/termio/stream_handler.zig
+--- i/src/termio/stream_handler.zig
++++ w/src/termio/stream_handler.zig
+@@ -1844,11 +1844,34 @@
+         title: []const u8,
+         body: []const u8,
+     ) !void {
+-        self.surfaceMessageWriter(.{
+-            .desktop_notification = .init(title, body),
+-        });
++        // A notification never waits for room in the app mailbox, which every terminal shares. One
++        // that does not fit is dropped and counted, like one past the terminal's own bound.
++        const bound = &self.surface_mailbox.surface.notification_bound;
++        const now = nowNanoseconds();
++
++        var verdict = bound.admit(now);
++        if (verdict == .pass) {
++            const msg: apprt.surface.Message = .{ .desktop_notification = .init(title, body) };
++            if (self.surface_mailbox.push(msg, .{ .instant = {} }) > 0) return;
++
++            verdict = bound.sendFailed(now);
++        }
++
++        if (verdict != .drop_and_arm) return;
++
++        const queue = self.termio_mailbox.spsc.queue;
++        if (queue.push(global.io(), .{ .notification_drops_due = {} }, .{ .instant = {} }) > 0) {
++            self.termio_mailbox.notify();
++        } else {
++            bound.disarm();
++        }
+     }
+ 
++    fn nowNanoseconds() u64 {
++        const now: std.Io.Timestamp = .now(global.io(), .awake);
++        return @intCast(@max(now.nanoseconds, 0));
++    }
++
+     /// Send a report to the pty.
+     pub fn sendSizeReport(self: *StreamHandler, style: terminal.SizeReportStyle) void {
+         switch (style) {

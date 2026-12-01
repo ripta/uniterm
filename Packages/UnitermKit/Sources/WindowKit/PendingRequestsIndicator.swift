@@ -39,7 +39,7 @@ public final class PendingRequestsIndicator {
     let items = waitingItems()
 
     for item in items where !seen.contains(item.key) {
-      windows.post(level: .info, text: "Pending request: \(item.sentence)")
+      windows.post(.pendingRequest, level: .info, text: "Pending request: \(item.sentence)")
     }
 
     seen = Set(items.map(\.key))

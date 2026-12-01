@@ -32,7 +32,7 @@ final class ScriptReplTests: XCTestCase {
 
     host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) }, windows: windows,
+      issueProducer: { center.requestProducer(for: $0) }, windows: windows,
       reaper: .inert)
     host.start()
 
@@ -103,7 +103,7 @@ final class ScriptReplTests: XCTestCase {
 
     expect(await repl.waitForOutput("2\n"), repl.standardOutput)
     XCTAssertEqual(center.history.map(\.text), ["from the repl"])
-    XCTAssertEqual(center.history.first?.source.label, "repl")
+    XCTAssertEqual(center.history.first?.source.label, "REPL in Pane 1")
 
     channel.end()
   }
@@ -793,7 +793,7 @@ final class ScriptReplTests: XCTestCase {
     let center = center!
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) }, reaper: reaper)
+      issueProducer: { center.requestProducer(for: $0) }, reaper: reaper)
 
     host.start()
     recordTestProcessAsSessionRoot(host)

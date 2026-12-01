@@ -82,6 +82,10 @@ public final class WindowSet {
   /// Messages posted while no window was open, oldest first.
   private var held: [(level: StatusLevel, text: String)] = []
 
+  /// The bound of each kind of program-driven line, and the clock they read. A test replaces it.
+  private var programLines: [ProgramLineKind: ProgramLineBound] = [:]
+  var lineClock: @MainActor () -> TimeInterval = { SystemStatusClock().now }
+
   /// What the held list gave up to stay within its limit, and the most severe level among it.
   private var heldDropped = 0
   private var heldDroppedLevel = StatusLevel.info
@@ -411,6 +415,14 @@ public final class WindowSet {
   /// SIGKILL. ADR-08 lets the main thread wait this long because the bound is fixed.
   public static let driverQuitGrace: TimeInterval = 0.5
 
+  /// Lets every applet that settles accounts at quit do so, in every window. It runs before the
+  /// script host stops, so what an applet posts still reaches the status history.
+  public func settleAppletsForQuit() {
+    for controller in controllers {
+      for applet in controller.paneArea.applets { (applet as? any QuitSettling)?.settleForQuit() }
+    }
+  }
+
   /// Ends every running exec driver as the app quits. Each group gets SIGTERM at once, then one
   /// shared wait of at most `driverQuitGrace`, then SIGKILL for every group still there. The
   /// delayed SIGKILL of an ordinary close would never run, since the app exits first.
@@ -635,6 +647,18 @@ public final class WindowSet {
     controller.statusCenter.post(level: level, text: text)
   }
 
+  /// Posts a line that a program made uniterm post, such as a pending request or a refused
+  /// connection. Each kind posts at most one line per interval, and the line counts the ones it
+  /// folded. Every folded event stays in the list or log that holds it.
+  public func post(_ kind: ProgramLineKind, level: StatusLevel, text: String) {
+    var bound = programLines[kind] ?? ProgramLineBound(kind: kind)
+    let line = bound.note(text, at: lineClock())
+
+    programLines[kind] = bound
+
+    if let line { post(level: level, text: line) }
+  }
+
   /// The most messages the set holds while no window is open. The oldest go first.
   static let heldLimit = 32
 
@@ -644,6 +668,29 @@ public final class WindowSet {
     guard let center = activeController?.statusCenter else { return .noWindow }
 
     return center.requestProducer(kind: kind, name: name)
+  }
+
+  /// Makes the producer of a script's source in the window that holds its pane, so a pane's
+  /// number names that pane where the line shows, and one source has one center. A source with no
+  /// window posts to the active window. A source whose window is gone gets no producer, since
+  /// another window's pane of the same number is a different pane.
+  public func requestProducer(for request: ScriptSourceRequest) -> ProducerRequest {
+    let center: StatusCenter?
+
+    if let window = request.window {
+      center = controllers.first { $0.scriptWindowID == window }?.statusCenter
+    } else {
+      center = activeController?.statusCenter
+    }
+
+    guard let center else { return .noWindow }
+
+    return center.requestProducer(for: request)
+  }
+
+  /// Ends a script source whose session ended, in the window that holds its pane.
+  public func endScriptSource(window: UInt64, key: String) {
+    controllers.first { $0.scriptWindowID == window }?.statusCenter.endScriptSource(key: key)
   }
 
   private func windowDidClose(_ controller: MainWindowController) {

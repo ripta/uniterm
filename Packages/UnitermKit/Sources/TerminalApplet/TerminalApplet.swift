@@ -24,7 +24,7 @@ private final class TerminalContainerView: NSView {
 /// each has its own tty. Program mode runs one program in one tab and opens no others. The tab bar
 /// shows only while there is more than one tab.
 @MainActor
-public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning {
+public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning, QuitSettling {
   /// The longest notification text that reaches the status bar.
   static let maximumMessageLength = 200
 
@@ -552,6 +552,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     }
   }
 
+  /// A quit closes no terminal view, so the close-time drop count of each live tab is taken here.
+  /// Each tab pulls one counter and posts at most one history row. The work is bounded by the
+  /// number of tabs.
+  public func settleForQuit() {
+    for tab in tabs { tab.session?.reportNotificationDrops() }
+  }
+
   /// Saves each shell tab's scrollback, so the next launch shows it above the tab's first prompt.
   /// A tab whose session has not started saves the text it was going to show. A program-mode
   /// terminal saves none, since its tab comes back waiting to run.
@@ -992,6 +999,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
       alerts.deliver(.info, text, from: self, to: host)
 
+    case .notificationsDropped(let count):
+      guard count > 0 else { return }
+
+      host?.applet(
+        self, send: .historyOnly, level: .info,
+        text: Self.droppedText(count: count, tab: tab.title))
+
     case .clipboardRequest(let request):
       confirm(request, from: tab)
 
@@ -1004,6 +1018,18 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   }
 
   // MARK: Links
+
+  /// The history row for notifications a terminal sent past its bound. It names the tab by its
+  /// title, which the tab's own program chose, so the text is cleaned like a notification's.
+  static func droppedText(count: Int, tab: String) -> String {
+    let noun = count == 1 ? "notification" : "notifications"
+    let name = sanitized(tab, limit: 40)
+    let from = name.isEmpty ? "a terminal tab" : "the terminal tab \u{2018}\(name)\u{2019}"
+
+    let verb = count == 1 ? "was" : "were"
+
+    return "\(count) \(noun) from \(from) \(verb) dropped to stay within the terminal's bound."
+  }
 
   /// What the preview shows for a tab, or nil for nothing. It shows where a click would open, and
   /// only for a link that names a path. A tab that may hold remote output says so and shows no

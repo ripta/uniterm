@@ -30,6 +30,16 @@ public final class StatusCenter {
   private var issued: [UInt64: StatusProducerKind] = [:]
   private var nextProducerID: UInt64 = 1
 
+  private struct ScriptEntry {
+    var id: UInt64
+    var pane: UInt64?
+    var used: UInt64
+  }
+
+  private var scriptSources: [String: ScriptEntry] = [:]
+  private var liveScriptIDs: Set<UInt64> = []
+  private var scriptClock: UInt64 = 0
+
   public init(
     policy: StatusPolicy = .standard,
     clock: any StatusClock = SystemStatusClock(),
@@ -140,7 +150,6 @@ public final class StatusCenter {
     let source: StatusSource =
       switch kind {
       case .applet: .applet(id: id, name: name)
-      case .script: .script(id: id, name: name)
       }
 
     issued[id] = kind
@@ -155,18 +164,85 @@ public final class StatusCenter {
     return .issued(producer)
   }
 
+  /// The producer a script posts through. `key` names the transport identity the post comes from,
+  /// such as a terminal session. Every post with one key is one source, whichever connection sent
+  /// it. The source keeps its identity until the center forgets it, either at the policy's limit
+  /// or when its pane closes. It never uses a producer slot, so a new source can always post.
+  ///
+  /// `name` is the label the transport established, and `pane` is the pane it was traced to.
+  public func scriptSource(key: String, name: String, pane: UInt64?) -> StatusProducer {
+    scriptClock += 1
+
+    let id: UInt64
+
+    if var entry = scriptSources[key] {
+      entry.used = scriptClock
+      entry.pane = pane
+      scriptSources[key] = entry
+      id = entry.id
+    } else {
+      id = nextProducerID
+      nextProducerID += 1
+
+      scriptSources[key] = ScriptEntry(id: id, pane: pane, used: scriptClock)
+      liveScriptIDs.insert(id)
+      forgetOldestScriptSources()
+    }
+
+    return StatusProducer(source: .script(id: id, name: name, pane: pane), center: self)
+  }
+
+  /// Answers a script's request with the producer of its source.
+  public func requestProducer(for request: ScriptSourceRequest) -> ProducerRequest {
+    .issued(scriptSource(key: request.key, name: request.name, pane: request.pane))
+  }
+
+  /// How many script sources the center remembers. Tests read it.
+  var scriptSourceCount: Int { scriptSources.count }
+
+  /// Forgetting a source ends its queue state too. A later end of its session finds no source, so
+  /// nothing else would drop its held lines or record its limited stretch.
+  private func forgetOldestScriptSources() {
+    while scriptSources.count > queue.policy.scriptSourceLimit {
+      guard let oldest = scriptSources.min(by: { $0.value.used < $1.value.used }) else { return }
+
+      scriptSources[oldest.key] = nil
+      liveScriptIDs.remove(oldest.value.id)
+
+      if queue.endSource(.script(oldest.value.id), at: clock.now) { didChange() }
+    }
+  }
+
+  /// Ends a script source that will post no more, such as a terminal session whose shell was
+  /// replaced. Its held lines leave the bar's queue, a limited stretch is recorded, and the center
+  /// forgets the source. A key the center does not know is ignored.
+  public func endScriptSource(key: String) {
+    guard let entry = scriptSources.removeValue(forKey: key) else { return }
+
+    liveScriptIDs.remove(entry.id)
+
+    _ = queue.endSource(.script(entry.id), at: clock.now)
+    didChange()
+  }
+
   /// Frees the slot of a producer. Ending the identity is idempotent.
   func retire(_ source: StatusSource) {
     switch source {
-    case .applet(let id, _), .script(let id, _): issued[id] = nil
-    case .pane, .uniterm: break
+    case .applet(let id, _):
+      guard issued[id] != nil else { return }
+
+      issued[id] = nil
+      _ = queue.endSource(.applet(id), at: clock.now)
+      didChange()
+
+    case .pane, .script, .uniterm: break
     }
   }
 
   private func isAllowed(_ source: StatusSource) -> Bool {
     switch source {
     case .applet(let id, _): return issued[id] == .applet
-    case .script(let id, _): return issued[id] == .script
+    case .script(let id, _, _): return liveScriptIDs.contains(id)
     case .pane, .uniterm: return true
     }
   }
@@ -177,9 +253,15 @@ public final class StatusCenter {
     }
   }
 
-  /// A pane closed. Its queued messages leave the bar and stay in the history.
+  /// A pane closed. The waiting lines of the pane and of the sources traced to it leave the bar and
+  /// stay in the history. Those sources are forgotten, since nothing can post as them again.
   public func paneClosed(id: UInt64) {
-    if queue.removePending(fromPane: id) {
+    for (key, entry) in scriptSources where entry.pane == id {
+      scriptSources[key] = nil
+      liveScriptIDs.remove(entry.id)
+    }
+
+    if queue.removePending(fromPane: id, at: clock.now) {
       didChange()
     }
   }

@@ -256,8 +256,38 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
     return ScrollbackText.prepared(String(decoding: bytes, as: UTF8.self))
   }
 
+  /// Notifications libghostty handed to the main queue that `receive` has not yet run. They are
+  /// counted as lost when the surface closes first.
+  nonisolated let notificationsHandedOver = OSAllocatedUnfairLock(initialState: 0)
+
+  static func clamped(_ count: UInt64) -> Int { count > UInt64(Int.max) ? Int.max : Int(count) }
+
+  /// Reports every notification this terminal lost that no drop report has carried yet. It covers
+  /// the drops, the notifications still in libghostty's mailbox, and the ones already queued on the
+  /// main queue. The count is taken, so a second call reports only what is new.
+  ///
+  /// It must run while the surface is still in libghostty's list and the handler is set. After
+  /// either is gone, a drop report has nowhere to go.
+  func reportNotificationDrops() {
+    guard let surface else { return }
+
+    let queued = notificationsHandedOver.withLock { value -> Int in
+      defer { value = 0 }
+      return value
+    }
+
+    let lost = Self.clamped(ghostty_surface_take_notification_drops(surface))
+    let total = lost.addingReportingOverflow(queued)
+
+    if total.partialValue > 0 {
+      onEvent?(.notificationsDropped(count: total.overflow ? Int.max : total.partialValue))
+    }
+  }
+
   func close() {
     guard let surface else { return }
+
+    reportNotificationDrops()
 
     self.surface = nil
     onEvent = nil
@@ -345,7 +375,11 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
             pid: pid_t(pid), started: started, sessionGeneration: sessionGeneration)))
 
     case .notification(let title, let body):
+      notificationsHandedOver.withLock { $0 = max(0, $0 - 1) }
       onEvent?(.notification(title: title, body: body))
+
+    case .notificationDrops(let count):
+      onEvent?(.notificationsDropped(count: Self.clamped(count)))
 
     case .commandFinished(let exitCode, let nanoseconds):
       onEvent?(.commandFinished(exitCode: exitCode, duration: .nanoseconds(nanoseconds)))

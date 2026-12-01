@@ -131,13 +131,11 @@ enum ScriptFixtures {
     directory: URL, work: URL, helper: (any ControllerHelperIdentity)?,
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
     clipboard: (any ScriptClipboard)? = nil, settings: SettingsStore? = nil,
-    windows: any ScriptWindowAPI = FakeWindowAPI()
+    windows: any ScriptWindowAPI = FakeWindowAPI(), center: StatusCenter = StatusCenter()
   ) throws -> ScriptHost {
-    let center = StatusCenter()
-
     let host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) }, windows: windows,
+      issueProducer: { center.requestProducer(for: $0) }, windows: windows,
       onRefusal: onRefusal,
       controllers: ControllerSettings(
         runsRoot: work.appendingPathComponent("runs"),
@@ -336,8 +334,8 @@ func waitUntilBlocked(_ pid: pid_t, timeout: Duration = .seconds(10)) async -> B
 /// Records the test process as a session root, so the helpers a test starts are bound to window
 /// 1's pane 1.
 @MainActor
-func recordTestProcessAsSessionRoot(_ host: ScriptHost) {
-  TestSessionRoot.record(in: host)
+func recordTestProcessAsSessionRoot(_ host: ScriptHost, generation: UInt64 = 1) {
+  TestSessionRoot.record(in: host, generation: generation)
 }
 
 /// A loader variable that makes dyld load code into a command that honors it, and a script that

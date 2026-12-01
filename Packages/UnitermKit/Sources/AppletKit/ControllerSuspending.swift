@@ -27,6 +27,17 @@ public protocol ControllerSuspending: Applet {
   func endControllerForQuit()
 }
 
+/// An applet that settles accounts as the app quits, whether or not the layout is saved. It runs
+/// once, before the app tears anything down, so what it posts still reaches the status history.
+///
+/// It is not `willQuit`. That event reaches an applet only when the instance saves the layout, and
+/// it is about the saved description.
+@MainActor
+public protocol QuitSettling: Applet {
+  /// Posts what the applet owes the status history. It does bounded work on the main thread.
+  func settleForQuit()
+}
+
 /// The words every place that shows a suspension uses, so the menu, the palette, the badge, the
 /// pane, and the slot agree.
 public enum SuspensionWording {

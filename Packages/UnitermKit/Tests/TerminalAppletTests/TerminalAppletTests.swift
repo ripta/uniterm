@@ -89,6 +89,18 @@ final class FakeSession: TerminalSession {
   }
 
   func close() { closed = true }
+
+  /// What `reportNotificationDrops` reports, as a real session reports what it lost since the last
+  /// report.
+  var lostNotifications = 0
+
+  func reportNotificationDrops() {
+    guard lostNotifications > 0 else { return }
+
+    let count = lostNotifications
+    lostNotifications = 0
+    onEvent?(.notificationsDropped(count: count))
+  }
 }
 
 @MainActor
@@ -270,6 +282,50 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertFalse(host.posts[0].1.contains("\n"))
     XCTAssertFalse(host.posts[0].1.contains("\u{1B}"))
     XCTAssertEqual(host.posts[0].1, "Build OK: all [31m done")
+  }
+
+  /// Catches a drop count that takes a turn on the bar, or a count that is lost. The count is a
+  /// history row under the pane's source, with the tab's cleaned title.
+  func testADropCountIsAHistoryRowOnly() {
+    let (_, _, host, session) = makeApplet()
+
+    session.onEvent?(.notificationsDropped(count: 12))
+    session.onEvent?(.notificationsDropped(count: 0))
+
+    XCTAssertEqual(host.posts.count, 0, "a drop count took a turn on the bar")
+    XCTAssertEqual(host.records.count, 1)
+    XCTAssertEqual(host.records[0].level, .info)
+    XCTAssertTrue(host.records[0].text.hasPrefix("12 notifications from "), host.records[0].text)
+  }
+
+  /// Catches a quit that loses the drop count of a terminal that floods until the app quits. A
+  /// quit closes no terminal view, so the applet must pull each live tab's count itself. Each tab
+  /// leaves one row, and a second settle leaves none.
+  func testAQuitRecordsEveryLiveTabsDropCountOnce() {
+    let (applet, engine, host, first) = makeApplet()
+    applet.openTab()
+
+    let second = engine.sessions[1]
+    first.lostNotifications = 7
+    second.lostNotifications = 3
+
+    applet.settleForQuit()
+    applet.settleForQuit()
+
+    XCTAssertEqual(host.posts.count, 0)
+    XCTAssertEqual(host.records.count, 2)
+    XCTAssertTrue(host.records[0].text.hasPrefix("7 notifications from "), host.records[0].text)
+    XCTAssertTrue(host.records[1].text.hasPrefix("3 notifications from "), host.records[1].text)
+  }
+
+  func testTheDropTextCleansTheTabTitleAndAgreesInNumber() {
+    XCTAssertEqual(
+      TerminalApplet.droppedText(count: 1, tab: "a\nb"),
+      "1 notification from the terminal tab \u{2018}a b\u{2019} was dropped to stay within the terminal's bound."
+    )
+    XCTAssertTrue(
+      TerminalApplet.droppedText(count: 2, tab: "").hasPrefix(
+        "2 notifications from a terminal tab were"))
   }
 
   private struct Refused: LocalizedError {

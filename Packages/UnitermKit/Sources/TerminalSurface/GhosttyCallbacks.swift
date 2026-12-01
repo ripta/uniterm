@@ -9,6 +9,7 @@ enum SurfaceNotice: Sendable {
   case workingDirectory(String)
   case processStarted(pid: Int64)
   case notification(title: String, body: String)
+  case notificationDrops(count: UInt64)
   case commandFinished(exitCode: Int?, durationNanoseconds: UInt64)
   case bell
   case mouseShape(MouseShape)
@@ -125,6 +126,9 @@ enum GhosttyCallbacks {
         title: raw.title.map { String(cString: $0) } ?? "",
         body: raw.body.map { String(cString: $0) } ?? "")
 
+    case GHOSTTY_ACTION_NOTIFICATION_DROPS:
+      notice = .notificationDrops(count: action.action.notification_drops.count)
+
     case GHOSTTY_ACTION_COMMAND_FINISHED:
       let raw = action.action.command_finished
       notice = .commandFinished(
@@ -160,6 +164,9 @@ enum GhosttyCallbacks {
     }
 
     let view = Unmanaged<GhosttySurfaceView>.fromOpaque(userdata).takeUnretainedValue()
+
+    if case .notification = notice { view.notificationsHandedOver.withLock { $0 += 1 } }
+
     DispatchQueue.main.async {
       MainActor.assumeIsolated { view.receive(notice) }
     }

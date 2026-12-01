@@ -31,7 +31,7 @@ final class ScriptReplGrantTests: XCTestCase {
 
     host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) }, windows: FakeWindowAPI(),
+      issueProducer: { center.requestProducer(for: $0) }, windows: FakeWindowAPI(),
       reaper: .inert)
     host.start()
 

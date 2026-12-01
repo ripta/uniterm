@@ -111,12 +111,13 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   }
 
   private func startShell(
-    policy: TerminalClipboardPolicy = .interactive, replay: String? = nil
+    policy: TerminalClipboardPolicy = .interactive, replay: String? = nil,
+    in target: NSWindow? = nil
   ) throws -> any TerminalSession {
     let launch = TerminalLaunch.loginShell(
       workingDirectory: sandbox.appending(path: "work").path,
       environment: ["HOME": sandbox.appending(path: "home").path], replay: replay)
-    return host(try engine.makeSession(launch: launch, clipboardPolicy: policy))
+    return host(try engine.makeSession(launch: launch, clipboardPolicy: policy), in: target)
   }
 
   private func startProgram(_ words: [String]) throws -> any TerminalSession {
@@ -125,11 +126,15 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     return host(try engine.makeSession(launch: launch, clipboardPolicy: .interactive))
   }
 
-  private func host(_ session: any TerminalSession) -> any TerminalSession {
+  private func host(
+    _ session: any TerminalSession, in target: NSWindow? = nil
+  ) -> any TerminalSession {
     sessions.append(session)
 
-    session.view.frame = window.contentView!.bounds
-    window.contentView!.addSubview(session.view)
+    let target = target ?? window!
+
+    session.view.frame = target.contentView!.bounds
+    target.contentView!.addSubview(session.view)
     session.setFocused(true)
     return session
   }
@@ -437,13 +442,152 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     try run("printf '\\033]9;nine-body\\a'", in: session)
     try await waitUntil("the OSC 9 notification") { !notes.isEmpty }
 
-    // libghostty allows one notification per second.
-    try await Task.sleep(for: .milliseconds(1_200))
     try run("printf '\\033]777;notify;sevens-title;sevens-body\\a'", in: session)
     try await waitUntil("the OSC 777 notification") { notes.count >= 2 }
 
     XCTAssertTrue(notes.contains("|nine-body"), "got \(notes)")
     XCTAssertTrue(notes.contains("sevens-title|sevens-body"))
+  }
+
+  /// What a flood of `count` notifications left behind: the ones that reached the protocol, and the
+  /// count of the ones libghostty dropped.
+  private final class Tally {
+    var notes: [String] = []
+    var dropped = 0
+
+    func take(_ event: TerminalEvent) {
+      switch event {
+      case .notification(let title, let body): notes.append("\(title)|\(body)")
+      case .notificationsDropped(let count): dropped += count
+      default: break
+      }
+    }
+  }
+
+  /// Floods `count` notifications, then prints `FLOOD:42:`. The marker is computed, so the typed
+  /// command line never shows it.
+  private static func flood(_ count: Int) -> String {
+    "repeat \(count) printf '\\033]9;same\\a'; echo \"FLOOD:$((40+2)):\""
+  }
+
+  private static let floodDone = "FLOOD:42:"
+
+  /// Catches libghostty's own limit coming back, which drops a repeat of the same text within five
+  /// seconds with no record. The bar coalesces a repeat that is still on it. The history keeps
+  /// both.
+  func testTheSameNotificationTwiceReachesTheProtocolTwice() async throws {
+    let session = try startShell()
+    let tally = Tally()
+    session.onEvent = { tally.take($0) }
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run("printf '\\033]9;same\\a'; printf '\\033]9;same\\a'", in: session)
+    try await waitUntil("both notifications") { tally.notes.count == 2 }
+
+    XCTAssertEqual(tally.notes, ["|same", "|same"])
+  }
+
+  /// Catches a flood that reaches the protocol whole, and a drop that nothing counts. Every
+  /// notification either arrives or is in a drop count. The count arrives once the terminal goes
+  /// quiet, with no further notification to carry it.
+  func testAFloodIsBoundedAndEveryDropIsCounted() async throws {
+    let session = try startShell()
+    let tally = Tally()
+    session.onEvent = { tally.take($0) }
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run(Self.flood(300), in: session)
+    try await waitUntil("the flood to end") { self.screen(session).contains(Self.floodDone) }
+    try await waitUntil("the drop count") { tally.notes.count + tally.dropped == 300 }
+
+    XCTAssertGreaterThan(tally.dropped, 0, "nothing was bounded")
+    XCTAssertGreaterThan(tally.notes.count, 0, "everything was dropped")
+    XCTAssertLessThanOrEqual(tally.notes.count, 24, "the bound let \(tally.notes.count) through")
+  }
+
+  /// Catches one terminal's flood that drops or delays another terminal's one-off notification.
+  /// libghostty's old limit was shared by every terminal.
+  func testAFloodInOneTerminalNeverDropsAnotherTerminalsNotification() async throws {
+    let noisy = try startShell()
+    let quiet = try startShell()
+    let noisyTally = Tally()
+    let quietTally = Tally()
+    noisy.onEvent = { noisyTally.take($0) }
+    quiet.onEvent = { quietTally.take($0) }
+    try await waitUntil("an idle prompt") { !noisy.isRunningSomething && !quiet.isRunningSomething }
+
+    try run(Self.flood(300), in: noisy)
+    try run("printf '\\033]9;one-off\\a'", in: quiet)
+    try await waitUntil("the one-off notification") { quietTally.notes == ["|one-off"] }
+
+    XCTAssertEqual(quietTally.dropped, 0)
+  }
+
+  /// Catches the same loss across windows. A terminal in one window floods while a terminal in
+  /// another window sends one notification. libghostty's old limit was shared by every terminal
+  /// of the app, whatever window it sat in.
+  func testAFloodInOneWindowNeverDropsAnotherWindowsNotification() async throws {
+    let other = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    other.isReleasedWhenClosed = false
+    addTeardownBlock { @MainActor in other.close() }
+
+    let noisy = try startShell()
+    let quiet = try startShell(in: other)
+    let noisyTally = Tally()
+    let quietTally = Tally()
+    noisy.onEvent = { noisyTally.take($0) }
+    quiet.onEvent = { quietTally.take($0) }
+    try await waitUntil("an idle prompt") { !noisy.isRunningSomething && !quiet.isRunningSomething }
+
+    try run(Self.flood(300), in: noisy)
+    try run("printf '\\033]9;one-off\\a'", in: quiet)
+    try await waitUntil("the one-off notification") { quietTally.notes == ["|one-off"] }
+
+    XCTAssertEqual(quietTally.dropped, 0)
+  }
+
+  /// Catches a close that loses the count of a terminal flooding until it closes. The count is
+  /// taken before the surface leaves libghostty's list and before the handler is cleared. Every
+  /// notification arrived or is counted, whenever the report fires.
+  func testAClosingFloodingTerminalReportsItsWholeCount() async throws {
+    let session = try startShell()
+    let tally = Tally()
+    session.onEvent = { tally.take($0) }
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run(Self.flood(300), in: session)
+    try await waitUntil("the flood to end") { self.screen(session).contains(Self.floodDone) }
+
+    session.close()
+    sessions.removeAll { $0 === session }
+
+    XCTAssertEqual(tally.notes.count + tally.dropped, 300)
+  }
+
+  /// Catches a quit that loses a flooding terminal's count. A quit closes no terminal view, so the
+  /// count is pulled while the session stays open. A later close reports nothing already reported.
+  func testAQuitPullReportsTheWholeCountOnceAndKeepsTheSessionOpen() async throws {
+    let session = try startShell()
+    let tally = Tally()
+    session.onEvent = { tally.take($0) }
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    try run(Self.flood(300), in: session)
+    try await waitUntil("the flood to end") { self.screen(session).contains(Self.floodDone) }
+
+    session.reportNotificationDrops()
+
+    XCTAssertEqual(tally.notes.count + tally.dropped, 300)
+
+    let reported = tally.dropped
+
+    session.reportNotificationDrops()
+    session.close()
+    sessions.removeAll { $0 === session }
+
+    XCTAssertEqual(tally.dropped, reported)
   }
 
   /// Catches an OSC 52 clipboard read that is answered before the user decides. The request waits.

@@ -32,7 +32,7 @@ final class ScriptOpenWindowTests: XCTestCase {
 
     host = ScriptHost(
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
-      issueProducer: { center.requestProducer(kind: .script, name: $0) },
+      issueProducer: { center.requestProducer(for: $0) },
       permissionRequests: fixture.windows.permissionRequests)
 
     let coordinator = LaunchOpenCoordinator(

@@ -169,6 +169,10 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   they drop the synthesized Command. They also move the pointer off the target. No CI run has failed this test.
 - Status: cause found. Neither the test nor the product is at fault. Keep the pointer and keyboard still during a
   local UI run.
+- Seen again: 2026-11-29, locally, during the UTERM-047 M2 work-queue run. Both tests failed in a scoped run with the
+  same two messages. Chrome and WezTerm were frontmost at several test starts, and the test runner restarted after an
+  input synthesis timeout in `ReplUITests`. The same tree passed both tests in the next scoped run. This fits the
+  known cause.
 
 ### `BrowserUITests.testCommandWClosesTheTabAndCommandShiftTReopensIt`
 
@@ -842,6 +846,57 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   failed jobs, attempt 2, passed this test.
 - Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
   shifts between the two measured runs can still cross it.
+
+### `MessageHistoryUITests.testFocusMessageHistoryDrivesARowCursorWithRealKeys`
+
+- Seen: 2026-11-29, once, in a local scoped `make test-app-select` run of 25 UI tests during the UTERM-047 M2
+  work-queue run. It was the first test of the run. Rerun alone on the same tree, it passed.
+- Evidence: `UnitermUITestCase.swift:471` failed to get a snapshot. No element matched `hasKeyboardFocus == 1`.
+- Checked: the change under test reworked the status queue and budgets. It does not touch focus or the history
+  panel's first responder. The test passed in the M1 run of the same class.
+- Seen again: 2026-11-29, in the full local `make test-app` run of 281 tests for the UTERM-047 row review, mid-class.
+  `MessageHistoryUITests.swift:208` found the cursor row nil where `pane two note 2` was expected. Every earlier
+  assertion passed.
+- Suspected cause: any status change while the history is open rebuilds its rows and drops the selection. Filed as
+  `20261129-history-cursor-lost-on-a-status-change`.
+- Status: unresolved.
+
+### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
+
+- Seen: 2026-11-29, once, in the full local `make test-app` run of 281 tests for the UTERM-047 row review.
+- Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher". The trail shows each step's state staying at 4,
+  from Run through Suspend Controller and Next.
+- Checked: the row under test touched only the pending-request status line on this path. The line went under a
+  30-second bound, with no keyboard or launcher effect.
+- Status: unresolved.
+
+### `WindowSlotUITests.testBothWindowSlotsAtEachEdgeForReview`
+
+- Seen: 2026-11-29, once, in the CI `app (2)` shard job of PR #150, attempt 1 of run 46246492394. Its head was "Let
+  programs name places by identities they were given", which does not touch the status bar or its slots. It ran first
+  in its class, after `WindowChromeUITests.testWindowDragsByTopEdge`. The shard ran `QuestionsWireUITests
+  ReplCapabilityUITests ReplUITests ScriptOpenUITests ScriptRunUITests ShortcutOwnershipUITests StatusBarUITests
+  TabsUITests TerminalLinkUITests TerminalUITests TextViewerUITests WindowChromeUITests WindowSlotUITests
+  WindowsUITests`.
+- Evidence: `WindowSlotUITests.swift:271` failed with "(58.0, 661.0, 688.0, 16.0) runs into (109.0, 664.0, 18.0,
+  10.0), light, bottom". The message area spanned nearly the whole bar, and the layout slot sat inside it. The frames
+  were read about 0.9 s after the Bottom radio button was clicked and Settings closed.
+- Evidence: the rerun of the failed jobs, attempt 2, passed it. A local `make test-app-select
+  UI_TESTS='WindowSlotUITests'` on the same head passed all 3 tests.
+- Suspected cause: the test reads the slot frames before the bar finishes laying out at its new edge. That would be a
+  missing completion signal. It is not confirmed.
+- Status: unresolved.
+
+### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
+
+- Seen: 2026-11-29, twice in local scoped runs during the UTERM-047 work-queue run. The first, "the shell never
+  finished posting", came while another build ran on the machine. The second, "the shell never finished its notes"
+  at `MessageHistoryUITests.swift:485`, was the test's first two-note step, which needs 3 seconds of a 30-second wait.
+  Each passed in the next run, and alone.
+- Checked: a post from a bound terminal session does dictionary lookups and builds a label, with no process
+  inspection, so the status budget does not slow the posting step. A two-note step that never finishes points at
+  the typed command not reaching the shell.
+- Status: unresolved.
 
 ## Fixed
 

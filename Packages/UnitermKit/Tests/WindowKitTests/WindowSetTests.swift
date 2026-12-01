@@ -264,6 +264,153 @@ final class WindowSetTests: XCTestCase {
     XCTAssertEqual(second.statusCenter.history.map(\.text), ["from the second"])
   }
 
+  /// Catches a script's post that lands in the active window when its pane sits in another. Pane
+  /// numbers restart in each window, so the line would name a different, real pane. The source's
+  /// own window gets the post while another window is active.
+  func testAScriptSourcePostsToTheWindowThatHoldsItsPane() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: first.scriptWindowID,
+      pane: 1)
+
+    guard case .issued(let producer) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    producer.post(level: .info, text: "from a run")
+
+    XCTAssertEqual(first.statusCenter.history.map(\.text), ["from a run"])
+    XCTAssertTrue(second.statusCenter.history.isEmpty)
+  }
+
+  /// Catches a loop of runs in one tab that spreads over windows as the active one changes. Two
+  /// connections of one session post while the other window is active, then the first window is
+  /// active, and every post lands in the session's own window with one source. An error there keeps
+  /// its unseen mark in that window, and the other window sees none.
+  func testASessionsPostsStayInItsWindowWhicheverWindowIsActive() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: first.scriptWindowID,
+      pane: 1)
+
+    guard case .issued(let one) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+    one.post(level: .error, text: "from a background window")
+
+    first.window?.makeKeyAndOrderFront(nil)
+
+    guard case .issued(let two) = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("no producer was issued")
+    }
+
+    two.post(level: .info, text: "from the next run")
+
+    XCTAssertEqual(one.source, two.source)
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["from a background window", "from the next run"])
+    XCTAssertTrue(second.statusCenter.history.isEmpty)
+    XCTAssertTrue(first.statusCenter.hasUnseenError)
+    XCTAssertFalse(second.statusCenter.hasUnseenError)
+  }
+
+  /// Catches a loop of refusals or requests that posts a line each time. Each kind posts one line
+  /// per 30 seconds, and the line counts the ones it folded. The kinds keep apart, so a refusal
+  /// loop never hides a pending request's line.
+  func testProgramLinesPostOncePerIntervalAndCountWhatTheyFolded() throws {
+    let fixture = makeFixture()
+    let window = try fixture.windows.open()
+    let clock = LineClockBox(100)
+
+    fixture.windows.lineClock = { clock.now }
+
+    for _ in 0..<50 {
+      fixture.windows.post(.refusal, level: .warning, text: "A connection was refused.")
+      clock.now += 0.5
+    }
+
+    fixture.windows.post(.pendingRequest, level: .info, text: "Pending request: a.")
+
+    XCTAssertEqual(
+      window.statusCenter.history.map(\.text),
+      ["A connection was refused.", "Pending request: a."])
+
+    clock.now = 130
+    fixture.windows.post(.refusal, level: .warning, text: "A connection was refused.")
+
+    XCTAssertEqual(
+      window.statusCenter.history.last?.text,
+      "A connection was refused. 49 earlier refusals were folded into this.")
+    XCTAssertEqual(window.statusCenter.history.count, 3)
+  }
+
+  /// Catches a pane-bound source that falls into another window's center once its own window is
+  /// gone. That window's pane 1 is a different pane, so closing it would forget the wrong source.
+  func testAScriptSourceWhoseWindowIsGoneIsNotRoutedToAnotherWindow() throws {
+    let fixture = makeFixture()
+    _ = try fixture.windows.open()
+
+    let request = ScriptSourceRequest(
+      key: "session:1:2:3", name: "Terminal session in Pane 1", window: 9_999, pane: 1)
+
+    guard case .noWindow = fixture.windows.requestProducer(for: request) else {
+      return XCTFail("the source was routed to a window that does not hold its pane")
+    }
+  }
+
+  /// Catches a session end that never reaches its source, or reaches another window's. The end
+  /// goes to the window that holds the source while another window is active. A window that does
+  /// not exist ends nothing. An ended source's producer posts nothing more, and another window's
+  /// source of the same key keeps posting.
+  func testEndingAScriptSourceReachesOnlyItsOwnWindow() throws {
+    let fixture = makeFixture()
+    let first = try fixture.windows.open()
+    let second = try fixture.windows.open()
+
+    XCTAssertTrue(fixture.windows.activeController === second)
+
+    func producer(in controller: MainWindowController) -> StatusProducer? {
+      let request = ScriptSourceRequest(
+        key: "session:1:2:3", name: "Terminal session in Pane 1", window: controller.scriptWindowID,
+        pane: 1)
+
+      guard case .issued(let producer) = fixture.windows.requestProducer(for: request) else {
+        return nil
+      }
+
+      return producer
+    }
+
+    let mine = try XCTUnwrap(producer(in: first))
+    let theirs = try XCTUnwrap(producer(in: second))
+
+    fixture.windows.endScriptSource(window: 9_999, key: "session:1:2:3")
+    mine.post(level: .info, text: "still mine")
+
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["still mine"], "an unknown window ended the source")
+
+    fixture.windows.endScriptSource(window: first.scriptWindowID, key: "session:1:2:3")
+    mine.post(level: .info, text: "late")
+    theirs.post(level: .info, text: "other window")
+
+    XCTAssertEqual(
+      first.statusCenter.history.map(\.text), ["still mine"], "the end never reached the source")
+    XCTAssertEqual(
+      second.statusCenter.history.map(\.text), ["other window"],
+      "the end reached another window's source")
+  }
+
   /// Catches a pane action that reaches another window's panes.
   ///
   /// The window controller owns the action and acts on its own tree, so a split in the first leaves

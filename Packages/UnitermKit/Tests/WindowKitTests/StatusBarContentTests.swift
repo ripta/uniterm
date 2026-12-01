@@ -106,8 +106,9 @@ final class StatusBarContentTests: XCTestCase {
     XCTAssertEqual(warning.symbolName, "exclamationmark.triangle")
     XCTAssertEqual(warning.tone, .warning)
 
-    let error = StatusBarContent.message(display(.error, .script(id: 2, name: "init"), "failed"))
-    XCTAssertEqual(error.text, "init (script 2): failed")
+    let error = StatusBarContent.message(
+      display(.error, .script(id: 2, name: "Terminal session in Pane 3", pane: 3), "failed"))
+    XCTAssertEqual(error.text, "Terminal session in Pane 3: failed")
     XCTAssertEqual(error.symbolName, "xmark.octagon")
     XCTAssertEqual(error.tone, .error)
   }
@@ -117,24 +118,70 @@ final class StatusBarContentTests: XCTestCase {
   func testOnlyTheHostReadsAsUniterm() {
     let host = StatusBarContent.message(display(.info, .uniterm, "ok"))
     let applet = StatusBarContent.message(display(.info, .applet(id: 4, name: "uniterm"), "ok"))
-    let script = StatusBarContent.message(display(.info, .script(id: 5, name: "uniterm"), "ok"))
-    let twin = StatusBarContent.message(display(.info, .script(id: 6, name: "uniterm"), "ok"))
+    let script = StatusBarContent.message(
+      display(.info, .script(id: 5, name: "uniterm", pane: nil), "ok"))
+    let twin = StatusBarContent.message(
+      display(.info, .script(id: 6, name: "uniterm", pane: nil), "ok"))
 
     XCTAssertEqual(host.text, "uniterm: ok")
     XCTAssertEqual(applet.text, "uniterm (applet 4): ok")
-    XCTAssertEqual(script.text, "uniterm (script 5): ok")
+    XCTAssertEqual(script.text, "uniterm (source 5): ok")
     XCTAssertNotEqual(script.text, twin.text)
+  }
+
+  /// Catches a pane whose title reads as the host on the bar, so a program that titles its tab
+  /// `uniterm` shows its notifications as uniterm's own. The cases are the check's own example,
+  /// case and padding, and an invisible character.
+  func testAPaneTitledLikeTheHostDoesNotReadAsTheHost() {
+    for title in [
+      "uniterm", "uniterm: Pane 2", "  UniTerm  ", "uni\u{200B}term: x", "uniterm - sh",
+    ] {
+      let line = StatusBarContent.message(display(.info, .pane(id: 7, name: title), "hi"))
+
+      XCTAssertEqual(line.text, "Pane 7: hi", title)
+    }
+
+    for title in ["unitermctl", "my uniterm", "zsh"] {
+      let line = StatusBarContent.message(display(.info, .pane(id: 7, name: title), "hi"))
+
+      XCTAssertEqual(line.text, "\(title): hi", title)
+    }
+  }
+
+  /// Catches two script sources that share a full label in the history, even with a name at the
+  /// byte cap, and a bar label that loses its unverified marker when it is shortened.
+  func testScriptSourcesNeverShareAFullHistoryLabel() {
+    let name =
+      String(repeating: "n", count: 64) + " (unverified script), Terminal session in Pane 2"
+    let first = StatusBarContent.historyLine(
+      display(.info, .script(id: 8, name: name, pane: 2), "t")!.message)
+    let second = StatusBarContent.historyLine(
+      display(.info, .script(id: 9, name: name, pane: 2), "t")!.message)
+
+    XCTAssertNotEqual(first, second)
+    XCTAssertTrue(first.contains("(source 8):"), first)
+    XCTAssertTrue(second.contains("(source 9):"), second)
   }
 
   /// Catches a folded error backlog that loses its count.
   ///
-  /// The first of four errors is on the bar. The next two queue behind it and fold into the
-  /// fourth, so the fourth shows with a count of 2.
+  /// A host line is on the bar. Four errors from one pane queue behind it and fold into the
+  /// fourth, so the fourth shows with a count of 3.
   func testFoldedErrorsShowTheirCount() {
-    let folded = display(.error, .uniterm, "boom", errorsBefore: 3)
+    var queue = StatusQueue()
+    let pane = StatusSource.pane(id: 7, name: "zsh")
+
+    queue.post(level: .info, source: .uniterm, text: "start", at: 0)
+
+    for index in 0..<3 {
+      queue.post(level: .error, source: pane, text: "old\(index)", at: 0)
+    }
+
+    queue.post(level: .error, source: pane, text: "boom", at: 0)
+    queue.advance(at: 1.5)
 
     XCTAssertEqual(
-      StatusBarContent.message(folded).text, "uniterm: boom  (+2 more errors)")
+      StatusBarContent.message(queue.current).text, "zsh: boom  (+3 more errors)")
   }
 
   /// Catches segments in the wrong order, or an indicator without an error.

@@ -1,6 +1,6 @@
 # UTERM-047: Rate-Limit Status Posts per Source
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-11-28
 
@@ -74,6 +74,13 @@ session is the unit the user sees: one shell in one tab. Amended 2026-11-27; see
 Log.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** "A connection with no binding cannot post at all today, since every call needs one. A run the
+user grants a pane posts as that grant." is not true of the code. An external program the user approved has no binding
+and posts today, once its first pane is open. No code path grants a connection a pane, since only process ancestry and a
+REPL bind a connection. Restate it as: a connection with no binding posts only once the user has approved it as an
+external program, and then posts as a source of its own, labeled as its form requester labels it, such as
+`<controller ID> (direct client)`. The "granted Pane N" label has no caller until a grant path exists. Recommended by
+the work-queue implementer.
 
 ### Take a script's label from the transport
 
@@ -324,6 +331,11 @@ in uniterm's callback would leave libghostty's main-thread work per notification
 would still let one terminal's flood stall the others. Amended 2026-11-27; see Decision Log.
 
 **Decided by:** user, 2026-11-27
+**Pending override:** the count "sends the count to uniterm in a count-only message once the bound eases, and when the
+terminal closes" cannot be a message at close, since libghostty discards a closing surface's queued messages. Restate
+the close as: the embedder takes the count with a call into libghostty as the terminal closes, before the surface leaves
+the app's list and before the embedder clears its handler. The count message at the easing stays. Recommended by the
+work-queue implementer.
 
 ### Keep a pane line from reading as plain uniterm
 
@@ -396,7 +408,7 @@ None.
 
 ### M1: Session-keyed sources, transport labels, and terminal notifications
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The As built block records a trace of `src/Surface.zig` and the surface mailbox at the pinned commit: how fast
   notifications arrive once libghostty's limit is gone, and whether the mailbox pushes back on a fast sender. The
@@ -404,13 +416,15 @@ None.
   as fast as it writes
 - One terminal's notification flood never blocks another terminal's output, and never fills the mailbox the others
   share, even while the main thread is stalled, so the bound caps notifications in flight and not only their rate
-- A terminal's drop count arrives in a count-only message once its bound eases, and when the terminal closes, even when
-  no notification passes after the burst. It is recorded under the pane's source, and is not a new `uniterm` line
+- A terminal's drop count arrives in a count-only message once its bound eases, and by a call into libghostty as the
+  terminal closes, even when no notification passes after the burst. It is recorded under the pane's source, and is
+  not a new `uniterm` line. Amended 2026-11-28; see Decision Log.
 - A terminal that floods past its bound until its tab closes, its pane closes, or the app quits still gets its whole
   drop count recorded under the pane's source. libghostty removes a closing surface from its list before it joins the
   IO thread, and drops a mailbox message for a surface no longer listed (`src/apprt/embedded.zig:634-645`,
   `src/App.zig:522-532`). uniterm clears the view's event handler before it frees the surface
-  (TerminalSurface/GhosttySurfaceView.swift:259-274). So the close-time count reaches uniterm before both
+  (TerminalSurface/GhosttySurfaceView.swift:259-274). So the view reads the close-time count from libghostty with a
+  call, before either happens, and the count is not a message. Amended 2026-11-28; see Decision Log.
 - Notifications that passed the bound but still sat in the mailbox at close count in the close-time count
 - A loop of `uniterm run` posts in one terminal tab is one source on the bar and in the history
 - Two terminal tabs in one pane are two sources
@@ -436,9 +450,94 @@ None.
 - Past its bound, a terminal's notifications are dropped and counted for that terminal only, the count reaches the
   history, and the main thread's work per notification stays bounded
 
+**As built:**
+
+The libghostty trace, at the pinned commit with the four earlier patches applied:
+
+- A notification takes this path. The terminal's read thread parses the OSC and pushes one message into the app
+  mailbox. The mailbox is one queue of 64 messages that every terminal shares. A push waits for room when the queue is
+  full, and releases the renderer lock while it waits, so a full mailbox stalls the sending terminal's output. The app
+  thread drains the whole mailbox inside the tick that uniterm runs on the main thread. libghostty then called
+  uniterm's callback for each notification, and uniterm queued one more main-thread block for it. No uniterm stage sat
+  before the main thread, so the earlier assumption of one held false.
+- libghostty's limit, one notification a second across the whole app plus a five-second repeat drop, ran on the main
+  thread after the mailbox. It never protected the mailbox. It only dropped what the mailbox had already carried, with
+  no record, and it shared state between terminals.
+- Without the limit, arrival is as fast as the read thread parses OSC 9. That is millions a second from a program that
+  writes nothing else. The mailbox pushes back and never drops, so the flood stalls the sender and keeps the main
+  thread busy.
+- The bound sits on the read thread, before the mailbox, in a source file the patch adds. It holds a bucket of 4
+  notifications that refills one every 250 ms, and a cap of 4 notifications in flight, meaning pushed and not yet
+  handled on the app thread. The cap holds while the main thread is stalled. The rate holds the main thread to 4
+  notifications a second for each terminal. A terminal at its cap holds a sixteenth of the shared mailbox, so sixteen
+  flooding terminals are needed to fill it. A notification never waits for room, and one that does not fit is dropped
+  and counted.
+- A drop is counted in an atomic. The first drop after a report starts a timer on the terminal's IO thread. The timer
+  reports the count once no drop has happened for one second, with a message that carries no count. The app thread
+  reads and clears the count when it handles that message. A drop that races the timer is never stranded, since the
+  timer disarms before it reads the count and a later drop arms it again.
+- At close, the view asks libghostty for the count before it clears its handler and before it frees the surface. The
+  count holds the drops, the notifications still in the mailbox, and the ones libghostty already handed to the main
+  queue that the view had not yet received. It is exact as of the close request. A notification that arrives between
+  the request and the end of the read thread has nothing left to receive it.
+- A quit does not close a view, so the app pulls the count itself. As the app terminates, the window set asks each
+  applet that settles accounts at quit, and the terminal applet takes each live tab's close-time count through the same
+  call the close uses. Each tab posts at most one history row, and a later close reports only what is new. This holds
+  for a tab close, a pane close, and a quit.
+
+What the work added beyond the checks:
+
+- The bound's numbers are constants in the patch's own source file, with unit tests that Zig runs on that file alone.
+- A script's source is now a transport identity that the status center remembers, up to 256 at a time, and forgets
+  least recently used first or when its pane closes. It never takes a producer slot. A source's issued number ends its
+  history label, as `(source N)`, so no two sources share a full label. The bar leaves the number off unless the name
+  reads as the host.
+- A script's post goes to the window that holds its pane, and gets no producer when that window is gone. Pane numbers
+  restart in each window, so a fallback to the active window would let a later pane close forget the wrong source.
+  M2's check on routing now needs only a test that proves it with another window active.
+- A pane whose title reads as the host shows as its applet's display name. The test compares the title as it draws:
+  compatibility decomposition, case folding, no combining marks or default-ignorable code points, and a blank-drawing
+  filler counts as a space.
+- A terminal's drop count is a history-only info row under the pane's source. It takes no turn on the bar.
+- Terminal sources, bound runs, REPLs, and external programs get their labels from the form requester's logic, which
+  the Questions pane also uses. An unbound connection's label is worked out once and kept until the connection closes,
+  since an external program's label reads its executable's path.
+
+On the check about a connection the user granted a pane: no code path grants a connection a pane. Only process
+ancestry and a REPL bind a connection, so the check holds vacuously. An approved external program is a separate
+class, and a package test pins that it posts as a source of its own, with the label its form requester gives it, and
+never as a terminal session. A pending override on the decision records the corrected wording.
+
+Test-first record. The checks that say they fail on today's code were run against a libghostty built with the old
+app-wide limit restored and the new bound set so high it never fires, with the new C symbols present so the tests
+link. The same-text test, the one-off-versus-flood test in one window, and the same test across two windows all failed
+there, timing out while they waited for a notification that libghostty had dropped. They pass against the real patch.
+The pane-title check failed on a leading Hangul filler, a combining grapheme joiner, a variation selector, and a
+width variant before the comparison was rebuilt. The window-routing check failed on the fallback to another window
+before it was refused.
+
+Left open:
+
+- A drop that occurs after the close request is not counted. The terminal is closing, and nothing can receive it.
+- Per notification, the Swift side still costs a main-queue hop and a status center refresh. The bound limits that to 4
+  a second for each terminal. M2's budget limits what takes a turn.
+- Two tabs in one pane are pinned by the key and the issued number, not by two live shells in one pane, since one test
+  process is one session root.
+- A character that draws blank but is neither whitespace nor default-ignorable, such as the braille blank, still
+  passes the host check. No Unicode property names it.
+- One terminal test, which scrubs the process environment, crashes the test process when the run's environment holds
+  any variable the scrub removes, for example one that `make` sets. libghostty has already captured the environment
+  block by then, and the scrub shifts its entries in place, so a read of the block dereferences a null pointer. The
+  app runs the scrub before libghostty starts. The test passes under the whole suite and under a direct run, and it
+  touches nothing of status or notifications. It was reproduced with the bound present, and not run on the base commit,
+  since the tests would not link against the old library.
+
+The history UI test's label pattern changed to the new label. Its captures `light-history` and the dark twin are the
+ones to look at.
+
 ### M2: Fair backlog, the budget, and the limit notice
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - With several sources waiting, each source's waiting error and its newest waiting non-error of the highest level get
   turns, in rotation
@@ -491,9 +590,71 @@ None.
 - A limited stretch starts at the source's first post that has to wait, and ends when both its buckets are whole
   again. A source over either budget is in one stretch
 - The held-back count, the posts that never got a turn, including those a held post of a higher level turned away, is
-  recorded when the stretch ends, or
-  when the source ends while limited, even when the source posts nothing more. A session source ends when its session
-  ends: its tab or pane closes, or its shell is replaced by a new generation
+  recorded when the stretch ends, or when the source ends while limited, even when the source posts nothing more. A
+  stretch that held back none records nothing. A session source ends when its session ends: its tab or pane closes, or
+  its shell is replaced by a new generation. Amended 2026-11-29; see Decision Log.
+
+**As built:**
+
+The waiting area is now a list of entries. Each source other than the host holds at most one waiting error and one
+waiting non-error. A later error folds into its source's error. A later non-error replaces its source's waiting
+non-error only when its level is the same or higher. A lower one is turned away and stays in the history. The host holds
+every line it posts, as separate entries.
+
+A turn goes to the first ready entry in the list. A source's error goes before its non-error. After a turn, the
+source's other entries move to the back, so sources rotate. A source with a waiting error and a waiting non-error
+therefore shows its error first, then waits behind the sources that were already queued. This order is tested.
+
+Past the waiting area's count or byte bound, the oldest non-error line of another source leaves first. Then the oldest
+error of another source joins the tally. Then the host's oldest non-error line leaves, and last a host error joins the
+tally. The tally is one waiting line from the host at error level. It reads "N more errors from other sources wait in
+the history" and carries no source label. It is not a history record. The errors it counts keep their own records and
+unseen marks. Memory stays within the existing bounds, with one more entry for the tally.
+
+Each source other than the host has two buckets, a main one and an error one, kept as one number each: the time the
+bucket would be full. A turn is spent when a line shows, not when it arrives, so a burst that the fair backlog folds
+spends one turn. A post is held when its kind's bucket has no turn, and it waits as an entry that is not ready until the
+bucket refills. Held entries do not count as waiting for the dwell or the idle timeout, so a held post never keeps the
+shown line past its idle timeout. The queue's next wake is the earliest of the dwell end, the idle timeout, the next
+refill that makes a held entry ready, and the end of a limited stretch, so a held post on an idle bar still shows. A
+source whose buckets are whole keeps no state.
+
+A limited stretch starts at the first post that has to wait. The queue then posts one notice from the host at info,
+naming the source by its full history label, which includes the session and pane for a session source. The notice takes
+a turn like any host line, so it can show before the held post does. The stretch ends when both buckets are whole. The
+queue then records the count of posts that never got a turn as an info row under the source itself, and forgets the
+source's state. The count covers posts from the first held one on. It includes posts that a newer post replaced, that a
+higher level turned away, that left with the source or its pane, and held errors that the waiting bound moved into the
+cross-source tally. A repeat of text that is waiting counts, since it shares the waiting line's turn and never gets one
+of its own. A repeat of the line on the bar does not count, since that text showed. The count leaves out errors folded
+into a shown error, which the bar counts as more errors. Posts from before the stretch that a newer post replaced are
+not counted, since the source was not limited then.
+
+A source ends when its pane closes, when its applet retires, or when its terminal session ends. The session case is
+new: the script host tells the status center of the window that holds the session's pane, with the same key the source
+was posted under, when a session root is removed. That covers a closed tab and a shell replaced by a new generation. An
+ended source's held entries leave the queue and stay in the history, its stretch is recorded, and its budget is
+forgotten. A waiting line of an ended session source that is within budget stays for its turn. A pane close drops all of
+its sources' waiting lines, as before.
+
+Each kind of program-driven host line now has one bound of one line per 30 seconds, counting what it folded: "Pending
+request" lines, and every refusal that reaches the host's refusal handler. The bound is a small value type in the status
+module, held by the window set and read against an injected clock. The Pending Requests window, the slot's count, and
+the log still show every request and refusal.
+
+The turn count, the buckets, and the stretch notice need no real time. Every check on timings runs against a fake clock:
+six lines 2 seconds apart are never limited, a lone source posting every 5 seconds holds the bar exactly half the time
+once its first burst is spent, and a source posting once a second for ten minutes brings one notice.
+
+Left to the user, or open:
+
+- A run of the app with a real script that posts in a loop, to read the notice and the held lines on the bar.
+- A held post shows at the refill when the bar is idle and no notice waits. It shows later only when the stretch's
+  notice is still waiting or has just taken the bar. The notice then gets its dwell of 1.5 seconds first, so the held
+  post shows at most 1.5 seconds after the refill. This happens only for the post that starts a stretch, since the
+  notice is posted once.
+- A script source that the center forgets at its limit of 256 ends in the queue too. Its held lines leave the queue and
+  its limited stretch is recorded, since a later end of its session finds no source to end.
 
 ## Decision Log
 
@@ -653,6 +814,44 @@ None.
   without another pass.
 - 2026-11-27: Accepted. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1-M2 in queue.md.
+- 2026-11-28 (autonomous, work-queue best guess, override pending): M1 found that no code path grants a connection a
+  pane, since only process ancestry and a REPL bind a connection. "Key a script's posts by its terminal session" said
+  "A connection with no binding cannot post at all today, since every call needs one. A run the user grants a pane
+  posts as that grant." An approved external program has no binding and posts today. A pending override on that
+  decision records the corrected wording. The decision's text and the M1 check on a granted connection stay as the user
+  wrote them, and the check holds vacuously. An external program posts as its own source with its form requester's
+  label, such as `<controller ID> (direct client)`.
+- 2026-11-28 (autonomous, work-queue best guess, override pending): "Replace libghostty's notification limit with
+  uniterm's budget" said "The patch sends the count to uniterm in a count-only message once the bound eases, and when
+  the terminal closes, so every drop is recorded." libghostty discards a closing surface's queued messages, so a message
+  cannot carry the count at close. The view takes the count with a call into libghostty before it frees the surface. A
+  pending override on the decision records the restated wording. Two M1 checks were amended in place, each with a
+  marker. One said "So the close-time count reaches uniterm before both", and now says the view reads the count with a
+  call. The other said "A terminal's drop count arrives in a count-only message once its bound eases, and when the
+  terminal closes, even when no notification passes after the burst", and now says the count arrives by a call into
+  libghostty as the terminal closes.
+- 2026-11-28 (autonomous, work-queue best guess): A script source's history label ends in its issued number as
+  `(source N)`, where UTERM-017's label said `(script N)`. A script's post goes to the window that holds its pane, which
+  "Post a session's lines to its pane's window" decides for M2. M1 needed it, so that a pane close drops the right
+  lines. The notification bound is a bucket of 4 refilled every 250 ms with at most 4 in flight.
+- 2026-11-29 (autonomous, work-queue best guess): M2 amended one check. "The held-back count, the posts that never got
+  a turn, including those a held post of a higher level turned away, is recorded when the stretch ends, or when the
+  source ends while limited, even when the source posts nothing more" now adds "A stretch that held back none records
+  nothing." Before: a row was always recorded, even for zero. A held post can show with nothing replaced or turned away,
+  and a row that says "0 posts were held back" tells the user nothing. The check's other words stand. The count is a
+  history-only info row under the limited source, where M1 put a terminal's drop count, and not a host line.
+- 2026-11-29 (autonomous, work-queue best guess): M2 built the cross-source error tally as one host-source error line
+  that is not a history record. The decision text says errors past the bound "are counted in one tally across sources,
+  which uniterm shows as a single line from its own source". The line's own history row would add an unseen error that
+  no program posted. The errors it counts keep their records and unseen marks.
+- 2026-11-29 (autonomous, work-queue best guess): Past the waiting bound, M2 tallies another source's errors before it
+  drops the host's own non-error lines. "Share the bar fairly between sources" says the host's lines leave last.
+  Tallying loses no line, since the history keeps every error, and dropping a host line loses a reply to the user's own
+  action.
+- 2026-11-29 (autonomous, work-queue best guess): The row review corrected three built behaviors. A quit now takes each
+  live terminal's close-time drop count, so the M1 check about a quit holds as written. Forgetting a script source at
+  the limit of 256 now ends its queue state, where M2 had left its budget to run out. A pane close or a source end that
+  only records a held-back row now tells observers, so an open history shows the row.
 
 ## References
 

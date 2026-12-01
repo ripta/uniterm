@@ -5,11 +5,13 @@ import XCTest
 /// script.
 ///
 /// A pane row comes from the terminal's own desktop notification, OSC 9, which the terminal posts
-/// as one info row. libghostty takes at most one notification a second, so the shell waits 1.5
-/// seconds between them. A script row comes from a Janet file that the bundled command runs from
-/// the second pane, with remote control on so the run is bound to that pane. Its declaration asks
-/// for no power, so it runs without a review. A declared file's run is named by its declaration, so
-/// the history names its source `Synthetic Poster (script N)`, with a new N for each run.
+/// as one info row. libghostty bounds each terminal's notifications to a burst and a refill, so
+/// the shell waits 1.5 seconds between them. A script row comes from a Janet file that the bundled
+/// command runs from the second pane, with remote control on so the run is bound to that pane. Its
+/// declaration asks for no power, so it runs without a review. The transport names a declared
+/// file's run, so the history names its source by the file's ID and the terminal session that ran
+/// it, as `<file>.janet (declared file), Terminal session in Pane N (source M)`. The runs in one
+/// tab share one M, and the declared display name never shows.
 ///
 /// The table builds only the rows in view, about nine. Every row a test reads is among the
 /// newest few, or is reached through the pane filter.
@@ -22,8 +24,10 @@ final class MessageHistoryUITests: UnitermUITestCase {
   private static let filterCheck = "uterm-017-m2-history-filter-focus-pane"
   private static let lossCheck = "uterm-017-m2-history-loss-strip"
 
-  /// The source of the poster script's rows, as a pattern. The name is the poster's declared name.
-  private static let poster = #"Synthetic Poster \(script \d+\)"#
+  /// The source of the poster script's rows, as a pattern. The label is what the transport
+  /// established: the file's ID with its mark, then the session and its pane.
+  private static let poster =
+    #"[^:]+\.janet \(declared file\), Terminal session in Pane \d+ \(source \d+\)"#
 
   /// 198 characters, under the terminal's 200-character limit for a notification, so `end`
   /// survives.
@@ -365,8 +369,12 @@ final class MessageHistoryUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.lossCheck, name: "\(appearance)-error-flood")
 
+    // The poster's second error finds its error budget spent, so uniterm posts one limit notice. It
+    // is an info row from the host, which pushes one more row out of the other pool. The info flood
+    // takes too few bar turns to start a stretch of its own, so it adds no notice.
+    let errorOthersDropped = othersDropped + 1
     let errorText =
-      "The history dropped 50 errors and \(othersDropped) other messages to stay within its "
+      "The history dropped 50 errors and \(errorOthersDropped) other messages to stay within its "
       + "limits."
 
     XCTAssertTrue(
