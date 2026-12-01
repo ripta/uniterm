@@ -84,7 +84,7 @@
 | [20261128-browser-focus-lost-after-first-address-load](20261128-browser-focus-lost-after-first-address-load.md) | Focus may leave a new browser pane after its first address loads | open, not confirmed |
 | [20261128-undo-remap-stops-matching-while-retitled](20261128-undo-remap-stops-matching-while-retitled.md) | An App Shortcuts remap of Undo stops working while a text field is being edited | fixed |
 | [20261128-download-linked-file-saves-nothing](20261128-download-linked-file-saves-nothing.md) | Download Linked File in a browser page's context menu saves nothing | fixed |
-| [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | A long request pushes the Pending Requests panel's buttons off the screen | open |
+| [20261128-pending-request-buttons-fall-off-screen](20261128-pending-request-buttons-fall-off-screen.md) | The Controllers window's detail has the same unbounded shape the Pending Requests panel had | open, not confirmed |
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
 | [20261128-placeholder-pane-ignores-clicks](20261128-placeholder-pane-ignores-clicks.md) | A click on a placeholder pane leaves the keyboard in another pane | open |
 | [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
@@ -99,3 +99,4 @@
 | [20261129-stopped-page-reload-test-fails-in-a-full-class-run](20261129-stopped-page-reload-test-fails-in-a-full-class-run.md) | The stopped-page reload test fails once in a full `BrowserPageUITests` run | open, not confirmed |
 | [20261130-session-allowance-skips-the-large-batch-question](20261130-session-allowance-skips-the-large-batch-question.md) | A session's open allowance skips the large-batch question as if the user had approved the count | open, not confirmed |
 | [20261130-external-declared-run-chrome-shows-unverified-name](20261130-external-declared-run-chrome-shows-unverified-name.md) | Pane chrome names a declared file started outside uniterm by its self-declared name, with no verified ID | fixed |
+| [20261201-debugger-pause-at-connect-shows-inspector](20261201-debugger-pause-at-connect-shows-inspector.md) | A page that pauses at once can show the hidden inspector's window while it connects | open |
