@@ -307,6 +307,9 @@ let package = Package(
     .target(
       name: "ProcessTestSupport", dependencies: ["ProcessInspection"],
       path: "Tests/ProcessTestSupport"),
+    // Reads this test process's own entries back from the unified log. Only the `*LogStoreTests`
+    // classes use it, and `make test-package` runs them in a test process of their own.
+    .target(name: "LogTestSupport", path: "Tests/LogTestSupport"),
     // A local HTTP server for the browser's tests, so a web view loads real pages from a real
     // socket and no test reaches the network.
     .target(name: "BrowserTestSupport", path: "Tests/BrowserTestSupport"),
@@ -387,6 +390,7 @@ let package = Package(
       dependencies: [
         "BrowserApplet", "BrowserModel", "AppletKit", "Preferences", "ProcessInspection",
         "ProcessTestSupport", "StatusKit", "Theme", "BrowserTestSupport", "AppletTestSupport",
+        "LogTestSupport",
       ]),
     // Generates document files in code for the text viewer's tests, and finds the unsandboxed
     // helper that SwiftPM builds beside the test bundle.
@@ -421,6 +425,7 @@ let package = Package(
         "ControllerNativeFixture", "ControllerPackage", "ControllerTestSupport", "FileRouting",
         "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost", "ScriptWire",
         "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit", "DefaultsTestSupport",
+        "LogTestSupport",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(

@@ -1,5 +1,4 @@
 import Darwin
-import OSLog
 import ProcessInspection
 import ProcessTestSupport
 import Synchronization
@@ -38,11 +37,11 @@ private final class SignalLog: Sendable {
 }
 
 /// An identity for a made-up id, read the way the product reads a real one.
-private func madeUp(_ pid: pid_t, started: Int = 7) -> ContentProcessIdentity {
+func madeUp(_ pid: pid_t, started: Int = 7) -> ContentProcessIdentity {
   ContentProcessIdentity(pid: pid, startedMicroseconds: started)
 }
 
-private let contentPath = "/x/com.apple.WebKit.WebContent.xpc/Contents/MacOS/x"
+let contentPath = "/x/com.apple.WebKit.WebContent.xpc/Contents/MacOS/x"
 
 /// The guards of the one place that signals a process. A wrong id here would end a process that
 /// has nothing to do with the browser, so these tests never let a signal out, except to a child
@@ -95,54 +94,6 @@ final class WebContentProcessTests: XCTestCase {
 
       XCTAssertEqual(process.kill(madeUp(4242)), signalled, "\(result)")
     }
-  }
-
-  /// Catches a kill that hides a fall back to the id or a failure, and one that logs a process
-  /// that was already gone. Each result goes to a made-up id, and nothing is signalled. It cannot
-  /// show that a real content process ever takes the id path.
-  ///
-  /// The log line is the contract, and only the unified log holds it, so no cheaper layer can
-  /// prove it. The test needs a readable log store for the current process. Its reads cost 1 to
-  /// 3 s. It reads until the last expected entry shows, since the entries before it were written
-  /// first.
-  func testAKillLogsThePidPathAndFailuresButNotAGoneProcess() throws {
-    let since = Date()
-    let cases: [(pid: pid_t, result: ProcessInspection.SignalResult)] = [
-      (4501, .byToken), (4502, .byPid), (4503, .gone), (4504, .unreached), (4505, .refused),
-    ]
-
-    for (pid, result) in cases {
-      let process = WebContentProcess(
-        pathOf: { _ in contentPath }, identify: { madeUp($0) }, signal: { _, _ in result })
-
-      process.kill(madeUp(pid))
-    }
-
-    // No documented guarantee says a store read sees an entry written just before it. So the test
-    // reads until the last expected entry shows, or ten seconds pass. Each read takes about a
-    // second, so the loop needs no sleep.
-    let deadline = Date().addingTimeInterval(10)
-    let matching = NSPredicate(
-      format: "subsystem == %@ AND category == %@", "dev.uniterm.app", "browser")
-    var logged: [OSLogEntryLog] = []
-
-    repeat {
-      let store = try OSLogStore(scope: .currentProcessIdentifier)
-
-      logged = try store.getEntries(at: store.position(date: since), matching: matching)
-        .compactMap { $0 as? OSLogEntryLog }
-    } while !logged.contains(where: { $0.composedMessage.contains("process 4505") })
-      && Date() < deadline
-
-    func levels(_ pid: pid_t) -> [OSLogEntryLog.Level] {
-      logged.filter { $0.composedMessage.contains("process \(pid)") }.map(\.level)
-    }
-
-    XCTAssertEqual(levels(4501), [], "a kill by token was logged")
-    XCTAssertEqual(levels(4502), [.notice], "a kill by id was not logged")
-    XCTAssertEqual(levels(4503), [], "a process that was gone was logged")
-    XCTAssertEqual(levels(4504), [.error], "an unreached process was not logged as an error")
-    XCTAssertEqual(levels(4505), [.error], "a refused process was not logged as an error")
   }
 
   /// Catches a kill that signals a stored id alone, or skips the guarded call. A real child stands
