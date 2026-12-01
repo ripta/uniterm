@@ -172,9 +172,12 @@ final class BrowserEventLogTests: XCTestCase {
       BrowserEventKind.visible(to: [.browserConsole]),
       [.consoleMessage, .uncaughtException, .consoleWatch])
     XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserNetworkControl]),
+      [.networkIntercepted, .networkControl])
+    XCTAssertEqual(
       BrowserEventKind.visible(to: [
         .browserRead, .browserScript, .paneCapture, .browserCookies, .browserNetworkRead,
-        .browserConsole,
+        .browserConsole, .browserNetworkControl,
       ]), all)
   }
 

@@ -21,6 +21,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   case consoleEvents
   case networkRead
   case networkControl
+  case networkThrottle
   case debugging
   case rawProtocol
 
@@ -36,6 +37,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
     case .consoleEvents: return "browser/console"
     case .networkRead: return "browser/network-read"
     case .networkControl: return "browser/network-control"
+    case .networkThrottle: return "browser/network-throttle"
     case .debugging: return "browser/debugger"
     case .rawProtocol: return "browser/raw-inspector"
     }
@@ -46,7 +48,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// could trust and then fail to run. The four direct capabilities each have one command.
   public var commandCapabilityName: String? {
     switch self {
-    case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead:
+    case .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
+      .networkControl, .networkThrottle:
       return capabilityName
     default: return nil
     }
@@ -79,8 +82,8 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
     switch self {
     case .resourceLoads: return ["_WKResourceLoadInfo"]
     case .timezone: return ["_WKProcessPoolConfiguration"]
-    case .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .debugging,
-      .rawProtocol:
+    case .inspectorConnection, .consoleEvents, .networkRead, .networkControl, .networkThrottle,
+      .debugging, .rawProtocol:
       return ["_WKInspector"]
     default: return []
     }
@@ -89,7 +92,7 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
   /// Other capabilities that must be available first. An inspector command needs the connection.
   var requires: [PrivateCapability] {
     switch self {
-    case .consoleEvents, .networkRead, .networkControl, .debugging, .rawProtocol:
+    case .consoleEvents, .networkRead, .networkControl, .networkThrottle, .debugging, .rawProtocol:
       return [.inspectorConnection]
     default: return []
     }
@@ -120,9 +123,11 @@ public enum PrivateCapability: String, CaseIterable, Sendable {
 enum PrivateIngress {
   /// The capabilities whose rings, rate limits, and field caps are built. The connection itself
   /// carries only small admitted methods, and console events are bounded by the bridge's rate
-  /// limit, the host's field caps, and the applet's ring.
+  /// limit, the host's field caps, and the applet's ring. Network control carries one small report
+  /// for each held request, which the frontend caps at 64 held and 128 in a burst, and it reads no
+  /// bulk result. Throttling is never listed, since this WebKit has no command for it.
   static let relayAllowed: Set<PrivateCapability> = [
-    .inspectorConnection, .consoleEvents, .networkRead,
+    .inspectorConnection, .consoleEvents, .networkRead, .networkControl,
   ]
 
   /// The capabilities that may read a bulk result, such as a response body. Each has explicit size

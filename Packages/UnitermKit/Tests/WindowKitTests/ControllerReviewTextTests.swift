@@ -165,6 +165,24 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserConsole.edition, 0)
   }
 
+  /// Catches a network control sheet that hides what the power does. A held request carries the
+  /// user's signed-in session, so the sheet says a program can hold, change, answer with a made-up
+  /// response, or fail what the pages send, that it can turn the cache off, that an unanswered
+  /// request continues after 30 seconds, and that Inspect Element appears while a tab is controlled.
+  func testTheBrowserNetworkControlSheetNamesWhatAHeldRequestCanDo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNetworkControl]))
+
+    for word in [
+      "hold, change, answer with a made-up response, or fail", "signed in as you", "cache",
+      "30 seconds", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserNetworkControl.edition, 0)
+  }
+
   /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
   /// build, so the sheet names the device scale and the end with the run, and not a zone.
   func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {
@@ -270,7 +288,7 @@ final class ControllerReviewTextTests: XCTestCase {
       ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
       ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
       ("browser-network-read", .browserNetworkRead), ("browser-emulation", .browserEmulation),
-      ("browser-console", .browserConsole),
+      ("browser-console", .browserConsole), ("browser-network-control", .browserNetworkControl),
     ]
 
     for (kind, permission) in named {

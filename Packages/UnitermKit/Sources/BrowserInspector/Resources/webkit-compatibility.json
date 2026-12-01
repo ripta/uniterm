@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "5fb40a73800a9aada7cacd2e1012dafe000b065344e4c75db95ca8c80f9baa74",
+      "adapterRevision" : "23690fa0201f97ea3d59f7a7f652a24547b2af73ec4a1f87103b65119d0a1346",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -78,7 +78,7 @@
           "result" : "pass"
         },
         "browser/network-control" : {
-          "detail" : "no smoke driver exercises it yet",
+          "detail" : "continue, modify, mock, and fail at the request stage, mock at the response stage, the host deadline, scope to the page, cache off for the page and back, stop releases once; a removed Accept header was put back by WebKit; a dedicated worker's fetch was not held; a same-site document request was held, a cross-site one was not held; closing the frontend with a request held released it, 1 hit(s) at the server",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -95,7 +95,7 @@
             "capability browser/inspector",
             "class _WKInspector"
           ],
-          "result" : "unproven"
+          "result" : "pass"
         },
         "browser/network-read" : {
           "detail" : "headers, sizes, bodies equal, over-limit refused with no repeat, memory-cache report not made by this WebKit; a refusal grew the app by 0 KB",
@@ -116,6 +116,26 @@
             "class _WKInspector"
           ],
           "result" : "pass"
+        },
+        "browser/network-throttle" : {
+          "detail" : "Network.setEmulatedConditions is not in this WebKit's protocol, so the command has nothing to call",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "fail"
         },
         "browser/raw-inspector" : {
           "detail" : "no smoke driver exercises it yet",

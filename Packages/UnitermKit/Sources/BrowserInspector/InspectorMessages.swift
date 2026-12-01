@@ -40,6 +40,10 @@ enum FrontendMessage: Equatable {
   case bodyReady(transfer: Int, size: Int, isText: Bool)
   case bodyFailed(transfer: Int, reason: String, size: Int?)
   case bodyChunk(transfer: Int, offset: Int, data: String)
+  case controlReset(failures: Int, continued: Int)
+  case controlApplied(failures: Int)
+  case controlExpired(id: String)
+  case controlLost(count: Int)
 
   static func decode(_ envelope: IngressEnvelope) -> FrontendMessage? {
     let body = envelope.body
@@ -121,8 +125,34 @@ enum FrontendMessage: Equatable {
 
       return .bodyChunk(transfer: transfer, offset: offset, data: data)
 
+    case "ctlReset":
+      guard let failures = (body["failures"] as? NSNumber)?.intValue, failures >= 0,
+        let continued = (body["continued"] as? NSNumber)?.intValue, continued >= 0
+      else { return nil }
+
+      return .controlReset(failures: failures, continued: continued)
+
+    case "ctlApplied":
+      guard let failures = (body["failures"] as? NSNumber)?.intValue, failures >= 0 else {
+        return nil
+      }
+
+      return .controlApplied(failures: failures)
+
+    case "ctlExpired":
+      guard let id = body["id"] as? String, !id.isEmpty, id.utf8.count <= NetworkLimits.idBytes
+      else { return nil }
+
+      return .controlExpired(id: id)
+
+    case "ctlLost":
+      guard let count = (body["count"] as? NSNumber)?.intValue, count >= 0 else { return nil }
+
+      return .controlLost(count: count)
+
     case "dropped":
-      let feature = (body["feature"] as? String) == "network" ? "network" : "console"
+      let named = body["feature"] as? String
+      let feature = named == "network" ? "network" : named == "control" ? "control" : "console"
 
       if let counts = body["counts"] as? [String: Any] {
         var parsed: [String: Int] = [:]

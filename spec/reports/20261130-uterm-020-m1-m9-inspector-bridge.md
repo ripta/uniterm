@@ -18,7 +18,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | run-script activation fix | DONE |
 | UTERM-020 M5 | DONE |
 | UTERM-020 M6 | DONE |
-| UTERM-020 M7 | QUEUED |
+| UTERM-020 M7 | DONE |
 | UTERM-020 M8 | QUEUED |
 | UTERM-020 M9 | QUEUED |
 
@@ -543,3 +543,82 @@ All are in UTERM-020's Decision Log, under "M6 best guesses" and its review roun
   text in the log. "No bridge call blocks the main thread" was left alone. A sentence after it says the stall is
   WebKit's bounded relay work. "Fallback order" was left as the user wrote it.
 - ADR check: no conflict. The stall fits ADR-08's bounded local work. No ADR candidate.
+
+## UTERM-020 M7
+
+### What was built
+
+- A `browser-network-control` permission at edition 0. A controller adds interception rules on its own tab. Each
+  intercepted request is continued, changed, mocked, or failed. Commands answer at once, and WebKit's outcome
+  arrives as `network-control` events (`rule-ready`, `cache-ready`, `rule-failed`, `answer-failed`, `expired`,
+  and others).
+- The bridge consumes the intercepts it holds, so the frontend's own handling never continues them first. A miss
+  fails open. A host timer on an injected clock continues an unanswered request after 30 seconds. A late answer is
+  refused. A 40-second fallback in the frontend covers a lost host timer.
+- Cache control is per page. Reset restores the frontend's own cache setting, never `false`.
+- Every teardown releases held requests at most once and removes the rules, without replaying a request. The paths
+  are stop, revoke, run end, tab close, view replacement, the user's inspector, and a frontend that closes. A refused
+  rule removal keeps the rule and is reported.
+- Caps:
+  - 32 rules of at most 2,048 bytes.
+  - 64 held requests.
+  - Mock bodies and post data of at most 16 KiB.
+  - 16 header edits.
+  - Addresses past 2,048 characters are never matched.
+- Throttling is a capability that is always unavailable. This WebKit has no `Network.setEmulatedConditions`.
+- The hidden frontend has storage of its own. A script that runs before the inspector's own code replaces
+  `localStorage` with an in-memory copy and turns `indexedDB` off. The connection is refused if the script did not
+  take. WebKit offers no data-store hook for the frontend.
+- A page's `debugger;` statement paused a watched tab and showed the inspector in a window. The bridge now turns
+  breakpoints off for every session, and reset restores the frontend's setting. M8 must lift this for a debugging
+  controller.
+
+### Measurements
+
+- A request is held only once WebKit holds the rule. A request sent right after the add can pass, so `rule-ready`
+  marks the moment. After a cross-site swap, requests pass until `reapplied`.
+- Each of these was measured not to be held: a dedicated worker's fetch, a pop-up, a sibling view, and a cross-site
+  document request. A same-site document request was held.
+- A rule `(a+)+$` on a 28-character address stalled the frontend's JS thread for 1.1 seconds. It stalled the page's
+  own main thread for 2.7 seconds, because WebKit matches regex rules there too. The address cap does not bound
+  this. The docs say so.
+- Closing the frontend with a request held released it, with exactly one hit at the server.
+
+### The user's rulings, taken mid-run
+
+- Throttling: unavailable on this WebKit. The checklist, "Permissions", and the reset list are amended. A new
+  "Throttling" decision carries a revisit hook.
+- The hidden frontend's storage: separate. It is recorded as a new settled decision. The `conflict` refusal against
+  the user's Local Overrides is gone. It had leaked one bit of the user's state per probe.
+- Asking these mid-run held the coordinator's turn. The user pointed out that the run should have taken its best
+  guesses and asked at the end. Later questions wait for the final report.
+
+### Checks
+
+- Implementer, final round:
+  - `make fmt-check`, `make lint`, and `make check`
+  - `caffeinate -dimsu make test-package`
+  - `make update-adapter-digest`, then `make test-webkit-smoke`
+  - `make build` and `build-for-testing`
+  - `BrowserAppletTests` 3 runs in a row
+  All passed. Each gate test failed with its gate removed.
+- Coordinator: `make test-app-select` on the five browser and controller UI classes: all passed, 4 minutes.
+
+### Unowned failure
+
+- `WebContentProcessLogStoreTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess` failed once, in the third
+  module run of the first round. It passed alone, in the full suite, and in the fix round's 3 module runs. It reads
+  the system log store and shares nothing with M7.
+- The same run wrote `~/Library/Logs/DiagnosticReports/xctest-2026-11-30-203310.ips`. That is a SIGABRT with the
+  main thread idle in `nanosleep`, which looks like a watchdog kill. The cause is unknown, and it did not recur.
+
+### Review findings
+
+- Fixed: finished interceptions were never forgotten.
+- Fixed: a page-chosen address of any length was matched.
+- Fixed: a refused rule removal was silent.
+- Fixed: cap and teardown tests were missing, the bridge's checks were thinner than the host's, the docs overclaimed
+  Local Overrides, a doc comment was wrong, the cross-site window was not documented, and the cache tests slept.
+- ADR check: no conflict. The `conflict` refusal's leak under ADR-14 P1 went away with separate storage. One
+  candidate is named: hidden-frontend state isolation. Per the bar and the memory on ADR candidates, it is not
+  raised.

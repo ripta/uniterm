@@ -72,6 +72,10 @@ public struct BrowserServices {
   /// How a next-events call's timeout is scheduled. A test fires it by hand.
   public var waitScheduler: BrowserWaitScheduler
 
+  /// How long a held request waits for its answer, and the clock that measures it. A test fires the
+  /// deadline by moving its own clock.
+  var interceptTiming = InterceptTiming()
+
   /// The bounds on a tab's and a run's page events. A policy value with no setting. A test with a
   /// small bound reaches it without a flood.
   var eventLimits = BrowserEventLimits()

@@ -66,7 +66,8 @@ Log.
 - Browser console covers console messages and exceptions, including workers whose exclusive scope is established
   under "Effective target scope". Amended 2026-11-11; see Decision Log.
 - Browser network read covers observing requests and responses, and reading bodies.
-- Browser network control covers interception, mocking, throttling, and cache control.
+- Browser network control covers interception, mocking, cache control, and throttling where the WebKit protocol has
+  `Network.setEmulatedConditions`.
 - Browser debug covers the debugger, profilers, heap, and CSS matched rules.
 - Browser emulation covers timezone and device-scale overrides.
 - Browser inspector raw covers admitted raw protocol passthrough under "Effective target scope". Its review states
@@ -220,6 +221,32 @@ rejects late messages from the old bridge generation. Direct capabilities do not
 
 Rationale: refusing the inspector leaves the user waiting on the controller. Sharing one frontend gives both parties
 control of the same debugger and domains. Converged in one critic pass; handoff races become M1 and M9 checks.
+
+### The hidden frontend's storage
+
+Decision: the hidden inspector frontend runs on storage of its own, in memory. The user's Web Inspector state never
+reaches a controller tab, and a controller never touches the user's state. That state covers `localStorage`, which
+holds Disable Caches and every other setting, and IndexedDB, which holds Local Overrides and stored breakpoints,
+including the special and exception breakpoints. A frontend that cannot be given its own storage does not connect. No
+route may fall back to the shared store.
+
+Rationale: WebKit builds every inspector frontend on the default persistent data store, and `_WKInspector` offers no
+other. A hidden frontend on that store applied the user's Disable Caches choice to a controller's tab, and anything it
+saved reached the user's inspector. The user ruled on 2026-11-30 for separate storage.
+
+**Decided by:** user, 2026-11-30
+
+### Throttling
+
+Decision: throttling is offered only on a WebKit whose inspector protocol has `Network.setEmulatedConditions`. It is
+unavailable on this build, whose protocol has no such command. The capability `browser/network-throttle` stays in the
+set of names and always reports unavailable here, and its command refuses as unsupported, naming the capability. It is
+not built on another route.
+
+**Revisit:** when a macOS release adds `Network.setEmulatedConditions` to WebKit's inspector protocol; on or after
+2027-06-15 (the expected first beta of the next macOS release)
+
+**Decided by:** user, 2026-11-30
 
 ### Response bodies
 
@@ -834,16 +861,77 @@ the limits sit on what uniterm asks for, keeps, and forwards. `browser/network-r
 
 ### M7: Network control
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A script intercepts a request and lets it continue, changes it, or answers it with a mock
-- Throttling and cache control apply to the controller tab only
+- Cache control applies to the controller tab only, and so does throttling on a WebKit whose protocol has
+  `Network.setEmulatedConditions`. Throttling is unavailable on this build. Amended 2026-11-30; see Decision Log.
 - Interception rules end with the run
 - A smoke test covers each
 - An unanswered interception continues unmodified within 30 seconds under a host-owned timer; late answers fail
-- Stop, revocation, tab/view replacement, and bridge loss release pending interceptions and remove rules,
-  throttling, and cache overrides without replaying a request
+- Stop, revocation, tab/view replacement, and bridge loss release pending interceptions and remove rules and cache
+  overrides, and throttling where it is offered, without replaying a request. Amended 2026-11-30; see Decision Log.
 - Shared targets and other tabs retain their settings when controller network state is reset
+
+**As built:**
+
+Result: a controller that holds the new `browser-network-control` permission holds, continues, changes, mocks, and
+fails the requests of a tab it opened, and turns that tab's cache off. Throttling is built as a command that refuses.
+This WebKit's inspector protocol has no command that slows the network. The user ruled on 2026-11-30 that throttling is
+offered only where the protocol has one, and is unavailable here, so the amended checks hold.
+`browser/network-control` records a pass on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64.
+`browser/network-throttle` records a fail, with the missing command in its detail. The hidden frontend runs on storage of
+its own. The measurements and the best guesses are in the Decision Log entries of 2026-11-30 for M7.
+
+- Throttling is unavailable. `set-network-throttle` stays in the schema under `browser/network-throttle` and refuses as
+  unsupported, naming the capability, even when a test lists it. The smoke driver reads the frontend's registry and finds
+  no `Network.setEmulatedConditions` or other throttling command. Older WebKits had one, and a later one may return it.
+  A revisit hook sits under "Throttling".
+- The hidden frontend's storage is its own. WebKit builds the frontend on the default persistent data store and
+  `_WKInspector` offers no other, so a script that runs at document start replaces `localStorage` and `indexedDB` with
+  memory-only ones, before any frontend script. The connection reloads the frontend once when the script missed its first
+  document, and refuses to connect when the replacement is still not in place. This ends the leak of the user's Disable
+  Caches choice, Local Overrides, and stored breakpoints into a controller's tab. A rule that repeats a user override is
+  no longer refused, since the hidden frontend holds none. It also stops the controller's writes reaching the user's
+  inspector.
+- A page's `debugger` statement paused a watched page, brought the frontend's window up, and ended the watch as a user
+  inspector. Separate storage did not stop it, since pausing on a debugger statement is the frontend's default. The
+  bridge now sends `Debugger.setBreakpointsActive(false)` for each validated target and a reset gives the frontend's own
+  setting back. That covers stored and special breakpoints too. M8 will need to lift it for a debugging controller.
+- The seven commands are `add-interception`, `remove-interception`, `continue-request`, `mock-response`,
+  `fail-request`, `set-cache-disabled`, and `set-network-throttle`. There is no start command. The first rule or cache
+  call on a tab opens the shared hidden inspector, and the work waits for it. A `network-control` event reports `ready`,
+  and later `rule-ready`, `rule-failed`, `lost`, `expired`, `answer-failed`, `cache-ready`, `cache-failed`,
+  `reapplied`, and `stopped` with a reason. `browser-network-control` is a new kind at edition 0, with review, policy, and Janet text.
+- The frontend answers every interception itself, so the bridge consumes the ones that match a rule and the frontend
+  never sees them. The frontend continues every one the bridge does not take. A held request is a `network-intercepted`
+  event with a reference, and waits for the host. WebKit needs no `setInterceptionEnabled` from the bridge, since the
+  frontend turns it on when it connects.
+- A rule applies only once WebKit holds it, so a request sent right after `add-interception` can pass. The first version of
+  most tests hit this. The `rule-ready` event is how a script waits. A command that changes state answers at once, so the command
+  cannot wait for WebKit.
+- Every answer returns at once and WebKit's outcome arrives later as an event. A request gone by then is `answer-failed`.
+- The host's 30-second timer runs on an injected clock. At the deadline the request continues unmodified, an `expired`
+  event names it, and a late answer is refused. The frontend has its own fallback at 40 seconds, in case the host never
+  comes back.
+- Reset removes the bridge's rules, continues every held request at its stage, and returns the cache to the frontend's own
+  setting, then reports. It never sends `setInterceptionEnabled(false)`, and never writes the frontend's settings or the
+  user's stored overrides. The connection's retirement refuses while control state remains, so a cleanup that cannot reset
+  ends `cleanup-failed`. Stop, a revoked grant, the run's end, the user opening Web Inspector, and a closed tab all reset.
+  A held request is released once and never replayed, which the server's request log shows for each of them.
+- A replaced view ends control and tells the controller with `stopped` and the reason `view-replaced`. A cross-site
+  navigation inside one view swaps the page target, and the bridge puts the rules and the cache setting on the new
+  target. The old target's held requests are lost and reported.
+- Cache control sets `Network.setResourceCachingDisabled` on the controller's page target. A sibling view of the same
+  store keeps its cache, and so does a pop-up. The setting lives only while the frontend is connected. When the last
+  watch or control on a tab ends, the frontend closes and WebKit returns the page to caching.
+- The 30-second deadline, the frontend's 40-second fallback, a reset the frontend never confirms, a reset that reports
+  failures, and a tab closed with a request held each have a test. A held request that was answered or expired is
+  forgotten past 256 entries, and a removal WebKit refuses keeps its rule, is reported as `rule-failed`, and is removed
+  again by the reset. An address past 2,048 characters is not matched and continues. After a cross-site swap, requests
+  pass unheld until `reapplied`.
+- Not tested end to end: a second client of a shared service worker, and the worker's own fetch through a rule. A
+  dedicated worker's fetch was measured as not held. No test opens a service worker.
 
 ### M8: Debugging
 
@@ -1241,6 +1329,118 @@ the limits sit on what uniterm asks for, keeps, and forwards. `browser/network-r
      the frontend from ever being reused while WebKit still closes it. The wait is a measured pause, not a signal, and
      is the cost of reconnecting after a stop. If a wait of 250 ms proves too short, a confirmed-close signal would
      replace it.
+- 2026-11-30: M7 best guesses (work-queue best guess). None of these reword a decision. The user ruled on guesses 1
+  and 12 in the entries below, and guess 4 is superseded in part.
+  1. Throttling is unavailable on this build. This WebKit's inspector protocol has no
+     `Network.setEmulatedConditions` or any command like it. The smoke driver reads the registry and records
+     `browser/network-throttle` as a fail. The command `set-network-throttle` follows the timezone precedent of M4. It
+     stays in the schema and refuses as unsupported, naming the capability. The user ruled on it. See the entry
+     below. Amended 2026-11-30.
+  2. A held request reports its address, its method and the size of its post data, or its status, status text, and type.
+     It reports no header and no body, so network control alone never shows what network read shows. A header edit is
+     merged in the frontend onto the held request's own headers, since `interceptWithRequest` replaces the whole set. An
+     edit that names a header can therefore be blind. A held request whose headers pass 32 KiB refuses a header edit.
+  3. A rule is exact address equality, or a JavaScript regular expression matched anywhere in the address, and the rule
+     is case sensitive unless the call says not to. The bridge's own matcher decides which interceptions it takes.
+     WebKit's matcher was not compared, so a request WebKit holds for a rule the bridge does not match is continued by
+     the frontend. That fails open.
+  4. The hidden frontend holds none of the user's Local Overrides, so no rule is refused for repeating one. Superseded
+     in part; see the entry below. Amended 2026-11-30.
+  5. Limits that are policy, with no measurement behind them: 32 rules, 2,048-byte patterns, 64 held requests, a burst
+     of 128 reports and 100 a second, a 16 KiB mock body, 16 KiB of post data, 16 header edits, the frontend's fallback
+     of 40 seconds, and a 2.5 second wait for a reset. The 30-second deadline is the proposal's. A request past the held
+     limit or the rate continues at once, counts as `intercept-overflow` or `intercept-rate`, and is never queued.
+  6. The control commands are never admitted through `send`. The bridge builds each WebKit command from its own
+     operation and checks the operation's arguments, and the host checks them first. The session's registration check
+     expects the eight commands and two events, so a frontend without them fails readiness for every watch on the tab.
+  7. Control holds the same hidden inspector as the console and network watches and counts once against the four-tab
+     limit. The relay allows `browser/network-control`. It never lists throttling.
+  8. A mock sends its body as base64.
+  9. A replaced view ends control with the reason `view-replaced`, since a held request and a rule belong to the view's
+     page target. A page target swap inside one view keeps the rules and puts them on the new target.
+  10. The cache setting a reset restores is the frontend's own, read from the frontend's setting, and never `false`.
+      Reset never writes it.
+  11. Measured on macOS 26.7.3 (25G342), WebKit 21624.5.1.11.3, arm64, in a debug build. Interception works with no
+      `setInterceptionEnabled` from the bridge. A request intercept carries `requestId` and `request` with `url`,
+      `method`, `headers`, and `postData`. A response intercept carries `requestId` and `response` with `url`,
+      `status`, `statusText`, `headers`, `mimeType`, and `source`. Both stages of one request share a `requestId`. All
+      the commands are registered for the page target, `setResourceCachingDisabled` among them, though its target
+      types list no page. A held request is invisible to the server until it continues, which the tests read from the
+      server's request log. A removed `Accept` header is put back by WebKit, and a removed custom header stays removed.
+      A dedicated worker's own fetch was not held. A same-site main document request was held by a rule, and a
+      cross-site one was not. Closing the frontend with a request held released it, with one hit at the server. `fetch`
+      on a non-persistent store is never cached, so the cache tests load scripts. WebKit returns the page to caching
+      when the frontend closes, so a cache setting lives only while the frontend is connected. After a controller turns
+      the cache on, a script the page had already loaded is answered from the page's memory with no new hit.
+  12. The user's own inspector state reaches the hidden frontend. A `localStorage` value written by a visible Web
+      Inspector window on one view was read by a hidden frontend on another view, which had a different inspected data
+      store. The key is `com.apple.WebInspector.disable-resource-caching`. The hidden frontend applied it to its page
+      at connect, so a user's Disable Caches choice already applies to a controller's tab while a console, network, or
+      control session runs. A fresh process already held 15 keys, so the store outlives a launch. The frontend's
+      IndexedDB `com.apple.WebInspector` holds a `local-resource-overrides` store, and the hidden frontend reads
+      `WI.networkManager.localResourceOverrides`, so the user's Local Overrides belong to the same store. That one was
+      read but not exercised against a controller's request. The hidden frontend can write as well. The user ruled
+      for separate storage, which is built. See the entry below. Amended 2026-11-30.
+  13. `BrowserServices.interceptTiming` carries the clock and the deadline, so a test fires the 30 seconds by moving its
+      clock. The deadline has no setting.
+  14. `BrowserTestSupport` gained a `ManualClock`, and the smoke driver for control runs after the network driver. The
+      adapter digest and the shipped compatibility record were rewritten.
+- 2026-11-30: Throttling is unavailable on this build. The user chose "Unavailable here" over dropping throttling from
+  the proposal or building another route. Throttling is offered only on a WebKit whose protocol has
+  `Network.setEmulatedConditions`, and the capability stays and always reports unavailable here. A new settled
+  decision, "Throttling", carries the revisit hook for a later macOS release. Amended three places. The texts said:
+  1. "Permissions": "Browser network control covers interception, mocking, throttling, and cache control."
+  2. M7's check: "Throttling and cache control apply to the controller tab only".
+  3. M7's check: "Stop, revocation, tab/view replacement, and bridge loss release pending interceptions and remove rules,
+     throttling, and cache overrides without replaying a request".
+  **Decided by:** user
+- 2026-11-30: The hidden frontend gets storage of its own. The user chose "Separate storage" over leaving the leak
+  documented. The user's Web Inspector state never reaches a controller tab, and the controller never touches it. A new
+  settled decision, "The hidden frontend's storage", records the direction. The measurements:
+  - Before: a visible inspector window wrote `com.apple.WebInspector.disable-resource-caching` to `localStorage`, and a
+    fresh hidden frontend on another view read `true` and applied it to its page. The frontend view's website data store
+    is the default persistent one. `_WKInspector` has no configuration or data store hook. Its methods are attach,
+    close, connect, detach, hide, show, and the like. `_WKInspectorConfiguration` exists, and it applies only to
+    `WKInspectorViewController`, which WebKit's own docked inspector builds from a page reference.
+  - After: the same fresh frontend read `false`, no stored key, `indexedDB` undefined, and the marker true. A test pins
+    each, and it fails when the replacement is removed, because the connection then refuses to connect.
+  - A plain `debugger` statement under a watch, with defaults and no stored state, paused the page, made the
+    frontend's window visible, and moved the connection to handed-off. Separate storage does not change that, since
+    pausing on a debugger statement is the frontend's own default. The bridge now deactivates breakpoints with
+    `Debugger.setBreakpointsActive(false)`, which stopped the pause in a probe where `setPauseOnDebuggerStatements(false)`
+    also did. A reset restores `WI.debuggerManager.breakpointsEnabled`.
+  The mechanism is a best guess: a user script at document start, added to the frontend's content controller, replaces
+  `localStorage` with a Proxy over a Map and `indexedDB` with undefined. The frontend connects and works with no
+  IndexedDB. The connection checks a marker, reloads the frontend once when the script missed its first document, and
+  throws when the marker is still absent, so a frontend never runs on the shared store. It depends on the frontend
+  tolerating a missing IndexedDB, and on `_WKInspector` still handing back a view whose content controller takes a user
+  script. Nothing writes the shared stores. Guess 4 of the M7 entry (a rule that repeats a user override is refused as
+  `conflict`) is removed, and guess 12 is answered by this decision. The frontend's own state is lost with each
+  connection, so Disable Caches, breakpoints, and overrides never carry over between sessions.
+  **Decided by:** user
+- 2026-11-30: M7 review round (work-queue best guess). None of these reword a decision.
+  1. Finished interceptions were forgotten only when a script answered one. The deadline path, an expired report, and a
+     lost target never pruned, so the table grew with every request. All of them prune now, to 256 finished entries. A
+     test with the limit at 2 failed before.
+  2. A regular expression ran on any address, however long. An address over 2,048 characters is not matched and fails
+     open. Measured: a backtracking rule `(a+)+$` on an address of 27 `a` characters and a bang stalled the frontend's
+     thread for 1.1 s, which also runs the answers and the fallback timer, and stalled the page's own main thread for
+     2.7 s. The second is WebKit matching an `isRegex` rule in the page's process. The cap does not bound either, since a
+     short address can still backtrack. The docs say so.
+  3. A removal WebKit refuses was dropped from the frontend's table before WebKit answered, and went unseen. The rule
+     stays, no longer matches, is reported as `rule-failed` with `refused`, and a reset removes it again. A test that
+     removes the interception behind the bridge failed before.
+  4. The frontend checks the mock's headers, the header edits, and the base64 body again, as the host does. An answer the
+     frontend refuses now continues the request, so a request never waits on a timer the host gave up. Caps are tested
+     on both sides.
+  5. A `cache-ready` event reports that WebKit holds the cache setting, so a script and a test wait for it instead of a
+     pause.
+  6. `controlUsed` starts true, so every retirement resets, since the debugger guard is control state. The reset waits on
+     a continuation and a timer on the main actor and blocks nothing.
+  7. The scripting guide and the `set-cache-disabled` summary no longer claim that Local Overrides apply to a controller's
+     tab. Only Disable Caches was ever measured, and neither applies now.
+  8. Sleeps that remain in the applet tests are negative proofs against a real server, and each says so. The cache pauses
+     are replaced by `cache-ready`.
 
 ## References
 

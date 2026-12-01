@@ -940,8 +940,10 @@ final class BrowserRemoteTests: XCTestCase {
         "list-frames", "run-script", "read-result", "discard-result", "answer-dialog",
         "inject-script", "remove-injection", "pdf", "find", "set-page-settings", "get-cookies",
         "set-cookie", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
-        "watch-console", "watch-network", "get-response-body", "run-gesture-script",
-        "set-device-scale", "set-timezone", "capabilities",
+        "watch-console", "watch-network", "get-response-body", "add-interception",
+        "remove-interception", "continue-request", "mock-response", "fail-request",
+        "set-cache-disabled", "set-network-throttle", "run-gesture-script", "set-device-scale",
+        "set-timezone", "capabilities",
       ])
 
     for command in schema.commands {
@@ -978,6 +980,12 @@ final class BrowserRemoteTests: XCTestCase {
           ["set-device-scale", "set-timezone"].contains(command.name), command.name)
         XCTAssertEqual(
           command.permission == .browserConsole, command.name == "watch-console", command.name)
+        XCTAssertEqual(
+          command.permission == .browserNetworkControl,
+          [
+            "add-interception", "remove-interception", "continue-request", "mock-response",
+            "fail-request", "set-cache-disabled", "set-network-throttle",
+          ].contains(command.name), command.name)
       }
 
       XCTAssertEqual(command.mayWait, command.name == "next-events", command.name)

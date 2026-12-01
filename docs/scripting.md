@@ -167,8 +167,9 @@ further permission it needs.
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
   `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
   `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, network-request, network-response, network-finished, network-watch, and
-  body-finished, and `browser-console` for
-  console-message, uncaught-exception, and console-watch. A reader never sees a kind its program's permissions hide.
+  body-finished, `browser-console` for
+  console-message, uncaught-exception, and console-watch, and `browser-network-control` for network-intercepted and
+  network-control. A reader never sees a kind its program's permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
   refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
@@ -337,6 +338,13 @@ whose capability is missing is refused with `unsupported`, and the message names
 | `watch-console`        | `(browser/watch-console tab &opt on)`                | `browser/console`        | `browser-console`                    |
 | `watch-network`        | `(browser/watch-network tab &opt on)`                | `browser/network-read`   | `browser-network-read`               |
 | `get-response-body`    | `(browser/get-response-body tab request)`            | `browser/network-read`   | `browser-network-read`               |
+| `add-interception`     | `(browser/add-interception tab url &named :stage :regex :case-sensitive)` | `browser/network-control` | `browser-network-control` |
+| `remove-interception`  | `(browser/remove-interception tab rule)`             | `browser/network-control` | `browser-network-control`            |
+| `continue-request`     | `(browser/continue-request tab intercept &named :url :method :post-data :set-headers :remove-headers)` | `browser/network-control` | `browser-network-control` |
+| `mock-response`        | `(browser/mock-response tab intercept status &named :status-text :mime :headers :body :base64)` | `browser/network-control` | `browser-network-control` |
+| `fail-request`         | `(browser/fail-request tab intercept &named :error)` | `browser/network-control` | `browser-network-control`            |
+| `set-cache-disabled`   | `(browser/set-cache-disabled tab &opt disabled)`     | `browser/network-control` | `browser-network-control`            |
+| `set-network-throttle` | `(browser/set-network-throttle tab &named :latency-ms ...)` | `browser/network-throttle` | `browser-network-control`    |
 | `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
 | `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
 | `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
@@ -408,6 +416,47 @@ whose capability is missing is refused with `unsupported`, and the message names
   body that does not fit is refused with `busy`. The frontend keeps a body for 30 seconds, and the transfer fails
   with `timed-out` when a chunk does not arrive. The size comes from the bytes WebKit received for an unencoded
   response, and from the larger of its own counts for an encoded one, so a size may run over and never under.
+- `add-interception` adds a rule and answers at once with its `rule` reference. A rule holds the requests of the tab
+  whose whole address is the `url`, or with `regex` whose address matches the expression anywhere. A rule at the
+  `request` stage, the default, holds a request before it is sent. A rule at the `response` stage holds it after the
+  server answered. A held request is one `network-intercepted` event with `intercept`, `stage`, `rule`, `url`,
+  `truncated`, and `method` and `post-bytes` or `status`, `status-text`, and `mime`. It carries no header and no body.
+  A rule applies once a `network-control` event with `state` `rule-ready` and its `rule` arrives, so wait for that
+  before the page action that should be held. A request sent sooner may pass. After a cross-site navigation swaps the
+  page target, requests also pass unheld until a `network-control` event with `state` `reapplied` arrives. A rule
+  WebKit or the frontend refuses arrives as `rule-failed` with a `reason` and is gone. A pattern the frontend cannot
+  compile is `bad-pattern`. A removal WebKit refuses is `rule-failed` too, and the rule stays until the run ends,
+  when a reset removes it again. The bridge matches rules in the frontend's JavaScript. It does not match an address
+  over 2048 characters, so that request is not held and continues. A pathological regular expression can still stall
+  the frontend's thread, which also runs the answers and the 40-second fallback, so a held request stays held until
+  it recovers. WebKit matches regular-expression rules in the page's own process as well. A program holds 32 rules, patterns of 2048 bytes, and 64 held
+  requests at once. A request past 64 continues at once and counts in a `lost` event with the reason
+  `intercept-overflow`, and a burst past 128 reports with `intercept-rate`. Control opens the same hidden inspector as
+  the watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A `network-control` event
+  reports `ready`, `rule-ready`, `rule-failed`, `lost`, `expired`, `answer-failed`, `cache-ready`, `cache-failed`, `reapplied`, and
+  `stopped` with a `reason`, such as `user-inspector` or `view-replaced`. A caller needs `browser-network-control` to
+  see the events and the commands.
+- `continue-request`, `mock-response`, and `fail-request` answer a held request by its `intercept` reference and
+  return `answered` at once. What WebKit says later arrives as `answer-failed`. `continue-request` with no other
+  argument lets the request go. At the request stage `:url`, `:method`, `:post-data`, `:set-headers` as `[name value]`
+  pairs, and `:remove-headers` change it, applied on top of its own headers, at most 16 edits. A response cannot be
+  edited, only replaced by `mock-response`. A mock sends `status` 100 to 599, `status-text`, `mime`, up to 16
+  `headers`, and a `body` of text or `base64`, each at most 16 KiB decoded. `fail-request` takes `general`,
+  `access-control`, `cancellation`, or `timeout`, and works at the request stage only. A request nobody answers within
+  30 seconds continues unmodified and an `expired` event names it. A late answer, an answer twice, a reference from
+  another run or page or control, and one after the view was replaced are refused with `not-found`.
+- `set-cache-disabled` turns the page's cache off with true, on with false, and gives it back to the inspector's own
+  setting with no argument. The hidden inspector keeps storage of its own, in memory, so the user's Disable Caches
+  choice, Local Overrides, and stored breakpoints in Web Inspector never reach a controller's tab, and nothing the
+  hidden inspector saves reaches the user's. The cache setting lives only while the hidden inspector is connected, so
+  when the last watch or control on a tab ends the page caches as usual. The bridge also keeps breakpoints inactive
+  while it runs, so a `debugger` statement in a page does not pause it or bring a window up, and a reset gives the
+  frontend's own setting back.
+- Everything control holds ends with the run, a revoked grant, the tab leaving the controller, a replaced view, the
+  tab closing, or the user opening Web Inspector. Rules go, held requests continue unmodified, and the cache returns.
+  No request is replayed.
+- `set-network-throttle` is refused with `unsupported`, naming `browser/network-throttle`. This WebKit's inspector
+  protocol has no command that slows the network.
 - `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
   activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
   `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input

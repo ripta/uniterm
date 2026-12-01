@@ -1084,6 +1084,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .browserNetworkRead: return .browserNetworkRead
     case .browserEmulation: return .browserEmulation
     case .browserConsole: return .browserConsole
+    case .browserNetworkControl: return .browserNetworkControl
     }
   }
 

@@ -61,6 +61,36 @@ enum InspectorLimits {
   /// to it expires.
   static let maxTrackedRequests = 1024
 
+  /// What a controller may hold in the frontend at once. The numbers are policy values with no
+  /// setting. A rule past the cap is refused, a held request past the cap continues at once and is
+  /// counted, and a pattern, a mock body, an edited header set, and replacement post data are cut
+  /// at the sizes below.
+  static let maxInterceptRules = 32
+  static let maxInterceptPatternBytes = 2048
+  static let maxHeldIntercepts = 64
+
+  /// The longest address the bridge matches against its rules. A longer one is not matched and
+  /// continues, so a regular expression never runs on an address the page made enormous.
+  static let maxMatchedAddressChars = 2048
+  static let maxMockBodyBytes = 16 * 1024
+  static let maxPostDataBytes = 16 * 1024
+  static let maxEditedHeaders = 16
+
+  /// The most interception reports the frontend sends in a burst, and the steady rate after it. A
+  /// report is never queued. One the lane cannot take continues at once and is counted.
+  static let interceptBurst = 128
+  static let interceptsPerSecond = 100
+
+  /// How long the frontend holds an interception before it continues the request on its own, in
+  /// case the host's timer never fires. The host's own deadline is shorter.
+  ///
+  /// A test shortens it before it connects, since the frontend's timer is real time and not the
+  /// injected clock. Nothing else writes it.
+  nonisolated(unsafe) static var interceptFallback = Duration.seconds(40)
+
+  /// How long the frontend waits for WebKit to answer the commands of one reset, in milliseconds.
+  static let resetWaitMilliseconds = 2500
+
   /// The pause between closing a view's inspector and connecting to it again.
   static let closeSettle = Duration.milliseconds(250)
 

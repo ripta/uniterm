@@ -106,7 +106,10 @@ enum InspectorSchemas {
     "Console.getLoggingChannels": .object([
       "channels": .required(.array(of: .reference("Console.Channel")))
     ])
-  ]
+  ].merging(
+    Dictionary(
+      uniqueKeysWithValues: ControlProtocol.methods.map { ($0, InspectorSchema.object([:])) })
+  ) { first, _ in first }
 
   /// The params object each admitted event carries.
   ///
@@ -134,6 +137,16 @@ enum InspectorSchemas {
     ]),
     NetworkEvents.loadingFailed: .object([
       "id": .required(.string), "error": .required(.string), "canceled": .required(.boolean),
+    ]),
+    ControlProtocol.requestIntercepted: .object([
+      "id": .required(.string), "stage": .required(.string), "rule": .required(.integer),
+      "url": .required(.string), "method": .required(.string),
+      "postBytes": .optional(.integer),
+    ]),
+    ControlProtocol.responseIntercepted: .object([
+      "id": .required(.string), "stage": .required(.string), "rule": .required(.integer),
+      "url": .required(.string), "status": .required(.integer),
+      "statusText": .required(.string), "mime": .required(.string),
     ]),
     NetworkEvents.servedFromMemoryCache: .object([
       "id": .required(.string), "url": .required(.string), "type": .required(.string),

@@ -92,6 +92,10 @@ enum ControllerReviewText {
       lines.append(browserConsoleReadsLogs)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-network-control" }) {
+      lines.append(browserNetworkControlChangesRequests)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -282,6 +286,17 @@ enum ControllerReviewText {
     + "may log a token or personal data, and uncaught errors name the page's script addresses. "
     + "Messages from before the watch started are not reported. While a tab is watched, its "
     + "context menu offers Inspect Element."
+
+  /// What a review that asks for browser network control says. A held request carries the user's
+  /// signed-in session, so a program that changes one acts as the user toward that site. A mock
+  /// shows the page something the site never sent. The program can also turn the page's cache off.
+  /// Control turns on the tab's developer tools support, which adds Inspect Element to the page's
+  /// context menu until the run ends.
+  static let browserNetworkControlChangesRequests =
+    "Browser network control can hold, change, answer with a made-up response, or fail what the "
+    + "pages of tabs it opened send and receive, signed in as you. It can turn off those pages' "
+    + "cache. A request nobody answers continues unchanged after 30 seconds. Everything ends with "
+    + "the run. While a tab is controlled, its context menu offers Inspect Element."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the

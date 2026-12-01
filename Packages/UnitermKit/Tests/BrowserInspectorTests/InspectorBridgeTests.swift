@@ -168,6 +168,12 @@ final class InspectorBridgeTests: XCTestCase {
 
     XCTAssertEqual(two["count"] as? Int, 2)
 
+    let refused = try await rig.client.deliver(["op": "dispose"])
+
+    XCTAssertEqual(refused["error"] as? String, "control-active", "the debugger guard is state")
+
+    _ = try await rig.client.deliver(["op": "ctl-reset"])
+
     let retired = try await rig.client.deliver(["op": "dispose"])
 
     XCTAssertEqual(retired["pending"] as? Int, 2, "dispose reports what it still held")

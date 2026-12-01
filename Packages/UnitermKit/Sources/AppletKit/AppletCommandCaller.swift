@@ -32,6 +32,10 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// dedicated workers that page owns.
   case browserConsole = "browser-console"
 
+  /// Holding, changing, mocking, and failing the requests of a browser tab's page, and turning its
+  /// cache off.
+  case browserNetworkControl = "browser-network-control"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

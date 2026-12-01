@@ -1163,6 +1163,66 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(sent[2].1, ["request": "r7"])
   }
 
+  /// Catches a network control helper that sends the wrong command or more than it was given. A
+  /// header edit goes as a list of pairs, a mock sends the status it was handed, and a cache call
+  /// with no flag sends none.
+  func testNetworkControlHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["rule": .string("r1"), "answered": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/add-interception "tab-3" "http://x.test/")
+      (browser/add-interception "tab-3" "^http" :stage :response :regex true :case-sensitive false)
+      (browser/remove-interception "tab-3" "r1")
+      (browser/continue-request "tab-3" "i1")
+      (browser/continue-request "tab-3" "i1" :url "http://y.test/" :set-headers [["X-A" "1"]] :remove-headers [:x-b])
+      (browser/mock-response "tab-3" "i1" 418 :body "x" :headers [["A" "b"]])
+      (browser/fail-request "tab-3" "i1")
+      (browser/fail-request "tab-3" "i1" :error :timeout)
+      (browser/set-cache-disabled "tab-3")
+      (browser/set-cache-disabled "tab-3" true)
+      (browser/set-network-throttle "tab-3" :latency-ms 200)
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "add-interception", "add-interception", "remove-interception", "continue-request",
+        "continue-request", "mock-response", "fail-request", "fail-request", "set-cache-disabled",
+        "set-cache-disabled", "set-network-throttle",
+      ])
+    XCTAssertEqual(sent[0].1, ["url": "http://x.test/", "stage": "request"])
+    XCTAssertEqual(
+      sent[1].1,
+      ["url": "^http", "stage": "response", "regex": true, "case-sensitive": false])
+    XCTAssertEqual(sent[2].1, ["rule": "r1"])
+    XCTAssertEqual(sent[3].1, ["intercept": "i1"])
+    XCTAssertEqual(
+      sent[4].1,
+      [
+        "intercept": "i1", "url": "http://y.test/", "set-headers": [["X-A", "1"]],
+        "remove-headers": ["x-b"],
+      ])
+    XCTAssertEqual(
+      sent[5].1, ["intercept": "i1", "status": 418, "body": "x", "headers": [["A", "b"]]])
+    XCTAssertEqual(sent[6].1, ["intercept": "i1", "error": "general"])
+    XCTAssertEqual(sent[7].1, ["intercept": "i1", "error": "timeout"])
+    XCTAssertEqual(sent[8].1, [:])
+    XCTAssertEqual(sent[9].1, ["disabled": true])
+    XCTAssertEqual(sent[10].1, ["latency-ms": 200])
+  }
+
   /// Catches a body wait that parses what it must not. A body-finished event for the handle ends
   /// await-body's wait, and the body comes back as the raw bytes, never parsed. A body that did not
   /// arrive raises a :body failure with the error, and a controller that cannot see the event

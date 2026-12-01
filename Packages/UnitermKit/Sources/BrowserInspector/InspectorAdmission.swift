@@ -1,5 +1,35 @@
 import Foundation
 
+/// The protocol commands and events of request interception and cache control. No command here is
+/// admitted through `send`. The bridge sends each one for a dedicated operation, after it checks
+/// the operation's own arguments, and the registration check keeps the set in step with the
+/// shipped frontend.
+enum ControlProtocol {
+  static let setCachingDisabled = "Network.setResourceCachingDisabled"
+  static let addInterception = "Network.addInterception"
+  static let removeInterception = "Network.removeInterception"
+  static let interceptContinue = "Network.interceptContinue"
+  static let interceptWithRequest = "Network.interceptWithRequest"
+  static let interceptWithResponse = "Network.interceptWithResponse"
+  static let interceptRequestWithResponse = "Network.interceptRequestWithResponse"
+  static let interceptRequestWithError = "Network.interceptRequestWithError"
+
+  /// Sent by the bridge itself to keep a page's debugger statement from pausing it.
+  static let setBreakpointsActive = "Debugger.setBreakpointsActive"
+
+  static let requestIntercepted = "Network.requestIntercepted"
+  static let responseIntercepted = "Network.responseIntercepted"
+
+  static let methods = [
+    setCachingDisabled, addInterception, removeInterception, interceptContinue,
+    interceptWithRequest, interceptWithResponse, interceptRequestWithResponse,
+    interceptRequestWithError,
+  ]
+
+  /// What the host sees for an interception. Each is a fixed projection the frontend built.
+  static let events = [requestIntercepted, responseIntercepted]
+}
+
 /// The protocol methods and events the connection lets through.
 ///
 /// A result comes back to the app only after WebKit has routed all of it through the app's own
@@ -26,7 +56,7 @@ public struct InspectorAdmission: Equatable, Sendable {
   /// it sends.
   public static let established = InspectorAdmission(
     methods: ["Console.getLoggingChannels"],
-    events: Set(["Console.messageAdded"] + NetworkEvents.all))
+    events: Set(["Console.messageAdded"] + NetworkEvents.all + ControlProtocol.events))
 
   /// Any well-formed method and event, for the tests that measure what WebKit does with a large
   /// result. A caller outside this module cannot build it.

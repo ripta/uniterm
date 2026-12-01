@@ -24,6 +24,7 @@ final class HeldLink: InspectorBridgeLink {
   private(set) var heldRequestId: Int?
   private var gate: CheckedContinuation<Void, Never>?
   private var forgedSequence = 1_000_000
+  private weak var lastForged: InspectorConnection?
 
   init(_ inner: InspectorBridgeClient) { self.inner = inner }
 
@@ -43,6 +44,16 @@ final class HeldLink: InspectorBridgeLink {
     let moment = holds[name]
 
     if let canned = cannedAnswers[name] { return canned }
+
+    // After a forge the real bridge's sequence is behind the gate's, so its report of a reset would
+    // be dropped. The link reports the reset itself, as the bridge would have.
+    if name == "ctl-reset", let forged = lastForged {
+      let answer = try await inner.deliver(operation)
+
+      forge("ctlReset", ["failures": 0, "continued": 0], on: forged)
+
+      return answer
+    }
 
     if moment == .before { await hold(name, operation) }
 
@@ -84,6 +95,7 @@ final class HeldLink: InspectorBridgeLink {
     _ kind: String, _ fields: [String: Any] = [:], on connection: InspectorConnection
   ) {
     forgedSequence += 1
+    lastForged = connection
 
     var body = fields
 

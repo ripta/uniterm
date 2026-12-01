@@ -33,6 +33,9 @@ public enum InspectorError: Error, Equatable, Sendable, CustomStringConvertible 
   case protocolError(String)
   case malformed(String)
 
+  /// The frontend refused a control operation, by the fixed name it gave.
+  case controlRefused(String)
+
   public var description: String {
     switch self {
     case .missingClass(let name): return "private class \(name) is missing"
@@ -57,6 +60,7 @@ public enum InspectorError: Error, Equatable, Sendable, CustomStringConvertible 
     case .timedOut: return "the inspector did not reply in time"
     case .protocolError(let message): return "the inspector reported an error: \(message)"
     case .malformed(let why): return "a malformed inspector message: \(why)"
+    case .controlRefused(let why): return "the inspector refused the control operation: \(why)"
     }
   }
 }

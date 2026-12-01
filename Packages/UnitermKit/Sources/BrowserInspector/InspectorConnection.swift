@@ -97,6 +97,12 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// The same for what the frontend dropped from the network lane.
   public var networkLossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
 
+  /// The same for the interceptions the frontend continued itself, by reason.
+  public var controlLossHandler: (@MainActor (_ reason: String, _ count: Int) -> Void)?
+
+  /// What the frontend reports about held interceptions, apart from the events themselves.
+  public var controlHandler: (@MainActor (ControlNotice) -> Void)?
+
   /// Each state the connection enters, for a pane that shows a stopped session.
   public let stateChanges: AsyncStream<State>
 
@@ -243,7 +249,22 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     lastFrontend = frontend
     Self.knownFrontends.setObject(frontend, forKey: inspected)
 
+    InspectorStorageIsolation.install(on: frontend)
+
     try await awaitFrontendLoaded(frontend, freshLoad: watch?.view === frontend ? watch : nil)
+
+    if !(await InspectorStorageIsolation.isActive(in: frontend)) {
+      let reload = LoadWatch(frontend)
+
+      frontend.reload()
+
+      try await awaitFrontendLoaded(frontend, freshLoad: reload)
+
+      guard await InspectorStorageIsolation.isActive(in: frontend) else {
+        throw InspectorError.frontendNotReady(
+          "the frontend would not take storage of its own, so it would share the user's inspector")
+      }
+    }
 
     let hostPID = getpid()
     let frontendPID = try PrivateWebKit.processIdentifier(of: frontend)
@@ -612,6 +633,15 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       let params = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     else { throw InspectorError.malformed("the parameters are not a JSON object") }
 
+    return try await transmit(
+      session, method: method, operation: ["op": "send", "method": method, "params": params])
+  }
+
+  /// Sends one operation to the bridge and waits for the reply of the protocol command it makes.
+  /// `method` names that command, and the reply is checked against its schema.
+  func transmit(_ session: Session, method: String, operation: [String: Any]) async throws
+    -> InspectorReply
+  {
     guard session.pending.count < InspectorLimits.maxPending else {
       throw InspectorError.tooManyPending
     }
@@ -644,8 +674,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
           guard let self else { return }
 
           do {
-            let answer = try await session.client.deliver(
-              ["op": "send", "requestId": requestId, "method": method, "params": params])
+            var command = operation
+
+            command["requestId"] = requestId
+
+            let answer = try await session.client.deliver(command)
 
             if (answer["ok"] as? Bool) != true {
               failPending(session, requestId, Self.error(forRefusal: answer["error"] as? String))
@@ -671,6 +704,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     case "too-many-pending": return .tooManyPending
     case "oversized-command": return .commandTooLarge(InspectorLimits.maxCommandBytes)
     case "stale-session", "replayed": return .bridgeEnded(.ingressViolation(reason ?? ""))
+    case "expired", "wrong-stage", "invalid", "headers-unavailable", "too-many-rules",
+      "bad-pattern", "control-active":
+      return .controlRefused(reason ?? "refused")
     default: return .malformed(reason ?? "refused")
     }
   }
@@ -769,12 +805,30 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       guard session.admitting else { return }
 
       for reason in counts.keys.sorted() {
-        if feature == "network" {
-          networkLossHandler?(reason, counts[reason] ?? 0)
-        } else {
-          lossHandler?(reason, counts[reason] ?? 0)
+        switch feature {
+        case "network": networkLossHandler?(reason, counts[reason] ?? 0)
+        case "control": controlLossHandler?(reason, counts[reason] ?? 0)
+        default: lossHandler?(reason, counts[reason] ?? 0)
         }
       }
+
+    case .controlReset(let failures, let continued):
+      session.finishReset(failures: failures, continued: continued)
+
+    case .controlApplied(let failures):
+      guard session.admitting else { return }
+
+      controlHandler?(.applied(failures: failures))
+
+    case .controlExpired(let id):
+      guard session.admitting else { return }
+
+      controlHandler?(.expired(id: id))
+
+    case .controlLost(let count):
+      guard session.admitting else { return }
+
+      controlHandler?(.lost(count: count))
 
     case .bodyReady(let transfer, let size, let isText):
       session.body?.accept(.ready(transfer: transfer, size: size, isText: isText))
@@ -853,7 +907,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       return nil
 
-    case "ready", "failed", "targetChanged", "dropped", "bodyReady", "bodyFailed", "bodyChunk":
+    case "ready", "failed", "targetChanged", "dropped", "bodyReady", "bodyFailed", "bodyChunk",
+      "ctlReset", "ctlApplied", "ctlExpired", "ctlLost":
       return nil
 
     default:
@@ -996,6 +1051,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   }
 
   private func confirmedRetirement(of session: Session) async -> Bool {
+    if session.controlUsed, !(await controlResetConfirmed(session)) { return false }
+
     let finished = Finish<Bool>()
     let clock = clock
     let limit = timeouts.cleanup
@@ -1082,6 +1139,13 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     /// The one body transfer of the session, and the number the next one takes.
     var body: BodyTransfer?
     var nextTransfer = 1
+
+    /// Whether the frontend holds control state, so a retirement resets it first, and the waiter for
+    /// the reset's report. The bridge keeps breakpoints inactive from the first validation, so it
+    /// is true from the start and a reset that finds nothing else to undo is quick.
+    var controlUsed = true
+    var resetWaiter: CheckedContinuation<ControlReset?, Never>?
+    var resetTimer: Task<Void, Never>?
     private var readyResult: Result<Ready, Error>?
     private var readyWaiter: CheckedContinuation<Ready, Error>?
 

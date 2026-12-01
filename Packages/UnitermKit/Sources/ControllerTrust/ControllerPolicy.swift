@@ -315,6 +315,11 @@ extension ControllerPermission {
         + "and of the dedicated workers those pages start. A log line can carry a token or personal "
         + "data"
 
+    case .browserNetworkControl:
+      text =
+        "Hold, change, answer with a made-up response, or fail the requests of the pages of the "
+        + "browser tabs it opened, signed in as you, and turn those pages' cache off"
+
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
 

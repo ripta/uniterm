@@ -71,6 +71,19 @@ enum InspectorBridgeScript {
       "chunkBytes": InspectorLimits.bodyChunkBytes,
       "bodyWaitMs": 20_000,
       "maxRetentionMs": 120_000,
+      "maxRules": InspectorLimits.maxInterceptRules,
+      "maxPattern": InspectorLimits.maxInterceptPatternBytes,
+      "matchChars": InspectorLimits.maxMatchedAddressChars,
+      "maxHeld": InspectorLimits.maxHeldIntercepts,
+      "maxMock": InspectorLimits.maxMockBodyBytes,
+      "maxPostData": InspectorLimits.maxPostDataBytes,
+      "maxEditHeaders": InspectorLimits.maxEditedHeaders,
+      "ctlBurst": InspectorLimits.interceptBurst,
+      "ctlPerSecond": InspectorLimits.interceptsPerSecond,
+      "holdFallbackMs": Int(InspectorLimits.interceptFallback.components.seconds) * 1000
+        + Int(InspectorLimits.interceptFallback.components.attoseconds / 1_000_000_000_000_000),
+      "resetWaitMs": InspectorLimits.resetWaitMilliseconds,
+      "controlMethods": ControlProtocol.methods,
       "commands": expectations.commands.map(\.name),
       "events": expectations.events.map(\.name),
     ]
@@ -101,13 +114,16 @@ enum InspectorBridgeScript {
         alive: true, token: null, generation: 0, seq: 0, hostSeq: 0, validated: null,
         subscribed: {}, inner: {}, outer: {}, pendingCount: 0, original: null, wrapper: null,
         connection: null, dropped: 0, errors: 0,
-        workers: {}, workerCount: 0, drops: { console: {}, network: {} },
+        workers: {}, workerCount: 0, drops: { console: {}, network: {}, control: {} },
         dropTimer: null, held: null, incoming: null,
         lanes: {
           console: newLane(CONFIG.burst, CONFIG.perSecond, CONFIG.queueEvents, CONFIG.queueBytes),
-          network: newLane(CONFIG.netBurst, CONFIG.netPerSecond, CONFIG.netQueueEvents, CONFIG.netQueueBytes)
+          network: newLane(CONFIG.netBurst, CONFIG.netPerSecond, CONFIG.netQueueEvents, CONFIG.netQueueBytes),
+          control: newLane(CONFIG.ctlBurst, CONFIG.ctlPerSecond, 0, 0)
         },
-        reqs: {}, reqOrder: [], evicted: 0, body: null, bodySends: 0
+        reqs: {}, reqOrder: [], evicted: 0, body: null, bodySends: 0,
+        after: {},
+        ctl: { rules: {}, ruleCount: 0, held: {}, heldCount: 0, cache: null, quiet: false, seq: 0, callbacks: {}, outers: {}, resetTimer: null }
       };
 
       function countDrop(feature, reason, count) {
@@ -120,7 +136,7 @@ enum InspectorBridgeScript {
 
       function flushDrops() {
         B.dropTimer = null;
-        ["console", "network"].forEach(function (feature) {
+        ["console", "network", "control"].forEach(function (feature) {
           var counts = B.drops[feature];
           B.drops[feature] = {};
           if (Object.keys(counts).length > 0) { post("dropped", { feature: feature, counts: counts }); }
@@ -257,6 +273,7 @@ enum InspectorBridgeScript {
           B.validated = null;
           B.workers = {}; B.workerCount = 0;
           B.reqs = {}; B.reqOrder = [];
+          ctlTargetLost();
           failBody("target");
           discardHeld();
           B.incoming = typeof newId === "string" ? newId : null;
@@ -267,6 +284,7 @@ enum InspectorBridgeScript {
 
       function hold(targetId, innerText) {
         if (!/^\{"method":"(Console\.messageAdded|Network\.[A-Za-z]+|Worker\.[A-Za-z]+)"/.test(innerText.slice(0, 64))) { return; }
+        if (/^\{"method":"Network\.[a-z]+Intercepted"/.test(innerText.slice(0, 64))) { return; }
         if (!B.held || B.held.target !== targetId) { discardHeld(); B.held = { target: targetId, items: [], bytes: 0 }; }
         if (B.held.items.length >= CONFIG.heldEvents || B.held.bytes + innerText.length > CONFIG.heldBytes) { countDrop("console", "held"); return; }
         B.held.items.push(innerText);
@@ -325,7 +343,7 @@ enum InspectorBridgeScript {
           var requestId = B.inner[innerId];
           post("reply", { requestId: requestId, ok: false, error: { message: reason } });
         });
-        B.inner = {}; B.outer = {}; B.pendingCount = 0;
+        B.inner = {}; B.outer = {}; B.pendingCount = 0; B.after = {};
       }
 
       function finish(innerId, message) {
@@ -333,6 +351,8 @@ enum InspectorBridgeScript {
         if (requestId === undefined) { return; }
         delete B.inner[innerId];
         B.pendingCount--;
+        var after = B.after[innerId];
+        if (after) { delete B.after[innerId]; try { after(message); } catch (error) { B.errors++; } }
         Object.keys(B.outer).forEach(function (key) {
           if (B.outer[key] === requestId) { delete B.outer[key]; }
         });
@@ -341,6 +361,314 @@ enum InspectorBridgeScript {
         } else {
           post("reply", { requestId: requestId, ok: true, result: message.result });
         }
+      }
+
+      // Network control. The bridge consumes the interceptions that match a rule the controller
+      // added, so the frontend never answers them, and holds each one until the host answers. The
+      // frontend continues every interception it sees, so one the bridge does not consume is
+      // continued by the frontend, and a request is never held with nobody to release it.
+
+      function baselineCache() {
+        try { return WI.settings.resourceCachingDisabled.value === true; } catch (error) { return false; }
+      }
+
+      function ctlHasState() {
+        return B.ctl.ruleCount > 0 || B.ctl.heldCount > 0 || B.ctl.cache !== null || B.ctl.quiet;
+      }
+
+      function baselineBreakpoints() {
+        try { return WI.debuggerManager.breakpointsEnabled !== false; } catch (error) { return true; }
+      }
+
+      // The frontend enables the debugger when it connects, so a page's debugger statement would
+      // pause it and the frontend would bring a window to the front. Breakpoints stay inactive for
+      // as long as the bridge runs, and reset gives the frontend's own setting back.
+      function ctlQuiet() {
+        if (B.validated === null) { return; }
+        B.ctl.quiet = true;
+        ctlSend("Debugger.setBreakpointsActive", { active: false }, function () {});
+      }
+
+      function rawSend(outerId, innerId, method, params) {
+        var inner = JSON.stringify({ id: innerId, method: method, params: params });
+        InspectorFrontendHost.sendMessageToBackend(JSON.stringify({ id: outerId,
+          method: "Target.sendMessageToTarget", params: { targetId: B.validated, message: inner } }));
+      }
+
+      function ctlSend(method, params, done) {
+        var seq = ++B.ctl.seq;
+        var innerId = CONFIG.idBase + 120000000 + seq;
+        var outerId = CONFIG.idBase + 1300000000 + seq;
+        B.ctl.callbacks[innerId] = { done: done, outer: outerId };
+        B.ctl.outers[outerId] = innerId;
+        rawSend(outerId, innerId, method, params);
+      }
+
+      function ctlHostSend(requestId, method, params, after) {
+        var innerId = CONFIG.idBase + requestId;
+        var outerId = CONFIG.idBase + 500000000 + requestId;
+        B.inner[innerId] = requestId; B.outer[outerId] = requestId; B.pendingCount++;
+        if (after) { B.after[innerId] = after; }
+        rawSend(outerId, innerId, method, params);
+      }
+
+      function ctlContinue(id, stage) {
+        if (B.validated === null) { return; }
+        ctlSend("Network.interceptContinue", { requestId: id, stage: stage }, function () {});
+      }
+
+      function ctlDropHeld(id) {
+        var entry = B.ctl.held[id];
+        if (!entry) { return null; }
+        if (entry.timer) { clearTimeout(entry.timer); }
+        delete B.ctl.held[id];
+        B.ctl.heldCount--;
+        return entry;
+      }
+
+      function ctlFallback(id) {
+        var entry = ctlDropHeld(id);
+        if (!entry) { return; }
+        ctlContinue(id, entry.stage);
+        post("ctlExpired", { id: id });
+      }
+
+      function ctlTargetLost() {
+        var count = B.ctl.heldCount;
+        Object.keys(B.ctl.held).forEach(function (id) { ctlDropHeld(id); });
+        var callbacks = B.ctl.callbacks;
+        B.ctl.callbacks = {}; B.ctl.outers = {}; B.after = {};
+        Object.keys(callbacks).forEach(function (key) {
+          try { callbacks[key].done({}); } catch (error) { B.errors++; }
+        });
+        if (count > 0) { post("ctlLost", { count: count }); }
+      }
+
+      function ctlMatch(url, stage) {
+        // A long address is not matched at all, so the request fails open and the frontend continues
+        // it. A backtracking pattern on a short address can still stall this thread, which also runs
+        // the fallback timer and the answers.
+        if (url.length > CONFIG.matchChars) { return null; }
+        var ids = Object.keys(B.ctl.rules);
+        for (var i = 0; i < ids.length; i++) {
+          var rule = B.ctl.rules[ids[i]];
+          if (rule.stage !== stage || rule.removing) { continue; }
+          if (rule.matcher) { if (rule.matcher.test(url)) { return rule; } continue; }
+          if (rule.caseSensitive ? url === rule.url : url.toLowerCase() === rule.url.toLowerCase()) { return rule; }
+        }
+        return null;
+      }
+
+      function ctlIntercept(method, params) {
+        if (!B.subscribed[method] || !params || typeof params.requestId !== "string") { return false; }
+        var stage = method === "Network.requestIntercepted" ? "request" : "response";
+        var source = stage === "request" ? params.request : params.response;
+        if (!source || typeof source.url !== "string") { return false; }
+        var rule = ctlMatch(source.url, stage);
+        if (rule === null) { return false; }
+        var id = params.requestId;
+        if (overBytes(id, CONFIG.idBytes)) { return false; }
+        ctlDropHeld(id);
+        if (B.ctl.heldCount >= CONFIG.maxHeld) { ctlContinue(id, stage); countDrop("control", "intercept-overflow"); return true; }
+        if (!takeToken(B.lanes.control)) { ctlContinue(id, stage); countDrop("control", "intercept-rate"); return true; }
+        var projection = { id: id, stage: stage, rule: rule.id, url: cutBytes(source.url, CONFIG.urlBytes) };
+        var headers = null;
+        if (stage === "request") {
+          projection.method = cutBytes(source.method, CONFIG.methodBytes);
+          if (typeof source.postData === "string") { projection.postBytes = utf8Length(source.postData); }
+          if (source.headers && typeof source.headers === "object" && !overBytes(JSON.stringify(source.headers), CONFIG.maxPostData * 2)) { headers = source.headers; }
+        } else {
+          projection.status = whole(source.status);
+          projection.statusText = cutBytes(source.statusText, CONFIG.statusTextBytes);
+          projection.mime = cutBytes(source.mimeType, CONFIG.mimeBytes);
+        }
+        var entry = { stage: stage, headers: headers, timer: null };
+        entry.timer = setTimeout(function () { ctlFallback(id); }, CONFIG.holdFallbackMs);
+        B.ctl.held[id] = entry; B.ctl.heldCount++;
+        post("event", { method: method, params: projection });
+        return true;
+      }
+
+      function mergeHeaders(original, set, remove) {
+        var result = {}, replaced = {}, removed = {};
+        (remove || []).forEach(function (name) { removed[String(name).toLowerCase()] = true; });
+        Object.keys(set || {}).forEach(function (name) { replaced[name.toLowerCase()] = true; });
+        Object.keys(original).forEach(function (name) {
+          var key = name.toLowerCase();
+          if (!removed[key] && !replaced[key]) { result[name] = original[name]; }
+        });
+        Object.keys(set || {}).forEach(function (name) { result[name] = String(set[name]); });
+        return result;
+      }
+
+      var ERROR_TYPES = ["General", "AccessControl", "Cancellation", "Timeout"];
+
+      function ctlAnswer(command) {
+        var id = command.id;
+        var entry = typeof id === "string" ? B.ctl.held[id] : undefined;
+        if (!entry) { return answer(false, { error: "expired" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        var action = command.action, method, params;
+        if (action === "continue") {
+          method = "Network.interceptContinue"; params = { requestId: id, stage: entry.stage };
+        } else if (action === "modify") {
+          if (entry.stage !== "request") { return answer(false, { error: "wrong-stage" }); }
+          method = "Network.interceptWithRequest"; params = { requestId: id };
+          if (typeof command.url === "string") {
+            if (overBytes(command.url, CONFIG.urlBytes)) { return answer(false, { error: "invalid" }); }
+            params.url = command.url;
+          }
+          if (typeof command.method === "string") {
+            if (!/^[A-Za-z]{1,16}$/.test(command.method)) { return answer(false, { error: "invalid" }); }
+            params.method = command.method;
+          }
+          if (typeof command.postData === "string") {
+            if (overBytes(command.postData, CONFIG.maxPostData)) { return answer(false, { error: "invalid" }); }
+            params.postData = command.postData;
+          }
+          var set = command.setHeaders, remove = command.removeHeaders;
+          if (set !== undefined && !validHeaders(set)) { return answer(false, { error: "invalid" }); }
+          if (remove !== undefined && (!Array.isArray(remove) || !remove.every(function (name) {
+            return typeof name === "string" && /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/.test(name); }))) {
+            return answer(false, { error: "invalid" });
+          }
+          var edits = (set ? Object.keys(set).length : 0) + (remove ? remove.length : 0);
+          if (edits > CONFIG.maxEditHeaders) { return answer(false, { error: "invalid" }); }
+          if (edits > 0) {
+            if (entry.headers === null) { return answer(false, { error: "headers-unavailable" }); }
+            params.headers = mergeHeaders(entry.headers, set, remove);
+          }
+        } else if (action === "mock") {
+          var content = command.content;
+          if (typeof content !== "string") { return answer(false, { error: "invalid" }); }
+          var decoded = command.base64 === true ? Math.floor(content.length * 3 / 4) : utf8Length(content);
+          if (decoded > CONFIG.maxMock + 2) { return answer(false, { error: "invalid" }); }
+          if (!Number.isInteger(command.status) || command.status < 100 || command.status > 599) { return answer(false, { error: "invalid" }); }
+          if (command.headers !== undefined && !validHeaders(command.headers)) { return answer(false, { error: "invalid" }); }
+          if (command.base64 === true && !/^[A-Za-z0-9+\/]*={0,2}$/.test(content)) { return answer(false, { error: "invalid" }); }
+          method = entry.stage === "request" ? "Network.interceptRequestWithResponse" : "Network.interceptWithResponse";
+          params = { requestId: id, content: content, base64Encoded: command.base64 === true,
+            mimeType: cutBytes(String(command.mime || "text/plain"), CONFIG.mimeBytes), status: command.status,
+            statusText: cutBytes(String(command.statusText || ""), CONFIG.statusTextBytes),
+            headers: command.headers && typeof command.headers === "object" ? command.headers : {} };
+        } else if (action === "fail") {
+          if (entry.stage !== "request") { return answer(false, { error: "wrong-stage" }); }
+          if (ERROR_TYPES.indexOf(command.errorType) < 0) { return answer(false, { error: "invalid" }); }
+          method = "Network.interceptRequestWithError"; params = { requestId: id, errorType: command.errorType };
+        } else {
+          return answer(false, { error: "invalid" });
+        }
+        ctlDropHeld(id);
+        ctlHostSend(command.requestId, method, params);
+        return answer(true);
+      }
+
+      function ctlRule(command) {
+        var spec = command.rule;
+        if (!spec || !Number.isInteger(spec.id) || spec.id < 1 || typeof spec.url !== "string" || spec.url.length === 0
+          || (spec.stage !== "request" && spec.stage !== "response")) { return answer(false, { error: "invalid" }); }
+        if (overBytes(spec.url, CONFIG.maxPattern)) { return answer(false, { error: "invalid" }); }
+        if (B.ctl.rules[spec.id]) { return answer(false, { error: "invalid" }); }
+        if (B.ctl.ruleCount >= CONFIG.maxRules) { return answer(false, { error: "too-many-rules" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        var regex = spec.regex === true, caseSensitive = spec.caseSensitive !== false, matcher = null;
+        if (regex) {
+          try { matcher = new RegExp(spec.url, caseSensitive ? "" : "i"); } catch (error) { return answer(false, { error: "bad-pattern" }); }
+        }
+        B.ctl.rules[spec.id] = { id: spec.id, url: spec.url, stage: spec.stage, regex: regex, caseSensitive: caseSensitive, matcher: matcher };
+        B.ctl.ruleCount++;
+        var id = spec.id;
+        ctlHostSend(command.requestId, "Network.addInterception",
+          { url: spec.url, stage: spec.stage, caseSensitive: caseSensitive, isRegex: regex },
+          function (message) {
+            if (message.error !== undefined && B.ctl.rules[id]) { delete B.ctl.rules[id]; B.ctl.ruleCount--; }
+          });
+        return answer(true);
+      }
+
+      // A rule leaves the table only once WebKit confirms the removal. A refused removal keeps the
+      // rule, which no longer matches, so a reset removes it again.
+      function ctlRuleRemove(command) {
+        var rule = B.ctl.rules[command.rule];
+        if (!rule) { post("reply", { requestId: command.requestId, ok: true, result: {} }); return answer(true); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        rule.removing = true;
+        var id = command.rule;
+        ctlHostSend(command.requestId, "Network.removeInterception",
+          { url: rule.url, stage: rule.stage, caseSensitive: rule.caseSensitive, isRegex: rule.regex },
+          function (message) {
+            if (message.error === undefined && B.ctl.rules[id]) { delete B.ctl.rules[id]; B.ctl.ruleCount--; }
+          });
+        return answer(true);
+      }
+
+      function validHeaders(object) {
+        if (!object || typeof object !== "object" || Array.isArray(object)) { return false; }
+        var names = Object.keys(object);
+        if (names.length > CONFIG.maxEditHeaders) { return false; }
+        return names.every(function (name) {
+          var value = object[name];
+          return /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/.test(name) && typeof value === "string"
+            && !overBytes(value, CONFIG.headerValueBytes) && !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(value);
+        });
+      }
+
+      function ctlCache(command) {
+        if (command.disabled !== null && typeof command.disabled !== "boolean") { return answer(false, { error: "invalid" }); }
+        if (B.pendingCount >= CONFIG.maxPending) { return answer(false, { error: "too-many-pending" }); }
+        var value = command.disabled === null ? baselineCache() : command.disabled;
+        B.ctl.cache = command.disabled === null ? null : value;
+        ctlHostSend(command.requestId, "Network.setResourceCachingDisabled", { disabled: value });
+        return answer(true);
+      }
+
+      function ctlReset() {
+        var state = B.ctl, outstanding = 1, failures = 0, continued = 0, finished = false;
+        var live = B.validated !== null && mainTargetId() === B.validated;
+        function conclude() {
+          if (finished) { return; }
+          finished = true;
+          if (state.resetTimer !== null) { clearTimeout(state.resetTimer); state.resetTimer = null; }
+          post("ctlReset", { failures: failures, continued: continued });
+        }
+        function done(message) {
+          if (message && message.error !== undefined) { failures++; }
+          if (--outstanding === 0) { conclude(); }
+        }
+        var held = state.held, rules = state.rules, hadCache = state.cache !== null;
+        Object.keys(held).forEach(function (id) {
+          if (held[id].timer) { clearTimeout(held[id].timer); }
+          if (live) { continued++; outstanding++; ctlSend("Network.interceptContinue", { requestId: id, stage: held[id].stage }, done); }
+        });
+        Object.keys(rules).forEach(function (key) {
+          var rule = rules[key];
+          if (live) {
+            outstanding++;
+            ctlSend("Network.removeInterception", { url: rule.url, stage: rule.stage, caseSensitive: rule.caseSensitive, isRegex: rule.regex }, done);
+          }
+        });
+        if (live && hadCache) { outstanding++; ctlSend("Network.setResourceCachingDisabled", { disabled: baselineCache() }, done); }
+        if (live && state.quiet) { outstanding++; ctlSend("Debugger.setBreakpointsActive", { active: baselineBreakpoints() }, done); }
+        state.quiet = false;
+        state.held = {}; state.heldCount = 0; state.rules = {}; state.ruleCount = 0; state.cache = null;
+        state.resetTimer = setTimeout(function () { failures += Math.max(outstanding, 1); conclude(); }, CONFIG.resetWaitMs);
+        done();
+      }
+
+      function ctlReapply() {
+        if (B.ctl.ruleCount === 0 && B.ctl.cache === null) { return; }
+        var outstanding = 1, failures = 0;
+        function done(message) {
+          if (message && message.error !== undefined) { failures++; }
+          if (--outstanding === 0) { post("ctlApplied", { failures: failures }); }
+        }
+        Object.keys(B.ctl.rules).forEach(function (key) {
+          var rule = B.ctl.rules[key];
+          outstanding++;
+          ctlSend("Network.addInterception", { url: rule.url, stage: rule.stage, caseSensitive: rule.caseSensitive, isRegex: rule.regex }, done);
+        });
+        if (B.ctl.cache !== null) { outstanding++; ctlSend("Network.setResourceCachingDisabled", { disabled: B.ctl.cache }, done); }
+        done();
       }
 
       // Network observation. The request table is updated before any rate limit, so a projection
@@ -553,30 +881,41 @@ enum InspectorBridgeScript {
         return !!match && Number(match[1]) === body.innerId;
       }
 
+      // Returns true when the bridge consumed the message, so the frontend never sees it.
       function tapTarget(targetId, innerText) {
         if (targetId !== B.validated) {
           if (targetId === B.incoming) { hold(targetId, innerText); } else { B.dropped++; }
-          return;
+          return false;
         }
         var head = innerText.slice(0, 64);
         var wrapped = /^\{"method":"Worker\.dispatchMessageFromWorker"/.test(head);
         var network = /^\{"method":"Network\./.test(head);
-        if (network && innerText.length > CONFIG.netParse) { countDrop("network", "oversized"); return; }
+        if (network && innerText.length > CONFIG.netParse) { countDrop("network", "oversized"); return false; }
         if (overBytes(innerText, CONFIG.maxForwarded) && !wrapped && !network && !(B.body && bodyReplyId(innerText.slice(-48), B.body))) {
           tapOversized(innerText.length, innerText.slice(0, 160), innerText.slice(-48));
-          return;
+          return false;
         }
         var message = JSON.parse(innerText);
-        if (B.body && message.id === B.body.innerId) { gotBody(message); return; }
-        if (isOurs(message.id)) { finish(message.id, message); return; }
-        if (message.method === "Worker.workerCreated") { trackWorker(message.params, true); return; }
-        if (message.method === "Worker.workerTerminated") { trackWorker(message.params, false); return; }
-        if (message.method === "Worker.dispatchMessageFromWorker") { tapWorker(message.params); return; }
-        if (message.method === "Console.messageRepeatCountUpdated") { countDrop("console", "repeat"); return; }
-        if (typeof message.method === "string" && message.method.indexOf("Network.") === 0) { netEvent(message.method, message.params, undefined); return; }
+        if (B.body && message.id === B.body.innerId) { gotBody(message); return false; }
+        var internal = B.ctl.callbacks[message.id];
+        if (internal) {
+          delete B.ctl.callbacks[message.id]; delete B.ctl.outers[internal.outer];
+          internal.done(message);
+          return false;
+        }
+        if (isOurs(message.id)) { finish(message.id, message); return false; }
+        if (message.method === "Worker.workerCreated") { trackWorker(message.params, true); return false; }
+        if (message.method === "Worker.workerTerminated") { trackWorker(message.params, false); return false; }
+        if (message.method === "Worker.dispatchMessageFromWorker") { tapWorker(message.params); return false; }
+        if (message.method === "Console.messageRepeatCountUpdated") { countDrop("console", "repeat"); return false; }
+        if (message.method === "Network.requestIntercepted" || message.method === "Network.responseIntercepted") {
+          return ctlIntercept(message.method, message.params);
+        }
+        if (typeof message.method === "string" && message.method.indexOf("Network.") === 0) { netEvent(message.method, message.params, undefined); return false; }
         if (typeof message.method === "string" && B.subscribed[message.method]) {
           forwardEvent("console", message.method, message.params, undefined, undefined, innerText.length);
         }
+        return false;
       }
 
       function tapOversized(bytes, head, tail) {
@@ -599,28 +938,27 @@ enum InspectorBridgeScript {
       }
 
       function tap(message) {
-        if (!B.alive) { return; }
+        if (!B.alive) { return false; }
         var text = typeof message === "string" ? message : null;
         if (text !== null && text.length > CONFIG.parseLimit) {
           var head = /^\{"method":"Target\.dispatchMessageFromTarget","params":\{"targetId":"([^"]+)","message":"/.exec(text.slice(0, 200));
-          if (!head) { return; }
+          if (!head) { return false; }
           var tail = text.slice(-64).replace(/\\"/g, "\"");
           var inner = text.slice(head[0].length, head[0].length + 160).replace(/\\"/g, "\"");
-          if (head[1] !== B.validated) { B.dropped++; return; }
+          if (head[1] !== B.validated) { B.dropped++; return false; }
           var stripped = tail.replace(/"\}\}$/, "");
-          if (B.body && B.body.state === "waiting" && bodyReplyId(stripped, B.body)) { gotBodyText(text); return; }
+          if (B.body && B.body.state === "waiting" && bodyReplyId(stripped, B.body)) { gotBodyText(text); return false; }
           if (/^\{"method":"Network\./.test(inner)) {
-            if (text.length > CONFIG.netParse) { countDrop("network", "oversized"); return; }
+            if (text.length > CONFIG.netParse) { countDrop("network", "oversized"); return false; }
             var big = JSON.parse(text);
-            tapTarget(big.params.targetId, big.params.message);
-            return;
+            return tapTarget(big.params.targetId, big.params.message);
           }
           tapOversized(text.length, inner, stripped);
-          return;
+          return false;
         }
         var parsed = text !== null ? JSON.parse(text) : message;
         if (parsed.method === "Target.dispatchMessageFromTarget") {
-          tapTarget(parsed.params.targetId, parsed.params.message);
+          return tapTarget(parsed.params.targetId, parsed.params.message);
         } else if (parsed.method === "Target.didCommitProvisionalTarget") {
           targetLost(parsed.params.oldTargetId, parsed.params.newTargetId);
         } else if (parsed.method === "Target.targetDestroyed") {
@@ -628,15 +966,28 @@ enum InspectorBridgeScript {
         } else if (isOurs(parsed.id)) {
           if (parsed.error !== undefined && B.body && parsed.id === B.body.outerId) {
             failBody("expired");
+          } else if (parsed.error !== undefined && B.ctl.outers[parsed.id] !== undefined) {
+            var internalId = B.ctl.outers[parsed.id];
+            var callback = B.ctl.callbacks[internalId];
+            delete B.ctl.outers[parsed.id]; delete B.ctl.callbacks[internalId];
+            if (callback) { callback.done({ error: parsed.error }); }
           } else if (parsed.error !== undefined && B.outer[parsed.id] !== undefined) {
             var requestId = B.outer[parsed.id];
-            Object.keys(B.inner).forEach(function (key) { if (B.inner[key] === requestId) { delete B.inner[key]; B.pendingCount--; } });
+            Object.keys(B.inner).forEach(function (key) {
+              if (B.inner[key] === requestId) {
+                var after = B.after[key];
+                delete B.after[key];
+                delete B.inner[key]; B.pendingCount--;
+                if (after) { after({ error: parsed.error }); }
+              }
+            });
             delete B.outer[parsed.id];
             post("reply", { requestId: requestId, ok: false, error: parsed.error });
           } else {
-            delete B.outer[parsed.id];
+            delete B.outer[parsed.id]; delete B.ctl.outers[parsed.id];
           }
         }
+        return false;
       }
 
       function hook() {
@@ -644,7 +995,9 @@ enum InspectorBridgeScript {
         B.connection = connection;
         B.original = connection.dispatch;
         B.wrapper = function (message) {
-          try { tap(message); } catch (error) { B.errors++; }
+          var consumed = false;
+          try { consumed = tap(message) === true; } catch (error) { B.errors++; }
+          if (consumed) { return undefined; }
           return B.original.apply(this, arguments);
         };
         connection.dispatch = B.wrapper;
@@ -738,6 +1091,8 @@ enum InspectorBridgeScript {
             lane.queue = []; lane.queueBytes = 0;
           });
           clearBody();
+          Object.keys(B.ctl.held).forEach(function (id) { if (B.ctl.held[id].timer) { clearTimeout(B.ctl.held[id].timer); } });
+          if (B.ctl.resetTimer !== null) { clearTimeout(B.ctl.resetTimer); B.ctl.resetTimer = null; }
           B.held = null; B.workers = {}; B.reqs = {}; B.reqOrder = [];
         },
         deliver: function (token, text) {
@@ -752,6 +1107,8 @@ enum InspectorBridgeScript {
             B.validated = command.target;
             B.workers = {}; B.workerCount = 0;
             releaseHeld(command.target);
+            ctlQuiet();
+            ctlReapply();
             return answer(true);
           }
           if (command.op === "inspect") {
@@ -768,7 +1125,20 @@ enum InspectorBridgeScript {
           }
           if (command.op === "stats") {
             return answer(true, { bodySends: B.bodySends, tracked: B.reqOrder.length, evicted: B.evicted,
-              body: B.body ? B.body.state : null, errors: B.errors, dropped: B.dropped });
+              body: B.body ? B.body.state : null, errors: B.errors, dropped: B.dropped,
+              rules: B.ctl.ruleCount, held: B.ctl.heldCount, cache: B.ctl.cache });
+          }
+          if (command.op.indexOf("ctl-") === 0) {
+            if (B.validated === null || mainTargetId() !== B.validated) {
+              if (command.op !== "ctl-reset") { return answer(false, { error: "target-needs-validation" }); }
+            }
+            if (!Number.isInteger(command.requestId) && command.op !== "ctl-reset") { return answer(false, { error: "invalid" }); }
+            if (command.op === "ctl-rule") { return ctlRule(command); }
+            if (command.op === "ctl-rule-remove") { return ctlRuleRemove(command); }
+            if (command.op === "ctl-answer") { return ctlAnswer(command); }
+            if (command.op === "ctl-cache") { return ctlCache(command); }
+            if (command.op === "ctl-reset") { ctlReset(); return answer(true); }
+            return answer(false, { error: "unknown-op" });
           }
           if (command.op === "body-open") { return bodyOpen(command); }
           if (command.op === "body-chunk") { return bodyChunk(command); }
@@ -780,10 +1150,12 @@ enum InspectorBridgeScript {
           if (command.op === "release") {
             var releaseInner = CONFIG.idBase + command.requestId;
             if (B.inner[releaseInner] !== undefined) { delete B.inner[releaseInner]; B.pendingCount--; }
+            delete B.after[releaseInner];
             delete B.outer[CONFIG.idBase + 500000000 + command.requestId];
             return answer(true);
           }
           if (command.op === "dispose") {
+            if (ctlHasState()) { return answer(false, { error: "control-active" }); }
             var remaining = B.pendingCount;
             API.retire();
             return answer(true, { pending: remaining });

@@ -156,7 +156,7 @@ final class PrivateCapabilityTests: XCTestCase {
   func testAnInspectorCapabilityStaysOffUntilItsLimitsAreBuilt() {
     let report = probe([entry()], relayAllowed: PrivateIngress.relayAllowed).report()
 
-    for capability in [PrivateCapability.networkControl, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .debugging, .rawProtocol] {
       guard case .ingress(let why)? = reason(report, capability) else {
         return XCTFail("\(capability): \(String(describing: reason(report, capability)))")
       }
@@ -167,6 +167,8 @@ final class PrivateCapabilityTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .inspectorConnection), .available)
     XCTAssertEqual(report.availability(of: .consoleEvents), .available)
     XCTAssertEqual(report.availability(of: .networkRead), .available)
+    XCTAssertEqual(report.availability(of: .networkControl), .available)
+
   }
 
   func testNoRelayCapabilityMeansEveryInspectorCapabilityIsOff() {
@@ -181,7 +183,8 @@ final class PrivateCapabilityTests: XCTestCase {
 
   func testTheRelayIsAllowedOnlyWhereTheLimitsAreBuilt() {
     XCTAssertEqual(
-      PrivateIngress.relayAllowed, [.inspectorConnection, .consoleEvents, .networkRead])
+      PrivateIngress.relayAllowed,
+      [.inspectorConnection, .consoleEvents, .networkRead, .networkControl])
     XCTAssertEqual(PrivateIngress.bulkAllowed, [.networkRead])
     XCTAssertTrue(InspectorConnection.bulkResultsAvailable(for: .networkRead))
 
@@ -195,7 +198,7 @@ final class PrivateCapabilityTests: XCTestCase {
 
     let live = PrivateCapabilityReport.current
 
-    for capability in [PrivateCapability.networkControl, .debugging, .rawProtocol] {
+    for capability in [PrivateCapability.networkThrottle, .debugging, .rawProtocol] {
       XCTAssertFalse(live.isAvailable(capability), capability.rawValue)
     }
   }
@@ -519,17 +522,17 @@ final class PrivateCapabilityTests: XCTestCase {
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
       "proof admitted methods Console.getLoggingChannels",
       "proof admitted events Console.messageAdded,Network.dataReceived,Network.loadingFailed,"
-        + "Network.loadingFinished,Network.requestServedFromMemoryCache,Network.requestWillBeSent,"
-        + "Network.responseReceived",
+        + "Network.loadingFinished,Network.requestIntercepted,Network.requestServedFromMemoryCache,"
+        + "Network.requestWillBeSent,Network.responseIntercepted,Network.responseReceived",
       "ingress bulk networkRead",
-      "ingress relay consoleEvents,inspectorConnection,networkRead",
+      "ingress relay consoleEvents,inspectorConnection,networkControl,networkRead",
     ]
 
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
 
     XCTAssertEqual(
       lines.filter { $0.hasPrefix("selector ") }.count, 25, "a selector joined or left the table")
-    XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 10)
+    XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 11)
     XCTAssertEqual(AdapterRevision.manifest, AdapterRevision.manifest, "the manifest is stable")
   }
 
@@ -682,12 +685,16 @@ final class PrivateCapabilityNamesTests: XCTestCase {
     XCTAssertEqual(report.availability(of: .timezone), .unavailable(.noResult))
   }
 
-  func testOnlyTheDirectCapabilitiesTheConsoleAndNetworkReadHaveACommandName() {
+  func testOnlyTheDirectAndTheNamedInspectorCapabilitiesHaveACommandName() {
+    let named: Set<PrivateCapability> = [
+      .consoleEvents, .networkRead, .networkControl, .networkThrottle,
+    ]
+
     for capability in PrivateCapability.allCases {
       XCTAssertEqual(
         capability.commandCapabilityName,
-        capability.route == .direct || capability == .consoleEvents || capability == .networkRead
-          ? capability.capabilityName : nil, capability.capabilityName)
+        capability.route == .direct || named.contains(capability) ? capability.capabilityName : nil,
+        capability.capabilityName)
     }
   }
 }

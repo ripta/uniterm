@@ -121,6 +121,27 @@ extension BrowserApplet: AppletCommandHandling {
     case "watch-console":
       return try watchConsole(command)
 
+    case "add-interception":
+      return try addInterception(command)
+
+    case "remove-interception":
+      return try removeInterception(command)
+
+    case "continue-request":
+      return try continueRequest(command)
+
+    case "mock-response":
+      return try mockResponse(command)
+
+    case "fail-request":
+      return try failRequest(command)
+
+    case "set-cache-disabled":
+      return try setCacheDisabled(command)
+
+    case "set-network-throttle":
+      return try setNetworkThrottle(command)
+
     case "run-gesture-script":
       return try runGestureScript(command)
 
@@ -459,6 +480,7 @@ extension BrowserApplet: AppletCommandHandling {
         requires: .browserRead,
         orAny: [
           .browserScript, .paneCapture, .browserCookies, .browserNetworkRead, .browserConsole,
+          .browserNetworkControl,
         ],
         capability: "browser/events"),
       AppletMessageSchema(
@@ -670,6 +692,96 @@ extension BrowserApplet: AppletCommandHandling {
         arguments: AppletObjectSchema(["request": .init(.string(maxBytes: 64))]),
         example: .object(["request": .string("r1")]), requires: .browserNetworkRead,
         capability: "browser/network-read"),
+      AppletMessageSchema(
+        name: "add-interception",
+        summary:
+          "Adds a rule that holds the requests of a tab this controller opened whose whole address is the url, or with regex true whose address matches that regular expression anywhere. A rule at the request stage holds a request before it is sent, and one at the response stage holds it after the server answered. Answers with the rule's reference at once. A held request becomes a network-intercepted event with an intercept reference, its stage, rule, address, and method or status, and waits for continue-request, mock-response, or fail-request. A request nobody answers within 30 seconds continues unmodified, and a late answer is refused as expired. A rule applies once its network-control event reports rule-ready. A rule that WebKit or the frontend refuses, such as a pattern it cannot compile, is reported as rule-failed and is gone. After a cross-site navigation swaps the page, requests pass unheld until a reapplied event arrives. A regular expression matches anywhere in the address. An address over 2048 characters is not matched and continues, and a pathological pattern can stall interception. At most 32 rules, each pattern at most 2048 bytes, and at most 64 requests held at once, past which a request continues at once and is counted as lost. Control opens a hidden Web Inspector on the tab and turns on its developer tools support, so the page's context menu offers Inspect Element until the run ends. It ends with the run, a replaced view, or the user opening Web Inspector, and is never saved. A network-control event reports ready, rule-ready, rule-failed, lost, expired, answer-failed, cache-ready, cache-failed, reapplied, and stopped with a reason. The events reach a next-events call only for a caller that holds browser network control.",
+        arguments: AppletObjectSchema([
+          "url": .init(.string(maxBytes: NetworkControlLimits.patternBytes)),
+          "stage": .init(.choice(["request", "response"]), required: false),
+          "regex": .init(.boolean, required: false),
+          "case-sensitive": .init(.boolean, required: false),
+        ]),
+        example: .object(["url": .string("https://example.test/api"), "stage": .string("request")]),
+        requires: .browserNetworkControl, capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "remove-interception",
+        summary:
+          "Removes a rule that add-interception returned. A request the rule already holds stays held until it is answered or its time runs out.",
+        arguments: AppletObjectSchema(["rule": .init(.string(maxBytes: 64))]),
+        example: .object(["rule": .string("1-1/ru1")]), requires: .browserNetworkControl,
+        capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "continue-request",
+        summary:
+          "Lets a held request go on, by the reference of its network-intercepted event, and answers at once. With no other argument it goes on unchanged. At the request stage, url, method, post-data, set-headers as pairs of name and value, and remove-headers as names change it. A header edit applies on top of the request's own headers, at most 16 edits. A held response cannot be changed, only replaced by mock-response. A reference from another run, another page, or an earlier control, and one whose time ran out, is refused as expired. A refusal from WebKit after the answer is a network-control event with answer-failed.",
+        arguments: AppletObjectSchema([
+          "intercept": .init(.string(maxBytes: 64)),
+          "url": .init(.string(maxBytes: NetworkLimits.urlBytes), required: false),
+          "method": .init(.string(maxBytes: NetworkLimits.methodBytes), required: false),
+          "post-data": .init(
+            .string(maxBytes: NetworkControlLimits.postDataBytes), required: false),
+          "set-headers": .init(
+            .array(
+              of: .array(of: .string(maxBytes: NetworkLimits.headerValueBytes), maxCount: 2),
+              maxCount: NetworkControlLimits.editedHeaders), required: false),
+          "remove-headers": .init(
+            .array(
+              of: .string(maxBytes: NetworkLimits.headerNameBytes),
+              maxCount: NetworkControlLimits.editedHeaders), required: false),
+        ]),
+        example: .object(["intercept": .string("1-1/i1")]), requires: .browserNetworkControl,
+        capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "mock-response",
+        summary:
+          "Answers a held request with a response the controller writes, by the reference of its network-intercepted event, and answers at once. At the request stage the server never sees the request. At the response stage the page gets this response in place of the server's. The body is text or base64, each at most 16 KiB decoded. Headers are pairs of name and value, at most 16. The type defaults to text/plain.",
+        arguments: AppletObjectSchema([
+          "intercept": .init(.string(maxBytes: 64)),
+          "status": .init(.integer(minimum: 100, maximum: 599)),
+          "status-text": .init(.string(maxBytes: NetworkLimits.statusTextBytes), required: false),
+          "mime": .init(.string(maxBytes: NetworkLimits.mimeBytes), required: false),
+          "headers": .init(
+            .array(
+              of: .array(of: .string(maxBytes: NetworkLimits.headerValueBytes), maxCount: 2),
+              maxCount: NetworkControlLimits.editedHeaders), required: false),
+          "body": .init(.string(maxBytes: NetworkControlLimits.mockBodyBytes), required: false),
+          "base64": .init(
+            .string(maxBytes: (NetworkControlLimits.mockBodyBytes / 3 + 1) * 4), required: false),
+        ]),
+        example: .object([
+          "intercept": .string("1-1/i1"), "status": .number(200), "body": .string("ok"),
+        ]), requires: .browserNetworkControl, capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "fail-request",
+        summary:
+          "Fails a request held at the request stage, by the reference of its network-intercepted event, so the page sees a network error and the server never sees the request. Answers at once. The error is general, access-control, cancellation, or timeout. A response cannot be failed, only replaced by mock-response.",
+        arguments: AppletObjectSchema([
+          "intercept": .init(.string(maxBytes: 64)),
+          "error": .init(
+            .choice(InterceptFailure.allCases.map(\.rawValue)), required: false),
+        ]),
+        example: .object(["intercept": .string("1-1/i1"), "error": .string("general")]),
+        requires: .browserNetworkControl, capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "set-cache-disabled",
+        summary:
+          "Turns the cache off for the page of a tab this controller opened with true, turns it on with false, and gives it back to the inspector's own setting with no argument. The hidden inspector keeps storage of its own, so the user's Disable Caches choice in Web Inspector never reaches the tab. It reaches this tab alone, ends with the run, and is never saved. Answers at once with the setting asked for.",
+        arguments: AppletObjectSchema(["disabled": .init(.boolean, required: false)]),
+        example: .object(["disabled": .bool(true)]), requires: .browserNetworkControl,
+        capability: "browser/network-control"),
+      AppletMessageSchema(
+        name: "set-network-throttle",
+        summary:
+          "Would slow the network of a tab this controller opened. This build refuses the command as unsupported, naming the capability, since this WebKit's inspector protocol has no command for it.",
+        arguments: AppletObjectSchema([
+          "latency-ms": .init(.integer(minimum: 0, maximum: 60_000), required: false),
+          "download-kbps": .init(.integer(minimum: 0, maximum: 10_000_000), required: false),
+          "upload-kbps": .init(.integer(minimum: 0, maximum: 10_000_000), required: false),
+          "offline": .init(.boolean, required: false),
+        ]),
+        example: .object(["latency-ms": .number(200)]), requires: .browserNetworkControl,
+        capability: "browser/network-throttle"),
       AppletMessageSchema(
         name: "run-gesture-script",
         summary:

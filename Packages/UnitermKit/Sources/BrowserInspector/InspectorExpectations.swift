@@ -104,6 +104,66 @@ public struct InspectorExpectations: Equatable, Sendable {
     return expectations
   }()
 
+  /// The proof plus the interception and cache commands and events. None of the commands is ever
+  /// admitted through `send`. The bridge sends them for its own control operations only.
+  static let networkControl: InspectorExpectations = {
+    var expectations = connectionProof
+
+    let rule = [
+      Parameter("url", "string"), Parameter("stage", "string"),
+      Parameter("caseSensitive", "boolean", optional: true),
+      Parameter("isRegex", "boolean", optional: true),
+    ]
+
+    expectations.commands += [
+      Command(ControlProtocol.setCachingDisabled, parameters: [Parameter("disabled", "boolean")]),
+      Command(ControlProtocol.addInterception, parameters: rule),
+      Command(ControlProtocol.removeInterception, parameters: rule),
+      Command(
+        ControlProtocol.interceptContinue,
+        parameters: [Parameter("requestId", "string"), Parameter("stage", "string")]),
+      Command(
+        ControlProtocol.interceptWithRequest,
+        parameters: [
+          Parameter("requestId", "string"), Parameter("url", "string", optional: true),
+          Parameter("method", "string", optional: true),
+          Parameter("headers", "object", optional: true),
+          Parameter("postData", "string", optional: true),
+        ]),
+      Command(
+        ControlProtocol.interceptWithResponse,
+        parameters: [
+          Parameter("requestId", "string"), Parameter("content", "string"),
+          Parameter("base64Encoded", "boolean"), Parameter("mimeType", "string", optional: true),
+          Parameter("status", "number", optional: true),
+          Parameter("statusText", "string", optional: true),
+          Parameter("headers", "object", optional: true),
+        ]),
+      Command(
+        ControlProtocol.interceptRequestWithResponse,
+        parameters: [
+          Parameter("requestId", "string"), Parameter("content", "string"),
+          Parameter("base64Encoded", "boolean"), Parameter("mimeType", "string"),
+          Parameter("status", "number"), Parameter("statusText", "string"),
+          Parameter("headers", "object"),
+        ]),
+      Command(
+        ControlProtocol.interceptRequestWithError,
+        parameters: [Parameter("requestId", "string"), Parameter("errorType", "string")]),
+    ]
+
+    expectations.commands.append(
+      Command(
+        ControlProtocol.setBreakpointsActive, parameters: [Parameter("active", "boolean")]))
+
+    expectations.events += [
+      Event(ControlProtocol.requestIntercepted, parameters: ["requestId", "request"]),
+      Event(ControlProtocol.responseIntercepted, parameters: ["requestId", "response"]),
+    ]
+
+    return expectations
+  }()
+
   /// What one session expects, whichever features attach to it. A session installs its bridge once,
   /// so it checks every feature's registrations when it connects.
   static let inspector: InspectorExpectations = {
@@ -114,6 +174,12 @@ public struct InspectorExpectations: Equatable, Sendable {
     }
 
     expectations.commands += network.commands.filter { !expectations.commands.contains($0) }
+
+    for event in networkControl.events where !expectations.events.contains(event) {
+      expectations.events.append(event)
+    }
+
+    expectations.commands += networkControl.commands.filter { !expectations.commands.contains($0) }
 
     return expectations
   }()

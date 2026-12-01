@@ -624,7 +624,7 @@ final class ControllerPolicyTests: XCTestCase {
   func testTheNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
     let powers: [ControllerPermission] = [
       .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
-      .browserEmulation, .browserConsole,
+      .browserEmulation, .browserConsole, .browserNetworkControl,
     ]
     let policies = [Self.policy(Set(powers))]
     let bytes = ControllerPolicyFile.encode(policies)
@@ -634,7 +634,7 @@ final class ControllerPolicyTests: XCTestCase {
 
     for name in [
       "browser-script", "browser-input", "browser-cookies", "pane-capture",
-      "browser-network-read", "browser-emulation", "browser-console",
+      "browser-network-read", "browser-emulation", "browser-console", "browser-network-control",
     ] {
       XCTAssertTrue(text.contains("\"\(name)\""), name)
     }
@@ -720,6 +720,14 @@ final class ControllerPolicyTests: XCTestCase {
 
     for word in ["console messages", "uncaught errors", "dedicated workers", "token"] {
       XCTAssertTrue(console.contains(word), console)
+    }
+
+    let control = ControllerPermission.browserNetworkControl.displayText.lowercased()
+
+    XCTAssertFalse(control.contains("grants nothing"), control)
+
+    for word in ["hold, change", "made-up response", "fail", "signed in as you", "cache"] {
+      XCTAssertTrue(control.contains(word), control)
     }
 
     let cookies = ControllerPermission.browserCookies.displayText.lowercased()

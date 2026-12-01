@@ -18,6 +18,8 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case consoleMessage = "console-message"
   case uncaughtException = "uncaught-exception"
   case consoleWatch = "console-watch"
+  case networkIntercepted = "network-intercepted"
+  case networkControl = "network-control"
   case networkRequest = "network-request"
   case networkResponse = "network-response"
   case networkFinished = "network-finished"
@@ -36,7 +38,8 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// same way. Browser cookies covers the event that a cookie read or write finished. Browser
   /// network read covers the event that a resource load completed, the network reports, and the end
   /// of a body fetch. Browser console covers a console message, an uncaught error, and the report
-  /// that a console watch started, lost events, or stopped.
+  /// that a console watch started, lost events, or stopped. Browser network control covers a held
+  /// request and the report that control started, held a rule, lost requests, or stopped.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -68,6 +71,10 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.browserConsole) {
       kinds.formUnion([.consoleMessage, .uncaughtException, .consoleWatch])
+    }
+
+    if powers.contains(.browserNetworkControl) {
+      kinds.formUnion([.networkIntercepted, .networkControl])
     }
 
     return kinds
@@ -197,6 +204,7 @@ struct DirectSettings: Equatable, Sendable {
   var watchesResourceLoads = false
   var watchesConsole = false
   var watchesNetwork = false
+  var controlsNetwork = false
   var deviceScale: Double?
 
   var isDefault: Bool { self == DirectSettings() }

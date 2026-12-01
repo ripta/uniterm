@@ -460,6 +460,9 @@ final class BrowserTab: NSObject {
   /// the watch that reported the request.
   var networkReferences = NetworkReferences()
 
+  /// A controller's network control on the view on screen.
+  var networkControl = NetworkControlState()
+
   /// The body transfer that runs now, if one does. A tab runs one at a time.
   var bodyTransfer: Task<Void, Never>?
 
@@ -500,6 +503,7 @@ final class BrowserTab: NSObject {
     stopResourceObservation()
     cutConsole()
     cutNetwork()
+    cutNetworkControl()
 
     if directSettings.deviceScale != nil, let current {
       do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
@@ -531,6 +535,10 @@ final class BrowserTab: NSObject {
     if directSettings.watchesConsole { beginConsole(on: view) }
 
     if directSettings.watchesNetwork { beginNetwork(on: view) }
+
+    if directSettings.controlsNetwork, networkControl.handle == nil {
+      beginNetworkControl(on: view)
+    }
 
     if directSettings.watchesResourceLoads {
       do { try attachResourceObservation(to: view) } catch {
@@ -1037,6 +1045,7 @@ final class BrowserTab: NSObject {
     stopResourceObservation()
     cutConsole()
     cutNetwork()
+    cutNetworkControl(reason: "view-replaced")
 
     view.navigationDelegate = nil
     view.uiDelegate = nil

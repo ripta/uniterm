@@ -54,6 +54,12 @@ final class ScriptLintTests: XCTestCase {
       ("browser-network-read", "(browser/get-response-body t \"r1\")"),
       ("browser-emulation", "(browser/set-device-scale t 2)"),
       ("browser-console", "(browser/watch-console t)"),
+      ("browser-network-control", "(browser/add-interception t \"http://x.test/\")"),
+      ("browser-network-control", "(browser/continue-request t \"i1\")"),
+      ("browser-network-control", "(browser/mock-response t \"i1\" 200)"),
+      ("browser-network-control", "(browser/fail-request t \"i1\")"),
+      ("browser-network-control", "(browser/set-cache-disabled t true)"),
+      ("browser-network-control", "(browser/set-network-throttle t)"),
       ("browser-input", "(browser/run-gesture-script t \"return 1\")"),
     ]
 

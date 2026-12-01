@@ -62,18 +62,21 @@ extension BrowserApplet {
   /// `inspectorTabsPerRun` of them. A tab that watches the console or the network, or both, holds
   /// one.
   func requireInspectorRoom(for tab: BrowserTab, caller: AppletCaller?) throws(AppletCommandError) {
-    guard !tab.directSettings.watchesConsole, !tab.directSettings.watchesNetwork else { return }
+    guard !tab.directSettings.watchesConsole, !tab.directSettings.watchesNetwork,
+      !tab.directSettings.controlsNetwork
+    else { return }
 
     let held = tabs.filter {
       tabOwners[$0.id] == caller
-        && ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork)
+        && ($0.directSettings.watchesConsole || $0.directSettings.watchesNetwork
+          || $0.directSettings.controlsNetwork)
     }.count
 
     guard held < BrowserEventLimits.inspectorTabsPerRun else {
       throw AppletCommandError(
         .busy,
         "this controller already holds a hidden inspector on \(BrowserEventLimits.inspectorTabsPerRun) "
-          + "tabs, for the console or the network. Stop one first")
+          + "tabs, for the console, the network, or network control. Stop one first")
     }
   }
 

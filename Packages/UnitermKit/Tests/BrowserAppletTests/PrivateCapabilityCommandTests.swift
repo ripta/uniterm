@@ -83,12 +83,13 @@ final class PrivateCapabilityCommandTests: XCTestCase {
       BrowserCapabilities.shipped)
   }
 
-  /// A capability with a command is the one the probe lists. The four direct capabilities and the
-  /// console each have one command, and the other inspector-backed capabilities have none while
-  /// their milestones are unbuilt.
-  func testOnlyTheDirectCapabilitiesAndTheConsoleHaveACommandName() {
+  /// A capability with a command is the one the probe lists. The four direct capabilities, the
+  /// console, the network, and network control and its throttling each have one command, and the
+  /// other inspector-backed capabilities have none while their milestones are unbuilt.
+  func testOnlyTheDirectAndTheBuiltInspectorCapabilitiesHaveACommandName() {
     let direct: Set<PrivateCapability> = [
       .resourceLoads, .userGestureScript, .deviceScale, .timezone, .consoleEvents, .networkRead,
+      .networkControl, .networkThrottle,
     ]
 
     for capability in PrivateCapability.allCases {
