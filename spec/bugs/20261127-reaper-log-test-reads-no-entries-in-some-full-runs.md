@@ -86,3 +86,10 @@ Triage run on 2026-11-27.
   would not settle it.
 - The recorded cause stands: the unified log quarantines the test process for high logging volume. The fix is still the
   design call under "Fix".
+
+## Sighting 2026-11-29
+
+`WebContentProcessTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess` read no log entries in a run of the
+`BrowserAppletTests` target: `a kill by id was not logged`, at `BrowserHungProcessTests.swift:142`. The run held 508
+tests and took 105 s. The test passed alone right after, in 1.6 s. It looks like the same unified-log quarantine as
+above. That was not confirmed.

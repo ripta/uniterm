@@ -1,6 +1,6 @@
 # UTERM-070: A Viewer Keeps Its File When the New One Fails to Load
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-27
 **Updated:** 2026-11-28
 
@@ -567,10 +567,21 @@ DataViewerUITests and FileOpenUITests.
 
 ### M5: The user's check
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The user opens a good file in each of the four viewers in the running app, chooses a file that fails its full load,
   and confirms the old file stays and the warning and the opening segment read well
+
+**As built:**
+
+- The user checked all four viewers in the running app on 2026-11-29. Each kept its old file when a file that fails
+  its full load was opened in the same pane, and warned with the file's name. The image warning, "“broken.png” could
+  not be opened: This PNG image has no usable size.", was accepted as worded.
+- The check found that a PNG with a valid header and damaged pixel data shows as a black image with no warning, so
+  this path never runs for it. Filed as
+  [20261129-damaged-image-data-shows-as-black](../bugs/20261129-damaged-image-data-shows-as-black.md).
+- The user found the status-bar warning easy to miss, and chose an in-pane banner with a Choose Another… button. It
+  is built as UI polish, outside this proposal.
 
 ## Decision Log
 
