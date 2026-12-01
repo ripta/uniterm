@@ -1,6 +1,7 @@
 # An App Shortcuts remap of Undo stops working while a text field is being edited
 
-**Status:** open
+**Status:** fixed 2026-11-29
+**Fixed:** 2026-11-29
 **Estimate:** small once the design is chosen. Non-trivial decision: whether Edit > Undo and Redo keep a fixed title, or
 keep the retitling and gain a separate route for a remap. It is a user-visible tradeoff and the proposal conflicts with
 itself, so it needs a design call.
@@ -52,3 +53,19 @@ same way Reopen and Close keep fixed titles. It also drops the "Undo Typing" lab
 and the UI test both rely on. Routing the remap separately keeps the label but needs uniterm to read the user's
 key-equivalent defaults for "Undo", which App Shortcuts does not document, and the menu still would not show the key.
 Which behavior wins is the user's call.
+
+## Triage 2026-11-29
+
+Still reproduced. `ShortcutOwnershipUITests/testARemapOfUndoUndoesOnceTheItemReadsUndoAgain` passed with its strict
+`XCTExpectFailure`, so the remapped key did nothing while the item read "Undo Typing".
+
+The retitle shows only after the Edit menu has been opened. A remap pressed before the menu has shown the item still
+matches, because the item holds its built title until the menu validates it. The first regression test missed the bug
+for that reason. The kept test opens the Edit menu first.
+
+The user chose fixed titles. The regression test `testARemapOfUndoAndRedoWorksWhileAFieldHoldsAnEdit` failed before the
+fix with "the remapped key did not undo while the field held an edit".
+
+Fix note: `MainWindow.validateMenuItem` in `Packages/UnitermKit/Sources/WindowKit/MainWindow.swift` no longer sets the
+titles of Edit > Undo and Edit > Redo. Both keep their built titles, so a remap of either matches while a field holds an
+edit. The menu no longer says "Undo Typing". The old test was replaced, and UTERM-013's text and Decision Log say so.

@@ -150,18 +150,16 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
     XCTAssertTrue(mainWindow(in: app).exists, "Close ran instead")
   }
 
-  /// Catches an App Shortcuts remap of Undo that stops matching. App Shortcuts match a menu item
-  /// by title, and the item is built as "Undo". A field's edit retitles it, such as "Undo Typing".
-  ///
-  /// The remap must undo once the item reads "Undo" again. That part is a plain assertion. While the
-  /// item reads "Undo Typing", the remap does not match today, which is a known bug. That one
-  /// assertion sits in a strict `XCTExpectFailure`, so the test fails once the bug is fixed. Whoever
-  /// fixes it drops the wrapper. See `spec/bugs/20261128-undo-remap-stops-matching-while-retitled.md`.
+  /// Catches an App Shortcuts remap of Undo or Redo that stops matching. App Shortcuts match a menu
+  /// item by title, so Edit > Undo and Edit > Redo keep their built titles while a field holds an
+  /// edit. A remap must undo the field's edit, and a remap of Redo must redo it.
   ///
   /// XCUITest cannot read the key equivalent a menu item shows, and an open menu reports an empty
-  /// frame, so it cannot be captured. The test proves the key, not the label beside the item.
-  func testARemapOfUndoUndoesOnceTheItemReadsUndoAgain() {
-    let app = launchApp(arguments: ["-NSUserKeyEquivalents", #"{"Undo"="@~^u";}"#])
+  /// frame, so it cannot be captured. The test proves the keys, not the label beside the item.
+  func testARemapOfUndoAndRedoWorksWhileAFieldHoldsAnEdit() {
+    let app = launchApp(arguments: [
+      "-NSUserKeyEquivalents", #"{"Undo"="@~^u";"Redo"="@~^r";}"#,
+    ])
     let window = mainWindow(in: app)
     _ = waitForTerminal(in: app)
 
@@ -177,50 +175,32 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
     app.typeText("zzz")
     XCTAssertTrue(waitFor(field, timeout: 5) { $0 == "zzz" })
 
+    // The menu retitles Undo when it opens, so the remap is tried after the menu has shown the item.
     edit.click()
-    let retitled = app.menuBars.menuItems["Undo Typing"]
-    XCTAssertTrue(waitUntilHittable(retitled), "the field's edit did not retitle Undo")
-    XCTAssertTrue(retitled.isEnabled)
+    let undoItem = app.menuBars.menuItems["undo:"]
+    XCTAssertTrue(waitUntilHittable(undoItem), "the Edit menu never showed Undo")
     app.typeKey(.escape, modifierFlags: [])
-
-    // A key pressed while the menu is still closing goes to the menu, not the window.
-    XCTAssertTrue(pollUntil(timeout: 5) { !retitled.isHittable }, "the Edit menu never closed")
-
-    app.typeKey("u", modifierFlags: remapped)
-
-    continueAfterFailure = true
-    XCTExpectFailure(
-      "Edit > Undo is retitled while a field is edited, so an App Shortcuts remap of Undo stops "
-        + "matching. See spec/bugs/20261128-undo-remap-stops-matching-while-retitled.md"
-    ) {
-      XCTAssertTrue(
-        waitFor(field, timeout: 5) { $0.isEmpty },
-        "the remapped key did not undo while the item read Undo Typing")
-    }
-    continueAfterFailure = false
-
-    if !(waitFor(field, timeout: 1) { $0.isEmpty }) {
-      edit.click()
-      XCTAssertTrue(waitUntilHittable(retitled), "the edit no longer reads Undo Typing")
-      retitled.click()
-      XCTAssertTrue(waitFor(field, timeout: 5) { $0.isEmpty }, "Edit > Undo Typing did not undo")
-    }
-
-    edit.click()
-    let undo = app.menuBars.menuItems["Undo"]
-    XCTAssertTrue(waitUntilHittable(undo), "Undo did not return to its built title")
-    XCTAssertFalse(undo.isEnabled, "Undo is enabled with nothing to undo")
-    XCTAssertTrue(app.menuBars.menuItems["Redo Typing"].exists, "the undone edit has no redo")
-    app.typeKey(.escape, modifierFlags: [])
-    XCTAssertTrue(pollUntil(timeout: 5) { !undo.isHittable }, "the Edit menu never closed")
-
-    app.typeText("qqq")
-    XCTAssertTrue(waitFor(field, timeout: 5) { $0 == "qqq" })
+    XCTAssertTrue(pollUntil(timeout: 5) { !undoItem.isHittable }, "the Edit menu never closed")
 
     app.typeKey("u", modifierFlags: remapped)
     XCTAssertTrue(
       waitFor(field, timeout: 5) { $0.isEmpty },
-      "the remapped key did not undo while the item read Undo. \(focusReport(app))")
+      "the remapped key did not undo while the field held an edit. \(focusReport(app))")
+
+    app.typeKey("r", modifierFlags: remapped)
+    XCTAssertTrue(
+      waitFor(field, timeout: 5) { $0 == "zzz" },
+      "the remapped key did not redo the undone edit. \(focusReport(app))")
+
+    edit.click()
+    let undo = app.menuBars.menuItems["Undo"]
+    let redo = app.menuBars.menuItems["Redo"]
+    XCTAssertTrue(waitUntilHittable(undo), "Undo lost its built title")
+    XCTAssertTrue(undo.isEnabled, "Undo is disabled with an edit to undo")
+    XCTAssertTrue(redo.exists, "Redo lost its built title")
+    XCTAssertFalse(redo.isEnabled, "Redo is enabled with nothing to redo")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(pollUntil(timeout: 5) { !undo.isHittable }, "the Edit menu never closed")
   }
 
   /// Catches Cut, Copy, Paste, and Select All that work in the terminal but not in the launcher's
