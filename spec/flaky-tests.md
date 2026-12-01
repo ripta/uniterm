@@ -98,7 +98,8 @@ fixed ones.
 - Checked: it passed alone locally on #159's head, and it passed on the reruns of both PRs' failed jobs.
 - Suspected cause: not traced. The app does nothing at quit to make sure WebKit has written the cookie store. If WebKit
   writes the new cookie only after the app has exited, a real user who quits right after signing in loses the login.
-  That would make this a product bug, not a test flake.
+  That would make this a product bug, not a test flake. See
+  `spec/bugs/20261201-login-cookie-lost-on-quick-quit.md`.
 - Status: unresolved.
 
 ### `TextAsideLoadTests.testAReloadOfTheOldFileDuringAnAsideLoadNeitherDropsNorCommitsIt`
