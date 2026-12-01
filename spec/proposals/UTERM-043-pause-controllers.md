@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-21
-**Updated:** 2026-11-21
+**Updated:** 2026-11-30
 
 ## Dependencies
 
@@ -431,6 +431,9 @@ landed waits for it.
   post-result page, and code already in their pages keeps running
 - When UTERM-019 M6 has landed: the M1 typing test also has the suspended controller's synthesized input arrive only
   after resume
+- When UTERM-076 has landed: a stopped controller's menu bar icon greys out, following its observed state. Its
+  drop-down shows only uniterm's header, the stopped line, and Revoke, so none of the script's entries can be chosen.
+  The script's part returns when it runs again
 
 ## Decision Log
 
@@ -588,6 +591,8 @@ landed waits for it.
   resumed". A driver's first layout needs its pane's number, which the exec hello does not carry, so the real app
   cannot run one from a restored pane. The check now says the controller's second call does not land until it is
   resumed. A driver that opens panes can be checked once UTERM-064 gives the hello its pane identity.
+- 2026-11-30: At the user's direction, M2 gained a check for UTERM-076's menu bar icon and drop-down while a controller
+  is stopped. UTERM-076 lists this proposal under Impacts.
 
 ## References
 
