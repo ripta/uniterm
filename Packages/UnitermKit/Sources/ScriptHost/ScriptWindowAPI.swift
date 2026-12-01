@@ -5,6 +5,20 @@ import QuestionForm
 import ScriptWire
 import SourceAccess
 
+/// What a send answers. The reply goes to the script at once. The load settles later, when the
+/// viewer has loaded the file beside what it shows. It returns once the pane shows the file. It
+/// throws when the file did not load, and throws a cancellation when a later swap or a close took
+/// its place.
+public struct ScriptSend {
+  public var reply: ScriptValue
+  public var load: Task<Void, any Error>
+
+  public init(reply: ScriptValue, load: Task<Void, any Error>) {
+    self.reply = reply
+    self.load = load
+  }
+}
+
 /// Why a host function did not do what a script asked. The kind tells the script's mistake from a
 /// refusal. The text reaches the script as the message of a Janet error, so it never names a pane
 /// other than the one the script gave.
@@ -182,8 +196,9 @@ public protocol ScriptWindowAPI: AnyObject {
 
   /// Hands a file the app wrote to the applet of the target, which reads it like any file it
   /// opens. The host calls it right after `prepareSend`, with nothing suspended between them. The
-  /// answer names the pane and tab the content fills.
-  func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws -> ScriptValue
+  /// answer names the pane and tab the content fills, and carries the load that decides which
+  /// sent file the pane shows.
+  func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws -> ScriptSend
 
   /// Sends one applet command to a pane through the window's shared dispatch, and returns the
   /// applet's reply. The arguments are JSON text. The command waits its turn in the queue, and

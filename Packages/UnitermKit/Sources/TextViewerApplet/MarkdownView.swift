@@ -9,6 +9,20 @@ final class MarkdownWebView: WKWebView {
   /// WebKit's own find stays unused.
   var onFindAction: ((BuiltInFindAction) -> Void)?
 
+  /// True while the page renders a document nobody can see. It then stays out of the key-view
+  /// loop and never holds the keyboard, though it sits in the window and is not hidden.
+  var isStandby = false
+
+  override var acceptsFirstResponder: Bool { isStandby ? false : super.acceptsFirstResponder }
+
+  override var canBecomeKeyView: Bool { isStandby ? false : super.canBecomeKeyView }
+
+  /// WebKit takes the keyboard for a click on its own path, which `acceptsFirstResponder` does not
+  /// stop. Refusing here does.
+  override func becomeFirstResponder() -> Bool {
+    isStandby ? false : super.becomeFirstResponder()
+  }
+
   override func performTextFinderAction(_ sender: Any?) {
     guard let action = BuiltInFindAction(sender: sender) else { return }
 
@@ -118,6 +132,16 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate {
   var onFindAction: ((BuiltInFindAction) -> Void)? {
     get { webView.onFindAction }
     set { webView.onFindAction = newValue }
+  }
+
+  /// True while the view renders a document nobody can see yet. It takes no click and no drop, and
+  /// leaves the keyboard alone, since the page under it is the one the user is reading.
+  var isStandby = false {
+    didSet {
+      alphaValue = isStandby ? 0 : 1
+      webView.isStandby = isStandby
+      webView.setAccessibilityElement(!isStandby)
+    }
   }
 
   private(set) var anchor: MarkdownAnchor?
@@ -269,6 +293,10 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate {
 
   func focusPage() {
     window?.makeFirstResponder(webView)
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    isStandby ? nil : super.hitTest(point)
   }
 
   /// Tears the page down: the handler, the scripts, and any request still waiting.

@@ -49,10 +49,122 @@ final class HelperClientTests: XCTestCase {
     XCTAssertEqual(log.images.first.map { [$0.width, $0.height] }, [50, 25])
   }
 
+  /// Catches an aside open that takes the display source, or one whose decode needs the display
+  /// source swapped. The helper opens the new file beside the shown one, and decodes it as a still
+  /// without the shown source changing. The shown source still decodes in between.
+  func testAnAsideOpenAndDecodeLeaveTheShownSourceAlone() async throws {
+    let (client, log) = makeClient()
+    let shown = try XCTUnwrap(
+      client.open(try openedFile(ImageFixtures.png(width: 200, height: 100), in: folder)))
+
+    await expectEventually { log.opened != nil }
+
+    let aside = try XCTUnwrap(
+      client.open(
+        try openedFile(ImageFixtures.png(width: 80, height: 40), named: "b.png", in: folder),
+        role: .aside))
+
+    func asideInfo() -> SourceInfo? {
+      log.first { if case .asideOpened(let info) = $0 { return info } else { return nil } }
+    }
+
+    await expectEventually { asideInfo() != nil }
+
+    XCTAssertEqual(asideInfo()?.source, aside)
+    XCTAssertEqual(client.source?.source, shown, "the aside open took the display source")
+
+    let still = try XCTUnwrap(client.decode(maxPixel: 50, frame: 0, kind: .still))
+    let decoded = try XCTUnwrap(client.decodeAside(try XCTUnwrap(asideInfo()), maxPixel: 40))
+
+    XCTAssertNotEqual(still.id, decoded)
+
+    await expectEventually { log.images.count == 2 }
+
+    let sources = log.events.compactMap { event -> (DecodeRequest.Kind, UInt32)? in
+      if case .image(let request, let header, _) = event { return (request.kind, header.source) }
+
+      return nil
+    }
+
+    XCTAssertEqual(sources.map(\.0), [.still, .aside])
+    XCTAssertEqual(sources.map(\.1), [shown, aside])
+    XCTAssertEqual(client.source?.source, shown)
+    XCTAssertTrue(client.select(source: aside))
+  }
+
+  /// Catches an aside open that evicts the source the pane shows. The shown source is the oldest of
+  /// four when the aside opens, and it must still decode afterwards on both sides of the wire.
+  func testAnAsideOpenNeverEvictsTheShownSourceEvenWhenItIsTheOldest() async throws {
+    let (client, log) = makeClient()
+    let shown = try XCTUnwrap(
+      client.open(try openedFile(ImageFixtures.png(width: 200, height: 100), in: folder)))
+
+    await expectEventually { log.opened != nil }
+
+    for index in 2...ImageProtocol.retainedSources {
+      let file = try openedFile(ImageFixtures.png(), named: "p\(index).png", in: folder)
+
+      client.open(file, role: .prefetch)
+    }
+
+    func opened(_ match: (HelperEvent) -> Bool) -> Int { log.events.filter(match).count }
+
+    await expectEventually {
+      opened { if case .prefetchOpened = $0 { return true } else { return false } }
+        == ImageProtocol.retainedSources - 1
+    }
+
+    client.open(
+      try openedFile(ImageFixtures.png(width: 80, height: 40), named: "b.png", in: folder),
+      role: .aside)
+
+    await expectEventually {
+      opened { if case .asideOpened = $0 { return true } else { return false } } == 1
+    }
+
+    XCTAssertTrue(client.holds(source: shown), "the client forgot the shown source")
+
+    let request = try XCTUnwrap(client.decode(maxPixel: 50, frame: 0, kind: .still))
+
+    await expectEventually { log.images.contains { $0.request == request.id } }
+
+    let failed = log.events.contains {
+      if case .failed = $0 { return true } else { return false }
+    }
+
+    XCTAssertFalse(failed, "the helper dropped the shown source")
+  }
+
+  /// Catches an aside open that never reports its failure, which would leave a pane waiting. A file
+  /// the helper cannot open ends the aside open with its own event and the shown source stays.
+  func testAnAsideOpenOfAFileTheHelperRejectsReportsItsFailure() async throws {
+    let (client, log) = makeClient()
+    let shown = try XCTUnwrap(client.open(try openedFile(ImageFixtures.png(), in: folder)))
+
+    await expectEventually { log.opened != nil }
+
+    let bad = try openedFile(
+      Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + Data("garbage".utf8), named: "x.png",
+      in: folder)
+    let aside = try XCTUnwrap(client.open(bad, role: .aside))
+
+    func failure() -> UInt32? {
+      log.first {
+        if case .asideOpenFailed(let source, _, _) = $0 { return source } else { return nil }
+      }
+    }
+
+    await expectEventually { failure() != nil }
+
+    XCTAssertEqual(failure(), aside)
+    XCTAssertEqual(client.source?.source, shown)
+  }
+
   /// Catches a client that forgets which sources the helper still keeps. The helper drops the one
   /// decoded or opened longest ago, so selecting a source on the client side must not make it look
-  /// newer. After four sources are open and the first is selected, a fifth drops the first on both
-  /// sides.
+  /// newer. After four sources are open and the first is selected, a fifth shown source drops the
+  /// first on both sides. The fifth is a display open, since a prefetch or an aside open keeps the
+  /// source on screen.
   func testSelectingASourceDoesNotKeepItAliveOnlyOnTheClientSide() async throws {
     let (client, log) = makeClient()
     var ids: [UInt32] = []
@@ -71,12 +183,9 @@ final class HelperClientTests: XCTestCase {
     XCTAssertTrue(client.select(source: ids[0]))
 
     let fifth = try openedFile(ImageFixtures.png(), named: "f5.png", in: folder)
-    client.open(fifth, role: .prefetch)
+    client.open(fifth)
 
-    await expectEventually {
-      log.events.filter { if case .prefetchOpened = $0 { return true } else { return false } }.count
-        == ImageProtocol.retainedSources + 1
-    }
+    await expectEventually { log.opened != nil }
 
     XCTAssertFalse(client.select(source: ids[0]), "the helper dropped it, so the client must too")
     XCTAssertTrue(client.select(source: ids[1]))
@@ -120,8 +229,8 @@ final class HelperClientTests: XCTestCase {
       },
       "the decode is past the size cap")
 
-    client.open(try openedFile(ImageFixtures.png(), named: "f5.png", in: folder), role: .prefetch)
-    await expectEventually { opened() == ImageProtocol.retainedSources + 1 }
+    client.open(try openedFile(ImageFixtures.png(), named: "f5.png", in: folder))
+    await expectEventually { log.opened != nil }
 
     XCTAssertFalse(client.select(source: ids[0]), "the refusal did not touch it, so it went first")
     XCTAssertTrue(client.select(source: ids[1]))

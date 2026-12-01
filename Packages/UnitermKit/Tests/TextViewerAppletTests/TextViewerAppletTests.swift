@@ -274,7 +274,7 @@ final class TextViewerAppletTests: XCTestCase {
     XCTAssertTrue(opened)
     XCTAssertEqual(applet.content.body, .pdf)
 
-    await applet.replaceSource(withChosen: bad).value
+    await applet.replaceSource(withDropped: bad).value
     _ = await Harness.settled(applet)
 
     XCTAssertEqual(applet.content.body, .pdf)

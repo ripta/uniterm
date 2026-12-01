@@ -42,6 +42,35 @@ final class SchedulerAndBudgetTests: XCTestCase {
     XCTAssertEqual(scheduler.pending, request(3))
   }
 
+  /// Catches an aside decode that a pane zoomed past fit never gets, or one that displaces the
+  /// pane's own waiting decode. It takes the idle slot, waits only in an empty slot or in place of a
+  /// prefetch, and every other request replaces it.
+  func testAnAsideDecodeTakesTheIdleSlotAndNeverDisplacesAWaitingDecode() {
+    var scheduler = RequestScheduler()
+
+    scheduler.isZoomedPastFit = true
+
+    XCTAssertEqual(scheduler.submit(request(1, .aside)), request(1, .aside))
+    XCTAssertEqual(scheduler.finish(), nil)
+
+    _ = scheduler.submit(request(2))
+    XCTAssertNil(scheduler.submit(request(3, .prefetch)), "zoomed past fit, so no prefetch")
+    XCTAssertNil(scheduler.submit(request(4, .aside)))
+    XCTAssertEqual(scheduler.pending, request(4, .aside), "the empty slot takes it")
+
+    XCTAssertNil(scheduler.submit(request(5)), "a still replaces a waiting aside decode")
+    XCTAssertEqual(scheduler.pending, request(5))
+    XCTAssertNil(scheduler.submit(request(6, .aside)), "a waiting still is not displaced")
+    XCTAssertEqual(scheduler.pending, request(5))
+
+    scheduler.reset()
+    _ = scheduler.submit(request(7))
+    scheduler.isZoomedPastFit = false
+    XCTAssertNil(scheduler.submit(request(8, .prefetch)))
+    XCTAssertNil(scheduler.submit(request(9, .aside)))
+    XCTAssertEqual(scheduler.pending, request(9, .aside), "it replaces a waiting prefetch")
+  }
+
   /// Catches a prefetch that takes a slot a step needs. It takes the idle slot, waits behind a decode
   /// in flight when nothing else waits, and is dropped when another request already waits.
   func testAPrefetchTakesTheIdleSlotAndYieldsToEveryOtherRequest() {

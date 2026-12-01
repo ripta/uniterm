@@ -347,6 +347,50 @@ final class TextViewerView: NSView {
     ])
   }
 
+  /// Puts a Markdown page in the pane that renders a document the user cannot see yet. It sits
+  /// under every other view, in the window, and not hidden. A web view that is hidden is throttled,
+  /// and a render that waits on that would take longer than the page it replaces.
+  func installStandby(_ view: MarkdownView) {
+    view.isStandby = true
+    view.translatesAutoresizingMaskIntoConstraints = false
+    view.isHidden = false
+
+    bodyHost.addSubview(view, positioned: .below, relativeTo: nil)
+
+    NSLayoutConstraint.activate([
+      view.leadingAnchor.constraint(equalTo: bodyHost.leadingAnchor),
+      view.trailingAnchor.constraint(equalTo: bodyHost.trailingAnchor),
+      view.topAnchor.constraint(equalTo: bodyHost.topAnchor),
+      view.bottomAnchor.constraint(equalTo: bodyHost.bottomAnchor),
+    ])
+  }
+
+  /// Takes the standby page out and ends its web content process.
+  func removeStandby(_ view: MarkdownView) {
+    view.close()
+    view.removeFromSuperview()
+  }
+
+  /// Makes the standby page the pane's page. The page it replaces is closed. Returns true when
+  /// that page held the keyboard, which the caller gives to the new page once it shows.
+  func promote(standby view: MarkdownView) -> Bool {
+    let old = markdownView
+    let held = (window?.firstResponder as? NSView).flatMap { holder in
+      old.map { holder.isDescendant(of: $0) }
+    }
+
+    view.removeFromSuperview()
+    view.isStandby = false
+    install(markdown: view)
+
+    if old !== view {
+      old?.close()
+      old?.removeFromSuperview()
+    }
+
+    return held ?? false
+  }
+
   func focusBody() {
     focusWanted = false
 

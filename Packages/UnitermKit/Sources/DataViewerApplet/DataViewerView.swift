@@ -25,6 +25,13 @@ struct SheetDisplay: Equatable {
   var selected: String?
 }
 
+/// What a table on screen carries beside its session: where the user scrolled, and the widths the
+/// user set by hand. A pane that swaps back to a table it covered puts them back.
+struct TableViewState {
+  var scroll: NSPoint
+  var widths: [Int: CGFloat]
+}
+
 /// A nested cell that the user asked to open: its compact JSON text, a title for it, and where the
 /// cell sits.
 struct NestedRequest {
@@ -61,7 +68,8 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
   /// Gets the dropped files. Returns false to refuse them.
   var onDrop: (([URL]) -> Bool)?
 
-  private weak var session: TableSession?
+  private(set) weak var session: TableSession?
+  private var pendingState: TableViewState?
   private let isNested: Bool
   let filterField = FilterField()
   let filterCaption = makeCaption(
@@ -294,6 +302,62 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     return ViewCapture.image(of: scrollView, scale: scale)
   }
 
+  /// Shows another session's table. The columns, the scroll, and the widths the user set belong to
+  /// the table that leaves, so they come back with it. Returns that state. The next `show` fills the
+  /// new table, and puts `state` back when it is given.
+  func use(_ next: TableSession, restoring state: TableViewState? = nil) -> TableViewState {
+    let leaving = TableViewState(
+      scroll: scrollView.contentView.bounds.origin,
+      widths: Dictionary(
+        uniqueKeysWithValues: userSizedColumns.compactMap { index in
+          index < tableView.tableColumns.count
+            ? (index, tableView.tableColumns[index].width) : nil
+        }))
+
+    session = next
+    pendingState = state
+
+    for column in tableView.tableColumns {
+      tableView.removeTableColumn(column)
+    }
+
+    identities = []
+    columnWindow = nil
+    userSizedColumns = []
+    columnsSizedWithoutRows = []
+    scrollView.contentView.scroll(to: NSPoint(x: 0, y: -scrollView.contentInsets.top))
+    scrollView.reflectScrolledClipView(scrollView.contentView)
+
+    return leaving
+  }
+
+  /// Puts back what `use` was asked to restore, once the table has all its columns. The widths come
+  /// first, since they move the scroll's limits.
+  private func applyPendingState() {
+    guard let state = pendingState, !isAddingColumns else { return }
+
+    pendingState = nil
+
+    let tableColumns = tableView.tableColumns
+
+    settingWidths = true
+
+    for (index, width) in state.widths where index < tableColumns.count {
+      tableColumns[index].width = width
+      userSizedColumns.insert(index)
+    }
+
+    settingWidths = false
+
+    scrollView.layoutSubtreeIfNeeded()
+
+    let clip = scrollView.contentView
+    let target = clip.constrainBoundsRect(NSRect(origin: state.scroll, size: clip.bounds.size))
+
+    clip.scroll(to: target.origin)
+    scrollView.reflectScrolledClipView(clip)
+  }
+
   /// Puts the keyboard where the body is: the table, or the pane when a message stands in for it.
   func focusBody() {
     window?.makeFirstResponder(body == .table ? tableView : self)
@@ -389,6 +453,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     syncColumns()
     updateIndicators(sort: sort)
     tableView.reloadData()
+    applyPendingState()
     updateEdgeJumps()
   }
 
@@ -629,6 +694,7 @@ final class DataViewerView: NSView, NSTableViewDataSource, NSTableViewDelegate,
     let before = identities.count
     addColumnBatch()
     updateIndicators(sort: sort)
+    applyPendingState()
 
     var rows = IndexSet()
     tableView.enumerateAvailableRowViews { _, row in rows.insert(row) }

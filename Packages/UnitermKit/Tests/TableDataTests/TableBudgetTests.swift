@@ -67,3 +67,58 @@ final class TableBudgetTests: XCTestCase {
     XCTAssertEqual(budget.makeLease().reserve(1), .granted)
   }
 }
+
+/// A pane that loads a file beside the table it shows holds two leases, budgeted as one pane.
+final class TablePairedLeaseTests: XCTestCase {
+  /// Catches a new file that is cut short by the table it replaces. A table of 900 beside a file of
+  /// 800 reaches every byte of it, since neither lease counts the other's bytes. A lease of another
+  /// pane counts both, so it gets nothing past its floor.
+  func testPairedLeasesDoNotCountEachOthersBytes() {
+    let budget = TableBudget(limit: 1_000, floor: 10)
+    let old = budget.makeLease()
+    let new = budget.makeLease(pairedWith: old)
+    let other = budget.makeLease()
+
+    XCTAssertEqual(old.reserve(900), .granted)
+    XCTAssertEqual(new.reserve(800), .granted)
+    XCTAssertEqual(budget.used, 1_700)
+
+    XCTAssertEqual(new.reserve(200), .granted)
+    XCTAssertEqual(new.reserve(1), .overBudget)
+    XCTAssertEqual(other.reserve(10), .granted)
+    XCTAssertEqual(other.reserve(1), .overBudget)
+  }
+
+  /// Catches an old table that is still loading and gets cut short by the file beside it. Both
+  /// leases keep reserving up to the limit, and the old lease is refused only at its own limit.
+  func testATableStillLoadingIsNotCutShortByTheFileBesideIt() {
+    let budget = TableBudget(limit: 1_000, floor: 10)
+    let old = budget.makeLease()
+    let new = budget.makeLease(pairedWith: old)
+
+    XCTAssertEqual(old.reserve(600), .granted)
+    XCTAssertEqual(new.reserve(600), .granted)
+    XCTAssertEqual(old.reserve(400), .granted)
+    XCTAssertEqual(old.reserve(1), .overBudget)
+  }
+
+  /// Catches a pairing that outlives the lease, which would let a later lease dodge the limit. A
+  /// released lease gives its bytes back and leaves the pair, and a lease made beside the survivor
+  /// pairs with it alone.
+  func testAReleasedLeaseLeavesItsPair() {
+    let budget = TableBudget(limit: 1_000, floor: 0)
+    let old = budget.makeLease()
+    let new = budget.makeLease(pairedWith: old)
+
+    XCTAssertEqual(old.reserve(900), .granted)
+    old.release()
+    XCTAssertEqual(budget.used, 0)
+
+    let next = budget.makeLease(pairedWith: new)
+    XCTAssertEqual(new.reserve(900), .granted)
+    XCTAssertEqual(next.reserve(900), .granted)
+
+    let stranger = budget.makeLease()
+    XCTAssertEqual(stranger.reserve(1), .overBudget)
+  }
+}

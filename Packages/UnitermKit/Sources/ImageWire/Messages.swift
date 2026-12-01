@@ -13,8 +13,9 @@ public enum ImageProtocol {
     "The image decoder and uniterm come from different versions. Relaunch uniterm."
 
   /// How many opened sources a helper keeps. Opening one past the limit drops the one decoded from
-  /// longest ago. A pane holds the image on screen, the one it left, and the next one, so a source
-  /// it still needs is not dropped. A decode of a dropped source reports a stale source.
+  /// longest ago, except the source the open names to keep. A pane holds the image on screen, the
+  /// one it left, and the next one, so a source it still needs is not dropped. A decode of a
+  /// dropped source reports a stale source.
   public static let retainedSources = 4
 
   /// The largest body a message other than an image may carry.
@@ -43,8 +44,10 @@ public enum FailureKind: UInt8, Sendable, Equatable {
 public enum AppMessage: Equatable, Sendable {
   case hello(version: UInt16)
 
-  /// A new source. The file's descriptor travels beside this message in the same send.
-  case open(source: UInt32)
+  /// A new source. The file's descriptor travels beside this message in the same send. When the
+  /// helper is at its limit, it drops the source used longest ago other than `keeping`. A
+  /// `keeping` of zero names none, and the source being opened is never dropped by its own open.
+  case open(source: UInt32, keeping: UInt32)
 
   /// Decode `frame` of `source` so the longer side is at most `maxPixel` pixels. A value of zero
   /// asks for the native size.
@@ -78,7 +81,9 @@ public enum AppMessage: Equatable, Sendable {
 
     switch self {
     case .hello(let version): body.put(version)
-    case .open(let source): body.put(source)
+    case .open(let source, let keeping):
+      body.put(source)
+      body.put(keeping)
 
     case .decode(let request, let source, let maxPixel, let frame):
       body.put(request)
@@ -110,7 +115,7 @@ public enum AppMessage: Equatable, Sendable {
 
     switch type {
     case 1: message = .hello(version: try reader.u16())
-    case 2: message = .open(source: try reader.u32())
+    case 2: message = .open(source: try reader.u32(), keeping: try reader.u32())
 
     case 3:
       message = .decode(

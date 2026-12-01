@@ -62,10 +62,18 @@ final class ImageViewerRemote {
 
   /// Makes a handle. The caller checked `hasRoom` before it changed anything. A newer command
   /// replaces the running ones of its group, so the table never fills with handles that cannot end.
-  func begin(_ kind: ImageHandleTable.Kind, wanted: String? = nil) -> Int? {
-    supersede(navigation: kind.isNavigation)
+  ///
+  /// A held handle belongs to a file that loads beside the one on screen. It replaces nothing until
+  /// `release`, since a failed load must leave the commands waiting on the image still on screen.
+  func begin(_ kind: ImageHandleTable.Kind, wanted: String? = nil, held: Bool = false) -> Int? {
+    if !held { supersede(navigation: kind.isNavigation) }
 
-    return table.open(kind, wanted: wanted)
+    return table.open(kind, wanted: wanted, held: held)
+  }
+
+  /// A held handle's file has committed, so the handle follows what the pane shows.
+  func release(_ id: Int) {
+    table.release(id)
   }
 
   /// Ends a handle and answers every wait on it.
@@ -80,7 +88,7 @@ final class ImageViewerRemote {
 
   /// Ends the running handles of one group as superseded.
   func supersede(navigation: Bool) {
-    for entry in table.running where entry.kind.isNavigation == navigation {
+    for entry in table.running where entry.kind.isNavigation == navigation && !entry.isHeld {
       settle(entry.id, .superseded)
     }
   }

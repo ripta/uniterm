@@ -10,10 +10,13 @@ import ScriptWire
 /// process started, so a second instance never removes what the first still shows, and a reused
 /// process ID never keeps a dead instance's folder.
 ///
-/// The host removes a file when its pane takes another one or closes, and gives the bytes back to
-/// the budget. A launch removes the folders of instances that are gone. A file for a pane that the
-/// user changed, with no script involved, stays until a script next sends to that pane or the app
-/// quits and relaunches.
+/// A pane may read more than one file at a time. It reads the last file whose load committed. A
+/// viewer that loads aside is still loading the files sent after it, and goes back to what it
+/// showed when one fails. So the host removes a file only when the pane no longer needs it: when a
+/// later file commits over it, when its own load fails or is superseded, or when the pane closes.
+/// It gives the bytes back to the budget then, once per file. A launch removes the folders of
+/// instances that are gone. A file for a pane that the user changed, with no script involved,
+/// stays until a script next sends to that pane or the app quits and relaunches.
 public final class ScriptSentContent: @unchecked Sendable {
   /// The most bytes an instance holds before it refuses more.
   public static let defaultBudget = 256 * 1024 * 1024
@@ -113,6 +116,14 @@ public final class ScriptSentContent: @unchecked Sendable {
   public func discard(_ file: URL, size: Int) {
     try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
     release(size)
+  }
+
+  /// The bytes of every file written and not yet discarded.
+  var heldBytes: Int {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return held
   }
 
   private func reserve(_ bytes: Int) throws {

@@ -177,10 +177,10 @@ today moves to the commit: the data viewer's session close, the text viewer's un
 mark of a program's sent file, the
 image viewer's cleared image, and the map's forgotten document and removed pins. (autonomous)
 
-- Text viewer: a PDF or a helper-decoded document commits when its read or decode finishes, through the reload path's
-  kept render. Markdown commits when the page reports it rendered. When the pane already shows Markdown, the aside load
-  renders into a second Markdown view, and the old view closes at the commit. The pane's one Markdown view cannot hold
-  the old page, since it starts loading the new one at once.
+- Text viewer: a PDF or a helper-decoded document commits when its read or decode finishes, and the old render stays on
+  screen until then. Markdown commits when the page reports it rendered. When the pane already shows Markdown, the
+  aside load renders into a second Markdown view, and the old view closes at the commit. The pane's one Markdown view
+  cannot hold the old page, since it starts loading the new one at once. Amended 2026-11-29; see Decision Log.
 - Image viewer: the helper opens the new source beside the shown one, and the decode runs at display priority. A single
   file commits at its first decoded frame. A folder commits once its scan finds a first image. A folder with no images
   is its failure. A damaged first member then shows its own failure inside the committed folder, as today.
@@ -299,16 +299,17 @@ None. Every question is settled.
 
 ### M1: The chosen swap waits for the load, and the map loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `replaceSource(withChosen:)` awaits the viewer's aside load and posts the warning when it throws. A later choice
   supersedes an earlier one, which says nothing
 - A viewer that does not load aside yet keeps today's check before its replace, so the image, text, and data viewers
-  behave as today until their own milestones
+  behave as today until their own milestones. M4 converted the last one, so no viewer keeps a check now
 - A program's `send`, `show`, and `show-markdown` supersede a chosen swap still waiting, and stay synchronous. In a
   viewer that loads aside, a failed `send` leaves the last file whose load ended
 - A `send` into a viewer that does not load aside yet replaces at once, as today, until that viewer's milestone. The
-  pane's earlier sent file is freed right after that replace, as today
+  pane's earlier sent file is freed right after that replace, as today. M4 removed this state, since every viewer
+  loads a send aside
 - `replaceSource(withSent:)` returns its aside load's task at once, and `send` still answers `null` at once. The script
   host awaits the task off the reply path. A return frees the pane's earlier sent file. A throw or a cancel frees the
   new file
@@ -326,14 +327,45 @@ None. Every question is settled.
 - A map file that fails to read or parse keeps the old document, its pins, its edits, and its undo history. The disk
   checker does not drop the aside load
 - A chosen map file is read once, since the map's check no longer runs
-- A test per path opens a good map file, swaps in one that changes on disk between today's check and the load so the
-  load fails, and checks the old document, the description, and the warning. It fails on today's code
+- A test per path opens a good map file, swaps in one that fails to read or parse, and checks the old document, its
+  pins, its edits, its undo history, the description, and the warning. Another test serves a file whose second read
+  would fail, and checks that the description never names a file the pane does not show. That test fails on today's
+  code, since the map's check and its load read the file twice. Amended 2026-11-29; see Decision Log.
 - A test sends a good map file, then sends one that fails to parse, and checks the old document, the description, the
   warning, and that the first sent file is still on disk. It fails on today's code
 
+**As built:**
+
+The shared contract is an aside load. A viewer that loads aside starts the load for a file and returns its task. The
+task returns at the commit point, throws why the file did not load, and throws a cancellation when a later load or a
+close supersedes it. A viewer that did not load aside answered nothing, and the chosen swap kept today's check before
+its replace until M4 converted the last viewer. The chosen swap is `async throws`, as the user decided. It awaits the
+task, throws the load's failure, and throws a cancellation when a later choice or a cancelled caller took its place. The
+pane's Open posts the warning from the thrown error, and a drop posts it through a sibling that starts the same swap, so
+each failure warns once. A send returns the same task, wrapped so that the warning posts once, from the pane's side, and
+only when the load was not superseded. A send into a map with unsaved edits asks the same discard question a replace
+always asked, and a declined question is a cancel that posts nothing. A send, a `show`, and a `show-markdown` cancel a
+chosen swap still waiting for its start directory. The image viewer's `show` has no test of that cancel.
+
+The script host keeps, for each pane, the file the pane shows and each file still loading. A return from a load frees the
+shown file and promotes the new one. A throw or a cancel frees the new one. A viewer that replaces at once frees the
+earlier file as before. A file is removed once, since the table entry is taken out before it is freed, and a settle for
+a file the host no longer holds changes nothing. A closed pane frees both kinds.
+
+The map reads and parses off the main thread through a seam the tests replace. It asks the discard question after the
+parse, reads whether the pane has edits then, and drops the answer when a later choice came first. It keeps the old
+document, pins, edits, and undo history until the commit, and a failure changes nothing. Its disk checker and its own
+load generation are separate, so a reload of the old file never drops the aside load. The aside load shows "Opening
+<file>" in the status bar until the commit or the failure. The map's own check is gone. The shared default did nothing
+until M4 removed it. A pane with no file to keep, such as a new pane from the router, still loads in place and shows its
+failure. The map's Clear File Pins supersedes an aside load, which is a guess. See the Decision Log.
+
+The map's check and its load shared one reader, so no file fails only at the load. The test the text first asked for
+cannot pass on the new code. See the Decision Log. UI tests for the coordinator: FileOpenUITests and MapViewerUITests.
+
 ### M2: The image viewer loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The helper opens the new source beside the shown one, at display priority, so a zoomed pane still decodes it. The
   shown source is never evicted for it
@@ -355,11 +387,46 @@ None. Every question is settled.
 - A test sends a good image, then sends a damaged one, and checks the old image, the description, the warning, and that
   the first sent file is still on disk. It fails on today's code
 
+**As built:**
+
+The image viewer adopts the aside load. A file the user chooses, a drop, a script's send, and a program's `show` all
+start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new pane, a restore, and a
+retry. The aside load finds and opens the file off the main thread, as the in-place load does. Nothing on screen, in the
+description, or in a pending command changes until the commit. The image viewer's own check is gone, so each chosen file
+is read once. The shared default for `checkSource` stayed until M4 converted the data viewer and removed it.
+
+A single file commits at its first decoded frame. The helper opens it under a new aside role beside the shown source and
+decodes it at fit size under a new decode kind. The scheduler treats that kind like a still, so a zoomed pane decodes it,
+but it takes the waiting slot only when empty or holding a prefetch. The pane's own requests replace a waiting one, and
+the client reports that so the pane asks again once the helper answers something. The decoded bitmap becomes the shown
+image in the same turn it arrives, through the path a step to a held image uses. A folder commits at the first image its
+scan lists, in the first batch's order, and its first member then decodes and shows through the usual load. A folder
+with no images fails.
+
+The open message names a source to keep. The helper, when over its limit, drops the oldest source other than that one,
+and the client mirrors the same rule, so the two stay in step. A prefetch or an aside open names the shown source. A
+display open names none. The wire stays at version 0 and changed in place.
+
+A helper that crashes, stalls, or overruns its time bound ends the aside load only, with the helper's own reason, and
+the shown bitmap stays. The pane then opens the shown image in the helper again, so a zoom tile, a resize, or an
+animation frame can ask for pixels. A loss that also cost the shown image's own request takes the old path. An aside
+load whose source the helper no longer holds fails at the next helper answer. A load that waits on the helper gets twice
+the decode bound, and fails as past the limit when the bound passes. The "Opening <file>" segment shows until the commit
+or the failure.
+
+A program's `show` keeps its handle held until the commit. A held handle is skipped when the pane settles waits on the
+image on screen, when a step or a failure settles navigation handles, and when a newer command supersedes the running
+ones. The commit releases it and supersedes the rest. A failure fails only the held handle, against the failed file's
+own path for redaction. A second `show` or a chosen swap that supersedes the aside load settles the first handle as
+superseded at once. A failed `show` also posts the warning a drop posts, unless a later load superseded it first. That
+warning is a guess. See the Decision Log. UI tests for the coordinator: ImageViewerUITests and FileOpenUITests.
+
 ### M3: The text viewer loads aside
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A PDF or a helper-decoded document commits when its read or decode finishes, through the reload path's kept render
+- A PDF or a helper-decoded document commits when its read or decode finishes, and the old render stays on screen until
+  then. Amended 2026-11-29; see Decision Log.
 - Markdown over Markdown renders into a second Markdown view, which takes over when the page reports it rendered. The
   old view closes then. A render that fails keeps the old page
 - A failed chosen open posts a warning that names the chosen file, not the reload notice. Inline content the pane
@@ -375,16 +442,59 @@ None. Every question is settled.
 - A failed chosen open never reports a program's pending `wait` as superseded while that program's content stays on
   screen
 - A test per format opens a good file, swaps in one that fails in the full load, and checks the old content, the
-  description, and the warning. RTF and Word use a file the helper rejects. PDF uses a file that changes between
-  today's check and the load. Markdown uses an injected render failure. Each fails on today's code
+  description, and the warning. RTF and Word use a file the helper rejects. PDF sends a file that cannot be parsed,
+  since a sent file had no check to pass. Markdown uses an injected render failure. Each fails on today's code.
+  Amended 2026-11-29; see Decision Log.
 - Whether the pane shows a program's sent file changes only at the commit, so a failed open never changes how the kept
   page resolves its images
 - A test sends a good Markdown file, then sends one whose render fails, and checks the old page, the description, the
   warning, and that the first sent file is still on disk. It fails on today's code
 
+**As built:**
+
+The text viewer adopts the aside load. A file the user chooses, a drop, a file a program sends, and a program's
+`show-markdown` all start one, and a later one supersedes the earlier. The pane's own in-place load stays for a new
+pane, a restore, a reload, and a file-watch change. The text viewer's own check is gone, so each chosen file is read
+once. The shared default for `checkSource` stayed until M4 converted the data viewer and removed it.
+
+Nothing on screen, in the description, or in a pending command changes until the commit. A file loads off the main
+thread the way the in-place load does, under its own watch on the new file. The watch starts before the read, and a
+change it sees before the commit applies once the pane shows the file. A PDF commits once it is parsed. An RTF or Word
+file commits once the helper's reply is decoded, under a helper of its own that a supersede or a close ends. Markdown
+renders in a standby page. The pane keeps that page below every other view, in the window and not hidden, with no
+opacity and no hit testing. It refuses the keyboard and stays out of the key-view loop, so Tab never lands on it. A
+test proves it is not hidden and not under a hidden view, the half of WebKit's visibility the pane controls. The other
+half is the window's occlusion. A package test run in a session whose window is not on screen cannot prove that a page
+reports `visibilityState` visible, since every page reports hidden there. That test compares the standby with a shown
+page and skips when the shown one is hidden. In a session with a screen it asserts visible. The page commits when it
+reports it rendered, and then replaces the pane's page, which closes. The new page takes the keyboard when the old page
+held it, and not when the user had moved to another control. A render that does not report within 60 seconds fails the
+load with a message that the page took longer than uniterm allows, under the render-failed code. The bound is a
+property that tests shorten. A page that reports a failure, or whose web
+content process ends, fails the load and goes. A run of loads reuses one standby page. It closes when the load that
+used it fails, when a file of another format commits, and when the pane closes. A page that renders a document no
+longer wanted is told apart by the generation it names.
+
+The commit does what a replace cleared before. It saves the new description, ends the old file's watch and link
+questions, takes the new watch, and supersedes the program waits on loads of the file that goes. Whether the pane shows
+a program's sent file moves at the commit too, so a failed send never changes how the kept page finds its images. A
+reload or a file-watch change on the old file runs in place beside the aside load and neither drops nor commits it.
+Inline content the pane showed keeps its text for Reload until a commit replaces it. The status bar reads "Opening
+<file>" while a file loads aside, and a scroll or a find is busy while any aside load runs.
+
+A program's `show-markdown` answers at once with a handle that stays held until its page commits. A held handle is not
+the pane's running load, so a reload, a file-watch change, or a commit of a file never settles it. A failed render
+fails only that handle, and its reply is never redacted by the scope of the file the pane keeps, since the content is
+the caller's own. A later load supersedes the held handle at once. A failed `show-markdown` also posts a warning, which
+is a guess. See the Decision Log. A sent file's load returns its task to the script host as M1 built it, wrapped so
+that its failure warns once.
+
+The page's own failure message stands in for a render that fails in tests, since the page's script throws only on a
+document it cannot fetch. UI tests for the coordinator: TextViewerUITests and FileOpenUITests.
+
 ### M4: The data viewer loads aside, and the checks are removed
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The new file loads into a second table session with its own lease. The view shows it at its first rows and streams
   the rest, and the old session stays in memory until the load ends
@@ -409,6 +519,51 @@ None. Every question is settled.
 - `checkSource`, `TableLoader.probe`, and the extra current-swap check are gone, and each chosen file is read once
 - The `SourceReplacing` doc comments describe the aside load for every replace, `replaceSource(withSent:)` included.
   UTERM-015 M3's contract text needs no change
+
+**As built:**
+
+The data viewer adopts the aside load. A file the user chooses, a drop, and a file a program sends all start one, and a
+later one supersedes the earlier. The pane's own in-place load stays for a new pane, a restore, and a retry, and it
+supersedes an aside load first. The aside load finds the file off the main thread, then reads it into a second table
+session, which the pane pairs with its own. The old session stays loaded and untouched until the load ends.
+
+The new table takes the screen at its first rows, or at once when the load ends before any snapshot reached the pane.
+From then on the title, the pane listing, the read-scope source, and the current directory follow the new file, and a
+sort, filter, find, or sheet the user picks applies to the new table. The saved description stays on the old file with
+the old session's sort, filter, and sheet. The "Opening <file>" segment shows until the new table takes the screen. A
+load that ends completed, or stopped early with rows, commits. The old session closes, and the description takes the new
+file, its bookmark, its start directory, and its sheet. A load that fails, or stops with no rows, never commits. A stop
+with no rows never takes the screen, and it reads as a failure with the memory message.
+
+A failure after the new table showed puts the old table back. The view returns to the old session with its sort,
+filter, scroll position, and the column widths the user set, and nothing is read again. The notices already posted for
+the old table are kept, so none posts twice. The new session closes and gives its lease back. When the user had sorted
+or filtered the new table, the pane also warns that the rows of that file were dropped and names the file that is back.
+A second choice or a send while a table streams does the same swap back before it starts, so the streaming table leaves
+at once and the pane shows the last table whose load ended, or the table still loading when none ended. A failed choice
+or send then warns once, from the caller, as for the other viewers. A closing pane ends the load and releases both
+leases.
+
+The memory budget pairs the two leases. A lease paired with another does not count the other's bytes against the limit,
+and a session keeps its pairing when a sheet change or a close makes it a new lease. A file chosen beside a table near
+the limit reaches the rows a plain open reads, and a table still loading is not cut short by the file beside it. The
+peak can pass the limit by the outgoing table's bytes. The budget's doc comment states that bound. A session takes its
+file reader as a dependency, so a test holds a load at a chosen point.
+
+The checks are gone. The protocol's check call, its failure type, the data viewer's probe, and the extra current-swap
+check are removed, so each chosen file is read once, by the session that shows it. Every viewer now loads aside, so the
+protocol's aside call and its sent-file call answer a load, not an optional one, and the chosen swap has no fallback.
+A send always returns a load, so the script host has no branch for a send without one. The doc comments describe the
+aside load for every replace, a sent file included. The drop sibling stays, since every viewer's drop uses it. The
+chosen swap still asks whether a later choice took its place before it reports a failure, since a load that failed
+before the later choice started can otherwise warn for a choice that no longer stands.
+
+A table's popovers close when another table takes the screen from it, whether the new table takes it or a swap back
+returns it. A restored pane that has not started takes a choice as the latest choice. A start that arrives while the
+choice loads waits for it. The restore then runs only when the choice leaves the pane on its old file. A program that
+reads the pane through its read scope is told about the file on screen, so the pane's listing follows the new table at
+its first rows and the old one when it swaps back. Nothing grants read access from it. UI tests for the coordinator:
+DataViewerUITests and FileOpenUITests.
 
 ### M5: The user's check
 
@@ -511,6 +666,67 @@ None. Every question is settled.
   program's replace into a named tab. M2's budget for each file replaces the paired leases.
 - 2026-11-27: Accepted. No decision earns an ADR.
 - 2026-11-28: Scheduled as M1-M5 in queue.md.
+- 2026-11-29: M1 test text amended, as a run best guess. (autonomous) It said a test "swaps in one that changes on disk between
+  today's check and the load so the load fails" and "fails on today's code". The map's check and its load read the file
+  with one reader, so once the check is gone a file cannot fail only at the load, and the one test cannot be red before
+  and green after. Two tests replace it: a bad file keeps everything, and a file whose second read would fail never
+  leaves the description naming a file the pane does not show. The second, named
+  `testTheDescriptionNeverNamesAFileThePaneDoesNotShow`, is the one that fails on today's code. The first, named
+  `testAFailedFileKeepsTheDocumentThePinsTheEditsAndTheUndoHistory`, passes on today's code, since today's check
+  catches a bad file. It guards the new path.
+- 2026-11-29: M1 run best guesses. The map's Clear File Pins supersedes an aside load, since the user's later act wins.
+  A pane with no file to keep still loads in place through `replaceSource(with:)`, so its failure shows in the pane as
+  today. The shared `checkSource` gets a default that does nothing until M4 removes it. (autonomous)
+- 2026-11-29: M1 review. The chosen swap is `async throws`, as the user's decision in "Which callers keep the old
+  file" says. An earlier entry of this day recorded a task that never throws. It is removed. The pane's Open owns the
+  warning from the thrown error. A drop owns it through a sibling call that starts the same swap.
+
+- 2026-11-29: M2 review. The shown source is never evicted by an aside open. The open message names a source to keep,
+  the helper drops the oldest other one, and the client mirrors the rule. Before, a first build amended the check to
+  "The open never takes the shown source's place", which any open with a new ID satisfied. That amendment is reverted.
+  The wire is at version 0, so the message changed in place.
+- 2026-11-29: M3 check text amended, as a run best guess. (autonomous) It said "PDF uses a file that changes between
+  today's check and the load" and "through the reload path's kept render". The text viewer's check and its load read a
+  PDF with one reader, so once the check is gone no file can fail only at the load, and today's code has no window to
+  change a file in. The test now sends a PDF that cannot be parsed. A sent file had no check, so today's code replaces
+  the pane at once and the test fails there. A chosen PDF that cannot be parsed has a guard test. It passes on today's
+  code, since today's check reads it. The aside load is its own load and does not use the reload path's kept render, so
+  the check now says the old render stays on screen until the commit. The decision's matching text in "How each viewer
+  holds two loads" said the same, and now says the same as the check.
+- 2026-11-29: M3 review. The standby page first stood in the window with no refusal of the keyboard, and the commit left
+  the keyboard on the closed page. Both are fixed, and tests failed first: the keyboard stayed on the window after a
+  commit, and the standby took the keyboard through a direct focus and through Tab. The render was unbounded, and a
+  page that never reports left "Opening <file>", the busy answer, and a held handle up. It is bound now, and a test
+  with a page that never reports failed first. The standby's visibility is proven for the view hierarchy, which a
+  hidden standby failed. It is not proven for the page's own report in a session without a screen. No decision text
+  changes. A held handle follows the rule every text handle follows: a handle is the pane's, any caller the pane's
+  authority admits reads it, and redaction follows the reader's scope. A held handle's failures carry only fixed page
+  codes, never anything from a file, so no reader learns more.
+- 2026-11-29: M3 run best guesses. A failed `show-markdown` posts a warning on the status bar, as a failed `show` does,
+  since the old page stays and the user would otherwise see nothing. (autonomous, addition) The standby page sits
+  below the pane's other views with no opacity and no hit testing, and not hidden, so that it renders at a visible
+  page's pace. That pace is not measured. A pane with no document still loads
+  aside, and its failure is a status bar warning with the pane unchanged. (autonomous)
+- 2026-11-29: M2 run best guesses. A failed `show` posts the warning a drop posts, since the old image stays and the
+  user would otherwise see nothing. (autonomous, addition) A pane with no image still loads aside, so its failure is a
+  status bar warning and the pane stays empty. The aside decode takes a waiting slot only when it is empty or holds a
+  prefetch, so it never costs the pane its own resize or tile request. A load waiting on the helper ends at twice the
+  decode bound. (autonomous)
+
+- 2026-11-29: M4 run best guesses. A load that stops with no rows posts a warning and keeps the old table, as a failure
+  does, since the old table would otherwise stay with no word. (autonomous, addition) A swap back after the user sorted
+  or filtered the new table posts the dropped-rows warning for a failure and for a supersede alike, since both drop the
+  user's work. The protocol's aside and sent calls answer a load, not an optional one, once no viewer replaces at once.
+  (autonomous)
+- 2026-11-29: M4 review. A send always returns a load, so `ScriptSend.load` is not optional and the script host has no
+  branch for a send without one. Before, the entry above kept that branch for tests that fake windows with no load. The
+  fake now answers a load that has already returned. A start that arrives while a chosen file loads aside waits for it,
+  so the user's latest choice wins and the restore runs only if the choice fails. A table's popovers close when it
+  gives up the screen. A controller's read scope is checked against the file on screen, as the title and folder it is told
+  follow that file. (autonomous)
+- 2026-11-29: The queue row "UTERM-070 M1-M5" was split. M1-M4 are built and their row moved to history. M5 is the
+  user's own check in the running app, so it stays queued as "UTERM-070 M5" until the user reports it. The proposal
+  stays accepted until then. (autonomous, run best guess)
 
 ## References
 

@@ -133,6 +133,10 @@ public struct ImageHandleTable: Sendable, Equatable {
     public let wanted: String?
     public var outcome: ImageRemoteOutcome?
 
+    /// True while the file the command shows loads beside the one on screen. The image on screen
+    /// is not the command's, so nothing that settles on it settles a held handle.
+    public var isHeld = false
+
     public var isSettled: Bool { outcome != nil }
   }
 
@@ -149,7 +153,7 @@ public struct ImageHandleTable: Sendable, Equatable {
   }
 
   /// Makes a handle. Returns nil when the table is full of handles still running.
-  public mutating func open(_ kind: Kind, wanted: String? = nil) -> Int? {
+  public mutating func open(_ kind: Kind, wanted: String? = nil, held: Bool = false) -> Int? {
     if entries.count >= Self.capacity {
       guard let oldest = entries.firstIndex(where: { $0.isSettled }) else { return nil }
 
@@ -159,9 +163,16 @@ public struct ImageHandleTable: Sendable, Equatable {
     let id = nextID
 
     nextID += 1
-    entries.append(Entry(id: id, kind: kind, wanted: wanted, outcome: nil))
+    entries.append(Entry(id: id, kind: kind, wanted: wanted, outcome: nil, isHeld: held))
 
     return id
+  }
+
+  /// Lets a held handle settle on what the pane shows, as the file it waited for has committed.
+  public mutating func release(_ id: Int) {
+    guard let index = entries.firstIndex(where: { $0.id == id }) else { return }
+
+    entries[index].isHeld = false
   }
 
   public func entry(_ id: Int) -> Entry? {

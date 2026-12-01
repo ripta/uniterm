@@ -89,7 +89,7 @@ final class DataViewerAppletTests: XCTestCase {
     let first = await loaded(applet)
     XCTAssertTrue(first)
 
-    await applet.replaceSource(withChosen: bad).value
+    await applet.replaceSource(withDropped: bad).value
     _ = await eventually { applet.session.phase != .loading }
 
     XCTAssertEqual(applet.session.phase, .loaded)

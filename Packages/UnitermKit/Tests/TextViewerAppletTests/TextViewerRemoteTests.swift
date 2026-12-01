@@ -1,9 +1,9 @@
 import AppKit
-import AppletKit
 import DocumentTestSupport
 import SourceAccess
 import XCTest
 
+@testable import AppletKit
 @testable import TextViewerApplet
 @testable import TextViewerModel
 
@@ -233,6 +233,35 @@ final class TextViewerRemoteTests: XCTestCase {
   }
 
   // MARK: Showing
+
+  /// Catches a file the user chose that is still waiting for its start directory and then replaces
+  /// the Markdown a program showed. The show supersedes the waiting choice, so the pane keeps the
+  /// program's text and no file path.
+  func testShowMarkdownSupersedesAChosenFileStillWaiting() async throws {
+    let scratch = try Scratch(self)
+    let chosen = try scratch.write("chosen.md", Data("# Chosen\n".utf8))
+    let rig = RemoteRig(applet: Harness.applet(startDirectory: scratch.url.path))
+    let (stream, release) = AsyncStream<Void>.makeStream()
+
+    rig.applet.sourceSwap.startDirectory = { url in
+      for await _ in stream {}
+
+      return await SourceStartDirectory.resolving(url)
+    }
+
+    let swap = rig.applet.replaceSource(withDropped: chosen)
+
+    rig.send("show-markdown", .object(["text": .string("# Shown\n")]))
+    release.finish()
+    await swap.value
+
+    let shown = await Harness.eventually { rig.applet.record.inlineContent }
+
+    XCTAssertTrue(shown)
+    XCTAssertNil(rig.applet.record.path, "the chosen file replaced the program's text")
+
+    rig.applet.close()
+  }
 
   /// Catches a show that waits for the render before it answers, which ADR-11 forbids for a
   /// command with an effect, and a handle that does not end `loaded` once the page rendered.

@@ -581,20 +581,26 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   public func send(to target: ScriptTarget, file: URL, caller: ScriptCaller) throws
-    -> ScriptValue
+    -> ScriptSend
   {
     let sent = try sendTarget(target, caller: caller)
+    let load: AsideLoad
+
+    // A program's content wins over a choice the user made that is still waiting.
+    sent.source.sourceSwap.cancel()
 
     do {
-      try sent.source.replaceSource(
+      load = try sent.source.replaceSource(
         withSent: file, startDirectory: sent.applet.currentDirectory ?? NSHomeDirectory())
     } catch {
       throw ScriptCallError.failed(
         "the pane could not open the content: \(error.localizedDescription)")
     }
 
-    return ids(
-      sent.controller, pane: sent.pane, tab: sent.tab ?? sent.applet.publishedTabs.selected)
+    return ScriptSend(
+      reply: ids(
+        sent.controller, pane: sent.pane, tab: sent.tab ?? sent.applet.publishedTabs.selected),
+      load: load)
   }
 
   /// The pane's applet and the way it takes content. An applet that owns its input is refused

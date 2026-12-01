@@ -25,7 +25,7 @@ final class MessageCodecTests: XCTestCase {
   /// directions is covered, so a field added to one writer and not its reader fails here.
   func testEveryMessageRoundTrips() throws {
     let app: [AppMessage] = [
-      .hello(version: 1), .open(source: 7),
+      .hello(version: 1), .open(source: 7, keeping: 3),
       .decode(request: 9, source: 7, maxPixel: 2048, frame: 3), .ping(nonce: 0xDEAD_BEEF),
       .region(request: 4, source: 7, level: 4096, x: 512, y: 1024, width: 512, height: 300),
       .release(source: 7),

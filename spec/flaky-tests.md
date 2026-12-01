@@ -898,6 +898,26 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the typed command not reaching the shell.
 - Status: unresolved.
 
+### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
+
+- Seen: 2026-11-29, once each, in local scoped `FileOpenUITests` runs during the UTERM-070 M1 work-queue run.
+- Evidence: the Open With test failed at `FileOpenUITests.swift:554` with "Invalid parameter not satisfying: point.x
+  != INFINITY", clicking the File menu's "Open With…" item, so the menu never opened. The panel test failed at
+  `FileOpenUITests.swift:264`, "the rmdir never ran", and the runner restarted after the test timed out. No uniterm
+  crash report appeared.
+- Checked: the change under test touches no menu and no shell input. Both passed alone on the same tree.
+- Status: unresolved.
+
+### `ProcessReaperTests.testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper`
+
+- Seen: 2026-11-29, twice in full local `make test-package` runs during the UTERM-047 and UTERM-070 work-queue run.
+  Neither change touched the script host or its logging.
+- Evidence: three OSLog assertions at `ProcessReaperTests.swift:133-136` found no entry, such as "a kill by process ID
+  was not logged".
+- Checked: the test passes alone, three times out of three. Reading the log store under the full suite's load is the
+  suspect, not confirmed.
+- Status: unresolved.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`

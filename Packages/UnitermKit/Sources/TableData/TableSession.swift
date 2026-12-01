@@ -67,6 +67,19 @@ public final class TableSession {
 
   public var onChange: (() -> Void)?
 
+  /// Reads a source and reports what it finds, off the main thread. The session reads files
+  /// through `TableSession.readFile`. A test hands another to hold a load open at a chosen point.
+  public typealias Loader =
+    @Sendable (
+      TableSource, TableBudget.Lease, Int, @escaping @Sendable (LoadEvent) -> Void
+    ) async -> Void
+
+  public static let readFile: Loader = { source, lease, pageTarget, emit in
+    await TableLoader.load(source, lease: lease, pageTarget: pageTarget, emit: emit)
+  }
+
+  package var loader: Loader
+
   private let budget: TableBudget
   private let pageTarget: Int
   private var lease: TableBudget.Lease
@@ -92,10 +105,16 @@ public final class TableSession {
   /// The least time between two sorts or filters of a growing table.
   private static let evaluationInterval = Duration.milliseconds(250)
 
-  public init(budget: TableBudget = .shared, pageTarget: Int = TableLoader.defaultPageTarget) {
+  /// A session whose lease is budgeted as one pane with `other`'s, when `other` is given. A pane
+  /// that loads a file beside the table it shows pairs the two sessions. See `TableBudget`.
+  public init(
+    budget: TableBudget = .shared, pageTarget: Int = TableLoader.defaultPageTarget,
+    pairedWith other: TableSession? = nil, loader: @escaping Loader = TableSession.readFile
+  ) {
     self.budget = budget
     self.pageTarget = pageTarget
-    lease = budget.makeLease()
+    self.loader = loader
+    lease = budget.makeLease(pairedWith: other?.lease)
   }
 
   isolated deinit {
@@ -147,11 +166,11 @@ public final class TableSession {
     let lease = self.lease
     let target = pageTarget
     let started = generation
+    let read = loader
 
     loadTask = Task { [weak self] in
       let producer = Task {
-        await TableLoader.load(
-          source, lease: lease, pageTarget: target, emit: { continuation.yield($0) })
+        await read(source, lease, target, { continuation.yield($0) })
         continuation.finish()
       }
 
@@ -347,8 +366,10 @@ public final class TableSession {
     numericStarted = false
     numericColumns = IndexSet()
 
+    let next = budget.makeLease(pairedWith: lease)
+
     lease.release()
-    lease = budget.makeLease()
+    lease = next
 
     snapshot = .empty
     progress = LoadProgress()

@@ -5,10 +5,12 @@ import ImageViewerModel
 import ImageWire
 import os
 
-/// Why the pane opens a file: to show it, or to have it ready for the next step.
+/// Why the pane opens a file: to show it, to have it ready for the next step, or to decode it
+/// beside the one on screen before it takes its place.
 enum OpenRole: Equatable, Sendable {
   case display
   case prefetch
+  case aside
 }
 
 /// What the client tells the pane.
@@ -25,6 +27,16 @@ enum HelperEvent: Equatable, Sendable {
 
   /// The helper could not open a file the pane asked for ahead of time.
   case prefetchOpenFailed(UInt32, String)
+
+  /// The helper opened the file the pane loads beside the one it shows.
+  case asideOpened(SourceInfo)
+
+  /// The helper could not open the file the pane loads beside the one it shows.
+  case asideOpenFailed(UInt32, FailureKind, String)
+
+  /// An aside decode that was waiting for the helper was replaced before it was sent. The ID is
+  /// the request's.
+  case asideDropped(UInt32)
 
   /// A decoded image that matched its request. The pane builds the bitmap from the bytes.
   case image(DecodeRequest, ImageHeader, Data)
@@ -170,11 +182,11 @@ final class ImageHelperClient {
   }
 
   private func reportDropped(_ waiting: DecodeRequest?) {
-    guard let waiting, waiting.kind == .prefetch, scheduler.pending?.id != waiting.id,
-      scheduler.inFlight?.id != waiting.id
+    guard let waiting, waiting.kind == .prefetch || waiting.kind == .aside,
+      scheduler.pending?.id != waiting.id, scheduler.inFlight?.id != waiting.id
     else { return }
 
-    onEvent?(.prefetchDropped(waiting.id))
+    onEvent?(waiting.kind == .aside ? .asideDropped(waiting.id) : .prefetchDropped(waiting.id))
   }
 
   private var info: SourceInfo? { infos[displaySource] }
@@ -230,7 +242,8 @@ final class ImageHelperClient {
   }
 
   /// Opens `file` in the helper. A display open makes it the source the pane shows, and anything
-  /// the pane shows from an earlier source is stale. A prefetch open leaves the shown source alone.
+  /// the pane shows from an earlier source is stale. A prefetch or an aside open leaves the shown
+  /// source alone.
   /// Returns the source ID, or nil when the helper could not start or the descriptor could not go.
   @discardableResult
   func open(_ file: OpenedImageFile, role: OpenRole = .display) -> UInt32? {
@@ -240,16 +253,19 @@ final class ImageHelperClient {
 
     let id = sourceID
 
+    let keeping: UInt32 = role == .display ? 0 : displaySource
+
     if role == .display { displaySource = id }
 
     openingSources.append((id, role))
-    touch(id)
+    touch(id, keeping: keeping)
 
     if !liveness.isBusy { markBusy() }
 
     do {
       try withExtendedLifetime(file) {
-        try process.socket.send(AppMessage.open(source: id).frame(), descriptor: file.descriptor)
+        try process.socket.send(
+          AppMessage.open(source: id, keeping: keeping).frame(), descriptor: file.descriptor)
       }
     } catch {
       end(.crashed("The image decoder stopped answering."), lost: nil)
@@ -290,16 +306,49 @@ final class ImageHelperClient {
     return accepted ? request.id : nil
   }
 
-  private func touch(_ source: UInt32) {
+  /// Asks for the fit decode of the source an aside open made, at the priority of a still. Returns
+  /// nil when the scheduler does not take the request, as when a still is already waiting. The pane
+  /// asks again once the helper has answered something.
+  @discardableResult
+  func decodeAside(_ opened: SourceInfo, maxPixel: Int) -> UInt32? {
+    guard infos[opened.source] != nil, process != nil else { return nil }
+
+    requestCounter &+= 1
+
+    let request = DecodeRequest(
+      id: requestCounter, source: opened.source, maxPixel: maxPixel, frame: 0, kind: .aside)
+
+    if let toSend = submit(request) {
+      send(toSend)
+    }
+
+    let accepted = scheduler.inFlight?.id == request.id || scheduler.pending?.id == request.id
+
+    return accepted ? request.id : nil
+  }
+
+  /// Marks `source` as used last and forgets what the helper drops past its limit. The helper
+  /// drops the oldest source other than `keeping`, so this does too, and the two stay in step.
+  private func touch(_ source: UInt32, keeping: UInt32 = 0) {
     recentSources.removeAll { $0 == source }
     recentSources.append(source)
 
-    while recentSources.count > ImageProtocol.retainedSources, let oldest = recentSources.first {
-      recentSources.removeFirst()
+    while recentSources.count > ImageProtocol.retainedSources,
+      let oldest = recentSources.first(where: { $0 != keeping && $0 != source })
+    {
+      recentSources.removeAll { $0 == oldest }
       infos[oldest] = nil
       outputSpaces[oldest] = nil
     }
   }
+
+  /// True while the helper keeps `source`, as far as the client knows.
+  func holds(source: UInt32) -> Bool {
+    infos[source] != nil
+  }
+
+  /// The longest a decode may take before the helper is ended.
+  var timeBound: Duration { settings.timeBound }
 
   /// Asks for `frame` of the current source with the longer side at most `maxPixel`. Returns the
   /// request, or nil when the source is not open.
@@ -562,6 +611,9 @@ final class ImageHelperClient {
 
       case .prefetch:
         onEvent?(.prefetchOpened(opened))
+
+      case .aside:
+        onEvent?(.asideOpened(opened))
       }
 
     case .image(let header, let pixels):
@@ -600,6 +652,8 @@ final class ImageHelperClient {
           onEvent?(.failed(nil, kind, text))
         } else if failed.role == .prefetch {
           onEvent?(.prefetchOpenFailed(failed.id, text))
+        } else if failed.role == .aside {
+          onEvent?(.asideOpenFailed(failed.id, kind, text))
         }
 
         return

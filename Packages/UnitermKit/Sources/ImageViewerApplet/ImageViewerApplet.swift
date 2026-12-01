@@ -15,8 +15,10 @@ import UniformTypeIdentifiers
 /// descriptor to the pane's helper. The app never reads image bytes: the helper decodes in its own
 /// sandbox and sends pixels the app has checked.
 ///
-/// An open the user chooses, from the panel or a drop, asks `checkSource` first. A file that cannot
-/// be opened then leaves the pane's source alone.
+/// A file the user chooses, from the panel or a drop, or a program sends or shows, loads beside the
+/// image on screen. The pane swaps at the first decoded frame of a file, or when a folder's scan
+/// finds a first image. A file that fails to load leaves the pane's source alone. See
+/// `ImageViewerApplet+Aside`.
 ///
 /// The description holds the source's path and bookmark and the current image's name, never
 /// pixels. `describe()` reads memory only.
@@ -67,6 +69,17 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   var loadOrigin = LoadOrigin.user
   var loading: Task<Void, Never>?
   var loadGeneration = 0
+
+  /// The file loading beside the one on screen, and the load that waits for it. A later load
+  /// supersedes both. See `ImageViewerApplet+Aside`.
+  var aside: ImageAside?
+  var asideTask: AsideLoad?
+  var asideGeneration = 0
+
+  /// True from the moment the pane opens the shown image in the helper again, as after the helper
+  /// lost its source, until the helper answers. The answer replaces the source the image on
+  /// screen is bound to.
+  var reopeningShown = false
   var resizeCheck: Task<Void, Never>?
 
   private(set) var types = SupportedImageTypes()
@@ -308,24 +321,14 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   /// A playing slideshow or animation stops. Nothing here touches the disk, so a missing or
   /// unreadable source shows its message in the pane.
   public func replaceSource(with file: URL, startDirectory: String) throws {
+    supersedeAside()
+
     record = ImageViewerDescription(
       startDirectory: startDirectory, path: file.path, sort: record.sort)
     describesFromRecord = false
     restoreWaitsForStart = false
 
     begin(path: file.path, bookmark: nil, wanted: nil, origin: .user)
-  }
-
-  /// Finds and opens `file` the way a load does, and drops what it opened. A file that is not an
-  /// image, or cannot be read, fails here. The pane keeps its image and its saved path. A file
-  /// whose bytes the helper cannot decode still shows that in the pane after the swap.
-  public func checkSource(_ file: URL, startDirectory: String) async throws {
-    let result = await SourceLoader.load(
-      path: file.path, bookmark: nil, storedKind: nil, wanted: nil, sort: record.sort, types: types)
-
-    try Task.checkCancellation()
-
-    if case .failure(let failure) = result { throw failure }
   }
 
   /// Opens a source by path, as the user named it or a restore stored it.
@@ -341,31 +344,31 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     }
   }
 
-  /// Shows a source the host already opened inside a controller's read scope. The pane never sees
-  /// the path the controller wrote, so it names the source by the opened descriptor's real path.
-  /// The folder's members open through the scope again, so nothing outside it opens.
-  func begin(opened: OpenedPath, scope: ReadScope, realPath: String, keeping handle: Int? = nil) {
-    record = ImageViewerDescription(
-      startDirectory: record.startDirectory, path: realPath, sort: record.sort)
-    describesFromRecord = false
-    restoreWaitsForStart = false
+  /// The one place a source loads in place: a restore, a retry, and a new pane's first file. The
+  /// pane shows nothing of what it showed while it loads. A load that was running is replaced, and
+  /// so is every command still waiting on it. A file the pane swaps to while it shows another loads
+  /// aside instead.
+  private func startLoading(
+    wanted: WantedImage?, origin: LoadOrigin,
+    load: @escaping @Sendable () async -> Result<LoadedSource, SourceLoadFailure>
+  ) {
+    resetForLoad(wanted: wanted, origin: origin, keeping: nil)
 
-    let sort = record.sort
-    let supported = types
+    let generation = loadGeneration
 
-    startLoading(wanted: nil, origin: .user, keeping: handle) {
-      await SourceLoader.load(
-        opened: opened, scope: scope, realPath: realPath, sort: sort, types: supported)
+    loading = Task { [weak self] in
+      let result = await load()
+
+      guard let self, generation == self.loadGeneration, !self.closed else { return }
+
+      self.loading = nil
+      self.finishLoading(result, wanted: wanted)
     }
   }
 
-  /// The one place every source starts loading: the open panel, a drop, a restore, a script's
-  /// send, and a controller's show. A load that was running is replaced, and so is every command
-  /// still waiting on it.
-  private func startLoading(
-    wanted: WantedImage?, origin: LoadOrigin, keeping handle: Int? = nil,
-    load: @escaping @Sendable () async -> Result<LoadedSource, SourceLoadFailure>
-  ) {
+  /// Drops what the pane shows and every command still waiting on it, so a new source can load.
+  /// `handle` is the one command whose wait carries over to the new source.
+  func resetForLoad(wanted: WantedImage?, origin: LoadOrigin, keeping handle: Int?) {
     exitZoom()
     loading?.cancel()
     loadGeneration += 1
@@ -386,17 +389,6 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     remote.supersedeAll(except: handle)
     lastEmitted = nil
     refresh()
-
-    let generation = loadGeneration
-
-    loading = Task { [weak self] in
-      let result = await load()
-
-      guard let self, generation == self.loadGeneration, !self.closed else { return }
-
-      self.loading = nil
-      self.finishLoading(result, wanted: wanted)
-    }
   }
 
   private func finishLoading(
@@ -414,33 +406,52 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       refresh()
 
     case .success(let loaded):
-      record.bookmark = loaded.resolved.bookmark
-      record.kind = loaded.kind
+      adopt(loaded, image: loaded.image, decoded: nil)
+    }
+  }
 
-      if let movedFrom = loaded.resolved.movedFrom {
-        record.path = movedFrom
-        notify(.info, "Moved. Found at \(movedFrom).", delivery: .message)
-      }
+  /// Takes a source that has loaded. The image, when it is known now, shows at once: from `decoded`
+  /// when an aside load already decoded it, and through the helper otherwise.
+  func adopt(_ loaded: LoadedSource, image: OpenedImageFile?, decoded: Shot?) {
+    record.bookmark = loaded.resolved.bookmark
+    record.kind = loaded.kind
 
-      folder = loaded.folder
-      folderNotListed = loaded.folderNotListed
-      listing = ImageListing(sort: record.sort)
+    if let movedFrom = loaded.resolved.movedFrom {
+      record.path = movedFrom
+      notify(.info, "Moved. Found at \(movedFrom).", delivery: .message)
+    }
 
-      if let file = loaded.image {
-        landing = nil
-        listing.seed(ListedImage(name: file.name, modified: file.modified))
+    folder = loaded.folder
+    folderNotListed = loaded.folderNotListed
+    listing = ImageListing(sort: record.sort)
+
+    if let file = image {
+      landing = nil
+      listing.seed(ListedImage(name: file.name, modified: file.modified))
+
+      if let decoded, reserve(decoded.bytes) {
+        if client.select(source: decoded.info.source) {
+          openFile = file
+          sourceRealPath = file.realPath
+
+          display(FitCache<Shot>.Entry(name: file.name, modified: file.modified, value: decoded))
+        } else {
+          bitmapBudget.giveBack(decoded.bytes, lease: lease)
+          show(file: file)
+        }
+      } else {
         show(file: file)
       }
-
-      if loaded.folderNotListed {
-        listing.finish()
-        postNotListedNotice()
-      } else {
-        startScan()
-      }
-
-      refresh()
     }
+
+    if loaded.folderNotListed {
+      listing.finish()
+      postNotListedNotice()
+    } else {
+      startScan()
+    }
+
+    refresh()
   }
 
   func postNotListedNotice() {
@@ -511,7 +522,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       return false
     }
 
-    replaceSource(withChosen: item)
+    replaceSource(withDropped: item)
 
     return true
   }
@@ -529,12 +540,20 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   private func handle(_ event: HelperEvent) {
     guard !closed else { return }
 
+    defer { resumeAsideDecode() }
+
     switch event {
     case .types(let identifiers):
       types.update(helperTypes: identifiers)
 
     case .opened(let opened):
       info = opened
+
+      if reopeningShown {
+        reopeningShown = false
+        shot?.info = opened
+      }
+
       plan = AnimationPlan(delays: opened.frameDelays)
       currentFrame = 0
       reapPrefetch()
@@ -550,6 +569,15 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     case .prefetchOpenFailed(let source, let text):
       prefetchOpenFailed(source, text)
 
+    case .asideOpened(let opened):
+      asideOpened(opened)
+
+    case .asideOpenFailed(let source, let kind, let text):
+      asideOpenFailed(source, kind, text)
+
+    case .asideDropped(let request):
+      asideDropped(request)
+
     case .image(let request, let header, let pixels):
       received(request, header, pixels)
 
@@ -557,7 +585,9 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       failed(request, kind, text)
 
     case .refused(let request, let text):
-      if request.kind == .prefetch {
+      if request.kind == .aside {
+        asideRefused(request, text)
+      } else if request.kind == .prefetch {
         prefetchLost(text)
       } else if request.kind == .tile {
         zoomRefused(text)
@@ -570,7 +600,10 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
       }
 
     case .ended(let reason, let lost):
-      if lost?.kind == .prefetch, !(prefetch?.promoted ?? false) {
+      if endAsideOnHelperEnd(reason, lost: lost) {
+        reopenShownSource()
+        break
+      } else if lost?.kind == .prefetch, !(prefetch?.promoted ?? false) {
         helperLostDuringPrefetch()
       } else if let lost, lost.kind == .tile || isZoomedFrame(lost), phase == .showing, shot != nil
       {
@@ -589,44 +622,53 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     clearImage()
     stopAnimating()
 
-    let name = "\u{201C}\(imageName)\u{201D}"
-    let text: String
+    problem(
+      Self.endedText(reason, name: imageName), offersRetry: reason.offersRetry,
+      code: Self.endedCode(reason))
+  }
+
+  /// What the pane says when the helper ended while it decoded the image named `name`.
+  static func endedText(_ reason: HelperEnd, name: String) -> String {
+    let name = "\u{201C}\(name)\u{201D}"
 
     switch reason {
     case .crashed:
-      text = "The image decoder stopped while showing \(name). A damaged file can cause this."
+      return "The image decoder stopped while showing \(name). A damaged file can cause this."
 
     case .unresponsive:
-      text = "The image decoder stopped responding while showing \(name)."
+      return "The image decoder stopped responding while showing \(name)."
 
     case .overranTimeBound:
-      text = "\(name) took longer to decode than uniterm allows, so it is past the limit."
+      return "\(name) took longer to decode than uniterm allows, so it is past the limit."
 
     case .overFootprint:
-      text =
+      return
         "\(name) needs more memory than uniterm lets an image decoder use, so it is past the limit."
 
     case .misbehaved:
-      text = "The image decoder sent something uniterm refused while showing \(name)."
+      return "The image decoder sent something uniterm refused while showing \(name)."
 
     case .versionMismatch:
-      text = ImageProtocol.mismatchText
+      return ImageProtocol.mismatchText
 
     case .unavailable(let reason):
-      text = reason
+      return reason
     }
+  }
 
-    var code = ImageRemoteFailure.decoderFailed
-
+  static func endedCode(_ reason: HelperEnd) -> ImageRemoteFailure {
     switch reason {
-    case .overranTimeBound, .overFootprint: code = .limit
-    default: break
+    case .overranTimeBound, .overFootprint: return .limit
+    default: return .decoderFailed
     }
-
-    problem(text, offersRetry: reason.offersRetry, code: code)
   }
 
   private func failed(_ request: DecodeRequest?, _ kind: FailureKind, _ text: String) {
+    if let request, request.kind == .aside {
+      asideDecodeFailed(request, kind, text)
+      return
+    }
+
     if let request, request.kind == .prefetch {
       prefetchLost(text)
       return
@@ -707,6 +749,11 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   }
 
   private func received(_ request: DecodeRequest, _ header: ImageHeader, _ pixels: Data) {
+    if request.kind == .aside {
+      asideArrived(request, header, pixels)
+      return
+    }
+
     if request.kind == .prefetch {
       prefetchArrived(request, header, pixels)
       return
@@ -1067,6 +1114,7 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     closed = true
     sourceSwap.cancel()
     remote.close()
+    supersedeAside()
     events.close()
     loading?.cancel()
     resizeCheck?.cancel()
@@ -1213,6 +1261,8 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     if isPlaying {
       segments.append(AppletSegment(symbolName: "play.fill", text: "Slideshow"))
     }
+
+    if let aside { segments.append(.opening(aside.file)) }
 
     if folderNotListed {
       segments.append(

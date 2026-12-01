@@ -539,7 +539,7 @@ final class MapFileTests: XCTestCase {
     await applet.opening?.value
     XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
 
-    await applet.replaceSource(withChosen: bad).value
+    await applet.replaceSource(withDropped: bad).value
     await applet.opening?.value
 
     XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])

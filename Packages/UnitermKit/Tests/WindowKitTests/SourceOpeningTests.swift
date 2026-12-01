@@ -11,8 +11,23 @@ extension FakeApplet: SourceReplacing {
     replacedSources.append((file, startDirectory))
   }
 
-  func checkSource(_ file: URL, startDirectory: String) async throws {
+  /// A fixture applet loads aside the way a viewer does. Its load records the replace at once, and
+  /// throws the scripted failure when it settles.
+  func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
+    if let beginsAside, let load = beginsAside(file, startDirectory) { return load }
+
+    let failure = replaceFailure
+
+    if failure == nil { replacedSources.append((file, startDirectory)) }
+
+    return Task { if let failure { throw failure } }
+  }
+
+  func replaceSource(withSent file: URL, startDirectory: String) throws -> AsideLoad {
     if let replaceFailure { throw replaceFailure }
+
+    return warningOnFailure(
+      of: beginAsideLoad(of: file, startDirectory: startDirectory), for: file)
   }
 
   // The tests hand `SourceOpening.open` a scripted picker of their own.
@@ -23,8 +38,8 @@ private struct Unreadable: LocalizedError {
   var errorDescription: String? { "it is not readable" }
 }
 
-/// The pane-local Open that a viewer's command set declares, proven on a fixture applet because no
-/// viewer exists yet.
+/// The pane-local Open that a viewer's command set declares, proven on a fixture applet. The fixture
+/// isolates the contract from any one viewer, so each test scripts the load and the picker itself.
 @MainActor
 final class SourceOpeningTests: XCTestCase {
   private func scripted(_ answer: [URL], saw: @escaping (OpenPanelRequest) -> Void = { _ in })
@@ -161,5 +176,149 @@ final class SourceOpeningTests: XCTestCase {
 
     XCTAssertEqual(applet.replacedSources.map(\.start), [folderLink.path, root.path])
     XCTAssertEqual(SourceStartDirectory.of(folderLink), folderLink.path)
+  }
+
+  // MARK: Aside loads
+
+  /// Catches a chosen swap that replaces the pane's source before the new file has loaded, or one
+  /// that swallows the load's failure. The applet's aside load throws, the pane says why, and the
+  /// applet is never asked to replace its source.
+  func testAChosenSwapAwaitsTheAsideLoadAndWarnsWhenItThrows() async throws {
+    let fixture = try WindowFixture()
+    defer { fixture.cleanUp() }
+
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    let held = HeldAside(URL(fileURLWithPath: "/tmp/notes.txt"))
+    let baseline = fixture.controller.statusCenter.history.count
+    applet.beginsAside = { _, _ in held.task }
+
+    let swap = applet.replaceSource(withDropped: held.file)
+
+    for _ in 0..<20 { await Task.yield() }
+
+    XCTAssertEqual(
+      fixture.controller.statusCenter.history.count, baseline, "nothing is said before it ends")
+
+    held.fail(Unreadable())
+    await swap.value
+
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+
+    let last = try XCTUnwrap(fixture.controller.statusCenter.history.last)
+    XCTAssertEqual(last.level, .warning)
+    XCTAssertTrue(last.text.contains("notes.txt"))
+    XCTAssertTrue(last.text.contains("it is not readable"))
+  }
+
+  /// Catches a later choice that leaves the earlier aside load running, or one that reports the
+  /// earlier file as failed. The earlier load is cancelled and says nothing.
+  func testALaterChoiceSupersedesAnAsideLoadInSilence() async throws {
+    let fixture = try WindowFixture()
+    defer { fixture.cleanUp() }
+
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
+    let second = HeldAside(URL(fileURLWithPath: "/tmp/second.txt"))
+    let baseline = fixture.controller.statusCenter.history.count
+    var begun: [URL] = []
+
+    applet.beginsAside = { file, _ in
+      begun.append(file)
+      return file == first.file ? first.task : second.task
+    }
+
+    let earlier = applet.replaceSource(withDropped: first.file)
+
+    for _ in 0..<50 where begun.isEmpty { await Task.yield() }
+
+    let later = applet.replaceSource(withDropped: second.file)
+
+    await earlier.value
+
+    XCTAssertEqual(first.task?.isCancelled, true, "the superseded load still runs")
+    XCTAssertEqual(
+      fixture.controller.statusCenter.history.count, baseline, "a superseded choice spoke")
+
+    for _ in 0..<50 where begun.count < 2 { await Task.yield() }
+
+    second.commit()
+    await later.value
+
+    XCTAssertEqual(fixture.controller.statusCenter.history.count, baseline)
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+  }
+
+  /// Catches a chosen swap that swallows the load's failure, or one that posts the warning itself
+  /// and so posts it twice for the pane's Open. The swap throws the load's own error and says
+  /// nothing. A swap that a later choice supersedes throws a cancellation.
+  func testAChosenSwapThrowsTheLoadsFailureAndASupersededOneThrowsACancellation() async throws {
+    let fixture = try WindowFixture()
+    defer { fixture.cleanUp() }
+
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
+    let second = HeldAside(URL(fileURLWithPath: "/tmp/second.txt"))
+    let baseline = fixture.controller.statusCenter.history.count
+
+    applet.beginsAside = { file, _ in file == first.file ? first.task : second.task }
+
+    let earlier = Task { @MainActor in try await applet.replaceSource(withChosen: first.file) }
+
+    for _ in 0..<50 { await Task.yield() }
+
+    let later = Task { @MainActor in try await applet.replaceSource(withChosen: second.file) }
+
+    do {
+      try await earlier.value
+      XCTFail("a superseded choice returned")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a superseded choice threw \(error)")
+    }
+
+    for _ in 0..<50 { await Task.yield() }
+
+    second.fail(Unreadable())
+
+    do {
+      try await later.value
+      XCTFail("a failed load returned")
+    } catch let error as Unreadable {
+      XCTAssertEqual(error.errorDescription, "it is not readable")
+    }
+
+    XCTAssertEqual(fixture.controller.statusCenter.history.count, baseline, "the swap warned")
+  }
+
+  /// Catches a failed load that speaks after a later choice took its place. The load fails, and a
+  /// later choice starts before the earlier swap resumes. The earlier choice throws a
+  /// cancellation, and says nothing.
+  func testAFailureThatLandsAfterALaterChoiceStaysSilent() async throws {
+    let fixture = try WindowFixture()
+    defer { fixture.cleanUp() }
+
+    let applet = try XCTUnwrap(fixture.log.made.first)
+    let first = HeldAside(URL(fileURLWithPath: "/tmp/first.txt"))
+    let second = URL(fileURLWithPath: "/tmp/second.txt")
+
+    applet.beginsAside = { file, _ in file == first.file ? first.task : nil }
+
+    let earlier = Task { @MainActor in try await applet.replaceSource(withChosen: first.file) }
+
+    for _ in 0..<50 { await Task.yield() }
+
+    first.fail(Unreadable())
+
+    let later = Task { @MainActor in try await applet.replaceSource(withChosen: second) }
+
+    do {
+      try await earlier.value
+      XCTFail("a superseded choice returned")
+    } catch is CancellationError {
+    } catch {
+      XCTFail("a superseded choice threw \(error)")
+    }
+
+    try await later.value
   }
 }

@@ -21,9 +21,9 @@ extension TextViewerApplet: AppletCommandHandling {
       }
 
       try requireRoom()
-      showInline(text, anchor: nil)
+      sourceSwap.cancel()
 
-      return try started(.load)
+      return .immediate(handleReply(try beginInlineAside(text)))
 
     case "reload":
       guard record.path != nil else {

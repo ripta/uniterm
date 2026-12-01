@@ -8,6 +8,13 @@ import os
 /// budget still gets its floor, so a pane that opens last still loads a minimum of rows. The
 /// budget therefore bounds the app at its limit plus one floor for each pane beyond it.
 ///
+/// A pane that loads a file beside the table it shows holds two leases, and the two are budgeted
+/// as one pane. A lease paired with another does not count the other's bytes against the limit,
+/// and the other does not count its bytes. The new file then reaches the rows a plain open
+/// reaches, and a table still loading is not cut short by the file beside it. While both leases
+/// are held, the app can pass its limit by the outgoing table's bytes, which the limit caps in
+/// turn. The new file's commit releases the outgoing lease, and a failure releases the new one.
+///
 /// A memory-pressure warning ends every load running at that moment. A pane opened afterward
 /// loads normally, and a pane already open can still sort.
 public final class TableBudget: Sendable {
@@ -25,6 +32,18 @@ public final class TableBudget: Sendable {
     var epoch = 0
     var nextLease = 0
     var leases: [Int: Int] = [:]
+
+    /// The pair a lease belongs to, by the first lease of the pair. A lease with no pair is absent.
+    var pairs: [Int: Int] = [:]
+
+    /// The bytes held by the other leases of `lease`'s pair, which its own reservations ignore.
+    func pairedBytes(of lease: Int) -> Int {
+      guard let pair = pairs[lease] else { return 0 }
+
+      return pairs.reduce(0) { total, entry in
+        entry.value == pair && entry.key != lease ? total + (leases[entry.key] ?? 0) : total
+      }
+    }
   }
 
   public let limit: Int
@@ -48,10 +67,20 @@ public final class TableBudget: Sendable {
   /// Bytes reserved by every lease together.
   public var used: Int { state.withLock { $0.used } }
 
-  public func makeLease() -> Lease {
+  /// A new lease. When `other` is given, the two are budgeted as one pane: neither counts the
+  /// other's bytes against the limit.
+  public func makeLease(pairedWith other: Lease? = nil) -> Lease {
     let (id, epoch) = state.withLock { state -> (Int, Int) in
       state.nextLease += 1
       state.leases[state.nextLease] = 0
+
+      if let other {
+        let pair = state.pairs[other.id] ?? other.id
+
+        state.pairs[other.id] = pair
+        state.pairs[state.nextLease] = pair
+      }
+
       return (state.nextLease, state.epoch)
     }
 
@@ -69,7 +98,9 @@ public final class TableBudget: Sendable {
 
       guard let held = state.leases[lease] else { return .released }
 
-      guard state.used + bytes <= limit || held + bytes <= floor else { return .overBudget }
+      guard
+        state.used - state.pairedBytes(of: lease) + bytes <= limit || held + bytes <= floor
+      else { return .overBudget }
 
       state.leases[lease] = held + bytes
       state.used += bytes
@@ -81,7 +112,9 @@ public final class TableBudget: Sendable {
     state.withLock { state in
       guard let held = state.leases[lease] else { return .released }
 
-      guard state.used + bytes <= limit || held + bytes <= floor else { return .overBudget }
+      guard
+        state.used - state.pairedBytes(of: lease) + bytes <= limit || held + bytes <= floor
+      else { return .overBudget }
 
       state.leases[lease] = held + bytes
       state.used += bytes
@@ -92,6 +125,7 @@ public final class TableBudget: Sendable {
   fileprivate func release(lease: Int) {
     state.withLock { state in
       state.used -= state.leases.removeValue(forKey: lease) ?? 0
+      state.pairs[lease] = nil
     }
   }
 
@@ -108,7 +142,7 @@ public final class TableBudget: Sendable {
   /// One pane's claim on the budget. Dropping the lease gives its bytes back.
   public final class Lease: Sendable {
     private let budget: TableBudget
-    private let id: Int
+    fileprivate let id: Int
     private let epoch: Int
 
     fileprivate init(budget: TableBudget, id: Int, epoch: Int) {

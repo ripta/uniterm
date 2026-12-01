@@ -196,7 +196,8 @@ final class TextViewerRemoteWindowTests: XCTestCase {
     XCTAssertEqual(
       try fixture.scripting.send(
         to: fixture.windows.target(reference), file: file,
-        caller: fixture.caller(controller, pane)),
+        caller: fixture.caller(controller, pane)
+      ).reply,
       .record([
         "window-id": .string(fixture.windows.windowIdentity(controller.scriptWindowID)),
         "pane-id": .string(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID)),
