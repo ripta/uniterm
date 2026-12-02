@@ -1,8 +1,8 @@
 # UTERM-024: Controller Input Channel
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-30
+**Updated:** 2026-12-01
 
 ## Dependencies
 
