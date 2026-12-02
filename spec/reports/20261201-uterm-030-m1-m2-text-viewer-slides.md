@@ -133,11 +133,12 @@ marked for the user's ruling.
 - `adr-impact` found no conflict. One optional note: ADR-10 covers only helpers uniterm starts, and image decoding
   here is WebKit's content process.
 
-### Observed, not filed
+### Observed, checked, not a bug
 
-The screenshots show "Pending request: … waits for review" in the status bar after the review was answered. The
-message model keeps the newest message until it is replaced. It was not checked whether a message saying a request
-waits should clear once the request is answered.
+The screenshots show "Pending request: … waits for review" in the status bar after the review was answered. A trace
+found this is by design. UTERM-004 ties the status line to a request's arrival, and the pending-permissions slot to
+"while any request waits". UTERM-001 clears info lines 5 s after the queue empties. A screenshot taken within 5 s of
+approval shows the line. Changing it would take a UTERM-004 or UTERM-017 amendment.
 
 ## Row review: UTERM-030 M1-M2
 

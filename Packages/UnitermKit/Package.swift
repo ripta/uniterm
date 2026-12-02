@@ -438,7 +438,7 @@ let package = Package(
       name: "ScriptRuntimeTests",
       dependencies: [
         "ScriptRuntime", "ScriptWire", "CJanet", "ControllerPackage", "ControllerTestSupport",
-        "SourceAccess", "AppletKit",
+        "SourceAccess", "AppletKit", "TextViewerModel",
       ]),
     .testTarget(
       name: "ScriptHostTests",
