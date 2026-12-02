@@ -138,3 +138,22 @@ marked for the user's ruling.
 The screenshots show "Pending request: … waits for review" in the status bar after the review was answered. The
 message model keeps the newest message until it is replaced. It was not checked whether a message saying a request
 waits should clear once the request is answered.
+
+## Row review: UTERM-030 M1-M2
+
+The holistic review found no blocking findings. It traced the fit loop against late image loads and the scaled image
+bound. It also traced how the grant travels through undo, restore, Reload, process end, and the aside commit, and
+found the retain-loop fix intact. `adr-impact` found no conflict across the range.
+
+Fixed, in "Say what a pane capture shows of slide images, and log an ADR candidate":
+
+- `docs/scripting.md` now says that a script that also holds `pane-capture` can capture an image it showed.
+- An ADR candidate is recorded as Undecided in UTERM-030's Decision Log. It reads: "an applet receives a run's held
+  authority only as a scoped grant the dispatcher hands it, never as a path the caller names". It cuts across the
+  system, because later applets are bound by it. ADR-14 P8 and P15 state the powers, not how authority reaches an
+  applet.
+
+Not acted on: reads queued under an old slide's budget still run after a new slide replaces it. Their results are
+dropped, and they stay bounded at 4 at a time.
+
+Checks: `make fmt-check lint check` and `proposals.py check` pass.

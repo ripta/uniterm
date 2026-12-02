@@ -420,6 +420,10 @@ None.
   12 KiB slide can name hundreds of images of up to 16 MiB. A slide runs at most 4 reads at once, and the rest wait.
   The slide is served at most 64 MiB of images in all. An image past that shows as a missing one, and no read starts for
   it. Serving repeated names from one read was not built. If the numbers are wrong, two limits change.
+- 2026-12-01: ADR candidate (cuts across the system): an applet receives a run's held authority only as a scoped grant
+  the dispatcher hands it, never as a path the caller names. The argument reads as null to the applet. ADR-14 P8 and P15
+  state the powers and not how authority reaches an applet, and later applets are bound by it. Undecided. Found in
+  UTERM-030 M2.
 
 ## References
 

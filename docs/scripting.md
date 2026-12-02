@@ -296,6 +296,8 @@ holds its own cursor, so two readers never take each other's events.
   inside it, such as `~/Documents` under a granted `~`, shows alt text too.
 - A missing image, a refused path, and a file that does not decode as an image all show the same alt text. Nothing in
   a reply says which images exist, so `scroll` and `find` stay refused on a slide.
+  A script that also holds `pane-capture` can capture the pane after it shows an image. The capture tells it whether
+  the image exists and what it looks like.
 - Remote, root-relative, and data-URI images stay refused. An image that names a PDF page shows alt text for now.
 - The grant lasts as long as the run. Once the run ends, or the user revokes it, a slide that renders again reads no
   image. That covers Reload after the page's process ends, and a slide an undo reopens.
