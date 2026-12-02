@@ -786,6 +786,42 @@ final class QuestionsAppletTests: XCTestCase {
     XCTAssertEqual(line.stringValue, "Pane 3 closed, so the pane that asked is gone")
   }
 
+  /// Catches a pane that moves into another window with its forms still open, which leaves each
+  /// asker waiting on a pane it can no longer act for. Each open form ends once, with nothing
+  /// submitted. A form that ended earlier is not told again. The tabs stay, so the user can still
+  /// read what was asked. The header no longer points at a pane that names another one there. A
+  /// requester's next form reuses its tab.
+  func testAMovedPaneEndsItsOpenFormsKeepsItsTabsAndSaysTheAskerIsGone() throws {
+    let (applet, _) = makeApplet()
+    var heard: [String: [FormOutcome]] = [:]
+
+    _ = applet.open(simple, for: requester("b")) { heard["b", default: []].append($0) }
+    XCTAssertTrue(applet.discard(tab: try XCTUnwrap(applet.tab(forRequester: "b"))))
+
+    let asked = QuestionsRequester(key: "a", name: "Script", askingPane: .open(label: "Pane 3"))
+
+    _ = applet.open(simple, for: asked) { heard["a", default: []].append($0) }
+
+    let line = try XCTUnwrap(find("questions-requester-pane", in: applet.view) as? NSTextField)
+
+    XCTAssertEqual(line.stringValue, "Asked from Pane 3")
+    XCTAssertEqual(applet.openFormCount, 1)
+
+    applet.didMoveToAnotherWindow()
+
+    XCTAssertEqual(heard["a"], [.ended])
+    XCTAssertEqual(heard["b"], [.ended], "a form that had ended was told again")
+    XCTAssertEqual(applet.openFormCount, 0)
+    XCTAssertEqual(applet.requesterKeys, ["b", "a"])
+    XCTAssertEqual(line.stringValue, "Pane 3 closed, so the pane that asked is gone")
+
+    let again = applet.open(simple, for: requester("a")) { _ in }
+
+    guard case .opened(_, let reused) = again else { return XCTFail("the next form was refused") }
+
+    XCTAssertTrue(reused)
+  }
+
   /// Catches tab keys that wrap wrongly or select a tab that is not there.
   func testTabCommandsStepAndNumberTheTabs() {
     let (applet, _) = makeApplet()

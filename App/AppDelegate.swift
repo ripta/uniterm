@@ -300,7 +300,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           host?.removeSessionRoot(
             ProcessIdentity(pid: pid, started: started), window: windowID, pane: pane)
         },
-        onWindowClosed: { [weak host] windowID in host?.windowClosed(windowID) }
+        onWindowClosed: { [weak host] windowID in host?.windowClosed(windowID) },
+        onPaneMoved: { [weak host] source, pane, destination in
+          host?.paneMoved(from: source, pane: pane, to: destination)
+        }
       )
     } catch {
       logger.error("scripting did not start: \(String(describing: error), privacy: .public)")
@@ -597,6 +600,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, opening: panes,
           restoreApplet: restoreApplet,
+          places: places, makeApplet: makeApplet)
+      },
+      makePoppedController: { identifier, pane, applet in
+        try MainWindowController(
+          appearance: appearance, settings: settings, identifier: identifier,
+          commands: commands, appletTypes: declarations, startingWith: applet,
+          preservingPane: pane, restoreApplet: restoreApplet,
           places: places, makeApplet: makeApplet)
       },
       makeController: { identifier, directory in

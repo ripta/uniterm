@@ -61,8 +61,15 @@ final class PaneAreaView: NSView {
 
   /// `size` is the size the view starts at, before the window lays it out. Each pane's applet
   /// takes its share of it, so no applet view joins the window at zero size.
-  init(metrics: PaneMetrics = .standard, firstApplet: any Applet, size: NSSize) {
-    tree = PaneTree(metrics: metrics)
+  ///
+  /// With `preservingPane`, the first pane takes that ID, as a pane that moved from another window
+  /// keeps its own. The tree numbers its next pane after it.
+  init(
+    metrics: PaneMetrics = .standard, firstApplet: any Applet, size: NSSize,
+    preservingPane pane: NodeID? = nil
+  ) {
+    let allocator = NodeIDAllocator(highWaterMark: pane.map { $0.rawValue - 1 } ?? 0)
+    tree = PaneTree(metrics: metrics, allocator: allocator)
     focusedPane = tree.paneIDs[0]
     super.init(frame: NSRect(origin: .zero, size: size))
 
@@ -269,6 +276,12 @@ final class PaneAreaView: NSView {
     layoutSubtreeIfNeeded()
 
     return (view.applet, hadFocus ? focus : nil, placement)
+  }
+
+  /// Detaches the only pane from a window that is about to close. There is no empty tree to lay out.
+  func detachLastPaneForMove(_ pane: NodeID) {
+    precondition(paneViews.count == 1)
+    paneViews.removeValue(forKey: pane)?.removeFromSuperview()
   }
 
   /// Puts `applet` in an existing pane, which keeps its ID, its place, and its focus. Returns the

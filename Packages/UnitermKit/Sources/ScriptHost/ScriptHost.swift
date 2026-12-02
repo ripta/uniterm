@@ -1135,19 +1135,25 @@ public final class ScriptHost {
     Task { [weak self] in
       do {
         try await load.value
-        self?.sentLoadCommitted(new, in: key)
+        self?.sentLoadCommitted(new)
       } catch {
-        self?.sentLoadEnded(new, in: key)
+        self?.sentLoadEnded(new)
       }
     }
 
     return sent.reply
   }
 
+  /// The pane that holds `file` while it loads. A pane that moved to another window has its files
+  /// under the window that holds it now, so a load that began before the move finds them there.
+  private func key(loading file: Held) -> PaneKey? {
+    held.first { $0.value.loading[file.id] != nil }?.key
+  }
+
   /// The pane shows `file` now. The file it showed before is no longer needed. A file the host no
   /// longer holds, because its pane closed, changes nothing.
-  private func sentLoadCommitted(_ file: Held, in key: PaneKey) {
-    guard let sentContent, var files = held[key],
+  private func sentLoadCommitted(_ file: Held) {
+    guard let sentContent, let key = key(loading: file), var files = held[key],
       files.loading.removeValue(forKey: file.id) != nil
     else { return }
 
@@ -1158,8 +1164,8 @@ public final class ScriptHost {
   }
 
   /// The pane did not take `file`, because it failed to load or a later swap took its place.
-  private func sentLoadEnded(_ file: Held, in key: PaneKey) {
-    guard let sentContent, var files = held[key],
+  private func sentLoadEnded(_ file: Held) {
+    guard let sentContent, let key = key(loading: file), var files = held[key],
       files.loading.removeValue(forKey: file.id) != nil
     else { return }
 
@@ -1293,6 +1299,21 @@ public final class ScriptHost {
     }
 
     endExternals(inWindow: window)
+  }
+
+  /// A pane moved into a window of its own and kept its ID. The files a script sent to it follow it,
+  /// since the pane still shows them. The host would otherwise take the pane for closed and give
+  /// the files back at the next call. A load that has yet to settle commits under the new window.
+  ///
+  /// The session roots are not moved here. The panes report each one ending in the old window and
+  /// starting in the new one.
+  public func paneMoved(from window: UInt64, pane: NodeID, to destination: UInt64) {
+    let old = PaneKey(window: window, pane: pane.rawValue)
+    let new = PaneKey(window: destination, pane: pane.rawValue)
+
+    guard let files = held.removeValue(forKey: old) else { return }
+
+    held[new] = files
   }
 
   /// The session root a grant to the pane binds to, or nil when the pane runs no recorded session.
