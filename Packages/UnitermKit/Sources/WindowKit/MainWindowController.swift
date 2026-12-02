@@ -5,6 +5,7 @@ import LayoutKit
 import PaneModel
 import PlaceSearch
 import Preferences
+import QuestionsApplet
 import ScriptHost
 import StatusKit
 import Theme
@@ -263,7 +264,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// entry goes before the end of its session is reported, so the refresh that report causes never
   /// sees a tab whose session has ended. The pane is kept so that closing a pane drops any entry
   /// whose end the applet never reported.
-  var sessionTabs: [ProcessIdentity: (pane: NodeID, tab: AppletTabID)] = [:]
+  ///
+  /// The generation is kept so a pane that moves to another window can report each session there
+  /// again under the generation the session started with. The host tells a session's grants and
+  /// forms apart by it.
+  var sessionTabs: [ProcessIdentity: (pane: NodeID, tab: AppletTabID, generation: UInt64)] = [:]
 
   /// The visible area of the screen the window is on. A window never asks for more room than that.
   /// Tests replace it.
@@ -280,6 +285,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// is not called for the first pane. A routed window holds `routed` as its only pane, starts no
   /// shell beside it, and takes no directory from anywhere. Otherwise the first pane starts in
   /// `directory`.
+  ///
+  /// A routed window with `movedPane` holds a pane that moved out of another window. The pane keeps
+  /// that ID, and the window numbers its next pane after it. The applet runs already, so the window
+  /// never starts it.
   public init(
     appearance: AppearanceController, settings: SettingsStore,
     statusCenter: StatusCenter = StatusCenter(),
@@ -290,6 +299,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     appletTypes: [AppletTypeDeclaration] = [],
     restoring restored: RestoredWindow? = nil,
     startingWith routed: (any Applet)? = nil,
+    preservingPane movedPane: NodeID? = nil,
     opening prepared: PreparedWindowPanes? = nil,
     restoreApplet: @escaping AppletRestorer = { _ in
       throw AppletRestoreError.unsupported("this window cannot reopen a closed pane")
@@ -325,7 +335,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
         restoring: prepared.tree, applets: prepared.applets, focus: prepared.focus,
         size: contentSize)
     } else if let routed {
-      paneArea = PaneAreaView(firstApplet: routed, size: contentSize)
+      paneArea = PaneAreaView(firstApplet: routed, size: contentSize, preservingPane: movedPane)
+      if movedPane != nil {
+        // A second start would spawn a second shell, or load a second page, in a pane that runs.
+        started.insert(ObjectIdentifier(routed))
+
+        // The applet holds closed tabs stamped by the window it left. The next stamp here must
+        // pass them, so Reopen Closed still brings back the newest close first.
+        lastCloseStamp = routed.closedTabStamps.max() ?? 0
+      }
     } else {
       paneArea = PaneAreaView(
         firstApplet: try makeApplet(.terminalShell, directory), size: contentSize)
@@ -1159,6 +1177,101 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     openLauncher(axis: axis, from: pane)
   }
 
+  // MARK: Moving panes
+
+  /// True when the pane can move into a window of its own. A pane whose applet ended stays put,
+  /// since there is nothing live to move.
+  ///
+  /// Only the user's Pop Out Pane command reaches this. No script call and no driver request names
+  /// a window command, so no controller can ask for a move.
+  func canPopOutPane(_ pane: NodeID?) -> Bool {
+    guard paneActionsEnabled, pendingGuard == nil, windowSet?.canPopOutPane == true,
+      let pane, let applet = paneArea.applet(for: pane)
+    else { return false }
+
+    return !exitedApplets.contains(ObjectIdentifier(applet))
+  }
+
+  func popOutPane(_ pane: NodeID?) {
+    guard canPopOutPane(pane), let pane else { return }
+
+    do {
+      try windowSet?.popOutPane(pane, from: self)
+    } catch {
+      statusCenter.post(
+        level: .warning, text: "The pane did not pop out: \(error.localizedDescription)")
+    }
+  }
+
+  /// Hands a live pane over to the window that holds it now. The destination owns the applet's
+  /// host already, and has yet to show its window.
+  ///
+  /// The pane keeps what it is. That is its applet, its tabs, its running sessions, and the exec
+  /// driver it declares, which waits idle in the destination as a reopened pane's does.
+  ///
+  /// Every authority over the pane names this window and this pane, so each one ends here. That
+  /// covers the controllers acting from the pane, its driver's run, its pending questions, its
+  /// control mode, and the forms a Questions pane holds. A pane that leaves its group leaves the
+  /// group's authority too. The move records no close, since the pane is still open, so nothing in
+  /// this window can reopen it.
+  ///
+  /// The controllers go first. Reporting the sessions ends their roots here, and a controller is
+  /// found by the root it acts from.
+  func releaseMovedPane(_ pane: NodeID, applet: any Applet, to destination: MainWindowController) {
+    let sourcedHere = controllerAuthority?.controllers(actingFrom: scriptWindowID, pane: pane)
+    if let sourcedHere, !sourcedHere.isEmpty { controllerAuthority?.revokeControllers(sourcedHere) }
+
+    (applet as? QuestionsApplet)?.didMoveToAnotherWindow()
+
+    let declaration = execAttachments[pane]?.declaration
+    let refocus: NodeID?
+
+    if paneArea.paneCount == 1 {
+      paneArea.detachLastPaneForMove(pane)
+      refocus = nil
+    } else {
+      guard let removed = try? paneArea.remove(pane) else {
+        preconditionFailure("a pane in a window with other panes can be removed")
+      }
+
+      refocus = removed.refocus
+    }
+
+    started.remove(ObjectIdentifier(applet))
+    hosts.removeValue(forKey: ObjectIdentifier(applet))
+    execAttachments[pane]?.channel?.close()
+    execPaneClosed(pane)
+    askerPaneClosed(pane)
+    paneControls.forget(pane)
+    placeIdentities.forget(pane: pane, in: scriptWindowID)
+    statusCenter.paneClosed(id: pane.rawValue)
+    refreshControlMarks()
+
+    // The host keeps a pane's roots oldest first, and a grant binds to the newest one that runs.
+    // Reporting them in that order keeps the pick.
+    let sessions = sessionTabs.filter { $0.value.pane == pane }
+      .sorted { ($0.key.started, $0.key.pid) < ($1.key.started, $1.key.pid) }
+
+    for (identity, session) in sessions {
+      sessionTabs[identity] = nil
+      onSessionEnded?(scriptWindowID, pane, session.tab, identity.pid, identity.started)
+      destination.applet(
+        applet, in: pane, sessionStarted: session.tab, pid: identity.pid, started: identity.started,
+        generation: session.generation)
+    }
+
+    if let declaration {
+      do {
+        try destination.declareExecDriver(declaration, for: pane)
+      } catch {
+        destination.statusCenter.post(
+          level: .warning, text: "The pane\u{2019}s exec driver did not move with it: \(error).")
+      }
+    }
+
+    if let refocus { paneArea.focus(refocus, keyboard: !isPaletteVisible) }
+  }
+
   // MARK: Closing panes
 
   /// Closes one pane. Its space goes to its neighbors. The last pane closes the window.
@@ -1735,7 +1848,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     _ applet: any Applet, in pane: NodeID, sessionStarted tab: AppletTabID, pid: pid_t,
     started: Int, generation: UInt64
   ) {
-    sessionTabs[ProcessIdentity(pid: pid, started: started)] = (pane, tab)
+    sessionTabs[ProcessIdentity(pid: pid, started: started)] = (pane, tab, generation)
     onSessionStarted?(scriptWindowID, pane, tab, pid, started, generation)
   }
 

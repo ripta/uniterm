@@ -75,6 +75,13 @@ final class ExecPaneFixture {
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
+      makePoppedController: { identifier, pane, applet in
+        try MainWindowController(
+          appearance: appearance, settings: store, identifier: identifier,
+          appletTypes: ExecPaneFixture.declarations, startingWith: applet, preservingPane: pane,
+          makeApplet: { choice, directory in try factory(choice, directory) }
+        ).detachFromRealScreen()
+      },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
@@ -567,6 +574,135 @@ final class ExecPaneTests: XCTestCase {
     XCTAssertNil(controller.execAttachments[pane])
 
     await waitUntil("the child is gone") { kill(pid, 0) != 0 }
+  }
+
+  /// Catches a move that leaves the driver's run or its launch grant bound to the pane in a window
+  /// it left, or that drops the declaration a saved layout would keep. The run and the grant name
+  /// the old window, so both end. The declaration moves with the pane and waits for the user's Run.
+  func testPoppingOutThePaneEndsItsDriverAndGrantAndKeepsItsDeclaration() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+
+    controller.openPane(.terminalShell, axis: .row)
+    let pane = controller.focusedPane
+    let declaration = try fixture.declaration("ignore-term")
+    let authority = fixture.windows.launchAuthority
+
+    try controller.declareExecDriver(declaration, for: pane)
+    controller.runExecDriver(pane)
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowInPane)
+
+    await waitUntil("the driver connects") { isRunning(controller, pane) }
+
+    let channel = try XCTUnwrap(controller.execAttachments[pane]?.channel)
+    let pid = try XCTUnwrap(channel.pid)
+    let applet = try XCTUnwrap(fixture.slides(controller, pane))
+
+    XCTAssertEqual(authority.grants.count, 1)
+
+    controller.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertFalse(destination === controller)
+    XCTAssertTrue(fixture.slides(destination, pane) === applet)
+    XCTAssertFalse(channel.isConnected)
+    XCTAssertNil(controller.execAttachments[pane])
+    XCTAssertTrue(authority.grants.isEmpty, "the launch grant followed the pane or outlived it")
+    XCTAssertEqual(controller.control(of: pane).driver, .none, "the old window kept the driver")
+
+    let moved = try XCTUnwrap(destination.execAttachments[pane])
+
+    XCTAssertEqual(moved.declaration, declaration)
+    XCTAssertFalse(moved.isBusy)
+    XCTAssertNil(moved.channel)
+    XCTAssertEqual(destination.control(of: pane).driver, .none)
+    XCTAssertEqual(destination.control(of: pane).access, .disconnected)
+
+    await waitUntil("the child is gone") { kill(pid, 0) != 0 }
+  }
+
+  /// Catches a move that leaves a question standing for a pane that has left. A launch request, and
+  /// a permission question of a terminal or of the pane's scripts, name the window and the pane. The
+  /// user could otherwise allow an operation for a pane the window no longer holds. Each ends
+  /// unanswered, a question about another pane stays, and the old window keeps no control mode or
+  /// generation for the pane.
+  func testPoppingOutThePaneEndsItsUndecidedQuestionsAndForgetsItsControl() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+
+    controller.openPane(.terminalShell, axis: .row)
+    let pane = controller.focusedPane
+    let other = try XCTUnwrap(controller.paneIDs.first { $0 != pane })
+    let authority = fixture.windows.launchAuthority
+    let permissions = fixture.windows.permissionRequests
+    let window = controller.scriptWindowID
+
+    controller.enableRemoteControl(pane)
+    try controller.declareExecDriver(try fixture.declaration("ignore-term"), for: pane)
+    controller.runExecDriver(pane)
+
+    XCTAssertEqual(authority.requests.count, 1, "the run waits for the user")
+    XCTAssertEqual(controller.control(of: pane).access, .remoteControlled)
+
+    var answers: [String: PermissionRequests.Answer] = [:]
+
+    func ask(_ requester: PermissionRequests.Requester, as name: String) {
+      _ = permissions.ask(
+        PermissionRequests.Key(requester: requester, power: "clipboard-read"), subject: name,
+        title: "Read the clipboard", detail: "", sessionTitle: "Allow for This Run"
+      ) { answers[name] = $0 }
+    }
+
+    ask(.terminal(window: window, pane: pane.rawValue), as: "terminal")
+    ask(.paneScripts(window: window, pane: pane.rawValue), as: "scripts")
+    ask(.terminal(window: window, pane: other.rawValue), as: "other")
+
+    controller.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertFalse(destination === controller)
+    XCTAssertTrue(authority.requests.isEmpty, "the launch request outlived the move")
+    XCTAssertEqual(answers["terminal"], .withdrawn)
+    XCTAssertEqual(answers["scripts"], .withdrawn)
+    XCTAssertNil(answers["other"], "a question about another pane ended with the move")
+    XCTAssertEqual(permissions.rows.count, 1)
+
+    XCTAssertEqual(controller.control(of: pane).access, .disconnected)
+    XCTAssertEqual(controller.control(of: pane).generation, 0)
+    XCTAssertEqual(destination.control(of: pane).access, .disconnected)
+  }
+
+  /// Catches a script or driver command that reaches a window command. Pop Out Pane is the user's
+  /// alone. A command goes to the applet's own schema, which names none of uniterm's window
+  /// commands, under any applet type or spelling. Remote callers and drivers meet in that one
+  /// dispatch. The control call shows the pane takes commands, so each refusal comes from the name.
+  func testNoCommandFromAScriptOrADriverCanPopAPaneOut() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+
+    controller.openPane(.terminalShell, axis: .row)
+    let pane = controller.focusedPane
+    controller.enableRemoteControl(pane)
+
+    _ = try await fixture.command(controller, pane, "status")
+
+    for (type, name) in [
+      (SlidesFixture.typeID, "uniterm.pop-out-pane"), (SlidesFixture.typeID, "pop-out-pane"),
+      ("uniterm", "uniterm.pop-out-pane"), ("uniterm", "pop-out-pane"),
+    ] {
+      do {
+        _ = try await fixture.command(controller, pane, name, type: type)
+        XCTFail("\(type) \(name) was taken")
+      } catch let error as ScriptCallError {
+        XCTAssertTrue([.badArgument, .unsupported].contains(error.kind), "\(type) \(name)")
+      }
+    }
+
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+    XCTAssertEqual(controller.paneIDs.count, 2)
+    XCTAssertTrue(controller.contains(pane: pane))
   }
 
   // MARK: Pending replies

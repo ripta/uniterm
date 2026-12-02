@@ -387,7 +387,7 @@ final class ProgramCaptureTests: XCTestCase {
 
     let root = ProcessIdentity(pid: 4242, started: 1)
 
-    controller.sessionTabs[root] = (paneID, applet.tabID(1))
+    controller.sessionTabs[root] = (paneID, applet.tabID(1), 1)
 
     let script = ScriptCaller(
       connection: 1, window: pane.window, pane: paneID, root: root)
@@ -905,13 +905,13 @@ final class ProgramCaptureTests: XCTestCase {
 
     let root = ProcessIdentity(pid: 4242, started: 1)
 
-    controller.sessionTabs[root] = (paneID, applet.tabID(1))
+    controller.sessionTabs[root] = (paneID, applet.tabID(1), 1)
 
     let script = ScriptCaller(connection: 1, window: pane.window, pane: paneID, root: root)
     let call = Task { try await self.capture(.tab, .ownTab, as: script) }
     _ = await waitUntil { self.applet.heldCount == 1 }
 
-    controller.sessionTabs[root] = (paneID, applet.tabID(0))
+    controller.sessionTabs[root] = (paneID, applet.tabID(0), 1)
     applet.finish()
 
     let error = await failure { try await call.value }

@@ -90,6 +90,13 @@ final class ScriptingFixture {
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
+      makePoppedController: { identifier, pane, applet in
+        try MainWindowController(
+          appearance: appearance, settings: store, identifier: identifier,
+          appletTypes: declarations, startingWith: applet, preservingPane: pane,
+          makeApplet: { choice, directory in try factory(choice, directory) }
+        ).detachFromRealScreen()
+      },
       windowIDs: windowIDs,
       makeController: { identifier, directory in
         try MainWindowController(
@@ -1274,7 +1281,7 @@ final class WindowScriptingTests: XCTestCase {
     let root = ProcessIdentity(pid: 4242, started: 1)
     let source = NodeID(rawValue: pane.pane)
 
-    controller.sessionTabs[root] = (source, applet.tabID(1))
+    controller.sessionTabs[root] = (source, applet.tabID(1), 1)
 
     let caller = ScriptCaller(
       connection: fixture.caller.connection, window: pane.window, pane: source, root: root)
@@ -1616,6 +1623,55 @@ final class WindowScriptingTests: XCTestCase {
 
     XCTAssertEqual(after.count, 3)
     XCTAssertFalse(before.contains(try XCTUnwrap(after.last)))
+  }
+
+  // MARK: Popped-out panes
+
+  /// Catches a popped-out member that stays in its controller's group, or a reference to it that
+  /// still answers. The pane keeps its node ID in a window of its own, and the controller that
+  /// opened it reaches it by neither the identity it held nor the one the new window gives. Its
+  /// other members stay in the group. This cannot prove that a controller's calls end, since the
+  /// fixture has no script host. The window set tests prove the revoke.
+  func testAPoppedOutMemberLeavesItsGroupAndItsOwnerCannotReachIt() async throws {
+    let fixture = makeFixture()
+    let (source, home) = try fixture.openWindow()
+    let popped = try await fixture.openOwned(beside: home)
+    let staying = try await fixture.openOwned(beside: home)
+    let owner = GroupOwner(connection: fixture.caller.connection)
+    let applet = try XCTUnwrap(source.paneArea.applet(for: popped))
+    let before = fixture.windows.paneIdentity(popped, in: home.window)
+
+    XCTAssertTrue(source.isMember(popped, ofGroupOwnedBy: owner))
+    XCTAssertEqual(source.control(of: popped).access, .remoteControlled)
+
+    source.popOutPane(popped)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+    let after = fixture.windows.paneIdentity(popped, in: destination.scriptWindowID)
+
+    XCTAssertFalse(destination === source)
+    XCTAssertEqual(destination.paneIDs, [popped])
+    XCTAssertTrue(destination.paneArea.applet(for: popped) === applet)
+    XCTAssertTrue(destination.paneArea.tree.groups.isEmpty)
+    XCTAssertFalse(source.contains(pane: popped))
+    XCTAssertFalse(source.isMember(popped, ofGroupOwnedBy: owner))
+    XCTAssertFalse(destination.isMember(popped, ofGroupOwnedBy: owner))
+    XCTAssertTrue(source.isMember(staying, ofGroupOwnedBy: owner))
+    XCTAssertEqual(destination.control(of: popped).access, .disconnected)
+    XCTAssertTrue(destination.controllers(of: popped).isEmpty)
+
+    XCTAssertNotEqual(before, after)
+    XCTAssertNil(fixture.pane(of: .string(before)), "the pane's old identity still names it")
+
+    for identity in [before, after] {
+      let refused = try fixture.scripting.setPaneZoom(
+        true, target: .place(identity), caller: fixture.caller)
+
+      XCTAssertEqual(try record(refused)["outcome"], .string("not-a-member"))
+    }
+
+    XCTAssertNil(source.paneArea.zoom)
+    XCTAssertNil(destination.paneArea.zoom)
   }
 }
 

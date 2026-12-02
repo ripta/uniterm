@@ -140,6 +140,11 @@ enum StandardCommands {
         menu: MenuPlacement(.view, section: 2),
         isAvailable: { $0.actionsEnabled && $0.controller?.canTogglePaneZoom == true },
         run: { $0.controller?.togglePaneZoom() }),
+      Command(
+        .popOutPane, "Pop Out Pane", scope: .pane,
+        menu: MenuPlacement(.view, section: 2),
+        isAvailable: { $0.actionsEnabled && $0.controller?.canPopOutPane($0.pane) == true },
+        run: { $0.controller?.popOutPane($0.pane) }),
       focus(.focusNextPane, "Focus Next Pane", KeyChord("]"), .next, 2),
       focus(.focusPreviousPane, "Focus Previous Pane", KeyChord("["), .previous, 2),
       focus(.focusPaneLeft, "Focus Pane Left", arrow(NSLeftArrowFunctionKey), .toward(.left), 3),

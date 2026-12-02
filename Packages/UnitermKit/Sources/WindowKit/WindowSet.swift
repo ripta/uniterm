@@ -40,9 +40,17 @@ protocol ForwardableWindow {
 
 extension NSWindow: ForwardableWindow {}
 
-public enum WindowSetError: Error, Equatable {
+public enum WindowSetError: Error, Equatable, LocalizedError {
   case cannotRestore
   case cannotRoute
+  case cannotPopOut
+
+  public var errorDescription: String? {
+    switch self {
+    case .cannotPopOut: return "This build cannot open a window for the pane."
+    case .cannotRestore, .cannotRoute: return nil
+    }
+  }
 }
 
 /// The open main windows, in the order they were opened.
@@ -76,6 +84,14 @@ public final class WindowSet {
   /// pane. No shell starts beside it, and no directory comes from another window.
   public typealias RoutedFactory =
     @MainActor (_ identifier: String, _ applet: any Applet) throws -> MainWindowController
+
+  /// Makes a fresh window around an already running pane, preserving its ID.
+  public typealias PoppedFactory =
+    @MainActor (_ identifier: String, _ pane: NodeID, _ applet: any Applet) throws
+    -> MainWindowController
+
+  private let makePoppedController: PoppedFactory?
+  var canPopOutPane: Bool { makePoppedController != nil }
 
   public typealias PreparedFactory =
     @MainActor (_ identifier: String, _ panes: PreparedWindowPanes) throws -> MainWindowController
@@ -123,6 +139,10 @@ public final class WindowSet {
   /// Runs after a window closed, with its script ID. Every session in it has ended by then.
   private var onScriptWindowClosed: ((UInt64) -> Void)?
 
+  /// Runs after a pane moved into a window of its own, with the script ID of the window it left,
+  /// the pane, and the script ID of the window that holds it now.
+  private var onPaneMoved: ((UInt64, NodeID, UInt64) -> Void)?
+
   /// The states that belong to the window rather than to a pane, as the instance sees them.
   /// Every window shows them, including one that opens later. They live here, above any one
   /// window, and the set never writes them to the layout file.
@@ -141,16 +161,18 @@ public final class WindowSet {
     publishWindowStates()
   }
 
-  /// Sends each window's session starts and ends, and each window close, to the given handlers.
-  /// The app wires them to the script host once it has one.
+  /// Sends each window's session starts and ends, each window close, and each pane that moves to
+  /// another window, to the given handlers. The app wires them to the script host once it has one.
   public func wireSessionReporting(
     onStarted: @escaping (UInt64, NodeID, AppletTabID, pid_t, Int, UInt64) -> Void,
     onEnded: @escaping (UInt64, NodeID, AppletTabID, pid_t, Int) -> Void,
-    onWindowClosed: @escaping (UInt64) -> Void
+    onWindowClosed: @escaping (UInt64) -> Void,
+    onPaneMoved: @escaping (UInt64, NodeID, UInt64) -> Void
   ) {
     onSessionStarted = onStarted
     onSessionEnded = onEnded
     onScriptWindowClosed = onWindowClosed
+    self.onPaneMoved = onPaneMoved
   }
 
   private func publishWindowStates() {
@@ -175,6 +197,7 @@ public final class WindowSet {
     makeRestoredController: RestoringFactory? = nil,
     makeRoutedController: RoutedFactory? = nil,
     makePreparedController: PreparedFactory? = nil,
+    makePoppedController: PoppedFactory? = nil,
     windowIDs: WindowIDSource = WindowIDSource(),
     makeController: @escaping Factory
   ) {
@@ -186,6 +209,7 @@ public final class WindowSet {
     self.makeRestoredController = makeRestoredController
     self.makeRoutedController = makeRoutedController
     self.makePreparedController = makePreparedController
+    self.makePoppedController = makePoppedController
     self.makeController = makeController
   }
 
@@ -347,6 +371,35 @@ public final class WindowSet {
 
     show(controller, makeKey: makeKey)
     return controller
+  }
+
+  /// Moves a live pane out of `source` into a window of its own. The pane keeps its ID, its applet,
+  /// and its sessions. A source left with no pane closes. When the new window cannot be made,
+  /// nothing changes and no number is used.
+  ///
+  /// The script host hears of the move, so the content a script sent to the pane follows it.
+  func popOutPane(_ pane: NodeID, from source: MainWindowController) throws {
+    guard let makePoppedController, let applet = source.paneArea.applet(for: pane) else {
+      throw WindowSetError.cannotPopOut
+    }
+
+    let number = serial + 1
+    let destination = try makePoppedController(Self.identifier(forSerial: number), pane, applet)
+    serial = number
+
+    register(destination)
+
+    if let anchor = source.window, let window = destination.window {
+      let corner = WindowCascade.topLeft(
+        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+      window.setFrameTopLeftPoint(corner)
+    }
+
+    source.releaseMovedPane(pane, applet: applet, to: destination)
+    onPaneMoved?(source.scriptWindowID, pane, destination.scriptWindowID)
+    show(destination)
+
+    if source.paneArea.paneCount == 0 { source.window?.close() }
   }
 
   func open(presenter panes: PreparedWindowPanes, on frame: NSRect, source: UInt64)

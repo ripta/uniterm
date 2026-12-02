@@ -39,6 +39,12 @@ private final class WindowSetFixture {
 
     windows = WindowSet(
       visibleFrame: { _ in visibleFrame },
+      makePoppedController: { identifier, pane, applet in
+        try MainWindowController(
+          appearance: appearance, settings: store, identifier: identifier, startingWith: applet,
+          preservingPane: pane, makeApplet: makeApplet
+        ).detachFromRealScreen()
+      },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
@@ -65,6 +71,48 @@ private final class WindowSetFixture {
   }
 }
 
+/// A host that says which connections act from which pane, and records the revokes it is asked
+/// for. A connection acts from the pane its session root runs in, as in the real host. The windows'
+/// session reports say where each root runs, so a pane's controllers change when its sessions
+/// move. A connection it has revoked acts from nowhere.
+@MainActor
+private final class PopOutAuthority: ControllerAuthority {
+  struct Seat: Hashable {
+    let window: UInt64
+    let pane: NodeID
+  }
+
+  private var roots: [Seat: Set<pid_t>] = [:]
+  private var bound: [UInt64: pid_t] = [:]
+  private(set) var revoked: Set<UInt64> = []
+
+  func bind(_ connection: UInt64, toRoot pid: pid_t) { bound[connection] = pid }
+
+  func rootStarted(window: UInt64, pane: NodeID, pid: pid_t) {
+    roots[Seat(window: window, pane: pane), default: []].insert(pid)
+  }
+
+  func rootEnded(window: UInt64, pane: NodeID, pid: pid_t) {
+    roots[Seat(window: window, pane: pane)]?.remove(pid)
+  }
+
+  func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> {
+    let here = roots[Seat(window: window, pane: pane)] ?? []
+
+    return Set(bound.filter { here.contains($0.value) }.keys).subtracting(revoked)
+  }
+
+  func controllers(actingIn window: UInt64) -> Set<UInt64> { [] }
+
+  func revokeControllers(_ ids: Set<UInt64>) { revoked.formUnion(ids) }
+
+  func controllerName(_ id: UInt64) -> String? { "fake controller \(id)" }
+
+  func coversLaunch(
+    connection: UInt64, executable: String, directory: String, environmentKeys: [String]
+  ) async -> Bool { false }
+}
+
 @MainActor
 final class WindowSetTests: XCTestCase {
   private func makeFixture(visibleFrame: NSRect? = NSRect(x: 0, y: 0, width: 4000, height: 3000))
@@ -73,6 +121,242 @@ final class WindowSetTests: XCTestCase {
     let fixture = WindowSetFixture(visibleFrame: visibleFrame)
     addTeardownBlock { @MainActor in fixture.cleanUp() }
     return fixture
+  }
+
+  /// Catches a move that treats the pane as a close and a reopen, or one that reports its sessions
+  /// to the wrong window. The pane keeps its ID, its applet, and its close stamps. Each running
+  /// session ends in the old window and starts in the new one under its own generation, and the
+  /// old window keeps no tab entry for it. The script host hears of the move. A session that ends
+  /// later reports from the new window.
+  func testPopOutKeepsThePaneIDAndMovesSessionAndUndoToTheNewWindow() throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let first = try XCTUnwrap(source.paneIDs.first)
+    let moved = FakeApplet()
+    let pane = try source.paneArea.split(first, .row, adding: moved)
+    source.paneArea.focus(pane)
+    moved.closedTabs = [.init(stamp: 16, title: "closed tab")]
+
+    var started: [(UInt64, UInt64)] = []
+    var ended: [UInt64] = []
+    var moves: [(UInt64, NodeID, UInt64)] = []
+    fixture.windows.wireSessionReporting(
+      onStarted: { window, _, _, _, _, generation in started.append((window, generation)) },
+      onEnded: { window, _, _, _, _ in ended.append(window) },
+      onWindowClosed: { _ in },
+      onPaneMoved: { moves.append(($0, $1, $2)) })
+
+    let tab = AppletTabID.make()
+    try XCTUnwrap(moved.host).applet(moved, sessionStarted: tab, pid: 41, started: 1, generation: 9)
+    XCTAssertEqual(source.sessionTabs.count, 1)
+
+    source.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+    XCTAssertFalse(destination === source)
+    XCTAssertEqual(source.paneIDs, [first])
+    XCTAssertFalse(source.hasReopenableClose)
+    XCTAssertEqual(destination.paneIDs, [pane])
+    XCTAssertEqual(destination.focusedPane, pane)
+    XCTAssertTrue(destination.paneArea.applet(for: pane) === moved)
+    XCTAssertFalse(moved.closed)
+    XCTAssertEqual(destination.issueCloseStamp(), 17)
+    XCTAssertEqual(started.map(\.0), [source.scriptWindowID, destination.scriptWindowID])
+    XCTAssertEqual(started.map(\.1), [9, 9])
+    XCTAssertEqual(ended, [source.scriptWindowID])
+    XCTAssertTrue(source.sessionTabs.isEmpty, "the old window kept a tab entry for the session")
+    XCTAssertEqual(destination.sessionTabs.values.map { $0.pane }, [pane])
+    XCTAssertEqual(destination.sessionTabs.values.map { $0.generation }, [9])
+    XCTAssertEqual(moves.map(\.0), [source.scriptWindowID])
+    XCTAssertEqual(moves.map(\.1), [pane])
+    XCTAssertEqual(moves.map(\.2), [destination.scriptWindowID])
+
+    destination.reopenClosed()
+    XCTAssertEqual(moved.reopened, [16])
+    try XCTUnwrap(moved.host).applet(moved, sessionEnded: tab, pid: 41, started: 1)
+    XCTAssertEqual(ended, [source.scriptWindowID, destination.scriptWindowID])
+  }
+
+  /// Catches sessions handed to the new window in a random order. The script host keeps a pane's
+  /// roots oldest first, and a grant binds to the newest one. A pane with several tabs reports each
+  /// root again, ordered by start time and then process. A table of the pane's sessions has no
+  /// order of its own.
+  func testAMovedPaneReportsItsSessionsToTheNewWindowOldestFirst() throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let first = try XCTUnwrap(source.paneIDs.first)
+    let moved = FakeApplet()
+    let pane = try source.paneArea.split(first, .row, adding: moved)
+
+    var arrivals: [pid_t] = []
+
+    fixture.windows.wireSessionReporting(
+      onStarted: { window, _, _, pid, _, _ in
+        if window != source.scriptWindowID { arrivals.append(pid) }
+      },
+      onEnded: { _, _, _, _, _ in },
+      onWindowClosed: { _ in },
+      onPaneMoved: { _, _, _ in })
+
+    let sessions: [(pid: pid_t, started: Int)] = [
+      (50, 5), (30, 3), (90, 9), (61, 4), (10, 1), (70, 7), (60, 4),
+    ]
+
+    for session in sessions {
+      try XCTUnwrap(moved.host).applet(
+        moved, sessionStarted: AppletTabID.make(), pid: session.pid, started: session.started,
+        generation: 1)
+    }
+
+    source.popOutPane(pane)
+
+    XCTAssertEqual(arrivals, [10, 30, 60, 61, 50, 70, 90])
+  }
+
+  /// Catches a new window that shows without asking to be key, or one whose moved applet is never
+  /// told to focus. The view that moved leaves its first responder behind, so the new window has to
+  /// assign it again.
+  ///
+  /// Catches a zoom on the moved pane that outlives the move. The old window must show its other
+  /// panes.
+  ///
+  /// A test process is never the active app, so this cannot prove that the window became key or the
+  /// real first responder of a terminal. The UI test types into the shell that moved.
+  func testPopOutShowsTheNewWindowAsKeyWithTheMovedPaneFocused() throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let first = try XCTUnwrap(source.paneIDs.first)
+    let moved = FakeApplet()
+    let pane = try source.paneArea.split(first, .row, adding: moved)
+
+    source.paneArea.beginZoom(pane)
+    XCTAssertNotNil(source.paneArea.zoom)
+
+    let focusesBefore = moved.focusCount
+
+    source.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertFalse(destination.shownWithoutKey)
+    XCTAssertEqual(destination.focusedPane, pane)
+    XCTAssertGreaterThan(moved.focusCount, focusesBefore)
+    XCTAssertNil(source.paneArea.zoom)
+    XCTAssertEqual(source.paneIDs, [first])
+    XCTAssertEqual(source.focusedPane, first)
+  }
+
+  /// Catches a move of a window's only pane that closes the moved applet with the emptied window,
+  /// or one that starts the applet a second time. A second start would spawn a second shell.
+  func testPoppingOutTheOnlyPaneMovesItAndClosesTheEmptiedWindow() throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let only = try XCTUnwrap(source.paneIDs.first)
+    let applet = try XCTUnwrap(source.paneArea.applet(for: only) as? FakeApplet)
+
+    XCTAssertTrue(applet.started)
+
+    applet.started = false
+    source.popOutPane(only)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.first)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+    XCTAssertFalse(destination === source)
+    XCTAssertEqual(destination.paneIDs, [only])
+    XCTAssertTrue(destination.paneArea.applet(for: only) === applet)
+    XCTAssertFalse(applet.closed, "closing the emptied window closed the applet that moved")
+    XCTAssertFalse(applet.started, "the new window started the applet again")
+    XCTAssertEqual(source.window?.isVisible, false)
+  }
+
+  /// Catches a popped-out applet that still reports to the window it left. Its end closes its own
+  /// window like any window, and the window it came from stays open.
+  func testAPoppedOutPaneThatEndsClosesItsOwnWindowOnly() throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let first = try XCTUnwrap(source.paneIDs.first)
+    let moved = FakeApplet()
+    let pane = try source.paneArea.split(first, .row, adding: moved)
+
+    source.popOutPane(pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertFalse(destination === source)
+
+    try XCTUnwrap(moved.host).appletDidExit(moved)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+    XCTAssertTrue(fixture.windows.controllers.first === source)
+    XCTAssertEqual(source.paneIDs, [first])
+    XCTAssertTrue(moved.closed)
+  }
+
+  /// Catches a move that revokes a controller acting from another pane, or leaves one acting from
+  /// the pane that moved. A run's grant names the window and pane it started from, and both change.
+  /// The revoke has to come before the sessions are reported again, since a controller is found by
+  /// the root it acts from. Once the roots have moved, none acts from the old pane.
+  func testPopOutRevokesOnlyTheControllersActingFromThePaneThatMoved() throws {
+    let fixture = makeFixture()
+    let authority = PopOutAuthority()
+
+    fixture.windows.controllerAuthority = authority
+    fixture.windows.wireSessionReporting(
+      onStarted: { window, pane, _, pid, _, _ in
+        authority.rootStarted(window: window, pane: pane, pid: pid)
+      },
+      onEnded: { window, pane, _, pid, _ in
+        authority.rootEnded(window: window, pane: pane, pid: pid)
+      },
+      onWindowClosed: { _ in },
+      onPaneMoved: { _, _, _ in })
+
+    let source = try fixture.windows.open()
+    let first = try XCTUnwrap(source.paneIDs.first)
+    let stays = try XCTUnwrap(source.paneArea.applet(for: first) as? FakeApplet)
+    let moved = FakeApplet()
+    let pane = try source.paneArea.split(first, .row, adding: moved)
+
+    try XCTUnwrap(moved.host).applet(
+      moved, sessionStarted: AppletTabID.make(), pid: 41, started: 1, generation: 1)
+    try XCTUnwrap(stays.host).applet(
+      stays, sessionStarted: AppletTabID.make(), pid: 42, started: 2, generation: 1)
+
+    authority.bind(7, toRoot: 41)
+    authority.bind(8, toRoot: 42)
+
+    XCTAssertEqual(authority.controllers(actingFrom: source.scriptWindowID, pane: pane), [7])
+
+    source.popOutPane(pane)
+
+    XCTAssertEqual(authority.revoked, [7])
+    XCTAssertEqual(authority.controllers(actingFrom: source.scriptWindowID, pane: first), [8])
+  }
+
+  /// Catches a move of an applet that already ended, which would carry a dead pane into a window
+  /// of its own. A window question the user cancelled leaves such a pane behind.
+  func testAPaneWhoseAppletEndedCannotPopOut() async throws {
+    let fixture = makeFixture()
+    let source = try fixture.windows.open()
+    let pane = try XCTUnwrap(source.paneIDs.first)
+    let applet = try XCTUnwrap(source.paneArea.applet(for: pane) as? FakeApplet)
+
+    applet.isRunningSomething = true
+    source.confirmer = { _, _ in false }
+
+    XCTAssertTrue(source.canPopOutPane(pane))
+
+    source.appletDidExit(applet)
+
+    await source.pendingGuard?.value
+
+    XCTAssertEqual(source.paneIDs, [pane])
+    XCTAssertFalse(source.canPopOutPane(pane))
+
+    source.popOutPane(pane)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
   }
 
   // MARK: Window states
@@ -522,7 +806,8 @@ final class WindowSetTests: XCTestCase {
       onWindowClosed: {
         closed.append($0)
         appletClosedFirst = fixture.log.made.last?.closed
-      })
+      },
+      onPaneMoved: { _, _, _ in })
 
     _ = try fixture.windows.open()
 

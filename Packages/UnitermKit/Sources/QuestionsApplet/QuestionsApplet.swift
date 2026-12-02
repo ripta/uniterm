@@ -256,6 +256,23 @@ public final class QuestionsApplet: Applet {
     return true
   }
 
+  /// The pane moved into a window of its own. No program that asked a form can act for it there,
+  /// and a label such as "Pane 3" names another pane in that window.
+  ///
+  /// Every open form ends with nothing submitted, and the asker hears it as ended. Every header
+  /// says its asking pane is gone. The tabs stay, so the user can still read what was asked.
+  public func didMoveToAnotherWindow() {
+    guard !closed else { return }
+
+    for entry in book.entries {
+      if entry.isOpen { resolve(entry.id, .ended) }
+
+      markAskingPaneGone(of: entry.id)
+    }
+
+    refresh()
+  }
+
   /// The pane that asked closed. The header says so, and never points at another pane.
   public func askingPaneDidClose(forRequester key: String) {
     guard !closed, let entry = book.entry(forRequester: key) else { return }

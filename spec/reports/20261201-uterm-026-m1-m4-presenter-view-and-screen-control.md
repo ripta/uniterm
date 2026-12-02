@@ -9,7 +9,9 @@ The user approved the work-queue plan on 2026-12-01. UTERM-024, UTERM-025, UTERM
 | M1 Pane zoom | DONE |
 | M2 Presenter view | DONE |
 | M3 Live-move spike | DONE |
-| M4 Pop Out Pane | QUEUED |
+| M4 Pop Out Pane | DONE |
+| Row review | QUEUED |
+| Final review | QUEUED |
 
 The run started on branch `agent/petunia` at the commit below. Specs and code live in the same repository.
 
@@ -49,3 +51,28 @@ M2 commit subject: Show a presenter deck and its notes in separate windows
 Two real offscreen AppKit windows hosted the same terminal and Markdown views before and after each move. Native destination key dispatch drove fresh Ghostty output and expanded a disclosure control in the retained WebKit document. Both moved views needed explicit first-responder assignment. The 28 tests in the affected classes, formatting, lint, project, proposal, and diff checks passed. Independent code and ADR reviews found no issues. M4 uses the evidence to preserve the pane ID and applet, transfer live applet-owned tab history, and handle foreground focus and host rebinding.
 
 M3 commit subject: Verify terminal and Markdown views can move between windows
+
+## M4 verification and review
+
+The first session ended during M4, before its review. A run resumed on 2026-12-02 with a new plan approval. A fresh implementer continued from the partial work in the tree.
+
+Pop Out Pane is a user-only View menu command with no default key. It moves the focused pane, live, into a new window. The pane keeps its ID, its applet, its tabs, and its sessions. Every authority over the pane ends: controllers acting from it, launch grants, the driver run, pending permission questions, and control mode. Session roots are re-keyed to the new window, oldest first. Files a script sent to the pane follow it. A moved Questions pane ends its open forms, and its tabs stay. A move is not a close, so it writes no reopen entry. Popping out a window's only pane closes the emptied window.
+
+The code review confirmed two binding gaps in the first pass. A moved Questions pane kept forms its old window could no longer end. Files a script had sent to a moved pane were deleted on the next script request. Both are fixed with tests. The review also found an unordered session-root handoff, a missing test for the menu and key, authority tests that would miss the regressions they named, an unbounded wait in a test, and doc and comment gaps. All were fixed. The implementer showed each new test failing with its fix removed.
+
+The ADR review found no conflict, deviation, or supersession. It noted that the node-ID candidate lacked a Decision Log candidate entry. Three candidates are now recorded as Declined: node IDs scoped to a window, a move carrying no authority, and the user's remap deciding a command's key.
+
+The reach check found an access boundary, so M4 ran the full suites. The full UI suite passed 303 tests. The full package suite found two failures outside the M4 code.
+
+- `ScriptStrictDecodeTests` failed every time. The M1 commit made call tags 20 and 21 live, and the test still used 20 as an unknown tag. This run caused it, so it was fixed first in its own commit, "Keep the strict-decode test's unknown call tag clear of live calls". The fix passed with the call-table and codec tests.
+- A `DebuggerTests` worker-pause test failed once. It passed when run alone and on the next full run. It is the flake already listed in `spec/flaky-tests.md`, and the sighting is logged in "Log a third local sighting of the DebuggerTests worker-pause flake". The change reaches nothing the inspector uses.
+
+The second full package run had no other failure. Scoped checks passed: 2082 targeted package tests, 19 tests in `WindowsUITests` and `PaneTreeUITests`, formatting, lint, `make check`, and the proposal check. The coordinator relied on the implementer's reading of the UI screenshot. It shows the moved shell keeping its variable in a new key window. The project has no per-file test cost target.
+
+Best guesses for review:
+
+- A moved pane's forms end as a revocation ends them, not as a user dismissal. ADR-11 rests this.
+- The exec declaration moves idle, because it is saved data. The driver does not move.
+- A move ends every grant rather than re-keying it. ADR-14 P2 and P10 rest this.
+
+Left to the user: popping out a rendered Markdown viewer through the menu. A sibling test in the same file uses helper message type 22 as an unknown value and will go stale when type 22 is added. It passes today and is not filed.

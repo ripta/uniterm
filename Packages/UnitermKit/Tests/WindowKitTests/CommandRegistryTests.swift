@@ -75,6 +75,20 @@ final class CommandRegistryTests: XCTestCase {
     XCTAssertFalse(registry.runWithoutWindow(.splitRight))
     XCTAssertEqual(opened, 1)
   }
+
+  /// Catches a Pop Out Pane that is missing from the View menu, or one that ships with a key of
+  /// its own. The command takes no default chord. The user can remap it like any other command.
+  func testPopOutPaneSitsInTheViewMenuAndTakesNoDefaultKey() throws {
+    let registry = CommandRegistry.testing()
+    let menu = CommandMenu(registry: registry, activeController: { nil })
+    let command = try XCTUnwrap(registry.command(.popOutPane))
+
+    XCTAssertEqual(command.title, "Pop Out Pane")
+    XCTAssertEqual(command.scope, .pane)
+    XCTAssertEqual(command.menu?.home, .view)
+    XCTAssertNil(command.key)
+    XCTAssertEqual(try XCTUnwrap(menu.keyEquivalent(of: .popOutPane)).key, "")
+  }
 }
 
 /// The File > Open commands, as the registry and the menu hold them.

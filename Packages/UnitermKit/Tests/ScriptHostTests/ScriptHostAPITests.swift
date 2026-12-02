@@ -1,4 +1,5 @@
 import Foundation
+import PaneModel
 import ScriptWire
 import StatusKit
 import XCTest
@@ -166,6 +167,30 @@ final class ScriptHostAPITests: XCTestCase {
 
     XCTAssertEqual(windows.sent.map(\.name), ["gone.txt", "kept.txt"])
     XCTAssertEqual(try sentFiles(), ["kept.txt"])
+  }
+
+  /// Catches a file removed for a pane that moved to another window. The pane keeps its ID and its
+  /// content, so the file stays. The host follows the pane to its new window, and the next call from
+  /// any script finds it open there. The file goes when the pane closes in its new window.
+  func testTheFileOfAPaneThatMovedToAnotherWindowStaysUntilThePaneCloses() async throws {
+    try await run("send-moving")
+
+    XCTAssertEqual(try sentFiles(), ["moved.txt"])
+
+    windows.movePane(8, to: 9)
+    host.paneMoved(from: 7, pane: NodeID(rawValue: 8), to: 9)
+
+    try await run("list-windows")
+
+    XCTAssertEqual(try sentFiles(), ["moved.txt"], "the pane moved and its file was removed")
+    XCTAssertEqual(try sentBytes(), 5)
+
+    windows.closePane(8)
+
+    try await run("list-windows")
+
+    XCTAssertEqual(try sentFiles(), [], "the file outlived the pane that closed in its new window")
+    XCTAssertEqual(try sentBytes(), 0)
   }
 
   /// Catches a pane's earlier sent file removed while the pane can still go back to it, a file

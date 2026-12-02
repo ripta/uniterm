@@ -196,6 +196,14 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// Panes that closed. Pane 6 closes as soon as it takes a file.
   private(set) var closedPanes: Set<UInt64> = []
 
+  /// Panes that moved to another window, by pane, and the window each is open in now. A test moves
+  /// one after a script ends.
+  private(set) var movedPanes: [UInt64: UInt64] = [:]
+
+  func movePane(_ pane: UInt64, to window: UInt64) { movedPanes[pane] = window }
+
+  func closePane(_ pane: UInt64) { closedPanes.insert(pane) }
+
   /// How many windows `listWindows` reports.
   var windowCount = 2
 
@@ -358,7 +366,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func isOpen(_ pane: ScriptPaneReference) -> Bool {
-    pane.window == 7 && pane.pane != 404 && !closedPanes.contains(pane.pane)
+    pane.window == (movedPanes[pane.pane] ?? 7) && pane.pane != 404
+      && !closedPanes.contains(pane.pane)
   }
 
   /// An alias stands for pane 2 of window 7. An identity is read as the class comment says.
