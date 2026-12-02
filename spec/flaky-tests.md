@@ -329,6 +329,10 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
 - Seen again: 2026-11-22, in a full local `make ci` on a tree that adds the Questions applet.
   `testASignedFilesReviewOffersTrustThisIdentity` failed at `ControllerConsentUITests.swift:126` with
   "pending-requests-window did not close". It passed 3 of 3 alone right after, on the same tree.
+- Seen again: 2026-12-01, in a full local `make test-app` during the UTERM-030 M2 work-queue run.
+  `testAnUnsafeReviewOffersThreeChoicesAndNoTrust` failed at `ControllerConsentUITests.swift:147`, clicking the Window
+  menu's "Pending Requests…" item, with "Invalid parameter not satisfying: point.x != INFINITY". The menu never
+  opened. The other 288 tests passed, and the class passed 11 of 11 alone right after, on the final tree.
 - Status: unresolved.
 
 ### `PendingRequestsUITests.testADenialReachesTheProgramAndClearsTheIndicator`
