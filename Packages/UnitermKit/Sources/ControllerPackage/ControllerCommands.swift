@@ -216,7 +216,8 @@ public struct CommandDeclarers: Sendable {
     self.declarations = declarations
   }
 
-  /// The same list with one more kind that declares commands.
+  /// The same list with one more kind that declares commands. This is the seam a new declaring kind
+  /// joins through.
   public func adding(_ declaration: @escaping Declaration) -> CommandDeclarers {
     CommandDeclarers(declarations + [declaration])
   }
@@ -234,20 +235,6 @@ public struct CommandDeclarers: Sendable {
   public func holdsPower<S: Sequence>(_ permissions: S) -> Bool
   where S.Element == ControllerPermission {
     permissions.contains { permission in declarations.contains { $0(permission) != nil } }
-  }
-
-  /// The names of every command the permissions declare, whichever kind declares them.
-  public func declaredNames<S: Sequence>(_ permissions: S) -> Set<String>
-  where S.Element == ControllerPermission {
-    var names = Set<String>()
-
-    for permission in permissions {
-      for declaration in declarations {
-        if let commands = declaration(permission) { names.formUnion(commands.map(\.name)) }
-      }
-    }
-
-    return names
   }
 
   /// The commands the permissions declare, in a stable order.

@@ -138,3 +138,31 @@ These are in the Decision Log.
   was recorded. The user already declined an ADR for the key-owner rule, and parking is local to the text viewer.
 
 UTERM-030 M1's check "The Markdown body delivers controller keys" is met here. The UTERM-030 row repoints it.
+
+## Row review: UTERM-024 M1-M2
+
+The holistic review found no correctness or security defects. It confirmed several points across the two milestones:
+
+- One live-owner predicate serves the palette, the key route, and the badge.
+- One event shape serves palette and key input.
+- Key-subset coverage matches what is delivered.
+- Every cleanup path clears the drop-report set.
+- The UTERM-076 seam is intact.
+
+`adr-impact` found no conflict across the range. Its two ADVISORY notes are the Tab bound and ADR-04's stale "two owners" Context.
+
+Fixed, in "Bring UTERM-024's text in line with what it built":
+
+- The event bullet said "the node ID". It now says the pane identity a script holds.
+- The M2 check said "reported once per run". It now says once for each key in a run.
+- The key-spelling bullet took its missing "Amended" marker.
+- `CommandDeclarers.declaredNames` had no caller and is gone. `adding` stays as the documented seam for UTERM-076, and the stand-in test now goes through the power check and `declaredCommands`.
+- The Decision Log now states the Tab bound against ADR-14 P15. uniterm's keys, remaps, and the applet's keys win, a click moves focus out, the badge shows the keys, and Revoke ends the run.
+
+Carried to the next rows, not acted on here:
+
+- The new UI helpers `startScript` and `keyControllerSource` take no script arguments and no `input-file` permission. UTERM-030 and UTERM-025 will extend them.
+- Five older UI test classes carry their own copy of the shell-run pattern.
+- When UTERM-076 lands, `CommandEvent.pane` must become optional for a `:menu-bar` event.
+
+Checks: `make fmt-check lint check` and `proposals.py check` pass. ScriptCommandEventTests and ControllerCommandsTests pass, 26 tests.

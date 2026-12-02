@@ -223,9 +223,9 @@ Decision: a per-run cursor buffer, in UTERM-019's shape. (autonomous)
 - A read takes a cursor and a timeout. It replies when events past the cursor exist or the timeout passes. The reply
   carries the events, the new cursor, and how many events were dropped since the cursor.
 - A read only looks. A failed or lost reply loses nothing, and several readers can each keep a cursor.
-- An event carries the command's name, the node ID of the member pane whose content had focus, and the input: the
-  palette, or the key that triggered it. Node IDs are unique within a window, and a controller's groups are all in its
-  own window, per UTERM-004 "Same window only".
+- An event carries the command's name, the pane identity a script already holds for the member pane whose content had
+  focus, and the input: the palette, or the key that triggered it. A controller's groups are all in its own window, per
+  UTERM-004 "Same window only". Amended 2026-12-01; see Decision Log.
 - An event from UTERM-076's menu bar drop-down has the input `:menu-bar` and carries no pane and no window. An event
   from a drop-down group or list entry also carries that entry's string value. An event with no entry carries no value
   field. Amended 2026-11-30; see Decision Log.
@@ -377,8 +377,8 @@ Decision: commands are fields of the permission entry, and the helpers read thro
 ```
 
 - The kind is `:controller-commands`. Command names and keys are keywords, and titles are strings.
-- A key with modifiers is one keyword, with modifiers first in the fixed order `cmd`, `ctrl`, `opt`, `shift`, such as
-  `:cmd-shift-g`. A key that cannot
+- A key with modifiers is one keyword, with modifiers first in the order `cmd`, `ctrl`, `opt`, `shift`, such as
+  `:cmd-shift-g`. Amended 2026-12-01; see Decision Log. A key that cannot
   appear in a keyword has a named token, such as `:cmd-left-bracket`. The modifiers are a closed set, so `:cmd--` is
   Cmd-Minus. An unknown key refuses the file.
 - The declaration's converter types every field inside `:commands`, so a string where a keyword belongs refuses the
@@ -561,9 +561,11 @@ None.
 - A cursor holds the run's epoch in its high bits and an event count in its low bits, so a cursor from before the run
   is told from one past the newest. The raw read's reply also names the declared commands, which `command-events`
   hands to `each-command` to refuse a handler for an undeclared name.
-- The power to declare commands, and the set of declared names, come from one list of declaring kinds in the package
-  target. UTERM-076's `:menu-bar` joins that list when it lands. Unit tests prove a stand-in kind joins both the power
-  check and the declared names, and the clause that a `:menu-bar` run reads is confirmed when UTERM-076 lands.
+- The power to declare commands, and the commands the raw read's `:commands` names, come from one list of declaring
+  kinds in the package target. `CommandDeclarers.adding` is the seam UTERM-076's `:menu-bar` joins that list through
+  when it lands. A unit test proves a stand-in kind added through it joins both the power check and
+  `declaredCommands`, and the clause that a `:menu-bar` run reads is confirmed when UTERM-076 lands. Amended
+  2026-12-01; see Decision Log.
 - The controller's own tests of the palette run in real windows with fake applets. The find field is told from content
   by the type of the first responder, a text field or its editor, and no UI test drives a real find field. The
   coordinator runs the palette UI classes.
@@ -583,7 +585,7 @@ Amended 2026-11-20; see Decision Log.
 - A text viewer member showing a PDF or a text file delivers no key to the controller
 - A test fails if the Markdown sanitizer allows an element or attribute that takes text
 - A remap that appears after declaration drops the controller's key, and the user is told then
-- A dropped controller key is reported once per run, not on every press
+- A dropped controller key is reported once for each key in a run, on the first press that loses, not on every press. Amended 2026-12-01; see Decision Log.
 - After the controller's `show-markdown` replaces a PDF in a focused member, a bound key reaches the controller at once
   when focus is in the Markdown content, with no click or focus move first
 - A member whose last body before a message body was Markdown keeps its keys live when Markdown returns. The bound key
@@ -625,12 +627,12 @@ Amended 2026-11-20; see Decision Log.
 - A sanitizer test reads the allowed elements and attributes from the page and fails on any element that takes text,
   any editable or handler attribute, and any element that is not in a reviewed list. It also renders hostile markup and
   finds nothing editable.
-- Package tests prove the order, the pane and body gates, the once-per-run report, the badge menu and value, and the
+- Package tests prove the order, the pane and body gates, the once-per-key report, the badge menu and value, and the
   focus handoffs. A remap onto a plain arrow is proven with a stand-in for AppKit's remap flag. UI tests written for the
   real remaps (`-NSUserKeyEquivalents`), the real web view, the terminal and find-field letter case, and the badge
   were not run in the implementer's session. The coordinator runs them.
 - A controller's key that no menu item holds can reach it, such as a key the system keeps for itself without a menu
-  item. A controller that binds Tab keeps the key from moving focus out of the page.
+  item. A controller that binds Tab keeps the key from moving focus out of the page. The bound that ADR-14 P15 needs is in the Decision Log entry of 2026-12-01.
 - The run best guesses are in the Decision Log entry of 2026-12-01.
 
 ## Decision Log
@@ -847,6 +849,12 @@ Amended 2026-11-20; see Decision Log.
   - A key is matched by the characters it types ignoring modifiers, as menu items are. A layout that types a different
     character for a key compares by that character. The proposal accepts this for menus already.
   - A key that no menu item holds can go to a controller. A controller bound to Tab stops focus from leaving the page.
+    ADR-14 P15 forbids holding the user's input without limit, so the bound is this. uniterm's keys, the user's
+    remaps, and the applet's keys still win over the controller's. A click elsewhere moves focus out. The badge shows
+    the live keys. Revoke ends the run.
+  - The declared-names helper `declaredNames` had no production caller, since the raw read's `:commands` comes from
+    `declaredCommands`. It is removed. M1's text said the power and "the set of declared names" come from one list.
+    Both the power check and `declaredCommands` read the list, and `adding` is its seam for UTERM-076.
   - A message body between two Markdown bodies holds the keyboard in the pane. This changes nothing for a pane that was
     told to focus while it showed a message: that pane still waits for the document, as before.
   - Each UI test is written and not run. They build on the shared `startScript` and `keyControllerSource` helpers added

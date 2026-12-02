@@ -631,7 +631,7 @@ final class ScriptCommandEventTests: XCTestCase {
 
   // MARK: The second declarer
 
-  /// Catches the power check and the declared names accepting only the one kind. A stand-in kind
+  /// Catches the power check and the declared commands accepting only the one kind. A stand-in kind
   /// that declares commands too joins both, so a run holding only it can read, and its names count
   /// as declared. A second kind built later joins the same list.
   func testASecondCommandDeclaringKindJoinsThePowerAndTheDeclaredNames() throws {
@@ -653,8 +653,10 @@ final class ScriptCommandEventTests: XCTestCase {
     XCTAssertTrue(both.holdsPower([menu]))
     XCTAssertTrue(both.holdsPower([commands]))
     XCTAssertFalse(both.holdsPower([.paneControl]))
-    XCTAssertEqual(both.declaredNames([commands, menu]), ["next-slide", "refresh"])
-    XCTAssertEqual(CommandDeclarers.current.declaredNames([commands, menu]), ["next-slide"])
+    XCTAssertEqual(
+      both.declaredCommands([commands, menu]).map(\.name).sorted(), ["next-slide", "refresh"])
+    XCTAssertEqual(
+      CommandDeclarers.current.declaredCommands([commands, menu]).map(\.name), ["next-slide"])
   }
 }
 
