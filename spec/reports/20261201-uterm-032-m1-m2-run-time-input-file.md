@@ -21,7 +21,7 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-024 M2 | DONE |
 | UTERM-030 M1 | DONE |
 | UTERM-030 M2 | DONE |
-| UTERM-025 M1 | IN PROGRESS |
+| UTERM-025 M1 | DONE |
 
 ## Best guesses from the plan
 
@@ -211,3 +211,45 @@ descriptor name with a folded rule. The device and inode check also applies ther
 
 Checks: `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass. The edits are comments, docs, and
 spec only, so no tests ran.
+
+## Final review and ADR review of the run
+
+The final review covered all 28 commits from the run base through "Mark UTERM-025 implemented and move its row to
+history". It found no blocking issues.
+
+- No ADR file was added or edited.
+- `proposals.py check` is clean.
+- `proposals.py freeze` shows no hunk this run made.
+- The ScriptWire tag churn is clean. Every retired tag is named in `ScriptRetired.swift`, and none is reused.
+
+Three commits in that range came from another session sharing this checkout, not from this run: "Log five CI flake
+sightings from landing the first petunia batches", "Log a typed-text browser input flake from landing the browser
+download batch", and "File a bug: a site's login can be lost on a quick quit". The final review found that the
+`BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch` flake entry from that session lacks the shard's logged
+selection, which the Rule asks for. This run did not make that entry and did not change it.
+
+Fixed, in "Correct stale package-run text and tidy the run's docs and bug files":
+
+- The command's help text and a `ScriptVM` comment still said a Janet package runs from uniterm's verified copy.
+- `docs/scripting.md`'s input-file example used the presenter's name with a flag the presenter does not read.
+- The calls table's new rows already followed the table's layout, so they were not changed.
+- The three bug files this run closed now use the fixed-bug header form.
+
+The whole-run `adr-impact` pass raised one concern that crosses rows, against ADR-14 P8 ("one granted power never
+silently grants another"). A controller holding both `pane-capture` and an input-folder grant can read the contents of
+images inside the granted folder by showing them in a slide and capturing the pane. No sheet line names that read.
+UTERM-030's Decision Log already marks it as awaiting the user's ruling. The user can confine capture of granted-folder
+images, add a line to the approval sheet, or accept the combination.
+
+Its other notes are ADVISORY and need no change now:
+
+- ADR-18 P4: unknown names kept inside a readable folder entry.
+- ADR-14 C2: Janet packages run from verified bytes with no snapshot.
+- ADR-14 P15: a controller can bind Tab.
+- ADR-04: its Context still says "keys have two owners".
+
+ADR candidates recorded in Decision Logs:
+
+- UTERM-030: an applet receives run-held authority only as a scoped grant, never as a path. It is Undecided.
+- UTERM-057: a file a program names reaches uniterm only through the program's own access. It waits on the manual
+  attribution check. UTERM-034 lists the same candidate as Declined, and the two entries disagree.

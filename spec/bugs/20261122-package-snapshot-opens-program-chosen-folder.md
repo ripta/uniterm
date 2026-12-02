@@ -1,13 +1,9 @@
 # The app opens a package folder the command names, with uniterm's privacy grants
 
-**Status:** fixed 2026-12-01
+**Status:** fixed. UTERM-057 M1 has the command read the package and send its bytes.
 **Found:** 2026-11-22, by the design critic reviewing UTERM-034
 **Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. The begin no longer carries a path.
-**Estimate:** large; two non-trivial design decisions. Who opens the package: the command opens the folder and passes
-its descriptor to the app (a new descriptor-passing path on the socket, and an app that walks a descriptor it did not
-open), or the command reads the listed files and sends their bytes (changes `ControllerBegin` in
-`ScriptProtocol.swift`, and the app can no longer verify a tree it never sees). Whether the signature file and the
-`checkTree` walk move with it: both read from the same folder. The choice should match the declared-file answer.
+**Estimate:** done.
 **Traced:** 2026-11-23, twice. The app side is confirmed unchanged: `ScriptControllers.swift:162` calls
 `ControllerSnapshot.create(from: request.package, ...)` with the path the command sent. Both `runJanet` and `runNative`
 in `ControllerCommands.swift` send only the `realpath` of the folder. Not reproduced, since the result depends on a

@@ -1,15 +1,12 @@
 # The app copies any path a command names into a script snapshot, with uniterm's privacy grants
 
-**Status:** fixed 2026-12-01
+**Status:** fixed. UTERM-034 M1 has the command read the script and send its bytes.
 **Fixed:** 2026-12-01, by [UTERM-034](../proposals/UTERM-034-script-file-read-by-invoker.md) M1. Not reproduced before
 the fix, traced only. The fix is pinned by a test that swaps a parent folder for a link after the command's read, and by
 a protocol test that admits a begin naming a path that does not exist.
 **Validation:** not confirmed; nothing was run. The path below is traced through the code. Whether uniterm holds a
 grant for Documents, Desktop, or Downloads depends on the user's Mac.
-**Estimate:** large; two non-trivial design decisions. Who reads the script: the command (sends bytes over the wire,
-which changes `FileBegin` in `ScriptProtocol.swift`) or the app (keeps the open behind an unbuilt protected-location
-list that would refuse scripts kept in Documents). Where the sidecar `.sig` is read: it is opened by the app from the
-same program-chosen path (`DeclaredFile.swift`, `readSignature`), so it needs the same answer.
+**Estimate:** done.
 **Found:** 2026-11-16, by the design critic reviewing UTERM-032
 
 ## Observed

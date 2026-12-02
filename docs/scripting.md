@@ -143,7 +143,7 @@ first `layout`.
 ## The Input File
 
 A script file that declares `{:kind :input-file}` takes one input file. It is the first argument after the script's
-file: `uniterm run presenter.janet deck.md --start 3`. Everything after it is the script's own.
+file: `uniterm run slides.janet deck.md --start 3`. Everything after it is the script's own.
 
 - The command reads the file with your own access before the script runs, and the script gets its text from
   `input-text`. The script gets no file access of its own.
