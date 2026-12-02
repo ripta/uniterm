@@ -78,6 +78,12 @@
 
 (def- viewer-schema [0 0])
 
+# What a slide's notes comment becomes in the text sent to the slide. The viewer drops a block that
+# holds exactly this comment before it lays the slide out, so notes between two lines of a
+# paragraph or two list items leave the slide as it was. It is a distinctive comment, so a deck's
+# own empty comment, such as the one that splits two lists, stays in the slide.
+(def- notes-placeholder "<!--um-notes-->")
+
 (def- control-set
   ~(+ (range "\x00\x08") "\x0b" "\x0c" (range "\x0e\x1f") "\x7f"))
 
@@ -482,7 +488,7 @@
   (var note-at 0)
 
   (each note (scan :notes)
-    (put preview (note :first) "<!---->")
+    (put preview (note :first) notes-placeholder)
     (for line (+ (note :first) 1) (+ (note :last) 1)
       (put preview line nil)))
 

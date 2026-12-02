@@ -36,6 +36,10 @@ final class PresenterExampleTests: XCTestCase {
     var layouts: [Reply] = [PresenterExampleTests.placed]
     var layoutCalls = 0
     var placement: Reply = .value(.record(["outcome": .string("one-display")]))
+
+    /// The answers to `unzoom-pane` and `zoom-pane`. They start as a window that nothing zooms.
+    var unzoom: Reply = .value(.record(["outcome": .string("not-zoomed")]))
+    var zoom: Reply = .value(.record(["outcome": .string("zoomed")]))
     var notesWindow: Reply = .value(
       .record([
         "outcome": .string("full-screen"),
@@ -128,6 +132,12 @@ final class PresenterExampleTests: XCTestCase {
 
       case .openWindow:
         answer = rig.notesWindow
+
+      case .unzoomPane:
+        answer = rig.unzoom
+
+      case .zoomPane:
+        answer = rig.zoom
 
       case .sendCommand:
         answer = rig.next(rig.sends, rig.sendCalls)
@@ -406,6 +416,10 @@ final class PresenterExampleTests: XCTestCase {
         atPath: Self.exampleURL.appendingPathComponent("chart.png").path))
   }
 
+  /// Catches notes that reach the slide, or a notes window that opens before the source window has
+  /// moved. A tagged note leaves the slide as a placeholder comment and goes to the notes pane. The
+  /// tag matches in any case, and a note may span lines. The presenter places the source window
+  /// first, then opens the notes window. Zoom Slide ends a zoom on the slide before it zooms.
   func testTaggedNotesOpenOnThePresenterDisplayAfterPlacementAndNeverReachSlides() throws {
     let rig = Rig()
     rig.placement = .value(.record(["outcome": .string("full-screen")]))
@@ -435,13 +449,177 @@ final class PresenterExampleTests: XCTestCase {
     XCTAssertEqual(
       shown.map(\.text),
       [
-        "Intro --> Client\n\nFirst line\n<!---->\nSecond line\n<!---->",
+        "Intro --> Client\n\nFirst line\n<!--um-notes-->\nSecond line\n<!--um-notes-->",
         "first note\n\nmore notes", "## Second slide", "",
       ])
     XCTAssertEqual(shown.map(\.style), ["slide", nil, "slide", nil])
     XCTAssertEqual(calls.filter { $0 == .zoomPane || $0 == .unzoomPane }, [.unzoomPane, .zoomPane])
   }
 
+  /// Catches a Zoom Slide that stays silent when it cannot zoom, or that zooms after it ended a
+  /// zoom. The presenter ends a zoom on the slide first. A zoom that ends gets no message and no
+  /// second call. A window zoomed on another pane says how to end that zoom. A slide pane the run no
+  /// longer owns says so, as a warning. The first answer in each row is the unzoom call's.
+  func testZoomSlideSaysWhyWhenItCannotZoom() throws {
+    typealias Row = (
+      unzoom: String, zoom: String, calls: [ScriptCallKind],
+      messages: [(level: ScriptStatusLevel, text: String)]
+    )
+
+    let ended = "Use Zoom Pane in the zoomed pane to end its zoom, then use Zoom Slide."
+    let lost = "The slide pane is no longer controlled by the presenter."
+    let rows: [Row] = [
+      ("unzoomed", "zoomed", [.unzoomPane], []),
+      ("not-zoomed", "zoomed", [.unzoomPane, .zoomPane], []),
+      ("not-zoomed", "already-zoomed", [.unzoomPane, .zoomPane], [(.info, ended)]),
+      ("not-a-member", "not-a-member", [.unzoomPane, .zoomPane], [(.warning, lost)]),
+    ]
+
+    for row in rows {
+      let rig = Rig()
+
+      rig.unzoom = .value(.record(["outcome": .string(row.unzoom)]))
+      rig.zoom = .value(.record(["outcome": .string(row.zoom)]))
+      rig.reads = [Self.events(["zoom-slide", "stop-presentation"])]
+
+      let outcome = try run(deck: "# One", rig: rig)
+      let label = "\(row.unzoom) then \(row.zoom)"
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+      XCTAssertEqual(
+        rig.calls.map(\.kind).filter { $0 == .zoomPane || $0 == .unzoomPane }, row.calls, label)
+      XCTAssertEqual(rig.statuses.map(\.level), row.messages.map(\.level), label)
+      XCTAssertEqual(rig.statuses.map(\.text), row.messages.map(\.text), label)
+    }
+  }
+
+  /// Catches a display outcome that the speaker never hears about. Each reply from `place-window`
+  /// that leaves no notes window says why. A deck with tagged notes hears every outcome, and the
+  /// one-display message says to rerun after connecting the projector. A deck with no tagged notes
+  /// hears only the shared-Spaces one, since it never wanted a notes window. Only full screen and
+  /// shared Spaces open the notes window.
+  func testEveryDisplayOutcomeIsAnsweredInWordsAndOnlyTwoDisplaysOpenTheNotes() throws {
+    let messages = [
+      "mirrored-displays": "Displays are mirrored. Speaker notes need two separate displays.",
+      "one-display":
+        "Only one display is in use. Connect the projector and rerun to see speaker notes.",
+      "no-audience-display":
+        "No audience display was selected. Use exactly two separate displays.",
+      "shared-spaces":
+        "Displays share Spaces, so the slide window fills the display without entering full screen.",
+    ]
+
+    let outcomes = [
+      "full-screen", "shared-spaces", "mirrored-displays", "one-display", "no-audience-display",
+    ]
+
+    for (deck, wantsNotes) in [("# One\n\n<!-- notes: say hello -->", true), ("# One", false)] {
+      for outcome in outcomes {
+        let rig = Rig()
+
+        rig.placement = .value(.record(["outcome": .string(outcome)]))
+        rig.reads = [Self.events(["stop-presentation"])]
+
+        let result = try run(deck: deck, rig: rig)
+        let kinds = rig.calls.map(\.kind)
+        let opens = wantsNotes && (outcome == "full-screen" || outcome == "shared-spaces")
+        let label = "\(wantsNotes ? "tagged" : "untagged") \(outcome)"
+
+        XCTAssertEqual(result.status, UNITERM_SCRIPT_OK, result.failure + result.err)
+        XCTAssertTrue(kinds.contains(.placeWindow), label)
+        XCTAssertEqual(kinds.contains(.openWindow), opens, label)
+        XCTAssertEqual(shown(rig).count, opens ? 2 : 1, "\(label) sent the notes wrongly")
+
+        for (name, message) in messages {
+          let hears = name == outcome && (wantsNotes || outcome == "shared-spaces")
+
+          XCTAssertEqual(result.out.contains(message), hears, "\(label): \(message)")
+        }
+      }
+    }
+  }
+
+  /// Catches a notes window that refuses and leaves the speaker no word, or a failed call that
+  /// ends the talk. `open-window` answers with an outcome when no display can take the notes, and
+  /// the presenter says the same words as it does for the placement. A refused placement and a
+  /// refused open each warn and let the slides go on.
+  func testARefusedPlacementOrNotesWindowWarnsAndTheSlidesGoOn() throws {
+    let tagged = "# One\n\n<!-- notes: say hello -->"
+
+    let refusedOpen = Rig()
+
+    refusedOpen.placement = .value(.record(["outcome": .string("full-screen")]))
+    refusedOpen.notesWindow = .value(.record(["outcome": .string("one-display")]))
+    refusedOpen.reads = [Self.events(["stop-presentation"])]
+
+    let open = try run(deck: tagged, rig: refusedOpen)
+
+    XCTAssertEqual(open.status, UNITERM_SCRIPT_OK, open.failure + open.err)
+    XCTAssertTrue(
+      open.out.contains(
+        "Only one display is in use. Connect the projector and rerun to see speaker notes."),
+      open.out)
+    XCTAssertEqual(shown(refusedOpen).count, 1, "the notes went to a window that never opened")
+
+    let failedOpen = Rig()
+
+    failedOpen.placement = .value(.record(["outcome": .string("full-screen")]))
+    failedOpen.notesWindow = .failure(.refused, "This run can open one window.")
+    failedOpen.reads = [Self.events(["stop-presentation"])]
+
+    let failed = try run(deck: tagged, rig: failedOpen)
+
+    XCTAssertEqual(failed.status, UNITERM_SCRIPT_OK, failed.failure + failed.err)
+    XCTAssertTrue(failed.err.contains("The notes window could not open"), failed.err)
+    XCTAssertTrue(failedOpen.statuses.contains { $0.level == .warning }, "\(failedOpen.statuses)")
+
+    let failedPlacement = Rig()
+
+    failedPlacement.placement = .failure(.refused, "The source window is already moving.")
+    failedPlacement.reads = [Self.events(["stop-presentation"])]
+
+    let placed = try run(deck: tagged, rig: failedPlacement)
+
+    XCTAssertEqual(placed.status, UNITERM_SCRIPT_OK, placed.failure + placed.err)
+    XCTAssertTrue(placed.err.contains("The source window could not be placed"), placed.err)
+    XCTAssertFalse(failedPlacement.calls.map(\.kind).contains(.openWindow))
+    XCTAssertEqual(shown(failedPlacement).count, 1)
+  }
+
+  /// Catches an inline comment read as notes, and an untagged deck that never says how to tag. Only
+  /// a block comment tagged `notes:` is notes. A tagged comment inside a paragraph line stays in the
+  /// slide, no notes window opens, and the source window is still placed. A deck whose block
+  /// comments are all untagged starts and says how to tag one.
+  func testOnlyABlockCommentIsNotesAndAnUntaggedDeckSaysHowToTag() throws {
+    let inline = Rig()
+
+    inline.placement = .value(.record(["outcome": .string("full-screen")]))
+    inline.reads = [Self.events(["stop-presentation"])]
+
+    let line = "Some text <!-- notes: hidden --> more text"
+    let first = try run(deck: line, rig: inline)
+
+    XCTAssertEqual(first.status, UNITERM_SCRIPT_OK, first.failure + first.err)
+    XCTAssertEqual(shown(inline).map(\.text), [line])
+    XCTAssertTrue(inline.calls.map(\.kind).contains(.placeWindow))
+    XCTAssertFalse(inline.calls.map(\.kind).contains(.openWindow))
+
+    let plain = Rig()
+
+    plain.reads = [Self.events(["stop-presentation"])]
+
+    let todo = "# One\n\n<!-- todo: fix the chart -->"
+    let second = try run(deck: todo, rig: plain)
+
+    XCTAssertEqual(second.status, UNITERM_SCRIPT_OK, second.failure + second.err)
+    XCTAssertEqual(shown(plain).map(\.text), [todo])
+    XCTAssertTrue(second.out.contains("To add speaker notes, start a block comment"), second.out)
+    XCTAssertFalse(plain.calls.map(\.kind).contains(.openWindow))
+  }
+
+  /// Catches a deck whose notes would leak or overflow. Notes past the size cap, a closer with text
+  /// after it, and a stray closer outside a code span are refused before any pane opens, and each
+  /// refusal names its slide and line. A closer inside a code span is text and needs no refusal.
   func testOversizeNotesAndStrayClosersAreRefusedBeforeAnyPaneOpens() throws {
     let over = String(repeating: "n", count: 12_289)
     let (oversize, _) = try refusal(
@@ -464,11 +642,11 @@ final class PresenterExampleTests: XCTestCase {
     for text in [twoBackslashes, insideCode] {
       try assertSlides(
         "Slide\n<!-- notes: hidden -->\n" + text,
-        ["Slide\n<!---->\n" + text])
+        ["Slide\n<!--um-notes-->\n" + text])
     }
     try assertSlides(
       "Slide\n<!-- notes: hidden -->\n`start\n--> end`",
-      ["Slide\n<!---->\n`start\n--> end`"])
+      ["Slide\n<!--um-notes-->\n`start\n--> end`"])
   }
 
   // MARK: Splitting
@@ -1127,7 +1305,7 @@ final class PresenterExampleTests: XCTestCase {
     XCTAssertEqual(
       sent.map(\.style), ["slide", nil, "slide", nil, "slide"],
       "the third slide sent notes to a pane that left")
-    XCTAssertEqual(sent.last?.text, "# Three\n\n<!---->")
+    XCTAssertEqual(sent.last?.text, "# Three\n\n<!--um-notes-->")
     XCTAssertEqual(rig.statuses.filter { $0.level == .error }.count, 0, "\(rig.statuses)")
 
     let notices = rig.statuses.filter { $0.text.contains("notes") }
@@ -1141,9 +1319,10 @@ final class PresenterExampleTests: XCTestCase {
     XCTAssertTrue(outcome.out.contains("The presentation ended"), outcome.out)
   }
 
-  /// Pins what the presenter does when its own terminal pops out. The pop-out revokes the run, and
-  /// the read that waits for a command fails as ended. The presenter ends without an error and
-  /// posts nothing. The run stands revoked, and a rerun starts from the terminal where it is now.
+  /// Catches a presenter that errors, posts, or hangs when its own terminal pops out. The pop-out
+  /// revokes the run, and the read that waits for a command fails as ended. The presenter ends
+  /// without an error and posts nothing. The run stands revoked, and a rerun starts from the
+  /// terminal where it is now.
   func testTheSourceTerminalPoppingOutRevokesTheRunAndEndsThePresenterQuietly() throws {
     let rig = Rig()
 

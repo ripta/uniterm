@@ -46,6 +46,15 @@ final class StagedLayout {
 // MARK: Layout requests
 
 extension MainWindowController {
+  /// True when every pane of a window opened with prepared panes keeps its minimum size in the pane
+  /// area the window has. A layout into an existing window must fit, and so must one for a new
+  /// window.
+  func paneAreaHoldsItsPanes() -> Bool {
+    contentController.view.layoutSubtreeIfNeeded()
+
+    return paneArea.tree.fits(in: paneArea.bounds.size)
+  }
+
   /// Runs one layout request from a controller, anchored at a pane of this window. Returns the
   /// pane at each leaf of the layout, in order.
   ///

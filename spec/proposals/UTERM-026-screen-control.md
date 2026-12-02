@@ -64,7 +64,7 @@ window or opens fresh there, since moving a live pane carries the unknowns of th
 `spec/ideas.md`. And how a group spans two windows.
 
 Decision: both mechanisms, each serving one need. A controller power opens a fresh window for the notes. A user command
-pops out a live pane, behind a spike. (autonomous)
+pops out a live pane, behind a spike. (autonomous) Amended 2026-12-02; see Decision Log.
 
 - The presenter opens a new window holding a fresh notes pane, which stays on the laptop. The original window keeps
   UTERM-025's layout, the terminal with the slide beside it, and goes to the projector. So a demo in any pane or tab of
@@ -74,6 +74,8 @@ pops out a live pane, behind a spike. (autonomous)
   holds every group the driver owns, per `GroupOwner`. A driver never gets the window power.
 - The new window has no anchor. Its layout holds only new panes, and needs no remote-controlled pane already open. This
   amends UTERM-004 "Layout requests" in part for the window power alone.
+- The new window's panes keep the minimum size every layout keeps. A layout that does not fit the room the window
+  opens with is refused, as a layout into an existing window is. No window opens, and the run keeps its one window.
 - A command event names its pane with a window reference beside the node ID, as every other pane reference on the wire
   already does. UTERM-024's event model carries a bare node ID and justifies it by "Same window only".
 - Pop Out Pane is a user command only. It moves the focused pane, live, into a new window of its own. No controller may
@@ -148,15 +150,17 @@ Original question: how a slide marks its notes in UTERM-025's deck format: an HT
 `notes` tag, or a heading such as `Notes:`. Where the notes pane lives: the second window.
 
 Decision: a tagged HTML comment. A block-level comment whose text starts with `notes:` holds the slide's notes. The notes
-show in the notes window. (autonomous)
+show in the notes window. (autonomous) Amended 2026-12-02; see Decision Log.
 
 - A block-level comment is one that starts a line with at most three spaces of indent, outside a fence, by the rule
   UTERM-025's slide splitter already applies. An inline comment inside a paragraph is never notes.
 - The tag is `notes:`, matched without regard to case, after any whitespace that follows `<!--`. Several tagged comments
   on one slide join in order, with a blank line between them.
 - Untagged comments stay hidden everywhere, as today.
-- The notes comment is sent to the slide as an empty comment, so the slide's block structure does not change. The notes
-  count against the notes pane's own size cap, not the slide's.
+- The notes comment is sent to the slide as a fixed placeholder comment, `<!--um-notes-->`, so the slide's block
+  structure does not change. The slide layout drops that placeholder and nothing else, so an author's own empty comment
+  keeps the block break it has in the document view. The notes count against the notes pane's own size cap, not the
+  slide's.
 
 Rationale: a comment renders as nothing in the slide view and the document view today, so a deck with no marker reads
 the same, as UTERM-025's risk "Users copy the example's deck format" requires. A fenced `notes` block or a `Notes:`
@@ -446,7 +450,14 @@ Amended 2026-12-01; see Decision Log.
   `list-windows` includes the zoom record for connected callers.
 - The non-key-window fixture verifies the focus mark, preserved views, geometry, and distinct refusal outcomes. The
   focused UI test verifies the remap, hidden-pane indication, and restored layout. The real presenter and notes-window
-  focus check is in M2. The hand checks are playback continuity and keyboard focus after answering a real sheet.
+  focus check is in M2.
+- A raw-peer test at the call boundary pins who is refused and who is asked for all three screen powers, and the words
+  of each approval. A window test pins which zoom ends in which case and who made it. A run that disconnected its own
+  pane still owns the group, so it can end a zoom on a member it owns. The package fixtures cannot make a window key.
+- Two focused UI tests run a script's zoom and then type into the zoomed pane. In one the zoom lands as the user answers
+  the script's review, so the main window takes the keyboard back when it becomes key. In the other the main window is
+  key and a text viewer holds the keyboard, and the zoomed terminal takes it.
+- The hand checks are playback continuity and keyboard focus after answering a real sheet. M5 holds them.
 
 ### M2: Presenter view
 
@@ -468,6 +479,8 @@ Amended 2026-12-02; see Decision Log.
 - With three or more displays, no notes window opens, and the presenter says why
 - Revoke from a badge in the notes window ends the run in both windows
 - A second `open-window` from one run is refused
+- A layout that does not fit the room the new window opens with is refused, as a layout into an existing window is, and
+  the run keeps its one window
 - `list-panes` takes the opened window's reference
 - An exec driver cannot use `open-window`, and its events carry no `:window`
 - A declared file that names both new kinds runs, while a `controller.json` that names either is refused, and its
@@ -516,15 +529,23 @@ Amended 2026-12-02; see Decision Log.
   `:outcome` string and, on a successful open, the window and pane identities. A connection can publish one fresh,
   source-less group on the primary display. A display refusal leaves the one-window allowance available. Closing
   notes leaves the source active and uses up the run's one window. Closing the source releases the notes grant. Each
-  window keeps its saved layout on its own. Every command event carries the window identity beside the pane identity,
-  and the host takes it as a required argument, so no caller can leave it out. The exec driver wire does not change.
+  window saves its own group. A relaunch restores each group with no owner, and the notes group holds no source. A
+  package test round-trips both through the layout file. Every command event carries the window identity beside the
+  pane identity, and the host takes it as a required argument, so no caller can leave it out. The exec driver wire does
+  not change.
+- The new window opens at a fixed size. The window layer checks the layout against the pane area that size gives, before
+  the window registers. A layout that does not fit is refused as "the layout does not fit in the window", and the run
+  keeps its one window.
 - The presenter validates notes and slide sizes before opening panes, keeps notes text off the slide, and uses Z or
-  the palette for Zoom Slide. A tagged note becomes an empty comment in slide text. The viewer omits that block
-  token while laying out a slide, so it adds no paragraph or list break.
-- Package fixtures exercise source and notes reach, one-window use, close behavior, and display selection. The
-  focused app test verifies Zoom Slide, stepping, and Stop on one display. The physical display arrangement, native
-  full-screen completion, mirroring, shared Spaces, and returning with Command-Grave after Zoom Slide from the notes
-  window remain hand checks.
+  the palette for Zoom Slide. A tagged note becomes the fixed comment `<!--um-notes-->` in slide text. The slide layout
+  drops that comment and nothing else, so it adds no paragraph or list break. An author's own empty comment keeps the
+  break it has in the document view. The earlier `<!---->` form never reached main, so no released script or saved
+  session carries it.
+- Package fixtures exercise source and notes reach, one-window use, close behavior, and display selection. A debug
+  build reads `UNITERM_PRESENTER_DISPLAYS=one`, which gives the window layer one synthetic display, so the focused app
+  tests do not depend on the host's displays. They verify Zoom Slide from the palette and from its key, stepping, and
+  Stop. The physical display arrangement, native full-screen completion, mirroring, shared Spaces, and returning with
+  Command-Grave after Zoom Slide from the notes window remain hand checks. M5 holds them.
 
 ### M3: Live-move spike
 
@@ -603,7 +624,33 @@ Amended 2026-12-02; see Decision Log.
   window key, so the UI test proves it by typing into the moved shell. The UI tests also prove that the shell keeps its
   variable and its pane number, that the first window keeps its other pane, and that `exit` closes the new window. They
   drive a terminal pane, so the rendered Markdown viewer stays the user's check above. M3 proved it only at the view
-  level.
+  level. M5 holds that check.
+
+### M5: Hands-on checks
+
+**Status:** NOT STARTED
+
+Checks that only a person with the right hardware or a real window can judge. The package fixtures and the focused app
+tests cannot show them.
+
+- A video or audio playing in a pane that Zoom Pane hides keeps playing without a gap the user hears or sees, and the
+  zoom's return leaves it where it was
+- A controller zoom that lands while a real sheet is up on its window applies, and after the user answers the sheet the
+  keyboard is in the zoomed pane
+- On a laptop with one projector attached, the presenter moves its window to the projector and opens the notes window on
+  the laptop
+- On a Mac with a desk monitor as the primary display and a projector, and no built-in display in use, the notes open on
+  the desk monitor
+- With three or more displays, no notes window opens, and the presenter says why
+- With mirrored displays or one display, the notes window does not open, the presenter says why, and the slides work
+- With "Displays have separate Spaces" on, the source window finishes its native full screen on the projector before the
+  notes window opens, and the notes window shows on the other display
+- With "Displays have separate Spaces" off, the source window fills the projector without full screen, and the notes
+  window stays visible
+- Zoom Slide pressed in the notes window zooms the slide in the projector window, and Cmd-` then puts the keyboard in
+  the slide
+- The user pops a rendered Markdown viewer out through the menu and sees its page, scroll position, and keyboard focus
+  intact
 
 ## Decision Log
 
@@ -894,6 +941,34 @@ Amended 2026-12-02; see Decision Log.
   targets as one way to bound a power, so neither needs a rate or time budget. The ADR review in M1 raised the
   repeatability of controller zoom, and the run paused on it. The user directed the run to continue. That direction is
   the history of this entry. The reading is the run's own, and the user has not confirmed it.
+- 2026-12-02 (run best guess): M2. Amended "Speaker notes" and M2 with the form of a note in slide text. The text said
+  before that a tagged note becomes an empty comment, and the viewer omits that block token while laying out a slide.
+  The viewer then dropped every empty comment, an author's own included. In the document view an author's empty comment
+  splits two lists. In the slide it did not, so the two views disagreed. A note is now the fixed comment
+  `<!--um-notes-->`, and the slide layout drops only that. The other reading kept the empty comment and made the author
+  avoid writing one. That makes a valid deck render differently by view, and the author has no way to know.
+- 2026-12-02 (run best guess): M2. Amended "A second window" and M2 with a fit check. The text named none, and the
+  window opened at a fixed size whatever the layout held. A layout that needs more than that size opened a window whose
+  panes were squeezed below the minimum every layout keeps. The window layer now checks the layout against the pane area
+  the window opens with, before the window registers, and refuses with the reply a layout into an existing window gets.
+  The run keeps its one window. The other reading sized the window to the layout. That adds a window-size decision the
+  proposal does not make, and a layout could ask for a window larger than the display.
+- 2026-12-02 (run best guess): M2. A debug build reads `UNITERM_PRESENTER_DISPLAYS=one` and runs on one synthetic
+  display. The two presenter app tests ran against the host's real displays. With a second display attached, the
+  presenter moved the window and entered full screen, and the tests then depended on where it landed. The variable
+  follows `UNITERM_TEST_APPLETS`, which a debug build also reads. It is not a user-facing setting, and a release build
+  ignores it. The other reading changed the example under test to skip placement. That tests a different script.
+- 2026-12-02 (run best guess): M5. Added M5 for the checks that only a person with the right hardware or a real window
+  can judge. M1, M2, and M4 each left some in their As built blocks or as checks, and the proposal listed them nowhere
+  a reader could track. M1, M2, and M4 stay DONE with their checks as written, and M5 records the person's run. The
+  other reading reopens the three milestones as IN PROGRESS until the person has run them. That blocks work the code
+  and the package tests already settle on a check no run can do, and the queue decides whether M5 is scheduled.
+- 2026-12-02 (run best guess): M1. A run that disconnected its own pane still owns the group, so it can end a zoom on a
+  member it owns. M1 says a disconnected caller gets no zoom report and that a run that owns the zoomed pane can end
+  any zoom on it. It does not say whether a disconnect takes the ownership away. A disconnect only ends the pane's
+  control mode. The group's owner is released when the owner's authority ends, as with Revoke or the connection closing.
+  The other reading refuses the unzoom after a disconnect. That leaves the audience a hidden pane that only the user's
+  Zoom Pane can end, with no rule in the proposal that asks for it.
 
 ## References
 

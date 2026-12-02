@@ -72,6 +72,16 @@ extension RemoteRig {
     await page("return document.documentElement.classList.contains('\(name)')") as? Bool ?? false
   }
 
+  fileprivate func rendered() async -> String {
+    await page("return document.getElementById('um-root').innerHTML") as? String ?? ""
+  }
+
+  fileprivate func visibleText() async -> String {
+    await page(
+      #"return document.getElementById('um-root').textContent.replace(/\s+/g, ' ').trim()"#)
+      as? String ?? ""
+  }
+
   fileprivate func number(_ body: String) async -> Double {
     (await page(body) as? NSNumber)?.doubleValue ?? -1
   }
@@ -450,6 +460,102 @@ final class SlideStyleTests: XCTestCase {
     XCTAssertFalse(styled)
     XCTAssertEqual(font, 15, accuracy: 0.1)
     XCTAssertFalse(rig.applet.showsSlide)
+  }
+
+  // MARK: Speaker notes
+
+  private let notesComment = "<!--um-notes-->"
+
+  /// Catches a speaker note that changes the slide around it. The presenter swaps a slide's notes
+  /// for a placeholder comment on a line of its own. A block comment between two lines of a
+  /// paragraph, or two list items, would split them into two paragraphs or two lists. The slide
+  /// must render as it does with the placeholder taken out.
+  func testANotesPlaceholderBetweenLinesLeavesTheSlideAsItIsWithoutIt() async throws {
+    let rig = RemoteRig(size: projector)
+    defer { rig.applet.close() }
+
+    let cases = [
+      ("paragraph lines", "First line\n\(notesComment)\nSecond line", "First line\nSecond line"),
+      ("list items", "- one\n\(notesComment)\n- two", "- one\n- two"),
+      ("a slide's end", "# Three\n\n\(notesComment)", "# Three"),
+    ]
+
+    for (name, noted, plain) in cases {
+      await rig.showSlide(plain)
+
+      let expected = await rig.rendered()
+
+      await rig.showSlide(noted)
+
+      let actual = await rig.rendered()
+
+      XCTAssertFalse(expected.isEmpty, name)
+      XCTAssertEqual(actual, expected, "a note between \(name) changed the slide")
+    }
+  }
+
+  /// Catches a viewer that drops a deck's own empty comment. An author writes one between two
+  /// lists to keep them apart, and the slide must keep them apart. Only the placeholder leaves.
+  func testADecksOwnEmptyCommentStillSplitsTwoLists() async throws {
+    let rig = RemoteRig(size: projector)
+    defer { rig.applet.close() }
+
+    await rig.showSlide("- one\n<!---->\n- two")
+
+    let lists = await rig.number("return document.querySelectorAll('ul').length")
+
+    XCTAssertEqual(lists, 2, "the viewer took an author's empty comment for a note")
+  }
+
+  /// Catches a placeholder that is dropped where it is not a note. Inside a fence or an indented
+  /// code block it is the slide's own code, and inline in a paragraph it never splits one. Only a
+  /// block comment on a line of its own is a note.
+  func testAPlaceholderInsideCodeStaysAndAnInlineOneSplitsNothing() async throws {
+    let rig = RemoteRig(size: projector)
+    defer { rig.applet.close() }
+
+    for (name, slide) in [
+      ("a fence", "```text\n\(notesComment)\n```"),
+      ("indented code", "Lead\n\n    \(notesComment)"),
+    ] {
+      await rig.showSlide(slide)
+
+      let code = await rig.page("return document.querySelector('pre').textContent") as? String
+
+      XCTAssertEqual(code?.trimmingCharacters(in: .newlines), notesComment, name)
+    }
+
+    await rig.showSlide("Some \(notesComment) text")
+
+    let paragraphs = await rig.number("return document.querySelectorAll('p').length")
+
+    XCTAssertEqual(paragraphs, 1)
+  }
+
+  /// Catches a note that shows. A tagged comment renders nothing in the deck opened as a document,
+  /// and the placeholder renders nothing in the slide. An inline comment tagged `notes:` inside a
+  /// paragraph shows no text either.
+  func testANotesCommentShowsNothingInTheDocumentOrTheSlide() async throws {
+    let rig = RemoteRig(size: projector)
+    defer { rig.applet.close() }
+
+    await rig.show("# One\n\n<!-- notes: say hello -->\n\nBody\n")
+
+    let document = await rig.visibleText()
+
+    XCTAssertEqual(document, "One Body")
+
+    await rig.showSlide("# One\n\n\(notesComment)\n\nBody\n")
+
+    let slide = await rig.visibleText()
+
+    XCTAssertEqual(slide, "One Body")
+
+    await rig.showSlide("Some <!-- notes: say hello --> more")
+
+    let inline = await rig.visibleText()
+
+    XCTAssertEqual(inline, "Some more")
   }
 
   // MARK: Refusals

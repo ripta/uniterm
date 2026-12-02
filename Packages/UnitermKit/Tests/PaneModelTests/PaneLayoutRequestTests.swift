@@ -247,6 +247,22 @@ final class PaneLayoutRequestTests: XCTestCase {
     XCTAssertEqual(tree.highWaterMark, 1)
   }
 
+  /// Catches a new window's tree that reports room it lacks. The tree is built with no size, and the
+  /// window asks `fits(in:)` against the pane area it opens with. Three panes in a row need three
+  /// minimum widths and two dividers, and no less.
+  func testAnOpeningTreeFitsOnlyTheRoomItsPanesNeed() throws {
+    let plan = PaneLayoutPlan.split(
+      axis: .row, children: (0..<3).map { .init(plan: .new(slot: $0), weight: 1) })
+    let tree = try PaneTree(opening: plan, for: owner)
+    let needed = tree.minimumSize
+
+    XCTAssertEqual(needed, CGSize(width: 610, height: 100))
+    XCTAssertTrue(tree.fits(in: CGSize(width: 960, height: 600)))
+    XCTAssertTrue(tree.fits(in: needed))
+    XCTAssertFalse(tree.fits(in: CGSize(width: needed.width - 1, height: 600)))
+    XCTAssertFalse(tree.fits(in: CGSize(width: 960, height: needed.height - 1)))
+  }
+
   /// Catches an adoption that takes a group someone owns, or that adds a member. Only a group with
   /// no owner can be given away, and it keeps the members it holds.
   func testOnlyAGroupWithNoOwnerCanBeAdoptedAndItGainsNoMember() throws {

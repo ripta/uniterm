@@ -335,6 +335,8 @@ public final class WindowScripting: ScriptWindowAPI {
     } catch {
       for applet in applets.values { applet.close() }
 
+      if case PaneLayoutError.noRoom = error { throw MainWindowController.layoutFailure(error) }
+
       throw error
     }
   }
@@ -407,7 +409,12 @@ public final class WindowScripting: ScriptWindowAPI {
     return .record(displays.reply)
   }
 
-  /// The saved origin identifies a run to itself without naming another controller.
+  /// What a caller may know of a window's zoom: the zoomed pane's identity, and who made the zoom.
+  ///
+  /// The origin is `user` for a zoom with no owner, `this-run` when the caller's own connection
+  /// made it, and `another-controller` otherwise. It never names the other controller, so a run
+  /// learns only whether the zoom is its own. Both `list-windows` and the zoom calls report through
+  /// here, so they cannot disagree. A window that is not zoomed has no report.
   private func zoomReport(in controller: MainWindowController, for caller: ScriptCaller)
     -> ScriptValue?
   {

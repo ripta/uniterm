@@ -213,8 +213,37 @@ final class FakeWindowAPI: ScriptWindowAPI {
     if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
   }
 
+  /// The outcomes the screen calls answer with. They name what the call asked for, so a test sees
+  /// the call reach the layer, and they say nothing about what a real window would do.
   func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue {
-    .null
+    try requireWindow(caller)
+    calls.append(zoom ? .zoomPane(pane: target) : .unzoomPane(pane: target))
+    callers.append(caller)
+
+    return .record(["outcome": .string(zoom ? "zoomed" : "unzoomed")])
+  }
+
+  func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.openWindow(layout: layout))
+    callers.append(caller)
+    heldPowers.append(powers())
+
+    return .record(["outcome": .string("shared-spaces")])
+  }
+
+  func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.placeWindow)
+    callers.append(caller)
+
+    return .record(["outcome": .string("shared-spaces")])
   }
 
   func listWindows(caller: ScriptCaller) throws -> ScriptValue {

@@ -10,6 +10,11 @@ import XCTest
 /// scope rules, publication, and restore.
 @MainActor
 final class PresentationUITests: UnitermUITestCase {
+  /// The presenter example places its window on the audience display before it steps. Both of its
+  /// tests run on one synthetic display, so the host's own displays never move the window, enter
+  /// full screen, or change the outcome.
+  private static let oneDisplay = ["UNITERM_PRESENTER_DISPLAYS": "one"]
+
   /// Catches a layout that never reaches the screen, fixtures that share a pane, a command that
   /// never lands, or a member pane with no control badge.
   func testAScriptLaysOutAndDrivesTheSlidesNotesAndChart() throws {
@@ -242,18 +247,23 @@ final class PresentationUITests: UnitermUITestCase {
 
     XCTAssertTrue(page.appears(timeout: 30), "the slide never showed. \(errorText(run))")
 
-    let slidePane = window.groups.matching(
-      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'")
-    ).firstMatch
-
     XCTAssertTrue(
-      waitFor(slidePane, timeout: 20) { $0 == "focused" },
+      waitFor(slidePane(in: window), timeout: 20) { $0 == "focused" },
       "the slide pane never took the keyboard. \(focusReport(app))")
 
     return (run, page)
   }
 
-  /// Steps a deck with every key, and ends it from the palette, in the real app.
+  /// The pane the presenter opened, which is any pane but the terminal's.
+  private func slidePane(in window: XCUIElement) -> XCUIElement {
+    window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'")
+    ).firstMatch
+  }
+
+  /// Catches a presenter that does not step with a key, that loses a slide's image, that misses the
+  /// end of the deck, or that cannot zoom the slide from the palette and from its key. Steps a deck
+  /// with every key, and ends it from the palette, in the real app.
   ///
   /// It runs the repo's example on a deck of three slides, plus a slide of definitions that must
   /// not show. The first key steps with no click, once the slide pane holds the keyboard.
@@ -262,11 +272,16 @@ final class PresentationUITests: UnitermUITestCase {
   /// step key and after the terminal is disconnected. A step past the end says so. Stop
   /// Presentation in the palette ends the run, and the pane keeps the last slide.
   ///
+  /// Zoom Slide from the palette hides the terminal, and the next key reaches the slide. The
+  /// presenter's commands are live only in the panes it owns, so the keyboard is in the slide when
+  /// the palette opens. A controller zoom that takes the keyboard from another pane is in a test of
+  /// its own, in the pane tree tests.
+  ///
   /// Attaches `presenter-slide-1` and one capture for each step after it.
   func testThePresenterExampleStepsADeckAndStopsFromThePalette() throws {
     try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
 
-    let app = launchApp()
+    let app = launchApp(environment: Self.oneDisplay)
     let window = mainWindow(in: app)
     let (run, _) = try startPresenter(in: app)
 
@@ -289,6 +304,26 @@ final class PresentationUITests: UnitermUITestCase {
     keepElementScreenshot(window, named: "presenter-slide-1")
 
     let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+
+    app.typeKey("k", modifierFlags: .command)
+
+    let zoomPalette = app.descendants(matching: .any)["command-palette"]
+
+    XCTAssertTrue(zoomPalette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Zoom Slide")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(
+      zoomMark.appears(timeout: 10),
+      "Zoom Slide from the palette did not hide the terminal. \(errorText(run))")
+    XCTAssertTrue(
+      waitFor(slidePane(in: window), timeout: 10) { $0 == "focused" },
+      "the slide pane lost the keyboard after Zoom Slide. \(focusReport(app))")
+    app.typeKey("z", modifierFlags: [])
+    XCTAssertTrue(
+      waitUntilGone(zoomMark),
+      "the key after Zoom Slide from the palette did not reach the slide, so zoom stayed")
+
     app.typeKey("z", modifierFlags: [])
     XCTAssertTrue(
       zoomMark.appears(timeout: 10),
@@ -335,7 +370,9 @@ final class PresentationUITests: UnitermUITestCase {
     keepElementScreenshot(window, named: "presenter-after-stop")
   }
 
-  /// Ends the presenter with Revoke All Controllers, with nothing left to step.
+  /// Catches a presenter that does not end, or ends with an error, when its slide pane is gone and
+  /// the user revokes every controller. Ends the presenter with Revoke All Controllers, with
+  /// nothing left to step.
   ///
   /// The terminal is disconnected and the slide pane is closed. The terminal holds the keyboard,
   /// and Revoke All Controllers from the palette ends the presenter without an error.
@@ -344,7 +381,7 @@ final class PresentationUITests: UnitermUITestCase {
   func testRevokeAllControllersEndsAPresenterWhoseSlidePaneIsClosed() throws {
     try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
 
-    let app = launchApp()
+    let app = launchApp(environment: Self.oneDisplay)
     let window = mainWindow(in: app)
     let (run, _) = try startPresenter(in: app)
 

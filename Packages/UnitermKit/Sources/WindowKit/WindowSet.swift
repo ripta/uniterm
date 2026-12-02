@@ -105,6 +105,14 @@ public final class WindowSet {
   var presenterWindows: [UInt64: (source: UInt64, opened: UInt64)] = [:]
   var presenterDisplays: @MainActor () -> PresenterDisplays = PresenterDisplays.attached
 
+  /// Makes a presenter see one display, whatever the host has attached. A UI test asks for it, so a
+  /// presenter run never moves a window onto a screen the developer is working on.
+  public func presentOnOneDisplay() {
+    let only = NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    presenterDisplays = { PresenterDisplays(frames: [only], mirrored: false, separateSpaces: true) }
+  }
+
   private let makeController: Factory
   private let makeRestoredController: RestoringFactory?
   private let makeRoutedController: RoutedFactory?
@@ -414,7 +422,6 @@ public final class WindowSet {
 
     let number = serial + 1
     let controller = try makePreparedController(Self.identifier(forSerial: number), panes)
-    serial = number
 
     if let window = controller.window {
       let screen = NSScreen.screens.first { $0.frame == frame }
@@ -426,6 +433,9 @@ public final class WindowSet {
       window.setFrame(centered, display: false)
     }
 
+    guard controller.paneAreaHoldsItsPanes() else { throw PaneLayoutError.noRoom }
+
+    serial = number
     register(controller)
     presenterWindows[panes.owner.id] = (source, controller.scriptWindowID)
     controller.configurePreparedPanes(panes)

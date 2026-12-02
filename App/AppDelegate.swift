@@ -617,6 +617,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           places: places, makeApplet: makeApplet)
       })
     windowSet = windows
+
+    // UI tests set `UNITERM_PRESENTER_DISPLAYS` to `one`. The presenter then sees one display, so a
+    // test run never moves a window onto a second screen or into full screen on the host.
+    #if DEBUG
+      if debugEnvironment["UNITERM_PRESENTER_DISPLAYS"] == "one" { windows.presentOnOneDisplay() }
+    #endif
+
     windows.clipboard = clipboard
     windows.programPanes = WindowSet.ProgramPanes(
       declarations: declarations, makeApplet: makeApplet)

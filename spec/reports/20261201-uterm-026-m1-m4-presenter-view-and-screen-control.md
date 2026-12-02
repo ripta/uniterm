@@ -104,3 +104,35 @@ The reviewer asked whether DONE fits M1, M2, and M4 while their bullets hold che
 ## Independent review of M1–M3
 
 The user asked for this review. A different harness implemented M1 through M3. A fresh reviewer read only their committed range, unanchored on earlier reviews. It found no confirmed correctness or security defect in that code. It found weak proof: missing tests for controller unzoom, for the consent gate on the three new screen powers, for slide-mode note stripping, and for the paths that end zoom. Several presenter tests would pass with the behavior broken. It also flagged a fit check that a fresh window skips, and a presenter UI test that depends on the display arrangement. Those two need a trace. A doc comment on the wrong overload was fixed in the row review round, since it touched the same protocol. The rest goes to the next round.
+
+Row review commit subject: Fix what the presenter and pop-out row review found
+
+## M1–M3 review fixes
+
+Each finding was checked against UTERM-026's decisions and the ADRs before any behavior changed. No user decision changed.
+
+Two traces confirmed defects, and both are fixed with tests that failed first:
+
+- A fresh presenter window skipped the fit check that an existing window applies. It could open with panes below their minimum size. The layout is now refused before the window registers, with the same reply an existing window gives, and the run keeps its one window.
+- The presenter UI tests moved the window onto the host's second display and into full screen when one was attached. They now launch with a debug-only setting that gives the presenter one display.
+
+The third trace, that each window keeps its saved layout on its own, holds. A test now pins it.
+
+The rest added proof that the code already met its checks. Each new test failed under a mutation of the code it pins.
+
+- The consent gate and approval wording for `:pane-zoom`, `:window-open`, and `:window-placement` are tested per kind. Dropping a kind from the file-only set fails a test.
+- Controller unzoom, ownership refusals, and the zoom report's origins are tested.
+- The paths that end zoom are tested, and two UI tests cover the keyboard after a controller zoom. Removing only the explicit end of zoom in `remove` or `layOut` is not caught, since moving focus already ends zoom there.
+- Three presenter tests that passed with the behavior broken now check the group release, the frame move, and every display and zoom message.
+- Slide-mode note stripping is tested. It now drops only the notes placeholder `<!--um-notes-->` rather than every empty comment, so an author's own empty comment keeps its meaning. The earlier `<!---->` form never reached `main`. A presentation saved from this branch's own builds would show an extra break after relaunch.
+- Default throwing stubs for opening and placing a window are gone from the window API, so a conformer must implement them.
+
+New milestone M5 holds the 10 checks only the user can run. They cover playback while hidden, focus after a real sheet, physical display placement, full screen, mirroring, shared Spaces, three or more displays, the Cmd-` return after Zoom Slide, and a Markdown pop-out. M1, M2, and M4 keep DONE, and their As built blocks point at M5. UTERM-026 stays accepted until M5 is done.
+
+The full package suite passed 5048 tests, and the full UI suite passed 305, with no crash reports. Scoped UI runs, lint, `make check`, and the proposal check passed. A needless `try` in `DeclaredFileTests` was removed.
+
+Best guesses for review:
+
+- M5 holds the hand checks, rather than reopening M1, M2, and M4.
+- A presenter window has a fixed pane area, and a layout that does not fit is refused rather than growing the window.
+- A disconnected run still owns its group, so it can end a zoom on a member it owns.

@@ -152,12 +152,15 @@ public protocol ScriptWindowAPI: AnyObject {
   /// and nothing more.
   func listWindows(caller: ScriptCaller) throws -> ScriptValue
 
+  /// Opens the one window a run may open, holding only the panes the layout makes. It answers
+  /// with the display outcome and the panes, or refuses when the layout does not fit.
   func openWindow(
     layout: String, caller: ScriptCaller,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
+  /// Moves the caller's own window to the audience display, and answers with the display outcome.
   func placeWindow(
     caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
@@ -334,21 +337,5 @@ extension ScriptWindowAPI {
     -> ScriptTabFacts
   {
     ScriptTabFacts()
-  }
-}
-
-extension ScriptWindowAPI {
-  public func openWindow(
-    layout: String, caller: ScriptCaller,
-    powers: @escaping @MainActor () -> Set<ControllerPermission>,
-    stillAllowed: @escaping @MainActor () throws -> Void
-  ) async throws -> ScriptValue {
-    throw ScriptCallError.refused("This host cannot open a presenter window.")
-  }
-
-  public func placeWindow(
-    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
-  ) async throws -> ScriptValue {
-    throw ScriptCallError.refused("This host cannot place a presenter window.")
   }
 }

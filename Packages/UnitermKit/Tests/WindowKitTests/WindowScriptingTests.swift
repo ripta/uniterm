@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import LayoutKit
 import PaneModel
 import Preferences
 import ProcessInspection
@@ -329,6 +330,10 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertTrue(first.scriptWindowID > 0 && first.scriptWindowID <= ScriptProtocol.maxID)
   }
 
+  /// Catches a controller zoom that is refused in a window that is not key, that leaves the focus
+  /// mark on a hidden pane, or that rebuilds a pane view as it hides the others. Zoom answers with
+  /// its outcome and the zoom report, and a second zoom is refused as already zoomed. It cannot
+  /// prove the keyboard, since a package test cannot make a window key.
   func testControllerZoomInNonKeyWindowMovesTheFocusMarkAndKeepsViews() async throws {
     let fixture = makeFixture()
     let (controller, source) = try fixture.openWindow()
@@ -432,6 +437,10 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try fixture.listPanes(window: UInt64.max), .null)
   }
 
+  /// Catches a presenter display that follows the key window, or a rule that names a wrong pair.
+  /// The primary display is the one at the origin. The audience display is the other one, and only
+  /// when exactly two separate displays are in use. A mirror set, one display, and three or more
+  /// each name no audience display, and each has an outcome of its own.
   func testPresenterDisplayPolicyUsesArrangementInsteadOfFocus() {
     let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
     let audience = NSRect(x: -1920, y: 120, width: 1920, height: 1080)
@@ -458,6 +467,12 @@ final class WindowScriptingTests: XCTestCase {
       ).outcome, .noAudienceDisplay)
   }
 
+  /// Catches a run that reaches a window it did not open, or that opens a second. One display
+  /// refuses the notes window and keeps the allowance. A layout that names an open pane is refused,
+  /// since the window holds only new panes. Placement moves the source window to the audience
+  /// display. The opened window holds a source-less group the run owns, and lists as opened. A
+  /// stranger sees nothing in it. Closing the notes window leaves the source under the run's
+  /// control and uses up the allowance.
   func testPresenterCanReachItsFreshWindowOnceAndClosingNotesLeavesSourceControl() async throws {
     let fixture = makeFixture()
     let (source, binding) = try fixture.openWindow()
@@ -489,6 +504,7 @@ final class WindowScriptingTests: XCTestCase {
 
     let placed = try await fixture.scripting.placeWindow(caller: fixture.caller, stillAllowed: {})
     XCTAssertEqual(try record(placed)["outcome"], .string("shared-spaces"))
+    XCTAssertEqual(source.window?.frame, audience, "the source window did not move to the audience")
     let opened = try await open()
     XCTAssertEqual(try record(opened)["outcome"], .string("shared-spaces"))
     let notes = try XCTUnwrap(fixture.windows.controllers.last)
@@ -518,6 +534,300 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try fixture.listPanes(window: notes.scriptWindowID), .null)
     XCTAssertTrue(source.isMember(slide, ofGroupOwnedBy: GroupOwner(connection: 1)))
     await assertError(.refused, "one window") { try await open() }
+  }
+
+  /// Catches a new window that opens with panes below their minimum size. A layout into an existing
+  /// window is refused when it does not fit. A layout for a new window is held to the same rule,
+  /// against the room the window opens with. The refusal opens no window, closes each applet it
+  /// built, and leaves the run its one window.
+  func testAWindowLayoutThatDoesNotFitIsRefusedAndKeepsTheRunsOneWindow() async throws {
+    let fixture = makeFixture()
+    _ = try fixture.openWindow()
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary.offsetBy(dx: 1200, dy: 0), primary], mirrored: false,
+        separateSpaces: false)
+    }
+
+    func open(_ leaves: Int) async throws -> ScriptValue {
+      let panes = Array(repeating: #"{"open":"terminal"}"#, count: leaves).joined(separator: ",")
+
+      return try await fixture.scripting.openWindow(
+        layout: #"{"split":"row","children":[\#(panes)]}"#, caller: fixture.caller,
+        powers: { [] }, stillAllowed: {})
+    }
+
+    let before = fixture.made.count
+
+    await assertError(.refused, "does not fit") { try await open(6) }
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+
+    let refused = Array(fixture.made.dropFirst(before))
+
+    XCTAssertEqual(refused.count, 6)
+    XCTAssertTrue(refused.allSatisfy(\.closed), "a refused layout left an applet open")
+
+    let fitting = try await open(3)
+
+    XCTAssertEqual(try array(try XCTUnwrap(try record(fitting)["panes"])).count, 3)
+    XCTAssertEqual(fixture.windows.controllers.count, 2)
+  }
+
+  /// Catches a presenter that reads the host's displays after a UI test asked for one. The host is
+  /// asked for one display while the machine reports two. Placement and the notes window both
+  /// answer one display, the source window stays where it was, and no window opens.
+  func testAHostFixedToOneDisplayPlacesNothingAndOpensNoNotesWindow() async throws {
+    let fixture = makeFixture()
+    let (source, _) = try fixture.openWindow()
+    let window = try XCTUnwrap(source.window)
+    let before = window.frame
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary, primary.offsetBy(dx: 1200, dy: 0)], mirrored: false,
+        separateSpaces: true)
+    }
+    fixture.windows.presentOnOneDisplay()
+
+    let placed = try await fixture.scripting.placeWindow(caller: fixture.caller, stillAllowed: {})
+    let opened = try await fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#, caller: fixture.caller,
+      powers: { [] }, stillAllowed: {})
+
+    XCTAssertEqual(try record(placed)["outcome"], .string("one-display"))
+    XCTAssertEqual(try record(opened)["outcome"], .string("one-display"))
+    XCTAssertEqual(window.frame, before)
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+  }
+
+  /// Catches a presentation whose two windows are saved as one, or whose notes group is lost in
+  /// the file. Each window saves its own group. The source window's names its source pane. The
+  /// notes window's has none, and both come back through the file with no owner, so a relaunch
+  /// gives no run authority in either window.
+  func testEachWindowOfAPresentationSavesAndRestoresItsOwnGroup() async throws {
+    let fixture = makeFixture()
+    let (source, binding) = try fixture.openWindow()
+    let slide = try await fixture.openOwned(beside: binding)
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary, primary.offsetBy(dx: 1200, dy: 0)], mirrored: false,
+        separateSpaces: false)
+    }
+
+    _ = try await fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#, caller: fixture.caller,
+      powers: { [] }, stillAllowed: {})
+
+    let notes = try XCTUnwrap(fixture.windows.controllers.last)
+    let owned = try XCTUnwrap(notes.paneIDs.first)
+    let file = try LayoutCodec.encode(fixture.windows.savedLayout())
+    let saved = try LayoutCodec.decode(file).windows
+
+    XCTAssertEqual(saved.count, 2)
+
+    guard case .group(_, let sourcePane, let sourceMembers, _) = saved[0].tree,
+      case .group(_, let notesSource, let notesMembers, _) = saved[1].tree
+    else { return XCTFail("a window saved no group: \(saved.map(\.tree))") }
+
+    XCTAssertEqual(sourcePane, NodeID(rawValue: binding.pane))
+    XCTAssertEqual(sourceMembers, [slide])
+    XCTAssertNil(notesSource, "the notes group saved a source")
+    XCTAssertEqual(notesMembers, [owned])
+
+    let restoredSource = try fixture.windows.open(restoring: RestoredWindow(saved: saved[0]))
+    let restoredNotes = try fixture.windows.open(restoring: RestoredWindow(saved: saved[1]))
+
+    XCTAssertEqual(restoredSource.paneArea.tree.groups.map(\.owner), [nil])
+    XCTAssertEqual(restoredNotes.paneArea.tree.groups.map(\.owner), [nil])
+    XCTAssertEqual(restoredSource.paneArea.tree.groups.first?.source, sourcePane)
+    XCTAssertNil(restoredNotes.paneArea.tree.groups.first?.source)
+    XCTAssertEqual(restoredNotes.paneArea.tree.groups.first?.members, Set([owned]))
+    XCTAssertEqual(source.paneArea.tree.groups.first?.owner, GroupOwner(connection: 1))
+  }
+
+  /// Catches a controller unzoom that ends the wrong zoom, or refuses the right one. A run ends a
+  /// zoom of a member it owns, whoever made it: the user, this run, or a run that has since lost
+  /// the group. A caller that does not own the member, and a pane the caller does not own, get
+  /// not-a-member and change nothing. A pane that is not the zoomed one gets not-zoomed. The zoom
+  /// report names the maker as the user, this run, or another controller, and a disconnected caller
+  /// gets none.
+  func testUnzoomEndsAnyZoomOnAnOwnedMemberAndRefusesTheRest() async throws {
+    let fixture = makeFixture()
+    let (controller, binding) = try fixture.openWindow()
+    let owned = try await fixture.openOwned(beside: binding)
+    let other = try await fixture.openOwned(beside: binding)
+    let users = try XCTUnwrap(controller.openPane(.terminalShell, axis: .row))
+    let heir = ScriptCaller(
+      connection: 2, window: binding.window, pane: NodeID(rawValue: binding.pane))
+
+    controller.enableRemoteControl(users)
+
+    func target(_ pane: NodeID) -> ScriptTarget {
+      fixture.target(ScriptPaneReference(window: binding.window, pane: pane.rawValue))
+    }
+
+    func call(_ zoom: Bool, _ pane: NodeID, as who: ScriptCaller? = nil) throws -> ScriptValue {
+      let reply = try fixture.scripting.setPaneZoom(
+        zoom, target: target(pane), caller: who ?? fixture.caller)
+
+      return try XCTUnwrap(try record(reply)["outcome"])
+    }
+
+    func origin(as who: ScriptCaller? = nil) throws -> ScriptValue? {
+      guard
+        case .record(let zoom)? = try record(try array(fixture.listWindows(as: who))[0])["zoom"]
+      else { return nil }
+
+      return zoom["origin"]
+    }
+
+    XCTAssertEqual(try call(false, owned), .string("not-zoomed"))
+    XCTAssertNil(try origin())
+
+    controller.paneArea.beginZoom(owned)
+
+    XCTAssertEqual(try origin(), .string("user"))
+    XCTAssertEqual(try call(false, other), .string("not-zoomed"))
+    XCTAssertEqual(try call(false, owned, as: heir), .string("not-a-member"))
+    XCTAssertEqual(try call(false, users), .string("not-a-member"))
+    XCTAssertEqual(controller.paneArea.zoom?.pane, owned, "a refused unzoom ended the zoom")
+    XCTAssertEqual(try call(false, owned), .string("unzoomed"))
+    XCTAssertNil(controller.paneArea.zoom)
+
+    XCTAssertEqual(try call(true, owned), .string("zoomed"))
+    XCTAssertEqual(try origin(), .string("this-run"))
+    XCTAssertEqual(try call(false, owned), .string("unzoomed"))
+    XCTAssertNil(try origin())
+
+    XCTAssertEqual(try call(true, owned), .string("zoomed"))
+
+    let group = try XCTUnwrap(controller.paneArea.tree.groups.first?.id)
+
+    controller.paneArea.releaseOwner(GroupOwner(connection: 1))
+    XCTAssertTrue(controller.paneArea.adopt(group, by: GroupOwner(connection: 2)))
+
+    XCTAssertEqual(try origin(as: heir), .string("another-controller"))
+    XCTAssertEqual(try call(false, owned), .string("not-a-member"), "the old run kept its reach")
+    XCTAssertEqual(controller.paneArea.zoom?.pane, owned)
+
+    controller.disconnect(NodeID(rawValue: binding.pane))
+
+    let listed = try record(try array(fixture.listWindows(as: heir))[0])
+
+    XCTAssertEqual(listed["control"], .string("disconnected"))
+    XCTAssertNil(listed["zoom"], "a disconnected caller read the zoom report")
+    XCTAssertEqual(try call(false, owned, as: heir), .string("unzoomed"))
+    XCTAssertNil(controller.paneArea.zoom)
+  }
+
+  /// Catches a program change that leaves the audience a hidden pane, or that ends a zoom it
+  /// should keep. A controller's zoom in a window that is not key leaves the keyboard where it was
+  /// and asks for it later, and a window that is still not key never hands it over. Closing or
+  /// replacing a hidden pane keeps zoom. Replacing or closing the zoomed pane, a script's
+  /// `open-pane`, a layout that makes panes, and the user's split each end it. The last new pane of
+  /// a script's pane or layout takes focus.
+  func testProgramChangesThatAddOrRemoveThePaneEndZoomAndHiddenOnesKeepIt() async throws {
+    struct Scene {
+      let fixture: ScriptingFixture
+      let controller: MainWindowController
+      let source: ScriptPaneReference
+      let members: [NodeID]
+      let keyboardBeforeZoom: Int
+    }
+
+    func scene() async throws -> Scene {
+      let fixture = makeFixture()
+      let (controller, source) = try fixture.openWindow()
+      var members: [NodeID] = []
+
+      for _ in 0..<3 { members.append(try await fixture.openOwned(beside: source)) }
+
+      let first = try XCTUnwrap(controller.paneArea.applet(for: members[0]) as? FakeApplet)
+      let keyboardBeforeZoom = first.focusCount
+
+      let zoomed = try fixture.scripting.setPaneZoom(
+        true,
+        target: fixture.target(
+          ScriptPaneReference(window: source.window, pane: members[0].rawValue)),
+        caller: fixture.caller)
+
+      XCTAssertEqual(try record(zoomed)["outcome"], .string("zoomed"))
+      XCTAssertEqual(controller.paneArea.zoom?.pane, members[0])
+
+      return Scene(
+        fixture: fixture, controller: controller, source: source, members: members,
+        keyboardBeforeZoom: keyboardBeforeZoom)
+    }
+
+    let waiting = try await scene()
+    let applet = try XCTUnwrap(
+      waiting.controller.paneArea.applet(for: waiting.members[0]) as? FakeApplet)
+
+    XCTAssertTrue(waiting.controller.paneArea.needsZoomKeyboardFocus)
+    XCTAssertEqual(
+      applet.focusCount, waiting.keyboardBeforeZoom,
+      "a zoom in a window that is not key took the keyboard")
+
+    waiting.controller.restoreZoomKeyboardFocus()
+
+    XCTAssertTrue(waiting.controller.paneArea.needsZoomKeyboardFocus)
+    XCTAssertEqual(
+      applet.focusCount, waiting.keyboardBeforeZoom,
+      "a window that is not key handed over the keyboard")
+
+    let hidden = try await scene()
+
+    hidden.controller.closePane(hidden.members[1], appletEnded: false)
+    XCTAssertEqual(hidden.controller.paneArea.zoom?.pane, hidden.members[0])
+    XCTAssertNotNil(
+      hidden.controller.paneArea.replace(hidden.members[2], with: FakeApplet()),
+      "the hidden pane was not replaced")
+    XCTAssertEqual(hidden.controller.paneArea.zoom?.pane, hidden.members[0])
+
+    let replaced = try await scene()
+
+    XCTAssertNotNil(replaced.controller.paneArea.replace(replaced.members[0], with: FakeApplet()))
+    XCTAssertNil(replaced.controller.paneArea.zoom, "replacing the zoomed pane kept zoom")
+    XCTAssertFalse(replaced.controller.paneArea.needsZoomKeyboardFocus)
+
+    let closed = try await scene()
+
+    closed.controller.closePane(closed.members[0], appletEnded: false)
+    XCTAssertNil(closed.controller.paneArea.zoom, "closing the zoomed pane kept zoom")
+
+    let opened = try await scene()
+    let created = try await opened.fixture.openOwned(beside: opened.source)
+
+    XCTAssertNil(opened.controller.paneArea.zoom, "open-pane kept zoom")
+    XCTAssertEqual(opened.controller.focusedPane, created)
+
+    let laidOut = try await scene()
+    let source = NodeID(rawValue: laidOut.source.pane)
+    let leaves =
+      ([source] + laidOut.members).map { laidOut.fixture.leaf($0) }
+      + [#"{"open":"terminal"}"#]
+    let reply = try await laidOut.fixture.scripting.requestLayout(
+      anchor: laidOut.fixture.target(laidOut.source),
+      layout: #"{"split":"column","children":[\#(leaves.joined(separator: ","))]}"#,
+      caller: laidOut.fixture.caller, stillAllowed: {})
+    let panes = try array(try XCTUnwrap(try record(reply)["panes"]))
+    let last = try XCTUnwrap(
+      laidOut.fixture.pane(of: try record(try XCTUnwrap(panes.last))["pane-id"]))
+
+    XCTAssertNil(laidOut.controller.paneArea.zoom, "a layout that made a pane kept zoom")
+    XCTAssertEqual(laidOut.controller.focusedPane, last)
+    XCTAssertFalse(laidOut.members.contains(last), "the last leaf was not a new pane")
+
+    let split = try await scene()
+
+    XCTAssertNotNil(
+      split.controller.openPane(.dataViewer, axis: .column, from: split.members[0]))
+    XCTAssertNil(split.controller.paneArea.zoom, "the user's split kept zoom")
   }
 
   /// Catches a zoom that outlives the pop-out of the pane it zoomed. The old window would keep its
@@ -623,6 +933,9 @@ final class WindowScriptingTests: XCTestCase {
       try record(listed[1])["window-id"], .string(fixture.windowIdentity(notes.scriptWindowID)))
   }
 
+  /// Catches a failed full-screen change that hides the move before it. The window has already
+  /// moved to the audience display when the transition fails, so the error says the window moved,
+  /// and the presenter never moves it again.
   func testPresenterReportsMovingBeforeFullScreenFails() async throws {
     let fixture = makeFixture()
     let (source, _) = try fixture.openWindow()
@@ -645,6 +958,9 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertNotEqual(window.frame, before, "a failed transition must not move the window again")
   }
 
+  /// Catches a notes group that keeps its owner after the source window closes, or a notes window
+  /// that closes with it. The group is there and owned before the close. After it, the same group
+  /// has no owner, and the window stays open with its pane.
   func testClosingPresenterSourceReleasesTheNotesGroupWithoutClosingTheNotes() async throws {
     let fixture = makeFixture()
     let (source, _) = try fixture.openWindow()
@@ -658,9 +974,19 @@ final class WindowScriptingTests: XCTestCase {
       layout: #"{"open":"terminal","control":"remote-controlled"}"#,
       caller: fixture.caller, powers: { [] }, stillAllowed: {})
     let notes = try XCTUnwrap(fixture.windows.controllers.last)
+    let before = try XCTUnwrap(notes.paneArea.tree.groups.first)
+    XCTAssertEqual(before.owner, GroupOwner(connection: 1))
+
     source.window?.close()
+
     XCTAssertTrue(fixture.windows.controllers.contains { $0 === notes })
-    XCTAssertNil(notes.paneArea.tree.groups.first?.owner)
+    XCTAssertEqual(notes.paneArea.paneCount, 1)
+
+    let after = try XCTUnwrap(notes.paneArea.tree.groups.first)
+
+    XCTAssertEqual(after.id, before.id)
+    XCTAssertEqual(after.members, before.members)
+    XCTAssertNil(after.owner, "the notes group kept its owner after the source closed")
   }
 
   // MARK: Opening panes
