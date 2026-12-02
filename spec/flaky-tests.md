@@ -217,6 +217,12 @@ fixed ones.
 - Evidence: `testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback` failed at `DebuggerTests.swift:614` with
   "worker pauses were not counted: foreignPauses(count: 1)" during UTERM-024 M2.
 - Checked: each passed alone, and the next full run passed. A passing rerun proves nothing.
+- Seen again: 2026-12-02, once, in a local full `make test-package` during the `/work-queue` run that built UTERM-026
+  M4. That change touches the window set, the Questions pane, and the script host. The inspector reaches none of them.
+- Evidence: `testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback` failed at `DebuggerTests.swift:614` with
+  "worker pauses were not counted: foreignPauses(count: 1)". The test took 21.5 s, and its wait for the pauses is 20 s.
+- Checked: it passed alone with the `DebuggerTests` filter, in 2.0 s. The next full run passed it in 1.5 s. A passing
+  rerun proves nothing.
 - Suspected cause: `spec/bugs/20261201-debugger-pause-at-connect-shows-inspector.md` describes a pause that races the
   bridge's hook. That may be the same race. It is not confirmed.
 - Status: unresolved.
