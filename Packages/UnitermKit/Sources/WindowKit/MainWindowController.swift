@@ -290,6 +290,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     appletTypes: [AppletTypeDeclaration] = [],
     restoring restored: RestoredWindow? = nil,
     startingWith routed: (any Applet)? = nil,
+    opening prepared: PreparedWindowPanes? = nil,
     restoreApplet: @escaping AppletRestorer = { _ in
       throw AppletRestoreError.unsupported("this window cannot reopen a closed pane")
     },
@@ -319,6 +320,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       launchRestored = Set(panes.applets.values.map { ObjectIdentifier($0) })
       paneArea = PaneAreaView(
         restoring: panes.tree, applets: panes.applets, focus: panes.focus, size: contentSize)
+    } else if let prepared {
+      paneArea = PaneAreaView(
+        restoring: prepared.tree, applets: prepared.applets, focus: prepared.focus,
+        size: contentSize)
     } else if let routed {
       paneArea = PaneAreaView(firstApplet: routed, size: contentSize)
     } else {
@@ -1028,6 +1033,34 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return staged
   }
 
+  func configurePreparedPanes(_ prepared: PreparedWindowPanes) {
+    applyLayoutControls(prepared.requests, to: prepared.tree.paneIDs, owner: prepared.owner)
+  }
+
+  private func applyLayoutControls(
+    _ requests: [LayoutRequest.NewPane], to panes: [NodeID], owner: GroupOwner
+  ) {
+    for (pane, request) in zip(panes, requests) {
+      guard let applet = paneArea.applet(for: pane) else { continue }
+
+      if request.access != .disconnected {
+        applet.controlDidChange(paneControls.set(request.access, for: pane))
+        (applet as? any CallerOwning)?.adoptFirstTab(
+          for: AppletCaller(grant: owner.description))
+      }
+
+      if let exec = request.exec {
+        do {
+          try declareExecDriver(exec, for: pane)
+        } catch {
+          statusCenter.post(level: .warning, text: "A pane's driver could not attach: \(error).")
+        }
+      }
+    }
+
+    refreshControlMarks()
+  }
+
   /// Publishes a staged layout: the tree changes, each new pane takes its applet and its control,
   /// a declared driver attaches inert, the new applets start, and the last new pane takes focus,
   /// as the last of the user's splits would. The tree checks the layout again against the tree as
@@ -1061,24 +1094,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     staged.published = true
 
-    for (pane, (applet, asked)) in zip(outcome.created, zip(staged.applets, request.panes)) {
-      if asked.access != .disconnected {
-        applet.controlDidChange(paneControls.set(asked.access, for: pane))
-
-        (applet as? any CallerOwning)?.adoptFirstTab(
-          for: AppletCaller(grant: staged.owner.description))
-      }
-
-      if let exec = asked.exec {
-        do {
-          try declareExecDriver(exec, for: pane)
-        } catch {
-          statusCenter.post(level: .warning, text: "A pane's driver could not attach: \(error).")
-        }
-      }
-    }
-
-    refreshControlMarks()
+    applyLayoutControls(request.panes, to: outcome.created, owner: staged.owner)
     startPendingApplets()
 
     if let last = outcome.created.last { paneArea.focus(last) }

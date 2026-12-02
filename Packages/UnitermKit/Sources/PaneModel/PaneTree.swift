@@ -598,6 +598,27 @@ public struct PaneTree: Sendable, Equatable {
     return PaneLayoutOutcome(group: groupID, created: created)
   }
 
+  /// Builds an unanchored tree exclusively from fresh panes owned by one connection.
+  public init(opening plan: PaneLayoutPlan, for owner: GroupOwner) throws {
+    guard plan.isWellFormed, plan.existingPanes.isEmpty, !plan.slots.isEmpty,
+      plan.slots == Array(0..<plan.slots.count), owner.kind == .connection
+    else {
+      throw PaneLayoutError.refused("a new window's layout must hold only new panes")
+    }
+
+    var allocator = NodeIDAllocator()
+    var created: [NodeID] = []
+    let group = allocator.next()
+    let built = plan.built(allocator: &allocator, created: &created)
+
+    root = Node.group(
+      Group(id: group, owner: owner, source: nil, members: Set(created), content: built)
+    )
+    .normalizedRoot()
+    self.allocator = allocator
+    metrics = .standard
+  }
+
   // MARK: Distance
 
   /// How many split edges lie between `source` and each pane, in the tree as it is now. A group is

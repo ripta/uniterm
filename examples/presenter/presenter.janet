@@ -1,5 +1,6 @@
 # A presenter for a Markdown deck. It shows one slide at a time in a text viewer pane beside the
-# terminal that runs it.
+# terminal that runs it. With exactly two separate displays it moves that window to the audience
+# display and shows tagged speaker notes on the primary display.
 #
 # Usage: uniterm run presenter.janet deck.md (turn on remote control for this terminal first)
 #
@@ -25,13 +26,19 @@
 # absolute path, a remote address, and a protected place inside the folder show their alt text.
 # The text viewer shows the same alt text for an image that is missing.
 #
-# The presenter checks the whole deck before it opens a pane. It refuses a slide over the text
-# viewer's size limit, a control character other than tab and line breaks, and an empty deck.
+# A block comment starting with <!-- notes: holds speaker notes. Close it with --> and put no
+# text after the closer on that line. Put multiple notes on a slide in separate comments.
+#
+# The presenter checks the whole deck before it opens a pane. It refuses a slide or its notes over
+# the text viewer's size limit, a control character other than tab and line breaks, and an empty deck.
 
 # The :id is optional. A file that is signed needs one, and Trust This Identity remembers the
 # approval under it, so a later signed version that asks for nothing new runs with no sheet.
 (declare-permissions {:id "dev.example.presenter" :name "Presenter"}
   {:kind :pane-control}
+  {:kind :pane-zoom}
+  {:kind :window-open}
+  {:kind :window-placement}
   {:kind :input-file}
   {:kind :controller-commands
    :commands [{:name :next-slide
@@ -41,13 +48,15 @@
                :title "Previous Slide"
                :keys [:left :up :page-up]}
               {:name :stop-presentation
-               :title "Stop Presentation"}]})
+               :title "Stop Presentation"}
+              {:name :zoom-slide :title "Zoom Slide" :keys [:z]}]})
 
 (import uniterm)
 
 # The most bytes of Markdown the text viewer takes in one slide, definitions included. At this
 # size every slide fits the script helper's JSON limit, even when each byte needs two to write.
 (def- max-slide-bytes 12288)
+(def- max-notes-bytes max-slide-bytes)
 
 # A read for a command waits this long at most, so Ctrl-C ends the presenter within a second.
 (def- poll-millis 1000)
@@ -201,6 +210,14 @@
 
   (not (nil? (find |(string/find $ low) (html-ends kind)))))
 
+(def- comment-open
+  (peg/compile ~(* (between 0 3 " ") "<!--" (<- (any 1)))))
+
+(def- notes-tag
+  (peg/compile ~(* (any (set " \t"))
+                   (set "nN") (set "oO") (set "tT") (set "eE") (set "sS") ":"
+                   (<- (any 1)))))
+
 (defn- closes-fence? [line fence]
   (def size (get (peg/match (if (= (fence :char) :tick) tick-close tilde-close) line) 0))
 
@@ -209,11 +226,80 @@
 (defn- always-sent? [label]
   (or (not (nil? (find |(>= $ 0x80) label))) (not (nil? (string/find "\\" label)))))
 
+(defn- escaped-byte? [text at]
+  (var before (- at 1))
+  (while (and (>= before 0) (= (get text before) 92)) (-- before))
+  (= 1 (% (- at before 1) 2)))
+
+# Finds an HTML comment delimiter outside inline code in one Markdown paragraph. A backtick
+# run without a matching run is literal text and protects no delimiter.
+(defn- note-delimiter [text]
+  (var at 0)
+  (var found nil)
+
+  (while (and (not found) (< at (length text)))
+    (def close (string/find "-->" text at))
+    (def open (string/find "<!--" text at))
+    (def tick (string/find "`" text at))
+    (def mark (cond (nil? close) open (nil? open) close (min open close)))
+
+    (cond
+      (nil? mark)
+      (set at (length text))
+
+      (or (nil? tick) (< mark tick))
+      (set found [(if (= mark open) :open :close) mark])
+
+      (escaped-byte? text tick)
+      (set at (+ tick 1))
+
+      (do
+        (var end (+ tick 1))
+        (while (= (get text end) 96) (++ end))
+        (def size (- end tick))
+        (var next (string/find "`" text end))
+        (var matched false)
+
+        (while (and next (not matched))
+          (var after (+ next 1))
+          (while (= (get text after) 96) (++ after))
+          (if (= (- after next) size)
+            (do (set matched true) (set end after))
+            (set next (string/find "`" text after))))
+
+        (set at end))))
+
+  found)
+
+(defn- check-note-tail [prose first problems]
+  (def text (string/join prose "\n"))
+  (def [kind byte] (or (note-delimiter text) [nil 0]))
+
+  (when (= kind :close)
+    (def offset (- (length (string/split "\n" (string/slice text 0 byte))) 1))
+    (array/push problems [(+ first offset) "an extra --> follows a speaker notes comment"]))
+
+  (not= kind :open))
+
+(defn- finish-notes [notes problems block line index close]
+  (array/push (block :body) (string/slice line 0 close))
+  (array/push notes {:first (block :line) :last index
+                     :text (string/trim (string/join (block :body) "\n"))})
+
+  (unless (blank? (string/slice line (+ close 3)))
+    (array/push problems [index "text follows the closing --> of a speaker notes comment"])))
+
 # One pass over the lines. It finds the separators and the reference definitions, and it tracks the
 # fence or HTML block each line may sit in. Its open block is what the deck leaves unclosed.
 (defn- scan-deck [lines]
   (def separators @[])
   (def definitions @[])
+  (def notes @[])
+  (def problems @[])
+  (var comments false)
+  (var after-notes false)
+  (var prose @[])
+  (var prose-first 0)
   (var block nil)
   (var previous :start)
 
@@ -221,15 +307,59 @@
     (def line (lines index))
 
     (if block
-      (when (if (= (block :type) :fence)
-              (closes-fence? line block)
-              (ends-html? (block :kind) line))
-        (set block nil)
-        (set previous :close))
+      (let [tag (when (block :comment-head) (get (peg/match notes-tag line) 0))
+            note (if tag {:type :notes :line (block :line) :body @[]} block)
+            body (or tag line)]
+        (if (= (note :type) :notes)
+          (let [close (string/find "-->" body)]
+            (if close
+              (do
+                (finish-notes notes problems note body index close)
+                (set block nil)
+                (set after-notes true)
+                (set previous :close))
+              (do
+                (array/push (note :body) body)
+                (set block note))))
+          (if (if (= (block :type) :fence)
+                (closes-fence? line block)
+                (ends-html? (block :kind) line))
+            (do
+              (set block nil)
+              (set previous :close))
+            (when (and (block :comment-head) (not (blank? line)))
+              (set block {:type :html :kind :comment :line (block :line)})))))
 
       (do
         (def fence (get (peg/match fence-open line) 0))
         (def html (html-kind line))
+        (def comment (get (peg/match comment-open line) 0))
+        (def tagged (when comment (get (peg/match notes-tag comment) 0)))
+
+        (def separator
+          (and (peg/match separator-line line) (find |(= previous $) [:start :blank :separator])))
+        (def indented (and (not= previous :text) (peg/match code-indent line)))
+        (def heading (peg/match heading-line line))
+        (def boundary (or fence html separator indented (blank? line) heading))
+
+        (when (and boundary (not (empty? prose)))
+          (set after-notes (check-note-tail prose prose-first problems))
+          (set prose @[]))
+
+        (when (= html :comment)
+          (set comments true)
+          (set after-notes false))
+
+        (when after-notes
+          (cond
+            heading
+            (set after-notes (check-note-tail [line] index problems))
+
+            (not boundary)
+            (do
+              (when (empty? prose) (set prose-first index))
+              (array/push prose line))))
+
         (def found (when (not= previous :text) (peg/match reference-definition line)))
         (def label (get found 0))
 
@@ -237,21 +367,36 @@
           (blank? line)
           (set previous :blank)
 
-          (and (peg/match separator-line line) (find |(= previous $) [:start :blank :separator]))
+          separator
           (do
             (array/push separators index)
-            (set previous :separator))
+            (set previous :separator)
+            (set after-notes false))
 
           fence
           (do
             (set block {:type :fence :char (fence 0) :size (fence 1) :line index})
             (set previous :in))
 
+          tagged
+          (let [note {:type :notes :line index :body @[]}
+                close (string/find "-->" tagged)]
+            (if close
+              (do
+                (finish-notes notes problems note tagged index close)
+                (set after-notes true)
+                (set previous :close))
+              (do
+                (array/push (note :body) tagged)
+                (set block note)
+                (set previous :in))))
+
           html
           (if (ends-html? html line)
             (set previous :close)
             (do
-              (set block {:type :html :kind html :line index})
+              (set block {:type :html :kind html :line index
+                          :comment-head (and comment (blank? comment))})
               (set previous :in)))
 
           (and label (< (length label) 1000) (not (blank? label)))
@@ -260,15 +405,21 @@
                         {:index index :label (fold label) :always (always-sent? label) :line line})
             (set previous :definition))
 
-          (peg/match heading-line line)
+          heading
           (set previous :heading)
 
-          (and (not= previous :text) (peg/match code-indent line))
+          indented
           (set previous :code)
 
           (set previous :text)))))
 
-  {:separators separators :definitions definitions :open block})
+  (unless (empty? prose) (check-note-tail prose prose-first problems))
+
+  (when (and block (= (block :type) :notes))
+    (array/push problems [(block :line) "a speaker notes comment is never closed"]))
+
+  {:separators separators :definitions definitions :open block :notes notes
+   :problems problems :comments comments})
 
 # The first and last line of each slide that holds more than whitespace and reference
 # definitions. A slide of definitions alone would show as a blank slide, and the definitions still
@@ -322,10 +473,24 @@
       (array/push distinct definition)))
 
   (def slides @[])
+  (def preview (array/slice lines 0))
+  (var note-at 0)
+
+  (each note (scan :notes)
+    (put preview (note :first) "<!---->")
+    (for line (+ (note :first) 1) (+ (note :last) 1)
+      (put preview line nil)))
 
   (for at 0 total
     (def [top bottom] (ranges at))
-    (def text (string/join (array/slice lines top (+ bottom 1)) "\n"))
+    (def text (string/join (filter |(not (nil? $)) (array/slice preview top (+ bottom 1))) "\n"))
+    (def speaker @[])
+
+    (while (and (< note-at (length (scan :notes)))
+                (<= ((get (scan :notes) note-at) :first) bottom))
+      (def note (get (scan :notes) note-at))
+      (when (>= (note :first) top) (array/push speaker (note :text)))
+      (++ note-at))
     (def open? (and (scan :open) (= at (- total 1))))
     (def names (mentioned-labels text))
     (def wanted
@@ -341,6 +506,8 @@
                         :top (+ top 1)
                         :bottom (+ bottom 1)
                         :text (string text addition)
+                        :notes (string/join speaker "\n\n")
+                        :tagged (not (empty? speaker))
                         :own-bytes (length text)
                         :extra-bytes (length addition)}))
 
@@ -381,10 +548,21 @@
     (array/push warnings
                 (string (describe-open open) ", so the rest of the deck is one slide")))
 
+  (each [line reason] (scan :problems)
+    (def slide (find |(<= ($ :top) (+ line 1) ($ :bottom)) slides))
+    (array/push problems
+                (string "slide " (get slide :number 1) ", line " (+ line 1) ": " reason)))
+
   (var oversized false)
 
   (each slide slides
     (def bytes (+ (slide :own-bytes) (slide :extra-bytes)))
+    (def note-bytes (length (slide :notes)))
+
+    (when (> note-bytes max-notes-bytes)
+      (array/push problems
+                  (string "slide " (slide :number) " has " note-bytes
+                          " bytes of speaker notes, over the limit of " max-notes-bytes ".")))
 
     (when (> bytes max-slide-bytes)
       (set oversized true)
@@ -404,7 +582,7 @@
                 (string "the deck is empty, or holds only separators, definitions, and whitespace. "
                         "There is nothing to present.")))
 
-  {:slides slides :problems problems :warnings warnings})
+  {:slides slides :problems problems :warnings warnings :comments (scan :comments)})
 
 (def- enable-step
   (string "this terminal is not remote-controlled, so the presenter cannot open a slide pane "
@@ -464,7 +642,56 @@
   (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown
                         {:text (slide :text) :style "slide" :base-folder folder}))
 
-(defn- step-loop [reader viewer slides folder]
+(defn- show-notes [viewer slide]
+  (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown
+                        {:text (slide :notes)}))
+
+(defn- zoom-slide [viewer]
+  (def unzoomed (uniterm/unzoom-pane viewer))
+
+  (unless (= (get unzoomed :outcome) "unzoomed")
+    (def zoomed (uniterm/zoom-pane viewer))
+
+    (case (get zoomed :outcome)
+      "already-zoomed"
+      (status :info "Use Zoom Pane in the zoomed pane to end its zoom, then use Zoom Slide.")
+      "not-a-member"
+      (status :warning "The slide pane is no longer controlled by the presenter."))))
+
+(defn- display-message [outcome]
+  (case outcome
+    "mirrored-displays" "Displays are mirrored. Speaker notes need two separate displays."
+    "one-display" "Only one display is in use. Connect the projector and rerun to see speaker notes."
+    "no-audience-display" "No audience display was selected. Use exactly two separate displays."
+    "shared-spaces" "Displays share Spaces, so the slide window fills the display without entering full screen."
+    nil))
+
+(defn- setup-displays [tagged]
+  (def [placed reply] (protect (uniterm/place-window)))
+
+  (unless placed
+    (when (interrupted? reply) (error reply))
+    (warn (string "The source window could not be placed: " (describe reply))))
+
+  (def outcome (get reply :outcome))
+
+  (when (or tagged (= outcome "shared-spaces"))
+    (when-let [message (display-message outcome)] (print message)))
+
+  (when (and tagged (find |(= outcome $) ["full-screen" "shared-spaces"]))
+    (def [opened result]
+      (protect (uniterm/open-window {:open :text-viewer :control :remote-controlled})))
+
+    (if opened
+      (if-let [pane (get (get result :panes) 0)]
+        (pane :pane-id)
+        (when-let [message (display-message (get result :outcome))] (print message)))
+      (do
+        (when (interrupted? result) (error result))
+        (warn (string "The notes window could not open: " (describe result)))))))
+
+(defn- step-loop [reader viewer slides folder notes]
+  (var notes-viewer notes)
   (var index 0)
   (var failures 0)
   (var running true)
@@ -479,7 +706,15 @@
 
       (let [[ok result] (protect (show viewer (slides target) folder))]
         (if ok
-          (set index target)
+          (do
+            (set index target)
+            (when notes-viewer
+              (def [sent reason] (protect (show-notes notes-viewer (slides target))))
+              (unless sent
+                (when (interrupted? reason) (error reason))
+                (when (= (kind-of reason) :not-found) (set notes-viewer nil))
+                (unless (= (kind-of reason) :not-found)
+                  (warn (string "Speaker notes did not show: " (describe reason)))))))
           (do
             (when (interrupted? result) (error result))
             (status :error (string "Slide " (+ target 1) " did not show: " (describe result))))))))
@@ -498,6 +733,7 @@
               (case (event :name)
                 :next-slide (go (+ index 1))
                 :previous-slide (go (- index 1))
+                :zoom-slide (zoom-slide viewer)
                 :stop-presentation (set running false))))
 
           (unless handled
@@ -547,15 +783,29 @@
     (when (interrupted? reason) (error reason))
     (fail "the first slide did not show" [(describe reason)]))
 
+  (def tagged (find |($ :tagged) slides))
+  (def notes (setup-displays tagged))
+
+  (when notes
+    (def [sent reason] (protect (show-notes notes (first slides))))
+
+    (unless sent
+      (when (interrupted? reason) (error reason))
+      (warn (string "Speaker notes did not show: " (describe reason)))))
+
+  (when (and (deck :comments) (not tagged))
+    (print "To add speaker notes, start a block comment with <!-- notes:."))
+
   (print "Presenting " (length slides) (if (= (length slides) 1) " slide" " slides")
          " in the pane to the right of this terminal.")
   (print "Next Slide: Right, Down, Page Down, or Space. Previous Slide: Left, Up, or Page Up.")
-  (print "Both are in the command palette, which also has Stop Presentation.")
+  (print "Zoom Slide: Z or its command in the palette. Zoom Pane ends a zoom of another pane.")
+  (print "Both step commands are in the command palette, which also has Stop Presentation.")
   (print "To end the presentation, run Stop Presentation, or press Ctrl-C in this terminal.")
   (print "You may disconnect this terminal now. Stepping, Stop, and images keep working.")
   (flush)
 
-  (step-loop reader viewer slides folder)
+  (step-loop reader viewer slides folder notes)
 
   (print "The presentation ended. The pane keeps the last slide.")
   (flush))

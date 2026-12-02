@@ -83,6 +83,13 @@ final class ScriptingFixture {
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
+      makePreparedController: { identifier, prepared in
+        try MainWindowController(
+          appearance: appearance, settings: store, identifier: identifier,
+          appletTypes: declarations, opening: prepared,
+          makeApplet: { choice, directory in try factory(choice, directory) }
+        ).detachFromRealScreen()
+      },
       windowIDs: windowIDs,
       makeController: { identifier, directory in
         try MainWindowController(
@@ -92,6 +99,9 @@ final class ScriptingFixture {
         ).detachFromRealScreen()
       })
 
+    windows.programPanes = WindowSet.ProgramPanes(
+      declarations: declarations,
+      makeApplet: { choice, directory in try factory(choice, directory) })
     scripting = WindowScripting(windows: windows, directoryExists: directoryExists)
 
     factory = { [unowned self] choice, directory in
@@ -413,6 +423,134 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try fixture.listPanes(window: pane.window), .null)
     XCTAssertEqual(try fixture.listPanes(window: 12345), .null)
     XCTAssertEqual(try fixture.listPanes(window: UInt64.max), .null)
+  }
+
+  func testPresenterDisplayPolicyUsesArrangementInsteadOfFocus() {
+    let primary = NSRect(x: 0, y: 0, width: 1440, height: 900)
+    let audience = NSRect(x: -1920, y: 120, width: 1920, height: 1080)
+
+    let both = PresenterDisplays(
+      frames: [audience, primary], mirrored: false, separateSpaces: true)
+    XCTAssertEqual(both.primary, primary)
+    XCTAssertEqual(both.audience, audience)
+    XCTAssertEqual(both.outcome, .fullScreen)
+    XCTAssertEqual(
+      PresenterDisplays(frames: [audience, primary], mirrored: false, separateSpaces: false)
+        .outcome,
+      .sharedSpaces)
+    XCTAssertEqual(
+      PresenterDisplays(frames: [primary], mirrored: true, separateSpaces: true).outcome,
+      .mirroredDisplays)
+    XCTAssertEqual(
+      PresenterDisplays(frames: [primary], mirrored: false, separateSpaces: true).outcome,
+      .oneDisplay)
+    XCTAssertEqual(
+      PresenterDisplays(
+        frames: [primary, audience, audience.offsetBy(dx: -1920, dy: 0)],
+        mirrored: false, separateSpaces: true
+      ).outcome, .noAudienceDisplay)
+  }
+
+  func testPresenterCanReachItsFreshWindowOnceAndClosingNotesLeavesSourceControl() async throws {
+    let fixture = makeFixture()
+    let (source, binding) = try fixture.openWindow()
+    let slide = try await fixture.openOwned(beside: binding)
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    let audience = primary.offsetBy(dx: 1200, dy: 0)
+    let layout = #"{"open":"terminal","control":"remote-controlled"}"#
+
+    func open(_ plan: String = layout) async throws -> ScriptValue {
+      try await fixture.scripting.openWindow(
+        layout: plan, caller: fixture.caller, powers: { [] }, stillAllowed: {})
+    }
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(frames: [primary], mirrored: false, separateSpaces: false)
+    }
+    let refused = try await open()
+    XCTAssertEqual(try record(refused)["outcome"], .string("one-display"))
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(frames: [audience, primary], mirrored: false, separateSpaces: false)
+    }
+
+    await assertError(.badArgument) {
+      try await open(fixture.leaf(NodeID(rawValue: binding.pane)))
+    }
+    XCTAssertEqual(fixture.windows.controllers.count, 1)
+
+    let placed = try await fixture.scripting.placeWindow(caller: fixture.caller, stillAllowed: {})
+    XCTAssertEqual(try record(placed)["outcome"], .string("shared-spaces"))
+    let opened = try await open()
+    XCTAssertEqual(try record(opened)["outcome"], .string("shared-spaces"))
+    let notes = try XCTUnwrap(fixture.windows.controllers.last)
+    let owned = try XCTUnwrap(notes.paneIDs.first)
+    XCTAssertTrue(notes.isMember(owned, ofGroupOwnedBy: GroupOwner(connection: 1)))
+    XCTAssertNil(notes.paneArea.tree.groups.first?.source)
+    XCTAssertEqual(notes.focusedPane, owned)
+
+    let listed = try array(fixture.listWindows())
+    XCTAssertEqual(listed.count, 2)
+    XCTAssertEqual(
+      try record(listed[0])["window-id"], .string(fixture.windowIdentity(binding.window)))
+    XCTAssertEqual(try record(listed[1])["opened"], .bool(true))
+    XCTAssertNil(try record(listed[1])["control"])
+    XCTAssertNil(try record(listed[1])["pane-id"])
+    XCTAssertEqual(try array(fixture.listPanes(window: notes.scriptWindowID)).count, 1)
+
+    let stranger = ScriptCaller(
+      connection: 2, window: binding.window, pane: NodeID(rawValue: binding.pane))
+    XCTAssertEqual(try fixture.listPanes(window: notes.scriptWindowID, as: stranger), .null)
+    let noteTarget = fixture.target(
+      ScriptPaneReference(window: notes.scriptWindowID, pane: owned.rawValue))
+    let zoomed = try fixture.scripting.setPaneZoom(true, target: noteTarget, caller: fixture.caller)
+    XCTAssertEqual(try record(zoomed)["outcome"], .string("zoomed"))
+
+    notes.window?.close()
+    XCTAssertEqual(try fixture.listPanes(window: notes.scriptWindowID), .null)
+    XCTAssertTrue(source.isMember(slide, ofGroupOwnedBy: GroupOwner(connection: 1)))
+    await assertError(.refused, "one window") { try await open() }
+  }
+
+  func testPresenterReportsMovingBeforeFullScreenFails() async throws {
+    let fixture = makeFixture()
+    let (source, _) = try fixture.openWindow()
+    let window = try XCTUnwrap(source.window)
+    let before = window.frame
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary, primary.offsetBy(dx: 1200, dy: 0)], mirrored: false, separateSpaces: true)
+    }
+    fixture.scripting.togglePresenterFullScreen = { window, entering in
+      XCTAssertTrue(entering)
+      XCTAssertNotEqual(window.frame, before)
+      throw ScriptCallError.refused("the transition did not settle")
+    }
+
+    await assertError(.failed, "moved") {
+      try await fixture.scripting.placeWindow(caller: fixture.caller, stillAllowed: {})
+    }
+    XCTAssertNotEqual(window.frame, before, "a failed transition must not move the window again")
+  }
+
+  func testClosingPresenterSourceReleasesTheNotesGroupWithoutClosingTheNotes() async throws {
+    let fixture = makeFixture()
+    let (source, _) = try fixture.openWindow()
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary, primary.offsetBy(dx: 1200, dy: 0)], mirrored: false, separateSpaces: false
+      )
+    }
+    _ = try await fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#,
+      caller: fixture.caller, powers: { [] }, stillAllowed: {})
+    let notes = try XCTUnwrap(fixture.windows.controllers.last)
+    source.window?.close()
+    XCTAssertTrue(fixture.windows.controllers.contains { $0 === notes })
+    XCTAssertNil(notes.paneArea.tree.groups.first?.owner)
   }
 
   // MARK: Opening panes

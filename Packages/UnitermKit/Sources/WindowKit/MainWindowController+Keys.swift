@@ -103,7 +103,7 @@ extension MainWindowController {
 
     return controllerAuthority?.recordCommandEvent(
       connection: target.owner.id, command: target.command.name, pane: pane,
-      input: .key(target.key)) ?? false
+      window: placeIdentities.window(scriptWindowID), input: .key(target.key)) ?? false
   }
 
   /// Tells the user that a controller's key lost, once for each key in a run.

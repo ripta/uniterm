@@ -387,7 +387,8 @@ extension MainWindowController {
 
     let recorded =
       controllerAuthority?.recordCommandEvent(
-        connection: owner.id, command: name, pane: pane, input: .palette) ?? false
+        connection: owner.id, command: name, pane: pane,
+        window: placeIdentities.window(scriptWindowID), input: .palette) ?? false
 
     if !recorded { postControllerCommandGone(title) }
   }

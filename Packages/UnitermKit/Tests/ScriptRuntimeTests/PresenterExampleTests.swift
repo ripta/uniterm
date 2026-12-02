@@ -35,6 +35,13 @@ final class PresenterExampleTests: XCTestCase {
     /// The answer to each layout request. The last one repeats.
     var layouts: [Reply] = [PresenterExampleTests.placed]
     var layoutCalls = 0
+    var placement: Reply = .value(.record(["outcome": .string("one-display")]))
+    var notesWindow: Reply = .value(
+      .record([
+        "outcome": .string("full-screen"),
+        "window-id": .string("w:2"),
+        "panes": .array([.record(["pane-id": .string("p:notes")])]),
+      ]))
 
     /// The answer to each `show-markdown`. The last one repeats.
     var sends: [Reply] = [.value(.record(["handle": .integer(1)]))]
@@ -70,7 +77,7 @@ final class PresenterExampleTests: XCTestCase {
           }),
         "cursor": .integer(UInt64(names.count)), "dropped": .integer(0),
         "commands": .array(
-          ["next-slide", "previous-slide", "stop-presentation"].map { .string($0) }),
+          ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"].map { .string($0) }),
       ]))
   }
 
@@ -79,7 +86,7 @@ final class PresenterExampleTests: XCTestCase {
       .record([
         "events": .array([]), "cursor": .integer(0), "dropped": .integer(0),
         "commands": .array(
-          ["next-slide", "previous-slide", "stop-presentation"].map { .string($0) }),
+          ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"].map { .string($0) }),
       ]))
   }
 
@@ -115,6 +122,12 @@ final class PresenterExampleTests: XCTestCase {
       case .requestLayout:
         answer = rig.next(rig.layouts, rig.layoutCalls)
         rig.layoutCalls += 1
+
+      case .placeWindow:
+        answer = rig.placement
+
+      case .openWindow:
+        answer = rig.notesWindow
 
       case .sendCommand:
         answer = rig.next(rig.sends, rig.sendCalls)
@@ -358,13 +371,16 @@ final class PresenterExampleTests: XCTestCase {
 
     let set = try XCTUnwrap(declared.permissions.compactMap(\.commandSet).first)
 
-    XCTAssertEqual(set.commands.map(\.name), ["next-slide", "previous-slide", "stop-presentation"])
     XCTAssertEqual(
-      set.commands.map(\.title), ["Next Slide", "Previous Slide", "Stop Presentation"])
+      set.commands.map(\.name), ["next-slide", "previous-slide", "stop-presentation", "zoom-slide"])
+    XCTAssertEqual(
+      set.commands.map(\.title),
+      ["Next Slide", "Previous Slide", "Stop Presentation", "Zoom Slide"])
     XCTAssertEqual(
       set.commands[0].keys.map(\.spelling), ["right", "down", "page-down", "space"])
     XCTAssertEqual(set.commands[1].keys.map(\.spelling), ["left", "up", "page-up"])
     XCTAssertEqual(set.commands[2].keys, [], "Stop Presentation binds a key")
+    XCTAssertEqual(set.commands[3].keys.map(\.spelling), ["z"])
   }
 
   /// Catches the sample deck rotting against the presenter's own rules. It must start, every slide
@@ -388,6 +404,71 @@ final class PresenterExampleTests: XCTestCase {
     XCTAssertTrue(
       FileManager.default.fileExists(
         atPath: Self.exampleURL.appendingPathComponent("chart.png").path))
+  }
+
+  func testTaggedNotesOpenOnThePresenterDisplayAfterPlacementAndNeverReachSlides() throws {
+    let rig = Rig()
+    rig.placement = .value(.record(["outcome": .string("full-screen")]))
+    rig.reads = [Self.events(["next-slide", "zoom-slide", "stop-presentation"])]
+    let deck = """
+      Intro --> Client
+
+      First line
+      <!-- NoTeS: first note -->
+      Second line
+      <!--
+      notes:
+      more notes
+      -->
+
+      ---
+
+      ## Second slide
+      """
+    let outcome = try run(deck: deck, rig: rig)
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    let calls = rig.calls.map(\.kind)
+    let place = try XCTUnwrap(calls.firstIndex(of: .placeWindow))
+    let open = try XCTUnwrap(calls.firstIndex(of: .openWindow))
+    XCTAssertLessThan(place, open)
+    let shown = shown(rig)
+    XCTAssertEqual(
+      shown.map(\.text),
+      [
+        "Intro --> Client\n\nFirst line\n<!---->\nSecond line\n<!---->",
+        "first note\n\nmore notes", "## Second slide", "",
+      ])
+    XCTAssertEqual(shown.map(\.style), ["slide", nil, "slide", nil])
+    XCTAssertEqual(calls.filter { $0 == .zoomPane || $0 == .unzoomPane }, [.unzoomPane, .zoomPane])
+  }
+
+  func testOversizeNotesAndStrayClosersAreRefusedBeforeAnyPaneOpens() throws {
+    let over = String(repeating: "n", count: 12_289)
+    let (oversize, _) = try refusal(
+      "One\n<!-- notes: \(over) -->\n\n---\n\nTwo\n<!-- notes: \(over) -->")
+    XCTAssertTrue(oversize.err.contains("slide 1 has"))
+    XCTAssertTrue(oversize.err.contains("slide 2 has"))
+
+    let (trailing, _) = try refusal("Slide\n<!-- notes: hidden --> leaked")
+    XCTAssertTrue(trailing.err.contains("slide 1, line 2"))
+
+    let (stray, _) = try refusal("Slide\n<!-- notes: hidden -->\n`-->`\nleaked -->")
+    XCTAssertTrue(stray.err.contains("slide 1, line 4"))
+
+    let (escaped, _) = try refusal(
+      "Slide\n<!-- notes: hidden -->\n" + #"\`foo --> bar`"#)
+    XCTAssertTrue(escaped.err.contains("slide 1, line 3"))
+
+    let twoBackslashes = #"\\`foo --> bar`"#
+    let insideCode = #"`foo --> bar\`"#
+    for text in [twoBackslashes, insideCode] {
+      try assertSlides(
+        "Slide\n<!-- notes: hidden -->\n" + text,
+        ["Slide\n<!---->\n" + text])
+    }
+    try assertSlides(
+      "Slide\n<!-- notes: hidden -->\n`start\n--> end`",
+      ["Slide\n<!---->\n`start\n--> end`"])
   }
 
   // MARK: Splitting

@@ -7,7 +7,7 @@ The user approved the work-queue plan on 2026-12-01. UTERM-024, UTERM-025, UTERM
 | Milestone | Status |
 | --- | --- |
 | M1 Pane zoom | DONE |
-| M2 Presenter view | QUEUED |
+| M2 Presenter view | DONE |
 | M3 Live-move spike | QUEUED |
 | M4 Pop Out Pane | QUEUED |
 
@@ -35,3 +35,11 @@ ADR review raised the repeatability of controller zoom under ADR-14 P15. The coo
 The freeze check reported pre-existing hunks attributed to other work in UTERM-001, UTERM-002, UTERM-004, UTERM-005, UTERM-007, UTERM-009, UTERM-013, UTERM-047, and UTERM-069.
 
 M1 commit subject: Let a pane fill its window and return
+
+## M2 verification and review
+
+The presenter uses file-only grants for placement and one run-owned notes window. A two-window host fixture covers event metadata, zoom, and ownership cleanup. The presenter uses the system-reported primary display. Actual placement, mirroring, shared Spaces, and cross-window keyboard focus require hands-on verification.
+
+The 191 targeted package tests, both presenter GUI tests, formatting, lint, explicit-Bash project checks, and proposal and diff checks passed. The first GUI shortcut attempt lost foreground focus to WezTerm. The rerun and exact-source rerun passed. Both review regressions failed before their fixes and passed afterward. The parser now rejects a stray closer after an escaped opening backtick. Placement failures identify a frame move or full-screen transition that may already have happened and retain the authority refusal without any compensating window action. All 77 focused package tests passed in the fix round. The ADR review found no conflict or new candidate.
+
+M2 commit subject: Show a presenter deck and its notes in separate windows
