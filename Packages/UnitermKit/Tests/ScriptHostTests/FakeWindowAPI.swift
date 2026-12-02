@@ -205,6 +205,10 @@ final class FakeWindowAPI: ScriptWindowAPI {
     if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
   }
 
+  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue {
+    .null
+  }
+
   func listWindows(caller: ScriptCaller) throws -> ScriptValue {
     try requireWindow(caller)
     calls.append(.listWindows)

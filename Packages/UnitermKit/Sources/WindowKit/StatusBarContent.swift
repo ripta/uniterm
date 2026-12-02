@@ -8,6 +8,7 @@ enum BarSegmentID: Hashable, Sendable {
   case dismiss
   case unseenError
   case unseenWarning
+  case panesHidden
   case window(WindowStateKind)
   case applet(Int)
 
@@ -17,6 +18,7 @@ enum BarSegmentID: Hashable, Sendable {
     case .dismiss: return "status-dismiss"
     case .unseenError: return "status-unseen-error"
     case .unseenWarning: return "status-unseen-warning"
+    case .panesHidden: return "status-other-panes-hidden"
     case .window(let kind): return "status-window-\(kind.identifier)"
     case .applet(let index): return "status-applet-\(index)"
     }
@@ -63,7 +65,7 @@ enum StatusBarContent {
   /// layout does not jump when a message arrives.
   static func segments(
     display: StatusDisplay?, hasUnseenError: Bool, hasUnseenWarning: Bool = false,
-    windowStates: WindowStates = WindowStates(), applet: [AppletSegment]
+    windowStates: WindowStates = WindowStates(), panesHidden: Bool = false, applet: [AppletSegment]
   ) -> [BarSegment] {
     var result = [message(display)]
 
@@ -92,6 +94,12 @@ enum StatusBarContent {
           id: .window(state.kind), symbolName: state.kind.symbolName, text: state.label,
           tone: .warning,
           accessibilityLabel: state.text, toolTip: state.text))
+    }
+
+    if panesHidden {
+      result.append(
+        BarSegment(
+          id: .panesHidden, symbolName: nil, text: "Other panes hidden", tone: .normal))
     }
 
     for (index, segment) in applet.enumerated() {

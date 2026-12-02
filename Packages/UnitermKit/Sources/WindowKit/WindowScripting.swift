@@ -209,7 +209,9 @@ public final class WindowScripting: ScriptWindowAPI {
     guard let ownPane = caller.pane else {
       try requireSomeAuthority(caller, in: controller)
 
-      return .array([.record(["window-id": .string(identities.window(controller.scriptWindowID))])])
+      var fields = ["window-id": ScriptValue.string(identities.window(controller.scriptWindowID))]
+      fields["zoom"] = zoomReport(in: controller, for: caller)
+      return .array([.record(fields)])
     }
 
     let access = controller.control(of: ownPane).access
@@ -221,9 +223,64 @@ public final class WindowScripting: ScriptWindowAPI {
     if access == .remoteControlled {
       fields["title"] = .string(Self.reported(controller.window?.title ?? ""))
       fields["key"] = .bool(controller.window?.isKeyWindow == true)
+      fields["zoom"] = zoomReport(in: controller, for: caller)
     }
 
     return .array([.record(fields)])
+  }
+
+  /// The saved origin identifies a run to itself without naming another controller.
+  private func zoomReport(in controller: MainWindowController, for caller: ScriptCaller)
+    -> ScriptValue?
+  {
+    guard let zoom = controller.paneArea.zoom else { return nil }
+
+    let origin: String
+    if let owner = zoom.owner {
+      origin = owner == self.owner(of: caller) ? "this-run" : "another-controller"
+    } else {
+      origin = "user"
+    }
+
+    var fields = idFields(controller, pane: zoom.pane)
+    fields["origin"] = .string(origin)
+    return .record(fields)
+  }
+
+  public func setPaneZoom(
+    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller
+  ) throws -> ScriptValue {
+    let controller = try window(of: caller)
+
+    guard case .place(let identity) = target,
+      case .pane(let window, let pane)? = identities.place(of: identity),
+      window == controller.scriptWindowID, pane != caller.pane,
+      controller.control(of: pane).access == .remoteControlled,
+      owns(pane, caller, in: controller)
+    else {
+      return .record(["outcome": .string("not-a-member")])
+    }
+
+    if zoom {
+      if let report = zoomReport(in: controller, for: caller) {
+        return .record(["outcome": .string("already-zoomed"), "zoom": report])
+      }
+
+      controller.paneArea.beginZoom(
+        pane, owner: owner(of: caller),
+        keyboard: controller.window?.isKeyWindow == true
+          && controller.window?.attachedSheet == nil && !controller.isPaletteVisible)
+      return .record([
+        "outcome": .string("zoomed"), "zoom": zoomReport(in: controller, for: caller) ?? .null,
+      ])
+    }
+
+    guard controller.paneArea.zoom?.pane == pane else {
+      return .record(["outcome": .string("not-zoomed")])
+    }
+
+    controller.paneArea.endZoom()
+    return .record(["outcome": .string("unzoomed")])
   }
 
   public func listPanes(

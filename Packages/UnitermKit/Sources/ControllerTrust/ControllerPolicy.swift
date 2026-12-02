@@ -344,6 +344,9 @@ extension ControllerPermission {
     case .paneControl:
       text = "Control panes it may address"
 
+    case .paneZoom:
+      text = "Hide your other panes in the windows it controls"
+
     case .capability(let name):
       text = "Janet capability \(name)"
 

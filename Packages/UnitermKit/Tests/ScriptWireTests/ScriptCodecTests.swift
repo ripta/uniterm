@@ -17,6 +17,8 @@ final class ScriptCodecTests: XCTestCase {
 
     return [
       .listWindows,
+      .zoomPane(pane: pane),
+      .unzoomPane(pane: pane),
       .listPanes(window: "w:0"),
       .listPanes(window: "w:" + String(repeating: "f", count: 32)),
       .find(ScriptFindQuery(subject: .tabs)),

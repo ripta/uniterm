@@ -366,9 +366,9 @@ None.
 
 ### M1: Pane zoom
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-01; see Decision Log.
 
 - A pane fills its window and returns, and the other panes keep their state
 - Zoom sends a hidden pane no lifecycle event. Its applet keeps running, and a playing video or audio carries on while
@@ -385,8 +385,6 @@ Amended 2026-11-27; see Decision Log.
   focus
 - In a window that is not key, a controller zoom applies even while another pane holds the focus mark, and the mark
   moves to the zoomed pane
-- Zoom Slide pressed in the notes window zooms the slide in the projector window while the terminal there holds the
-  focus mark. The mark moves to the slide, and returning with Cmd-` puts the keyboard in the slide
 - A controller zoom that lands while a sheet is up on its window applies. The sheet's answer still acts on the pane it
   asked about, and after the sheet closes the keyboard lands in the zoomed pane
 - `list-windows` reports the zoomed pane and who made the zoom: the user, this run, or another controller, unnamed. A
@@ -402,15 +400,29 @@ Amended 2026-11-27; see Decision Log.
 - A split, and a focus move to a hidden pane, each end zoom
 - A relaunch restores a window that was zoomed with every pane shown
 
+**As built:**
+
+- Zoom hides the other pane views in place and lays out the selected pane over the pane area. The status bar says
+  Other panes hidden. A split, an insertion, a layout that creates panes, a focus move to a hidden pane, or closing or
+  replacing the zoomed pane ends zoom. The persisted tree holds no zoom state.
+- The View menu's Zoom Pane command accepts an App Shortcuts remap. Controller zoom requires an approved script file
+  with `:pane-zoom` and a remote-controlled member. Its ScriptWire version 0 calls return named outcomes, and
+  `list-windows` includes the zoom record for connected callers.
+- The non-key-window fixture verifies the focus mark, preserved views, geometry, and distinct refusal outcomes. The
+  focused UI test verifies the remap, hidden-pane indication, and restored layout. The real presenter and notes-window
+  focus check is in M2. The hand checks are playback continuity and keyboard focus after answering a real sheet.
+
 ### M2: Presenter view
 
 **Status:** NOT STARTED
 
-Amended 2026-11-20; see Decision Log.
+Amended 2026-12-01; see Decision Log.
 
 - The presenter shows its slide on one display and the speaker notes in a second window on the other
 - The presenter declares a Zoom Slide command, in the palette and on a key, live in the slide pane and the notes pane.
   It toggles the slide's zoom, whoever made it. Nothing zooms until the user invokes it, and a step never zooms
+- Zoom Slide pressed in the notes window zooms the slide in the projector window while the terminal there holds the
+  focus mark. The mark moves to the slide, and returning with Cmd-` puts the keyboard in the slide
 - When the user has zoomed another pane in the projector window, Zoom Slide gets the already-zoomed reply, and the
   presenter says that Zoom Pane in the zoomed pane ends it
 - Run from a window on the laptop's built-in display with one projector attached, the presenter moves the window to the
@@ -479,6 +491,12 @@ Amended 2026-11-20; see Decision Log.
 - A popped-out window whose shell ends closes like any window
 
 ## Decision Log
+
+- 2026-12-01: M1 run best guess. The non-key-window focus contract is verified with a window fixture in M1. Move the
+  projector-and-notes Zoom Slide check to M2, where the notes window and the Zoom Slide command are introduced.
+- 2026-12-01: M1 run best guess. Zoom commands reply with an `:outcome` string, so the presenter can distinguish
+  `already-zoomed` from `not-a-member` without parsing an error message. A zoom reply and the window list use the same
+  `:zoom` record with the pane identity and an origin of `user`, `this-run`, or `another-controller`.
 
 - 2026-11-15: Filed as a nice-to-have split from UTERM-024.
 - 2026-11-15: Speaker notes moved here from UTERM-025. The user chose to keep notes off the presenter's hot path.

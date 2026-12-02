@@ -365,7 +365,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.bindHost(of: applet, to: pane)
     }
 
+    paneArea.onZoomChange = { [weak self] in
+      guard let self else { return }
+
+      refreshStatusBar()
+      commands.menu?.sync()
+    }
     paneArea.onTreeChange = { [weak self] in
+      if self?.paneArea.zoom != nil { self?.refreshStatusBar() }
       self?.refreshControlMarks()
       self?.updateMinimumSize()
       self?.updateCommandPaletteInPlace()
@@ -480,6 +487,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     StatusBarContent.segments(
       display: statusCenter.display, hasUnseenError: statusCenter.hasUnseenError,
       hasUnseenWarning: statusCenter.hasUnseenWarning, windowStates: windowStates,
+      panesHidden: paneArea.zoom != nil && paneArea.paneCount > 1,
       applet: paneArea.applet(for: paneArea.focusedPane)?.segments ?? [])
   }
 

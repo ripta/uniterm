@@ -312,6 +312,45 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertTrue(first.scriptWindowID > 0 && first.scriptWindowID <= ScriptProtocol.maxID)
   }
 
+  func testControllerZoomInNonKeyWindowMovesTheFocusMarkAndKeepsViews() async throws {
+    let fixture = makeFixture()
+    let (controller, source) = try fixture.openWindow()
+    let opened = try record(
+      try await fixture.openPane(
+        kind: "terminal", beside: source, axis: nil, directory: nil, access: .remoteControlled))
+    let pane = try XCTUnwrap(fixture.pane(of: opened["pane-id"]))
+    let target = fixture.target(ScriptPaneReference(window: source.window, pane: pane.rawValue))
+    let sourcePane = NodeID(rawValue: source.pane)
+    let sourceView = try XCTUnwrap(controller.paneArea.paneView(for: sourcePane))
+    let paneView = try XCTUnwrap(controller.paneArea.paneView(for: pane))
+
+    controller.paneArea.focus(sourcePane, keyboard: false)
+
+    XCTAssertFalse(controller.window?.isKeyWindow == true)
+    let notMember = try fixture.scripting.setPaneZoom(
+      true, target: fixture.target(source), caller: fixture.caller)
+    XCTAssertEqual(try record(notMember)["outcome"], .string("not-a-member"))
+
+    let zoomed = try fixture.scripting.setPaneZoom(true, target: target, caller: fixture.caller)
+    XCTAssertEqual(try record(zoomed)["outcome"], .string("zoomed"))
+    XCTAssertEqual(controller.focusedPane, pane)
+    XCTAssertEqual(paneView.frame, controller.paneArea.bounds)
+    XCTAssertTrue(sourceView.isHidden)
+
+    let alreadyZoomed = try fixture.scripting.setPaneZoom(
+      true, target: target, caller: fixture.caller)
+    let fields = try record(alreadyZoomed)
+    XCTAssertEqual(fields["outcome"], .string("already-zoomed"))
+    let report = try XCTUnwrap(fields["zoom"])
+    XCTAssertEqual(try record(report)["origin"], .string("this-run"))
+    XCTAssertEqual(try record(try array(fixture.listWindows())[0])["zoom"], report)
+
+    controller.paneArea.focus(sourcePane, keyboard: false)
+    XCTAssertNil(controller.paneArea.zoom)
+    XCTAssertFalse(sourceView.isHidden)
+    XCTAssertTrue(controller.paneArea.paneView(for: pane) === paneView)
+  }
+
   /// Catches a pane listing that leaves out the applet type, the control, the title, the directory
   /// the applet reports, or a tab, and a directory that shows up for an applet that reports none. A
   /// tab keeps its number from one listing to the next. A pane the user opened is not the
