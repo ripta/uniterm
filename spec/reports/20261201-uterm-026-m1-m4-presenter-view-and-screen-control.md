@@ -8,7 +8,7 @@ The user approved the work-queue plan on 2026-12-01. UTERM-024, UTERM-025, UTERM
 | --- | --- |
 | M1 Pane zoom | DONE |
 | M2 Presenter view | DONE |
-| M3 Live-move spike | QUEUED |
+| M3 Live-move spike | DONE |
 | M4 Pop Out Pane | QUEUED |
 
 The run started on branch `agent/petunia` at the commit below. Specs and code live in the same repository.
@@ -43,3 +43,9 @@ The presenter uses file-only grants for placement and one run-owned notes window
 The 191 targeted package tests, both presenter GUI tests, formatting, lint, explicit-Bash project checks, and proposal and diff checks passed. The first GUI shortcut attempt lost foreground focus to WezTerm. The rerun and exact-source rerun passed. Both review regressions failed before their fixes and passed afterward. The parser now rejects a stray closer after an escaped opening backtick. Placement failures identify a frame move or full-screen transition that may already have happened and retain the authority refusal without any compensating window action. All 77 focused package tests passed in the fix round. The ADR review found no conflict or new candidate.
 
 M2 commit subject: Show a presenter deck and its notes in separate windows
+
+## M3 verification and review
+
+Two real offscreen AppKit windows hosted the same terminal and Markdown views before and after each move. Native destination key dispatch drove fresh Ghostty output and expanded a disclosure control in the retained WebKit document. Both moved views needed explicit first-responder assignment. The 28 tests in the affected classes, formatting, lint, project, proposal, and diff checks passed. Independent code and ADR reviews found no issues. M4 uses the evidence to preserve the pane ID and applet, transfer live applet-owned tab history, and handle foreground focus and host rebinding.
+
+M3 commit subject: Verify terminal and Markdown views can move between windows

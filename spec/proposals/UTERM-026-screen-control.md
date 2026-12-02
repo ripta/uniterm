@@ -490,10 +490,19 @@ Amended 2026-12-01; see Decision Log.
 
 ### M3: Live-move spike
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A live terminal surface and a live text viewer web view each move to a new window and keep rendering, input, and
   focus. The result, including any failure that rules the move out, is recorded in the As built block
+
+**As built:**
+
+- The same Ghostty view moved between two AppKit windows. The destination installed it as first responder and sent
+  keys through the window. The original running child read the keys and changed its frame from red to blue.
+- The Markdown web view kept its rendered page across the move. The destination installed that view as first
+  responder, and Return opened the page's focused disclosure. The page did not reload or render a new document.
+- Both moves used real windows kept off screen. The destination must set its first responder explicitly. Bringing
+  the destination to the front and transferring the applet's host and window-scoped bindings belong to Pop Out Pane.
 
 ### M4: Pop Out Pane
 
