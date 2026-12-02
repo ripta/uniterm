@@ -260,7 +260,7 @@ it again once the slide shows. (autonomous)
   terminal input, since a terminal refuses every applet command.
 
 Rationale: the step keeps every accepted contract. UTERM-004 leaves enabling a disconnected pane to the user, and
-ADR-09 says remembered permission does not override a disconnected pane. Disconnecting after the layout bounds the
+ADR-14 P12 says remembered permission does not override a disconnected pane. Disconnecting after the layout bounds the
 exposure to the seconds the layout takes, and leaves the terminal as it was. A layout that may place a disconnected
 source would reverse UTERM-004's rule that a disconnected source cannot be rearranged, and a remembered approval would
 then split it with no user action. Enabling the source for the run from the approval sheet would change the sheet and
@@ -397,9 +397,10 @@ Amended 2026-12-01; see Decision Log.
   `testTheSourceSessionEndingFailsAPendingReadWithoutItsTimeout`. Alt text after the run ends is proved by the slide
   image tests, in particular `testAReloadShowsImagesOnlyWhileTheGrantHolds`. Stepping after a disconnect is proved by
   the pane control tests. A UI test ends the presenter with Revoke All Controllers from the palette, with the terminal
-  disconnected and the slide pane closed. No test drives an ended read from SIGTERM. The nearest are
-  `testAHelperBusyInALoopStillExitsWhenTheConnectionCloses` for a helper whose connection closes and the source session
-  test above, so a SIGTERM that closes the helper's connection is covered only by inference.
+  disconnected and the slide pane closed. `testSIGTERMEndsACommandRunAndLeavesNoCommandOrReadBehind` in the declared file run tests starts a declared file
+  that declares commands and waits in an untimed read. It sends SIGTERM to the real command, and proves the host drops
+  the run, its commands, and the waiting read. The test's window layer is a fake, so the pane keeping its last slide is
+  proved by the slide image tests and the presenter UI test.
 - A slide that holds only reference definitions is dropped, and its definitions still reach the slides that name
   them. A deck made only of such slides is refused as empty.
 - A definition that "does not continue a paragraph" is judged from the previous line alone. A line after plain text is
@@ -410,7 +411,7 @@ Amended 2026-12-01; see Decision Log.
   problems prints to the terminal, and the status bar gets the first 1500 bytes of it.
 - The command prints its own usage when no deck is named, before the script runs. The `# Usage:` line in the example's
   header names the remote-control step, and so does the error for a disconnected terminal.
-- A failed read of commands waits half a second before the next read, and five in a row still end the run. The package
+- A failed read of commands waits half a second before the next read, and five in a row end the run. The package
   test replaces the wait with a hook, so nothing sleeps. See the Decision Log.
 - Amended in place: the layout sketch's retired `:pane` key, the rule for a separator that follows a separator, labels
   with a backslash, and the drop of a slide of definitions. See the Decision Log entries of 2026-12-01.
@@ -536,6 +537,9 @@ Amended 2026-12-01; see Decision Log.
   UTERM-042 "Palette commands: wording and target". It is the same command, with the same ID. The title changes once
   UTERM-042 M1 lands.
 - 2026-11-21: Scheduled as UTERM-025 M1 in queue.md.
+- 2026-11-27: Brought in line with UTERM-063 at the user's direction. "Version skew" said an older example works "since
+  a Janet name and a schema version never change meaning". Schemas stay at 0.0 and do not bump, so it now says a Janet
+  name never changes meaning and a changed meaning takes a new name.
 - 2026-12-01 (run best guess): Amended "Layout". Its sketch wrote the starting terminal as `{:pane me}`. A layout names an
   open pane by `{:pane-id ...}`, and `{:pane ...}` is retired and refused by name, per `docs/scripting.md`. The sketch
   now reads `{:pane-id (me :pane-id)}`. The weight, the side, and the retry are unchanged, and the marker moved from
@@ -554,14 +558,16 @@ Amended 2026-12-01; see Decision Log.
   a blank slide that a step could land on. The empty-deck check and its M1 bullet now read "separators, definitions, and
   whitespace".
 - 2026-12-01 (run best guess): A failed read of commands waits half a second before the next read, and five in a row
-  still end the run. Without a wait, a burst of instant failures ended a talk in milliseconds and posted five errors. Five
+  end the run. Without a wait, a burst of instant failures ended a talk in milliseconds and posted five errors. Five
   failures now span about two seconds. The cap stays, so a persistent failure never spins. The wait goes through a hook
   that a test replaces, so no test sleeps.
-- 2026-11-27: Brought in line with UTERM-063 at the user's direction. "Version skew" said an older example works "since
-  a Janet name and a schema version never change meaning". Schemas stay at 0.0 and do not bump, so it now says a Janet
-  name never changes meaning and a changed meaning takes a new name.
+- 2026-12-01 (run best guess): Repointed the live citations of ADR-09 in "How the starting terminal joins the layout"
+  and References to ADR-14. ADR-14 supersedes ADR-09, and its P12 carries the rule that remembered permission does not
+  override a user's disconnected pane. The 2026-11-20 entry keeps its original wording.
+- 2026-12-01 (run best guess): Added the SIGTERM test the M1 check calls for, and removed the "covered by inference" note
+  from As built. The presenter example now declares `:id "dev.example.presenter"` with a comment on what an id enables.
 
 ## References
 
 - ADR-03: restored state never runs a program
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope

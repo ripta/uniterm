@@ -28,7 +28,9 @@
 # The presenter checks the whole deck before it opens a pane. It refuses a slide over the text
 # viewer's size limit, a control character other than tab and line breaks, and an empty deck.
 
-(declare-permissions {:name "Presenter"}
+# The :id is optional. A file that is signed needs one, and Trust This Identity remembers the
+# approval under it, so a later signed version that asks for nothing new runs with no sheet.
+(declare-permissions {:id "dev.example.presenter" :name "Presenter"}
   {:kind :pane-control}
   {:kind :input-file}
   {:kind :controller-commands
