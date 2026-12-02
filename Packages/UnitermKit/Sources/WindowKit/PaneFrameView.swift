@@ -74,6 +74,30 @@ struct PaneControlMark: Equatable {
   /// no such group, or no controller acts in the window.
   var adoptions: [Adoption] = []
 
+  /// What the controller's keys look like while they are live in the pane.
+  struct KeyTaking: Equatable {
+    struct Command: Equatable {
+      let title: String
+      let keys: String
+    }
+
+    /// The most commands the badge lists. The rest are counted.
+    static let maximumCommands = 8
+
+    var controller: String
+    var commands: [Command]
+
+    /// How many more commands the controller declared than the list shows.
+    var more: Int
+
+    /// The kind word each listed command carries, as the palette's rows do.
+    static let kindWord = "Controller"
+  }
+
+  /// Set only on the pane where the controller's keys are live: the keyboard is in the content of
+  /// a body that opts in.
+  var keys: KeyTaking?
+
   /// The badge shows only on a pane that is not in the default state. A controller acting from the
   /// pane keeps it out of that state, so Revoke All Controllers stays in pane chrome after the user
   /// disconnects the pane.
@@ -82,8 +106,27 @@ struct PaneControlMark: Equatable {
       || !controllers.isEmpty || savedIntent != nil
   }
 
-  /// The lines the badge's menu and tooltip show: the mode, the owner, and the driver.
+  /// The lines the badge's tooltip shows: the mode, the owner, the driver, and the keys the controller
+  /// takes while they are live. The menu lists the keys as items of its own.
   var summary: [String] {
+    var lines = summaryWithoutKeys
+
+    if let keys {
+      lines.append("Keys taken by \(keys.controller)")
+
+      for command in keys.commands {
+        lines.append("\(command.title): \(command.keys.isEmpty ? "palette only" : command.keys)")
+      }
+
+      if keys.more > 0 { lines.append("and \(keys.more) more") }
+    }
+
+    return lines
+  }
+
+  /// The mode, the owner, the driver, and what each controller is doing. The menu lists the keys
+  /// apart from these, as items of their own.
+  var summaryWithoutKeys: [String] {
     var lines: [String] = []
 
     switch access {
@@ -122,7 +165,10 @@ struct PaneControlMark: Equatable {
 
   /// The value accessibility reads, and the UI tests with it.
   var accessibilityValue: String {
-    [access.rawValue, owner.map { "owned by \($0)" }].compactMap { $0 }.joined(separator: ", ")
+    [
+      access.rawValue, owner.map { "owned by \($0)" },
+      keys == nil ? nil : "controller taking keys",
+    ].compactMap { $0 }.joined(separator: ", ")
   }
 }
 
@@ -781,12 +827,18 @@ final class PaneFrameView: NSView {
     }
 
     let active = mark.access == .remoteControlled || mark.driver != .none
+    let takingKeys = mark.keys != nil
 
+    controlBadge.image = NSImage(
+      systemSymbolName: takingKeys ? "keyboard" : "antenna.radiowaves.left.and.right",
+      accessibilityDescription: "Pane control")
     controlBadge.isHidden = false
     layoutBadges()
     controlBadge.toolTip = mark.summary.joined(separator: "\n")
     controlBadge.setAccessibilityValue(mark.accessibilityValue)
-    controlBadge.contentTintColor = active ? palette[.peach].nsColor : palette[.overlay1].nsColor
+    controlBadge.contentTintColor =
+      takingKeys
+      ? palette[.blue].nsColor : active ? palette[.peach].nsColor : palette[.overlay1].nsColor
     controlBadge.layer?.backgroundColor = palette[.surface0].cgColor
     reportBadgeReach()
   }
@@ -796,10 +848,35 @@ final class PaneFrameView: NSView {
     let menu = NSMenu()
     let mark = controlMark
 
-    for line in mark?.summary ?? [] {
+    for line in mark?.summaryWithoutKeys ?? [] {
       let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
       item.isEnabled = false
       menu.addItem(item)
+    }
+
+    if let keys = mark?.keys {
+      let header = NSMenuItem(
+        title: "Keys taken by \(keys.controller)", action: nil, keyEquivalent: "")
+      header.isEnabled = false
+      header.setAccessibilityIdentifier("pane-control-keys-header")
+      menu.addItem(header)
+
+      for (index, command) in keys.commands.enumerated() {
+        let item = NSMenuItem(title: command.title, action: nil, keyEquivalent: "")
+        let spelled = command.keys.isEmpty ? "palette only" : command.keys
+
+        item.subtitle = "\(PaneControlMark.KeyTaking.kindWord) \u{00B7} \(spelled)"
+        item.isEnabled = false
+        item.setAccessibilityIdentifier("pane-control-key-\(index)")
+        menu.addItem(item)
+      }
+
+      if keys.more > 0 {
+        let item = NSMenuItem(title: "and \(keys.more) more", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.setAccessibilityIdentifier("pane-control-keys-more")
+        menu.addItem(item)
+      }
     }
 
     menu.addItem(.separator())

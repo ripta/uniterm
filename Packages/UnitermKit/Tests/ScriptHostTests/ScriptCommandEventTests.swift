@@ -584,6 +584,51 @@ final class ScriptCommandEventTests: XCTestCase {
     XCTAssertTrue(host.commandRuns.isEmpty)
   }
 
+  // MARK: Keys
+
+  /// Catches a key invocation that reads as something else, or a drop told on every press. The
+  /// event's input is the key's canonical spelling. The first loss of each key in a run is told, a
+  /// second loss of the same key is not, another key is, and a run that begins again, or one that
+  /// ended, starts afresh or tells nothing.
+  func testAKeyEventCarriesItsSpellingAndEachDropIsToldOncePerRun() async throws {
+    let peer = try await connect()
+    let connection = try await admit(peer)
+    let right = try ControllerKey(spelling: "right")
+    let left = try ControllerKey(spelling: "left")
+
+    let head = try record(
+      try await call(peer, 2, .readCommandEvents(cursor: nil, timeoutMilliseconds: 0)))
+    let start = try XCTUnwrap(integer(head["cursor"]))
+
+    XCTAssertTrue(
+      host.recordCommandEvent(
+        connection: connection, command: "next-slide", pane: "p:1",
+        input: .key(try ControllerKey(spelling: "cmd-shift-right-bracket"))))
+
+    let read = try record(
+      try await call(peer, 3, .readCommandEvents(cursor: start, timeoutMilliseconds: 0)))
+
+    guard case .array(let events)? = read["events"], case .record(let event) = events[0] else {
+      return XCTFail("no event")
+    }
+
+    XCTAssertEqual(event["input"], .string("cmd-shift-right-bracket"))
+
+    XCTAssertTrue(host.noteDroppedKey(connection: connection, key: right))
+    XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))
+    XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))
+    XCTAssertTrue(host.noteDroppedKey(connection: connection, key: left))
+
+    host.registerCommands(for: try XCTUnwrap(host.controllerRuns[connection]))
+
+    XCTAssertTrue(
+      host.noteDroppedKey(connection: connection, key: right), "a new run was not told afresh")
+
+    host.revokeControllers([connection])
+
+    XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))
+  }
+
   // MARK: The second declarer
 
   /// Catches the power check and the declared names accepting only the one kind. A stand-in kind

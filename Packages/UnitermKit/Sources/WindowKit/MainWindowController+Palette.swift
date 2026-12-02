@@ -137,10 +137,9 @@ extension MainWindowController {
   /// each names the controller as pane chrome does. Asking the host reads a table, so a controller
   /// that stalled or crashed never delays the palette.
   private func controllerCandidates(target: NodeID, startingAt start: Int) -> [PaletteCandidate] {
-    guard paletteOpenedFromContent, let owner = owner(of: target), owner.kind == .connection,
-      control(of: target).access == .remoteControlled, let authority = controllerAuthority
-    else { return [] }
+    guard paletteOpenedFromContent, let live = liveCommandOwner(of: target) else { return [] }
 
+    let (owner, authority) = live
     let named = PaletteText.neutralized(controllerName(owner))
 
     return authority.controllerCommands(of: owner.id).enumerated().map { index, command in
@@ -392,12 +391,10 @@ extension MainWindowController {
   }
 
   private func controllerCommandStands(owner: GroupOwner, name: String, in pane: NodeID) -> Bool {
-    guard paletteOpenedFromContent, self.owner(of: pane) == owner,
-      control(of: pane).access == .remoteControlled
+    guard paletteOpenedFromContent, let live = liveCommandOwner(of: pane), live.owner == owner
     else { return false }
 
-    return controllerAuthority?.controllerCommands(of: owner.id).contains { $0.name == name }
-      ?? false
+    return live.authority.controllerCommands(of: owner.id).contains { $0.name == name }
   }
 
   private func postControllerCommandGone(_ title: String) {

@@ -50,6 +50,10 @@ public protocol ControllerAuthority: AnyObject {
     connection: UInt64, command: String, pane: String, input: CommandInput
   ) -> Bool
 
+  /// Whether this is the first time in the connection's run that a press of `key` lost to another
+  /// owner, so the user is told once and never on each press. A run that is gone returns false.
+  func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool
+
   /// True when the connection's live controller run may start this program as a driver in a pane
   /// of a group it owns, without asking. It may look at the disk, so it never blocks the main
   /// actor.
@@ -64,6 +68,8 @@ extension ControllerAuthority {
   func recordCommandEvent(
     connection: UInt64, command: String, pane: String, input: CommandInput
   ) -> Bool { false }
+
+  func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool { true }
 
   func controllerOriginLine(_ id: UInt64) -> String? { nil }
   func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? { nil }

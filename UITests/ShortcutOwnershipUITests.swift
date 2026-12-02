@@ -224,4 +224,164 @@ final class ShortcutOwnershipUITests: UnitermUITestCase {
     app.typeKey("v", modifierFlags: .command)
     XCTAssertTrue(waitFor(field, timeout: 5) { $0 == "zzq" })
   }
+
+  // MARK: A controller's keys
+
+  /// Clicks the middle of the viewer pane, which is the Markdown page and gives it the keyboard.
+  /// The page's own accessibility element reports a point at the pane's edge, so a click on it
+  /// lands on the pane's gutter and moves no keyboard.
+  private func clickPage(in window: XCUIElement) {
+    window.descendants(matching: .any)["text-viewer"]
+      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+  }
+
+  private func errorText(_ run: ScriptRun) -> String {
+    (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+  }
+
+  /// Starts a controller that binds the right arrow, the letter j, and Control-Option-Y, with a
+  /// terminal member beside the viewer, and answers its review. The test types into the real panes.
+  private func startKeyController(
+    named name: String, commands: String? = nil, in app: XCUIApplication
+  ) throws -> ScriptRun {
+    let run = try startScript(
+      keyControllerSource(
+        commands: commands
+          ?? """
+          {:name :next :title "Next Slide" :keys [:right]}
+                      {:name :letter :title "Letter" :keys [:j]}
+                      {:name :done :title "Done" :keys [:ctrl-opt-y]}
+          """,
+        names: ["next", "letter", "done"], stop: "done",
+        extraPanes: "{:open :terminal :control :remote-controlled}"),
+      named: name, in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    return run
+  }
+
+  /// Catches a letter bound by a controller that reaches it from a terminal member or from the
+  /// viewer's find field. The terminal member keeps the letter and shows it, the find field takes
+  /// it, and only the page's own keys reach the controller. A member's page still gives the right
+  /// arrow and the Control-Option chord.
+  func testAControllersLetterNeverReachesItFromATerminalMemberOrAFindField() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startKeyController(named: "keys-letter", in: app)
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the page never showed. \(errorText(run))")
+
+    let terminals = window.textViews.matching(identifier: "terminal")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { terminals.count == 2 }, "the member terminal never opened")
+
+    let member = terminals.allElementsBoundByIndex.max { $0.frame.minX < $1.frame.minX }!
+
+    member.click()
+    app.typeText("echo marker-j\n")
+    XCTAssertTrue(
+      waitFor(member, timeout: 20) { $0.contains("marker-j") }, "the member terminal lost its keys")
+
+    clickPage(in: window)
+    app.typeKey("f", modifierFlags: .command)
+
+    let find = window.descendants(matching: .any)["text-viewer-find"]
+
+    XCTAssertTrue(find.appears(timeout: 10), "Cmd-F did not open the find field")
+    app.typeText("j")
+    XCTAssertTrue(waitFor(find, timeout: 5) { $0 == "j" }, "the find field lost its letter")
+
+    app.typeKey(.escape, modifierFlags: [])
+    clickPage(in: window)
+    app.typeKey(.rightArrow, modifierFlags: [])
+    app.typeKey("y", modifierFlags: [.control, .option])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8), "next right\ndone ctrl-opt-y\n",
+      "a letter reached the controller from a pane that takes typed text")
+  }
+
+  /// Catches a controller's right arrow that beats a user's remap onto the plain arrow. With Show
+  /// Command Palette remapped onto the right arrow, the arrow opens the palette from the page, the
+  /// controller gets nothing, and the status bar names the controller and the key once.
+  func testARemapOntoAPlainArrowWinsOverTheControllersKey() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(arguments: [
+      "-NSUserKeyEquivalents", #"{"Show Command Palette"="\UF703";}"#,
+    ])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startKeyController(named: "keys-remap", in: app)
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the page never showed. \(errorText(run))")
+    clickPage(in: window)
+    app.typeKey(.rightArrow, modifierFlags: [])
+
+    XCTAssertTrue(palette(in: app).appears(timeout: 5), "the remapped arrow did not win")
+
+    let warning = message(in: app)
+
+    XCTAssertTrue(
+      waitFor(warning, timeout: 10) {
+        $0.contains("Synthetic Keys") && $0.contains("Show Command Palette")
+      }, "the dropped key was not reported: \(String(describing: warning.value))")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(palette(in: app)))
+    clickPage(in: window)
+    app.typeKey("y", modifierFlags: [.control, .option])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8), "done ctrl-opt-y\n",
+      "the controller got the arrow that a remap holds")
+  }
+
+  /// Catches the viewer's own keys losing to a controller's, and a remap that does not free a key.
+  /// Cmd-R is Reload, which is disabled on an inline page, and it still keeps the key from the
+  /// controller. With Find remapped off Cmd-F, the controller's Cmd-F reaches it.
+  func testTheViewersKeyHoldsWhileDisabledAndAFreedKeyReachesTheController() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(arguments: ["-NSUserKeyEquivalents", #"{"Find…"="@~^f";}"#])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startKeyController(
+      named: "keys-viewer",
+      commands: """
+        {:name :next :title "Next Slide" :keys [:cmd-r]}
+                    {:name :letter :title "Letter" :keys [:cmd-f]}
+                    {:name :done :title "Done" :keys [:ctrl-opt-y]}
+        """, in: app)
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the page never showed. \(errorText(run))")
+    clickPage(in: window)
+    app.typeKey("r", modifierFlags: .command)
+    app.typeKey("f", modifierFlags: .command)
+    app.typeKey("y", modifierFlags: [.control, .option])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8), "letter cmd-f\ndone ctrl-opt-y\n",
+      "a disabled Reload gave up Cmd-R, or the freed Cmd-F did not reach the controller")
+  }
 }

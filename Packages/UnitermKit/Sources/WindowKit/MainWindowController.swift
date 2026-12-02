@@ -81,6 +81,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// the fact is read before that and fixed until the palette hides.
   var paletteOpenedFromContent = false
 
+  /// The pane whose badge shows now that the controller's keys are live in it. Only the pane whose
+  /// opted-in content holds the keyboard has them.
+  var keysLivePane: NodeID?
+
+  /// The key event the window decided at its key-equivalent point, so its send point never decides
+  /// it again.
+  var decidedKeyEvent: NSEvent?
+
   /// The access mode of each pane. The window holds it, never an applet.
   var paneControls = PaneControlTable()
 
@@ -371,6 +379,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.onLayoutChange?()
       self?.schedulePaletteRefresh()
     }
+    paneArea.onResponderUpdate = { [weak self] in self?.refreshKeyIndicator() }
     paneArea.onFocusChange = { [weak self] in
       self?.refreshStatusBar()
       self?.recordFocusedTab()
@@ -1627,6 +1636,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     notifyLayoutIfDescriptionChanged(applet)
 
     if applet is any ControllerSuspending { refreshControlMarks() }
+
+    refreshKeyIndicator()
 
     guard applet === paneArea.applet(for: paneArea.focusedPane) else { return }
 

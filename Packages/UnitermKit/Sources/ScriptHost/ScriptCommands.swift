@@ -50,6 +50,9 @@ struct RunCommands {
   private(set) var recorded: UInt64 = 0
   private(set) var events: [CommandEvent] = []
 
+  /// The keys whose drop the user has been told of in this run. A re-registered run starts afresh.
+  private var reportedDrops: Set<ControllerKey> = []
+
   init(epoch: UInt64, commands: [DeclaredCommand]) {
     self.epoch = epoch
     self.commands = commands
@@ -57,6 +60,11 @@ struct RunCommands {
 
   /// The cursor for a count of events.
   func cursor(_ count: UInt64) -> UInt64 { epoch << 32 | count }
+
+  /// Marks the key's drop as told. True the first time only.
+  mutating func noteDrop(of key: ControllerKey) -> Bool {
+    reportedDrops.insert(key).inserted
+  }
 
   var newestCursor: UInt64 { cursor(recorded) }
 
@@ -179,6 +187,17 @@ extension ScriptHost {
     serveCommandReads(of: id)
 
     return true
+  }
+
+  /// Whether this is the first time in the run that a press of the key lost to another owner. A run
+  /// that is gone returns false, so nothing is told for it.
+  public func noteDroppedKey(connection id: UInt64, key: ControllerKey) -> Bool {
+    guard var commands = commandRuns[id] else { return false }
+
+    let first = commands.noteDrop(of: key)
+    commandRuns[id] = commands
+
+    return first
   }
 
   // MARK: Reading

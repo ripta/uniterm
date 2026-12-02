@@ -444,6 +444,7 @@ extension MainWindowController {
       }
     }
 
+    keysLivePane = liveKeysPane()
     onSuspensionChange?()
     dropStaleControllerRows()
   }
@@ -468,6 +469,7 @@ extension MainWindowController {
     mark.controllers = controllers(of: pane).sorted().map(controllerName)
     mark.controllerLines = controllerLines(for: pane)
     mark.revocations = revocations(for: pane)
+    mark.keys = keyTaking(for: pane)
 
     if unownedGroup(of: pane) != nil {
       mark.adoptions = adoptionCandidates().map {

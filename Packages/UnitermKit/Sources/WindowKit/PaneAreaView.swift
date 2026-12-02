@@ -341,7 +341,18 @@ final class PaneAreaView: NSView {
     }
   }
 
+  /// The pane whose applet view holds `view`. The pane's own chrome, such as its badge, is not the
+  /// applet's content.
+  func pane(containing view: NSView) -> NodeID? {
+    paneViews.first { _, frame in view.isDescendant(of: frame.applet.view) }?.key
+  }
+
+  /// Runs after each event the window handles, once the focus mark has followed the responder.
+  var onResponderUpdate: (() -> Void)?
+
   private func followResponder() {
+    defer { onResponderUpdate?() }
+
     guard let responder = window?.firstResponder as? NSView else { return }
 
     for (id, view) in paneViews where responder.isDescendant(of: view) {

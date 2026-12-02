@@ -243,15 +243,15 @@ Original question: how controller commands are added and removed at runtime, how
 membership, and how the controller's name looks in a palette row and in search.
 
 Decision: `CommandRegistry` stays fixed after launch. Controller commands live in one store the whole app shares, keyed
-by run. (autonomous) Amended 2026-11-20; see Decision Log.
+by run. (autonomous) Amended 2026-12-01; see Decision Log.
 
 - The host owns which commands each run declared and whether its authority holds. Each window owns membership, through
   its own tree's group owners. A window queries the store when its palette opens and when a key arrives. Nothing is
   mirrored into windows, so a revoked controller can never linger in a window that missed an update.
 - Menu building, the menu's key route, and applet key resolution never see controller commands.
 - A controller's commands are namespaced by its run. A bad declaration is refused with an error, never a precondition.
-- A controller's key is checked against the reserved keys and remaps that are live when the key arrives. The check at
-  declaration exists only to warn the user early.
+- A controller's key is checked against the reserved keys and remaps that are live when the key arrives. Nothing is
+  checked at declaration, so the user is told on the first press that loses.
 - A palette row for a controller command keeps a kind word uniterm draws, "Controller", in the right-label slot, where
   uniterm's own commands read "Command". The row also names the controller in the text pane chrome shows for it. Search
   matches that name at the detail tier, so it never outranks a title match.
@@ -571,7 +571,7 @@ None.
 
 ### M2: Keys
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-11-20; see Decision Log.
 
@@ -609,6 +609,29 @@ Amended 2026-11-20; see Decision Log.
 - The key indicator shows on each pane where the controller's keys are live
 - A controller key reaches it only after uniterm's keys, the user's remaps, and the applet's keys, and never from
   content that takes typed text
+
+**As built:**
+
+- The Markdown body's opt-in is built here, as the milestone's checks need a body that opts in. This meets UTERM-030
+  M1's check "The Markdown body delivers controller keys". UTERM-030's row repoints that check.
+- The window decides a controller's key once, at the first of AppKit's two delivery points that sees it. Both points
+  ask the live menu first, so uniterm's items, the user's remaps, and the applet's items win, in that order, whichever
+  point a key comes through. No ADR-04 Decision bullet is touched, and no ADR is written, as the settled decision says.
+- A message body, a standby page, and a hidden Markdown page never deliver a key. The body host holds the keyboard
+  while the body that held it is hidden or removed, so it never falls to a neighbor pane. The next body that shows takes
+  it back, unless the user moved it. A Markdown page that replaces a PDF or a text body now takes the keyboard it held.
+  A Markdown page that is followed by a PDF or a text body now hands the keyboard to that body, where before the
+  keyboard was lost.
+- A sanitizer test reads the allowed elements and attributes from the page and fails on any element that takes text,
+  any editable or handler attribute, and any element that is not in a reviewed list. It also renders hostile markup and
+  finds nothing editable.
+- Package tests prove the order, the pane and body gates, the once-per-run report, the badge menu and value, and the
+  focus handoffs. A remap onto a plain arrow is proven with a stand-in for AppKit's remap flag. UI tests written for the
+  real remaps (`-NSUserKeyEquivalents`), the real web view, the terminal and find-field letter case, and the badge
+  were not run in the implementer's session. The coordinator runs them.
+- A controller's key that no menu item holds can reach it, such as a key the system keeps for itself without a menu
+  item. A controller that binds Tab keeps the key from moving focus out of the page.
+- The run best guesses are in the Decision Log entry of 2026-12-01.
 
 ## Decision Log
 
@@ -800,6 +823,34 @@ Amended 2026-11-20; see Decision Log.
   - The palette lists the rows only when the first responder is in the applet's content and is no text field or
     field editor. A web page's own text field is not seen, which M2's opt-in rule decides for keys.
   - A controller's rows carry their own kind, `Controller`. The Commands chip lists them with uniterm's commands.
+- 2026-12-01 (autonomous): M2's run best guesses, none of which a user decision settled.
+  - The indicator shows on one pane, the one whose opted-in content holds the keyboard. The other reading shows it on
+    every live member. "Each pane where the keys are live" holds, since only one pane has the keyboard at a time.
+  - A drop is told once for each key in a run, on the first press that loses. The text said "reported once per run".
+    A key bound to two commands in two runs is told in each run. Re-registering a run starts the count afresh.
+  - "Told then" means on the first losing press. The early warning at declaration, which "Registry mechanism" mentioned
+    and M1 never built, is not built. That bullet said "The check at declaration exists only to warn the user early."
+    It now says nothing is checked at declaration.
+  - A key the user holds down records one event for each repeat. The buffer of 256 drops the oldest, and `next-command`
+    raises as it does for any drop. The 2026-11-20 amendment removed the repeat check.
+  - The contents sidebar lists palette rows, since the palette judges the pane that had focus, and takes no key, since a
+    key needs an opted-in body.
+  - A letter typed for a PDF form field reaches the controller once a program swaps in Markdown, when the controller
+    binds it. The settled "A body that changes while the pane has focus" says so, and the docs say so plainly.
+  - The badge lists at most 8 commands and counts the rest. A command with no key reads "palette only". The badge takes
+    the keyboard symbol and the blue tint. The accessibility value gains ", controller taking keys" after the owner, so
+    the exact value on the source pane and on a member whose keys are not live stays as it was.
+  - The text of a dropped key's message names the controller, the command, the key as a menu shows it, and the owner of
+    the key: the user's shortcut, uniterm's item, or the pane's item. It says to remap that command or revoke the
+    controller.
+  - A controller's key that the run can no longer record, because its run just ended, goes on to the view.
+  - A key is matched by the characters it types ignoring modifiers, as menu items are. A layout that types a different
+    character for a key compares by that character. The proposal accepts this for menus already.
+  - A key that no menu item holds can go to a controller. A controller bound to Tab stops focus from leaving the page.
+  - A message body between two Markdown bodies holds the keyboard in the pane. This changes nothing for a pane that was
+    told to focus while it showed a message: that pane still waits for the document, as before.
+  - Each UI test is written and not run. They build on the shared `startScript` and `keyControllerSource` helpers added
+    to the UI test base class.
 
 ## References
 

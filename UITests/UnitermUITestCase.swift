@@ -352,6 +352,104 @@ class UnitermUITestCase: XCTestCase {
     if close.isHittable { close.click() }
   }
 
+  /// A declared Janet file the terminal runs through the bundled command. The shell writes `status`
+  /// when the script ends, the script's standard output goes to `output`, and its standard error to
+  /// `errors`. The file runs no code until the first review is answered.
+  struct ScriptRun {
+    let status: String
+    let output: String
+    let errors: String
+  }
+
+  /// Writes `source` and a shell that runs it, and types the shell into the focused terminal. The
+  /// files go when the test ends.
+  func startScript(_ source: String, named name: String, in app: XCUIApplication) throws
+    -> ScriptRun
+  {
+    let command = try bundledCommand()
+    let script = scratch + "-\(name).janet"
+    let shell = scratch + "-\(name).sh"
+    let run = ScriptRun(
+      status: scratch + "-\(name).status", output: scratch + "-\(name).out",
+      errors: scratch + "-\(name).err")
+
+    try write(source, to: script)
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run --socket "\(testSocket)" "\(script)" > "\(run.output)" 2> "\(run.errors)"
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      printf '\\033[H\\033[2J\\033[3J'
+      echo "exit=$code" > "\(run.status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [script, shell, run.status, run.output, run.errors] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    return run
+  }
+
+  /// A declared file for a controller that takes keys. It lays out a text viewer beside the source
+  /// pane, plus `extraPanes` in the same row, shows one Markdown page, and prints a line for each
+  /// event of the commands in `names`, until the event of `stop`. `commands` is the Janet text of
+  /// the declared command list.
+  func keyControllerSource(
+    commands: String, names: [String], stop: String, extraPanes: String = ""
+  ) -> String {
+    let handlers = names.map { ":\($0) say" }.joined(separator: " ")
+
+    return """
+      (declare-permissions {:name "Synthetic Keys"}
+        {:kind :pane-control}
+        {:kind :controller-commands
+         :commands [\(commands)]})
+
+      (import uniterm)
+
+      (def reader (uniterm/command-events))
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :text-viewer :control :remote-controlled :weight 2}
+                      \(extraPanes)]}))
+
+      (def [_ placed] (layout :panes))
+      (def viewer (placed :pane-id))
+
+      (defn send [name arguments]
+        (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
+
+        (unless ok
+          (error (if (struct? result)
+                   (string name " failed: " (get result :kind) ": " (get result :message))
+                   (string name " failed: " result))))
+
+        result)
+
+      (send :wait {:handle ((send :show-markdown {:text "# Slide\\n\\nBody.\\n"}) :handle)
+                   :timeout-ms 20000})
+
+      (defn say [event]
+        (print (event :name) " " (event :input))
+        (flush))
+
+      (uniterm/each-command reader {\(handlers)} :\(stop))
+      """
+  }
+
   /// Enables remote control on the focused pane from the File menu, as a user does, and waits for
   /// the pane's control badge. Every new pane starts disconnected, so a script that acts from it
   /// needs this first.

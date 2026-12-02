@@ -170,7 +170,7 @@ file: `uniterm run presenter.janet deck.md --start 3`. Everything after it is th
 ## Commands
 
 A script file declares commands the user invokes from the command palette. The script reads each invocation as an
-event and acts on it. A key may be bound to a command too, which a later release delivers.
+event and acts on it. A key may be bound to a command too. See "Keys" below.
 
 ```janet
 (declare-permissions {:id "dev.example.presenter" :name "Presenter"}
@@ -208,13 +208,41 @@ not disconnected. A find field, a sheet, and any pane the controller does not ow
 title the controller wrote, cleaned and cut as a tab's details are, with the word Controller on its right and the
 controller's name beside it. A search for the name finds the rows, and ranks them below a title match.
 
+### Keys
+
+A key reaches the controller only while all of these hold, and the key never reaches the pane then.
+
+- The keyboard is in the content of a pane the controller owns, and the pane is not disconnected. A pane the user split
+  off inside the group's area, the controller's own source terminal, and every other pane keep their keys.
+- The pane's body opts in, which means it never takes typed text. The text viewer's Markdown page opts in. Its PDF and
+  text bodies, its message bodies, a terminal, a REPL, and a browser never do. A find field, the contents sidebar, a
+  sheet, and the command palette never give a key either.
+- No other owner holds the key. The order is uniterm's own keys, then the user's remaps, then the pane's applet keys,
+  then the controller's, then the view. An applet key holds even while its menu item is disabled, such as Reload on a
+  page with no file. A user who remaps the applet's item off the key frees it.
+
+When a controller's key loses, uniterm tells the user once for each key in a run. The message names the controller, the
+command, the key, and who holds it. The user can remap that command to free the key, or revoke the controller from the
+pane's badge. A controller that binds `:cmd-w`, `:cmd-q`, or any other key of uniterm's loses it the same way, and
+the command stays in the palette.
+
+A pane where the keys are live shows it on its control badge. The badge takes a keyboard symbol and its accessibility
+value says the controller is taking keys. The badge's menu lists the controller's commands with the word Controller and
+their keys, at most eight, and counts the rest. It keeps Revoke All Controllers. The keys show only on hover and in the
+menu, so a pane that is projected shows no list of them.
+
+A key that a user holds down records one event for each repeat. A buffer of 256 events drops the oldest, and
+`next-command` raises when it did. A letter the user types for a PDF form field reaches the controller once a program
+swaps the PDF for Markdown, as it does after the user's own swap, since a key is judged when it arrives.
+
 ### Reading the events
 
 `(uniterm/command-events)` returns a reader that starts from now, so make it before the user can invoke anything. It
 holds its own cursor, so two readers never take each other's events.
 
 - `(uniterm/next-command reader &opt timeout)` returns the next event as `{:name :next-slide :pane id :input :palette}`,
-  or nil when the timeout passes. The timeout is in milliseconds. With none, it waits for an event.
+  or nil when the timeout passes. `:input` is `:palette`, or the canonical spelling of the key that triggered it, such
+  as `:right` or `:cmd-shift-g`. The timeout is in milliseconds. With none, it waits for an event.
 - `(uniterm/each-command reader handlers &opt stop)` calls the handler for each event until it stops. The handlers are a
   struct from a command name to a function of the event. An event with no handler is skipped. A handler key that names
   no declared command raises `:bad-argument` before anything is read. The loop stops after a handler returns `:stop`,

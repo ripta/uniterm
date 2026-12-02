@@ -17,6 +17,11 @@ import AppletKit
 ///
 /// One thing goes before the menu: a key of the command palette, such as Control-K, while the
 /// palette's field holds the keyboard.
+///
+/// A controller's key goes last. The order is uniterm's keys, the user's remaps, the applet's keys,
+/// then the controller's, then the view. The window decides a controller's key at two points, since
+/// AppKit offers a key as an equivalent for some keys and as a plain key for the rest. The first
+/// point to claim a key keeps it, so no key reaches both the controller and a view.
 public final class MainWindow: NSWindow {
   /// Whether AppKit keeps the window on the screen it is shown on. Tests turn it off. Their frames
   /// come from screens they inject, and the display of the machine running them must not move a
@@ -93,11 +98,54 @@ public final class MainWindow: NSWindow {
       return true
     }
 
-    if routeToMenu(event) {
+    let target = controller?.controllerKeyTarget(for: event)
+
+    if event.type == .keyDown { controller?.decidedKeyEvent = event }
+
+    switch routeToMenu(event) {
+    case .ran(let item), .consumed(let item):
+      report(target, lostTo: item)
       return true
+
+    case .appletHolds(let item):
+      report(target, lostTo: item)
+
+    case .none:
+      if let target, controller?.deliverControllerKey(target) == true { return true }
     }
 
     return super.performKeyEquivalent(with: event)
+  }
+
+  private func report(_ target: ControllerKeyTarget?, lostTo item: NSMenuItem) {
+    guard let target, let controller = windowController as? MainWindowController else { return }
+
+    let winner: ControllerKeyWinner
+
+    if MenuKeyMatch.isRemapped(item) {
+      winner = .remap(item.title)
+    } else if (item as? CommandMenuItem)?.isAppletItem == true {
+      winner = .applet(item.title)
+    } else {
+      winner = .uniterm(item.title)
+    }
+
+    controller.reportDroppedControllerKey(target, winner: winner)
+  }
+
+  /// What a key found in the live menu.
+  enum MenuRoute {
+    /// An enabled item ran.
+    case ran(NSMenuItem)
+
+    /// A disabled item that is a remap or one of uniterm's own took the key, and nothing ran.
+    case consumed(NSMenuItem)
+
+    /// A disabled item of the pane's applet matched. The key goes on, but a controller does not
+    /// get it.
+    case appletHolds(NSMenuItem)
+
+    case none
   }
 
   /// Looks for a live menu item with the key, before any view in the window sees it. The menu is
@@ -107,11 +155,14 @@ public final class MainWindow: NSWindow {
   /// The candidates go in order: a remapped item, then uniterm's own items, then an applet's. The
   /// first enabled one runs. A disabled item that is a remap or uniterm's own consumes the key, so
   /// the view never gets a key that is reserved. A disabled item of an applet lets the key go on,
-  /// since an applet's key is not reserved.
-  private func routeToMenu(_ event: NSEvent) -> Bool {
-    guard event.type == .keyDown, let menu = NSApp.mainMenu else { return false }
+  /// since an applet's key is not reserved, and the route says so, since a controller's key stays
+  /// dropped there.
+  private func routeToMenu(_ event: NSEvent) -> MenuRoute {
+    guard event.type == .keyDown, let menu = NSApp.mainMenu else { return .none }
 
     (windowController as? MainWindowController)?.commands.menu?.sync()
+
+    var held: NSMenuItem?
 
     for item in MenuKeyMatch.items(for: event, in: menu) {
       guard let parent = item.menu else { continue }
@@ -120,15 +171,17 @@ public final class MainWindow: NSWindow {
 
       if item.isEnabled {
         parent.performActionForItem(at: parent.index(of: item))
-        return true
+        return .ran(item)
       }
 
       if MenuKeyMatch.consumesWhenDisabled(item) {
-        return true
+        return .consumed(item)
       }
+
+      held = held ?? item
     }
 
-    return false
+    return held.map(MenuRoute.appletHolds) ?? .none
   }
 
   // MARK: Mouse
@@ -146,8 +199,38 @@ public final class MainWindow: NSWindow {
         controller?.paletteDidHandleMouseDown()
       }
 
+    case .keyDown:
+      guard !routesControllerKey(event) else { return }
+
+      super.sendEvent(event)
+
     default:
       super.sendEvent(event)
+    }
+  }
+
+  /// A key that did not arrive as a key equivalent reaches a controller here, before the first
+  /// responder sees it. The menu is asked first, so a remap onto a plain arrow still wins. Returns
+  /// true when the window kept the event.
+  private func routesControllerKey(_ event: NSEvent) -> Bool {
+    guard let controller = windowController as? MainWindowController,
+      controller.decidedKeyEvent !== event, !SynthesizedEvents.contains(event),
+      let target = controller.controllerKeyTarget(for: event)
+    else { return false }
+
+    controller.decidedKeyEvent = event
+
+    switch routeToMenu(event) {
+    case .ran(let item), .consumed(let item):
+      report(target, lostTo: item)
+      return true
+
+    case .appletHolds(let item):
+      report(target, lostTo: item)
+      return false
+
+    case .none:
+      return controller.deliverControllerKey(target)
     }
   }
 }

@@ -1379,7 +1379,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     supersedeAside()
     closeStandby()
     finder.documentChanged()
-    content.removeMarkdown()
+    content.removeMarkdown(parkingKeyboard: false)
 
     if let pageObserver { NotificationCenter.default.removeObserver(pageObserver) }
 

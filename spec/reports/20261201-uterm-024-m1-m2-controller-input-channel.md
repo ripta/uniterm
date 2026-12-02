@@ -72,3 +72,69 @@ These are in the Decision Log and in As built.
   original failure.
 - `adr-impact` found no conflict. It noted that M2's key route must respect ADR-04's "Window keys reach uniterm in
   every applet" and "A user's own remap … wins over every default key". That note went into M2's brief.
+
+## UTERM-024 M2: keys
+
+Commit: "Deliver a controller's keys from the text viewer's Markdown page".
+
+A new `ControllerKeyBody` protocol in AppletKit lets a body opt in to controller keys. The Markdown page adopts it, and
+the PDF and text bodies do not. `MainWindow` decides each key once, at whichever of `performKeyEquivalent` and
+`sendEvent` sees it first. The order is uniterm's items, then the user's remaps, then the applet's items, disabled ones
+included, then the controller. A key never reaches the controller from text-taking content, a sheet, or the palette. A
+losing controller key is reported once per key per run. While keys are live, the badge lists the commands, with the
+"Controller" kind word, and its accessibility value says so. The text viewer parks the keyboard in its body host
+while a body it held is hidden, so focus never falls to a neighbor pane.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass.
+- The full `caffeinate -dimsu make test-package` passed before the review fixes: 4891 tests, 0 failures, 743 s.
+- After the review fixes, the full package run had 1 failure:
+  `BrowserInspectorTests.DebuggerTests.testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback`. It is unowned and
+  logged in `spec/flaky-tests.md`.
+- After the UI test fixes, the coordinator ran `make test-package-select` on ControllerKeyRouteTests,
+  TextViewerKeyTests, ControllerCommandPaletteTests, and CommandMenuTests, and they passed. That run checked
+  `MainWindow.swift` after the implementer removed temporary debug logging.
+- The full `caffeinate -dimsu make test-app` ran on the tree with the review fixes and failed 3 tests. All three were
+  the new `ShortcutOwnershipUITests` cases, and every other test passed. That includes
+  `TextViewerUITests.testAControllersKeysReachItFromTheMarkdownPage` and the scoped classes owed from M1.
+- The three failures had one cause. Each test clicked the `text-viewer-markdown` element, whose click point lands on
+  the pane's gutter. Keyboard focus stayed in the member terminal. The tests now click the middle of the viewer pane.
+  `make test-app-select` then passed the whole `ShortcutOwnershipUITests` class and the TextViewer key test.
+- The UI test bundle builds.
+- The implementer's debug logging left `/tmp/ut-keys.log` outside the repo. The sandbox would not let it delete the
+  file.
+
+### Best guesses from the implementer
+
+These are in the Decision Log.
+
+1. The key indicator shows on one pane, the one whose opted-in content holds the keyboard.
+2. A drop is told once per key per run, on the first losing press.
+3. Nothing is checked at declaration. The "Registry mechanism" bullet's early warning was amended away, and a remap
+   that appears later is told at the first losing press. That decision was the run's, not the user's.
+4. A held key records one event per repeat.
+5. The sidebar lists palette rows but takes no keys.
+6. After a program swaps a PDF for Markdown, a letter typed into a PDF form field reaches the controller. The docs say
+   so plainly.
+7. The badge lists 8 commands. A command with no key shows "palette only".
+8. A key that no menu item holds, such as Cmd-`, can go to a controller. A controller that binds Tab keeps focus from
+   leaving the page.
+9. Focus parking also hands the keyboard to a PDF or text body that replaces Markdown. Before, it was lost.
+
+### Review findings
+
+- Fixed, traced: the body host always accepted first responder. A click on a message body took the keyboard and kept
+  the next Markdown page from taking it back. The host now accepts focus only while it is parking, and a parked key
+  no longer beeps. The new test pins the gate, not the click path. The beep fix is untested.
+- Fixed: three stale comments. One named a proposal in code.
+- Fixed: two route tests were added, one for a second losing press posting no message and one for an attached sheet.
+  The remap stand-in is now restored with a `defer`.
+- `adr-impact` found no conflict. It raised one ADVISORY against ADR-14 P15: a controller that binds Tab keeps focus in
+  the page. That is bounded, because uniterm's keys, the user's remaps, and the applet's keys win, the badge shows the
+  keys, and Revoke ends it. It also noted that ADR-04's Context still says "keys have two owners". The user chose no
+  ADR for the third owner.
+- `adr-impact` named two possible ADR candidates: the opt-in rule for controller keys, and keyboard parking. Neither
+  was recorded. The user already declined an ADR for the key-owner rule, and parking is local to the text viewer.
+
+UTERM-030 M1's check "The Markdown body delivers controller keys" is met here. The UTERM-030 row repoints it.
