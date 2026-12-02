@@ -19,6 +19,11 @@ final class TextViewerRemote {
   /// The longest a wait may hold, however long the caller asks.
   nonisolated static let maxWait = 30_000
 
+  /// The one value `show-markdown`'s `style` argument takes. Without the argument the page shows in
+  /// the document style. The style belongs to the text sent with it, and the next `show-markdown`
+  /// that leaves it out returns to the document style.
+  nonisolated static let slideStyle = "slide"
+
   /// How long a wait holds when the caller names no time.
   nonisolated static let defaultWait = 10_000
 
@@ -161,9 +166,10 @@ extension TextViewerApplet {
       AppletMessageSchema(
         name: "show-markdown",
         summary:
-          "Shows Markdown text in place of what the pane shows. Answers with a handle for the load.",
+          "Shows Markdown text in place of what the pane shows. With style slide, type is sized to fill the pane and shrinks to fit, and scroll and find are refused on it. Answers with a handle for the load.",
         arguments: AppletObjectSchema([
-          "text": .init(.string(maxBytes: TextViewerLimits.maxInlineMarkdownBytes))
+          "text": .init(.string(maxBytes: TextViewerLimits.maxInlineMarkdownBytes)),
+          "style": .init(.choice([TextViewerRemote.slideStyle]), required: false),
         ]),
         example: .object(["text": .string("# Notes\n\nMention the deadline.")])),
       AppletMessageSchema(

@@ -1,0 +1,64 @@
+# UTERM-030 M1-M2: text viewer slides
+
+Fifth row of the `/work-queue next 6` run that began 2026-12-01. The run state and the plan's best guesses are in
+[the first row's report](20261201-uterm-032-m1-m2-run-time-input-file.md). Every commit is in this repo, on
+`agent/petunia`.
+
+This row's base is "Mark UTERM-024 implemented and move its row to history".
+
+## UTERM-030 M1: slide style
+
+Commit: "Lay out a controller's Markdown as a slide that fits the pane".
+
+`show-markdown` takes an optional `style` argument whose only value is `slide`. A slide stylesheet and a fit loop run
+in the viewer's isolated content world.
+
+- The base size is the smaller of 4% of the pane's width and 6.5% of its height, capped at 120px.
+- A slide too long for the pane shrinks toward a floor. The floor is 40% of the base size, never below 15px.
+- A wide code line or table counts as overflow.
+- At the floor, a cue shows that the content continues.
+
+The style rides in the undo-only part, never in the saved layout. `scroll` and `find` on a slide are refused, and no
+reply carries a landing anchor.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass.
+- `SlideStyleTests` has 20 tests. The implementer mutation-checked them: removing the overflow measure and the
+  scroll and find refusal failed 7 tests. After the review fixes, the coordinator ran the class 3 times in a row, and
+  it passed each time.
+- The full `caffeinate -dimsu make test-package` ran 4914 tests in 734 s and had 1 failure. It was
+  `BrowserInspectorTests.DebuggerTests.testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs`, the logged
+  unowned inspector flake.
+- The full `caffeinate -dimsu make test-app` passed in 1890 s on the tree before the review fixes. After the fixes,
+  the three slide UI tests passed in `make test-app-select`.
+- Screenshots were viewed. The long slide shows the down cue at the foot. The short slide shows large type with no
+  column cap. Its type does not grow to fill the pane's height, which follows the settled rule of "smaller of a width
+  fraction and a height fraction". The user may want to judge that look.
+
+### Best guesses from the implementer
+
+These are in the Decision Log.
+
+1. The wire names are `style` and `slide`.
+2. The size constants are 4% of the width or 6.5% of the height, capped at 120px, with a floor of 40% and never
+   below 15px.
+3. `scroll` and `find` on a slide answer `refused`.
+4. The undo-only part gains an optional `slide` field, absent for a document.
+5. A slide's saved anchor is skipped when the page's process ends.
+6. The page root always shows scroll bars. The cue is a fade plus a down mark at the foot.
+7. Fits coalesce on a 0 ms timer.
+8. The check "The Markdown body delivers controller keys" now points to UTERM-024 M2, which built it.
+
+### Review findings
+
+- Fixed: when the page reported no fit, `needFit()` skipped the test, so a broken fit loop would have read green. It
+  now fails.
+- Fixed: the keys test passed for any Markdown page. It now puts a slide-styled page in a window and proves the key
+  route's walk ends at the page. A standby slide page gives no key.
+- Fixed: the UI fill test is now a screenshot test, renamed `testASlideReachesTheViewerPane`. The package test owns
+  the fill.
+- Fixed while rerunning: `testADragOfManySizesSettlesOnTheLastOne` failed once. It waited on the page width, not on a
+  fit at the last size. It now waits on the fit's own recorded width.
+- `adr-impact` found no conflicts. Its ADVISORY on the proposed ADR-18 is that an older build would read a slide's
+  undo part as a document. The undo part lives within one launch, so the clash is unlikely.

@@ -96,6 +96,9 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// The Markdown a program sent, while it shows.
   private var inline: InlineContent?
 
+  /// True while the pane shows, or waits to show, Markdown a program sent with the slide style.
+  var showsSlide: Bool { (inline ?? restoredInline)?.slide == true }
+
   /// The notes a restore found in the undo-only part. They show when the pane starts, and until
   /// then a description of the pane still holds them.
   private var restoredInline: InlineContent?
@@ -427,7 +430,9 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   /// Shows Markdown text in place of what the pane shows. The path goes, the watch stops, and a
   /// load still running is superseded, so a late file load or reload never replaces the text.
-  func showInline(_ text: String, anchor: TextViewerAnchor?) {
+  func showInline(_ text: String, anchor shown: TextViewerAnchor?, slide: Bool = false) {
+    let anchor = slide ? nil : shown
+
     startLoad(origin: .user)
     endLinkQuestions()
     unwatch()
@@ -441,9 +446,10 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     record.bookmark = nil
     record.anchor = nil
     record.inlineContent = true
-    inline = InlineContent(text: text)
+    inline = InlineContent(text: text, slide: slide)
 
-    let document = MarkdownDocument(text: Data(text.utf8), folder: nil, isInline: true)
+    let document = MarkdownDocument(
+      text: Data(text.utf8), folder: nil, isInline: true, isSlide: slide)
     let generation = openGeneration
 
     if let view = content.markdownView {
@@ -478,22 +484,28 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// when the content arrives, so a description of the pane only reads it.
   private struct InlineContent {
     let text: String
+    let slide: Bool
     let undo: JSONValue?
 
-    init(text: String) {
+    init(text: String, slide: Bool = false) {
       self.text = text
-      undo = try? JSONValue(encoding: InlineUndo(text: text))
+      self.slide = slide
+      undo = try? JSONValue(encoding: InlineUndo(text: text, slide: slide ? true : nil))
     }
 
-    init(restoring undo: JSONValue, text: String) {
+    init(restoring undo: JSONValue, text: String, slide: Bool) {
       self.text = text
+      self.slide = slide
       self.undo = undo
     }
   }
 
-  /// What the undo-only part holds for inline content: the text, and nothing else.
+  /// What the undo-only part holds for inline content: the text, and whether it was sent with the
+  /// slide style. The style is absent for a document, so an older build reads the part unchanged.
+  /// It never reaches the layout record.
   private struct InlineUndo: Codable {
     var text: String
+    var slide: Bool?
   }
 
   static let inlineNotRestoredText =
@@ -505,7 +517,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       kept.text.utf8.count <= TextViewerLimits.maxInlineMarkdownBytes
     else { return nil }
 
-    return InlineContent(restoring: state, text: kept.text)
+    return InlineContent(restoring: state, text: kept.text, slide: kept.slide == true)
   }
 
   /// A remote scroll to a PDF page or an RTF character. It goes through the pane's anchor path,
@@ -909,7 +921,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// WebKit's content process ended. The pane keeps the last position in its description, says
   /// what happened, and offers Reload.
   private func markdownTerminated() {
-    if let anchor = content.markdownView?.anchor {
+    if !showsSlide, let anchor = content.markdownView?.anchor {
       record.anchor = .markdown(line: anchor.line, fraction: anchor.fraction)
     }
 
@@ -1014,7 +1026,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       record.bookmark = nil
       record.anchor = nil
       record.inlineContent = true
-      inline = InlineContent(text: text)
+      inline = InlineContent(text: text, slide: job.slide)
     }
 
     switch loaded {
@@ -1329,7 +1341,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       restoreWaitsForStart = false
       open(path: path, bookmark: record.bookmark, anchor: record.anchor, origin: origin.loadOrigin)
     } else if let restored = restoredInline {
-      showInline(restored.text, anchor: record.anchor)
+      showInline(restored.text, anchor: record.anchor, slide: restored.slide)
     }
   }
 
@@ -1357,7 +1369,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
     guard let path = record.path else {
       if let text = inline?.text {
-        showInline(text, anchor: anchor ?? currentAnchor() ?? record.anchor)
+        showInline(
+          text, anchor: anchor ?? currentAnchor() ?? record.anchor, slide: inline?.slide ?? false)
       }
 
       return

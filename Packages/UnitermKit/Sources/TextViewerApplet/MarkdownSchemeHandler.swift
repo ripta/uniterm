@@ -51,6 +51,9 @@ struct MarkdownDocument: Sendable {
   /// True for Markdown a program sent. It has no folder, so the page shows an image's alt text
   /// where a file's page would ask for the image.
   var isInline = false
+
+  /// True for Markdown a program sent with the slide style. The page sizes its type to the pane.
+  var isSlide = false
 }
 
 /// Serves the Markdown page, its stylesheet, the document's text, and the images the document

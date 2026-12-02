@@ -199,9 +199,10 @@ None.
 
 ### M1: Slide style
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- The Markdown body delivers controller keys, and the PDF and text bodies do not
+- Built by UTERM-024 M2: the Markdown body delivers controller keys, and the PDF and text bodies do not. A page in the
+  slide style still delivers them. Amended 2026-12-01; see Decision Log
 - A controller sends a slide in the slide style, and a heading and a bullet list fill a projector-sized pane
 - A user-opened document keeps the document style
 - Padding and spacing scale with the slide's base size, and the slide has no column cap
@@ -221,6 +222,22 @@ None.
 - A `scroll` or `find` on content sent with the slide style is refused before any effect, and no other reply or `wait`
   about that content carries a landing anchor
 - Builds on UTERM-024 M2's keys
+
+**As built:**
+
+- The argument is `style`, and its one value is `slide`. The viewer's schema declares it as an optional choice, so the
+  shared dispatch refuses any other value before the viewer sees it. An older viewer's strict decoder refuses `style`
+  by name. Both names are run best guesses. See the Decision Log entry of 2026-12-01.
+- The page's script does the sizing in the content world. It sets one custom property on the root, and the stylesheet
+  turns it into every size in em. The root always shows its scroll bars. A fit runs when the page renders, on each
+  resize, and when an image loads, coalesced to one timer turn. The bounds are run best guesses: 4% of the pane's width
+  or 6.5% of its height, whichever is smaller, up to 120px, down to a floor of 40% of that size and never below 15px.
+- The style rides in the undo-only part as a `slide` field that exists only for a slide. A layout file never holds it,
+  and a document's undo part is unchanged. A slide's position is not saved when the page's process ends, since a fit
+  moves it.
+- `scroll` and `find` on slide content answer `refused`. A load's wait reply holds a state and nothing else, so no reply
+  carries an anchor.
+- UI tests for the fill, the cue, and the split drag are written. The coordinator runs them.
 
 ### M2: Slide images
 
@@ -321,6 +338,22 @@ None.
     milestone advertises its own minor."
   - Amended the M1 check "The viewer advertises schema 1.1" and the M2 check "The viewer advertises schema 1.2". The
     checks now say an older viewer refuses the argument by name.
+
+- 2026-12-01 (run best guess): M1 is built. The run chose the wire names and the sizing bounds, which the documents
+  left open.
+  - The `show-markdown` argument is `style` and its one value is `slide`. A choice schema refuses every other value
+    before any effect.
+  - The base size is the smaller of 4% of the pane's width and 6.5% of its height, capped at 120px. The floor is 40% of
+    that size and never below the document style's 15px. A pane too small to reach 15px takes 15px.
+  - A scroll or a find on a slide answers `refused`. The code is not settled by the proposal, and `refused` is the code
+    the viewer already uses for a command the pane's state cannot take.
+  - The overflow cue is a fade and a down mark fixed at the foot of the pane. It goes once the slide is scrolled to its
+    end.
+  - If a guess is wrong, only constants and one name change. The wire shape and the storage do not.
+- 2026-12-01 (run best guess): amended M1's first check. It said "The Markdown body delivers controller keys, and the
+  PDF and text bodies do not". UTERM-024 M2 built the opt-in, as the first as-built note of UTERM-024 M2 records, so
+  M1 does not rebuild it. The check now names UTERM-024 M2 as its builder and adds that a slide-styled page still
+  delivers keys. A test covers that.
 
 ## References
 

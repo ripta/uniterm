@@ -1149,6 +1149,133 @@ final class TextViewerUITests: UnitermUITestCase {
       "next right\nnext j\nprevious left\n")
   }
 
+  // MARK: Slides
+
+  /// A declared file that lays out a text viewer beside the source pane and shows `text` in it
+  /// with the slide style. `text` is the Janet source of a string expression.
+  private func slideSource(_ text: String) -> String {
+    """
+    (declare-permissions {:name "Synthetic Slides"}
+      {:kind :pane-control})
+
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :text-viewer :control :remote-controlled :weight 3}]}))
+
+    (def [_ placed] (layout :panes))
+    (def viewer (placed :pane-id))
+
+    (defn send [name arguments]
+      (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
+
+      (unless ok
+        (error (if (struct? result)
+                 (string name " failed: " (get result :kind) ": " (get result :message))
+                 (string name " failed: " result))))
+
+      result)
+
+    (def shown (send :show-markdown {:text \(text) :style "slide"}))
+    (def loaded (send :wait {:handle (shown :handle) :timeout-ms 20000}))
+
+    (print (loaded :state))
+    """
+  }
+
+  private let titledSlide =
+    """
+    (string/join ["# Quarterly review" "" "- Revenue grew" "- Costs held flat" "- Hiring resumes"] "\\n")
+    """
+
+  private func showSlide(
+    _ text: String, named name: String, in app: XCUIApplication
+  ) throws -> (page: XCUIElement, run: ScriptRun) {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(slideSource(text), named: name, in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let exit = waitForFile(run.status)
+    let out = (try? String(contentsOfFile: run.output, encoding: .utf8)) ?? "no output"
+
+    XCTAssertEqual(exit, "exit=0\n", "\(errorText(run)) OUT: \(out)")
+    XCTAssertEqual(out, "loaded\n")
+
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the slide never showed. \(errorText(run))")
+
+    return (page, run)
+  }
+
+  /// Catches a script that cannot send a slide to a real pane. The style reaches the page through
+  /// the script, the socket, and the pane, and the page shows. The fill is the package tests'. The
+  /// web content exposes no text to this test, so this only attaches the pane as
+  /// `slide-heading-and-list`, for a look at how the slide fills it.
+  func testASlideReachesTheViewerPane() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (page, _) = try showSlide(titledSlide, named: "slide-fill", in: app)
+
+    XCTAssertTrue(page.exists)
+    keepElementScreenshot(window, named: "slide-heading-and-list")
+  }
+
+  /// Catches a slide too long for its pane that shows no sign of more, or that overflows its pane
+  /// unreadably. Attaches the pane as `slide-too-long`, which shows the cue at the foot.
+  func testASlideTooLongForThePaneShowsACue() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    let long =
+      """
+      (string/join (map |(string "- point " $) (range 300)) "\\n")
+      """
+
+    _ = try showSlide(long, named: "slide-long", in: app)
+
+    keepElementScreenshot(window, named: "slide-too-long")
+  }
+
+  /// Catches a slide that cannot be dragged to a new size. A drag of the split narrows the pane,
+  /// and the slide must still show. Attaches the pane before and after as `slide-wide` and
+  /// `slide-narrow`, for a look at the refit.
+  func testDraggingTheSplitRefitsTheSlide() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (page, _) = try showSlide(titledSlide, named: "slide-drag", in: app)
+
+    let wide = page.frame.width
+
+    keepElementScreenshot(window, named: "slide-wide")
+
+    let divider = window.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH 'divider-'")).firstMatch
+
+    XCTAssertTrue(divider.appears(timeout: 5), "no divider")
+
+    let grip = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 300, dy: 0)))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { page.frame.width < wide - 100 },
+      "the drag did not narrow the pane from \(wide)")
+    keepElementScreenshot(window, named: "slide-narrow")
+  }
+
   private func errorText(_ run: ScriptRun) -> String {
     (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
   }

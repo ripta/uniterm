@@ -469,6 +469,7 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
     }
 
     if scheme.document?.isInline == true { options["inline"] = true }
+    if scheme.document?.isSlide == true { options["slide"] = true }
 
     Task { [weak self] in
       _ = await self?.run("return await window.umViewer.start(options)", ["options": options])
