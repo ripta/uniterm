@@ -333,7 +333,9 @@ enum {
     CALL_CAPTURE = 16,
     CALL_READ_CAPTURE = 17,
     CALL_DISCARD_CAPTURE = 18,
-    CALL_READ_COMMAND_EVENTS = 19
+    CALL_READ_COMMAND_EVENTS = 19,
+    CALL_ZOOM_PANE = 20,
+    CALL_UNZOOM_PANE = 21
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1153,6 +1155,25 @@ static Janet cfun_open_tab(int32_t argc, Janet *argv) {
     put_optional_directory(request, options.directory);
 
     return invoke(request);
+}
+
+static Janet pane_zoom_call(int32_t argc, Janet *argv, uint16_t code) {
+    janet_fixarity(argc, 1);
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, code);
+    put_target(request, argv[0]);
+
+    return invoke(request);
+}
+
+static Janet cfun_zoom_pane(int32_t argc, Janet *argv) {
+    return pane_zoom_call(argc, argv, CALL_ZOOM_PANE);
+}
+
+static Janet cfun_unzoom_pane(int32_t argc, Janet *argv) {
+    return pane_zoom_call(argc, argv, CALL_UNZOOM_PANE);
 }
 
 static Janet cfun_send(int32_t argc, Janet *argv) {
@@ -2136,6 +2157,13 @@ static const JanetReg uniterm_cfuns[] = {
      "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
      "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
      "first tab."},
+    {"zoom-pane", cfun_zoom_pane,
+     "(uniterm/zoom-pane pane)\n\nZooms a remote-controlled member of this run. "
+     "Returns :outcome as zoomed, already-zoomed, or not-a-member. The zoomed and "
+     "already-zoomed results include a :zoom record with the pane identity and origin."},
+    {"unzoom-pane", cfun_unzoom_pane,
+     "(uniterm/unzoom-pane pane)\n\nEnds a zoom on a remote-controlled member of this run. "
+     "Returns :outcome as unzoomed, not-zoomed, or not-a-member."},
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
      "returns {:window-id id :pane-id id :tab-id id}. The pane is a pane identity. The directory "

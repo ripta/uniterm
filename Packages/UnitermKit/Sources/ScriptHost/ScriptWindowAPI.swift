@@ -149,6 +149,9 @@ public protocol ScriptWindowAPI: AnyObject {
   /// The caller's own window, with the pane it acts for and that pane's control.
   func listWindows(caller: ScriptCaller) throws -> ScriptValue
 
+  /// Changes zoom on a remote-controlled group member.
+  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue
+
   /// The panes of the caller's window that the caller may address, or nil for any other window. The
   /// window is an identity. A pane whose source is a user's file outside `access` is listed with
   /// no title, tab title, or directory, since each can come from the file.

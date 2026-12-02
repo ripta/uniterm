@@ -46,6 +46,7 @@ extension CommandID {
   public static let rebuildTab: CommandID = "uniterm.rebuild-tab"
   public static let focusNextPane: CommandID = "uniterm.focus-next-pane"
   public static let focusPreviousPane: CommandID = "uniterm.focus-previous-pane"
+  public static let zoomPane: CommandID = "uniterm.zoom-pane"
   public static let focusPaneLeft: CommandID = "uniterm.focus-pane-left"
   public static let focusPaneRight: CommandID = "uniterm.focus-pane-right"
   public static let focusPaneUp: CommandID = "uniterm.focus-pane-up"

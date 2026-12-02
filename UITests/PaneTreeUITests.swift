@@ -35,6 +35,33 @@ final class PaneTreeUITests: UnitermUITestCase {
     }
   }
 
+  /// Zoom uses the remapped menu key and restores the original pane frames.
+  func testZoomPaneRemapHidesAndRestoresTheOtherPane() {
+    let app = launchApp(arguments: [
+      "-NSUserKeyEquivalents", #"{"Zoom Pane"="@~^j";}"#,
+    ])
+    let window = app.windows["main-window"]
+    _ = waitForTerminal(in: app)
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(waitForPaneCount(2, in: window))
+
+    let first = window.groups["pane-1"]
+    let second = window.groups["pane-2"]
+    let initialWidth = second.frame.width
+    let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+    let remapped: XCUIElement.KeyModifierFlags = [.command, .option, .control]
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(zoomMark.appears(timeout: 5))
+    XCTAssertTrue(waitUntilGone(first))
+    XCTAssertGreaterThan(second.frame.width, initialWidth)
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(waitUntilGone(zoomMark))
+    XCTAssertTrue(first.appears(timeout: 5))
+    XCTAssertEqual(second.frame.width, initialWidth, accuracy: 1)
+  }
+
   /// Catches focus that does not follow the keyboard: the new pane is focused, Cmd-Option-Left
   /// and Cmd-Option-Right move between panes, Cmd-[ and Cmd-] walk the order, and typed text
   /// reaches only the focused pane's shell.

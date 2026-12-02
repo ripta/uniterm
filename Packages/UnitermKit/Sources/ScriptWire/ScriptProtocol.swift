@@ -434,6 +434,8 @@ public enum ScriptCaptureTarget: UInt8, Sendable, Equatable, CaseIterable {
 public enum ScriptCall: Equatable, Sendable {
   case postStatus(level: ScriptStatusLevel, text: String)
   case listWindows
+  case zoomPane(pane: ScriptTarget)
+  case unzoomPane(pane: ScriptTarget)
   /// The panes of a window, which an identity names. A window number names none.
   case listPanes(window: String)
   case openPane(
@@ -504,6 +506,8 @@ public enum ScriptCall: Equatable, Sendable {
   var code: UInt16 {
     switch self {
     case .postStatus: return 1
+    case .zoomPane: return 20
+    case .unzoomPane: return 21
     case .listWindows: return 2
     case .listPanes: return 14
     case .openPane: return 4
@@ -537,6 +541,9 @@ public enum ScriptCall: Equatable, Sendable {
 
     case .listWindows:
       break
+
+    case .zoomPane(let pane), .unzoomPane(let pane):
+      body.put(target: pane)
 
     case .listPanes(let window):
       body.put(string: window, limit: ScriptProtocol.maxIdentityTextBytes)
@@ -636,6 +643,12 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 2:
       return .listWindows
+
+    case 20:
+      return .zoomPane(pane: try reader.target(retired: retired))
+
+    case 21:
+      return .unzoomPane(pane: try reader.target(retired: retired))
 
     case 14:
       return .listPanes(window: try reader.string(limit: ScriptProtocol.maxIdentityTextBytes))

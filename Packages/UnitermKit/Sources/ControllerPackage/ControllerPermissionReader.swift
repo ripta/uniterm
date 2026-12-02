@@ -113,6 +113,9 @@ public enum ControllerPermissionReader {
       case "pane-control":
         permissionValue = .paneControl
 
+      case "pane-zoom":
+        permissionValue = .paneZoom
+
       case "clipboard-read":
         permissionValue = .clipboardRead
 

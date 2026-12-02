@@ -43,6 +43,19 @@ final class DeclaredFileTests: XCTestCase {
     }
   }
 
+  func testPaneZoomCanBeDeclaredInAFileAndNotInAPackage() throws {
+    let declaration = try parse(#"{"kind":"pane-zoom"}"#)
+    XCTAssertEqual(try declaration.requested(inputFolder: nil), [.paneZoom])
+
+    let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
+    let package =
+      #"{"format":0,"id":"dev.uniterm.fixture.zoom","name":"Zoom","entry":{"kind":"janet","path":"main.janet"},"files":\#(files),"permissions":[{"kind":"pane-zoom"}]}"#
+
+    XCTAssertThrowsError(try ControllerDescriptor.parse(Data(package.utf8))) { error in
+      XCTAssertTrue("\(error)".contains("a controller package cannot declare pane-zoom"))
+    }
+  }
+
   // MARK: The input file
 
   /// Catches the placement rule drifting. A script file declares input-file, a controller package

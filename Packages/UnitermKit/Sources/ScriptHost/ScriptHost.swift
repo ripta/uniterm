@@ -624,6 +624,12 @@ public final class ScriptHost {
     case .listWindows:
       return answer { try requireWindows().listWindows(caller: try requireCaller(connection)) }
 
+    case .zoomPane(let target), .unzoomPane(let target):
+      return answer {
+        try requireWindows().setPaneZoom(
+          call.kind == .zoomPane, target: target, caller: try requireCaller(connection))
+      }
+
     case .listPanes(let window):
       return answer {
         try requireWindows().listPanes(
