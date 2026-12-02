@@ -70,3 +70,22 @@ These are in the Decision Log.
 
 An intermediate UI run wrote the real user and host name into screenshots under the session scratchpad (`shots/run4`).
 They are outside the repo and were never committed.
+
+## Row review: UTERM-025 M1
+
+The holistic review found no correctness or security defects. It confirmed that the example uses every API exactly as
+`docs/scripting.md` documents it, and that the moved UI helpers still prove what they did. `adr-impact` found no
+conflict.
+
+Fixed, in "Prove the presenter's SIGTERM check and tidy UTERM-025's text":
+
+- The SIGTERM check was met only by inference. A new `DeclaredFileRunTests` test runs the real command with a waiting
+  command read, then sends SIGTERM. It shows that the helper exits and that no command or read is left. The pane
+  keeping its last slide is covered by the slide image tests and the presenter UI test.
+- The example's header now carries `:id "dev.example.presenter"`, with a comment saying the id is optional and that it
+  enables Trust This Identity.
+- The 2026-12-01 Decision Log entries moved to the end of the log.
+- Live citations of the superseded ADR-09 now cite ADR-14 P12.
+
+Checks: `make fmt-check lint check`, `proposals.py check`, PresenterExampleTests, DeclaredFileRunTests, and
+`PresentationUITests` pass.
