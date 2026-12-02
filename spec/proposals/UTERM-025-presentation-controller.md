@@ -1,6 +1,6 @@
 # UTERM-025: Presentation Controller
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
 **Updated:** 2026-12-01
 
