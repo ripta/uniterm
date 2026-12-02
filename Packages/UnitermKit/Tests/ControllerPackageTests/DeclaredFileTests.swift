@@ -43,6 +43,9 @@ final class DeclaredFileTests: XCTestCase {
     }
   }
 
+  /// Catches a screen power that a controller package can declare, or that a script file cannot.
+  /// Hiding panes, opening a window, and moving the source window belong to a script file alone.
+  /// A file declares each one, and a package that declares it is refused by name.
   func testScreenPowersCanBeDeclaredInAFileAndNotInAPackage() throws {
     let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
 
@@ -477,7 +480,7 @@ final class DeclaredFileTests: XCTestCase {
     let other = Data("(declare-permissions {:id \"dev.example.a\"})\n(print :two)\n".utf8)
     let signature = try ControllerSignature.sign(
       signed, as: .scriptFile, with: try ControllerFixtures.signingKey())
-    let sent = try signature.encoded()
+    let sent = signature.encoded()
 
     XCTAssertNoThrow(try DeclaredFileBytes.verify(signature: sent, over: signed))
     XCTAssertThrowsError(try DeclaredFileBytes.verify(signature: sent, over: other)) {

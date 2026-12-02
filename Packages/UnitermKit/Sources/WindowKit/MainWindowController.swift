@@ -1125,7 +1125,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return outcome.panes(of: request.plan)
   }
 
-  private static func layoutFailure(_ error: any Error) -> ScriptCallError {
+  static func layoutFailure(_ error: any Error) -> ScriptCallError {
     switch error {
     case PaneLayoutError.refused(let reason): return .refused(reason)
     case PaneLayoutError.unownedContent: return .refused(String(describing: error))
