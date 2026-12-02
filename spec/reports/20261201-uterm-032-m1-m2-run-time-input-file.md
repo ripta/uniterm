@@ -19,9 +19,9 @@ The specs live in this repo, so each milestone's proposal edits ride its commit.
 | UTERM-057 M1 | DONE |
 | UTERM-024 M1 | DONE |
 | UTERM-024 M2 | DONE |
-| UTERM-030 M1 | IN PROGRESS |
-| UTERM-030 M2 | QUEUED |
-| UTERM-025 M1 | QUEUED |
+| UTERM-030 M1 | DONE |
+| UTERM-030 M2 | DONE |
+| UTERM-025 M1 | IN PROGRESS |
 
 ## Best guesses from the plan
 
