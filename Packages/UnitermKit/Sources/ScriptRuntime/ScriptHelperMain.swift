@@ -80,8 +80,10 @@ public enum ScriptHelperMain {
              uniterm controller --help
 
       Runs a Janet script against the running uniterm. Given a controller package's folder, it
-      runs the package's Janet entry from uniterm's verified copy of the package, and each
-      --allow must name a capability the package's controller.json declares.
+      reads the package with your own access and sends the bytes to uniterm. uniterm verifies them,
+      and a Janet entry runs from those same bytes. A native entry runs from a verified copy that
+      uniterm writes from them. Each --allow must name a capability the package's controller.json
+      declares.
 
       A file whose first form is (declare-permissions ...) declares the powers it needs. uniterm
       shows them for review, then runs its own copy of the file with no import of any other file.

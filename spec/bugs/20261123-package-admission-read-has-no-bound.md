@@ -1,11 +1,11 @@
 # A controller package read that never returns leaves its admission pending forever
 
-**Status:** fixed 2026-12-01
+**Status:** fixed. UTERM-057 M1 moves the read to the command and bounds the transfer.
 **Found:** 2026-11-23, by the design critic reviewing UTERM-057
 **Fixed:** 2026-12-01, by [UTERM-057](../proposals/UTERM-057-package-read-by-invoker.md) M1. The app no longer reads a
 folder the program chose, so no read in the app can block on one. The command's own read runs in its own process. The
 transfer from the begin until the last listed file verifies has one deadline, which a protocol test pins.
-**Estimate:** large; no open design decisions. UTERM-057 settles them. See "Triage notes".
+**Estimate:** done.
 
 ## Observed
 

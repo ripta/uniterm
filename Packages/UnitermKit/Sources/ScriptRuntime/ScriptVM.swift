@@ -82,8 +82,8 @@ enum ScriptVM {
 
 extension ScriptVM {
   /// Runs a controller package's Janet entry. `files` holds every packaged file by its path, as
-  /// read from the verified snapshot. Imports resolve only among them and the bundled uniterm
-  /// module, and nothing is read from disk.
+  /// the command read them and the app verified them. Imports resolve only among them and the
+  /// bundled uniterm module, and nothing is read from disk.
   static func runPackage(
     name: String, entry: String, files: [String: Data], session: ScriptSession, sandbox: UInt32,
     arguments: [String]
