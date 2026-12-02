@@ -947,8 +947,25 @@
 
       if (generation !== state.generation) return;
 
-      const env = {};
-      const parsed = md.parse(text, env);
+      let env = {};
+      let parsed = md.parse(text, env);
+
+      // The presenter replaces a speaker notes block with an empty comment. Remove only those
+      // block tokens before layout so notes between paragraph lines or list items add no break.
+      // The first parse leaves comments shown as code and inline comments alone.
+      if (options.slide === true && text.includes("<!---->")) {
+        const noteLines = new Set(parsed
+          .filter(token => token.type === "html_block" && token.level === 0 && token.map &&
+            token.map[1] === token.map[0] + 1 && token.content.trim() === "<!---->")
+          .map(token => token.map[0]));
+
+        if (noteLines.size > 0) {
+          const withoutNotes = text.split(/\r\n?|\n/)
+            .filter((_, index) => !noteLines.has(index)).join("\n");
+          env = {};
+          parsed = md.parse(withoutNotes, env);
+        }
+      }
       const groups = groupTokens(parsed);
       const anchor = options.anchor || null;
       let restored = anchor === null;

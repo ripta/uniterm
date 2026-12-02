@@ -545,7 +545,7 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .sendCommand, .requestLayout, .capture:
+    case .openPane, .openTab, .sendCommand, .requestLayout, .capture, .openWindow, .placeWindow:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -643,7 +643,8 @@ public final class ScriptHost {
           query, caller: try requireCaller(connection), access: readAccess(for: connection.id))
       }
 
-    case .openPane, .openTab, .sendCommand, .requestLayout, .readClipboard, .writeClipboard,
+    case .openPane, .openTab, .sendCommand, .requestLayout, .openWindow, .placeWindow,
+      .readClipboard, .writeClipboard,
       .openForm, .waitForm, .discardForm, .capture, .readCommandEvents,
       .cancelCommandEvents:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
@@ -723,6 +724,17 @@ public final class ScriptHost {
             inputFolder: { [weak self] in self?.inputFolderScope(connection: connection.id) },
             stillAllowed: stillAllowed),
           commandRan: true)
+
+      case .openWindow(let layout):
+        return Self.result(
+          of: try await requireWindows().openWindow(
+            layout: layout, caller: caller,
+            powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
+            stillAllowed: stillAllowed))
+
+      case .placeWindow:
+        return Self.result(
+          of: try await requireWindows().placeWindow(caller: caller, stillAllowed: stillAllowed))
 
       case .requestLayout(let pane, let layout):
         return Self.result(

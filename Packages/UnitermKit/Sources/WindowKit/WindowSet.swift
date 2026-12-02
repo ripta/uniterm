@@ -77,6 +77,13 @@ public final class WindowSet {
   public typealias RoutedFactory =
     @MainActor (_ identifier: String, _ applet: any Applet) throws -> MainWindowController
 
+  public typealias PreparedFactory =
+    @MainActor (_ identifier: String, _ panes: PreparedWindowPanes) throws -> MainWindowController
+
+  private let makePreparedController: PreparedFactory?
+  var presenterWindows: [UInt64: (source: UInt64, opened: UInt64)] = [:]
+  var presenterDisplays: @MainActor () -> PresenterDisplays = PresenterDisplays.attached
+
   private let makeController: Factory
   private let makeRestoredController: RestoringFactory?
   private let makeRoutedController: RoutedFactory?
@@ -167,6 +174,7 @@ public final class WindowSet {
     unsavedConfirmer: @escaping UnsavedConfirmer = UnsavedDialog.present,
     makeRestoredController: RestoringFactory? = nil,
     makeRoutedController: RoutedFactory? = nil,
+    makePreparedController: PreparedFactory? = nil,
     windowIDs: WindowIDSource = WindowIDSource(),
     makeController: @escaping Factory
   ) {
@@ -177,6 +185,7 @@ public final class WindowSet {
     self.unsavedConfirmer = unsavedConfirmer
     self.makeRestoredController = makeRestoredController
     self.makeRoutedController = makeRoutedController
+    self.makePreparedController = makePreparedController
     self.makeController = makeController
   }
 
@@ -337,6 +346,32 @@ public final class WindowSet {
     }
 
     show(controller, makeKey: makeKey)
+    return controller
+  }
+
+  func open(presenter panes: PreparedWindowPanes, on frame: NSRect, source: UInt64)
+    throws -> MainWindowController
+  {
+    guard let makePreparedController else { throw WindowSetError.cannotRoute }
+
+    let number = serial + 1
+    let controller = try makePreparedController(Self.identifier(forSerial: number), panes)
+    serial = number
+
+    if let window = controller.window {
+      let screen = NSScreen.screens.first { $0.frame == frame }
+      let visible = screen?.visibleFrame ?? frame
+      let width = min(window.frame.width, visible.width)
+      let height = min(window.frame.height, visible.height)
+      let centered = NSRect(
+        x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
+      window.setFrame(centered, display: false)
+    }
+
+    register(controller)
+    presenterWindows[panes.owner.id] = (source, controller.scriptWindowID)
+    controller.configurePreparedPanes(panes)
+    show(controller)
     return controller
   }
 
@@ -553,6 +588,7 @@ public final class WindowSet {
 
   /// A controller's authority ended. Every window takes away the groups it owned.
   public func controllerEnded(_ id: UInt64) {
+    presenterWindows[id] = nil
     for controller in controllers { controller.controllerEnded(id) }
   }
 
@@ -708,6 +744,12 @@ public final class WindowSet {
   private func windowDidClose(_ controller: MainWindowController) {
     controllers.removeAll { $0 === controller }
     refreshSuspendedSlot()
+    let sourcedHere = Set(
+      presenterWindows.compactMap { owner, windows in
+        windows.source == controller.scriptWindowID ? owner : nil
+      })
+    controllerAuthority?.revokeControllers(sourcedHere)
+    for owner in sourcedHere { controllerEnded(owner) }
     onScriptWindowClosed?(controller.scriptWindowID)
     placeIdentities.forget(window: controller.scriptWindowID)
     launchAuthority.windowClosed(controller.scriptWindowID)

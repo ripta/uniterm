@@ -3,6 +3,17 @@ import AppletKit
 import PaneModel
 import ScriptHost
 
+/// Fresh applets and their control modes before a presenter window is shown.
+@MainActor
+public struct PreparedWindowPanes {
+  let tree: PaneTree
+  let applets: [NodeID: any Applet]
+  let requests: [LayoutRequest.NewPane]
+  let owner: GroupOwner
+
+  var focus: NodeID { tree.paneIDs[tree.paneIDs.count - 1] }
+}
+
 /// A layout's new applets, built and not yet placed or started, with what the layout asked for.
 /// Whoever stages one either publishes it or discards it, so no staged applet is left open.
 @MainActor

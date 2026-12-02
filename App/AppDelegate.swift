@@ -592,6 +592,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           restoreApplet: restoreApplet,
           places: places, makeApplet: makeApplet)
       },
+      makePreparedController: { identifier, panes in
+        try MainWindowController(
+          appearance: appearance, settings: settings, identifier: identifier,
+          commands: commands, appletTypes: declarations, opening: panes,
+          restoreApplet: restoreApplet,
+          places: places, makeApplet: makeApplet)
+      },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,

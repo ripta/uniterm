@@ -5,6 +5,8 @@
 public enum ScriptCallPower: String, CaseIterable, Sendable {
   case paneControl = "pane-control"
   case paneZoom = "pane-zoom"
+  case windowOpen = "window-open"
+  case windowPlacement = "window-placement"
   case clipboardRead = "clipboard-read"
   case clipboardWrite = "clipboard-write"
   case askUser = "ask-user"
@@ -21,6 +23,8 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case listWindows
   case zoomPane
   case unzoomPane
+  case openWindow
+  case placeWindow
   case listPanes
   case openPane
   case openTab
@@ -45,6 +49,8 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .listWindows: return "list-windows"
     case .zoomPane: return "zoom-pane"
     case .unzoomPane: return "unzoom-pane"
+    case .openWindow: return "open-window"
+    case .placeWindow: return "place-window"
     case .listPanes: return "list-panes"
     case .openPane: return "open-pane"
     case .openTab: return "open-tab"
@@ -70,6 +76,8 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .postStatus: return nil
     case .readClipboard: return .clipboardRead
     case .zoomPane, .unzoomPane: return .paneZoom
+    case .openWindow: return .windowOpen
+    case .placeWindow: return .windowPlacement
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
     case .readCommandEvents: return .controllerCommands
@@ -92,6 +100,8 @@ extension ScriptCall {
     case .listWindows: return .listWindows
     case .zoomPane: return .zoomPane
     case .unzoomPane: return .unzoomPane
+    case .openWindow: return .openWindow
+    case .placeWindow: return .placeWindow
     case .listPanes: return .listPanes
     case .openPane: return .openPane
     case .openTab: return .openTab

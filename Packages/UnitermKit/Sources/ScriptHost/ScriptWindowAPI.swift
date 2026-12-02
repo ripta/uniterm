@@ -149,6 +149,16 @@ public protocol ScriptWindowAPI: AnyObject {
   /// The caller's own window, with the pane it acts for and that pane's control.
   func listWindows(caller: ScriptCaller) throws -> ScriptValue
 
+  func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
+  func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
   /// Changes zoom on a remote-controlled group member.
   func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue
 
@@ -320,5 +330,21 @@ extension ScriptWindowAPI {
     -> ScriptTabFacts
   {
     ScriptTabFacts()
+  }
+}
+
+extension ScriptWindowAPI {
+  public func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    throw ScriptCallError.refused("This host cannot open a presenter window.")
+  }
+
+  public func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    throw ScriptCallError.refused("This host cannot place a presenter window.")
   }
 }

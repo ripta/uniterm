@@ -50,6 +50,10 @@ public protocol ControllerAuthority: AnyObject {
     connection: UInt64, command: String, pane: String, input: CommandInput
   ) -> Bool
 
+  func recordCommandEvent(
+    connection: UInt64, command: String, pane: String, window: String?, input: CommandInput
+  ) -> Bool
+
   /// Whether this is the first time in the connection's run that a press of `key` lost to another
   /// owner, so the user is told once and never on each press. A run that is gone returns false.
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool
@@ -68,6 +72,12 @@ extension ControllerAuthority {
   func recordCommandEvent(
     connection: UInt64, command: String, pane: String, input: CommandInput
   ) -> Bool { false }
+
+  func recordCommandEvent(
+    connection: UInt64, command: String, pane: String, window: String?, input: CommandInput
+  ) -> Bool {
+    recordCommandEvent(connection: connection, command: command, pane: pane, input: input)
+  }
 
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool { true }
 

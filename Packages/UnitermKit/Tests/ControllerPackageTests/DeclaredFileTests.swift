@@ -43,16 +43,20 @@ final class DeclaredFileTests: XCTestCase {
     }
   }
 
-  func testPaneZoomCanBeDeclaredInAFileAndNotInAPackage() throws {
-    let declaration = try parse(#"{"kind":"pane-zoom"}"#)
-    XCTAssertEqual(try declaration.requested(inputFolder: nil), [.paneZoom])
-
+  func testScreenPowersCanBeDeclaredInAFileAndNotInAPackage() throws {
     let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
-    let package =
-      #"{"format":0,"id":"dev.uniterm.fixture.zoom","name":"Zoom","entry":{"kind":"janet","path":"main.janet"},"files":\#(files),"permissions":[{"kind":"pane-zoom"}]}"#
 
-    XCTAssertThrowsError(try ControllerDescriptor.parse(Data(package.utf8))) { error in
-      XCTAssertTrue("\(error)".contains("a controller package cannot declare pane-zoom"))
+    for permission in [ControllerPermission.paneZoom, .windowOpen, .windowPlacement] {
+      let kind = permission.kindName
+      let declaration = try parse(#"{"kind":"\#(kind)"}"#)
+      XCTAssertEqual(try declaration.requested(inputFolder: nil), [permission])
+
+      let package =
+        #"{"format":0,"id":"dev.uniterm.fixture.screen","name":"Screen","entry":{"kind":"janet","path":"main.janet"},"files":\#(files),"permissions":[{"kind":"\#(kind)"}]}"#
+
+      XCTAssertThrowsError(try ControllerDescriptor.parse(Data(package.utf8))) { error in
+        XCTAssertTrue("\(error)".contains("a controller package cannot declare \(kind)"))
+      }
     }
   }
 

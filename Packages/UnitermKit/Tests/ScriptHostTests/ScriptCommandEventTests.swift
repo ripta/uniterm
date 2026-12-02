@@ -602,7 +602,7 @@ final class ScriptCommandEventTests: XCTestCase {
 
     XCTAssertTrue(
       host.recordCommandEvent(
-        connection: connection, command: "next-slide", pane: "p:1",
+        connection: connection, command: "next-slide", pane: "p:1", window: "w:2",
         input: .key(try ControllerKey(spelling: "cmd-shift-right-bracket"))))
 
     let read = try record(
@@ -613,6 +613,7 @@ final class ScriptCommandEventTests: XCTestCase {
     }
 
     XCTAssertEqual(event["input"], .string("cmd-shift-right-bracket"))
+    XCTAssertEqual(event["window"], .string("w:2"))
 
     XCTAssertTrue(host.noteDroppedKey(connection: connection, key: right))
     XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))

@@ -288,6 +288,15 @@ final class PresentationUITests: UnitermUITestCase {
     XCTAssertFalse(showsRed() || showsBlue(), "the first slide shows an image")
     keepElementScreenshot(window, named: "presenter-slide-1")
 
+    let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+    app.typeKey("z", modifierFlags: [])
+    XCTAssertTrue(
+      zoomMark.appears(timeout: 10),
+      "Zoom Slide did not hide the terminal. \(errorText(run)) "
+        + "\(window.staticTexts["status-message"].label) \(focusReport(app))")
+    app.typeKey("z", modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(zoomMark), "Zoom Slide did not restore the terminal")
+
     step(.rightArrow, toward: "red", named: "presenter-slide-2-right-arrow-no-click")
     disconnectTerminal(in: app)
 

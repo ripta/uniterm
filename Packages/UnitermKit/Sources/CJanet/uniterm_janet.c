@@ -335,7 +335,9 @@ enum {
     CALL_DISCARD_CAPTURE = 18,
     CALL_READ_COMMAND_EVENTS = 19,
     CALL_ZOOM_PANE = 20,
-    CALL_UNZOOM_PANE = 21
+    CALL_UNZOOM_PANE = 21,
+    CALL_OPEN_WINDOW = 22,
+    CALL_PLACE_WINDOW = 23
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1516,6 +1518,34 @@ static Janet cfun_request_layout(int32_t argc, Janet *argv) {
     return invoke_call(request, 1);
 }
 
+static Janet cfun_open_window(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    if (!janet_checktypes(argv[0], JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) {
+        janet_panic("the layout must be a struct or table");
+    }
+
+    json_context context = {"the layout", UNITERM_JANET_MAX_LAYOUT_BYTES, 1};
+    JanetBuffer *json = json_object(argv[0], &context);
+    JanetBuffer *request = janet_buffer(json->count + 8);
+
+    put_u16(request, CALL_OPEN_WINDOW);
+    put_u32(request, (uint32_t)json->count);
+    janet_buffer_push_bytes(request, json->data, json->count);
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_place_window(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+
+    JanetBuffer *request = janet_buffer(8);
+    put_u16(request, CALL_PLACE_WINDOW);
+
+    return invoke_call(request, 1);
+}
+
 static Janet cfun_read_clipboard(int32_t argc, Janet *argv) {
     (void)argv;
     janet_fixarity(argc, 0);
@@ -2186,6 +2216,8 @@ static const JanetReg uniterm_cfuns[] = {
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
      ":failed, or :reply-lost when the command ran and its reply could not reach the script. A "
      "place that is not open and a place the script may not reach fail the same way."},
+    {"open-window", cfun_open_window, "(uniterm/open-window layout) Opens one presenter window."},
+    {"place-window", cfun_place_window, "(uniterm/place-window) Places the source window."},
     {"request-layout", cfun_request_layout,
      "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
      "from a pane the script may control, and returns {:window-id id :panes [...]} with one "
@@ -2362,7 +2394,7 @@ static const char helper_source[] =
     "  (put reader :cursor (reply :cursor))\n"
     "  (each raw (reply :events)\n"
     "    (array/push (reader :queue)\n"
-    "                {:name (keyword (raw :name)) :pane (raw :pane) :input (keyword (raw :input))}))\n"
+    "                {:name (keyword (raw :name)) :pane (raw :pane) :window (raw :window) :input (keyword (raw :input))}))\n"
     "  (def dropped (reply :dropped))\n"
     "  (when (> dropped 0)\n"
     "    (command-failure :dropped\n"
@@ -2376,7 +2408,7 @@ static const char helper_source[] =
     "  @{:cursor (head :cursor) :queue @[] :commands (tuple ;(map keyword (head :commands)))})\n"
     "\n"
     "(defn next-command\n"
-    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
+    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :window window-id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
     "  [reader &opt timeout]\n"
     "  (def queue (reader :queue))\n"
     "  (def limit (when timeout (+ (os/clock) (/ timeout 1000))))\n"

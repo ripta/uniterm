@@ -414,7 +414,7 @@ Amended 2026-12-01; see Decision Log.
 
 ### M2: Presenter view
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-01; see Decision Log.
 
@@ -473,6 +473,21 @@ Amended 2026-12-01; see Decision Log.
 - An inline comment tagged `notes:` inside a paragraph is not notes
 - A deck that has comments but no tagged ones starts, and the start message says how to tag notes
 
+**As built:**
+
+- File declarations grant `:window-open` and `:window-placement` independently. ScriptWire 0 answers with an
+  `:outcome` string and, on a successful open, the window and pane identities. A connection can publish one fresh,
+  source-less group on the primary display. A display refusal leaves the one-window allowance available. Closing
+  notes leaves the source active and uses up the run's one window. Closing the source releases the notes grant. Each window keeps its saved layout on its own. Command events carry the window identity beside the pane
+  identity without changing the exec driver wire.
+- The presenter validates notes and slide sizes before opening panes, keeps notes text off the slide, and uses Z or
+  the palette for Zoom Slide. A tagged note becomes an empty comment in slide text. The viewer omits that block
+  token while laying out a slide, so it adds no paragraph or list break.
+- Package fixtures exercise source and notes reach, one-window use, close behavior, and display selection. The
+  focused app test verifies Zoom Slide, stepping, and Stop on one display. The physical display arrangement, native
+  full-screen completion, mirroring, shared Spaces, and returning with Command-Grave after Zoom Slide from the notes window remain
+  hand checks.
+
 ### M3: Live-move spike
 
 **Status:** NOT STARTED
@@ -491,6 +506,9 @@ Amended 2026-12-01; see Decision Log.
 - A popped-out window whose shell ends closes like any window
 
 ## Decision Log
+
+- 2026-12-01: M2 run best guess. Presentation calls answer with named `:outcome` strings, following M1. Zoom Slide
+  uses Z, a free plain key in the viewer. Refused placement leaves the existing single-window presentation usable.
 
 - 2026-12-01: M1 run best guess. The non-key-window focus contract is verified with a window fixture in M1. Move the
   projector-and-notes Zoom Slide check to M2, where the notes window and the Zoom Slide command are introduced.

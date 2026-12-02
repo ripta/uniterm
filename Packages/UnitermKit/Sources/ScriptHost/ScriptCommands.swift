@@ -28,6 +28,7 @@ public struct CommandEvent: Equatable, Sendable {
   public let pane: String
 
   public let input: String
+  public let window: String?
 }
 
 /// The commands one run declared and the events their invocations made.
@@ -68,11 +69,12 @@ struct RunCommands {
 
   var newestCursor: UInt64 { cursor(recorded) }
 
-  mutating func append(name: String, pane: String, input: String) {
+  mutating func append(name: String, pane: String, input: String, window: String? = nil) {
     guard recorded < UInt64(UInt32.max) else { return }
 
     recorded += 1
-    events.append(CommandEvent(sequence: recorded, name: name, pane: pane, input: input))
+    events.append(
+      CommandEvent(sequence: recorded, name: name, pane: pane, input: input, window: window))
 
     if events.count > Self.bufferLimit { events.removeFirst(events.count - Self.bufferLimit) }
   }
@@ -177,11 +179,17 @@ extension ScriptHost {
   public func recordCommandEvent(
     connection id: UInt64, command: String, pane: String, input: CommandInput
   ) -> Bool {
+    recordCommandEvent(connection: id, command: command, pane: pane, window: nil, input: input)
+  }
+
+  public func recordCommandEvent(
+    connection id: UInt64, command: String, pane: String, window: String?, input: CommandInput
+  ) -> Bool {
     guard let run = liveRun(id), CommandDeclarers.current.holdsPower(run.standing),
       var commands = commandRuns[id], commands.commands.contains(where: { $0.name == command })
     else { return false }
 
-    commands.append(name: command, pane: pane, input: input.text)
+    commands.append(name: command, pane: pane, input: input.text, window: window)
     commandRuns[id] = commands
 
     serveCommandReads(of: id)
@@ -295,8 +303,11 @@ extension ScriptHost {
     let value = ScriptValue.record([
       "events": .array(
         events.map {
-          .record(
-            ["name": .string($0.name), "pane": .string($0.pane), "input": .string($0.input)])
+          var fields: [String: ScriptValue] = [
+            "name": .string($0.name), "pane": .string($0.pane), "input": .string($0.input),
+          ]
+          fields["window"] = $0.window.map(ScriptValue.string)
+          return .record(fields)
         }),
       "cursor": .integer(cursor),
       "dropped": .integer(dropped),
