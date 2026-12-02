@@ -175,7 +175,8 @@ final class ScriptCommandEventTests: XCTestCase {
   }
 
   private func invoke(_ connection: UInt64, _ name: String = "next-slide") -> Bool {
-    host.recordCommandEvent(connection: connection, command: name, pane: "p:1", input: .palette)
+    host.recordCommandEvent(
+      connection: connection, command: name, pane: "p:1", window: "w:1", input: .palette)
   }
 
   // MARK: Registering

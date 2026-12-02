@@ -520,6 +520,109 @@ final class WindowScriptingTests: XCTestCase {
     await assertError(.refused, "one window") { try await open() }
   }
 
+  /// Catches a zoom that outlives the pop-out of the pane it zoomed. The old window would keep its
+  /// other panes hidden, with the zoomed pane gone, and `list-windows` would name a pane that is no
+  /// longer there. A user's zoom and a controller's zoom each end with the move. The record clears,
+  /// the new window starts unzoomed, and a later zoom of another member is not refused as already
+  /// zoomed.
+  func testPoppingOutAZoomedPaneEndsTheZoomWhoeverMadeIt() async throws {
+    let fixture = makeFixture()
+    let (source, binding) = try fixture.openWindow()
+    let controllerZoomed = try await fixture.openOwned(beside: binding)
+    let userZoomed = try await fixture.openOwned(beside: binding)
+    let spare = try await fixture.openOwned(beside: binding)
+
+    func zoomReport() throws -> ScriptValue? {
+      try record(try array(fixture.listWindows())[0])["zoom"]
+    }
+
+    func target(_ pane: NodeID) -> ScriptTarget {
+      fixture.target(ScriptPaneReference(window: binding.window, pane: pane.rawValue))
+    }
+
+    let zoomed = try fixture.scripting.setPaneZoom(
+      true, target: target(controllerZoomed), caller: fixture.caller)
+
+    XCTAssertEqual(try record(zoomed)["outcome"], .string("zoomed"))
+    XCTAssertEqual(try record(try XCTUnwrap(zoomReport()))["origin"], .string("this-run"))
+
+    source.popOutPane(controllerZoomed)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 2)
+    XCTAssertNil(source.paneArea.zoom, "a controller's zoom outlived its pane")
+    XCTAssertNil(try zoomReport(), "list-windows still names the zoom")
+    XCTAssertNil(try XCTUnwrap(fixture.windows.controllers.last).paneArea.zoom)
+
+    source.paneArea.beginZoom(userZoomed)
+
+    XCTAssertEqual(try record(try XCTUnwrap(zoomReport()))["origin"], .string("user"))
+
+    source.popOutPane(userZoomed)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 3)
+    XCTAssertNil(source.paneArea.zoom, "a user's zoom outlived its pane")
+    XCTAssertNil(try zoomReport(), "list-windows still names the zoom")
+
+    let again = try fixture.scripting.setPaneZoom(
+      true, target: target(spare), caller: fixture.caller)
+
+    XCTAssertEqual(try record(again)["outcome"], .string("zoomed"))
+  }
+
+  /// Catches a disconnected caller that learns more than its binding. It sees no title and no zoom
+  /// for its source window, and the same holds for the window its run opened. The opened window's
+  /// record keeps its reference and its opened mark, which the caller already holds from
+  /// `open-window`.
+  func testADisconnectedCallerGetsNoTitleOrZoomForTheWindowItOpened() async throws {
+    let fixture = makeFixture()
+    let (source, binding) = try fixture.openWindow()
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary.offsetBy(dx: 1200, dy: 0), primary], mirrored: false,
+        separateSpaces: false)
+    }
+
+    _ = try await fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#, caller: fixture.caller,
+      powers: { [] }, stillAllowed: {})
+
+    let notes = try XCTUnwrap(fixture.windows.controllers.last)
+    let owned = try XCTUnwrap(notes.paneIDs.first)
+
+    notes.window?.title = "Synthetic notes"
+    _ = try fixture.scripting.setPaneZoom(
+      true,
+      target: fixture.target(
+        ScriptPaneReference(window: notes.scriptWindowID, pane: owned.rawValue)),
+      caller: fixture.caller)
+
+    let connected = try array(fixture.listWindows())
+
+    XCTAssertEqual(try record(connected[1])["title"], .string("Synthetic notes"))
+    XCTAssertNotNil(try record(connected[1])["zoom"])
+
+    source.disconnect(NodeID(rawValue: binding.pane))
+
+    let listed = try array(fixture.listWindows())
+
+    XCTAssertEqual(listed.count, 2)
+
+    for entry in listed.map({ try? record($0) }) {
+      XCTAssertNil(
+        entry?["title"], "a disconnected caller read a title: \(String(describing: entry))")
+      XCTAssertNil(
+        entry?["zoom"], "a disconnected caller read a zoom: \(String(describing: entry))")
+      XCTAssertNil(entry?["key"])
+    }
+
+    XCTAssertEqual(try record(listed[0])["control"], .string("disconnected"))
+    XCTAssertEqual(try record(listed[1])["opened"], .bool(true))
+    XCTAssertEqual(
+      try record(listed[1])["window-id"], .string(fixture.windowIdentity(notes.scriptWindowID)))
+  }
+
   func testPresenterReportsMovingBeforeFullScreenFails() async throws {
     let fixture = makeFixture()
     let (source, _) = try fixture.openWindow()
@@ -1631,7 +1734,7 @@ final class WindowScriptingTests: XCTestCase {
   /// still answers. The pane keeps its node ID in a window of its own, and the controller that
   /// opened it reaches it by neither the identity it held nor the one the new window gives. Its
   /// other members stay in the group. This cannot prove that a controller's calls end, since the
-  /// fixture has no script host. The window set tests prove the revoke.
+  /// fixture has no script host. `PopOutHostWindowTests` proves the revoke against the real host.
   func testAPoppedOutMemberLeavesItsGroupAndItsOwnerCannotReachIt() async throws {
     let fixture = makeFixture()
     let (source, home) = try fixture.openWindow()

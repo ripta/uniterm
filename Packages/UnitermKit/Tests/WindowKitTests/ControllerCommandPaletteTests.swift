@@ -15,7 +15,8 @@ import XCTest
 private final class CommandAuthority: ControllerAuthority {
   var commands: [UInt64: [DeclaredCommand]] = [:]
   var acting: Set<UInt64> = []
-  private(set) var recorded: [(connection: UInt64, command: String, pane: String)] = []
+  private(set) var recorded: [(connection: UInt64, command: String, pane: String, window: String)] =
+    []
   private(set) var inputs: [CommandInput] = []
 
   func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> { [] }
@@ -31,13 +32,13 @@ private final class CommandAuthority: ControllerAuthority {
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { commands[connection] ?? [] }
 
   func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, input: CommandInput
+    connection: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool {
     guard commands[connection]?.contains(where: { $0.name == command }) == true else {
       return false
     }
 
-    recorded.append((connection, command, pane))
+    recorded.append((connection, command, pane, window))
     inputs.append(input)
 
     return true
@@ -202,8 +203,8 @@ final class ControllerCommandPaletteTests: XCTestCase {
   // MARK: Choosing
 
   /// Catches a choice that records nothing, records for the wrong pane, or leaves the palette up.
-  /// The event names the command, the member pane the palette opened from, and the palette as the
-  /// input.
+  /// The event names the command, the member pane the palette opened from, the window that pane
+  /// sits in, and the palette as the input.
   func testChoosingARowRecordsTheCommandForTheMemberPaneFromThePalette() async throws {
     let rig = try await makeRig()
 
@@ -218,8 +219,61 @@ final class ControllerCommandPaletteTests: XCTestCase {
     XCTAssertEqual(
       rig.authority.recorded.first?.pane,
       rig.window.placeIdentities.pane(rig.member, in: rig.window.scriptWindowID))
+    XCTAssertEqual(
+      rig.authority.recorded.first?.window,
+      rig.fixture.windowIdentity(rig.window.scriptWindowID))
     XCTAssertEqual(rig.authority.inputs, [.palette])
     XCTAssertFalse(rig.window.isPaletteVisible)
+  }
+
+  /// Catches a palette choice in a second window that records the first window's identity, or
+  /// none. A pane's node ID is unique only within its window, so the event names the window the
+  /// palette opened in. The fake host keeps what it is told, so a call that drops the window shows
+  /// up as a missing field.
+  func testChoosingARowInASecondWindowRecordsThatWindowsIdentity() async throws {
+    let rig = try await makeRig()
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    rig.fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary.offsetBy(dx: 1200, dy: 0), primary], mirrored: false,
+        separateSpaces: false)
+    }
+
+    _ = try await rig.fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#, caller: rig.fixture.caller,
+      powers: { [] }, stillAllowed: {})
+
+    let second = try XCTUnwrap(rig.fixture.windows.controllers.last)
+    let pane = try XCTUnwrap(second.paneIDs.first)
+    let applet = try XCTUnwrap(second.paneArea.applet(for: pane) as? FakeApplet)
+    let content = FocusableView(frame: NSRect(x: 0, y: 0, width: 50, height: 50))
+
+    XCTAssertFalse(second === rig.window)
+
+    applet.view.addSubview(content)
+    second.window?.orderFrontRegardless()
+    addTeardownBlock { @MainActor in second.window?.close() }
+
+    second.paneArea.focus(pane)
+    XCTAssertEqual(second.window?.makeFirstResponder(content), true)
+
+    second.showCommandPalette()
+
+    let rows = second.contentController.commandPalette.entries.filter { $0.kind == .controller }
+    let row = try XCTUnwrap(rows.first { $0.title == "Previous Slide" })
+
+    second.contentController.commandPalette.onChoose?(row)
+
+    XCTAssertEqual(rig.authority.recorded.map(\.command), ["previous-slide"])
+    XCTAssertEqual(
+      rig.authority.recorded.first?.pane,
+      second.placeIdentities.pane(pane, in: second.scriptWindowID))
+    XCTAssertEqual(
+      rig.authority.recorded.first?.window, rig.fixture.windowIdentity(second.scriptWindowID))
+    XCTAssertNotEqual(
+      rig.fixture.windowIdentity(second.scriptWindowID),
+      rig.fixture.windowIdentity(rig.window.scriptWindowID))
   }
 
   /// Catches a stale row that records, and a revoked controller whose rows linger. Revoking while

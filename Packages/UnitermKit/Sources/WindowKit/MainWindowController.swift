@@ -289,6 +289,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// A routed window with `movedPane` holds a pane that moved out of another window. The pane keeps
   /// that ID, and the window numbers its next pane after it. The applet runs already, so the window
   /// never starts it.
+  ///
+  /// A window `opening` prepared panes takes its tree and applets from a program's layout, built
+  /// before the window exists, as a restored window takes them from a saved layout. It calls
+  /// `makeApplet` for none of them and starts no shell beside them. The window set applies the
+  /// layout's control modes with `configurePreparedPanes` once it has registered the window.
   public init(
     appearance: AppearanceController, settings: SettingsStore,
     statusCenter: StatusCenter = StatusCenter(),
@@ -1217,6 +1222,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   ///
   /// The controllers go first. Reporting the sessions ends their roots here, and a controller is
   /// found by the root it acts from.
+  ///
+  /// The host also binds a connection to the pane it acted from. One that this misses is refused
+  /// in the new window, though the same root runs there.
   func releaseMovedPane(_ pane: NodeID, applet: any Applet, to destination: MainWindowController) {
     let sourcedHere = controllerAuthority?.controllers(actingFrom: scriptWindowID, pane: pane)
     if let sourcedHere, !sourcedHere.isEmpty { controllerAuthority?.revokeControllers(sourcedHere) }
@@ -1241,7 +1249,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     hosts.removeValue(forKey: ObjectIdentifier(applet))
     execAttachments[pane]?.channel?.close()
     execPaneClosed(pane)
-    askerPaneClosed(pane)
+    askerPaneMoved(pane)
     paneControls.forget(pane)
     placeIdentities.forget(pane: pane, in: scriptWindowID)
     statusCenter.paneClosed(id: pane.rawValue)

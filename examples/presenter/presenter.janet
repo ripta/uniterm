@@ -29,6 +29,11 @@
 # A block comment starting with <!-- notes: holds speaker notes. Close it with --> and put no
 # text after the closer on that line. Put multiple notes on a slide in separate comments.
 #
+# If the slide pane closes or moves out of its window, the presentation ends with one message.
+# If the notes pane does, the presenter says so once and the slides keep stepping. If this
+# terminal moves out of its window with Pop Out Pane, uniterm revokes the run and the presenter
+# ends.
+#
 # The presenter checks the whole deck before it opens a pane. It refuses a slide or its notes over
 # the text viewer's size limit, a control character other than tab and line breaks, and an empty deck.
 
@@ -690,6 +695,16 @@
         (when (interrupted? result) (error result))
         (warn (string "The notes window could not open: " (describe result)))))))
 
+# A pane that popped out of its window, or closed, has an identity that names nothing, and a send to
+# it fails as not found. Each message says so once, since the identity never names a pane again.
+(def- slide-pane-left
+  (string "The slide pane closed or left this window, so the presentation ended. "
+          "Run the presenter again to show the slides."))
+
+(def- notes-pane-left
+  (string "The notes pane closed or left its window, so speaker notes are no longer shown. "
+          "The slides keep stepping."))
+
 (defn- step-loop [reader viewer slides folder notes]
   (var notes-viewer notes)
   (var index 0)
@@ -712,12 +727,21 @@
               (def [sent reason] (protect (show-notes notes-viewer (slides target))))
               (unless sent
                 (when (interrupted? reason) (error reason))
-                (when (= (kind-of reason) :not-found) (set notes-viewer nil))
-                (unless (= (kind-of reason) :not-found)
+
+                (if (= (kind-of reason) :not-found)
+                  (do
+                    (set notes-viewer nil)
+                    (warn notes-pane-left))
                   (warn (string "Speaker notes did not show: " (describe reason)))))))
           (do
             (when (interrupted? result) (error result))
-            (status :error (string "Slide " (+ target 1) " did not show: " (describe result))))))))
+
+            (if (= (kind-of result) :not-found)
+              (do
+                (set running false)
+                (warn slide-pane-left))
+              (status :error
+                      (string "Slide " (+ target 1) " did not show: " (describe result)))))))))
 
   (while running
     (def [ok event] (protect (uniterm/next-command reader poll-millis)))

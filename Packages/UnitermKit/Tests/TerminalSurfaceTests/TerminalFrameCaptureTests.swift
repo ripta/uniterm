@@ -195,6 +195,13 @@ final class TerminalFrameCaptureTests: XCTestCase {
     }
   }
 
+  /// Catches a live terminal surface that stops taking keys or stops drawing once its view moves to
+  /// another window. The shell draws a red screen in the source window and waits for a line. Keys
+  /// that the destination window dispatches reach the shell, and the blue screen it answers with
+  /// is drawn there.
+  ///
+  /// It moves the view by hand between two plain windows. It cannot prove the app's Pop Out Pane,
+  /// which the windows UI tests drive.
   func testLiveSurfaceAcceptsKeysAndDrawsAfterMovingWindows() async throws {
     let script =
       #"printf "\#(Self.red)\#(Self.clear)"; read line; if [ "$line" = go ]; then printf "\#(Self.blue)\#(Self.clear)"; fi; "#

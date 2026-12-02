@@ -20,6 +20,10 @@ final class PaneAreaView: NSView {
   }
 
   private(set) var zoom: Zoom?
+
+  /// True while a zoom began without giving its pane the keyboard. The window hands the keyboard
+  /// over once it is key, with no sheet or palette up. Any focus that gives a pane the keyboard
+  /// clears it.
   private(set) var needsZoomKeyboardFocus = false
   var onZoomChange: (() -> Void)?
 
@@ -317,6 +321,13 @@ final class PaneAreaView: NSView {
 
   // MARK: Zoom
 
+  /// Makes a pane fill the area and hides the rest. Keeping the other applets running is the
+  /// caller's contract, since hiding a view stops nothing.
+  ///
+  /// With `keyboard` false the pane takes the focus mark and not the keyboard. A controller's zoom
+  /// passes false while its window is not key, a sheet is up, or the palette holds the keyboard.
+  /// Giving an applet the keyboard then would pull focus out of whatever holds it now. The window
+  /// gives the zoomed pane the keyboard later, through `needsZoomKeyboardFocus`.
   func beginZoom(_ pane: NodeID, owner: GroupOwner? = nil, keyboard: Bool = true) {
     guard zoom == nil, paneViews[pane] != nil else { return }
 

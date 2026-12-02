@@ -81,6 +81,10 @@ final class WindowsUITests: UnitermUITestCase {
   /// Catches a Pop Out of a window's only pane that ends its shell, or leaves the emptied window
   /// open. The shell keeps its variable in the new window, the old window closes, and the shell's
   /// `exit` closes the new one.
+  ///
+  /// The package tests prove the move and the close with a fake applet. None can prove that a real
+  /// terminal outlives the close of the window it left, since a fake holds no surface or shell for
+  /// the close to take down. Only the launched app shows that.
   func testPopOutOfTheOnlyPaneMovesTheShellAndClosesTheEmptiedWindow() {
     let app = launchApp()
     let original = waitForTerminal(in: app)

@@ -1063,6 +1063,104 @@ final class PresenterExampleTests: XCTestCase {
     XCTAssertTrue(errors[0].text.contains("Slide 2 did not show: refused: the viewer is busy"))
   }
 
+  /// Catches a slide pane that popped out, or closed, leaving the presenter running with nothing to
+  /// show. The pane's old identity names nothing, so every later send fails as not found. The first
+  /// such send ends the presentation with one message that says the slide pane left, and the
+  /// presenter reads no more commands. It never posts an error for each step that follows.
+  func testASlidePaneThatLeftEndsThePresentationWithOneMessage() throws {
+    let rig = Rig()
+    let ok: Reply = .value(.record(["handle": .integer(1)]))
+
+    rig.sends = [ok, .failure(.notFound, "the pane is not open in this launch")]
+    rig.reads = [Self.events(["next-slide", "next-slide", "next-slide"])]
+
+    let outcome = try run(deck: "# One\n\n---\n\n# Two\n\n---\n\n# Three", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# One", "# Two"], "a step went on after the end")
+    XCTAssertEqual(rig.readCalls, 1)
+    XCTAssertEqual(rig.statuses.filter { $0.level == .error }.count, 0, "\(rig.statuses)")
+
+    let warnings = rig.statuses.filter { $0.level == .warning }.map(\.text)
+
+    XCTAssertEqual(warnings.count, 1, "\(rig.statuses)")
+
+    let warning = try XCTUnwrap(warnings.first)
+
+    XCTAssertTrue(warning.contains("slide pane"), warning)
+    XCTAssertTrue(warning.contains("ended"), warning)
+    XCTAssertTrue(outcome.out.contains("The presentation ended"), outcome.out)
+  }
+
+  /// Catches a notes pane that popped out, or closed, dropping the notes with no word to the
+  /// presenter. The first send to it fails as not found. The presenter posts one notice that the
+  /// notes are no longer shown, stops sending to it, and keeps stepping the slides.
+  func testANotesPaneThatLeftPostsOneNoticeAndTheSlidesKeepStepping() throws {
+    let rig = Rig()
+    let ok: Reply = .value(.record(["handle": .integer(1)]))
+
+    rig.placement = .value(.record(["outcome": .string("full-screen")]))
+    rig.sends = [ok, ok, ok, .failure(.notFound, "the pane is not open in this launch"), ok]
+    rig.reads = [Self.events(["next-slide", "next-slide", "stop-presentation"])]
+
+    let deck = """
+      # One
+
+      <!-- notes: first -->
+
+      ---
+
+      # Two
+
+      <!-- notes: second -->
+
+      ---
+
+      # Three
+
+      <!-- notes: third -->
+      """
+    let outcome = try run(deck: deck, rig: rig)
+    let sent = shown(rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(
+      sent.map(\.style), ["slide", nil, "slide", nil, "slide"],
+      "the third slide sent notes to a pane that left")
+    XCTAssertEqual(sent.last?.text, "# Three\n\n<!---->")
+    XCTAssertEqual(rig.statuses.filter { $0.level == .error }.count, 0, "\(rig.statuses)")
+
+    let notices = rig.statuses.filter { $0.text.contains("notes") }
+
+    XCTAssertEqual(notices.count, 1, "\(rig.statuses)")
+
+    let notice = try XCTUnwrap(notices.first)
+
+    XCTAssertEqual(notice.level, .warning)
+    XCTAssertTrue(notice.text.contains("no longer shown"), notice.text)
+    XCTAssertTrue(outcome.out.contains("The presentation ended"), outcome.out)
+  }
+
+  /// Pins what the presenter does when its own terminal pops out. The pop-out revokes the run, and
+  /// the read that waits for a command fails as ended. The presenter ends without an error and
+  /// posts nothing. The run stands revoked, and a rerun starts from the terminal where it is now.
+  func testTheSourceTerminalPoppingOutRevokesTheRunAndEndsThePresenterQuietly() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.events(["next-slide"]),
+      .failure(.ended, "You revoked this program's control of uniterm panes."),
+    ]
+
+    let outcome = try run(deck: "# One\n\n---\n\n# Two", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# One", "# Two"])
+    XCTAssertEqual(rig.readCalls, 2)
+    XCTAssertTrue(rig.statuses.isEmpty, "\(rig.statuses)")
+    XCTAssertTrue(outcome.out.contains("The presentation ended"), outcome.out)
+  }
+
   /// Catches a first slide that fails to send being swallowed. The run ends with an error that
   /// names the cause, and no command is read.
   func testAFirstSlideThatFailsToSendEndsTheRunNamingTheCause() throws {

@@ -97,6 +97,11 @@ public final class WindowSet {
     @MainActor (_ identifier: String, _ panes: PreparedWindowPanes) throws -> MainWindowController
 
   private let makePreparedController: PreparedFactory?
+
+  /// The one window each program run has opened, keyed by the run's connection. An entry names the
+  /// window the run acts from and the window it opened. It outlives the opened window and marks the
+  /// run's one window as used, so a run cannot open a second after the user closes the first.
+  /// `controllerEnded` clears it.
   var presenterWindows: [UInt64: (source: UInt64, opened: UInt64)] = [:]
   var presenterDisplays: @MainActor () -> PresenterDisplays = PresenterDisplays.attached
 
