@@ -807,7 +807,7 @@ public final class ScriptHost {
       return .failure(.refused, unapprovedText(for: connection))
     }
 
-    guard connection.validateBinding(registry: sessionRoots) else {
+    guard bindingHolds(connection) else {
       linkBroken(connection)
 
       // A program that is gone cannot ask. One that still runs is external now, and asks again.
@@ -927,17 +927,42 @@ public final class ScriptHost {
   /// admitted program with no tab, its window. Nil when the root is in no pane the host knows, and
   /// for a program that nobody approved.
   func caller(for connection: ScriptConnection) -> ScriptCaller? {
-    if let root = connection.binding?.root {
-      guard let key = paneRoots.first(where: { $0.value.contains(root) })?.key else { return nil }
+    if let binding = connection.binding {
+      guard let key = paneKey(for: binding) else { return nil }
 
       return ScriptCaller(
         connection: connection.id, window: key.window, pane: NodeID(rawValue: key.pane),
-        root: root)
+        root: binding.root)
     }
 
     guard let state = externalSource(of: connection) else { return nil }
 
     return ScriptCaller(connection: connection.id, source: .external(window: state.window))
+  }
+
+  /// The pane a session root is recorded for. Nil when no pane holds it.
+  func paneKey(of root: ProcessIdentity) -> PaneKey? {
+    paneRoots.first(where: { $0.value.contains(root) })?.key
+  }
+
+  /// The pane a binding acts from. A binding made with a place acts from that pane only, so a root
+  /// that a moved pane reports under another window is not found for it.
+  func paneKey(for binding: ConnectionBinding) -> PaneKey? {
+    guard let place = binding.place else { return paneKey(of: binding.root) }
+
+    return paneRoots[place]?.contains(binding.root) == true ? place : nil
+  }
+
+  /// True while the connection's binding holds: its peer is the process admitted, its root keeps
+  /// the generation it bound under, and the root is still recorded for the pane it bound in.
+  ///
+  /// The pane check makes the answer independent of the order in which a move reports its steps.
+  /// The root and generation alone hold again once the new window records the root.
+  func bindingHolds(_ connection: ScriptConnection) -> Bool {
+    guard connection.validateBinding(registry: sessionRoots) else { return false }
+    guard let binding = connection.binding, binding.place != nil else { return true }
+
+    return paneKey(for: binding) != nil
   }
 
   private func requireCaller(_ connection: ScriptConnection) throws -> ScriptCaller {
@@ -991,8 +1016,7 @@ public final class ScriptHost {
   /// longer the process it admitted, has none.
   public func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? {
     guard !revokedControllers.contains(id), let connection = findConnection(id),
-      !connection.isClosed, let binding = connection.binding,
-      connection.validateBinding(registry: sessionRoots)
+      !connection.isClosed, let binding = connection.binding, bindingHolds(connection)
     else { return nil }
 
     let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
@@ -1093,7 +1117,7 @@ public final class ScriptHost {
       return
     }
 
-    connection.bind(to: root, generation: generation)
+    connection.bind(to: root, generation: generation, place: paneKey(of: root))
     controllersChanged()
   }
 

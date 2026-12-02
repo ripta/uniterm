@@ -791,7 +791,7 @@ final class QuestionsAppletTests: XCTestCase {
   /// submitted. A form that ended earlier is not told again. The tabs stay, so the user can still
   /// read what was asked. The header no longer points at a pane that names another one there. A
   /// requester's next form reuses its tab.
-  func testAMovedPaneEndsItsOpenFormsKeepsItsTabsAndSaysTheAskerIsGone() throws {
+  func testAMovedPaneEndsItsOpenFormsKeepsItsTabsAndSaysTheAskerIsNoLongerHere() throws {
     let (applet, _) = makeApplet()
     var heard: [String: [FormOutcome]] = [:]
 
@@ -813,13 +813,62 @@ final class QuestionsAppletTests: XCTestCase {
     XCTAssertEqual(heard["b"], [.ended], "a form that had ended was told again")
     XCTAssertEqual(applet.openFormCount, 0)
     XCTAssertEqual(applet.requesterKeys, ["b", "a"])
-    XCTAssertEqual(line.stringValue, "Pane 3 closed, so the pane that asked is gone")
+    XCTAssertEqual(line.stringValue, "The pane that asked is no longer in this window")
+    XCTAssertFalse(line.stringValue.contains("closed"), "the pane moved, and a move closes nothing")
+    XCTAssertFalse(line.stringValue.contains("Pane 3"), "the label names a pane of the old window")
 
     let again = applet.open(simple, for: requester("a")) { _ in }
 
     guard case .opened(_, let reused) = again else { return XCTFail("the next form was refused") }
 
     XCTAssertTrue(reused)
+  }
+
+  /// Catches a header that keeps the label of an asker that closed before its Questions pane moved.
+  /// The label names a pane of the old window, and the new window may give that number to another
+  /// pane. The header says only that the asking pane is no longer in the window.
+  func testAMovedPaneDropsTheLabelOfAnAskerThatClosedEarlier() throws {
+    let (applet, _) = makeApplet()
+    let asked = QuestionsRequester(key: "a", name: "Script", askingPane: .open(label: "Pane 3"))
+
+    _ = applet.open(simple, for: asked) { _ in }
+
+    let line = try XCTUnwrap(find("questions-requester-pane", in: applet.view) as? NSTextField)
+
+    applet.askingPaneDidClose(forRequester: "a")
+
+    XCTAssertEqual(line.stringValue, "Pane 3 closed, so the pane that asked is gone")
+
+    applet.didMoveToAnotherWindow()
+
+    XCTAssertEqual(line.stringValue, "The pane that asked is no longer in this window")
+
+    applet.askingPaneDidClose(forRequester: "a")
+
+    XCTAssertEqual(
+      line.stringValue, "The pane that asked is no longer in this window",
+      "a pane that left the window cannot close in it")
+  }
+
+  /// Catches an asker pane that moves into another window and leaves its header saying it is open
+  /// here, or saying it closed. The header says the pane is no longer in the window and names none.
+  /// The form stays open, and a pane that did not move leaves the header alone.
+  func testAnAskerPaneThatMovedLeavesItsFormOpenAndItsHeaderSayingSo() throws {
+    let (applet, _) = makeApplet()
+    let asked = QuestionsRequester(key: "a", name: "Script", askingPane: .open(label: "Pane 3"))
+
+    _ = applet.open(simple, for: asked) { _ in }
+
+    let line = try XCTUnwrap(find("questions-requester-pane", in: applet.view) as? NSTextField)
+
+    applet.askingPaneDidLeave(label: "Pane 4")
+
+    XCTAssertEqual(line.stringValue, "Asked from Pane 3")
+
+    applet.askingPaneDidLeave(label: "Pane 3")
+
+    XCTAssertEqual(line.stringValue, "The pane that asked is no longer in this window")
+    XCTAssertEqual(applet.openFormCount, 1)
   }
 
   /// Catches tab keys that wrap wrongly or select a tab that is not there.

@@ -224,10 +224,11 @@ final class QuestionsPlacementTests: XCTestCase {
     XCTAssertNil(view.askingMark)
   }
 
-  /// Catches the header pointing at a pane that left the window. The asker pops out into a window of
-  /// its own while its form is open. The header says the pane is gone, as it does when the pane
-  /// closes, and the form stays open.
-  func testTheHeaderSaysSoWhenTheAskerPaneMovesToAnotherWindow() throws {
+  /// Catches the header saying the asker closed when it only moved, or naming a pane number that
+  /// the pane's new window may give to another pane. The asker pops out into a window of its own
+  /// while its form is open. The header says the pane is no longer in the window, and the form
+  /// stays open.
+  func testTheHeaderSaysTheAskerLeftWhenItsPaneMovesToAnotherWindow() throws {
     let fixture = makeFixture()
     let (controller, pane) = try fixture.openWindow()
     let asker = NodeID(rawValue: pane.pane)
@@ -239,11 +240,17 @@ final class QuestionsPlacementTests: XCTestCase {
     XCTAssertEqual(fixture.windows.controllers.count, 2)
 
     let found = try questions(in: controller)
-    let expected = "Pane \(asker.rawValue) closed, so the pane that asked is gone"
+    let expected = "The pane that asked is no longer in this window"
 
     XCTAssertTrue(found.applet.hasOpenForm(forRequester: "a"))
     XCTAssertTrue(
       Self.text(in: found.applet.view, contains: expected), "no header says \(expected)")
+    XCTAssertFalse(
+      Self.text(in: found.applet.view, contains: "closed, so the pane that asked is gone"),
+      "a pane that moved never closed")
+    XCTAssertFalse(
+      Self.text(in: found.applet.view, contains: "Pane \(asker.rawValue)"),
+      "the header names a pane number that retires with the move")
   }
 
   /// Catches a Questions pane that moves with its forms open. Each asker would wait on a pane it

@@ -2157,15 +2157,19 @@ static const JanetReg uniterm_cfuns[] = {
      "with every link resolved. It is the folder the text viewer may show images and PDF pages "
      "from, once you approve the run. Any run with no input file gets an error."},
     {"list-windows", cfun_list_windows,
-     "(uniterm/list-windows)\n\nReturns the script's own window as an array of one "
-     "{:window-id id :pane-id id :control mode}, with :title and :key when its pane is "
-     "remote-controlled. A script outside any pane gets an error."},
+     "(uniterm/list-windows)\n\nReturns the script's own window, then the window the script "
+     "opened, as an array. The own window is {:window-id id :pane-id id :control mode}, with "
+     ":title, :key, and :zoom when its pane is remote-controlled. The opened window is "
+     "{:window-id id :opened true}, with :title and :zoom under the same rule. A :zoom is there "
+     "only while a pane of that window is zoomed. It is {:window-id id :pane-id id :origin "
+     "origin}, where the origin is user, this-run, or another-controller. A script outside any "
+     "pane gets an error."},
     {"list-panes", cfun_list_panes,
      "(uniterm/list-panes window-id)\n\nReturns the panes the script may control in its own "
-     "window as an array of structs with :window-id, :pane-id, :applet, :control, :owner, :title, "
-     ":focused, :tabs, and :directory when the applet reports one. Each tab is a struct of "
-     ":window-id, :pane-id, :tab-id, :title, :owner, and :selected. Returns nil for any other "
-     "window."},
+     "window, or in the window it opened, as an array of structs with :window-id, :pane-id, "
+     ":applet, :control, :owner, :title, :focused, :tabs, and :directory when the applet reports "
+     "one. Each tab is a struct of :window-id, :pane-id, :tab-id, :title, :owner, and :selected. "
+     "Returns nil for any other window."},
     {"find-tabs", cfun_find_tabs,
      "(uniterm/find-tabs &opt query)\n\nReturns the tabs the script may act on, as an array of "
      "structs with :window-id, :pane-id, :tab-id, :applet, :title, :owner, and :selected. The "
@@ -2216,8 +2220,20 @@ static const JanetReg uniterm_cfuns[] = {
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
      ":failed, or :reply-lost when the command ran and its reply could not reach the script. A "
      "place that is not open and a place the script may not reach fail the same way."},
-    {"open-window", cfun_open_window, "(uniterm/open-window layout) Opens one presenter window."},
-    {"place-window", cfun_place_window, "(uniterm/place-window) Places the source window."},
+    {"open-window", cfun_open_window,
+     "(uniterm/open-window layout)\n\nOpens one window on the primary display, holding the new "
+     "panes the layout names, and returns {:outcome outcome :window-id id :panes [...]}, with one "
+     "struct of :window-id, :pane-id, and :tab-id for each pane. The outcome is full-screen or "
+     "shared-spaces. With mirrored-displays, one-display, or no-audience-display as the outcome, "
+     "nothing opens and the reply holds only :outcome. A run opens one window, and a second call "
+     "is refused even after the user closes the first. A failure raises a struct of :kind and "
+     ":message."},
+    {"place-window", cfun_place_window,
+     "(uniterm/place-window)\n\nMoves the script's own window to the audience display, and "
+     "returns {:outcome outcome}. The outcome is full-screen, when the window also enters full "
+     "screen, or shared-spaces. With mirrored-displays, one-display, or no-audience-display as "
+     "the outcome, the window stays where it is. A failure raises a struct of :kind and "
+     ":message, and says when the window moved before it failed."},
     {"request-layout", cfun_request_layout,
      "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
      "from a pane the script may control, and returns {:window-id id :panes [...]} with one "

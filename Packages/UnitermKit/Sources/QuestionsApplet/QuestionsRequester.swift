@@ -17,6 +17,11 @@ public struct QuestionsRequester: Equatable, Sendable {
     /// The pane closed. Its label stays, since IDs are never reused, and the chrome says that the
     /// pane is gone. It never points at another pane.
     case gone(label: String)
+
+    /// The pane is open in another window, or the form moved to one. The chrome says the pane is
+    /// no longer here and names none, since the label belongs to the window the pane left and the
+    /// window it entered may give that number to another pane. Nothing closed.
+    case left
   }
 
   public let key: String
@@ -35,6 +40,7 @@ public struct QuestionsRequester: Equatable, Sendable {
     case .none: return nil
     case .open(let label): return "Asked from \(label)"
     case .gone(let label): return "\(label) closed, so the pane that asked is gone"
+    case .left: return "The pane that asked is no longer in this window"
     }
   }
 }

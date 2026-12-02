@@ -8,9 +8,21 @@ public struct ConnectionBinding: Sendable, Equatable {
   public let root: ProcessIdentity
   public let generation: UInt64
 
+  /// The pane the root was recorded for when the connection bound. Nil for a root no pane holds.
+  ///
+  /// A pane that moves to another window reports the same root and generation again under its new
+  /// window. A binding that named only those would hold there too. The place keeps it with the
+  /// pane it acted from.
+  let place: ScriptHost.PaneKey?
+
   public init(root: ProcessIdentity, generation: UInt64) {
+    self.init(root: root, generation: generation, place: nil)
+  }
+
+  init(root: ProcessIdentity, generation: UInt64, place: ScriptHost.PaneKey?) {
     self.root = root
     self.generation = generation
+    self.place = place
   }
 }
 
@@ -80,11 +92,11 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
   /// True when the connection is bound to a validated session root.
   public var isBound: Bool { binding != nil }
 
-  /// Lets the connection act for the session `root` started, while that root keeps `generation`.
-  /// Each call checks the binding again before it runs.
+  /// Lets the connection act for the session `root` started, while that root keeps `generation` and
+  /// stays recorded for `place`. Each call checks the binding again before it runs.
   @MainActor
-  func bind(to root: ProcessIdentity, generation: UInt64) {
-    binding = ConnectionBinding(root: root, generation: generation)
+  func bind(to root: ProcessIdentity, generation: UInt64, place: ScriptHost.PaneKey? = nil) {
+    binding = ConnectionBinding(root: root, generation: generation, place: place)
   }
 
   /// Takes the connection's binding away, so its calls are refused again.

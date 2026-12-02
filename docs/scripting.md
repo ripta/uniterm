@@ -32,7 +32,8 @@ A call names its target. A call with no target, or one that names an old numeric
 - A call on an applet with tabs takes a tab identity. This holds for `send-command` and `send`. A pane identity is
   refused for such an applet, and the refusal says to name a tab.
 - A call on an applet with one tab takes the pane identity or the tab identity.
-- `list-panes` takes a window identity.
+- `list-panes` takes a window identity, which is the program's own window or the one it opened.
+- `zoom-pane` and `unzoom-pane` take a pane identity.
 - A call that acts on no pane, such as `post-status` and the clipboard calls, names no target.
 
 A call that names a place that is not open gets the same error as one that names a place the program may not reach. The
@@ -93,6 +94,33 @@ identities, then names them.
 
 `list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner.
 
+`list-windows` answers the program's own window first. Its record is `{:window-id :pane-id :control}`, with `:title`,
+`:key`, and `:zoom` added while the program's pane is remote-controlled. A program whose pane is disconnected sees its
+binding and nothing more, so it gets no title and no zoom. When the program has opened a window with `open-window`, a
+second record follows. It is `{:window-id :opened true}`, with `:title` and `:zoom` under the same rule. A `:zoom` is
+present only while a pane of that window is zoomed. It is `{:window-id :pane-id :origin}`, and the origin is `user`,
+`this-run`, or `another-controller`.
+
+## Zoom and Windows
+
+A program that holds `:pane-zoom` can zoom a pane it controls. A program that holds `:window-open` can open one window.
+A program that holds `:window-placement` can place its own window.
+
+- `zoom-pane` zooms a remote-controlled member of the program's group, in the program's window or the one it opened. It
+  never zooms the program's own pane. It answers `{:outcome ...}`, where the outcome is `zoomed`, `already-zoomed`, or
+  `not-a-member`. The first two carry a `:zoom` record. A window holds one zoom, so a second call answers
+  `already-zoomed`. The user ends any zoom with Zoom Pane, a split, a close, or a move of focus to another pane.
+- `unzoom-pane` ends a zoom. The outcome is `unzoomed`, `not-zoomed`, or `not-a-member`.
+- `open-window` opens one window on the primary display, holding the new panes its layout names. It answers
+  `{:outcome ... :window-id ... :panes [...]}`. A program opens one window, and a second call is refused after the user
+  closes the first.
+- `place-window` moves the program's own window to the audience display. It answers `{:outcome ...}`.
+- Both window calls need exactly two separate displays. The outcome is `full-screen` when each display has its own
+  Space, and `shared-spaces` when they share one. With `mirrored-displays`, `one-display`, or `no-audience-display`, the
+  call changes nothing, and `open-window` opens nothing.
+- A pane the user pops out into a window of its own leaves its group, and the identities that named it name nothing.
+  Every controller acting from it is revoked. A call that names such an identity fails as not found.
+
 ## Layouts
 
 A layout names a pane that is already open by `{:pane-id "..."}`. The keys `:pane` and `:window` are retired in a layout
@@ -120,8 +148,12 @@ first `layout`.
 
 | Function             | Takes                                 | Answers                                          |
 | -------------------- | ------------------------------------- | ------------------------------------------------ |
-| `list-windows`       | Nothing                               | The program's own window, with its pane identity |
+| `list-windows`       | Nothing                               | The program's own window, with its pane identity, then the window it opened |
 | `list-panes`         | A window identity                     | The panes it may address                         |
+| `zoom-pane`          | A pane identity                       | The outcome, and the zoom                        |
+| `unzoom-pane`        | A pane identity                       | The outcome                                      |
+| `open-window`        | A layout                              | The outcome, and the new window with its panes   |
+| `place-window`       | Nothing                               | The outcome                                      |
 | `find-tabs`          | An optional query                     | Tab results                                      |
 | `find-panes`         | An optional query                     | Pane results                                     |
 | `open-pane`          | A kind, and a pane identity or `:own-window` | The new pane and its first tab           |
@@ -240,9 +272,12 @@ swaps the PDF for Markdown, as it does after the user's own swap, since a key is
 `(uniterm/command-events)` returns a reader that starts from now, so make it before the user can invoke anything. It
 holds its own cursor, so two readers never take each other's events.
 
-- `(uniterm/next-command reader &opt timeout)` returns the next event as `{:name :next-slide :pane id :input :palette}`,
-  or nil when the timeout passes. `:input` is `:palette`, or the canonical spelling of the key that triggered it, such
-  as `:right` or `:cmd-shift-g`. The timeout is in milliseconds. With none, it waits for an event.
+- `(uniterm/next-command reader &opt timeout)` returns the next event as
+  `{:name :next-slide :pane id :window id :input :palette}`, or nil when the timeout passes. `:window` is the identity of
+  the window the user invoked the command in. A command from a key or the palette of a second window names that window,
+  so a program that opened one can tell which window the user was in. `:input` is `:palette`, or the canonical spelling
+  of the key that triggered it, such as `:right` or `:cmd-shift-g`. The timeout is in milliseconds. With none, it waits
+  for an event.
 - `(uniterm/each-command reader handlers &opt stop)` calls the handler for each event until it stops. The handlers are a
   struct from a command name to a function of the event. An event with no handler is skipped. A handler key that names
   no declared command raises `:bad-argument` before anything is read. The loop stops after a handler returns `:stop`,
@@ -310,13 +345,23 @@ holds its own cursor, so two readers never take each other's events.
 ## A Sample Controller
 
 `examples/presenter/presenter.janet` is a presenter for a Markdown deck. It is a declared script file that uses the
-input file, pane control, and commands, and it shows each slide in a text viewer beside its terminal. The app does not
-bundle it. Run it with `uniterm run examples/presenter/presenter.janet examples/presenter/deck.md`.
+input file, pane control, pane zoom, window opening, window placement, and commands. It shows each slide in a text viewer
+beside its terminal. The app does not bundle it. Run it with
+`uniterm run examples/presenter/presenter.janet examples/presenter/deck.md`.
 
 - Enable remote control on the terminal first, with File, Enable Remote Control. The presenter opens its slide pane from
   that terminal. Once the first slide shows, the terminal may be disconnected again.
 - The slide pane takes focus. Right, Down, Page Down, and Space step forward. Left, Up, and Page Up step back. The
-  palette has Next Slide, Previous Slide, and Stop Presentation.
+  palette has Next Slide, Previous Slide, Zoom Slide, and Stop Presentation.
+- Zoom Slide, bound to Z, makes the slide pane fill its window, and the same command ends the zoom. A zoom the user or
+  another program started is the user's to end with Zoom Pane.
+- With exactly two separate displays, the presenter moves its own window to the audience display with `place-window`.
+  When the deck has speaker notes, it opens a notes window on the primary display with `open-window` and shows each
+  slide's notes there. With one display, mirrored displays, or no clear audience display, the presenter opens no notes
+  window and says why when the deck has notes.
+- If the slide pane closes or moves out of its window, the presentation ends with one message. If the notes pane does,
+  the presenter says so once and the slides keep stepping. If the terminal that runs the presenter moves out of its
+  window, uniterm revokes the run and the presenter ends.
 - A line of exactly `---` after a blank line ends a slide. The file's header explains the rest of the deck format.
 - Images load only from inside the deck's folder.
 

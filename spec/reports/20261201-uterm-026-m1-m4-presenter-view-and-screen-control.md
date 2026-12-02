@@ -76,3 +76,31 @@ Best guesses for review:
 - A move ends every grant rather than re-keying it. ADR-14 P2 and P10 rest this.
 
 Left to the user: popping out a rendered Markdown viewer through the menu. A sibling test in the same file uses helper message type 22 as an unknown value and will go stale when type 22 is added. It passes today and is not filed.
+
+M4 commit subject: Pop out a pane into a window of its own
+
+## Row review
+
+A holistic code review and an ADR review covered the whole row, from the run base to the M4 commit.
+
+The ADR review found no conflict. It asked for two record fixes. The ADR-14 P15 reading behind controller zoom and window placement was recorded only in this report. It is now a Decision Log entry: each power is bounded by its targets. The entry "a move of a pane carries no authority with it" cited ADR-14 P3 and P10. It now cites P2, P7, and P11.
+
+The code review found these, and all were fixed with tests that failed first where a defect existed:
+
+- A moved Questions header said the asking pane "closed" when it only moved. It now says the pane that asked is no longer in this window.
+- No test observed the window reference that a command event carries. The windowless forms of the call are removed, so dropping the window is a compile error.
+- A script connection could keep acting for a pane after the pane moved, if the move's steps ran in another order. A connection's binding now names the pane it was made in. A real-host test and a real-window test pin it. One existing form test now expects a refusal rather than an ended wait, since the caller no longer acts for that pane.
+- A disconnected caller saw the opened window's title and zoom in `list-windows`. It now sees only its binding, as for the source window.
+- The presenter printed an error on every step after its slide pane popped out, and dropped notes silently after its notes pane popped out. It now ends with one message in the first case, and posts one notice and keeps stepping in the second. A popped-out source terminal is revoked, as built.
+- Popping out a zoomed pane already ended the zoom. Tests now pin it for a user zoom and a controller zoom.
+- The scripting docs and Janet docstrings for `list-windows`, `list-panes`, `open-window`, and `place-window` were stale or thin, and `docs/scripting.md` lacked the new calls, the event's window field, and the presenter's notes and permissions. All were updated.
+- The test cited for "no script call names a window command" proved little. A sweep that sends every registered window command through the shared dispatch replaces it. The As built claim now rests on what pins it.
+- The Decision Log is back in date order, and the M3 spike tests and several doc comments gained their reasons.
+
+The changes reach script authority, so the round ran the full suites. The full package suite passed 5027 tests, and the full UI suite passed 303. The scoped runs, formatting, lint, `make check`, and the proposal check also passed. The `DebuggerTests` flake did not recur. New decoder-helper crash reports come from tests that make the helper abort on purpose. One xctest crash report at 01:54 came from a fail-before run of a draft test, and the final test has no such index.
+
+The reviewer asked whether DONE fits M1, M2, and M4 while their bullets hold checks only the user can run. The work-queue rule settles it: such checks move into a milestone of their own by amendment. The next round does that.
+
+## Independent review of M1–M3
+
+The user asked for this review. A different harness implemented M1 through M3. A fresh reviewer read only their committed range, unanchored on earlier reviews. It found no confirmed correctness or security defect in that code. It found weak proof: missing tests for controller unzoom, for the consent gate on the three new screen powers, for slide-mode note stripping, and for the paths that end zoom. Several presenter tests would pass with the behavior broken. It also flagged a fit check that a fresh window skips, and a presenter UI test that depends on the display arrangement. Those two need a trace. A doc comment on the wrong overload was fixed in the row review round, since it touched the same protocol. The rest goes to the next round.

@@ -44,14 +44,13 @@ public protocol ControllerAuthority: AnyObject {
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand]
 
   /// Records that the user invoked a command of the connection's run from `pane`, an identity the
-  /// window names the pane by. It records nothing and returns false when the run no longer stands
-  /// or never declared the command.
+  /// window names the pane by, in `window`, an identity the set names the window by. It records
+  /// nothing and returns false when the run no longer stands or never declared the command.
+  ///
+  /// No overload leaves the window out, and the window is not optional, so a conformer cannot take
+  /// the call and drop the window by forwarding to a shorter one.
   func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, input: CommandInput
-  ) -> Bool
-
-  func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, window: String?, input: CommandInput
+    connection: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool
 
   /// Whether this is the first time in the connection's run that a press of `key` lost to another
@@ -70,14 +69,8 @@ extension ControllerAuthority {
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { [] }
 
   func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, input: CommandInput
+    connection: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool { false }
-
-  func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, window: String?, input: CommandInput
-  ) -> Bool {
-    recordCommandEvent(connection: connection, command: command, pane: pane, input: input)
-  }
 
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool { true }
 

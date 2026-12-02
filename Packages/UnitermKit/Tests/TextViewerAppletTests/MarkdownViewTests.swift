@@ -18,6 +18,12 @@ final class MarkdownViewTests: XCTestCase {
 
   // MARK: Rendering
 
+  /// Catches a rendered Markdown page that reloads, loses its document, or ignores keys once its
+  /// view moves to another window. The page keeps its document without a new render, and a Return
+  /// that the destination window dispatches opens the focused disclosure.
+  ///
+  /// This is the only automated proof of a Markdown move. The windows UI tests drive a terminal
+  /// pane, so popping out a rendered Markdown viewer through the menu stays a check for the user.
   func testLivePageKeepsItsDocumentAndAcceptsKeysAfterMovingWindows() async throws {
     let rig = try await MarkdownRig.make()
     defer { rig.close() }

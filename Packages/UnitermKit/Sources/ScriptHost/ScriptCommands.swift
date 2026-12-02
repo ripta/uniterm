@@ -28,7 +28,9 @@ public struct CommandEvent: Equatable, Sendable {
   public let pane: String
 
   public let input: String
-  public let window: String?
+
+  /// The identity of the window the command was invoked in.
+  public let window: String
 }
 
 /// The commands one run declared and the events their invocations made.
@@ -69,7 +71,7 @@ struct RunCommands {
 
   var newestCursor: UInt64 { cursor(recorded) }
 
-  mutating func append(name: String, pane: String, input: String, window: String? = nil) {
+  mutating func append(name: String, pane: String, input: String, window: String) {
     guard recorded < UInt64(UInt32.max) else { return }
 
     recorded += 1
@@ -172,18 +174,14 @@ extension ScriptHost {
     return commandRuns[connection]?.commands ?? []
   }
 
-  /// Records that the user invoked a command of a live run. Nothing is recorded, and false comes
-  /// back, when the run ended, lost the power, or never declared the command. A read that waits
-  /// is answered. Recording never waits on the controller.
+  /// Records that the user invoked a command of a live run, in the window `window` names. Nothing
+  /// is recorded, and false comes back, when the run ended, lost the power, or never declared the
+  /// command. A read that waits is answered. Recording never waits on the controller.
+  ///
+  /// The window is required, so a caller cannot leave out the one place the event came from.
   @discardableResult
   public func recordCommandEvent(
-    connection id: UInt64, command: String, pane: String, input: CommandInput
-  ) -> Bool {
-    recordCommandEvent(connection: id, command: command, pane: pane, window: nil, input: input)
-  }
-
-  public func recordCommandEvent(
-    connection id: UInt64, command: String, pane: String, window: String?, input: CommandInput
+    connection id: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool {
     guard let run = liveRun(id), CommandDeclarers.current.holdsPower(run.standing),
       var commands = commandRuns[id], commands.commands.contains(where: { $0.name == command })
@@ -303,11 +301,10 @@ extension ScriptHost {
     let value = ScriptValue.record([
       "events": .array(
         events.map {
-          var fields: [String: ScriptValue] = [
+          .record([
             "name": .string($0.name), "pane": .string($0.pane), "input": .string($0.input),
-          ]
-          fields["window"] = $0.window.map(ScriptValue.string)
-          return .record(fields)
+            "window": .string($0.window),
+          ])
         }),
       "cursor": .integer(cursor),
       "dropped": .integer(dropped),

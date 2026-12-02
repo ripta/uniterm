@@ -207,7 +207,8 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   /// The caller's source window, followed by any window the live run opened. A disconnected
-  /// source record carries only the binding's window, pane, and control.
+  /// caller sees only its binding. Its source record carries only the window, pane, and control,
+  /// and its opened record carries only the window and the opened mark, with no title or zoom.
   public func listWindows(caller: ScriptCaller) throws -> ScriptValue {
     let controller = try window(of: caller)
 
@@ -238,10 +239,14 @@ public final class WindowScripting: ScriptWindowAPI {
     {
       var openedFields: [String: ScriptValue] = [
         "window-id": .string(identities.window(record.opened)),
-        "title": .string(Self.reported(opened.window?.title ?? "")),
         "opened": .bool(true),
       ]
-      openedFields["zoom"] = zoomReport(in: opened, for: caller)
+
+      if access == .remoteControlled {
+        openedFields["title"] = .string(Self.reported(opened.window?.title ?? ""))
+        openedFields["zoom"] = zoomReport(in: opened, for: caller)
+      }
+
       records.append(.record(openedFields))
     }
 

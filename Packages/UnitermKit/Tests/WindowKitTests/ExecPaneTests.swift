@@ -674,11 +674,16 @@ final class ExecPaneTests: XCTestCase {
     XCTAssertEqual(destination.control(of: pane).access, .disconnected)
   }
 
-  /// Catches a script or driver command that reaches a window command. Pop Out Pane is the user's
-  /// alone. A command goes to the applet's own schema, which names none of uniterm's window
-  /// commands, under any applet type or spelling. Remote callers and drivers meet in that one
-  /// dispatch. The control call shows the pane takes commands, so each refusal comes from the name.
-  func testNoCommandFromAScriptOrADriverCanPopAPaneOut() async throws {
+  /// Catches a script or driver command that reaches a window command. The user's commands, Pop
+  /// Out Pane among them, are theirs alone. A command goes to the applet's own schema, the only
+  /// door a remote caller or a driver has to a pane, and that schema names none of uniterm's window
+  /// commands. The test sends every registered window command, under its full ID and its short
+  /// name, through the dispatch that remote callers and drivers share. The control call shows the
+  /// pane takes commands, so each refusal must say the applet has no such command.
+  ///
+  /// It cannot prove that no other route reaches a window command. The wire call table test lists
+  /// each script call by name, so a call added for that purpose changes a line a reviewer sees.
+  func testNoCommandFromAScriptOrADriverNamesAWindowCommand() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
 
@@ -688,15 +693,19 @@ final class ExecPaneTests: XCTestCase {
 
     _ = try await fixture.command(controller, pane, "status")
 
-    for (type, name) in [
-      (SlidesFixture.typeID, "uniterm.pop-out-pane"), (SlidesFixture.typeID, "pop-out-pane"),
-      ("uniterm", "uniterm.pop-out-pane"), ("uniterm", "pop-out-pane"),
-    ] {
-      do {
-        _ = try await fixture.command(controller, pane, name, type: type)
-        XCTFail("\(type) \(name) was taken")
-      } catch let error as ScriptCallError {
-        XCTAssertTrue([.badArgument, .unsupported].contains(error.kind), "\(type) \(name)")
+    let windowCommands = CommandRegistry().commands.map(\.id.rawValue)
+
+    XCTAssertTrue(windowCommands.contains(CommandID.popOutPane.rawValue))
+
+    for id in windowCommands {
+      for name in [id, id.replacingOccurrences(of: "uniterm.", with: "")] {
+        do {
+          _ = try await fixture.command(controller, pane, name)
+          XCTFail("\(name) was taken")
+        } catch let error as ScriptCallError {
+          XCTAssertEqual(error.kind, .badArgument, name)
+          XCTAssertTrue(error.text.contains("has no command"), "\(name): \(error.text)")
+        }
       }
     }
 
