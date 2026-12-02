@@ -22,11 +22,15 @@ private struct Fit {
 extension RemoteRig {
   /// Sends `text` with the slide style and waits until the page has rendered it.
   @discardableResult
-  func showSlide(_ text: String, file: StaticString = #filePath, line: UInt = #line) async -> Int? {
+  func showSlide(
+    _ text: String, base: String? = nil, file: StaticString = #filePath, line: UInt = #line
+  ) async -> Int? {
+    var arguments: [String: JSONValue] = ["text": .string(text), "style": .string("slide")]
+
+    if let base { arguments["base-folder"] = .string(base) }
+
     guard
-      let handle = await handle(
-        send("show-markdown", .object(["text": .string(text), "style": .string("slide")])),
-        file: file, line: line)
+      let handle = await handle(send("show-markdown", .object(arguments)), file: file, line: line)
     else { return nil }
 
     let state = await state(handle, file: file, line: line)

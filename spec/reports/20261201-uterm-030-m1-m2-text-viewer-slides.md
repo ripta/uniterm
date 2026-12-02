@@ -62,3 +62,79 @@ These are in the Decision Log.
   fit at the last size. It now waits on the fit's own recorded width.
 - `adr-impact` found no conflicts. Its ADVISORY on the proposed ADR-18 is that an older build would read a slide's
   undo part as a document. The undo part lives within one launch, so the clash is unlikely.
+
+## UTERM-030 M2: slide images
+
+Commit: "Load a slide's images from the run's granted folder".
+
+A slide may name a `base-folder` inside the run's granted input folder. A new `grantedFolder` schema type lets
+dispatch hand the viewer an `ImageFolderGrant` that can only read images. It checks the run's liveness before each
+read and again before it serves. Reads go through a new entry into UTERM-015's folder-confined `ScopedOpen` walk:
+
+- The walk starts at the grant's canonical folder.
+- `..` and links never leave the grant.
+- The protected check runs before any lookup.
+
+WebKit's sandboxed content process decodes the images. A failed image renders exactly like a missing one.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`, and `proposals.py check` pass. `proposals.py freeze` shows nothing from
+  this work.
+- The full `caffeinate -dimsu make test-package` passed before the review fixes, with 4950 tests in 732 s, and after
+  them, in 792 s.
+- The implementer mutation-checked these tests:
+  - Removing eager loading, the alt-text cleanup, or the grant's second liveness check fails its test.
+  - Strong captures in the window's authority closure fail the deinit test.
+  - Removing `O_NOFOLLOW` fails the swap test.
+  - Removing the read limits fails both bound tests.
+- The full `caffeinate -dimsu make test-app` ran on the tree before the review fixes. It had 1 failure:
+  `ControllerConsentUITests.testAnUnsafeReviewOffersThreeChoicesAndNoTrust`, where the Window menu never opened. This
+  is a logged flake. After the fixes, `ControllerConsentUITests` passed 11 of 11, and the two slide-image UI tests
+  passed.
+- Screenshot viewed. The image from the granted folder shows. The image outside the grant shows its alt text.
+
+### Best guesses from the implementer
+
+These are in the Decision Log.
+
+1. The wire name is `base-folder`, with a new `grantedFolder` schema type. The authority object is named
+   `ImageFolderGrant`, because "capability" already means a build feature. As built records the mapping.
+2. Refusal codes:
+   - no input folder, a folder outside the grant, and a protected base folder are `refused`;
+   - a path that is not plain is `bad-argument`;
+   - a base folder without `style: slide` is `bad-argument`, because the argument would otherwise be silently
+     ignored. That refusal is a new check, tagged `addition`.
+3. A protected place below a valid base folder shows alt text.
+4. The image height bound is `calc(var(--um-slide-scale,1) * 70vh)`.
+5. Read bounds: at most 4 concurrent image reads per slide, and at most 64 MiB served per slide. Images past the
+   budget show as missing.
+6. UTERM-004 is frozen, so it took a supersession marker on its M3 check and a Decision Log entry, not a new section.
+
+### Awaiting the user's ruling
+
+A controller that holds both `pane-capture` and pane control can show any image file inside the granted folder in a
+slide, then capture the pane. It reads those images' contents without declaring a path read. That combines two powers
+the user approved. Narrowing image reads to the base folder was weighed and not built. The Decision Log entry is
+marked for the user's ruling.
+
+### Review findings
+
+- Fixed, traced: the root open followed a grant folder swapped for a link between the `realpath` check and the open.
+  `F_GETPATH` stopped any read, but the walk probed outside. The root now opens with `O_NOFOLLOW`. A test swaps the
+  folder in that window and fails without the fix.
+- Fixed, traced: eager loading removed WebKit's lazy-load throttle, so a slide could start hundreds of reads of up to
+  16 MiB each. The read cap and the byte budget above bound it.
+- Fixed: the stated reason for the base-folder-needs-slide refusal was wrong.
+- Fixed: a doc clause described something an input-folder grant cannot do.
+- Fixed: the real-viewer window test now says why it cannot be cheaper.
+- Fixed in the milestone: a retain cycle through the window's authority closure would have leaked a closed pane's
+  applet while a slide grant was held. A deinit test covers it.
+- `adr-impact` found no conflict. One optional note: ADR-10 covers only helpers uniterm starts, and image decoding
+  here is WebKit's content process.
+
+### Observed, not filed
+
+The screenshots show "Pending request: … waits for review" in the status bar after the review was answered. The
+message model keeps the newest message until it is replaced. It was not checked whether a message saying a request
+waits should clear once the request is answered.

@@ -78,6 +78,13 @@ final class RemoteRig {
   /// of a command's effect see the answers they check. The redaction tests narrow it.
   var access = ReadAccess(scope: try? ReadScope(directories: ["/"]))
 
+  /// The input folder the caller's run holds, or nil when it holds none. A test changes it to end
+  /// the grant while a slide's images are read.
+  var inputFolder: AppletInputFolder?
+
+  /// False once the caller's authority over the pane has ended, as when its run is revoked.
+  var live = true
+
   init(
     applet: TextViewerApplet = Harness.applet(), size: NSSize = NSSize(width: 800, height: 500)
   ) {
@@ -110,8 +117,12 @@ final class RemoteRig {
       arguments: arguments)
 
     dispatcher.submit(
-      submission, to: applet, authority: { nil },
+      submission, to: applet,
+      authority: { [weak self] in
+        self?.live == false ? AppletCommandError(.refused, "the grant ended") : nil
+      },
       reads: CommandReads(access: { [weak self] in self?.access ?? .none }),
+      caller: { [weak self] in CommandCaller(identity: nil, inputFolder: self?.inputFolder) },
       reply: { result in
         box.result = result
         box.onReply?()

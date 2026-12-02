@@ -31,12 +31,29 @@ import SourceAccess
           arguments: AppletObjectSchema(["path": .init(.path(maxBytes: 1024))]),
           example: .object(["path": .string("/Users/me/notes")]), mayWait: true),
         AppletMessageSchema(
+          name: "show-images",
+          summary: "Keeps a read of the images below a base folder in the run's input folder.",
+          arguments: AppletObjectSchema([
+            "base": .init(.grantedFolder(maxBytes: 1024)),
+            "note": .init(.string(maxBytes: 64), required: false),
+          ]),
+          example: .object(["base": .string("/Users/me/talk")])),
+        AppletMessageSchema(
+          name: "show-note", summary: "Declares no granted folder, so it never holds one.",
+          arguments: AppletObjectSchema(["note": .init(.string(maxBytes: 64), required: false)])),
+        AppletMessageSchema(
           name: "seen", summary: "Answers with what the last command carried."),
       ],
       events: [])
 
     /// The arguments the last command carried, which never hold a path.
     public private(set) var lastArguments: [String: JSONValue] = [:]
+
+    /// The read of images the last command that declares a granted folder was handed, if any.
+    public private(set) var imageFolder: ImageFolderGrant?
+
+    /// What the last command carried in `imageFolder`, whether or not its schema declares one.
+    public private(set) var lastCommandHeldGrant = false
 
     /// The path the pane shows, which a test sets to stand for a source the user opened.
     public var userFileSource: String?
@@ -51,8 +68,17 @@ import SourceAccess
       -> AppletCommandReply
     {
       lastArguments = command.arguments
+      lastCommandHeldGrant = command.imageFolder != nil
 
       switch command.name {
+      case "show-images":
+        imageFolder = command.imageFolder
+
+        return .immediate(.object([:]))
+
+      case "show-note":
+        return .immediate(.object([:]))
+
       case "read-file":
         guard let opened = command.opened["path"] else {
           throw AppletCommandError(.failed, "the host opened no file")

@@ -202,7 +202,9 @@ html.um-slide li + li {
 }
 
 html.um-slide img {
-  max-height: 60vh;
+  max-height: calc(var(--um-slide-scale, 1) * 70vh);
+  max-width: 100%;
+  height: auto;
   object-fit: contain;
 }
 

@@ -29,6 +29,14 @@ public struct TextViewerLimits: Equatable, Sendable {
   /// The most bytes served for one image a Markdown document names.
   public var maxMarkdownImageBytes = 16 << 20
 
+  /// The most image reads one slide runs at once. A slide loads every image it names at once, and
+  /// each read holds up to `maxMarkdownImageBytes`, so the rest wait their turn.
+  public var maxConcurrentSlideImageReads = 4
+
+  /// The most image bytes one slide is served in all. A slide of 12 KiB can name hundreds of
+  /// images, and an image past the budget shows as a missing one.
+  public var maxSlideImageBytes = 64 << 20
+
   /// The most characters, in UTF-16 units, a decoded document may hold.
   public var maxDecodedLength = 4_000_000
 

@@ -75,6 +75,17 @@ public struct PathComparison: Sendable, Equatable {
     return true
   }
 
+  /// The names of `path` below `folder`, in the spelling `path` uses, or nil when either is not a
+  /// plain absolute path or `path` is not inside `folder`. The folder itself gives an empty list.
+  /// The check is lexical and reads no disk.
+  public func relativePart(of path: String, inside folder: String) -> [String]? {
+    guard let target = Self.plainComponents(of: path),
+      let holder = Self.plainComponents(of: folder), isInside(target, holder)
+    else { return nil }
+
+    return Array(target[holder.count...])
+  }
+
   /// The names of a plain absolute path, or nil when the path is not one. A plain path is
   /// absolute and has no empty, `.`, or `..` component, no trailing slash, and no control
   /// character.

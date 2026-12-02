@@ -15,6 +15,15 @@ public indirect enum AppletValueSchema: Sendable, Equatable {
   /// outside its scope, is refused before the applet runs.
   case path(maxBytes: Int)
 
+  /// An absolute path of at most `maxBytes` UTF-8 bytes that must lie inside the input file's folder
+  /// the caller's run holds. Dispatch checks it by name only and opens nothing. The applet gets an
+  /// `ImageFolderGrant` in `ValidatedAppletCommand.imageFolder`, never the path, and the argument
+  /// itself reads as null.
+  ///
+  /// It is allowed only as a top-level field of a command, and a command declares at most one. A
+  /// caller whose run holds no input folder is refused before the applet runs.
+  case grantedFolder(maxBytes: Int)
+
   /// A whole number from `minimum` to `maximum`, both included.
   case integer(minimum: Int, maximum: Int)
 
@@ -112,6 +121,10 @@ public struct AppletMessageSchema: Sendable, Equatable {
     precondition(permission != nil || alternatePermissions.isEmpty, "alternates need a primary")
 
     precondition(minor >= 0, "a message cannot be added before minor 0")
+
+    precondition(
+      arguments.grantedFolderFieldCount <= 1 && !arguments.hasNestedGrantedFolder,
+      "a granted folder is one top-level field of a command")
 
     self.name = name
     self.summary = summary
@@ -292,7 +305,8 @@ extension AppletValueSchema {
           .badArgument, "\(path) must be a number from \(minimum) to \(maximum)")
       }
 
-    case (.path(let maxBytes), .string(let text)):
+    case (.path(let maxBytes), .string(let text)),
+      (.grantedFolder(let maxBytes), .string(let text)):
       guard text.utf8.count <= maxBytes else {
         throw AppletCommandError(
           .badArgument, "\(path) is \(text.utf8.count) bytes, and the most is \(maxBytes)")
@@ -337,7 +351,7 @@ extension AppletValueSchema {
   private var kindName: String {
     switch self {
     case .string: return "a string"
-    case .path: return "a path"
+    case .path, .grantedFolder: return "a path"
     case .integer: return "a whole number"
     case .number: return "a number"
     case .boolean: return "true or false"
@@ -420,7 +434,7 @@ extension AppletValueSchema {
   /// `value` with every path-typed value replaced by null. The applet never sees a raw path.
   func strippingPaths(from value: JSONValue) -> JSONValue {
     switch (self, value) {
-    case (.path, .string):
+    case (.path, .string), (.grantedFolder, .string):
       return .null
 
     case (.array(let element, _), .array(let values)):
@@ -435,7 +449,43 @@ extension AppletValueSchema {
   }
 }
 
+extension AppletValueSchema {
+  fileprivate var holdsGrantedFolder: Bool {
+    switch self {
+    case .grantedFolder: return true
+    case .array(let element, _): return element.holdsGrantedFolder
+    case .object(let schema): return schema.fields.values.contains { $0.schema.holdsGrantedFolder }
+    default: return false
+    }
+  }
+}
+
 extension AppletObjectSchema {
+  fileprivate var grantedFolderFieldCount: Int {
+    fields.values.filter {
+      if case .grantedFolder = $0.schema { return true }
+
+      return false
+    }.count
+  }
+
+  fileprivate var hasNestedGrantedFolder: Bool {
+    fields.values.contains { field in
+      if case .grantedFolder = field.schema { return false }
+
+      return field.schema.holdsGrantedFolder
+    }
+  }
+
+  /// The top-level granted folder in `value`, by the field's name, when the command sent one.
+  func grantedFolder(in value: [String: JSONValue]) -> String? {
+    for (key, field) in fields {
+      if case .grantedFolder = field.schema, case .string(let text)? = value[key] { return text }
+    }
+
+    return nil
+  }
+
   func collectPaths(
     in value: [String: JSONValue], at name: String,
     into found: inout [(name: String, path: String)]

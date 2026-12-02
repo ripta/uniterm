@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-28
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -829,6 +829,7 @@ None.
 - An exec pane starts a program and sends applet events to its stdin
 - Hosted fixture applets receive validated commands and emit events through the applet contract's command and event
   hook, and an applet with no commands refuses every command
+  Superseded in part by UTERM-030; see Decision Log.
 - Remote and exec commands share authorization, argument validation, and serialized dispatch
 - Adding the remote applet-command call bumps UTERM-003's app-to-helper protocol version, so an old `uniterm` command
   with a new app, or the reverse, is refused at the handshake
@@ -1748,6 +1749,12 @@ Superseded in part by UTERM-036; see Decision Log.
     a package from bytes it reads once", "A Janet run's snapshot goes when its connection closes", and "It then loads
     the snapshot and checks its descriptor against the version the app verified". The command checks that the admitted
     version is the digest of the descriptor it sent.
+- 2026-12-01: Superseded in part by UTERM-030. Shared dispatch hands an applet more than a name and arguments. A
+  command's schema may declare one granted-folder argument. The dispatcher checks it by name against the input folder
+  the caller's run holds, and hands the applet a read of images below it in place of the path. The applet gets it only
+  for a command that declares the argument, and the read asks the caller's authority and folder again at each use.
+  This extends M3's check "Hosted fixture applets receive validated commands", which took a validated command to hold
+  a name, arguments, and the paths dispatch opened. UTERM-030 "How the grant reaches the viewer" has the design.
 
 ## References
 

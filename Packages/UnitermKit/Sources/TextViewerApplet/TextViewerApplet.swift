@@ -97,7 +97,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   private var inline: InlineContent?
 
   /// True while the pane shows, or waits to show, Markdown a program sent with the slide style.
-  var showsSlide: Bool { (inline ?? restoredInline)?.slide == true }
+  var showsSlide: Bool { (inline ?? restoredInline)?.slide != nil }
 
   /// The notes a restore found in the undo-only part. They show when the pane starts, and until
   /// then a description of the pane still holds them.
@@ -430,8 +430,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   /// Shows Markdown text in place of what the pane shows. The path goes, the watch stops, and a
   /// load still running is superseded, so a late file load or reload never replaces the text.
-  func showInline(_ text: String, anchor shown: TextViewerAnchor?, slide: Bool = false) {
-    let anchor = slide ? nil : shown
+  func showInline(_ text: String, anchor shown: TextViewerAnchor?, slide: SlideContent? = nil) {
+    let anchor = slide != nil ? nil : shown
 
     startLoad(origin: .user)
     endLinkQuestions()
@@ -449,7 +449,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     inline = InlineContent(text: text, slide: slide)
 
     let document = MarkdownDocument(
-      text: Data(text.utf8), folder: nil, isInline: true, isSlide: slide)
+      text: Data(text.utf8), folder: nil, isInline: true, slide: slide)
     let generation = openGeneration
 
     if let view = content.markdownView {
@@ -484,16 +484,16 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// when the content arrives, so a description of the pane only reads it.
   private struct InlineContent {
     let text: String
-    let slide: Bool
+    let slide: SlideContent?
     let undo: JSONValue?
 
-    init(text: String, slide: Bool = false) {
+    init(text: String, slide: SlideContent? = nil) {
       self.text = text
       self.slide = slide
-      undo = try? JSONValue(encoding: InlineUndo(text: text, slide: slide ? true : nil))
+      undo = try? JSONValue(encoding: InlineUndo(text: text, slide: slide == nil ? nil : true))
     }
 
-    init(restoring undo: JSONValue, text: String, slide: Bool) {
+    init(restoring undo: JSONValue, text: String, slide: SlideContent?) {
       self.text = text
       self.slide = slide
       self.undo = undo
@@ -517,7 +517,9 @@ public final class TextViewerApplet: Applet, SourceReplacing {
       kept.text.utf8.count <= TextViewerLimits.maxInlineMarkdownBytes
     else { return nil }
 
-    return InlineContent(restoring: state, text: kept.text, slide: kept.slide == true)
+    return InlineContent(
+      restoring: state, text: kept.text, slide: kept.slide == true ? SlideContent(images: nil) : nil
+    )
   }
 
   /// A remote scroll to a PDF page or an RTF character. It goes through the pane's anchor path,
@@ -1370,7 +1372,7 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     guard let path = record.path else {
       if let text = inline?.text {
         showInline(
-          text, anchor: anchor ?? currentAnchor() ?? record.anchor, slide: inline?.slide ?? false)
+          text, anchor: anchor ?? currentAnchor() ?? record.anchor, slide: inline?.slide)
       }
 
       return

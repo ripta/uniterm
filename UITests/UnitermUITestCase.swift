@@ -363,9 +363,11 @@ class UnitermUITestCase: XCTestCase {
 
   /// Writes `source` and a shell that runs it, and types the shell into the focused terminal. The
   /// files go when the test ends.
-  func startScript(_ source: String, named name: String, in app: XCUIApplication) throws
-    -> ScriptRun
-  {
+  ///
+  /// `arguments` follow the script's file on the command line, each quoted for the shell.
+  func startScript(
+    _ source: String, named name: String, arguments: [String] = [], in app: XCUIApplication
+  ) throws -> ScriptRun {
     let command = try bundledCommand()
     let script = scratch + "-\(name).janet"
     let shell = scratch + "-\(name).sh"
@@ -373,12 +375,15 @@ class UnitermUITestCase: XCTestCase {
       status: scratch + "-\(name).status", output: scratch + "-\(name).out",
       errors: scratch + "-\(name).err")
 
+    let quoted = arguments.map { " '" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+      .joined()
+
     try write(source, to: script)
     try write(
       """
       attempts=0
       while [ $attempts -lt 100 ]; do
-        "\(command)" run --socket "\(testSocket)" "\(script)" > "\(run.output)" 2> "\(run.errors)"
+        "\(command)" run --socket "\(testSocket)" "\(script)"\(quoted) > "\(run.output)" 2> "\(run.errors)"
         code=$?
         [ $code -ne 69 ] && break
         attempts=$((attempts + 1))

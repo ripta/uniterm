@@ -1,5 +1,6 @@
 import AppletKit
 import Foundation
+import SourceAccess
 import TextViewerModel
 
 /// Runs `action` after `seconds` and returns a closure that cancels it. A test hands the pane a
@@ -166,12 +167,16 @@ extension TextViewerApplet {
       AppletMessageSchema(
         name: "show-markdown",
         summary:
-          "Shows Markdown text in place of what the pane shows. With style slide, type is sized to fill the pane and shrinks to fit, and scroll and find are refused on it. Answers with a handle for the load.",
+          "Shows Markdown text in place of what the pane shows. With style slide, type is sized to fill the pane and shrinks to fit, and scroll and find are refused on it. A slide may also name a base folder inside the input folder the run holds, and its relative images load from there while the run lasts. Answers with a handle for the load.",
         arguments: AppletObjectSchema([
           "text": .init(.string(maxBytes: TextViewerLimits.maxInlineMarkdownBytes)),
           "style": .init(.choice([TextViewerRemote.slideStyle]), required: false),
+          "base-folder": .init(.grantedFolder(maxBytes: ReadScope.maxPathBytes), required: false),
         ]),
-        example: .object(["text": .string("# Notes\n\nMention the deadline.")])),
+        example: .object([
+          "text": .string("# Notes\n\n![chart](chart.png)"), "style": .string("slide"),
+          "base-folder": .string("/Users/me/talk"),
+        ])),
       AppletMessageSchema(
         name: "reload",
         summary:

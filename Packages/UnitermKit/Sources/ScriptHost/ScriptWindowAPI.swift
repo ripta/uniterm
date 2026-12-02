@@ -212,12 +212,17 @@ public protocol ScriptWindowAPI: AnyObject {
   ///
   /// `powers` says which controller permissions the caller holds right now, and is asked again as
   /// the command is delivered. A command that needs a power outside it is refused before it runs.
+  ///
+  /// `inputFolder` is the folder of the input file the caller's run holds, asked again as the command
+  /// is delivered. It reaches an applet only for a command whose schema declares a granted folder,
+  /// and it grants no other read.
   func sendCommand(
     to target: ScriptTarget, appletType: String, schemaVersion: ScriptSchemaVersion,
     command: String,
     arguments: String, caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     standing: (@MainActor () -> Set<ControllerPermission>)?,
+    inputFolder: @escaping @MainActor () -> InputFolderScope?,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 

@@ -42,8 +42,8 @@ final class TextAside {
   /// The program's `show-markdown` this load belongs to, if any. It stays held until the commit.
   let handle: Int?
 
-  /// True when the program sent the Markdown with the slide style. Only inline content has it.
-  let slide: Bool
+  /// Set when the program sent the Markdown with the slide style. Only inline content has it.
+  let slide: SlideContent?
 
   /// The watch on the new file. It starts before the file is read, so a write after the read is
   /// not lost. The pane takes it over at the commit.
@@ -64,7 +64,7 @@ final class TextAside {
   private var finish: ((Result<Void, any Error>) -> Void)?
   private var ended: Result<Void, any Error>?
 
-  init(generation: Int, source: Source, handle: Int?, slide: Bool = false) {
+  init(generation: Int, source: Source, handle: Int?, slide: SlideContent? = nil) {
     self.generation = generation
     self.source = source
     self.handle = handle
@@ -123,7 +123,9 @@ extension TextViewerApplet {
 
   /// Loads Markdown a program sent beside what the pane shows. The handle stays held until the
   /// page has rendered, and a failure fails only that handle.
-  func beginInlineAside(_ text: String, slide: Bool = false) throws(AppletCommandError) -> Int {
+  func beginInlineAside(_ text: String, slide: SlideContent? = nil) throws(AppletCommandError)
+    -> Int
+  {
     guard let handle = remote.begin(.load, held: true) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
@@ -134,7 +136,9 @@ extension TextViewerApplet {
   }
 
   @discardableResult
-  private func startAside(_ source: TextAside.Source, handle: Int?, slide: Bool = false)
+  private func startAside(
+    _ source: TextAside.Source, handle: Int?, slide: SlideContent? = nil
+  )
     -> AsideLoad
   {
     supersedeAside()
@@ -244,7 +248,7 @@ extension TextViewerApplet {
     switch job.source {
     case .inline(let text):
       let document = MarkdownDocument(
-        text: Data(text.utf8), folder: nil, isInline: true, isSlide: job.slide)
+        text: Data(text.utf8), folder: nil, isInline: true, slide: job.slide)
       let view = try await renderBeside(document, for: job)
 
       try requireCurrent(job)

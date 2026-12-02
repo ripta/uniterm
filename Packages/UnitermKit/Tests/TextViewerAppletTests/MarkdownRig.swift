@@ -178,9 +178,10 @@ final class MarkdownRig {
 
 enum Pixels {
   /// A PNG that is `width` pixels wide and one tall, so a test can tell two images apart by size.
-  static func png(width: Int) -> Data {
+  static func png(width: Int, height: Int = 1) -> Data {
     let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 1, bitsPerSample: 8, samplesPerPixel: 4,
+      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+      samplesPerPixel: 4,
       hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
 
     return rep.representation(using: .png, properties: [:])!

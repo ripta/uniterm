@@ -20,7 +20,15 @@ extension TextViewerApplet: AppletCommandHandling {
         throw AppletCommandError(.badArgument, "the text is missing")
       }
 
-      let slide = command.arguments["style"] == .string(TextViewerRemote.slideStyle)
+      let isSlide = command.arguments["style"] == .string(TextViewerRemote.slideStyle)
+
+      // Without the style, where an image's size lands in a scroll or a find could tell which
+      // images the folder holds.
+      if command.arguments["base-folder"] != nil, !isSlide {
+        throw AppletCommandError(.badArgument, "a base folder needs the slide style")
+      }
+
+      let slide = isSlide ? SlideContent(images: command.imageFolder) : nil
 
       try requireRoom()
       sourceSwap.cancel()

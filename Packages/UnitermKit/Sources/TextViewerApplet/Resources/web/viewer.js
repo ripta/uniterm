@@ -98,8 +98,10 @@
   // The path stays whole in one encoded query value, so a `..` reaches the handler intact. Anything
   // else, such as a root-relative path, a `file:` URL, or a remote URL, has no image to show.
   function imageURL(reference) {
-    // Inline content has no folder. Without a source the image shows its alt text.
-    if (state.inline) return null;
+    // Inline content has no folder. Without a granted folder the image shows its alt text. The
+    // host decides what a request finds, and refuses every path outside the grant the same way as
+    // a missing file.
+    if (state.inline && !state.images) return null;
 
     const trimmed = reference.trim();
 
@@ -156,6 +158,12 @@
   }
 
   function rewriteImages(fragment) {
+    // A slide shows at once and never scrolls to an image, so a lazy image below the fold would
+    // never load and never change the fit.
+    if (slide.on) {
+      for (const image of fragment.querySelectorAll('img')) image.setAttribute('loading', 'eager');
+    }
+
     for (const image of fragment.querySelectorAll('img[src]')) {
       const rewritten = imageURL(image.getAttribute('src'));
 
@@ -217,6 +225,8 @@
     lastAnchor: null,
     token: null,
     generation: 0,
+    inline: false,
+    images: false,
   };
 
   function slug(text) {
@@ -787,6 +797,7 @@
   const SLIDE_STEP = 0.5;
   const SLIDE_CHECKED_ELEMENTS = 200;
   const SLIDE_PROPERTY = '--um-slide-size';
+  const SLIDE_SCALE_PROPERTY = '--um-slide-scale';
 
   const slide = { on: false, timer: 0, width: 0, height: 0, size: 0, ideal: 0, floor: 0, overflow: false };
 
@@ -831,9 +842,12 @@
     slide.ideal = ideal;
     slide.floor = floor;
 
+    // An image's height bound shrinks with the type, so a tall image and the text around it
+    // settle together instead of the image holding its size while the type drops to the floor.
     function use(size) {
       slide.size = size;
       root.style.setProperty(SLIDE_PROPERTY, size + 'px');
+      root.style.setProperty(SLIDE_SCALE_PROPERTY, String(size / ideal));
     }
 
     use(ideal);
@@ -891,6 +905,7 @@
     slide.overflow = false;
     root.classList.remove('um-slide', 'um-slide-overflow', 'um-slide-more');
     root.style.removeProperty(SLIDE_PROPERTY);
+    root.style.removeProperty(SLIDE_SCALE_PROPERTY);
   }
 
   function beginSlide() {
@@ -907,6 +922,7 @@
 
     state.token = options.generation;
     state.inline = options.inline === true;
+    state.images = options.images === true;
     state.root = document.getElementById('um-root');
     state.blocks = [];
     state.headings = [];
@@ -1037,6 +1053,22 @@
   // An image that loads late changes the slide's height. Load events do not bubble, so the root
   // listens while they capture.
   for (const kind of ['load', 'error']) state.root.addEventListener(kind, scheduleSlideFit, true);
+
+  // A slide's image that does not load shows its alt text, the same as an image with no source. A
+  // refused path, a missing file, and a file that does not decode as an image all end here, so
+  // nothing about the page tells them apart.
+  state.root.addEventListener('error', function (event) {
+    const image = event.target;
+
+    if (!slide.on || !image || image.localName !== 'img') return;
+
+    image.removeAttribute('src');
+    image.removeAttribute('srcset');
+
+    if (image.parentElement && image.parentElement.localName === 'picture') {
+      for (const source of image.parentElement.querySelectorAll('source')) source.removeAttribute('srcset');
+    }
+  }, true);
 
   api.start = start;
   api.setTheme = applyTheme;

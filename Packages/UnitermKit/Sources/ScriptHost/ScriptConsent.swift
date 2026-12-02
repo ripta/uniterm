@@ -738,6 +738,15 @@ extension ScriptHost {
     return Self.inputFolder(in: run.standing)
   }
 
+  /// The input file's folder of a live run, with its volume's rule, or nil when the run holds none.
+  /// The grant has the same life as `inputFolderGrant`. A command that names a base folder for
+  /// slide images reads it at each use.
+  public func inputFolderScope(connection id: UInt64) -> InputFolderScope? {
+    guard let run = liveRun(id) else { return nil }
+
+    return Self.inputFolderScope(in: run.standing)
+  }
+
   /// Resolves the links in every read-scope directory a live run holds, off the main actor, and
   /// drops the resolutions no run needs. A reply that comes before the answer arrives compares the
   /// directories as written, which hides paths and never shows extra ones.
