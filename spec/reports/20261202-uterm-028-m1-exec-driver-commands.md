@@ -131,3 +131,20 @@ No UI test presses a driver's key. No exec-capable applet has an opted-in body t
 ### Bugs found
 
 - The driver's status rows had no PID. Fixed in the milestone commit, since the fix belongs to its naming check.
+
+## Row review
+
+Commit: "Correct where a driver's commands list, and trap the Allow Once answer a run-only row never gets".
+
+The row reviewer traced the seams between the wire, the transport, the channel, the panel, the palette, the key route, and revocation. It found them consistent. It raised two findings, both confirmed and both fixed:
+
+- A Decision Log line said an Allow Once answer withdraws the declaration. The store ignores Allow Once on a run-only row, so the declaration keeps waiting. The line now says that.
+- `docs/scripting.md` said a driver's commands list in any pane of its groups. They list only in remote-controlled ones. Disconnecting ends them in a member, and leaves them only at the driver's own pane. The docs now say so.
+
+The row ADR check confirmed the milestone verdicts on the final range. No accepted ADR conflicts. The ADR-17 advisory stands, and it is sharper now. The driver's commands row is the only driver row with its own title. The other driver rows take their title from the same power text the Janet consent uses. Recorded, not changed. The check also noted that UTERM-028's References cited ADR-09 and not ADR-14, which supersedes it. ADR-14 is now listed beside it.
+
+Best guess: the unreachable Allow Once case in the answer handler is a `preconditionFailure`. Folding it into the withdrawn case would turn a regression of the store's guard into a silent loss of the user's answer. The codebase traps other invariants the same way. A precondition cannot be asserted in a test, so this change has no regression test. The store's guard has one. If the trap is wrong, the case folds into `.withdrawn`.
+
+Not changed: UTERM-028's risk line says a disconnected driver's rows stay live "at its anchor and members". That holds only while the members are remote-controlled. The decision text states it correctly, so the risk line is loose, not false.
+
+Checks: `make fmt-check`, `make lint`, and `make check` passed. The full `make test-package` passed in 777 s. `proposals.py check` raised only the two finish steps. The change reaches the permission-answer path, so the full package suite ran. No UI file changed.

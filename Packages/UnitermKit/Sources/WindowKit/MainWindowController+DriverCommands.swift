@@ -177,10 +177,8 @@ extension MainWindowController {
       attachment.commandsState = .none
       reply(.failure(Self.commandsEnded))
 
-    // The panel never offers Allow once on this row.
     case .allowOnce:
-      attachment.commandsState = .none
-      reply(.failure(Self.commandsEnded))
+      preconditionFailure("a run-only row never answers Allow Once")
 
     case .allowForSession:
       guard drives(), !attachment.revoked else {
