@@ -1,4 +1,5 @@
 import AppletKit
+import ControllerPackage
 import Foundation
 
 /// The exec wire's version and bounds, which the app and every driver share.
@@ -174,6 +175,14 @@ public enum ExecDriverMessage: Sendable, Equatable {
   /// may pass `maxClipboardBytes`, and the channel refuses that write alone.
   case clipboardWrite(id: JSONValue, text: String)
 
+  /// The commands the driver declares, and the keys that trigger them. The list is as the driver
+  /// wrote it.
+  ///
+  /// A list that breaks a rule is answered as a bad argument and does not end the driver, so the
+  /// wire passes it on unread. The declaration then waits for the user's answer, and its reply may
+  /// come long after.
+  case declareCommands(id: JSONValue, commands: JSONValue)
+
   /// The driver refuses the app, such as for an app hello it does not support. The text is shown.
   case refusal(String)
 }
@@ -202,6 +211,18 @@ public struct ExecFindQuery: Sendable, Equatable {
   }
 }
 
+/// What triggered an invocation: the command palette, or the key the driver bound to the command.
+public enum ExecInvocationInput: Sendable, Equatable {
+  case palette
+  case key(ControllerKey)
+}
+
+/// Why the app tells a driver that its commands ended.
+public enum ExecCommandsEnd: String, Sendable, Equatable {
+  /// The user revoked the driver. The run goes on with its own pane and its applet.
+  case revoked
+}
+
 /// A message to a driver.
 public enum ExecAppMessage: Sendable, Equatable {
   /// The hello names the driver's own pane by its identity, which the driver names in its commands
@@ -211,6 +232,23 @@ public enum ExecAppMessage: Sendable, Equatable {
   case event(name: String, data: JSONValue)
   case reply(id: JSONValue, result: JSONValue)
   case error(id: JSONValue?, code: String, message: String)
+
+  /// The user invoked one of the driver's commands. The pane is the identity of the pane whose
+  /// content had the keyboard, as the hello and every answer name a pane.
+  case invocation(command: String, pane: String, input: ExecInvocationInput)
+
+  /// The driver's commands are over, and no invocation follows. A driver that never held its
+  /// commands is never sent this.
+  case commandsEnded(ExecCommandsEnd)
+}
+
+/// Why a driver's list of commands is not one this uniterm takes. The text goes to the driver.
+public struct ExecCommandsRefusal: Error, Equatable, Sendable, CustomStringConvertible {
+  public let description: String
+
+  init(_ description: String) {
+    self.description = description
+  }
 }
 
 public enum ExecWire {
@@ -237,6 +275,27 @@ public enum ExecWire {
       object = [
         "type": .string("error"), "id": id ?? .null,
         "error": .object(["code": .string(code), "message": .string(text)]),
+      ]
+
+    case .invocation(let command, let pane, let input):
+      let kind: JSONValue
+
+      switch input {
+      case .palette:
+        kind = .object(["kind": .string("palette")])
+
+      case .key(let key):
+        kind = .object(["kind": .string("key"), "key": .string(key.spelling)])
+      }
+
+      object = [
+        "type": .string("invocation"), "command": .string(command), "pane": .string(pane),
+        "input": kind,
+      ]
+
+    case .commandsEnded(let reason):
+      object = [
+        "type": .string("commands"), "state": .string("ended"), "reason": .string(reason.rawValue),
       ]
     }
 
@@ -350,6 +409,14 @@ public enum ExecWire {
 
       return .clipboardWrite(id: try requestID(fields["id"]), text: text)
 
+    case "declare-commands":
+      try refuseUnknownKeys(of: fields, in: "declare-commands", known: ["id", "commands"], retired)
+
+      // The list is read by the channel, so a list that breaks a rule is answered and the driver
+      // stays. A frame with no list reaches it as null.
+      return .declareCommands(
+        id: try requestID(fields["id"]), commands: fields["commands"] ?? .null)
+
     case "error":
       // The text is `error.message` or the top-level `message`. Both forms are read.
       try refuseUnknownKeys(of: fields, in: "error", known: ["error", "message"], retired)
@@ -443,6 +510,75 @@ public enum ExecWire {
     }
 
     return text
+  }
+
+  /// Reads a driver's list of commands: a list of `{name, title, keys}`, with `keys` optional.
+  ///
+  /// The list keeps the rules of a Janet controller's: the same bounds, the same key spellings, and
+  /// no repeated name or key. A field of a command that this build does not know is refused by
+  /// name, as the wire refuses one in a message.
+  public static func declaredCommands(_ value: JSONValue) throws(ExecCommandsRefusal)
+    -> [DeclaredCommand]
+  {
+    guard case .array(let elements) = value else {
+      throw ExecCommandsRefusal("the commands are not a list")
+    }
+
+    let known: Set<String> = ["name", "title", "keys"]
+    var commands: [DeclaredCommand] = []
+
+    for element in elements {
+      guard case .object(let fields) = element else {
+        throw ExecCommandsRefusal("a command is not an object")
+      }
+
+      if let extra = fields.keys.sorted().first(where: { !known.contains($0) }) {
+        throw ExecCommandsRefusal(
+          "the key \"\(extra.prefix(32))\" in a command, which this uniterm does not know. A "
+            + "command has name, title, and keys")
+      }
+
+      guard case .string(let name)? = fields["name"] else {
+        throw ExecCommandsRefusal("a command's name is not a string")
+      }
+
+      guard case .string(let title)? = fields["title"] else {
+        throw ExecCommandsRefusal("the title of \"\(name.prefix(40))\" is not a string")
+      }
+
+      var keys: [ControllerKey] = []
+
+      if let listed = fields["keys"] {
+        guard case .array(let spellings) = listed else {
+          throw ExecCommandsRefusal("the keys of \"\(name.prefix(40))\" are not a list")
+        }
+
+        for spelled in spellings {
+          guard case .string(let spelling) = spelled else {
+            throw ExecCommandsRefusal("a key of \"\(name.prefix(40))\" is not a string")
+          }
+
+          do {
+            keys.append(
+              try ControllerKey(spelling: spelling, sigil: ControllerCommandSet.Wording.exec.sigil))
+          } catch {
+            throw ExecCommandsRefusal("\(error)")
+          }
+        }
+      }
+
+      commands.append(DeclaredCommand(name: name, title: title, keys: keys))
+    }
+
+    do {
+      try ControllerCommandSet.check(commands, wording: .exec)
+    } catch ControllerPackageError.malformed(let text) {
+      throw ExecCommandsRefusal(text)
+    } catch {
+      throw ExecCommandsRefusal("\(error)")
+    }
+
+    return commands
   }
 
   private static func findQuery(_ fields: [String: JSONValue]) throws(ExecWireError)

@@ -191,7 +191,7 @@ extension ScriptHost {
       key, deniedAs: denial, subject: subject, pid: connection.peer.pid,
       title: OpenApprovalText.title(count: paths.count),
       detail: OpenApprovalText.detail(paths: paths, pane: name),
-      sessionTitle: "Allow for This Terminal Session", onceOnly: session == nil
+      sessionTitle: "Allow for This Terminal Session", offering: session == nil ? .onceOnly : .all
     ) { [weak self, weak connection] answer in
       guard let self, let connection, !connection.isClosed else { return }
 

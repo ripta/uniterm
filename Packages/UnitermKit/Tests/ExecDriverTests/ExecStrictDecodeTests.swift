@@ -53,6 +53,7 @@ final class ExecStrictDecodeTests: XCTestCase {
       ("layout", #"{"type":"layout","id":1,"layout":{},"tab":1}"#),
       ("clipboard-read", #"{"type":"clipboard-read","id":1,"tab":1}"#),
       ("clipboard-write", #"{"type":"clipboard-write","id":1,"text":"t","tab":1}"#),
+      ("declare-commands", #"{"type":"declare-commands","id":1,"commands":[],"tab":1}"#),
       ("error", #"{"type":"error","message":"m","tab":1}"#),
     ]
 
@@ -149,7 +150,8 @@ final class ExecStrictDecodeTests: XCTestCase {
   /// Catches a message that is still live under a name the table retired.
   func testNoRetiredTypeIsLive() {
     let live: Set<String> = [
-      "hello", "command", "find", "layout", "clipboard-read", "clipboard-write", "error",
+      "hello", "command", "find", "layout", "clipboard-read", "clipboard-write", "declare-commands",
+      "error",
     ]
 
     for name in ExecRetired.names where name.key == nil {

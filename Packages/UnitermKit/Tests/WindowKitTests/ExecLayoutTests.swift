@@ -43,6 +43,17 @@ final class ExecLayoutTests: XCTestCase {
     controller.statusCenter.history.map(\.text)
   }
 
+  /// What chrome and the palette call the driver in the pane: its program, its owner number, and
+  /// its PID. The test builds the text from the run's own numbers, so it fails if the window words
+  /// it another way.
+  private func driverName(_ controller: MainWindowController, _ pane: NodeID) -> String {
+    guard let attachment = controller.execAttachments[pane], let owner = attachment.owner,
+      let pid = attachment.channel?.pid
+    else { return "no driver runs in this pane" }
+
+    return "perl (driver \(owner.id), PID \(pid))"
+  }
+
   /// The driver's pane beside a column of notes and chart fixtures, both remote-controlled. The
   /// commands go to the notes and the chart once the layout is published.
   private func presentation(_ pane: NodeID) -> [String] {
@@ -133,7 +144,8 @@ final class ExecLayoutTests: XCTestCase {
     XCTAssertEqual(group.source, pane)
     XCTAssertEqual(group.members, Set(members))
     XCTAssertEqual(
-      controller.paneArea.paneView(for: members[0])?.controlMark?.owner, "perl (driver 1)")
+      controller.paneArea.paneView(for: members[0])?.controlMark?.owner,
+      driverName(controller, pane))
 
     controller.execAttachments[pane]?.channel?.close()
 
@@ -262,7 +274,8 @@ final class ExecLayoutTests: XCTestCase {
   /// Catches a revoke that leaves a driver its group, or a driver command that reaches a pane
   /// after its group was taken. Revoke All Controllers on a member takes the group from the driver.
   /// The user then presses the driver's Next, and the driver's clear for the member is refused for
-  /// the revoke. The driver keeps its own pane.
+  /// the revoke. The driver keeps its own pane. This driver never declared commands, so the revoke
+  /// sends it no `commands` frame.
   func testRevokeTakesTheGroupAndTheDriverKeepsOnlyItsPane() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
@@ -292,6 +305,11 @@ final class ExecLayoutTests: XCTestCase {
     await waitUntil("the driver hears its clear refused") { revocations(controller) == 1 }
 
     XCTAssertEqual(notes.text, "Hi", "a revoked driver cleared the notes")
+    XCTAssertFalse(
+      history(controller).contains {
+        $0.hasPrefix("got commands") || $0.hasPrefix("got invocation")
+      },
+      "a driver that declared nothing was sent a command frame")
   }
 
   /// Catches an authority marker that misstates a driver's reach. A member of the driver's group
@@ -333,13 +351,13 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, members) = try await presented(fixture, controller)
 
     await waitUntil("the driver's chip shows") {
-      driverChips(controller, pane) == [["perl (driver 1)"]]
+      driverChips(controller, pane) == [[driverName(controller, pane)]]
     }
 
     XCTAssertEqual(controller.paneArea.paneView(for: pane)?.controlMark?.controllers.count, 1)
     XCTAssertEqual(driverChips(controller, members[0]), [])
     XCTAssertEqual(controller.paneAuthority(for: pane).controlling, [:])
-    XCTAssertEqual(controller.paneAuthority(for: pane).drivers, ["perl (driver 1)"])
+    XCTAssertEqual(controller.paneAuthority(for: pane).drivers, [driverName(controller, pane)])
     XCTAssertEqual(controller.paneAuthority(for: members[0]).drivers, [])
 
     controller.revokeController(members[0])
@@ -360,7 +378,7 @@ final class ExecLayoutTests: XCTestCase {
     let listed = controller.revocations(for: members[0])
 
     XCTAssertEqual(listed.map(\.owner), [owner])
-    XCTAssertEqual(listed.map(\.name), ["perl (driver \(owner.id))"])
+    XCTAssertEqual(listed.map(\.name), [driverName(controller, pane)])
     let type = try XCTUnwrap(
       ExecPaneFixture.declarations.first { $0.typeID == SlidesFixture.typeID }?.displayName)
 
@@ -413,7 +431,7 @@ final class ExecLayoutTests: XCTestCase {
     let names = owners.map { controller.controllerName($0) }
 
     XCTAssertEqual(names.count, Set(names).count, "two drivers read alike: \(names)")
-    XCTAssertEqual(names, owners.map { "perl (driver \($0.id))" })
+    XCTAssertEqual(names, [first, second].map { driverName(controller, $0) })
 
     let palette = controller.contentController.commandPalette
 
@@ -568,13 +586,13 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, members) = try await presented(fixture, controller)
 
     await waitUntil("the driver's chip shows") {
-      driverChips(controller, pane) == [["perl (driver 1)"]]
+      driverChips(controller, pane) == [[driverName(controller, pane)]]
     }
 
     controller.closePane(members[0], appletEnded: false)
 
     XCTAssertEqual(
-      driverChips(controller, pane), [["perl (driver 1)"]], "one member still holds it")
+      driverChips(controller, pane), [[driverName(controller, pane)]], "one member still holds it")
 
     controller.closePane(members[1], appletEnded: false)
 

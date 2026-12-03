@@ -6,9 +6,10 @@ import XCTest
 ///
 /// The driver is the package tests' perl fixture, read from the source tree. What only the real
 /// app shows is the Run strip, the values sheet, the Pending Requests panel's launch row and its
-/// buttons, the applet changing under the driver's commands, the user's event reaching the driver,
-/// the driver's stderr in the history, and a window shortcut while the driver stalls. The package
-/// tests prove the wire, the bounds, and the authority rules.
+/// buttons, its declaration row for a driver's commands, the palette row that follows, the applet
+/// changing under the driver's commands, the user's event reaching the driver, the driver's stderr
+/// in the history, and a window shortcut while the driver stalls. The package tests prove the
+/// wire, the bounds, and the authority rules.
 @MainActor
 final class ExecPaneUITests: UnitermUITestCase {
   private static var driverScript: String {
@@ -56,6 +57,29 @@ final class ExecPaneUITests: UnitermUITestCase {
     return app
   }
 
+  /// Opens the Pending Requests panel from the Window menu.
+  private func openPendingRequests(in app: XCUIApplication) -> XCUIElement {
+    let window = mainWindow(in: app)
+    let stateBeforeMenu = app.state
+
+    act("open the Window menu", app) { app.menuBars.menuBarItems["Window"].click() }
+
+    let item = app.menuBars.menuItems["Pending Requests\u{2026}"]
+    XCTAssertTrue(item.appears(timeout: 5), "the Window menu has no Pending Requests item")
+    XCTAssertTrue(item.isEnabled, "the Pending Requests item is disabled")
+    act("click Pending Requests", app) { item.click() }
+
+    let panel = app.windows["pending-requests-window"]
+    XCTAssertTrue(
+      panel.appears(timeout: 5),
+      "the Pending Requests panel never opened. The windows were: "
+        + app.windows.allElementsBoundByIndex.map(\.identifier).joined(separator: ", ")
+        + ". The app's state was \(stateBeforeMenu.rawValue) before the menu and "
+        + "\(app.state.rawValue) after. The main window can be hit: \(window.isHittable)")
+
+    return panel
+  }
+
   /// Answers the values sheet, then approves the launch once from the panel. The panel's detail
   /// must show the exact inputs before the user allows them.
   private func approveOnce(in app: XCUIApplication, value: String?) {
@@ -74,22 +98,7 @@ final class ExecPaneUITests: UnitermUITestCase {
       waitFor(status, timeout: 10) { $0.contains("waits for approval") },
       "the run did not wait for approval")
 
-    let stateBeforeMenu = app.state
-
-    act("open the Window menu", app) { app.menuBars.menuBarItems["Window"].click() }
-
-    let item = app.menuBars.menuItems["Pending Requests\u{2026}"]
-    XCTAssertTrue(item.appears(timeout: 5), "the Window menu has no Pending Requests item")
-    XCTAssertTrue(item.isEnabled, "the Pending Requests item is disabled")
-    act("click Pending Requests", app) { item.click() }
-
-    let panel = app.windows["pending-requests-window"]
-    XCTAssertTrue(
-      panel.appears(timeout: 5),
-      "the Pending Requests panel never opened. The windows were: "
-        + app.windows.allElementsBoundByIndex.map(\.identifier).joined(separator: ", ")
-        + ". The app's state was \(stateBeforeMenu.rawValue) before the menu and "
-        + "\(app.state.rawValue) after. The main window can be hit: \(window.isHittable)")
+    let panel = openPendingRequests(in: app)
 
     let row = panel.tables["pending-requests-table"].tableRows.firstMatch
     XCTAssertTrue(row.appears(timeout: 10), "the launch never reached the panel")
@@ -253,6 +262,132 @@ final class ExecPaneUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitFor(title, timeout: 20) { $0 == "Results" },
       "the held event never reached the driver after Resume")
+  }
+
+  private static let declaration =
+    #"{"commands":[{"name":"rerun","title":"Rerun Fixture","keys":["shift-cmd-g"]}]}"#
+
+  /// Catches a declaration that never reaches the panel, a panel row that offers an answer the run
+  /// cannot keep, a driver's command that the palette lists with no name for its driver, a choice
+  /// that never reaches the driver, and a revocation that leaves the driver unaware.
+  ///
+  /// The driver declares one command with a key. The panel offers Allow for This Run and Deny, and
+  /// no Allow Once. Once the user allows it, the palette lists the command as a controller row. The
+  /// choice reaches the driver as an invocation for the driver's own pane, with no key. Revoke All
+  /// Controllers from a pane that belongs to no group ends the commands, and the driver hears it.
+  ///
+  /// The slides fixture does not opt in to controller keys. This test proves the palette path, and
+  /// the package tests prove the key path. The palette row's driver name, with its PID, shows only
+  /// in the screenshot, since the row's accessibility value carries its kind and not its detail.
+  ///
+  /// Attaches `driver-commands-panel`, `driver-commands-palette`, `driver-commands-revoke`, and
+  /// `driver-commands-history`.
+  func testADriverDeclaresCommandsTheUserAllowsRunsFromThePaletteAndRevokes() throws {
+    try plantExecPane(mode: "declare", keys: [], rest: [Self.declaration])
+
+    let app = launchWithFixtures()
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+
+    act("click Run", app) { run.click() }
+    approveOnce(in: app, value: nil)
+
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 20), "the declaration never reached the panel")
+    act("select the declaration", app) { row.click() }
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains("Rerun Fixture (rerun): cmd-shift-g") },
+      "the panel did not list the command and its key")
+    XCTAssertTrue(
+      (detail.value as? String)?.contains(", PID ") == true,
+      "the panel did not name the driver by its PID")
+
+    let allow = panel.buttons["pending-requests-allow-session"]
+
+    XCTAssertTrue(allow.exists, "the panel offers no Allow for This Run")
+    XCTAssertEqual(allow.title, "Allow for This Run")
+    XCTAssertTrue(panel.buttons["Deny"].exists, "the panel offers no Deny")
+    XCTAssertFalse(
+      panel.buttons["pending-requests-allow-once"].exists, "the panel offers Allow Once")
+    XCTAssertFalse(
+      panel.buttons["pending-requests-allow-in-pane"].exists, "the panel offers Allow in Pane")
+
+    keepScreenshot(of: panel, named: "driver-commands-panel")
+
+    act("click Allow for This Run", app) { allow.click() }
+    act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+    let rerun = app.descendants(matching: .any).matching(identifier: "command-palette-row")
+      .element(matching: NSPredicate(format: "label == %@", "Rerun Fixture"))
+
+    app.typeKey("k", modifierFlags: .command)
+
+    XCTAssertTrue(
+      palette.appears(timeout: 5), "the palette never showed. \(focusReport(app))")
+
+    app.typeText("Rerun Fixture")
+
+    XCTAssertTrue(
+      rerun.appears(timeout: 5), "the palette lists no row for the driver's command")
+    XCTAssertEqual(rerun.value as? String, "Controller, enabled")
+
+    keepElementScreenshot(window, named: "driver-commands-palette")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(palette.disappears(timeout: 5), "the palette stayed after the choice")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed again")
+
+    app.typeText("Revoke All Controllers")
+    keepElementScreenshot(window, named: "driver-commands-revoke")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(palette.disappears(timeout: 5), "the palette stayed after the revoke")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed a third time")
+
+    app.typeText("Rerun Fixture")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { !rerun.exists }, "the palette still lists the revoked command")
+    app.typeKey(.escape, modifierFlags: [])
+
+    act("open the history", app) { window.groups["status-bar"].click() }
+
+    let rows = window.staticTexts.matching(identifier: "history-row")
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "the history never opened")
+
+    let expected = [
+      "got invocation rerun", "invocation own pane: yes", #"invocation input: {"kind":"palette"}"#,
+      "commands state: ended revoked",
+    ]
+    let deadline = Date().addingTimeInterval(10)
+    var values: [String] = []
+    var missing = expected
+
+    while Date() < deadline, !missing.isEmpty {
+      values = rows.allElementsBoundByIndex.map { ($0.value as? String) ?? "(no value)" }
+      missing = expected.filter { line in !values.contains { $0.contains(line) } }
+
+      if !missing.isEmpty { Thread.sleep(forTimeInterval: 0.25) }
+    }
+
+    keepElementScreenshot(window, named: "driver-commands-history")
+    XCTAssertTrue(
+      missing.isEmpty,
+      "the driver's stderr never showed: " + missing.joined(separator: " | ")
+        + ". The rows were: " + values.joined(separator: " | "))
   }
 
   /// What each interaction found: the app's state before and after it, and how long it took. A

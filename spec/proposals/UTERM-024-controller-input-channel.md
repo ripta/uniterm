@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-12-01
+**Updated:** 2026-12-02
 
 ## Dependencies
 
@@ -88,6 +88,8 @@ Stepping from the palette alone is not usable for a talk.
 
 ### Where a controller lives
 
+Superseded in part by UTERM-028; see Decision Log.
+
 Decision: a Janet controller runs in the process the user started in a terminal pane, its source. It commands the
 members of the groups it owns, which are the panes its layout requests opened. It does not live in those panes.
 
@@ -103,6 +105,8 @@ Rationale: a controller acts only on what it opened. Keying liveness to membersh
 enforces for commands, and settles nested groups with no extra rule.
 
 ### Which panes take a controller's keys
+
+Superseded in part by UTERM-028; see Decision Log.
 
 Decision: a controller's keys reach it only in a pane body that opts in, and only while that body has keyboard focus.
 
@@ -136,6 +140,8 @@ controller, so a list would only limit controllers with no safety gain. Keys typ
 opts in reach the controller, whatever it binds. The user chose this. Amended 2026-11-20; see Decision Log.
 
 ### When commands are live
+
+Superseded in part by UTERM-028; see Decision Log.
 
 Decision: a controller's palette entries and its keys go live on the same rule. They are live while keyboard focus is
 in the content of a member pane that is not disconnected. A key is live only in an opted-in body kind.
@@ -859,6 +865,10 @@ Amended 2026-11-20; see Decision Log.
     told to focus while it showed a message: that pane still waits for the document, as before.
   - Each UI test is written and not run. They build on the shared `startScript` and `keyControllerSource` helpers added
     to the UI test base class.
+- 2026-12-02: Superseded in part by UTERM-028. A driver's own pane lists its rows and takes its keys even when the pane is
+  disconnected. That narrows "Which panes take a controller's keys" and "When commands are live" for that pane alone.
+  At a pane that is both a controller's member and a driver's own pane, both controllers' rows are listed and keys go to
+  the driver alone, which narrows "Where a controller lives". Every other pane keeps the rules as written.
 
 ## References
 

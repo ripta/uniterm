@@ -177,7 +177,7 @@ public final class LaunchOpenCoordinator {
       title: OpenApprovalText.title(count: paths.count),
       detail: LaunchOpenApprovalText.detail(
         paths: paths, skipped: urls.count - paths.count, sender: sender, onceOnly: onceOnly),
-      sessionTitle: LaunchOpenApprovalText.sessionTitle, onceOnly: onceOnly
+      sessionTitle: LaunchOpenApprovalText.sessionTitle, offering: onceOnly ? .onceOnly : .all
     ) { [weak self] answer in
       self?.answered(answer, urls, sender: name, key: onceOnly ? nil : key, requester: requester)
     }

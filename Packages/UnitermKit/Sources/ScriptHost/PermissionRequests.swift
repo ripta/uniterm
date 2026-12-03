@@ -141,6 +141,21 @@ public final class PermissionRequests {
     case busy
   }
 
+  /// The answers a row offers besides Deny.
+  public enum Offered: Sendable, Equatable {
+    /// Allow once and the session answer.
+    case all
+
+    /// Allow once alone, for a requester that has nothing a session answer could bind to.
+    case onceOnly
+
+    /// The session answer alone, for a request that is not one effect. One use of it is not a
+    /// thing to allow.
+    ///
+    /// A denial of such a row holds until its requester ends, and asking again is not offered.
+    case runOnly
+  }
+
   public struct Row: Identifiable, Equatable, Sendable {
     public let id: UInt64
     public let key: Key
@@ -165,10 +180,13 @@ public final class PermissionRequests {
     /// The label of the session answer, which says what it covers.
     public let sessionTitle: String
 
+    /// Which answers the row offers.
+    public let offered: Offered
+
     /// True when the requester has nothing a session answer could bind to, so only Allow once and
     /// Deny exist. The panel hides the session button, and `decide` answers a session answer as
     /// Allow once.
-    public let onceOnly: Bool
+    public var onceOnly: Bool { offered == .onceOnly }
 
     /// How many operations wait in the row.
     public var waiting: Int
@@ -183,6 +201,10 @@ public final class PermissionRequests {
     /// The folder of the input file a denied startup was on, as the program named it. The panel
     /// escapes it where it shows it.
     public let folder: String?
+
+    /// False for a denial that holds until its requester ends. The panel offers no Ask Again for
+    /// it, and `askAgain` leaves it in place.
+    public let canAskAgain: Bool
   }
 
   public static let maxRows = 64
@@ -215,11 +237,10 @@ public final class PermissionRequests {
 
   /// Puts an operation before the user. A request whose key already has a row joins it, and the
   /// row keeps showing its oldest operation. `denialKey` names what a denial covers, when that
-  /// should outlive the requester that asks. `onceOnly` offers no session answer, for a requester
-  /// that cannot be told from the program that happens to call.
+  /// should outlive the requester that asks. `offering` says which answers the row offers.
   public func ask(
     _ key: Key, deniedAs denialKey: Key? = nil, subject: String, pid: pid_t? = nil, title: String,
-    detail: String, sessionTitle: String, onceOnly: Bool = false,
+    detail: String, sessionTitle: String, offering: Offered = .all,
     answer: @escaping @MainActor (Answer) -> Void
   ) -> Outcome {
     let denialKey = denialKey ?? key
@@ -251,7 +272,7 @@ public final class PermissionRequests {
     rows.append(
       Row(
         id: lastID, key: key, subject: subject, pid: pid, title: title, detail: detail,
-        denialKey: denialKey, sessionTitle: sessionTitle, onceOnly: onceOnly, waiting: 1))
+        denialKey: denialKey, sessionTitle: sessionTitle, offered: offering, waiting: 1))
     operations[lastID] = [operation]
     changes.notify()
 
@@ -259,11 +280,26 @@ public final class PermissionRequests {
   }
 
   /// The user's answer to a row, from the Pending Requests panel only.
-  public func decide(_ id: UInt64, _ answer: Answer) {
-    guard answer != .withdrawn, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+  public func decide(_ id: UInt64, _ givenAnswer: Answer) {
+    guard givenAnswer != .withdrawn, let index = rows.firstIndex(where: { $0.id == id }) else {
+      return
+    }
 
     let row = rows[index]
-    let answer = row.onceOnly && answer == .allowForSession ? Answer.allowOnce : answer
+    let answer: Answer
+
+    switch (row.offered, givenAnswer) {
+    case (.onceOnly, .allowForSession):
+      answer = .allowOnce
+
+    // The panel hides Allow once on this row. An answer that never was offered answers nothing.
+    case (.runOnly, .allowOnce):
+      return
+
+    default:
+      answer = givenAnswer
+    }
+
     var waiting = operations[id] ?? []
     let answered: [Operation]
 
@@ -283,7 +319,11 @@ public final class PermissionRequests {
       operations[id] = nil
     }
 
-    if answer == .deny { recordDenial(row.denialKey, subject: row.subject, title: row.title) }
+    if answer == .deny {
+      recordDenial(
+        row.denialKey, subject: row.subject, title: row.title,
+        canAskAgain: row.offered != .runOnly)
+    }
 
     changes.notify()
 
@@ -294,11 +334,16 @@ public final class PermissionRequests {
   ///
   /// Denials have no count bound, and none is ever dropped to make room. Each one is a user's Deny.
   /// No program can grow the list. Dropping a denial would ask its program again on its own.
-  public func recordDenial(_ key: Key, subject: String, title: String, folder: String? = nil) {
+  public func recordDenial(
+    _ key: Key, subject: String, title: String, folder: String? = nil, canAskAgain: Bool = true
+  ) {
     guard !isDenied(key) else { return }
 
     lastID += 1
-    denials.append(Denial(id: lastID, key: key, subject: subject, title: title, folder: folder))
+    denials.append(
+      Denial(
+        id: lastID, key: key, subject: subject, title: title, folder: folder,
+        canAskAgain: canAskAgain))
 
     changes.notify()
   }
@@ -307,7 +352,7 @@ public final class PermissionRequests {
   public func askAgain(_ id: UInt64) {
     let before = denials.count
 
-    denials.removeAll { $0.id == id }
+    denials.removeAll { $0.id == id && $0.canAskAgain }
 
     if denials.count != before { changes.notify() }
   }

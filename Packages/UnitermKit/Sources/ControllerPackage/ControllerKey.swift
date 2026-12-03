@@ -74,11 +74,12 @@ public struct ControllerKey: Hashable, Comparable, Sendable {
     base = folded
   }
 
-  /// Reads a keyword's text, without its colon.
-  public init(spelling: String) throws(ControllerKeyError) {
+  /// Reads a keyword's text, without its colon. A refusal writes the key with `sigil` before it,
+  /// which is the colon a Janet keyword has. A caller whose keys are plain strings passes none.
+  public init(spelling: String, sigil: String = ":") throws(ControllerKeyError) {
     guard !spelling.isEmpty, spelling.utf8.count <= Self.maxSpellingBytes else {
       throw ControllerKeyError(
-        "a key's spelling is at most \(Self.maxSpellingBytes) bytes, such as :cmd-shift-g")
+        "a key's spelling is at most \(Self.maxSpellingBytes) bytes, such as \(sigil)cmd-shift-g")
     }
 
     var rest = Substring(spelling)
@@ -91,7 +92,7 @@ public struct ControllerKey: Hashable, Comparable, Sendable {
         guard rest.hasPrefix(prefix), rest.count > prefix.count else { continue }
 
         guard !flags.contains(flag) else {
-          throw ControllerKeyError("the key :\(spelling) names \(name) twice")
+          throw ControllerKeyError("the key \(sigil)\(spelling) names \(name) twice")
         }
 
         flags.insert(flag)
@@ -111,9 +112,9 @@ public struct ControllerKey: Hashable, Comparable, Sendable {
 
     guard rest.unicodeScalars.count == 1, Self.isLiteral(String(rest)) else {
       throw ControllerKeyError(
-        "the key :\(spelling) is not one uniterm reads. Spell a modifier as cmd-, ctrl-, opt-, or "
-          + "shift-, then a letter, a digit, or a name such as space, return, page-down, f5, or "
-          + "left-bracket")
+        "the key \(sigil)\(spelling) is not one uniterm reads. Spell a modifier as cmd-, ctrl-, "
+          + "opt-, or shift-, then a letter, a digit, or a name such as space, return, page-down, "
+          + "f5, or left-bracket")
     }
 
     try self.init(key: String(rest), modifiers: flags)
