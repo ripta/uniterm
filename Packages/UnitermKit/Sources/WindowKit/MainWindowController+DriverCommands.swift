@@ -178,7 +178,10 @@ extension MainWindowController {
       reply(.failure(Self.commandsEnded))
 
     case .allowOnce:
-      preconditionFailure("a run-only row never answers Allow Once")
+      // The store never delivers Allow Once to a run-only row.
+      assertionFailure("a run-only row never answers Allow Once")
+      attachment.commandsState = .none
+      reply(.failure(Self.commandsEnded))
 
     case .allowForSession:
       guard drives(), !attachment.revoked else {

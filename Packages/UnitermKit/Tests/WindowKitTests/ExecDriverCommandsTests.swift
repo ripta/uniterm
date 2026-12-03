@@ -432,6 +432,45 @@ final class ExecDriverCommandsTests: XCTestCase {
     XCTAssertEqual(rows(anchor.controller), [])
   }
 
+  /// Pins the store's guard at the real row, so an Allow Once that a declaration row never offers
+  /// answers nothing. The row stays, the commands stay pending, and the driver hears no refusal.
+  /// Allow for This Run then releases the same row. A regression in the window's own answer
+  /// handler is not this test's catch, since the store never delivers that answer to it.
+  func testAnAllowOnceAnswerToADeclarationRowAnswersNothingAndAllowForThisRunStillReleasesIt()
+    async throws
+  {
+    let anchor = try startAnchor([Self.declaration])
+
+    await waitUntil("the declaration reaches the panel") { !anchor.permissions.rows.isEmpty }
+
+    let row = try XCTUnwrap(anchor.permissions.rows.first)
+
+    XCTAssertEqual(row.offered, .runOnly)
+
+    anchor.permissions.decide(row.id, .allowOnce)
+
+    XCTAssertEqual(anchor.permissions.rows.map(\.id), [row.id], "Allow Once answered the row")
+    XCTAssertEqual(anchor.attachment.commandsState, .pending)
+    XCTAssertTrue(anchor.permissions.denials.isEmpty)
+
+    anchor.permissions.decide(row.id, .allowForSession)
+
+    await waitUntil("the driver hears yes") {
+      history(anchor.controller).contains("got reply")
+    }
+
+    XCTAssertTrue(anchor.permissions.rows.isEmpty)
+    XCTAssertTrue(anchor.controller.canRevokeController(anchor.pane))
+    XCTAssertEqual(history(anchor.controller).filter { $0 == "got reply" }.count, 1)
+    XCTAssertFalse(
+      history(anchor.controller).contains { $0.hasPrefix("got error") },
+      "the driver was refused before the user allowed it: \(history(anchor.controller))")
+
+    openPalette(anchor.controller, on: anchor.pane, focus: anchor.body.content)
+
+    XCTAssertEqual(rows(anchor.controller).map(\.title), ["Rerun", "Step"])
+  }
+
   /// Catches a second declaration that reaches the panel in one run. While the first waits, and
   /// after the user allowed it, a second is refused with a reason, and the panel keeps one row.
   func testASecondDeclarationInOneRunIsRefusedWhileTheFirstWaitsAndAfterItIsAllowed() async throws {
