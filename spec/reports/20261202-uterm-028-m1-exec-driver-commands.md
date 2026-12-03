@@ -9,8 +9,8 @@ The user approved the work-queue plan on 2026-12-02. The run is `next 1`, which 
 | Milestone | Status |
 | --- | --- |
 | M1 Driver commands | DONE |
-| Row review | QUEUED |
-| Final review | QUEUED |
+| Row review | DONE |
+| Final review | DONE |
 
 The run started on branch `agent/petunia` at the commit "8< --- snip ---". Specs and code live in the same repository. The run is serial, in the main checkout.
 
@@ -148,3 +148,18 @@ Best guess: the unreachable Allow Once case in the answer handler is a `precondi
 Not changed: UTERM-028's risk line says a disconnected driver's rows stay live "at its anchor and members". That holds only while the members are remote-controlled. The decision text states it correctly, so the risk line is loose, not false.
 
 Checks: `make fmt-check`, `make lint`, and `make check` passed. The full `make test-package` passed in 777 s. `proposals.py check` raised only the two finish steps. The change reaches the permission-answer path, so the full package suite ran. No UI file changed.
+
+The row finished in "Mark UTERM-028 implemented and move its row to history". The proposal, the index, the queue, and the history moved together, and `proposals.py check` came back empty.
+
+## Final review
+
+Commit: "Fail closed on an Allow Once answer to a run-only row, and refresh the queue notes that named UTERM-028 M1".
+
+No ADR is added or edited in the run. The final ADR check found no conflict with an accepted ADR. It found the trap consistent with ADR-07, since only uniterm's own state could reach it. The ADR-17 advisory is unchanged.
+
+The final reviewer confirmed by tracing that no path delivers Allow Once to the declaration row. Its two findings:
+
+- The trap would end the whole app, with every shell, if the store's guard ever regressed. The handler from the first commit already failed closed at no cost. The row review's reason for the trap was also wrong. It said folding the case would drop the user's answer silently. But the old handler replied to the driver, and the row left the panel. That best guess was decided again by robustness. The case is now an `assertionFailure` followed by the fail-closed reply. It is loud in debug and test builds, and in release it degrades without a crash. A new window-level test drives Allow Once at the real declaration row. It checks that the row keeps waiting, nothing is denied, and Allow for This Run still releases it. The test passed before the change too, since it pins the store's guard. The release fallback has no test, because the assertion traps first in test builds.
+- Two queue notes pointed at the UTERM-028 M1 row, which had moved to history. Both were reworded. The Depends on cells that name it stay, since a finished dependency reads as met.
+
+Checks: `make fmt-check`, `make lint`, and `make check` passed. The full `make test-package` passed in 781 s. `proposals.py check` came back empty. `proposals.py freeze` shows no hunk for UTERM-028, and none with origin `row`. A comment was trimmed after the full run. The `ExecDriverCommandsTests` class and the static checks ran again on the final source.
