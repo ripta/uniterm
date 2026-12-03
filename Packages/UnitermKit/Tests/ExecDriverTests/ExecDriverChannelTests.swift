@@ -1,5 +1,6 @@
 import AppletFixtures
 import AppletKit
+import ControllerPackage
 import Darwin
 import ExecTestSupport
 import Foundation
@@ -59,7 +60,7 @@ final class ExecDriverChannelTests: XCTestCase {
     let channel = ExecDriverChannel(
       launch: launch, environment: environment, applet: other ?? applet,
       paneIdentity: Self.paneIdentity, dispatcher: dispatcher, authority: { nil },
-      producer: center.issueProducer(kind: .applet, name: "driver"),
+      producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
       killGrace: killGrace, host: host, onEnd: { [weak self] end in self?.ended.append(end) })
 
     channels.append(channel)
@@ -824,5 +825,241 @@ final class ExecDriverChannelTests: XCTestCase {
 
       channel.close()
     }
+  }
+
+  // MARK: Commands
+
+  private static let declaration =
+    #"{"type":"declare-commands","commands":[{"name":"rerun","title":"Rerun","keys":["shift-cmd-r"]},{"name":"step","title":"Step"}]}"#
+
+  /// Catches a declaration answered before the host has, or one whose reply is lost. The reply
+  /// waits for the host's answer, the host reads the list with its keys in canonical form, and the
+  /// driver hears yes before the first invocation, which carries the pane and the input as the
+  /// driver reads them.
+  func testADeclarationWaitsForTheHostAndTheDriverHearsYesBeforeAnInvocation() async throws {
+    var asked: [[DeclaredCommand]] = []
+    var answer: ControlDispatcher.Reply?
+
+    let channel = try start(
+      "script", [Self.declaration],
+      host: { request, reply in
+        guard case .declareCommands(let commands) = request else {
+          return reply(.failure(AppletCommandError(.refused, "not under test")))
+        }
+
+        asked.append(commands)
+        answer = reply
+      })
+
+    await waitUntil("the host is asked") { !asked.isEmpty }
+
+    XCTAssertEqual(asked.first?.map(\.name), ["rerun", "step"])
+    XCTAssertEqual(asked.first?.first?.keys.map(\.spelling), ["cmd-shift-r"])
+    XCTAssertFalse(historyTexts.contains("got reply"), "the reply came before the answer")
+
+    answer?(.success(.object([:])))
+
+    XCTAssertTrue(
+      channel.pushInvocation(
+        command: "rerun", pane: Self.paneIdentity,
+        input: .key(try ControllerKey(spelling: "cmd-shift-r"))))
+    XCTAssertTrue(
+      channel.pushInvocation(command: "step", pane: "p:another-pane", input: .palette))
+
+    await waitUntil("the driver hears both invocations") {
+      historyTexts.filter { $0.hasPrefix("got invocation") }.count == 2
+    }
+
+    let texts = historyTexts
+    let yes = try XCTUnwrap(texts.firstIndex(of: "got reply"))
+
+    XCTAssertLessThan(yes, try XCTUnwrap(texts.firstIndex(of: "got invocation rerun")))
+    XCTAssertTrue(
+      texts.contains(#"invocation input: {"key":"cmd-shift-r","kind":"key"}"#), "\(texts)")
+    XCTAssertTrue(texts.contains(#"invocation input: {"kind":"palette"}"#), "\(texts)")
+    XCTAssertEqual(
+      texts.filter { $0.hasPrefix("invocation own pane:") },
+      ["invocation own pane: yes", "invocation own pane: no"])
+  }
+
+  /// Catches a list that breaks a rule and ends the run, or reaches the host. The driver gets
+  /// `bad-argument` with the reason, the host is never asked, and the same run may send a list that
+  /// keeps the rules.
+  func testABadListIsAnsweredBadArgumentAndTheNextDeclarationStillReachesTheHost() async throws {
+    var asked: [[DeclaredCommand]] = []
+
+    let channel = try start(
+      "declare",
+      [
+        #"{"commands":[{"name":"a","title":"A"},{"name":"a","title":"B"}]}"#,
+        #"{"commands":[{"name":"a","title":"A"}]}"#,
+      ],
+      host: { request, reply in
+        if case .declareCommands(let commands) = request { asked.append(commands) }
+      })
+
+    await waitUntil("the host is asked about the second list") { !asked.isEmpty }
+
+    XCTAssertEqual(asked.map { $0.map(\.name) }, [["a"]])
+    XCTAssertTrue(historyTexts.contains("got error bad-argument"), "\(historyTexts)")
+    XCTAssertTrue(
+      historyTexts.contains { $0.hasPrefix("error message:") && $0.contains("declared twice") },
+      "\(historyTexts)")
+    XCTAssertEqual(channel.phase, .connected)
+  }
+
+  /// Catches an error the host gives that reaches the driver under another code. A denied or ended
+  /// declaration is `refused`, and a full panel is `busy`. The driver reads the host's own text.
+  func testTheHostsRefusalReachesTheDriverWithItsCodeAndText() async throws {
+    var codes: [AppletCommandError.Code] = [.refused, .busy]
+
+    _ = try start(
+      "declare", [Self.declaration, Self.declaration],
+      host: { request, reply in
+        guard case .declareCommands = request else { return }
+
+        reply(.failure(AppletCommandError(codes.removeFirst(), "the host says so")))
+      })
+
+    await waitUntil("both errors reach the driver") {
+      historyTexts.contains("got error refused") && historyTexts.contains("got error busy")
+    }
+
+    XCTAssertEqual(
+      historyTexts.filter { $0 == "error message: the host says so" }.count, 2,
+      "\(historyTexts)")
+  }
+
+  /// Catches a revocation that ends the channel, or one the driver is never told of. The frame
+  /// tells the driver its commands ended and why. The channel goes on, so the applet's events still
+  /// reach the driver.
+  func testEndingTheCommandsTellsTheDriverAndTheChannelGoesOn() async throws {
+    var answer: ControlDispatcher.Reply?
+
+    let channel = try start(
+      "script", [command("set-deck", #"{"titles":["One","Two"]}"#), Self.declaration],
+      host: { request, reply in
+        if case .declareCommands = request { answer = reply }
+      })
+
+    await waitUntil("the host is asked") { answer != nil }
+
+    answer?(.success(.object([:])))
+    channel.endCommands(because: .revoked)
+
+    await waitUntil("the driver hears the end") {
+      historyTexts.contains("commands state: ended revoked")
+    }
+
+    XCTAssertEqual(channel.phase, .connected)
+
+    applet.button.performClick(nil)
+
+    await waitUntil("the driver still hears the applet's events") {
+      historyTexts.contains("got event advance-requested")
+    }
+  }
+
+  /// Catches a revocation that leaves invocations in the queue for the driver to read later. The
+  /// driver stops reading once its declaration is answered, and the events pile up in the pipe and
+  /// then in the queue. Two invocations wait behind them. A revocation drops both. The driver then
+  /// reads on, and it hears every event and the end of its commands, and never an invocation.
+  ///
+  /// The transport's own tests prove the order of what stays and the frame being written. This
+  /// proves the channel asks for the drop.
+  func testEndingTheCommandsDropsTheInvocationsThatWaitBehindAStalledReader() async throws {
+    let release = scratch.appendingPathComponent("release")
+    var answer: ControlDispatcher.Reply?
+
+    let channel = try start(
+      "declare",
+      [
+        #"{"commands":[{"name":"rerun","title":"Rerun"}]}"#, "wait:\(release.path)",
+      ],
+      host: { request, reply in
+        if case .declareCommands = request { answer = reply }
+      })
+
+    await waitUntil("the host is asked") { answer != nil }
+
+    answer?(.success(.object([:])))
+
+    await waitUntil("the driver hears yes and stops reading") {
+      historyTexts.contains("got reply")
+    }
+
+    let title = String(repeating: "t", count: 200)
+
+    for _ in 0..<400 {
+      applet.events.emit("slide-shown", .object(["index": .number(1), "title": .string(title)]))
+    }
+
+    XCTAssertTrue(
+      channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
+    XCTAssertTrue(
+      channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
+
+    channel.endCommands(because: .revoked)
+
+    XCTAssertTrue(FileManager.default.createFile(atPath: release.path, contents: Data()))
+
+    await waitUntil("the driver hears the end of its commands") {
+      historyTexts.contains("commands state: ended revoked")
+    }
+
+    XCTAssertEqual(channel.phase, .connected)
+    XCTAssertTrue(historyTexts.contains("got event slide-shown"))
+    XCTAssertFalse(
+      historyTexts.contains { $0.hasPrefix("got invocation") }, "the driver heard an invocation")
+  }
+
+  /// Catches a run's end that still writes what waits in the queue. The driver ignores SIGTERM and
+  /// stops reading, so events and two invocations pile up behind it. The channel closes, and only
+  /// then does the driver read on. What it got holds no invocation, since a closed channel writes
+  /// no frame that it had not already begun. It holds events, so the driver did read.
+  func testTheEndOfARunWritesNoInvocationThatWaitsInTheQueue() async throws {
+    let release = scratch.appendingPathComponent("release")
+    let received = scratch.appendingPathComponent("received")
+
+    let channel = try start("record-after", [release.path, received.path], killGrace: .seconds(60))
+
+    await waitUntil("the driver connects") { channel.phase == .connected }
+
+    let title = String(repeating: "t", count: 200)
+
+    for _ in 0..<400 {
+      applet.events.emit("slide-shown", .object(["index": .number(1), "title": .string(title)]))
+    }
+
+    XCTAssertTrue(
+      channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
+    XCTAssertTrue(
+      channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
+
+    channel.close()
+
+    XCTAssertTrue(FileManager.default.createFile(atPath: release.path, contents: Data()))
+
+    await waitUntil("the driver has read to the end of its input") {
+      FileManager.default.fileExists(atPath: received.path)
+    }
+
+    let frames = try String(contentsOf: received, encoding: .utf8)
+
+    XCTAssertTrue(frames.contains(#""type":"event""#), "the driver read no event")
+    XCTAssertFalse(frames.contains(#""type":"invocation""#), "the driver heard an invocation")
+  }
+
+  /// Catches an invocation that is queued for a channel that cannot take it. A channel that ended
+  /// sends nothing and says so.
+  func testAnInvocationIsRefusedOnAChannelThatEnded() async throws {
+    let channel = try start("script", [command("set-deck", #"{"titles":["One"]}"#)])
+
+    await waitUntil("the deck shows") { applet.titles == ["One"] }
+
+    channel.close()
+
+    XCTAssertFalse(
+      channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
   }
 }

@@ -100,32 +100,46 @@ sub resolve_leaves {
     }
 }
 
+# Logs one line from the app to stderr, and answers an advance request. Each line goes out as one
+# string. STDERR is unbuffered, so a list would be one write per piece, and a reader can wake
+# between them.
+sub observe {
+    my ($message) = @_;
+    print STDERR "got $message->{type}" . (defined $message->{name} ? " $message->{name}" : "")
+        . (defined $message->{command} ? " $message->{command}" : "")
+        . (defined $message->{error} ? " $message->{error}{code}" : "") . "\n";
+    print STDERR "error message: $message->{error}{message}\n" if defined $message->{error};
+    print STDERR "event data: " . $json->encode($message->{data}) . "\n"
+        if $message->{type} eq "event";
+    if ($message->{type} eq "invocation") {
+        print STDERR "invocation pane: $message->{pane}\n";
+        print STDERR "invocation own pane: " . ($message->{pane} eq $own_pane ? "yes" : "no") . "\n";
+        print STDERR "invocation input: " . $json->encode($message->{input}) . "\n";
+    }
+    if ($message->{type} eq "commands") {
+        print STDERR "commands state: $message->{state} $message->{reason}\n";
+    }
+    if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+        && exists $message->{result}{text}) {
+        print STDERR "clipboard text: " . ($message->{result}{text} // "(none)") . "\n";
+    }
+
+    if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+        && exists $message->{result}{results}) {
+        print STDERR "found: " . $json->encode($message->{result}{results}) . "\n";
+    }
+
+    if ($message->{type} eq "event" && $message->{name} eq "advance-requested") {
+        command("show-slide", {index => $message->{data}{from} + 1});
+        request(shift @on_advance) if @on_advance;
+    }
+}
+
 # Answers events and logs every line from the app to stderr, until stdin ends.
 sub serve {
     while (my $line = <STDIN>) {
         chomp $line;
-        my $message = $json->decode($line);
-        # Each line goes out as one string. STDERR is unbuffered, so a list would be one write per
-        # piece, and a reader can wake between them.
-        print STDERR "got $message->{type}" . (defined $message->{name} ? " $message->{name}" : "")
-            . (defined $message->{error} ? " $message->{error}{code}" : "") . "\n";
-        print STDERR "error message: $message->{error}{message}\n" if defined $message->{error};
-        print STDERR "event data: " . $json->encode($message->{data}) . "\n"
-            if $message->{type} eq "event";
-        if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
-            && exists $message->{result}{text}) {
-            print STDERR "clipboard text: " . ($message->{result}{text} // "(none)") . "\n";
-        }
-
-        if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
-            && exists $message->{result}{results}) {
-            print STDERR "found: " . $json->encode($message->{result}{results}) . "\n";
-        }
-
-        if ($message->{type} eq "event" && $message->{name} eq "advance-requested") {
-            command("show-slide", {index => $message->{data}{from} + 1});
-            request(shift @on_advance) if @on_advance;
-        }
+        observe($json->decode($line));
     }
 }
 
@@ -151,6 +165,50 @@ if ($mode eq "script") {
         }
     }
     serve();
+} elsif ($mode eq "declare") {
+    # Sends each declaration in the arguments, a JSON object with a "commands" list, one at a time.
+    # It waits for the answer to one before it sends the next, and logs every line it reads. An
+    # argument "wait:PATH" waits until that file exists, so a test decides when the next goes. An
+    # argument "command:JSON" sends a command to the driver's own pane, with the JSON's "name" and
+    # "arguments", and does not wait for its answer.
+    read_app_hello();
+    hello($protocol, $schema);
+    print STDERR "driver ready\n";
+    for my $text (@rest) {
+        if ($text =~ /^wait:(.*)$/) {
+            select(undef, undef, undef, 0.02) until -e $1;
+            next;
+        }
+        if ($text =~ /^command:(.*)$/) {
+            my $own = $json->decode($1);
+            command($own->{name}, $own->{arguments});
+            next;
+        }
+        my $id = $next_id;
+        request({type => "declare-commands", %{$json->decode($text)}});
+        while (my $line = <STDIN>) {
+            chomp $line;
+            my $message = $json->decode($line);
+            observe($message);
+            last if defined $message->{id} && $message->{id} == $id;
+        }
+    }
+    serve();
+} elsif ($mode eq "record-after") {
+    # Ignores SIGTERM and reads nothing until the file in the first argument exists. It then reads
+    # stdin to its end and writes every line it got to the file in the second argument, which
+    # appears whole once stdin has ended. A test uses it to see what the app writes after the app
+    # has closed the channel.
+    $SIG{TERM} = "IGNORE";
+    my ($release, $log) = @rest;
+    read_app_hello();
+    hello($protocol, $schema);
+    print STDERR "driver ready\n";
+    select(undef, undef, undef, 0.02) until -e $release;
+    open(my $out, ">", "$log.part") or die "cannot write $log.part: $!";
+    print $out $_ while <STDIN>;
+    close($out);
+    rename("$log.part", $log);
 } elsif ($mode eq "layout") {
     # Sends the layout in its first argument and waits for the answer. Each later argument is a
     # command for the pane at its "leaf" index in the reply, sent once the layout is published. A

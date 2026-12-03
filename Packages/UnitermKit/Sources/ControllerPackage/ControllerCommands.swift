@@ -83,15 +83,30 @@ public struct ControllerCommandSet: Hashable, Sendable {
     return !title.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
   }
 
+  /// How a refusal words a name and a key. A Janet declaration spells them as keywords, with a
+  /// colon. An exec driver writes them as plain strings.
+  public struct Wording: Sendable {
+    let subject: String
+    let nameKind: String
+    public let sigil: String
+
+    public static let janet = Wording(
+      subject: "controller-commands", nameKind: "a keyword", sigil: ":")
+
+    public static let exec = Wording(subject: "a declaration", nameKind: "a string", sigil: "")
+  }
+
   /// Checks a declaration's commands as a whole. The first broken rule throws `malformed`.
-  static func check(_ commands: [DeclaredCommand]) throws {
+  public static func check(_ commands: [DeclaredCommand], wording: Wording = .janet) throws {
+    let sigil = wording.sigil
+
     guard !commands.isEmpty else {
-      throw ControllerPackageError.malformed("controller-commands needs at least one command")
+      throw ControllerPackageError.malformed("\(wording.subject) needs at least one command")
     }
 
     guard commands.count <= maxCommands else {
       throw ControllerPackageError.malformed(
-        "controller-commands declares \(commands.count) commands, and the most it takes is "
+        "\(wording.subject) declares \(commands.count) commands, and the most it takes is "
           + "\(maxCommands)")
     }
 
@@ -101,39 +116,39 @@ public struct ControllerCommandSet: Hashable, Sendable {
     for command in commands {
       guard isPlainName(command.name) else {
         throw ControllerPackageError.malformed(
-          "a command's name is a keyword of at most \(maxNameBytes) bytes: lowercase letters, "
-            + "digits, hyphens, and underscores, starting with a letter or a digit. It is "
+          "a command's name is \(wording.nameKind) of at most \(maxNameBytes) bytes: lowercase "
+            + "letters, digits, hyphens, and underscores, starting with a letter or a digit. It is "
             + "\(shown(command.name))")
       }
 
       guard names.insert(command.name).inserted else {
         throw ControllerPackageError.malformed(
-          "the command :\(command.name) is declared twice")
+          "the command \(sigil)\(command.name) is declared twice")
       }
 
       guard isPlainTitle(command.title) else {
         throw ControllerPackageError.malformed(
-          "the title of :\(command.name) is a string of at most \(maxTitleBytes) bytes with no "
-            + "control character, and it is not empty")
+          "the title of \(sigil)\(command.name) is a string of at most \(maxTitleBytes) bytes "
+            + "with no control character, and it is not empty")
       }
 
       guard command.keys.count <= maxKeysPerCommand else {
         throw ControllerPackageError.malformed(
-          "the command :\(command.name) binds \(command.keys.count) keys, and the most one "
+          "the command \(sigil)\(command.name) binds \(command.keys.count) keys, and the most one "
             + "command takes is \(maxKeysPerCommand)")
       }
 
       for key in command.keys {
         guard keys.insert(key).inserted else {
           throw ControllerPackageError.malformed(
-            "the key :\(key.spelling) is bound twice. Two spellings of one key are one key")
+            "the key \(sigil)\(key.spelling) is bound twice. Two spellings of one key are one key")
         }
       }
     }
 
     guard keys.count <= maxKeys else {
       throw ControllerPackageError.malformed(
-        "controller-commands binds \(keys.count) keys, and the most it takes is \(maxKeys)")
+        "\(wording.subject) binds \(keys.count) keys, and the most it takes is \(maxKeys)")
     }
   }
 

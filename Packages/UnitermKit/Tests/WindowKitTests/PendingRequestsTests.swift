@@ -193,6 +193,32 @@ final class PendingRequestsTests: XCTestCase {
 
     XCTAssertEqual(try shownButtons(panel), ["Ask Again"])
   }
+
+  /// Catches a declaration's row that offers Allow Once, which one declaration is not, or a denial
+  /// of it that offers Ask Again, which would let a run ask twice. The row shows the run answer and
+  /// Deny. Its denial shows no button, and the detail says it holds until the run ends.
+  func testADeclarationRowOffersTheRunAnswerAndDenyAndItsDenialOffersNoAskAgain() throws {
+    let (panel, table) = try makePanel()
+    let key = PermissionRequests.Key(
+      requester: .driver(window: 1, pane: 1, run: 1), power: "controller-commands")
+
+    _ = windows.permissionRequests.ask(
+      key, subject: "perl (driver 1, PID 42)", pid: 42, title: "Declare commands and keys",
+      detail: "Rerun", sessionTitle: "Allow for This Run", offering: .runOnly, answer: { _ in })
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow for This Run", "Deny"])
+
+    let row = try XCTUnwrap(windows.permissionRequests.rows.first)
+    windows.permissionRequests.decide(row.id, .deny)
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    let detail = try detailText(panel)
+
+    XCTAssertEqual(try shownButtons(panel), [])
+    XCTAssertTrue(detail.contains("until this run ends"), detail)
+  }
 }
 
 /// A helper that takes every peer for the bundle's command, so a raw peer can play it.

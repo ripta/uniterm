@@ -144,6 +144,48 @@ first `layout`.
 - A layout body names an open pane by `{"pane-id": "..."}`. The driver's own pane is the one its hello named, and a layout
   that does not place it is refused by name.
 
+### Driver commands
+
+A driver declares commands the way a Janet controller does. The user runs one from the command palette, or from a key.
+Every frame here is one JSON line, the exec protocol version is still 0, and the app's hello is the same one it always
+sent. A driver that never declares a command gets no command frame.
+
+- The driver sends `{"type":"declare-commands","id":1,"commands":[{"name":"rerun","title":"Rerun","keys":["cmd-shift-r"]}]}`
+  after the hello. The `id` is required, as in every request.
+- A command has a `name` and a `title`, and may have `keys`. A key is the spelling under "Commands" above, written as a
+  JSON string without the colon, such as `"cmd-shift-g"`. A different spelling of the same key is the same key. The
+  bounds are a script's: at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+  lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character. A name
+  or a key used twice is refused. So is a key the app does not know, and a field of a command other than `name`,
+  `title`, and `keys`.
+- The reply waits for the user. The panel offers Allow for This Run and Deny, with no Allow Once, and lists every
+  command with its keys. On Allow, the reply is `{"type":"reply","id":1,"result":{}}`. Nothing is live before that
+  reply, and the app writes it before any invocation.
+- A refusal is an `error` frame, with a `code` and a `message`. `refused` says the user denied it, the request ended
+  before the user answered, the user revoked the driver, or the run already declared. `bad-argument` says the list
+  breaks a rule above, and the message names the part. `busy` says the driver has too many requests waiting in the
+  panel. A refusal for `bad-argument` or `busy` uses up nothing, so the driver may send a fixed declaration again.
+  Any other declaration reaches the panel once in a run. A denial holds until the run ends, and the panel offers no Ask
+  Again.
+- The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, and nothing is
+  remembered, so the next run asks again.
+- While the grant holds, the palette lists each command from the driver's own pane, and from any pane of a group the
+  driver owns. The row shows the title the driver wrote and the word Controller. It names the driver as the panes' chrome
+  does, such as `perl (driver 1, PID 4242)`. A key goes to the driver in a pane whose body opts in, as under "Keys"
+  above. At the driver's own pane the driver's keys take the place of a group owner's. Disconnecting the pane does not
+  end the commands. Revoke All Controllers does, and the pane offers it whenever its driver holds the grant, even when
+  the driver owns no group.
+- The app pushes `{"type":"invocation","command":"rerun","pane":"p:...","input":{"kind":"palette"}}` when the user
+  runs a command. The `pane` is the identity of the pane whose content had the keyboard, the same text a pane has as
+  `pane-id`. The `input` is `{"kind":"palette"}`, or `{"kind":"key","key":"cmd-shift-r"}`, with the key in its canonical
+  spelling. The app checks the driver's grant when it queues each invocation. A revocation drops the ones still
+  queued, as below.
+- On a revocation the app pushes `{"type":"commands","state":"ended","reason":"revoked"}` to a driver that held the
+  grant. Its rows and keys leave first. The driver keeps its own channel, its commands, and its events. A declaration
+  still waiting leaves the panel, and its error says the request ended. Invocations the app has queued and not yet
+  written are dropped. The replies and events queued beside them stay, in order, and a frame being written is
+  finished. When the run ends, the app closes the channel and writes nothing more.
+
 ## The Functions
 
 | Function             | Takes                                 | Answers                                          |

@@ -182,11 +182,18 @@ final class ControllerReviewTextTests: XCTestCase {
       text.contains("Start this version on the input folder /tmp/a\\nb."), text)
 
     let none = PermissionRequests.Denial(
-      id: 2, key: key, subject: "S", title: "T", folder: nil)
+      id: 2, key: key, subject: "S", title: "T", folder: nil, canAskAgain: true)
 
     XCTAssertEqual(
       ControllerReviewText.summary(none),
       "You denied S: T. Later requests are refused without asking until you choose Ask Again.")
+
+    let forTheRun = PermissionRequests.Denial(
+      id: 3, key: key, subject: "S", title: "T", folder: nil, canAskAgain: false)
+
+    XCTAssertEqual(
+      ControllerReviewText.summary(forTheRun),
+      "You denied S: T. It stays denied until this run ends, and a new run asks again.")
   }
 
   /// Catches a question-only session whose sheet leaves out that its first form is its first pane and

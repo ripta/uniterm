@@ -132,27 +132,33 @@ extension MainWindowController {
     palette.updateEntriesInPlace(kept)
   }
 
-  /// The rows for the commands of the controller that owns the target pane. They list only when
-  /// the palette opened from the content of a member pane that is not disconnected. The owner is
-  /// the innermost group's, so a pane of a nested group never lists an outer controller's commands.
-  /// The rows hold the controller's own words, neutralized and bounded as a tab's details are, and
-  /// each names the controller as pane chrome does. Asking the host reads a table, so a controller
+  /// The rows for the commands of the controllers that hold the target pane: the driver attached
+  /// to it, and the owner of its innermost group, so a pane of a nested group never lists an outer
+  /// controller's commands. They list only when the palette opened from the content of the pane.
+  /// The rows hold each controller's own words, neutralized and bounded as a tab's details are, and
+  /// each names its controller as pane chrome does. Asking the host reads a table, so a controller
   /// that stalled or crashed never delays the palette.
   private func controllerCandidates(target: NodeID, startingAt start: Int) -> [PaletteCandidate] {
-    guard paletteOpenedFromContent, let live = liveCommandOwner(of: target) else { return [] }
+    guard paletteOpenedFromContent else { return [] }
 
-    let (owner, authority) = live
-    let named = PaletteText.neutralized(controllerName(owner))
+    var candidates: [PaletteCandidate] = []
 
-    return authority.controllerCommands(of: owner.id).enumerated().map { index, command in
-      let title = PaletteText.neutralized(command.title)
-      let entry = PaletteEntry(
-        id: .controllerCommand(owner: owner, name: command.name), kind: .controller,
-        title: title.isEmpty ? command.name : title, symbolName: PaletteEntry.commandSymbol,
-        detail: named.isEmpty ? nil : named, isEnabled: true)
+    for owner in commandOwners(of: target) {
+      let named = PaletteText.neutralized(controllerName(owner))
 
-      return PaletteCandidate(entry: entry, recencyRank: nil, order: start + index)
+      for command in liveCommands(of: owner) {
+        let title = PaletteText.neutralized(command.title)
+        let entry = PaletteEntry(
+          id: .controllerCommand(owner: owner, name: command.name), kind: .controller,
+          title: title.isEmpty ? command.name : title, symbolName: PaletteEntry.commandSymbol,
+          detail: named.isEmpty ? nil : named, isEnabled: true)
+
+        candidates.append(
+          PaletteCandidate(entry: entry, recencyRank: nil, order: start + candidates.count))
+      }
     }
+
+    return candidates
   }
 
   /// Every tab and every command the palette can list, in their natural order, before any query
@@ -381,23 +387,15 @@ extension MainWindowController {
       return postControllerCommandGone(title)
     }
 
-    let pane = placeIdentities.pane(target, in: scriptWindowID)
-
     hideCommandPalette(restoringFocus: true)
 
-    let recorded =
-      controllerAuthority?.recordCommandEvent(
-        connection: owner.id, command: name, pane: pane,
-        window: placeIdentities.window(scriptWindowID), input: .palette) ?? false
-
-    if !recorded { postControllerCommandGone(title) }
+    if !invoke(owner: owner, command: name, in: target, input: .palette) {
+      postControllerCommandGone(title)
+    }
   }
 
   private func controllerCommandStands(owner: GroupOwner, name: String, in pane: NodeID) -> Bool {
-    guard paletteOpenedFromContent, let live = liveCommandOwner(of: pane), live.owner == owner
-    else { return false }
-
-    return live.authority.controllerCommands(of: owner.id).contains { $0.name == name }
+    paletteOpenedFromContent && commandStands(owner: owner, name: name, in: pane)
   }
 
   private func postControllerCommandGone(_ title: String) {
