@@ -169,12 +169,13 @@ sent. A driver that never declares a command gets no command frame.
   Again.
 - The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, and nothing is
   remembered, so the next run asks again.
-- While the grant holds, the palette lists each command from the driver's own pane, and from any pane of a group the
-  driver owns. The row shows the title the driver wrote and the word Controller. It names the driver as the panes' chrome
-  does, such as `perl (driver 1, PID 4242)`. A key goes to the driver in a pane whose body opts in, as under "Keys"
-  above. At the driver's own pane the driver's keys take the place of a group owner's. Disconnecting the pane does not
-  end the commands. Revoke All Controllers does, and the pane offers it whenever its driver holds the grant, even when
-  the driver owns no group.
+- While the grant holds, the palette lists each command from the driver's own pane, and from any remote-controlled pane
+  of a group the driver owns. The row shows the title the driver wrote and the word Controller. It names the driver as
+  the panes' chrome does, such as `perl (driver 1, PID 4242)`. A key goes to the driver in a pane whose body opts in, as
+  under "Keys" above. At the driver's own pane the driver's keys take the place of a group owner's. Disconnecting the
+  driver's own pane does not end the commands. Disconnecting any other pane of a group ends them in that pane. Revoke
+  All Controllers ends them everywhere, and the pane offers it whenever its driver holds the grant, even when the driver
+  owns no group.
 - The app pushes `{"type":"invocation","command":"rerun","pane":"p:...","input":{"kind":"palette"}}` when the user
   runs a command. The `pane` is the identity of the pane whose content had the keyboard, the same text a pane has as
   `pane-id`. The `input` is `{"kind":"palette"}`, or `{"kind":"key","key":"cmd-shift-r"}`, with the key in its canonical

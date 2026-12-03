@@ -423,7 +423,8 @@ Amended 2026-12-02; see Decision Log.
   - A refusal that names a key words it as the driver wrote it, with no colon. The shared key reader takes the sigil as
     an argument for this, and a Janet declaration keeps its colon.
   - A success reply carries an empty result object.
-  - An Allow Once answer, which the panel never offers on this row, withdraws the declaration if it ever arrives.
+  - The panel never offers Allow Once on this row. An Allow Once answer that arrives anyway is ignored, so the
+    declaration keeps waiting for Allow for This Run or Deny.
 - 2026-12-02 (autonomous): M1's check "The palette row and pane chrome name the driver with the same text, with its PID"
   now names the driver's status rows too. The review of the work found that the channel's status producer was issued
   before the child had a PID, so the history named a driver `perl (driver 1)`. Every other surface read
@@ -435,7 +436,8 @@ Amended 2026-12-02; see Decision Log.
 
 - ADR-04: uniterm owns key bindings
 - ADR-07: failure isolation
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-09: control authority requires authenticated identity and explicit scope, superseded by ADR-14
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
 - ADR-11: deferred applet replies never hide effects
 - ADR-03: restored state never runs a program
 - ADR-08: UI responsiveness
