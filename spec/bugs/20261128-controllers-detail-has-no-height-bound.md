@@ -1,8 +1,7 @@
 # A long entry may push the Controllers window's Revoke button off the screen
 
-**Status:** open, not confirmed
-**Validation:** not confirmed. Traced in code only, during the 2026-11-28 bug sweep's triage of the Pending Requests
-overflow. No test or run has shown this window outgrow the screen.
+**Status:** open
+**Estimate:** small; no open design decisions. The fix is the one the Pending Requests panel already has.
 
 ## Observed
 
@@ -23,3 +22,31 @@ Controllers window has the same layout shape.
 Select a row with a long description in a package test that orders the window in, and compare the window's frame with
 the screen's visible frame. That is how the Pending Requests overflow was reproduced. Whatever the user picks for that
 bug's scroll decision likely applies here too.
+
+## Triage 2026-12-03
+
+Reproduces, on a layout probe and not on the real window. The probe is a standalone AppKit script that copies
+`buildContent`'s constraints: the same table scroll view, `unreadable`, wrapping `detail`, `notice`, and Revoke button in
+a 720 by 420 resizable window. The sandbox had no screen, so window frames from it mean little. The detail frames show
+the bug. With 60 monospaced lines the detail needs 840 points of height. With 300 lines it needs 4200. Only a minimum
+bounds it, and the table's scroll view is the only view that can give way. A typical visible frame is under 1000 points
+high, so the window or the table cannot fit.
+
+A description that long is reachable. `describe` emits one line per remembered read folder under Powers, so a script
+holding many folders grows the detail by that many lines.
+
+No existing test covers it. `ControllersWindowTests.swift` has no frame or scroll check.
+
+### Fix, checked against the code
+
+- `ControllersWindowController.swift` adds `detail` directly to the content view, with only a minimum height of 80.
+  `PendingRequestsWindowController.swift` puts its detail in an `NSScrollView` with a preferred height of 120 at
+  `.defaultHigh` priority. It also clamps the window to the screen's visible frame in `showWindow`.
+- Do the same here. Make `detail` the document view of a scroll view, and give the scroll view a preferred height at
+  `.defaultHigh` and a minimum of 80. That keeps the `controllers-detail` static-text role.
+- Both decisions follow the existing Pending Requests pattern. The fix needs no new behavior.
+- Regression test: order the window in at zero alpha, select a row whose description runs 60 lines, lay out, and check
+  that the window's frame stays inside the screen's visible frame and the Revoke button is on screen. It goes in
+  `ControllersWindowTests.swift`.
+- The fix would touch `Packages/UnitermKit/Sources/WindowKit/ControllersWindowController.swift` and
+  `Packages/UnitermKit/Tests/WindowKitTests/ControllersWindowTests.swift`.
