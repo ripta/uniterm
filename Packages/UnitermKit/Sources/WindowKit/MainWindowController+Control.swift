@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import ExecDriver
 import LayoutKit
 import PaneModel
 import ScriptHost
@@ -67,7 +68,8 @@ extension MainWindowController {
 
     if let attachment = execAttachments[pane], let owner = attachment.owner, !attachment.revoked,
       !attachment.clipboardGrants.isEmpty || !attachment.browserGrants.isEmpty
-        || attachment.grantedCommands != nil || attachment.readGrant != nil
+        || attachment.capturePower || attachment.grantedCommands != nil
+        || attachment.readGrant != nil
     {
       found.insert(owner)
     }
@@ -350,8 +352,11 @@ extension MainWindowController {
         let heldRead = attachment.readGrant != nil
 
         attachment.revoked = true
-        attachment.channel?.failHeldReads(
-          AppletCommandError(.refused, "the user revoked this driver's control"))
+        let ended = AppletCommandError(
+          .refused, "the user revoked this driver's control", reason: ExecCaptureReasons.ended)
+
+        attachment.channel?.failHeldReads(ended)
+        attachment.channel?.replaceQueuedCaptureReads(with: ended)
         endDriverClipboard(of: attachment)
 
         if heldCommands { attachment.channel?.endCommands(because: .revoked) }
@@ -408,7 +413,11 @@ extension MainWindowController {
   func pushControl(_ control: PaneControl, to pane: NodeID) {
     paneArea.applet(for: pane)?.controlDidChange(control)
     dispatcher.revalidatePending()
-    programCapturesEnded(pane: pane)
+
+    // A driver's capture of the pane it drives counts whatever the pane's mode is.
+    let drivers = execAttachments[pane]?.owner.map { AppletCaller(grant: $0.description) }
+
+    programCapturesEnded(pane: pane, keeping: drivers)
   }
 
   func runControlAction(_ action: PaneControlAction, on pane: NodeID) {

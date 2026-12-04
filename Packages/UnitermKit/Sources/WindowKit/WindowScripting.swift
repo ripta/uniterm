@@ -1151,7 +1151,7 @@ public final class WindowScripting: ScriptWindowAPI {
     let outcome = await withCheckedContinuation { continuation in
       controller.captureForProgram(
         pane: pane, tab: tab, target: Self.captureTarget(of: kind), caller: capturer,
-        requester: owner(of: caller), source: statusSource, stillAllowed: recheck,
+        requester: owner(of: caller), source: .script(statusSource), stillAllowed: recheck,
         completion: { continuation.resume(returning: $0) })
     }
 

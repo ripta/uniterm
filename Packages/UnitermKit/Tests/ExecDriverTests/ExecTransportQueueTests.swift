@@ -98,6 +98,67 @@ final class ExecTransportQueueTests: XCTestCase {
     waitUntil("the writer settles its count") { transport.retainedOutbound == 0 }
   }
 
+  /// Catches a revoke that leaves a queued chunk to go out after it, one that cuts or repeats the
+  /// frame the writer holds, and one that moves another frame. Queued chunk replies become error
+  /// replies in their own places, and every other frame keeps its order.
+  func testReplacingQueuedCaptureReadsKeepsOrderAndTheFrameBeingWritten() throws {
+    let output = scratch.appendingPathComponent("received")
+    let ready = scratch.appendingPathComponent("ready")
+    let go = scratch.appendingPathComponent("go")
+    let script =
+      #"dd bs=1 count=10 of="$1" 2>/dev/null; : > "$2"; read hold < "$3"; cat >> "$1""#
+
+    XCTAssertEqual(mkfifo(go.path, 0o600), 0)
+
+    let transport = try ExecTransport.spawn(
+      arguments: ["/bin/sh", "-c", script, "sh", output.path, ready.path, go.path],
+      directory: scratch.path, environment: ["PATH": "/usr/bin:/bin"], notify: { _ in })
+
+    self.transport = transport
+    transport.start()
+
+    let big = String(repeating: "B", count: 1 << 20) + "\n"
+
+    XCTAssertTrue(transport.send(Data(big.utf8), kind: .captureRead(id: .number(1))))
+
+    waitUntil("the child has read the first ten bytes of the frame") {
+      FileManager.default.fileExists(atPath: ready.path)
+    }
+
+    for (text, kind) in [
+      ("reply-a\n", ExecOutboundKind.ordinary),
+      ("chunk-2-" + String(repeating: "C", count: 4000) + "\n", .captureRead(id: .number(2))),
+      ("event-e\n", .ordinary), ("chunk-3\n", .captureRead(id: .string("three"))),
+      ("reply-b\n", .ordinary),
+    ] {
+      XCTAssertTrue(transport.send(Data(text.utf8), kind: kind))
+    }
+
+    let replaced = transport.replaceQueuedCaptureReads { id in
+      Data("error-\(id == .number(2) ? "2" : "three")\n".utf8)
+    }
+
+    XCTAssertEqual(replaced, 2)
+
+    let expected = big + "reply-a\nerror-2\nevent-e\nerror-three\nreply-b\n"
+
+    XCTAssertEqual(transport.retainedOutbound, expected.utf8.count)
+
+    let release = open(go.path, O_RDWR)
+
+    XCTAssertGreaterThanOrEqual(release, 0)
+    defer { Darwin.close(release) }
+    XCTAssertEqual(write(release, "go\n", 3), 3)
+
+    waitUntil("every kept frame is written") {
+      ((try? Data(contentsOf: output).count) ?? 0) >= expected.utf8.count
+    }
+
+    XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), expected)
+
+    waitUntil("the writer settles its count") { transport.retainedOutbound == 0 }
+  }
+
   /// Catches a drop that frees room and never says so, and one that says so when it freed nothing.
   /// A channel that holds reads asks to hear when the queue has room, and a drop is one way room
   /// appears. It is told once for the room a drop frees. A drop that frees nothing tells it nothing

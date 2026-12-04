@@ -109,6 +109,18 @@ public final class ExecDriverChannel: AppletEventSink {
     /// It lists the granted directories when the user allows the request, and is an error when the
     /// user denies it, the request ends, or the window refuses it.
     case requestRead(ReadScope)
+
+    /// A capture of a pane, by its identity, and of a tab the identity names when the capture shows
+    /// one. The reply is held until the PNG is ready. It carries a handle, or an error with a
+    /// reason.
+    case capture(pane: String, of: ExecCaptureTarget, tab: String?)
+
+    /// A read of one chunk of a kept capture. The reply is `{"data": ..., "offset": ...}`. The
+    /// channel holds the read until its reply has room in the outbound queue.
+    case readResult(handle: String, offset: Int)
+
+    /// Frees a kept capture. The reply is an empty object.
+    case discard(handle: String)
   }
 
   /// Opens the paths a driver's command names, inside the driver's read grant, and says what the
@@ -375,6 +387,12 @@ public final class ExecDriverChannel: AppletEventSink {
       ExecWire.frame(.invocation(command: command, pane: pane, input: input)), kind: .invocation)
   }
 
+  /// Tells the user something about the driver, under the driver's own status source, which labels
+  /// it with the driver and counts it against the driver's own budget.
+  public func post(warning text: String) {
+    producer?.post(level: .warning, text: text)
+  }
+
   /// Ends the driver's commands while its run goes on, and tells the driver.
   ///
   /// Invocation frames still queued are dropped. Every other queued frame keeps its place. A frame
@@ -469,7 +487,8 @@ public final class ExecDriverChannel: AppletEventSink {
 
     case (.greeting, .command), (.greeting, .find), (.greeting, .layout),
       (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands),
-      (.greeting, .requestRead):
+      (.greeting, .requestRead), (.greeting, .capture), (.greeting, .readResult),
+      (.greeting, .discard):
       end(.failed("it sent a command before its hello"))
 
     case (
@@ -533,6 +552,27 @@ public final class ExecDriverChannel: AppletEventSink {
       } catch {
         answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
       }
+
+    case (.connected, .capture(let id, let pane, let of, let tab)):
+      ask(.capture(pane: pane, of: of, tab: tab), id: id)
+
+    case (.connected, .readResult(let id, let handle, let offset)):
+      // The reply's frame is tagged, so a revocation can replace it while it waits to be written.
+      holdIfRead(named: "read-result", id: id) { [self] in
+        guard let host else {
+          return answer(
+            id: id,
+            with: .failure(
+              AppletCommandError(.refused, "this pane's driver may act only on its pane")))
+        }
+
+        host(.readResult(handle: handle, offset: offset)) { [weak self] in
+          self?.answer(id: id, with: $0, kind: .captureRead(id: id))
+        }
+      }
+
+    case (.connected, .discard(let id, let handle)):
+      ask(.discard(handle: handle), id: id)
 
     case (_, .refusal(let text)):
       end(.refused("The driver refused uniterm: \(StatusText.bounded(text, maximumBytes: 256))"))
@@ -752,22 +792,37 @@ public final class ExecDriverChannel: AppletEventSink {
     for read in held { answer(id: read.id, with: .failure(error)) }
   }
 
+  private static func errorFrame(id: JSONValue, _ error: AppletCommandError) -> Data {
+    ExecWire.frame(
+      .error(
+        id: id, code: error.code.rawValue, message: error.message, reason: error.reason))
+  }
+
+  /// Replaces every capture read reply that is queued and not yet written with an error reply for
+  /// its request, in the same place. The window calls it when the user revokes the driver, with the
+  /// error each of those requests gets. A reply being written is neither cut short nor sent twice.
+  public func replaceQueuedCaptureReads(with error: AppletCommandError) {
+    transport?.replaceQueuedCaptureReads { Self.errorFrame(id: $0, error) }
+  }
+
   private static func key(of id: JSONValue) -> String {
     (try? String(decoding: JSONEncoder().encode(id), as: UTF8.self)) ?? ""
   }
 
-  private func answer(id: JSONValue, with result: Result<JSONValue, AppletCommandError>) {
+  private func answer(
+    id: JSONValue, with result: Result<JSONValue, AppletCommandError>,
+    kind: ExecOutboundKind = .ordinary
+  ) {
     runningReads.remove(Self.key(of: id))
 
     guard isConnected else { return }
 
     switch result {
     case .success(let value):
-      transport?.send(ExecWire.frame(.reply(id: id, result: value)))
+      transport?.send(ExecWire.frame(.reply(id: id, result: value)), kind: kind)
 
     case .failure(let error):
-      transport?.send(
-        ExecWire.frame(.error(id: id, code: error.code.rawValue, message: error.message)))
+      transport?.send(Self.errorFrame(id: id, error))
     }
 
     if !heldReads.isEmpty { releaseHeldReads() }

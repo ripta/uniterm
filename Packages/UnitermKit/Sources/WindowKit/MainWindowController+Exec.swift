@@ -56,6 +56,9 @@ final class ExecAttachment {
   /// The browser powers the user allowed for this run. A new run starts with none.
   var browserGrants: Set<ControllerPermission> = []
 
+  /// True once the user allowed this run to capture panes. A new run starts without it.
+  var capturePower = false
+
   /// What the run's one declaration of commands has come to. A new run starts with none.
   var commandsState: DriverCommandsState = .none
 
@@ -375,6 +378,7 @@ extension MainWindowController {
     attachment.revoked = false
     attachment.clipboardGrants = []
     attachment.browserGrants = []
+    attachment.capturePower = false
     attachment.commandsState = .none
     attachment.readState = .none
     attachment.walks = DriverWalks()
@@ -454,6 +458,11 @@ extension MainWindowController {
           return driverRequestedRead(
             scope, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
 
+        case .capture, .readResult, .discard:
+          return driverAskedCapture(
+            request, attachment: attachment, run: run, pane: pane, owner: owner, drives: drives,
+            reply: reply)
+
         case .layout, .command:
           break
         }
@@ -530,6 +539,7 @@ extension MainWindowController {
   func endDriverClipboard(of attachment: ExecAttachment) {
     attachment.clipboardGrants = []
     attachment.browserGrants = []
+    attachment.capturePower = false
     attachment.commandsState = .none
     attachment.readState = .none
 
@@ -634,6 +644,9 @@ extension MainWindowController {
 
     case .requestRead:
       reply(.failure(AppletCommandError(.failed, "a read request is answered elsewhere")))
+
+    case .capture, .readResult, .discard:
+      reply(.failure(AppletCommandError(.failed, "a capture is answered elsewhere")))
 
     case .command(let target, let tabIdentity, let sent):
       guard case .pane(scriptWindowID, let member)? = placeIdentities.place(of: target) else {
@@ -892,7 +905,8 @@ extension MainWindowController {
         clipboard.writeText(text)
         reply(.success(.object([:])))
 
-      case .layout, .command, .find, .declareCommands, .requestRead:
+      case .layout, .command, .find, .declareCommands, .requestRead, .capture, .readResult,
+        .discard:
         reply(.failure(AppletCommandError(.failed, "not a clipboard request")))
       }
     }
@@ -917,6 +931,12 @@ extension MainWindowController {
       grant: { $0.clipboardGrants.insert(power) }, proceed: access, reply: reply)
   }
 
+  /// The reasons a power's refusals carry, for a power whose callers act on them. Nil sends none.
+  struct AskReasons {
+    var denied: String?
+    var withdrawn: String?
+  }
+
   /// Asks the user about one power a driver wants, in the Pending Requests panel. Allow once lets
   /// `proceed` run for this request alone. Allow for This Run keeps the power through `grant`,
   /// and `proceed` then runs. Any other answer fails the request.
@@ -924,11 +944,12 @@ extension MainWindowController {
   /// A verified driver is never asked about a power its package did not declare. The check sits
   /// here, so every power that asks goes through it, including one added later, such as a pane
   /// capture. The callers check first where they have work to skip.
-  private func askDriver(
+  func askDriver(
     power: ControllerPermission, detail: String, attachment: ExecAttachment, run: UInt64,
     pane: NodeID, drives: @escaping @MainActor () -> Bool,
     grant: @escaping @MainActor (ExecAttachment) -> Void,
     proceed: @escaping @MainActor (_ once: Bool) -> Void,
+    reasons: AskReasons = AskReasons(),
     reply: @escaping ControlDispatcher.Reply
   ) {
     if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
@@ -945,12 +966,15 @@ extension MainWindowController {
     ) { [weak attachment] answer in
       switch answer {
       case .deny:
-        reply(.failure(AppletCommandError(.refused, "You denied this request.")))
+        reply(
+          .failure(AppletCommandError(.refused, "You denied this request.", reason: reasons.denied))
+        )
 
       case .withdrawn:
         reply(
           .failure(
-            AppletCommandError(.refused, "The request ended before you answered it.")))
+            AppletCommandError(
+              .refused, "The request ended before you answered it.", reason: reasons.withdrawn)))
 
       case .allowOnce:
         proceed(true)
@@ -972,7 +996,8 @@ extension MainWindowController {
           AppletCommandError(
             .refused,
             "You denied this earlier. To be asked again, choose Ask Again in Window > Pending "
-              + "Requests.")))
+              + "Requests.",
+            reason: reasons.denied)))
 
     case .busy:
       reply(.failure(AppletCommandError(.busy, "Too many of this driver's requests wait.")))
@@ -994,7 +1019,8 @@ extension MainWindowController {
 
       return sourceRefusal(pane, doing: "command other panes")
 
-    case .clipboardRead, .clipboardWrite, .find, .declareCommands, .requestRead:
+    case .clipboardRead, .clipboardWrite, .find, .declareCommands, .requestRead, .capture,
+      .readResult, .discard:
       return nil
     }
   }

@@ -8,6 +8,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use MIME::Base64;
 use POSIX qw(setsid);
 
 $| = 1;
@@ -81,6 +82,25 @@ sub resolve_own {
     }
 }
 
+# The identity of the first tab of the driver's own pane, found with a find. Replies other than the
+# find's are logged as they pass.
+my $own_tab;
+sub first_tab {
+    return $own_tab if defined $own_tab;
+    my $id = $next_id;
+    request({type => "find", subject => "tabs"});
+    while (my $line = <STDIN>) {
+        my $answer = $json->decode($line);
+        observe($answer);
+        next unless defined $answer->{id} && $answer->{id} == $id;
+        for my $found (@{$answer->{result}{results} // []}) {
+            $own_tab = $found->{"tab-id"} if $found->{"pane-id"} eq $own_pane && !defined $own_tab;
+        }
+        last;
+    }
+    return $own_tab;
+}
+
 # Messages held for the user's Next, oldest first. Each press sends the next one.
 my @on_advance;
 
@@ -94,6 +114,13 @@ sub resolve_leaves {
         }
         if (defined $node->{"tab-id"} && $node->{"tab-id"} =~ /^leaf(\d+)$/) {
             $node->{"tab-id"} = $panes->[$1]{"tab-id"};
+        }
+        # A capture frame names its pane and tab under these keys.
+        if (defined $node->{pane} && !ref $node->{pane} && $node->{pane} =~ /^leaf(\d+)$/) {
+            $node->{pane} = $panes->[$1]{"pane-id"};
+        }
+        if (defined $node->{tab} && !ref $node->{tab} && $node->{tab} =~ /^leaf(\d+)$/) {
+            $node->{tab} = $panes->[$1]{"tab-id"};
         }
         resolve_leaves($_, $panes) for values %$node;
     } elsif (ref $node eq "ARRAY") {
@@ -126,6 +153,18 @@ sub observe {
     if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
         && ref $message->{result}{directories} eq "ARRAY") {
         print STDERR "read directories: " . join(",", @{$message->{result}{directories}}) . "\n";
+    }
+    if ($message->{type} eq "error" && defined $message->{error}{reason}) {
+        print STDERR "error reason: $message->{error}{reason}\n";
+    }
+    if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+        && exists $message->{result}{handle}) {
+        print STDERR "capture result: " . $json->encode($message->{result}) . "\n";
+    }
+    if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+        && exists $message->{result}{data}) {
+        print STDERR "chunk: offset $message->{result}{offset} length "
+            . length(decode_base64($message->{result}{data})) . "\n";
     }
     if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
         && exists $message->{result}{text}) {
@@ -194,8 +233,11 @@ if ($mode eq "script") {
             next;
         }
         if ($text =~ /^request:(.*)$/) {
+            my $message = $json->decode($1);
+            resolve_own($message);
+            $message->{tab} = first_tab() if defined $message->{tab} && $message->{tab} eq "\@first-tab";
             my $id = $next_id;
-            request($json->decode($1));
+            request($message);
             while (my $line = <STDIN>) {
                 chomp $line;
                 my $message = $json->decode($line);
@@ -281,6 +323,88 @@ if ($mode eq "script") {
                 request($message);
             }
         }
+    }
+    serve();
+} elsif ($mode eq "capture-read" || $mode eq "layout-capture") {
+    # capture-read captures the driver's own pane as the first argument says, with the second
+    # argument as its tab when it is not "-". layout-capture sends the layout in its first argument,
+    # then captures the first pane the layout opened as a full page, with that pane's first tab.
+    # Either then reads the PNG one chunk at a time, advancing by the length of each chunk it gets,
+    # and joins them. It reports what it joined and the density the PNG records, frees the handle,
+    # and reads once more to report the answer for a freed handle.
+    read_app_hello();
+    hello($protocol, $schema);
+    print STDERR "driver ready\n";
+
+    my $ask = sub {
+        my ($message) = @_;
+        my $id = $next_id;
+        request($message);
+        while (my $line = <STDIN>) {
+            my $answer = $json->decode($line);
+            observe($answer);
+            return $answer if defined $answer->{id} && $answer->{id} == $id;
+        }
+        return undef;
+    };
+
+    my $capture;
+    if ($mode eq "layout-capture") {
+        my $body = $json->decode($rest[0]);
+        resolve_own($body);
+        my $answer = $ask->({type => "layout", layout => $body});
+        my $panes = $answer && $answer->{type} eq "reply" ? $answer->{result}{panes} : undef;
+        die "no layout\n" unless $panes;
+        $capture = {type => "capture", pane => $panes->[1]{"pane-id"}, of => "full-page",
+                    tab => $panes->[1]{"tab-id"}};
+    } else {
+        my ($of, $tab) = @rest;
+        $capture = {type => "capture", pane => $own_pane, of => $of};
+        $capture->{tab} = $tab if defined $tab && $tab ne "-";
+        $capture->{tab} = first_tab() if defined $capture->{tab} && $capture->{tab} eq "\@first-tab";
+    }
+    my $answer = $ask->($capture);
+
+    # A page that is still loading has nothing to show yet. The capture is sent again, a bounded
+    # number of times, and each retry is logged.
+    for my $try (1 .. 60) {
+        last unless $answer && $answer->{type} eq "error"
+            && ($answer->{error}{reason} // "") eq "no-content";
+        print STDERR "capture retry $try: no-content\n";
+        select(undef, undef, undef, 0.5);
+        $answer = $ask->($capture);
+    }
+
+    if ($answer && $answer->{type} eq "reply") {
+        my ($handle, $size) = ($answer->{result}{handle}, $answer->{result}{size});
+        my ($offset, $joined, @lengths) = (0, "");
+        while ($offset < $size) {
+            my $chunk = $ask->({type => "read-result", handle => $handle, offset => $offset});
+            last unless $chunk && $chunk->{type} eq "reply";
+            my $bytes = decode_base64($chunk->{result}{data});
+            last if $chunk->{result}{offset} != $offset || length($bytes) == 0;
+            push @lengths, length($bytes);
+            $joined .= $bytes;
+            $offset += length($bytes);
+        }
+        my $signature = "\x89PNG\r\n\x1a\n";
+        my $good = length($joined) == $size && substr($joined, 0, 8) eq $signature;
+        print STDERR "joined " . length($joined) . " of $size bytes in " . scalar(@lengths)
+            . " chunks " . ($good ? "png ok" : "wrong") . "\n";
+        print STDERR "chunk lengths: @lengths\n";
+        my ($width, $height) = unpack("NN", substr($joined, 16, 8));
+        print STDERR "png size: ${width}x${height}\n";
+        # The density is read from the PNG's own pHYs chunk, in pixels per meter.
+        my $at = index($joined, "pHYs");
+        if ($at >= 0) {
+            my ($x, $y, $unit) = unpack("NNC", substr($joined, $at + 4, 9));
+            printf STDERR "png density: %.3f\n", $x * 0.0254 / 72 if $unit == 1;
+        } else {
+            print STDERR "png density: none\n";
+        }
+        $ask->({type => "discard", handle => $handle});
+        $ask->({type => "read-result", handle => $handle, offset => 0});
+        print STDERR "after discard done\n";
     }
     serve();
 } elsif ($mode eq "pending-order") {
@@ -546,6 +670,61 @@ if ($mode eq "script") {
         $ok++ if $message->{type} eq "reply" && $again_id{$message->{id}};
     }
     print STDERR "again $ok of " . scalar(@again) . "\n";
+    serve();
+} elsif ($mode eq "mixed-reads") {
+    # Sends reads before it reads a byte of stdin: the first count are reads of a capture handle,
+    # sent as read-result frames, and the second count are reads of a result the fixture made, sent
+    # as commands to the member pane the sixth argument names. They are interleaved. A fifth argument
+    # names a file, and the driver reads nothing until it exists. Without one it waits a second and
+    # a half. It then logs each answer in the
+    # order it arrived, with the error's reason, and the totals.
+    my ($size, $chunk, $captures, $commands, $gate, $member) = @rest;
+    $gate = undef if defined $gate && $gate eq "";
+    read_app_hello();
+    $own_pane = $member if defined $member && $member ne "";
+    hello($protocol, $schema);
+    my $handle;
+    if ($commands > 0) {
+        command("make-result", {size => $size + 0});
+        while (my $line = <STDIN>) {
+            my $message = $json->decode($line);
+            next unless $message->{type} eq "reply" && exists $message->{result}{handle};
+            $handle = $message->{result}{handle};
+            last;
+        }
+    }
+    my $count = int(($size + $chunk - 1) / $chunk) || 1;
+    my $total = $captures + $commands;
+    my ($c, $m) = (0, 0);
+    for my $index (0 .. $total - 1) {
+        if ((($index % 2 == 0) && $c < $captures) || $m >= $commands) {
+            request({type => "read-result", handle => "capture-handle", offset => ($c % $count) * $chunk});
+            $c++;
+        } else {
+            command("read-result", {handle => $handle, offset => ($m % $count) * $chunk});
+            $m++;
+        }
+    }
+    print STDERR "reads sent\n";
+    if (defined $gate) {
+        select(undef, undef, undef, 0.02) until -e $gate;
+    } else {
+        select(undef, undef, undef, 1.5);
+    }
+    my ($ok, $bad, $seen) = (0, 0, 0);
+    while ($seen < $total && (my $line = <STDIN>)) {
+        my $message = $json->decode($line);
+        next unless $message->{type} eq "reply" || $message->{type} eq "error";
+        $seen++;
+        if ($message->{type} eq "error") {
+            $bad++;
+            print STDERR "answer $message->{id}: error " . ($message->{error}{reason} // "none") . "\n";
+        } else {
+            $ok++;
+            print STDERR "answer $message->{id}: ok\n";
+        }
+    }
+    print STDERR "mixed answered $ok errors $bad\n";
     serve();
 } elsif ($mode eq "exit") {
     read_app_hello();

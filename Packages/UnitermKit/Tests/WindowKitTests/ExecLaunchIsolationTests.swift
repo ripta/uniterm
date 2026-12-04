@@ -29,7 +29,7 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
     let forbidden = [
       "ExecLaunchAuthority", "launchAuthority", "runExecDriver", "declareExecDriver",
-      "execAttachments", "verifyDriverPackage", "askToLaunchPackage", "ExecPackageRun",
+      "execAttachments", "verifyDriverPackage", "askToLaunchPackage", "ExecPackageRun", "askDriver",
     ]
 
     XCTAssertGreaterThan(reachable.count, 20, "the sources were not found")

@@ -1037,4 +1037,54 @@ final class ProgramCaptureTests: XCTestCase {
 
     XCTAssertFalse(handles.isHeld(handle))
   }
+
+  /// Catches a pane-control change that ends the capture of the caller it keeps, and one that spares
+  /// another caller's. A driver's own capture of its anchor lives through the anchor's control
+  /// changes. Any other caller's capture of the same pane ends at once. The caller kept is the
+  /// capture's own owner in the first half, and a stranger in the second.
+  func testKeepingASlotLeavesOnlyThatCallersCaptureAlone() async throws {
+    applet.mode = .held
+
+    let owner = AppletCaller(grant: GroupOwner(connection: fixture.caller.connection).description)
+    let stranger = AppletCaller(grant: "someone else")
+
+    let call = Task { try await self.capture() }
+    _ = await waitUntil { self.applet.heldCount == 1 }
+
+    controller.programCapturesEnded(pane: paneID, keeping: owner)
+
+    XCTAssertTrue(
+      service.isPending(window: ObjectIdentifier(controller), pane: paneID),
+      "the kept caller's capture ended")
+    XCTAssertEqual(controller.programCaptures.store.count, 1)
+
+    controller.programCapturesEnded(pane: paneID, keeping: stranger)
+
+    XCTAssertFalse(
+      service.isPending(window: ObjectIdentifier(controller), pane: paneID),
+      "another caller's capture was kept")
+    XCTAssertEqual(controller.programCaptures.store.count, 0)
+
+    applet.finish()
+
+    let error = await failure { try await call.value }
+
+    XCTAssertEqual(error?.kind, .ended, error?.text ?? "")
+  }
+
+  /// Catches a slot release that frees the slot of the caller it keeps, or keeps another caller's.
+  func testReleasingAPaneKeepsOnlyTheNamedCallersSlots() throws {
+    let handles = ProgramCaptureHandles()
+    let tab = AppletTabID.make()
+    let kept = AppletCaller(grant: "driver")
+    let other = AppletCaller(grant: "script")
+
+    let mine = try handles.reserve(owner: kept, pane: paneID, tab: tab, kind: .driver)
+    let theirs = try handles.reserve(owner: other, pane: paneID, tab: tab, kind: .script)
+
+    handles.release(pane: paneID, keeping: kept)
+
+    XCTAssertTrue(handles.isHeld(mine))
+    XCTAssertFalse(handles.isHeld(theirs))
+  }
 }

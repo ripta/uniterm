@@ -1,7 +1,8 @@
 import AppKit
 import AppletFixtures
 import AppletKit
-import BrowserApplet
+import BrowserInspector
+import BrowserModel
 import DefaultsTestSupport
 import ExecDriver
 import ExecTestSupport
@@ -15,6 +16,7 @@ import ScriptWire
 import TextViewerApplet
 import XCTest
 
+@testable import BrowserApplet
 @testable import WindowKit
 
 /// Real windows whose panes hold hosted fixtures, a real driver process, and the window side of
@@ -37,6 +39,10 @@ final class ExecPaneFixture {
   var nextIsNotes = false
   var nextIsMap = false
 
+  /// Opens a browser choice as a real browser, so a layout's browser pane is one a program can
+  /// capture. Without it a browser choice is a slides fixture.
+  var opensRealBrowser = false
+
   /// Makes the next pane's applet, once. It wins over the flags above.
   var nextApplet: (() -> any Applet)?
 
@@ -49,6 +55,9 @@ final class ExecPaneFixture {
       AppletTypeDeclaration(
         typeID: "fake", displayName: "Fake", symbolName: "questionmark", opens: [],
         controlSupport: [.remoteControlled]),
+      AppletTypeDeclaration(
+        typeID: CaptureFixture.typeID, displayName: "Capture fixture", symbolName: "camera",
+        opens: [], controlSupport: ControlCombination.all),
       TextViewerApplet.typeDeclaration, MapViewerApplet.typeDeclaration,
       BrowserApplet.typeDeclaration,
     ]
@@ -100,6 +109,10 @@ final class ExecPaneFixture {
 
       if case .textViewer = choice { return TextViewerApplet(startDirectory: directory) }
 
+      if opensRealBrowser, case .browser = choice {
+        return BrowserApplet(dataStore: .nonPersistent(), services: Self.browserServices)
+      }
+
       if let make = nextApplet {
         nextApplet = nil
 
@@ -112,6 +125,13 @@ final class ExecPaneFixture {
 
       return nextIsFake ? FakeApplet() as any Applet : SlidesFixture()
     }
+  }
+
+  private static var browserServices: BrowserServices {
+    BrowserServices(
+      searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
+      reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
+      privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]))
   }
 
   func cleanUp() {
@@ -1039,4 +1059,9 @@ private final class Turns {
     pending = []
     for body in bodies { body() }
   }
+}
+
+@MainActor
+private final class NoReveal: FileRevealing {
+  func reveal(_ url: URL) {}
 }
