@@ -39,3 +39,17 @@ presses put the cursor on the newest row, which is the CI sighting of 2026-12-05
 The design call stays open for the user. When the cursor's message leaves the list, through the filter or through
 retention, the cursor now shows no row. That is the table's own behavior with no rule for the case. The next Down
 starts from the top. Moving to the nearest remaining row, or to the first row, are the other options.
+
+## Triage 2026-12-04
+
+Reproduced deterministically in a package test. The cause above is confirmed.
+
+The probe opened the history on a pane 2 message and engaged the keyboard. It then posted one more pane 2 message. That is a status change while the history is visible. The cursor row was gone, so `activateSelectedRow` did nothing. Pane 1 kept focus where the test expected pane 2. The probe was removed after the run.
+
+Files the fix touches: `Packages/UnitermKit/Sources/WindowKit/HistoryPanelView.swift` in `rebuildRows`. The selection is cleared by `table.reloadData()`. A new row lands at index 0, so the cursor must be restored by record ID, not by index.
+
+Restore only while `isKeyboardEngaged`. Otherwise a reading panel would grow a cursor it never had.
+
+Tests the change reaches: `HistoryPanelTests` in the package. UI class: `MessageHistoryUITests`.
+
+Not trivial: where the cursor goes when its row leaves the filter or the retained history. Options are the nearest remaining row, the newest row, or no row. No row strands the keyboard in a table with no cursor, which is this bug. The other two are equally correct and both observable, so this needs the user.
