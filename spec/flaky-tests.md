@@ -1552,8 +1552,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: only the three tests that resize the pane and wait for a refit failed, each at its full wait:
   `testADragOfManySizesSettlesOnTheLastOne` ("no fit ran at the last size"), `testResizingThePaneRefitsTheSlide` and
   `testTypeFollowsTheSmallerOfTheWidthAndTheHeight` ("the page never refit"). The other 17 slide tests passed in under
-  4 s each. So a resize sometimes produces no fit on a CI runner.
-- Status: under investigation.
+  4 s each. So a resize sometimes produces no fit on a CI runner. Every resizing slide test failed in that attempt,
+  at different points in the job, so the runner's state in that attempt is more likely than a bad order of events.
+- Checked locally on 2026-12-04: the page's only refit trigger is its `resize` listener in `viewer.js`. It coalesces
+  resizes into one `setTimeout(0)` that reads the current size, so a resize during a pending fit is never lost. A
+  fit for an older slide is discarded. A hidden web view still got the `resize` event, and the timer fired within
+  3 ms while the page reported itself hidden.
+- Lead, unproven: something on the runner stopped WebKit's page updates, so either the `resize` event never fired or
+  the page never learned the new size. Reporting the page's resize count, `clientWidth` and `clientHeight`, and the
+  last fit's width in these tests' failure messages would tell those apart. If the page never learned the size or
+  never got the event, the host could ask the page to refit after its frame changes.
+- Status: unresolved.
 
 ### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
 
