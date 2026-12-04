@@ -594,9 +594,17 @@ final class ImageViewerUITests: UnitermUITestCase {
   /// its rows go names the direction on this machine under its scroll setting. The image must
   /// move the same way. If the table's rows move up, the image shows content from further down, so
   /// green rises at a fixed point. If they move down, green falls.
+  ///
+  /// Every XCUI lookup of the window walks the table's rows, and each wheel looks the window up
+  /// four times. With 2000 rows a lookup took about 2.5 seconds on CI, and the test ran 43 to over
+  /// 60 seconds. The table holds 200 rows, about 4000 points. The wheels reach at most 700 points
+  /// past the top, and the view shows about 500 more, so no wheel hits an end. The test launches
+  /// the app twice, so it gets the suite's 120-second ceiling.
   func testScrollMovesAZoomedImageTheWayATableMoves() throws {
+    executionTimeAllowance = 120
+
     let csv = try makeFolder().appendingPathComponent("rows.csv")
-    let rows = (0..<2000).map { String(format: "r%04d,x", $0) }
+    let rows = (0..<200).map { String(format: "r%04d,x", $0) }
 
     try Data((["id,value"] + rows).joined(separator: "\n").utf8).write(to: csv)
 
@@ -615,14 +623,17 @@ final class ImageViewerUITests: UnitermUITestCase {
     XCTAssertTrue(
       table.staticTexts["r0000"].appears(timeout: 10), "the table shows no rows")
 
+    // The table's own frame spans the whole document, so the visible part is the scroll view's.
+    // The pane does not move, so the frame is read once.
+    let tableScroller = window.scrollViews.containing(.table, identifier: "data-viewer-table")
+      .firstMatch
+    let visible = tableScroller.frame
+
     // The first row visible in the table, by the index in its first column. One snapshot reads the
     // whole tree in a single round trip. Querying cells one by one costs about a second each.
     func firstVisibleRow() throws -> Int? {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
 
-      // The table's own frame spans the whole document, so the visible part is the scroll view's.
-      let visible = window.scrollViews.containing(.table, identifier: "data-viewer-table")
-        .firstMatch.frame
       let root = try table.snapshot()
       var rows: [Int] = []
 
@@ -642,9 +653,6 @@ final class ImageViewerUITests: UnitermUITestCase {
     }
 
     // Park in the middle, whichever way the first scroll goes, so the next one cannot hit an end.
-    let tableScroller = window.scrollViews.containing(.table, identifier: "data-viewer-table")
-      .firstMatch
-
     sendWheel(deltaY: -600, at: tableScroller, in: window)
     sendWheel(deltaY: 300, at: tableScroller, in: window)
 
