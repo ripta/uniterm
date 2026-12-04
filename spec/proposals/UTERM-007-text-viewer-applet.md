@@ -478,8 +478,8 @@ Superseded in part by UTERM-029; see Decision Log.
   nothing
 - A relative image link, `../` paths included, shows the image. A link to a non-image file or a remote URL loads
   nothing
-- A link opens in the default browser only when clicked, and only for `http`, `https`, or `mailto`. Superseded in part
-  by UTERM-018; see Decision Log.
+- A link opens in the default browser only when clicked, and only for `http`, `https`, or `mailto`
+  Superseded in part by UTERM-018; see Decision Log.
 - A 20 MB Markdown file opens without stalling the main thread
 - A layout save taken after the page's scroll report arrives, one message after the scroll, reopens on that scroll
   position. Amended 2026-11-08; see Decision Log.

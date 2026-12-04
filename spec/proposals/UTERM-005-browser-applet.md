@@ -759,7 +759,8 @@ None.
   why, and marks the address input invalid. So does a scheme no app handles. Amended 2026-11-06; see Decision Log.
   Superseded in part by UTERM-018; see Decision Log.
 - The pane shows at most one question at a time, an app-handoff question included, and the question never blocks other
-  panes. Superseded in part by UTERM-018; see Decision Log.
+  panes
+  Superseded in part by UTERM-018; see Decision Log.
 - A stored engine that is no longer on the list shows in Settings as replaced by the default
 
 **As built:**
