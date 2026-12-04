@@ -207,6 +207,36 @@ final class ControlDispatcherPathTests: XCTestCase {
       XCTAssertEqual(error.code, .badArgument)
     }
   }
+
+  /// Catches a driver's no-grant and ended-grant answers that read as a path outside the scope.
+  /// Each says what the caller already knows about its own grant, so neither tells anything about a
+  /// path, and neither is the one answer an unreadable path gets.
+  func testANoGrantAndAnEndedGrantSayWhatTheCallerAlreadyKnows() {
+    let applet = PathsFixture()
+    let args = fileArgs("scope/a.txt")
+
+    for (error, words) in [
+      (ScopedOpenError.noGrant, "holds no read grant"),
+      (ScopedOpenError.grantEnded, "grant ended"),
+    ] {
+      let dispatch = dispatcher()
+      let submitted = submission("read-file", args)
+      var result: Result<JSONValue, AppletCommandError>?
+
+      dispatch.submit(
+        submitted, to: applet, authority: { nil },
+        reads: CommandReads(opened: ["path": .failure(error)], access: { .none }),
+        reply: { result = $0 })
+
+      guard case .failure(let refusal)? = result else { return XCTFail("\(error) was read") }
+
+      XCTAssertEqual(refusal.code, .refused)
+      XCTAssertTrue(refusal.message.contains(words), refusal.message)
+      XCTAssertNotEqual(refusal, ControlDispatcher.unreadable)
+    }
+
+    XCTAssertEqual(applet.lastArguments, [:])
+  }
 }
 
 private final class Toggle {

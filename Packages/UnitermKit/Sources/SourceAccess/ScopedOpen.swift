@@ -24,6 +24,14 @@ public enum ScopedOpenError: Error, Equatable, Sendable {
   /// The caller declared the power, but it does not stand for this run, as when the user allowed
   /// the run once. The caller knows its own grant, so this says nothing about any path.
   case notGranted
+
+  /// The caller holds no read grant, and none waits for its answer or stands for it. The caller
+  /// knows its own grant, so this says nothing about any path.
+  case noGrant
+
+  /// The caller's read grant ended while its run went on. The caller knows its own grant, so this
+  /// says nothing about any path.
+  case grantEnded
 }
 
 /// A file or folder opened inside a read scope.

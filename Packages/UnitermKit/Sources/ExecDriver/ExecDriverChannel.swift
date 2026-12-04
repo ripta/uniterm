@@ -3,6 +3,7 @@ import ControllerPackage
 import Darwin
 import Foundation
 import ProcessInspection
+import SourceAccess
 import StatusKit
 
 /// One running exec driver attached to one applet.
@@ -102,7 +103,19 @@ public final class ExecDriverChannel: AppletEventSink {
     /// reply waits for the user's answer. It is an empty object when the user allows them, and an
     /// error when the user denies them, the request ends, or the window refuses the declaration.
     case declareCommands([DeclaredCommand])
+
+    /// The directories the driver asks to have read for it, already read against the bounds and
+    /// resolved against the folder the driver started in. The reply waits for the user's answer.
+    /// It lists the granted directories when the user allows the request, and is an error when the
+    /// user denies it, the request ends, or the window refuses it.
+    case requestRead(ReadScope)
   }
+
+  /// Opens the paths a driver's command names, inside the driver's read grant, and says what the
+  /// driver may read when the command is delivered. The paths are absolute. The channel resolved a
+  /// relative one against the folder the driver started in.
+  public typealias PathOpener =
+    @MainActor (_ paths: [(name: String, path: String)]) async -> CommandReads
 
   /// Answers a host request with one reply. A window that offers none refuses every request.
   public typealias HostHandler = @MainActor (HostRequest, @escaping ControlDispatcher.Reply) -> Void
@@ -133,6 +146,7 @@ public final class ExecDriverChannel: AppletEventSink {
   private let onEnd: @MainActor (End) -> Void
   private let killGrace: DispatchTimeInterval
   private let host: HostHandler?
+  private let openPaths: PathOpener?
   private let paneIdentity: String
   private let places: Places
 
@@ -151,14 +165,18 @@ public final class ExecDriverChannel: AppletEventSink {
   ///
   /// `producer` makes the channel's status producer. It runs once the child has its process ID, so
   /// the name it issues can carry the PID.
+  ///
+  /// `reads` opens the paths a command to the driver's own pane names. Without it, such a command
+  /// is refused, as it is for a driver that holds no read grant.
   public init(
     launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
     authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
-    onEnd: @escaping @MainActor (End) -> Void
+    reads: PathOpener? = nil, onEnd: @escaping @MainActor (End) -> Void
   ) {
+    openPaths = reads
     self.paneIdentity = paneIdentity
     self.places = places
     self.launch = launch
@@ -335,6 +353,13 @@ public final class ExecDriverChannel: AppletEventSink {
     transport.send(ExecWire.frame(.commandsEnded(reason)))
   }
 
+  /// Tells the driver its read grant ended, and that a path it names is refused from now on.
+  public func endRead(because reason: ExecReadEnd) {
+    guard isConnected, let transport else { return }
+
+    transport.send(ExecWire.frame(.readEnded(reason)))
+  }
+
   // MARK: Transport
 
   private func handle(_ event: ExecTransportEvent) {
@@ -410,7 +435,8 @@ public final class ExecDriverChannel: AppletEventSink {
       end(.failed("it sent a second hello"))
 
     case (.greeting, .command), (.greeting, .find), (.greeting, .layout),
-      (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands):
+      (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands),
+      (.greeting, .requestRead):
       end(.failed("it sent a command before its hello"))
 
     case (
@@ -460,6 +486,17 @@ public final class ExecDriverChannel: AppletEventSink {
     case (.connected, .declareCommands(let id, let list)):
       do {
         ask(.declareCommands(try ExecWire.declaredCommands(list)), id: id)
+      } catch {
+        answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
+      }
+
+    case (.connected, .requestRead(let id, let list)):
+      do {
+        let directories = try ExecWire.readDirectories(list).map { launch.resolving($0) }
+
+        ask(.requestRead(try ReadScope(directories: directories)), id: id)
+      } catch let error as ReadScopeError {
+        answer(id: id, with: .failure(AppletCommandError(.badArgument, error.description)))
       } catch {
         answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
       }
@@ -553,10 +590,34 @@ public final class ExecDriverChannel: AppletEventSink {
       return answer(id: id, with: .failure(AppletCommandError(.badArgument, refusal)))
     }
 
-    let submission = AppletCommandSubmission(
-      appletType: schema.appletType, schemaVersion: schemaVersion, name: name,
-      arguments: arguments)
+    // A relative path means a place under the folder the driver started in. It resolves before the
+    // arguments are checked, since a path argument must be absolute.
+    let submission = dispatcher.transformingPaths(
+      of: AppletCommandSubmission(
+        appletType: schema.appletType, schemaVersion: schemaVersion, name: name,
+        arguments: arguments),
+      for: applet, { launch.resolving($0) })
 
+    let paths = dispatcher.pathArguments(of: submission, for: applet)
+
+    guard !paths.isEmpty, let openPaths else {
+      return submitOwn(submission, to: applet, id: id, tab: tab, reads: .none)
+    }
+
+    // The walk reads the disk off the main thread, so the command is submitted when it returns.
+    Task { @MainActor [weak self, weak applet] in
+      let reads = await openPaths(paths)
+
+      guard let self, let applet, isConnected else { return }
+
+      submitOwn(submission, to: applet, id: id, tab: tab, reads: reads)
+    }
+  }
+
+  private func submitOwn(
+    _ submission: AppletCommandSubmission, to applet: any AppletCommandHandling, id: JSONValue,
+    tab: AppletTabID?, reads: CommandReads
+  ) {
     dispatcher.submit(
       submission, to: applet,
       authority: { [weak self] in
@@ -566,6 +627,7 @@ public final class ExecDriverChannel: AppletEventSink {
 
         return authority()
       },
+      reads: reads,
       caller: { [paneIdentity] in
         CommandCaller(identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver)
       },

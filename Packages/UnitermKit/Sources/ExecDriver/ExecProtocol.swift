@@ -1,6 +1,7 @@
 import AppletKit
 import ControllerPackage
 import Foundation
+import SourceAccess
 
 /// The exec wire's version and bounds, which the app and every driver share.
 ///
@@ -183,6 +184,13 @@ public enum ExecDriverMessage: Sendable, Equatable {
   /// come long after.
   case declareCommands(id: JSONValue, commands: JSONValue)
 
+  /// The directories the driver asks to have read for it. The list is as the driver wrote it.
+  ///
+  /// A list that breaks a rule is answered as a bad argument and does not end the driver, so the
+  /// wire passes it on unread. The request then waits for the user's answer, and its reply may come
+  /// long after.
+  case requestRead(id: JSONValue, directories: JSONValue)
+
   /// The driver refuses the app, such as for an app hello it does not support. The text is shown.
   case refusal(String)
 }
@@ -223,6 +231,12 @@ public enum ExecCommandsEnd: String, Sendable, Equatable {
   case revoked
 }
 
+/// Why the app tells a driver that its read grant ended.
+public enum ExecReadEnd: String, Sendable, Equatable {
+  /// The user revoked the driver. The run goes on with its own pane and its applet.
+  case revoked
+}
+
 /// A message to a driver.
 public enum ExecAppMessage: Sendable, Equatable {
   /// The hello names the driver's own pane by its identity, which the driver names in its commands
@@ -240,6 +254,19 @@ public enum ExecAppMessage: Sendable, Equatable {
   /// The driver's commands are over, and no invocation follows. A driver that never held its
   /// commands is never sent this.
   case commandsEnded(ExecCommandsEnd)
+
+  /// The driver's read grant is over, and a path it names is refused from now on. A driver that
+  /// never held the grant is never sent this.
+  case readEnded(ExecReadEnd)
+}
+
+/// Why a driver's list of directories is not one this uniterm takes. The text goes to the driver.
+public struct ExecReadRefusal: Error, Equatable, Sendable, CustomStringConvertible {
+  public let description: String
+
+  init(_ description: String) {
+    self.description = description
+  }
 }
 
 /// Why a driver's list of commands is not one this uniterm takes. The text goes to the driver.
@@ -296,6 +323,11 @@ public enum ExecWire {
     case .commandsEnded(let reason):
       object = [
         "type": .string("commands"), "state": .string("ended"), "reason": .string(reason.rawValue),
+      ]
+
+    case .readEnded(let reason):
+      object = [
+        "type": .string("read"), "state": .string("ended"), "reason": .string(reason.rawValue),
       ]
     }
 
@@ -416,6 +448,14 @@ public enum ExecWire {
       // stays. A frame with no list reaches it as null.
       return .declareCommands(
         id: try requestID(fields["id"]), commands: fields["commands"] ?? .null)
+
+    case "request-read":
+      try refuseUnknownKeys(of: fields, in: "request-read", known: ["id", "directories"], retired)
+
+      // The channel reads the list, so a list that breaks a rule is answered and the driver stays.
+      // A frame with no list reaches it as null.
+      return .requestRead(
+        id: try requestID(fields["id"]), directories: fields["directories"] ?? .null)
 
     case "error":
       // The text is `error.message` or the top-level `message`. Both forms are read.
@@ -579,6 +619,45 @@ public enum ExecWire {
     }
 
     return commands
+  }
+
+  /// Reads a driver's list of directories to read: strings, as many and as long as a read scope
+  /// takes. A directory may be relative. The window's launch directory is what it resolves against,
+  /// so the list comes back as the driver wrote it.
+  public static func readDirectories(_ value: JSONValue) throws(ExecReadRefusal) -> [String] {
+    guard case .array(let elements) = value else {
+      throw ExecReadRefusal("the directories are not a list")
+    }
+
+    guard !elements.isEmpty, elements.count <= ReadScope.maxDirectories else {
+      throw ExecReadRefusal(
+        "a request lists 1 to \(ReadScope.maxDirectories) directories, and this one lists "
+          + "\(elements.count)")
+    }
+
+    var directories: [String] = []
+
+    for element in elements {
+      guard case .string(let directory) = element else {
+        throw ExecReadRefusal("a directory is not a string")
+      }
+
+      guard !directory.isEmpty else { throw ExecReadRefusal("a directory is empty") }
+
+      guard directory.utf8.count <= ReadScope.maxPathBytes else {
+        throw ExecReadRefusal(
+          "a directory is \(directory.utf8.count) bytes, and the most one takes is "
+            + "\(ReadScope.maxPathBytes)")
+      }
+
+      guard !directory.utf8.contains(0) else {
+        throw ExecReadRefusal("a directory holds a NUL byte")
+      }
+
+      directories.append(directory)
+    }
+
+    return directories
   }
 
   private static func findQuery(_ fields: [String: JSONValue]) throws(ExecWireError)

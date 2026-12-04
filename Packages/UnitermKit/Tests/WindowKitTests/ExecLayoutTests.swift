@@ -3,6 +3,7 @@ import AppletFixtures
 import AppletKit
 import ExecDriver
 import ExecTestSupport
+import LayoutKit
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -916,5 +917,77 @@ final class ExecLayoutTests: XCTestCase {
 
     XCTAssertEqual(fixture.windows.launchAuthority.requests.count, 1)
     XCTAssertNil(controller.execAttachments[member]?.channel, "the driver ran before approval")
+  }
+
+  /// Catches a layout that keeps a driver's read scope, and a restored pane that reads on a scope
+  /// nobody gave it. The grant lives on the run. The saved text names no directory the driver
+  /// asked for, and a restored pane's Run starts a new run that asks the launch again and then asks
+  /// for the scope again, with nothing granted.
+  func testASavedLayoutHoldsNoReadScopeAndARestoredPanesRunAsksAgain() async throws {
+    let fixture = try makeFixture()
+
+    fixture.nextApplet = { PathsFixture() }
+
+    let first = try fixture.openWindow()
+    let pane = first.focusedPane
+    let marker = fixture.scratch.appendingPathComponent("granted-only-marker").path
+    let ask = #"request:{"type":"request-read","directories":["\#(marker)"]}"#
+
+    try first.declareExecDriver(
+      try ExecDeclaration(
+        arguments: ExecTestDriver.arguments("declare", type: PathsFixture.typeID, [ask]),
+        directory: nil, environmentKeys: []),
+      for: pane)
+
+    func layoutText(_ controller: MainWindowController) throws -> String {
+      String(
+        decoding: try LayoutCodec.encode(
+          SavedLayout(windows: [try XCTUnwrap(controller.savedWindow())])),
+        as: UTF8.self)
+    }
+
+    let before = try layoutText(first)
+
+    first.runExecDriver(pane)
+
+    let authority = fixture.windows.launchAuthority
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    let permissions = fixture.windows.permissionRequests
+
+    await waitUntil("the request reaches the panel") { !permissions.rows.isEmpty }
+
+    permissions.decide(try XCTUnwrap(permissions.rows.first?.id), .allowForSession)
+
+    await waitUntil("the grant stands") { first.execAttachments[pane]?.readGrant != nil }
+
+    let text = try layoutText(first)
+
+    XCTAssertEqual(text, before, "the grant changed what the layout saves")
+    XCTAssertTrue(text.contains("request-read"), "the declaration's own argv is saved")
+
+    let restored = try fixture.windows.open(
+      restoring: RestoredWindow(saved: try LayoutCodec.decode(Data(text.utf8)).windows[0]))
+    fixture.prepare(restored)
+
+    let restoredPane = restored.focusedPane
+
+    XCTAssertEqual(restored.execAttachments[restoredPane]?.readState, DriverReadState.none)
+    XCTAssertNil(restored.execAttachments[restoredPane]?.readGrant)
+    XCTAssertTrue(authority.requests.isEmpty)
+
+    restored.runExecDriver(restoredPane)
+
+    await waitUntil("the restored run asks for approval") { authority.requests.count == 1 }
+
+    XCTAssertNil(restored.execAttachments[restoredPane]?.readGrant)
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    await waitUntil("the restored run asks for the scope again") { !permissions.rows.isEmpty }
+
+    XCTAssertEqual(restored.execAttachments[restoredPane]?.readState, .pending)
+    XCTAssertNil(restored.execAttachments[restoredPane]?.readGrant)
   }
 }
