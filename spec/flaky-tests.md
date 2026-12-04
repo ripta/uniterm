@@ -1306,6 +1306,15 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
     wait. Then the 1 s wall-clock bound measures the runner, not uniterm.
 
+### `SlideStyleTests` refit after a resize
+
+- Seen: 2026-12-04, in CI `package` attempt 2 of #174, run 47420097000, which lands UTERM-030. Attempt 1 passed.
+- Evidence: only the three tests that resize the pane and wait for a refit failed, each at its full wait:
+  `testADragOfManySizesSettlesOnTheLastOne` ("no fit ran at the last size"), `testResizingThePaneRefitsTheSlide` and
+  `testTypeFollowsTheSmallerOfTheWidthAndTheHeight` ("the page never refit"). The other 17 slide tests passed in under
+  4 s each. So a resize sometimes produces no fit on a CI runner.
+- Status: under investigation.
+
 ### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
 
 - Seen: 2026-12-04, in CI `package` attempt 2 of #173, run 47411023062, which changes only a palette test.
@@ -1314,6 +1323,7 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Cause found: when the load check refuses a native package, the listener sends the refusal first, and a `defer`
   removes the snapshot folder after. The command can exit, and the test can look, before the folder is gone. Every
   refusal while a snapshot is being written has the same order.
+- Seen again: 2026-12-04, in CI `package` of #172, #174 and #175, all before #176 merged.
 - Fix: "Remove a refused native run's folder before the command hears of it", in #176. Its protocol test failed every
   run on main and passes with the fix.
 - Status: fixed, awaiting clean CI runs.
