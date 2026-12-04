@@ -18,7 +18,8 @@ with `Max-Age=900`. Both runs were in shard 0, where the test ran second. Neithe
 
 A third CI run failed the same way on 2026-12-04, in shard 0 of #162, again second in its shard. That PR does not
 change the browser's store or the app's quit. A fourth failed the same way the same day, in shard 0 of #166, which
-changes only a script host test. Each failure followed
+changes only a script host test. A fifth followed in shard 0 of #167, which changes only a window kit test. Each
+failure followed
 `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, so that test's state may be part of the cause.
 
 ## Suspected cause

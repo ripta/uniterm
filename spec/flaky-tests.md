@@ -378,6 +378,9 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #166, run 47335928681, at line 251 with the same message. It
   ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #166 changes only a
   script host test and this file.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #167, run 47366038227, at line 251 with the same message. It
+  ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #167 changes only
+  a window kit test and this file.
 - Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
   the browser's cookie store. A package probe found no cookie file on disk before the write.
 - Status: fixed, awaiting clean CI runs.
