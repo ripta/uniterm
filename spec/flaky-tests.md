@@ -359,6 +359,15 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `package` attempt 2 of #172, run 47410042329. The field held `Hello, wörld! 1+1=`,
   18 of 20, after the full wait, and the page logged only 18 keydown events. So the last keys never reached the page
   at all. They were not merely slow.
+- Ruled out locally on 2026-12-04, with all 20 keydowns reaching the page in every run: the page's main thread busy
+  for 0.3 to 20 s during the burst, a 5 s stall inside the page's keydown handler at the 15th key, and the whole
+  WebContent process stopped with SIGSTOP for 2 to 12 s and then resumed. So WebKit's queue between the processes does
+  not drop keys. One run made without `caffeinate` froze for minutes and delivered only the first key, which did not
+  recur under `caffeinate`.
+- Lead, unproven: WebKit sends every key through the input method service with
+  `handleEventByInputMethod:completionHandler:`, and a key reaches the page only when that completion fires. A lost
+  completion on a loaded runner would leave the head delivered and the tail stuck, as in CI. The next step is to
+  record the page's keyup count beside its keydown count on failure, or turn on WebKit's TextInput logging in CI.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
