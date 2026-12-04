@@ -62,6 +62,17 @@ fixed ones.
 
 ## Potential
 
+### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
+
+- Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
+  `PlaceIdentitiesTests.swift:32` failed on the tab identity `t:95abd86aacc79f6bda47e66c74242861`.
+- Cause: an identity is a letter, a colon, and 32 random hex digits. The test checks that no identity contains "4242",
+  the pane's number, and this draw held it by chance. The three identities give 87 places for it to start, so a
+  system draw fails about 1 run in 750. The product was right.
+- Fix: "Give the place identity test fixed draws". The test draws from a counter that never spells "4242". The class
+  passed 4 of 4 locally.
+- Status: fixed, awaiting clean CI runs.
+
 ### `DeclaredFileRunTests.testBothChoicesGrantTheFolderForTheRunAndTheRevokeEndsIt`
 
 - Seen: 2026-12-04, once in CI `package` of #165, a batch that streams a declared script's bytes. Both passes of
