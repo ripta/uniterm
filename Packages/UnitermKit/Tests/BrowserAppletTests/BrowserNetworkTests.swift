@@ -20,6 +20,9 @@ final class BrowserNetworkTests: XCTestCase {
     return data
   }()
 
+  /// A body small enough to move in a few chunks. The budget test scales the run's limit to it.
+  private nonisolated static let part = Data(big.prefix(256 * 1024))
+
   private nonisolated static let overText = Data(
     repeating: 0x61, count: NetworkLimits.textBodyBytes + 1)
 
@@ -32,6 +35,9 @@ final class BrowserNetworkTests: XCTestCase {
 
     case "/over.txt":
       return .init(headers: [("Content-Type", "text/plain")], body: overText)
+
+    case let path where path.hasPrefix("/part"):
+      return .init(headers: [("Content-Type", "application/octet-stream")], body: part)
 
     case let path where path.hasPrefix("/big"):
       return .init(headers: [("Content-Type", "application/octet-stream")], body: big)
@@ -49,9 +55,13 @@ final class BrowserNetworkTests: XCTestCase {
     .inspectorConnection, .consoleEvents, .networkRead,
   ]
 
-  private func make(available: Set<PrivateCapability>? = nil) async throws -> BrowserHarness {
-    let services = BrowserServices.testing(
+  private func make(
+    available: Set<PrivateCapability>? = nil, limits: ResultLimits = .live
+  ) async throws -> BrowserHarness {
+    var services = BrowserServices.testing(
       privateCapabilities: PrivateCapabilityReport(available: available ?? network))
+
+    services.resultLimits = limits
 
     return try await BrowserHarness.make(services: services, hosting: .window, handler: Self.pages)
   }
@@ -311,7 +321,11 @@ final class BrowserNetworkTests: XCTestCase {
   }
 
   /// Catches two transfers on one tab. The second is refused as busy while the first runs, and the
-  /// first still finishes.
+  /// first still finishes, at the full body limit.
+  ///
+  /// A body moves in 16 KiB chunks, one round trip each, so the 8 MiB body takes 512 of them. One
+  /// took 5 to 11 seconds locally, and CI ran this test 2.8 times slower than a local run. The
+  /// read gets 60 seconds instead of the usual 15.
   func testASecondBodyOnATabIsRefusedAsBusy() async throws {
     let harness = try await make()
     defer { harness.stop() }
@@ -329,7 +343,7 @@ final class BrowserNetworkTests: XCTestCase {
 
     XCTAssertEqual(second?.code, .busy)
 
-    _ = try await driver.outcome(of: first, on: tab)
+    _ = try await driver.outcome(of: first, on: tab, seconds: 60)
 
     let finished = try XCTUnwrap(
       events(driver, tab, kind: "body-finished").first { $0["handle"] == .string(first) })
@@ -369,11 +383,19 @@ final class BrowserNetworkTests: XCTestCase {
     XCTAssertNil(owned.bodyTransfer)
   }
 
-  /// Catches in-flight transfers that escape the run's 32 MiB. Each 8 MiB body reserves twice its
-  /// size while it runs, so two start and the third is refused until one finishes. The run's bytes
-  /// never pass the budget at any point.
+  /// Catches in-flight transfers that escape the run's budget. Each body reserves twice its size
+  /// while it runs, so two start and the third is refused until one finishes. The run's bytes never
+  /// pass the budget at any point.
+  ///
+  /// The live budget is 32 MiB against 8 MiB bodies. The test keeps those proportions at 1 MiB and
+  /// 256 KiB. A full-size body takes 512 chunk round trips, which ran past the 15-second read wait
+  /// on CI. A 256 KiB body takes 16.
   func testFourTabsStayInsideTheRunBudget() async throws {
-    let harness = try await make()
+    var limits = ResultLimits.live
+
+    limits.bytesPerRun = 4 * Self.part.count
+
+    let harness = try await make(limits: limits)
     defer { harness.stop() }
 
     let driver = controller(harness)
@@ -384,7 +406,7 @@ final class BrowserNetworkTests: XCTestCase {
 
       try await watch(driver, tab)
 
-      let reference = try await load(driver, tab, owned, "/big\(index).bin")
+      let reference = try await load(driver, tab, owned, "/part\(index).bin")
 
       tabs.append((tab, owned, reference))
     }
@@ -423,7 +445,7 @@ final class BrowserNetworkTests: XCTestCase {
     let fourth = refusal(
       driver.send("get-response-body", ["request": .string(tabs[3].2)], on: tabs[3].0))
 
-    XCTAssertEqual(fourth?.code, .busy, "three bodies and a fourth in flight pass 32 MiB")
+    XCTAssertEqual(fourth?.code, .busy, "three bodies and a fourth in flight pass the budget")
   }
 
   /// Catches a request that straddles a commit and gets two references. A same-site navigation

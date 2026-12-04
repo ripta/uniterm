@@ -152,12 +152,14 @@ final class ControllerDriver {
   /// Reads a handle until it finishes, then every chunk of it. It polls through the applet's own
   /// reads and yields between them, and never sleeps.
   func outcome(
-    of handle: String, on tab: String, kind: AppletCallerKind = .script,
+    of handle: String, on tab: String, kind: AppletCallerKind = .script, seconds: Double = 15,
     file: StaticString = #filePath, line: UInt = #line
   ) async throws -> Outcome {
     var first: (fields: [String: JSONValue], data: Data?) = ([:], nil)
 
-    await harness.eventually("the handle \(handle) finishes", file: file, line: line) {
+    await harness.eventually(
+      "the handle \(handle) finishes", seconds: seconds, file: file, line: line
+    ) {
       guard let reply = try? self.read(handle, offset: 0, on: tab, kind: kind) else { return true }
 
       first = reply
