@@ -137,11 +137,11 @@ Decision: rows stream off the main thread into memory, under one memory budget.
   the load.
 - Rows live in a compact in-memory store. The loaded rows are a snapshot, so a later change to the file cannot corrupt
   the view.
-- One memory budget covers every data viewer pane together. Superseded in part by UTERM-062; see Decision Log. Each
-  pane keeps a floor of 32 MiB even when the budget is spent, so the app holds at most the budget plus one floor for
-  each pane beyond it. A memory-pressure warning stops
+- One memory budget covers every data viewer pane together. Each pane keeps a floor of 32 MiB even when the budget is
+  spent, so the app holds at most the budget plus one floor for each pane beyond it. A memory-pressure warning stops
   loading early. When loading stops, the pane says it shows the first N rows of the file, or of the sheet for a
   workbook. Amended 2026-11-05; see Decision Log.
+  Superseded in part by UTERM-062; see Decision Log.
 - Sorting, filtering, and search run off the main thread on an immutable snapshot. A newer request cancels an older
   one, and results swap in when done.
 - Loading is not running work. Reopen and relaunch read the file again, so closing a loading pane does not ask.

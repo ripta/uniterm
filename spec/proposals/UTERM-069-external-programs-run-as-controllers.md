@@ -484,7 +484,8 @@ None.
 - Before its first pane, an external program's calls that need a window are refused with text that says to open a pane
   first
 - An external native controller built before this change, whose open names its own pane, is refused with text that
-  names the own-window form. Superseded in part by UTERM-064; see Decision Log.
+  names the own-window form
+  Superseded in part by UTERM-064; see Decision Log.
 - A run started by an external program's host launch is checked for whether it binds to a tab, and does not gain
   tab-only trust through it
 - A program that wants a layout first opens one pane, then lays out from it
