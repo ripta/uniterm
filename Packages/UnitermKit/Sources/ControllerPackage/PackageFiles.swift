@@ -100,7 +100,11 @@ enum PackageFiles {
   }
 
   /// What a folder holds, as paths relative to it. A link or a special file anywhere throws.
-  static func listTree(_ root: Int32, what: String) throws -> (
+  ///
+  /// A folder whose name is in `skipping` is left out at any depth, with everything in it. Neither
+  /// the folder nor its contents count toward the entry bound. Only a real folder is skipped. A
+  /// link or a file with a skipped name is held to the same rules as any other.
+  static func listTree(_ root: Int32, what: String, skipping: Set<String> = []) throws -> (
     files: Set<String>, folders: Set<String>
   ) {
     var files = Set<String>()
@@ -131,17 +135,19 @@ enum PackageFiles {
 
         if name == "." || name == ".." { continue }
 
-        count += 1
-
-        guard count <= maxEntries else {
-          throw ControllerPackageError.contents("\(what) holds more than \(maxEntries) entries")
-        }
-
         let path = prefix.isEmpty ? name : prefix + "/" + name
         var info = stat()
 
         guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
           throw ControllerPackageError.io("cannot read \(path): \(errnoText())")
+        }
+
+        if info.st_mode & S_IFMT == S_IFDIR, skipping.contains(name) { continue }
+
+        count += 1
+
+        guard count <= maxEntries else {
+          throw ControllerPackageError.contents("\(what) holds more than \(maxEntries) entries")
         }
 
         switch info.st_mode & S_IFMT {
@@ -178,7 +184,7 @@ enum PackageFiles {
   static func checkTree(
     _ root: Int32, matches descriptor: ControllerDescriptor, signed: Bool, what: String
   ) throws {
-    let tree = try listTree(root, what: what)
+    let tree = try listTree(root, what: what, skipping: Set(descriptor.skipFolders))
     var expected = Set(descriptor.files.keys)
 
     expected.insert(ControllerDescriptor.fileName)

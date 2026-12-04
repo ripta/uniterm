@@ -55,10 +55,11 @@ final class PackageProtocolTests: XCTestCase {
   private func package(
     _ files: [String: Data] = ["main.janet": Data("(print :ok)\n".utf8)],
     entryKind: String = "janet", entry: String = "main.janet", permissions: [String] = [],
-    signedWith key: (any ControllerSigningKey)? = nil
+    fields: [String] = [], signedWith key: (any ControllerSigningKey)? = nil
   ) throws -> PackageContents {
     var builder = ControllerPackageBuilder(files: files)
 
+    builder.extraFields = fields
     builder.entryKind = entryKind
     builder.entry = entry
     builder.permissions = permissions
@@ -339,6 +340,22 @@ final class PackageProtocolTests: XCTestCase {
       try nativePackage(), entry: .janet, saying: "This package's entry is native")
     try await expectRefusalBeforeFiles(
       try package(), capabilities: ["net"], saying: "--allow net is not a capability")
+  }
+
+  /// Catches a driver package that `uniterm run` or `uniterm controller run` would start, which
+  /// would give a pane's driver the powers of a controller. Both are refused by name, before any
+  /// file is read, and the text says a pane starts it.
+  func testADriverPackageIsRefusedByNameWhateverTheEntryKind() async throws {
+    try await expectRefusalBeforeFiles(
+      try package(
+        ["bin/fixture": try nativeFixture], entryKind: "native", entry: "bin/fixture",
+        fields: [#""role": "driver""#]),
+      entry: .native, saying: "This package is a driver. A pane starts it")
+    try await expectRefusalBeforeFiles(
+      try package(
+        ["bin/fixture": try nativeFixture], entryKind: "native", entry: "bin/fixture",
+        fields: [#""role": "driver""#]),
+      entry: .janet, saying: "This package is a driver. A pane starts it")
   }
 
   /// Catches a byte count over the per-file cap, or a sum over the package cap, that is believed.

@@ -76,7 +76,8 @@ public final class PendingRequestsIndicator {
       Item(
         key: .launch(request.id),
         sentence:
-          "\(request.launch.declaration.executable) wants to run in \(request.paneTitle).")
+          "\(request.review?.name ?? request.launch.declaration.executable ?? "A driver") wants to "
+          + "run in \(request.paneTitle).")
     }
 
     let questions = windows.permissionRequests.rows.map { row in

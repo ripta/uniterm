@@ -260,6 +260,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       // before it admits a call. The same value serves the controller settings, so one read of the
       // command's file is what both keep.
       let command = BundleHelperIdentity.current()
+
+      // The verified copies of driver packages live beside the controllers' snapshots, so a
+      // failed listener leaves a pane able to run a package.
+      let controllerSettings = makeControllerSettings(helper: command)
+
+      windows.driverRunsRoot = controllerSettings?.runsRoot
+
       let listener = try ScriptListener.start(
         directory: try scriptDirectory(), commandIdentity: command)
 
@@ -277,7 +284,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         endStatusSource: { [weak windows] window, key in
           windows?.endScriptSource(window: window, key: key)
         },
-        controllers: makeControllerSettings(helper: command), clipboard: clipboard,
+        controllers: controllerSettings, clipboard: clipboard,
         permissionRequests: windows.permissionRequests, settings: settings)
 
       host.start()

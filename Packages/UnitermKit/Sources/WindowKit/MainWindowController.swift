@@ -179,6 +179,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// The base a driver's environment starts from. Tests replace it.
   var execEnvironment = ExecEnvironment.current()
 
+  /// The private folder that holds the verified copy of each driver package a pane runs. The
+  /// window set gives every window the folder the controllers' snapshots use. Without one, a
+  /// package driver cannot run.
+  var driverRunsRoot: URL?
+
   /// How long a driver has after SIGTERM before SIGKILL.
   var execKillGrace: DispatchTimeInterval = .seconds(2)
 

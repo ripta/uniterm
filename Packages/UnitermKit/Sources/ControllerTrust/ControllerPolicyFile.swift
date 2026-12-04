@@ -472,10 +472,9 @@ public enum ControllerPolicyFile {
     case "ask-user":
       permission = .askUser
 
-    case "input-file":
+    case "input-file", "driver-commands":
       throw ControllerPolicyFileError.unreadable(
-        ControllerPermissionPlacement.refusal(of: kind, in: .store)
-          ?? "input-file is never stored")
+        ControllerPermissionPlacement.refusal(of: kind, in: .store) ?? "\(kind) is never stored")
 
     case "input-folder":
       if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
@@ -746,8 +745,8 @@ public enum ControllerPolicyFile {
       .browserInspectorRaw, .askUser:
       break
 
-    case .inputFile:
-      preconditionFailure("a policy never holds the input-file mark")
+    case .driverCommands, .inputFile:
+      preconditionFailure("a policy drops a declaration-only permission when it is built")
 
     case .inputFolder(let scope):
       members += [

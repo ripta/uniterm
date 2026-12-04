@@ -8,7 +8,11 @@ import Foundation
 /// isolate, a directional mark, or a zero-width scalar shows as its escape, so no input can start
 /// a new line, reorder what the user reads, or hide in it before allowing it.
 enum LaunchApprovalText {
-  static func request(_ launch: ExecLaunch, pane: String) -> String {
+  static func request(_ launch: ExecLaunch, pane: String, review: DriverPackageReview? = nil)
+    -> String
+  {
+    if let review { return package(launch, pane: pane, review: review) }
+
     var lines = ["Run:"]
 
     for (index, argument) in launch.arguments.enumerated() {
@@ -25,6 +29,63 @@ enum LaunchApprovalText {
       for (key, value) in launch.environment.sorted(by: { $0.key < $1.key }) {
         lines.append("  \(key)=\(escaped(value))")
       }
+    }
+
+    lines.append("Pane: \(escaped(pane))")
+
+    return lines.joined(separator: "\n")
+  }
+
+  /// A verified driver package's launch and its declared powers, in one prompt. The first lines say
+  /// who uniterm verified and what it verified. The rest are the launch's inputs, each shown whole.
+  static func package(_ launch: ExecLaunch, pane: String, review: DriverPackageReview) -> String {
+    var lines = [
+      "Run the driver package \(escaped(review.name)) (\(escaped(review.id))):",
+      "Version: \(review.version)",
+      review.keyFingerprint.map { "Signed by the key \($0)" }
+        ?? "Unsigned: nothing but its own files vouches for it",
+      "Read from: \(escaped(review.source))",
+      "Runs: a verified copy of \(escaped(review.entry))",
+      "Verified: the package's files, and the entry's code signature",
+      "Not verified: the system libraries the entry loads",
+    ]
+
+    if launch.arguments.isEmpty {
+      lines.append("Arguments after the entry: none")
+    } else {
+      lines.append("Arguments after the entry:")
+
+      for (index, argument) in launch.arguments.enumerated() {
+        lines.append("  arg[\(index)] \(argument.isEmpty ? "(empty)" : escaped(argument))")
+      }
+    }
+
+    lines.append("Directory: \(escaped(launch.directory))")
+
+    if launch.environment.isEmpty {
+      lines.append("Environment: none")
+    } else {
+      lines.append("Environment:")
+
+      for (key, value) in launch.environment.sorted(by: { $0.key < $1.key }) {
+        lines.append("  \(key)=\(escaped(value))")
+      }
+    }
+
+    if review.powers.isEmpty {
+      lines.append("Declared powers: none")
+    } else {
+      lines.append(
+        "Declared powers. The driver may ask for these, and each use asks you. It is refused "
+          + "anything else with no prompt:")
+
+      for power in review.powers { lines.append("  \(escaped(power))") }
+    }
+
+    if let folder = review.startFolder {
+      lines.append(
+        "Read scope: \(escaped(folder)) and every folder inside it, if the driver asks. This "
+          + "launch does not grant it, and the driver starts in this same folder")
     }
 
     lines.append("Pane: \(escaped(pane))")

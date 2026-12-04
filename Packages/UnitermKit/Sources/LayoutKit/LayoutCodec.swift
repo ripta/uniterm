@@ -48,8 +48,13 @@ public struct LayoutMigrations: Sendable {
   /// Version 3 adds a pane's exec declaration to its saved control. A version 2 reader would drop
   /// it on its next save, so the version moves. A version 2 file holds none, so its windows read
   /// as they are.
+  ///
+  /// Version 4 lets a pane's exec declaration name a package folder. A version 3 reader would
+  /// read the declaration without its package and could save it as a bare program, so the version
+  /// moves. A version 3 file holds no package, so its windows read as they are.
   public static let standard = LayoutMigrations(steps: [
     1: LayoutCodec.upgradeFromVersion1, 2: LayoutCodec.upgradeFromVersion2,
+    3: LayoutCodec.upgradeFromVersion3,
   ])
 
   /// Upgrades `document` from `version` to `target`, applying each step in turn. A missing step
@@ -71,7 +76,7 @@ public struct LayoutMigrations: Sendable {
 
 /// Reads and writes the layout file's JSON.
 ///
-/// The top level is `{"version": 3, "windows": [...]}`.
+/// The top level is `{"version": 4, "windows": [...]}`.
 ///
 /// A window holds its frame, its screen, its focused pane, the high-water mark of its node IDs,
 /// and a tree. A tree node is a pane with an applet description, a split with an axis and
@@ -85,7 +90,7 @@ public enum LayoutCodec {
   public static let maximumNodeID: UInt64 = 1 << 48
 
   /// The schema version this build writes.
-  public static let currentVersion = 3
+  public static let currentVersion = 4
 
   /// A version 1 document carries over unchanged under the version 2 number. Only the windows
   /// list is kept, byte for byte, so no applet description is rewritten.
@@ -106,6 +111,16 @@ public enum LayoutCodec {
     }
 
     return Data(#"{"version":3,"windows":"#.utf8) + windows.bytes + Data("}".utf8)
+  }
+
+  /// A version 3 document carries over unchanged under the version 4 number, the same way.
+  @Sendable
+  static func upgradeFromVersion3(_ document: Data) throws -> Data {
+    guard let windows = try RawJSON(document).member("windows") else {
+      throw LayoutReadError.unreadable("the windows list is missing")
+    }
+
+    return Data(#"{"version":4,"windows":"#.utf8) + windows.bytes + Data("}".utf8)
   }
 
   // MARK: Writing
@@ -166,9 +181,11 @@ public enum LayoutCodec {
         ]
 
         if let exec = control.exec {
-          var declaration: [(String, JSONOut)] = [
-            ("argv", .array(exec.arguments.map(JSONOut.string)))
-          ]
+          var declaration: [(String, JSONOut)] = []
+
+          if let package = exec.package { declaration.append(("package", .string(package))) }
+
+          declaration.append(("argv", .array(exec.arguments.map(JSONOut.string))))
 
           if let directory = exec.directory {
             declaration.append(("directory", .string(directory)))
@@ -436,6 +453,15 @@ public enum LayoutCodec {
       guard let text = value.text else { return nil }
 
       directory = text
+    }
+
+    // A package that is present and not text damages the whole declaration. It never reads as a
+    // bare program, which would run the first argument as an executable.
+    if let value = members["package"] {
+      guard let package = value.text else { return nil }
+
+      return try? ExecDeclaration(
+        package: package, arguments: arguments, directory: directory, environmentKeys: names)
     }
 
     return try? ExecDeclaration(arguments: arguments, directory: directory, environmentKeys: names)

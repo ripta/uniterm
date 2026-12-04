@@ -324,8 +324,10 @@ public final class PendingRequestsWindowController: NSWindowController {
     let shown: [NSButton]
 
     switch row {
-    case .launch:
-      shown = [allowOnceButton, allowInPaneButton, denyButton]
+    case .launch(let request):
+      shown =
+        request.review == nil
+        ? [allowOnceButton, allowInPaneButton, denyButton] : [allowOnceButton, denyButton]
 
     case .launchGrant:
       shown = [revokeButton]
@@ -396,7 +398,8 @@ public final class PendingRequestsWindowController: NSWindowController {
     switch row {
     case .launch(let request):
       return LaunchApprovalText.request(
-        request.launch, pane: paneTitle(request.target, fallback: request.paneTitle))
+        request.launch, pane: paneTitle(request.target, fallback: request.paneTitle),
+        review: request.review)
 
     case .launchGrant(let grant):
       return LaunchApprovalText.grant(
@@ -602,7 +605,8 @@ extension PendingRequestsWindowController: NSTableViewDataSource, NSTableViewDel
     guard rows.indices.contains(row) else { return nil }
 
     switch (rows[row], tableColumn?.identifier.rawValue) {
-    case (.launch(let request), "program"): return request.launch.declaration.executable
+    case (.launch(let request), "program"):
+      return request.review?.id ?? request.launch.declaration.executable ?? ""
     case (.launch, "pid"): return "\u{2014}"
     case (.launch(let request), "status"):
       return "Wants to run in \(paneTitle(request.target, fallback: request.paneTitle))"

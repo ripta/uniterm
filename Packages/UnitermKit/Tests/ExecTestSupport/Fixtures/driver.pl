@@ -8,6 +8,7 @@
 use strict;
 use warnings;
 use JSON::PP;
+use POSIX qw(setsid);
 
 $| = 1;
 STDERR->autoflush(1);
@@ -437,6 +438,20 @@ if ($mode eq "script") {
     close($out);
     hello($protocol, $schema);
     serve();
+} elsif ($mode eq "escaped-child") {
+    # Starts a child in a session of its own, so the app's kill of the driver's group cannot reach
+    # it, and exits at once. The child holds stdout open until the file in the first argument exists.
+    # The transport has not ended while it does, though the driver itself is gone.
+    my ($release) = @rest;
+    read_app_hello();
+    hello($protocol, $schema);
+    my $child = fork();
+    if ($child == 0) {
+        setsid();
+        select(undef, undef, undef, 0.02) until -e $release;
+        exit 0;
+    }
+    exit 0;
 } elsif ($mode eq "burst-reads") {
     # Makes a result of the first argument's size, then sends every read of it, a chunk apart by
     # the second argument, before it reads a byte of stdin. It then reads the replies in any order

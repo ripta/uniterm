@@ -46,6 +46,14 @@ public enum ControllerEntryKind: String, Sendable, Equatable {
   case native
 }
 
+/// The one job a package serves. A controller is started by `uniterm run` and talks to uniterm
+/// over its socket. A driver is started by a pane and talks to one applet over its pipes. A
+/// descriptor with no role reads as a controller.
+public enum ControllerRole: String, Sendable, Equatable {
+  case controller
+  case driver
+}
+
 /// What a permission grants, apart from its edition: its kind and, for kinds that take one, its
 /// scope.
 public enum ControllerPermissionKind: Hashable, Sendable {
@@ -142,6 +150,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// command's name and title never widen what the user approved.
   case controllerCommands(ControllerCommandSet)
 
+  /// A driver may declare palette commands and keys at run time. Only a driver package declares it,
+  /// and it carries no scope, since the user reviews each declaration when the driver sends it.
+  case driverCommands
+
   /// The kind as the descriptor and the policy file spell it.
   public var name: String {
     switch self {
@@ -170,6 +182,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .inputFile: return "input-file"
     case .inputFolder: return "input-folder"
     case .controllerCommands: return "controller-commands"
+    case .driverCommands: return "driver-commands"
     }
   }
 
@@ -183,7 +196,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
-      .browserInspectorRaw, .askUser, .inputFile, .controllerCommands:
+      .browserInspectorRaw, .askUser, .inputFile, .controllerCommands, .driverCommands:
       return ""
     case .inputFolder(let scope): return scope.folder
     case .capability(let name): return name
@@ -220,7 +233,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
     "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0,
     "browser-network-control": 0, "browser-debug": 0, "browser-inspector-raw": 0, "ask-user": 0,
-    "input-file": 0, "input-folder": 0, "controller-commands": 0,
+    "input-file": 0, "input-folder": 0, "controller-commands": 0, "driver-commands": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of
@@ -241,21 +254,42 @@ public enum PermissionPlace: Sendable {
   case package
   case file
   case store
+
+  /// A driver package's `controller.json`.
+  case driver
 }
 
 /// One rule says where each permission meaning may appear, and every reader of permissions asks it.
 /// A kind that no place names is not placed anywhere, so a new kind is refused everywhere until its
 /// row says otherwise.
 public enum ControllerPermissionPlacement {
-  /// The places a kind may appear in. A kind with no row of its own may appear in all three.
+  /// The powers a driver package may declare. A kind outside this list is refused in a driver
+  /// package, since a driver acts for one pane and holds no pane control or host launch.
+  static let driverKinds: Set<String> = [
+    "clipboard-read", "clipboard-write", "path-read", "pane-capture", "driver-commands",
+    "browser-navigation", "browser-read", "browser-script", "browser-input", "browser-cookies",
+    "browser-network-read", "browser-emulation", "browser-console", "browser-network-control",
+    "browser-debug", "browser-inspector-raw",
+  ]
+
+  /// The places a kind may appear in. A kind with no row of its own may appear in a controller
+  /// package, a script file, and the store. Only a kind on `driverKinds` may appear in a driver
+  /// package.
   public static func places(of kind: String) -> Set<PermissionPlace> {
+    var places: Set<PermissionPlace>
+
     switch kind {
     case "input-file": return [.file]
     case "input-folder": return [.store]
+    case "driver-commands": return [.driver]
     case "controller-commands", "pane-zoom", "window-open", "window-placement":
-      return [.file, .store]
-    default: return [.package, .file, .store]
+      places = [.file, .store]
+    default: places = [.package, .file, .store]
     }
+
+    if driverKinds.contains(kind) { places.insert(.driver) }
+
+    return places
   }
 
   /// Why `kind` may not appear in `place`, or nil when it may.
@@ -274,9 +308,16 @@ public enum ControllerPermissionPlacement {
     case ("pane-zoom", .package), ("window-open", .package), ("window-placement", .package):
       return "a controller package cannot declare \(kind). Only a script file declares it"
 
+    case ("driver-commands", _):
+      return "only a driver package declares driver-commands"
+
     case ("controller-commands", _):
       return "a controller package cannot declare commands. Only a script file declares "
         + "controller-commands"
+
+    case (_, .driver):
+      return "a driver package cannot declare \(kind). A driver acts for its own pane, and "
+        + "declares clipboard, browser, capture, read, and command powers only"
 
     default:
       return "\(kind) is not a kind a declaration may name. uniterm sets it from the input file's "
@@ -492,9 +533,11 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   /// The kind's name, as the descriptor spells it.
   public var kindName: String { kind.name }
 
-  /// True for the mark a declaration makes and no request or store ever holds.
+  /// True for a permission a declaration makes and no request or store holds. The input-file mark
+  /// is one. A driver's command declaration is the other, since a driver's approval is not stored
+  /// yet. Stored driver approvals will keep `driver-commands` out of this list.
   public var isDeclarationOnly: Bool {
-    kind == .inputFile
+    kind == .inputFile || kind == .driverCommands
   }
 
   /// True for the folder of a run's input file.
@@ -555,6 +598,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .controllerCommands(let set):
       return "9b" + set.keys.map(\.spelling).sorted().joined(separator: ",") + "\u{0}"
         + set.commands.map(\.name).joined(separator: ",")
+    case .driverCommands: return "9c"
     }
   }
 }
@@ -701,8 +745,33 @@ public struct ControllerDescriptor: Equatable, Sendable {
 
   public let permissions: Set<ControllerPermission>
 
+  /// The job the package serves. A descriptor that names none is a controller.
+  public let role: ControllerRole
+
+  /// The environment variable names a driver package's declaration may supply, sorted. A
+  /// declaration that names any other is refused. A controller package lists none.
+  public let environmentKeys: [String]
+
+  /// Folder names the package check, the signer, and the copy skip at any depth, sorted. A tool's
+  /// own scratch folder, such as Python's `__pycache__`, is one. The names are the author's, so
+  /// uniterm infers none.
+  public let skipFolders: [String]
+
+  /// True when a driver package declares its read scope as the folder it starts in. The declared
+  /// form never reaches a store. A run resolves the folder, and the scope is that absolute path.
+  public let readsStartFolder: Bool
+
   /// SHA-256 over the descriptor's exact bytes.
   public let versionDigest: Data
+
+  /// The most environment keys and the most skipped names a descriptor lists.
+  public static let maxListed = 64
+
+  /// Environment keys the loader reads from the spawn's environment to load code the package does
+  /// not hold. A descriptor never lists one, and a declaration never names one.
+  public static func isLoaderKey(_ key: String) -> Bool {
+    key.hasPrefix("DYLD_")
+  }
 
   /// Reads a descriptor. Every rule is checked before it returns, and the first broken one throws.
   public static func parse(_ bytes: Data) throws -> ControllerDescriptor {
@@ -715,7 +784,8 @@ public struct ControllerDescriptor: Equatable, Sendable {
     }
 
     let fields = try document.members(
-      of: "the descriptor", required: ["format", "id", "name", "entry", "files", "permissions"])
+      of: "the descriptor", required: ["format", "id", "name", "entry", "files", "permissions"],
+      optional: ["role", "environment", "skip", "read-start-folder"])
 
     let format = try fields["format"]!.integer("format")
 
@@ -745,10 +815,33 @@ public struct ControllerDescriptor: Equatable, Sendable {
 
     try checkPath(entryPath)
 
-    let files = try readFiles(fields["files"]!)
+    let role = try readRole(fields["role"])
+    let skipFolders = try readSkipFolders(fields["skip"])
+    let files = try readFiles(fields["files"]!, skipping: Set(skipFolders))
 
     guard files[entryPath] != nil else {
       throw ControllerPackageError.malformed("the entry \(entryPath) is not among the files")
+    }
+
+    let environmentKeys = try readEnvironmentKeys(fields["environment"], role: role)
+    var readsStartFolder = false
+
+    if let value = fields["read-start-folder"] {
+      guard role == .driver else {
+        throw ControllerPackageError.malformed("only a driver package declares read-start-folder")
+      }
+
+      guard try value.boolean("read-start-folder") else {
+        throw ControllerPackageError.malformed(
+          "read-start-folder is true or left out. Leave it out to declare no start folder scope")
+      }
+
+      readsStartFolder = true
+    }
+
+    if role == .driver, kind != .native {
+      throw ControllerPackageError.malformed(
+        "a driver package's entry must be native. A Janet entry is a controller's")
     }
 
     if kind == .janet {
@@ -758,11 +851,77 @@ public struct ControllerDescriptor: Equatable, Sendable {
     }
 
     let permissions = try ControllerPermissionReader.read(
-      fields["permissions"]!, allowsCapabilities: kind == .janet)
+      fields["permissions"]!, allowsCapabilities: kind == .janet,
+      subject: role == .driver ? .driver : .controller)
 
     return ControllerDescriptor(
       id: id, name: name, entryKind: kind, entryPath: entryPath, files: files,
-      permissions: permissions, versionDigest: Data(SHA256.hash(data: bytes)))
+      permissions: permissions, role: role, environmentKeys: environmentKeys,
+      skipFolders: skipFolders, readsStartFolder: readsStartFolder,
+      versionDigest: Data(SHA256.hash(data: bytes)))
+  }
+
+  private static func readRole(_ value: StrictJSON?) throws -> ControllerRole {
+    guard let value else { return .controller }
+
+    let text = try value.string("role")
+
+    guard let role = ControllerRole(rawValue: text) else {
+      throw ControllerPackageError.malformed("role \"\(text)\" is not controller or driver")
+    }
+
+    return role
+  }
+
+  private static func readEnvironmentKeys(_ value: StrictJSON?, role: ControllerRole) throws
+    -> [String]
+  {
+    guard let value else { return [] }
+
+    guard role == .driver else {
+      throw ControllerPackageError.malformed(
+        "only a driver package lists environment keys. A controller takes none from a declaration")
+    }
+
+    let keys = try value.array("environment").map { try $0.string("an environment key") }
+
+    guard keys.count <= maxListed, Set(keys).count == keys.count,
+      keys.allSatisfy(HostLaunchScope.isEnvironmentKey)
+    else {
+      throw ControllerPackageError.malformed(
+        "environment must list at most \(maxListed) distinct keys of letters, digits, and '_' that "
+          + "do not start with a digit")
+    }
+
+    if let loader = keys.first(where: isLoaderKey) {
+      throw ControllerPackageError.malformed(
+        "environment lists \(loader), which the loader reads to load code the package does not "
+          + "hold. A package never lists a DYLD_ key")
+    }
+
+    return keys.sorted()
+  }
+
+  private static func readSkipFolders(_ value: StrictJSON?) throws -> [String] {
+    guard let value else { return [] }
+
+    let names = try value.array("skip").map { try $0.string("a skipped folder name") }
+
+    guard names.count <= maxListed, Set(names).count == names.count, names.allSatisfy(isSkipName)
+    else {
+      throw ControllerPackageError.malformed(
+        "skip must list at most \(maxListed) distinct folder names. A name is one path component of "
+          + "at most \(maxComponentBytes) bytes with no '/', no control character, and not '.' or "
+          + "'..'")
+    }
+
+    return names.sorted()
+  }
+
+  static func isSkipName(_ name: String) -> Bool {
+    !name.isEmpty && name.utf8.count <= maxComponentBytes && name != "." && name != ".."
+      && !name.contains("/")
+      && !name.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
   }
 
   /// The Janet capabilities the descriptor declares.
@@ -820,8 +979,10 @@ public struct ControllerDescriptor: Equatable, Sendable {
   }
 
   /// A packaged path is relative and plain: components of ASCII letters, digits, `.`, `_`, and
-  /// `-`, each starting with a letter or a digit. Nothing can climb out, name the descriptor, or
-  /// spell one file two ways under Unicode normalization.
+  /// `-`, each starting with a letter, a digit, or `_`. A leading `_` is allowed because Python
+  /// names its own files `__init__.py` and `_internal.py`. A leading `.` or `-` is not, so no path
+  /// is a hidden file or reads as an option. Nothing can climb out, name the descriptor, or spell
+  /// one file two ways under Unicode normalization.
   static func checkPath(_ path: String) throws {
     let components = path.split(separator: "/", omittingEmptySubsequences: false)
     let plain = components.allSatisfy { component in
@@ -835,7 +996,7 @@ public struct ControllerDescriptor: Equatable, Sendable {
           || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
       }
 
-      return isAlphanumeric(first)
+      return (isAlphanumeric(first) || first == UInt8(ascii: "_"))
         && component.utf8.allSatisfy {
           isAlphanumeric($0) || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "_")
             || $0 == UInt8(ascii: "-")
@@ -845,8 +1006,8 @@ public struct ControllerDescriptor: Equatable, Sendable {
     guard plain, path.utf8.count <= maxPathBytes, components.count <= maxPathDepth else {
       throw ControllerPackageError.malformed(
         "the path \"\(path.debugDescription.dropFirst().dropLast())\" is not a plain relative path. "
-          + "Use components of letters, digits, '.', '_', and '-' that start with a letter or a "
-          + "digit, joined by '/'.")
+          + "Use components of letters, digits, '.', '_', and '-' that start with a letter, a "
+          + "digit, or '_', joined by '/'.")
     }
 
     let reserved = [fileName, ControllerSignature.fileName].map { $0.lowercased() }
@@ -856,7 +1017,9 @@ public struct ControllerDescriptor: Equatable, Sendable {
     }
   }
 
-  private static func readFiles(_ value: StrictJSON) throws -> [String: Data] {
+  private static func readFiles(_ value: StrictJSON, skipping skip: Set<String>) throws -> [String:
+    Data]
+  {
     let members = try value.object("files")
 
     guard !members.isEmpty, members.count <= maxFiles else {
@@ -871,6 +1034,13 @@ public struct ControllerDescriptor: Equatable, Sendable {
 
     for member in members {
       try checkPath(member.key)
+
+      if let folder = member.key.split(separator: "/").dropLast().first(where: {
+        skip.contains(String($0))
+      }) {
+        throw ControllerPackageError.malformed(
+          "\(member.key) is listed and lies in \(folder), which the descriptor skips")
+      }
 
       let key = member.key.lowercased()
 
