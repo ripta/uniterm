@@ -1,16 +1,25 @@
 # A click on a placeholder pane leaves the keyboard in another pane
 
 **Status:** open
-**Estimate:** small; no open design decisions. The 2026-12-04 triage resolved the one decision the 2026-11-28 sweep
-named. The decision is which clicks `PaneFrameView` takes. A press that no applet view handles climbs to the frame, so
-an unguarded `mouseDown` that calls the applet's `focus()` also fires inside a focused pane. A click on a Questions
-form's blank space would then send the keyboard back to its first field, and a blank click in a browser would select
-the address. The complete option is to act only when the pane is not focused (`isFocused` is false). It fixes the
-gutter and the placeholder's blank space and heading, and it changes nothing inside a focused pane. Acting only when
-the press hit the frame itself would miss the heading and the blank space, since those hit-test to a label or to
-`PlaceholderView`. Acting unguarded has the regressions above. No existing `mouseDown` calls `focus()`.
-`GhosttySurfaceView` makes only itself first responder. The `hitTest` part of the `PlaceholderView` change below is
-likely unneeded. See whether a heading click focuses the pane on unfixed code first.
+**Estimate:** small; two open design decisions, named by the 2026-12-04 sweep's design check. The 2026-12-04
+triage proposed a `PaneFrameView.mouseDown` that calls the applet's `focus()` when the pane's `isFocused` is false.
+The check disputed it.
+
+- Which guard the frame's `mouseDown` uses. `isFocused` is only the focus mark, and the mark stays on a pane while the
+  message history panel holds the keyboard (`HistoryPanelView.swift:12-16`, `PaneAreaView.swift:430-439`). A click on
+  that marked pane would then do nothing. The check recommends acting only when the window's first responder is not
+  inside this frame, the test `followResponder` already uses. Acting unguarded would send a focused Questions form's
+  keyboard to its first field and select a browser's address on a blank click. Acting only on presses that hit the
+  frame itself would miss the placeholder's heading and blank space.
+- Whether every applet's unhandled clicks should move the keyboard. Either guard changes more than the placeholder. A
+  press in any pane's 2 point gutter, on a Questions form's blank space or labels, on a browser's blank chrome, or on a
+  host strip would now focus that pane. Today it leaves the keyboard where it was. UTERM-001 (lines 654-655) says "A
+  click inside a pane moves the mark, since the mark follows the window's first responder," so the check reads the
+  change as restoring that contract. It is still behavior a user can observe beyond the bug.
+
+Also noted: a Control-click on the gutter should probably not focus the pane, as `PaneMarkerCluster` treats it as a menu
+request. Whether non-selectable labels pass a press up the chain is not traced. If they swallow it, the
+`PlaceholderView` `hitTest` change comes back.
 
 **Reproduced:** 2026-12-04. `make test-app-select UI_TESTS=PlaceholderPaneReviewUITests/testPlaceholdersBesideAShellForReview`
 passed with 1 test executed. The test wraps its assertion in a strict `XCTExpectFailure`, so a pass means the click
