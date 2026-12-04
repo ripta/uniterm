@@ -705,6 +705,17 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Seen again: 2026-11-29, in the full local `make test-app` run of 281 tests for the UTERM-070 row review. This time
   the image half failed, at `ImageViewerUITests.swift:547`: "a scroll of +100 left the center green at 127". UTERM-070
   M2 had reworked the image viewer's loading, though not its scrolling. Rerun alone on the same tree, it passed.
+- Seen on CI: 2026-12-04, twice, in UI shard 1 of PR #162's runs 47268707039 and 47285727590. Both times the test
+  passed every assertion but ran past XCTest's 1-minute allowance, 60.4 s in the second run. It was not first in its
+  shard job. The shard's selection names `ImageViewerUITests` among its classes. Earlier CI runs passed it in 43.2 s
+  and 51.5 s, so the allowance had little room.
+- Measurement: every XCUI lookup of "main-window" took 2.0 to 2.5 s on CI. Each wheel looks the window up four times,
+  so each of the three table wheels cost 8 to 10 s. The table snapshot took 4.7 to 5.5 s. A lookup of the scroll view
+  took 0.02 s. The window and the table cost that much because their subtrees hold the table's 2000 rows. The two
+  launches took 1.1 s and 1.6 s. One run of the test is the observation, and it took most of the old 60 s wait.
+- Fix: "Cut the image scroll test's table to 200 rows and give it 120 seconds". 200 rows still leave the wheels room
+  to move without reaching an end. The test launches the app twice, so it gets the suite's 120-second ceiling, as
+  `MessageHistoryUITests` does. The local failures above are a separate symptom, and this fix does not address them.
 
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
