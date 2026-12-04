@@ -111,7 +111,19 @@ fixed ones.
   writes the new cookie only after the app has exited, a real user who quits right after signing in loses the login.
   That would make this a product bug, not a test flake. See
   `spec/bugs/20261201-login-cookie-lost-on-quick-quit.md`.
-- Status: unresolved.
+- Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
+  the browser's cookie store. A package probe found no cookie file on disk before the write.
+- Status: fixed, awaiting clean CI runs.
+
+### `WebKitSmokeTests.testEveryCapabilityIsDrivenAndTheBuildIsRecorded`, the debugger driver
+
+- Seen: 2026-12-04, once, in a local `make test-webkit-smoke` on macOS 26.7.3 (25G342). The run followed a change that
+  adds the cookie write to the private module's selector table. That change touches no debugger code.
+- Evidence: `browser/debugger fail: a resume runs the page again; a resume runs the page again`. The run wrote the
+  debugger's result as `fail` into the compatibility record. Every other capability matched the earlier record.
+- Checked: the next run on the same tree passed, and its record matched the earlier one.
+- Suspected cause: not traced.
+- Status: unresolved. The smoke tests run only by hand, so this entry has no CI count.
 
 ### `TextAsideLoadTests.testAReloadOfTheOldFileDuringAnAsideLoadNeitherDropsNorCommitsIt`
 
