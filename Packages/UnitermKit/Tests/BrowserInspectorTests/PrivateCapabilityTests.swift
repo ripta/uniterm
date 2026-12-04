@@ -528,6 +528,7 @@ final class PrivateCapabilityTests: XCTestCase {
       "selector _WKFrameHandle frameID Q16@0:8", "selector WKFrameInfo _handle @16@0:8",
       "selector WKWebView _inspector @16@0:8",
       "selector _WKInspector connect v16@0:8",
+      "selector WKHTTPCookieStore _flushCookiesToDiskWithCompletionHandler: v24@0:8@?16",
       "capability browser/device-scale direct WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16",
       "proof admitted methods Console.getLoggingChannels",
       "proof admitted events Console.messageAdded,Debugger.breakpointResolved,Debugger.paused,"
@@ -542,7 +543,7 @@ final class PrivateCapabilityTests: XCTestCase {
     for line in expected { XCTAssertTrue(lines.contains(line), line) }
 
     XCTAssertEqual(
-      lines.filter { $0.hasPrefix("selector ") }.count, 25, "a selector joined or left the table")
+      lines.filter { $0.hasPrefix("selector ") }.count, 26, "a selector joined or left the table")
     XCTAssertEqual(lines.filter { $0.hasPrefix("capability ") }.count, 14)
     XCTAssertEqual(AdapterRevision.manifest, AdapterRevision.manifest, "the manifest is stable")
   }

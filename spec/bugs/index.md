@@ -100,4 +100,4 @@
 | [20261130-session-allowance-skips-the-large-batch-question](20261130-session-allowance-skips-the-large-batch-question.md) | A session's open allowance skips the large-batch question as if the user had approved the count | open, not confirmed |
 | [20261130-external-declared-run-chrome-shows-unverified-name](20261130-external-declared-run-chrome-shows-unverified-name.md) | Pane chrome names a declared file started outside uniterm by its self-declared name, with no verified ID | fixed |
 | [20261201-debugger-pause-at-connect-shows-inspector](20261201-debugger-pause-at-connect-shows-inspector.md) | A page that pauses at once can show the hidden inspector's window while it connects | fixed |
-| [20261201-login-cookie-lost-on-quick-quit](20261201-login-cookie-lost-on-quick-quit.md) | A site's login can be lost when the user quits right after signing in | open, not confirmed |
+| [20261201-login-cookie-lost-on-quick-quit](20261201-login-cookie-lost-on-quick-quit.md) | A site's login can be lost when the user quits right after signing in | fixed |

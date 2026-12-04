@@ -760,6 +760,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   /// `WindowSet.shouldQuit` decides whether to ask, and what about. It answers at once when
   /// nothing is unsaved and nothing runs. The answer may come later, so AppKit waits for it. A
   /// second Cmd-Q while the question is open does not stack another one.
+  ///
+  /// A confirmed quit then waits, within a short bound, for WebKit to write the browser's cookies.
+  /// WebKit writes them on its own schedule, so a login made just before Cmd-Q is otherwise lost.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let windowSet else { return .terminateNow }
 
@@ -769,6 +772,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     Task { @MainActor [weak self] in
       let confirmed = await windowSet.shouldQuit()
+
+      if confirmed, let websiteData = self?.browserWebsiteData {
+        let outcome = await websiteData.writeCookies()
+
+        if outcome == .timedOut || outcome == .unsupported {
+          self?.logger.warning(
+            "quit before the browser's cookies were written: \(String(describing: outcome), privacy: .public)"
+          )
+        }
+      }
+
       self?.askingToQuit = false
       sender.reply(toApplicationShouldTerminate: confirmed)
     }

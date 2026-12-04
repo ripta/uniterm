@@ -220,4 +220,125 @@ final class BrowserWebsiteDataTests: XCTestCase {
       try Data(contentsOf: file), Data(#"{"version": 99, "list": {}}"#.utf8),
       "the newer file was rewritten")
   }
+
+  /// Where WebKit keeps a persistent store's cookies for this test process.
+  private func cookieFile(of identifier: UUID) -> URL {
+    FileManager.default.homeDirectoryForCurrentUser
+      .appending(path: "Library/WebKit/\(Bundle.main.bundleIdentifier ?? "")/WebsiteDataStore")
+      .appending(path: identifier.uuidString.lowercased())
+      .appending(path: "Cookies/Cookies.binarycookies")
+  }
+
+  /// Catches a quit that loses a fresh login. WebKit writes cookies on its own schedule, so a cookie
+  /// set moments before a quit is not on disk yet. The write must put it there before it reports
+  /// done. A probe on macOS 26.7.3 found no cookie file at all before the write.
+  ///
+  /// It reads WebKit's own file, whose format WebKit owns, so it checks only that the cookie's name
+  /// appears in it.
+  func testAWrittenCookieIsOnDiskWhenTheWriteReturns() async throws {
+    let identifier = UUID()
+    let store = persistentStore(identifier)
+    let name = "sid-\(UUID().uuidString.prefix(8))"
+    let cookie = try XCTUnwrap(
+      HTTPCookie(properties: [
+        .name: name, .value: "one", .domain: "127.0.0.1", .path: "/",
+        .expires: Date().addingTimeInterval(3600),
+      ]))
+
+    await store.httpCookieStore.setCookie(cookie)
+
+    let data = BrowserWebsiteData(store: store, hsts: HSTSStore())
+    // The bound is the quit's, not this test's. A generous one keeps a slow runner from failing it.
+    let outcome = await data.writeCookies(within: .seconds(30))
+
+    XCTAssertEqual(outcome, .written)
+
+    let bytes = try Data(contentsOf: cookieFile(of: identifier))
+
+    XCTAssertNotNil(bytes.range(of: Data(name.utf8)), "the cookie was not on disk")
+  }
+
+  /// Catches a quit that waits on a write WebKit never answers. The bound ends the wait, and a late
+  /// answer changes nothing.
+  func testACookieWriteGivesUpAtItsBound() async {
+    let clock = ManualClock()
+    var answer: (@MainActor () -> Void)?
+    let data = BrowserWebsiteData(
+      store: persistentStore(), hsts: HSTSStore(),
+      flushCookies: { _, completion in
+        answer = completion
+        return true
+      })
+
+    let write = Task { await data.writeCookies(within: .seconds(2), clock: clock) }
+
+    while clock.sleeping == 0 { await Task.yield() }
+
+    clock.advance(by: .seconds(1))
+    await Task.yield()
+    clock.advance(by: .seconds(1))
+
+    let outcome = await write.value
+
+    XCTAssertEqual(outcome, .timedOut)
+
+    answer?()
+  }
+
+  /// Catches a quit that returns before the write finished, or that leaves the bound's timer behind
+  /// once it did.
+  func testACookieWriteWaitsForWebKitsAnswer() async {
+    let clock = ManualClock()
+    var answer: (@MainActor () -> Void)?
+    let data = BrowserWebsiteData(
+      store: persistentStore(), hsts: HSTSStore(),
+      flushCookies: { _, completion in
+        answer = completion
+        return true
+      })
+
+    var outcome: BrowserWebsiteData.CookieWrite?
+    let write = Task {
+      outcome = await data.writeCookies(within: .seconds(2), clock: clock)
+    }
+
+    while clock.sleeping == 0 { await Task.yield() }
+
+    for _ in 0..<20 { await Task.yield() }
+
+    XCTAssertNil(outcome, "the write returned before WebKit answered")
+
+    answer?()
+    await write.value
+
+    XCTAssertEqual(outcome, .written)
+
+    while clock.sleeping > 0 { await Task.yield() }
+  }
+
+  /// Catches a quit that waits, or crashes, on a macOS without the call.
+  func testACookieWriteWithoutTheCallReturnsAtOnce() async {
+    let data = BrowserWebsiteData(
+      store: persistentStore(), hsts: HSTSStore(), flushCookies: { _, _ in false })
+
+    let outcome = await data.writeCookies(within: .seconds(2), clock: ManualClock())
+
+    XCTAssertEqual(outcome, .unsupported)
+  }
+
+  /// Catches a write asked of a store that keeps nothing, such as the one a UI test uses.
+  func testACookieWriteSkipsAStoreThatKeepsNothing() async {
+    var asked = false
+    let data = BrowserWebsiteData(
+      store: .nonPersistent(), hsts: HSTSStore(),
+      flushCookies: { _, _ in
+        asked = true
+        return true
+      })
+
+    let outcome = await data.writeCookies(within: .seconds(2), clock: ManualClock())
+
+    XCTAssertEqual(outcome, .notPersistent)
+    XCTAssertFalse(asked)
+  }
 }

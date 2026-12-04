@@ -63,6 +63,12 @@ struct PrivateSelector: Equatable, Sendable {
   static let timeZoneOverride = PrivateSelector(
     owner: "_WKProcessPoolConfiguration", name: "timeZoneOverride", encoding: "@16@0:8")
 
+  /// Asks the network process to write a cookie store to disk now. WebKit otherwise writes on its
+  /// own schedule, so a cookie set just before a quit can be lost with the process.
+  static let flushCookiesToDisk = PrivateSelector(
+    owner: "WKHTTPCookieStore", name: "_flushCookiesToDiskWithCompletionHandler:",
+    encoding: "v24@0:8@?16")
+
   /// What a resource load's description is read through. The loaded-info class has no public
   /// protocol, so each getter is checked by name and encoding like any other call.
   static let resourceLoadInfo: [PrivateSelector] = [
@@ -82,7 +88,7 @@ struct PrivateSelector: Equatable, Sendable {
     [
       .inspector, .processIdentifier, .setDeveloperExtras, .developerExtras,
       .setResourceLoadDelegate, .evaluateWithUserGesture, .setOverrideDeviceScaleFactor,
-      .setTimeZoneOverride, .timeZoneOverride, .initPoolWithConfiguration,
+      .setTimeZoneOverride, .timeZoneOverride, .initPoolWithConfiguration, .flushCookiesToDisk,
     ] + resourceLoadInfo + frameIdentity + inspectorSurface
 
   /// The text a record and a manifest use for this selector.
@@ -170,6 +176,31 @@ public enum PrivateWebKit {
     guard let pid = try? processIdentifier(of: view), pid > 1 else { return nil }
 
     return pid
+  }
+
+  /// Asks WebKit to write the cookies of `store` to disk, and returns true when the request went
+  /// out. `completion` runs on the main actor, once, after the write. It never runs when this
+  /// returns false, which happens when this macOS lacks the method or changed its encoding.
+  ///
+  /// The call checks the selector's name and encoding first. It does not wait on the compatibility
+  /// record, like the content process read. The app calls it at quit, on every build, and it is
+  /// not a capability offered to scripts. Its only effect is a write WebKit would make later anyway.
+  @MainActor
+  public static func flushCookiesToDisk(
+    of store: WKHTTPCookieStore, completion: @escaping @MainActor () -> Void
+  ) -> Bool {
+    guard (try? check(.flushCookiesToDisk, on: store)) != nil else { return false }
+
+    typealias Function =
+      @convention(c) (AnyObject, Selector, @escaping @convention(block) () -> Void) -> Void
+
+    let sel = NSSelectorFromString(PrivateSelector.flushCookiesToDisk.name)
+    let imp = class_getMethodImplementation(object_getClass(store), sel)
+
+    // WebKit does not document the completion's thread, so it hops to the main actor.
+    unsafeBitCast(imp, to: Function.self)(store, sel) { Task { @MainActor in completion() } }
+
+    return true
   }
 
   /// The content process behind `view`, or an error when this macOS does not report it.
