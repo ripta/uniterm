@@ -8,6 +8,7 @@ failed three times in CI and passed alone locally and on the reruns. A package p
 cookie in a fresh store and found no cookie file on disk. After the private flush, the file held the cookie. That shows
 WebKit delays the write. It does not show the delay caused the CI failures. Why every sighting followed the same test is
 still unexplained.
+**Triaged:** 2026-12-04 (not reproducible locally; see investigation notes)
 
 ## Observed
 
@@ -38,6 +39,17 @@ A real user who quits right after signing in would then be signed out on the nex
 
 Confirm the cause. Run the test alone in a loop with `-run-tests-until-failure`, and log the network process's cookie
 writes against the quit's timestamp.
+
+## Investigation Notes
+
+Triaged 2026-12-04, before the fix below.
+
+- The test passed alone on the current build. It ran in 9.9 s.
+- It also passed run second after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, the order of the CI failures. Both tests passed in 19.2 s.
+- Two local passes do not settle a race. The CI failures were one in several runs.
+- `applicationShouldTerminate` in `App/AppDelegate.swift` holds the quit only for `windowSet.shouldQuit()`. No code asks WebKit to write its cookie store. A search of `App` and `Packages/UnitermKit/Sources` found no flush or cookie store call.
+- That fits the suspected cause. It does not prove it. The cause is still untraced.
+- Not tried: a `-run-tests-until-failure` loop, and logging the network process's cookie writes against the quit. Both need many runs.
 
 ## Fix note
 
