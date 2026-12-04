@@ -126,7 +126,7 @@ find_reaches() {
 
 check_root() {
   local root="$1"
-  local status=0 names=() name dir file relative prefix allowed exempt hit
+  local status=0 names=() name dir file relative prefix allowed exempt hit hits
 
   if [ ! -d "$root/$MODULE" ]; then
     echo "error: $MODULE: the module does not exist, so no private selector table was read." >&2
@@ -163,11 +163,15 @@ check_root() {
 
       [ "$allowed" = "1" ] && continue
 
+      # bash 3.2 keeps a descriptor open for each process substitution inside this loop, so the
+      # reaches come through a command substitution instead.
+      hits="$(find_reaches "$file" "$relative" "${names[@]}")"
+
       while IFS= read -r hit; do
         [ -n "$hit" ] || continue
         echo "error: $hit. Only $MODULE may reach private WebKit API." >&2
         status=1
-      done < <(find_reaches "$file" "$relative" "${names[@]}")
+      done <<<"$hits"
     done < <(find "$root/$dir" \( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.c' -o -name '*.cc' -o -name '*.cpp' \) | sort)
   done
 
@@ -383,6 +387,22 @@ self_test() {
   printf 'static let a = PrivateSelector(owner: "NSObject", name: "plain", encoding: "v")\n' \
     >"$case_dir/$MODULE/Table.swift"
   expect "a module with no underscore selector in its table" reject "$MODULE"
+
+  # CI's runners have only macOS's bash 3.2. A scan that leaks a descriptor for each file runs it
+  # out of room partway through a tree the size of uniterm's, and bash dies of a bus error. So a
+  # large tree is scanned under that bash, whichever bash runs the self-test.
+  if [ -x /bin/bash ]; then
+    reset
+
+    for i in $(seq 1 600); do
+      printf 'let x = 1\n' >"$case_dir/App/F$i.swift"
+    done
+
+    if ! output="$(/bin/bash "${BASH_SOURCE[0]}" "$case_dir" 2>&1)"; then
+      echo "self-test: /bin/bash could not scan a tree of 600 files: $output" >&2
+      failures=1
+    fi
+  fi
 
   rm -rf "$case_dir"
   expect "a missing module" reject "$MODULE"
