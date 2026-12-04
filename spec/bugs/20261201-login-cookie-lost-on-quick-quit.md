@@ -1,8 +1,13 @@
 # A site's login can be lost when the user quits right after signing in
 
-**Status:** open, not confirmed
+**Status:** fixed 2026-12-04
+**Fixed:** 2026-12-04
 **Observed:** 2026-12-01, in two CI runs of `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
-**Validation:** not confirmed. It failed twice in CI and passed alone locally and on both reruns.
+**Validation:** the suspected cause is supported, not confirmed. The UI test's failure is not reproduced locally. It
+failed twice in CI and passed alone locally and on both reruns. A package probe on macOS 26.7.3 set a persistent cookie
+in a fresh store and found no cookie file on disk. After the private flush, the file held the cookie. That shows WebKit
+delays the write. It does not show the delay caused the CI failures. Why every sighting followed the same test is still
+unexplained.
 
 ## Observed
 
@@ -29,3 +34,20 @@ A real user who quits right after signing in would then be signed out on the nex
 
 Confirm the cause. Run the test alone in a loop with `-run-tests-until-failure`, and log the network process's cookie
 writes against the quit's timestamp.
+
+## Fix note
+
+The fix takes the first option. A confirmed quit now waits for WebKit to write the browser's cookies before it replies
+to `applicationShouldTerminate`.
+
+- BrowserInspector calls `-[WKHTTPCookieStore _flushCookiesToDiskWithCompletionHandler:]`. The call checks the
+  selector's name and encoding, `v24@0:8@?16`, and turns itself off when either differs.
+- The call does not wait on the compatibility record, like the content process read. The record names one local build,
+  and CI's runners are not on it. A record-gated write would be off exactly where the test fails.
+- The wait is bounded at 2 seconds. A write takes milliseconds. A dead network process never answers, and a longer
+  quit reads as a hang. Past the bound, or on a macOS without the call, the quit goes on and the app logs a warning.
+- Only the browser's own persistent store is written. A UI test's in-memory store is skipped.
+
+Package tests pin the fix. One writes a real cookie and finds it in WebKit's cookie file once the write returns. Others
+drive the bound with a manual clock. The UI test's CI failure was never reproduced locally. So the fix is confirmed
+only when `testASiteLoginSurvivesAQuitAndARelaunch` stays green in CI. Reopen this bug on its next CI failure.

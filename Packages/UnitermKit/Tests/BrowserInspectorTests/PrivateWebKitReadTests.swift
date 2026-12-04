@@ -37,4 +37,24 @@ final class PrivateWebKitReadTests: XCTestCase {
       PrivateWebKit.contentProcessIdentifier(of: fixture.webView),
       "hang recovery must work on a build the smoke tests have not passed")
   }
+
+  /// The cookie write the app awaits at quit. Like the read, it runs on a build the smoke tests
+  /// have not passed, since an unrecorded build is exactly where a login would be lost.
+  func testTheCookieWriteAnswersWhileTheRecordKeepsEveryCapabilityOff() async {
+    let probe = PrivateCapabilityProbe(
+      build: .current(), revision: AdapterRevision.current,
+      record: .success(WebKitCompatibilityRecord(entries: [])),
+      relayAllowed: PrivateIngress.relayAllowed,
+      classNamed: { NSClassFromString($0) })
+
+    XCTAssertTrue(probe.report().available.isEmpty)
+
+    let store = WKWebsiteDataStore.nonPersistent()
+    let answered = expectation(description: "the write answered")
+    let asked = PrivateWebKit.flushCookiesToDisk(of: store.httpCookieStore) { answered.fulfill() }
+
+    XCTAssertTrue(asked, "this build lacks the cookie write")
+
+    await fulfillment(of: [answered], timeout: 5)
+  }
 }
