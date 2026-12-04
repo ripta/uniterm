@@ -90,7 +90,7 @@
 | [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
 | [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open |
 | [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | fixed |
-| [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | open, not confirmed |
+| [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | open |
 | [20261129-history-cursor-lost-on-a-status-change](20261129-history-cursor-lost-on-a-status-change.md) | An open message history loses its row cursor whenever the status changes | open |
 | [20261129-superseded-discard-question-still-shows](20261129-superseded-discard-question-still-shows.md) | A map's superseded discard question still shows before the current one | open, not confirmed |
 | [20261129-unresolved-host-clears-the-address-bar](20261129-unresolved-host-clears-the-address-bar.md) | A typed address whose host does not resolve disappears from the address bar | open |
