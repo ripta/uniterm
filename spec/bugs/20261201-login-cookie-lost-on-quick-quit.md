@@ -4,16 +4,20 @@
 **Fixed:** 2026-12-04
 **Observed:** 2026-12-01, in two CI runs of `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 **Validation:** the suspected cause is supported, not confirmed. The UI test's failure is not reproduced locally. It
-failed twice in CI and passed alone locally and on both reruns. A package probe on macOS 26.7.3 set a persistent cookie
-in a fresh store and found no cookie file on disk. After the private flush, the file held the cookie. That shows WebKit
-delays the write. It does not show the delay caused the CI failures. Why every sighting followed the same test is still
-unexplained.
+failed three times in CI and passed alone locally and on the reruns. A package probe on macOS 26.7.3 set a persistent
+cookie in a fresh store and found no cookie file on disk. After the private flush, the file held the cookie. That shows
+WebKit delays the write. It does not show the delay caused the CI failures. Why every sighting followed the same test is
+still unexplained.
 
 ## Observed
 
 The test signs in, loads `/account` with the cookie, quits with Cmd-Q, and relaunches. In two CI runs the restored pane
 asked for `/account` with no cookie, so the login did not survive the relaunch. The fixture's cookie is persistent,
 with `Max-Age=900`. Both runs were in shard 0, where the test ran second. Neither PR touched the browser.
+
+A third CI run failed the same way on 2026-12-04, in shard 0 of #162, again second in its shard. That PR does not
+change the browser's store or the app's quit. Each failure followed
+`testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`, so that test's state may be part of the cause.
 
 ## Suspected cause
 

@@ -156,6 +156,10 @@ fixed ones.
   writes the new cookie only after the app has exited, a real user who quits right after signing in loses the login.
   That would make this a product bug, not a test flake. See
   `spec/bugs/20261201-login-cookie-lost-on-quick-quit.md`.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #162, run 47302464553, at line 251 with the same message. It
+  ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #162 adds the
+  inspector bridge and does not change the browser's store or the app's quit. The test passed on #162's three earlier
+  heads, the last of which differed only by a UI test fix for the image viewer.
 - Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
   the browser's cookie store. A package probe found no cookie file on disk before the write.
 - Status: fixed, awaiting clean CI runs.
