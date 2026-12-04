@@ -561,7 +561,17 @@ final class ExecPackageDriverTests: XCTestCase {
 
     let permissions = fixture.windows.permissionRequests
 
+    func refusalLines() -> [String] {
+      controller.statusCenter.history.map(\.text).filter {
+        $0.hasPrefix("error message:") && $0.contains("did not declare")
+      }
+    }
+
     await waitUntil("the declared write asks") { !permissions.rows.isEmpty }
+
+    // The driver's report of each refusal reaches the status log through its stderr, after the
+    // row appears. The row does not signal that the three reports arrived.
+    await waitUntil("the driver reports the three refusals") { refusalLines().count >= 3 }
 
     let log = controller.statusCenter.history.map(\.text)
 
@@ -570,9 +580,7 @@ final class ExecPackageDriverTests: XCTestCase {
       try XCTUnwrap(permissions.rows.first).detail.lowercased().contains("clipboard"),
       "\(permissions.rows)")
 
-    let refusals = log.filter { $0.hasPrefix("error message:") && $0.contains("did not declare") }
-
-    XCTAssertEqual(refusals.count, 3, "\(log)")
+    XCTAssertEqual(refusalLines().count, 3, "\(log)")
 
     permissions.decide(try XCTUnwrap(permissions.rows.first?.id), .deny)
 
