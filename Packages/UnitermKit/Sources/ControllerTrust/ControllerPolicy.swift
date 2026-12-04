@@ -103,10 +103,11 @@ public struct ControllerPolicy: Hashable, Sendable {
     selector: ControllerSelector, name: String, scopes: Set<ControllerPermission>,
     approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
-    // The input-file mark is a declaration's, and never a request or a stored power.
+    // The input-file mark and a driver's command declaration are a declaration's, and never a
+    // request or a stored power.
     // A command's name and title are data. An approval keeps the keys alone.
     let scopes = Set(scopes.filter { !$0.isDeclarationOnly }.map(\.approvedForm))
-    let externalScopes = Set(externalScopes.map(\.approvedForm))
+    let externalScopes = Set(externalScopes.filter { !$0.isDeclarationOnly }.map(\.approvedForm))
 
     self.selector = selector
     self.name = name
@@ -455,6 +456,9 @@ extension ControllerPermission {
       text =
         "Let the text viewer show images and PDF pages from \(scope.folder) or a folder inside "
         + "it, in panes it controls"
+
+    case .driverCommands:
+      text = "Declare commands you run from the command palette, and read when you run one"
 
     case .controllerCommands(let set):
       let keys = set.keys.map { ":" + $0.spelling }.sorted()

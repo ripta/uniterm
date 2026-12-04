@@ -29,7 +29,7 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
     let forbidden = [
       "ExecLaunchAuthority", "launchAuthority", "runExecDriver", "declareExecDriver",
-      "execAttachments",
+      "execAttachments", "verifyDriverPackage", "askToLaunchPackage", "ExecPackageRun",
     ]
 
     XCTAssertGreaterThan(reachable.count, 20, "the sources were not found")
@@ -61,5 +61,38 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
     XCTAssertEqual(runCallers, ["MainWindowController.swift", "MainWindowController+Exec.swift"])
     XCTAssertEqual(decideCallers, ["PendingRequestsWindowController.swift"])
+  }
+
+  /// Catches a path that starts a driver, or verifies and asks for a package launch, outside the
+  /// flow that Run begins. `start` is private to its file, so a second caller fails to compile.
+  /// This test also reads the package launch's own file, and fails when a verification or a prompt
+  /// for one is started from anywhere else, or when the start is no longer private.
+  func testThePackageLaunchPathHasOnlyItsLocalCallers() throws {
+    var verifyCallers: Set<String> = []
+    var askCallers: Set<String> = []
+    var startCallers: Set<String> = []
+    var startIsPrivate = false
+
+    for file in try files(in: "WindowKit") {
+      let name = file.lastPathComponent
+      let text = try String(contentsOf: file, encoding: .utf8)
+
+      if text.contains("verifyDriverPackage(for:")
+        && name != "MainWindowController+ExecPackage.swift"
+      {
+        verifyCallers.insert(name)
+      }
+
+      if text.contains("askToLaunchPackage(launch") { askCallers.insert(name) }
+
+      if text.contains("start(launch, for:") { startCallers.insert(name) }
+
+      if text.contains("private func start(_ launch: ExecLaunch") { startIsPrivate = true }
+    }
+
+    XCTAssertEqual(verifyCallers, ["MainWindowController+Exec.swift"])
+    XCTAssertEqual(askCallers, ["MainWindowController+Exec.swift"])
+    XCTAssertEqual(startCallers, ["MainWindowController+Exec.swift"])
+    XCTAssertTrue(startIsPrivate, "the launch start is no longer private to its file")
   }
 }

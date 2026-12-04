@@ -118,13 +118,24 @@ extension MainWindowController {
   ) {
     if let refusal = readRefusal(of: attachment) { return reply(.failure(refusal)) }
 
+    let gate = attachment.readGate()
+
     // The directories' links resolve off the main thread, so the panel can name a protected place
     // that a link leads into. The run holds its one request from here, so a second one is refused
     // while this one resolves.
     attachment.readState = .pending
 
     Task { @MainActor [weak self, weak attachment] in
-      let resolved = await Task.detached { scope.resolvedDirectories() }.value
+      let (resolved, undeclared) = await Task.detached {
+        (scope.resolvedDirectories(), gate?.refusal(of: scope))
+      }.value
+
+      if let undeclared, let attachment, attachment.run == run, attachment.readState == .pending {
+        // A request refused for what it names uses up nothing, so the driver may ask again.
+        attachment.readState = .none
+
+        return reply(.failure(undeclared))
+      }
 
       guard let self, let attachment, attachment.run == run, attachment.readState == .pending,
         drives(), !attachment.revoked

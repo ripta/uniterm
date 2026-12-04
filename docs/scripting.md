@@ -144,6 +144,54 @@ first `layout`.
 - A layout body names an open pane by `{"pane-id": "..."}`. The driver's own pane is the one its hello named, and a layout
   that does not place it is refused by name.
 
+### Driver packages
+
+A pane may name a driver package instead of a bare executable. A package is a folder with a `controller.json`, the same
+file a controller package has, and the same signature file beside it. The descriptor says `"role": "driver"`. A
+package with no role is a controller. A pane refuses a controller package by name, and `uniterm run` refuses a driver
+package by name.
+
+- A driver package's entry is `{"kind": "native", "path": "..."}`. A Janet entry is a controller's, so a driver
+  package never has one.
+- A layout names the package as `"exec": {"package": "/abs/folder", "argv": [...]}`. The `argv` holds the arguments
+  after the entry, and may be left out. A relative package path is refused. The declaration is inert. Nothing is read
+  or run until the user chooses Run.
+- On Run, uniterm reads the folder once, off the main thread, and copies it into a private run folder. It checks every
+  file against the descriptor's digests, checks the descriptor's signature when one is present, checks that the native
+  entry loads only the system's libraries and the package's own files, and checks the entry's code signature. A failure
+  names the absolute path uniterm looked at. Nothing asks and nothing runs. A package that has moved fails the same
+  way.
+- What runs is the copy's entry. Changing the package's own files after the launch changes nothing about the run. The
+  copy lasts until the driver's process and its output both end, and uniterm removes it then.
+- The launch asks once, in one prompt. It names the package's name, ID, version, signing key or the lack of one, the
+  folder it was read from, the arguments after the entry, the directory, and each environment value. It lists the powers
+  the package declares. It says what was verified, and that the system libraries the entry loads are not. The prompt
+  offers Allow Once and Deny. There is no Allow in This Pane, and a controller's host-launch grant never covers a
+  package. Each Run verifies and asks again.
+- The pane's strip and the panel name the driver by the package's own name and ID, never by the copy's folder.
+
+The descriptor of a driver package takes these fields beyond a controller's.
+
+- `"role": "driver"` sets the role. `"controller"` is the default.
+- `"environment"` lists the names of the variables the package reads, at most 64. A declaration may supply only names
+  the package lists. A name that starts with `DYLD_` is refused. The values are asked for at Run, as for a bare
+  executable, and a layout never holds one.
+- `"skip"` lists folder names to leave out at any depth, at most 64. The signer, the reader, and the copy all skip
+  them, with everything inside. A skipped folder counts nothing toward the entry bound. Only a real folder is
+  skipped. A link or a file with a skipped name is refused as anywhere else. A listed file may not lie inside one.
+- `"read-start-folder": true` declares the folder the driver starts in as its read scope. uniterm resolves that folder
+  once, and uses the resolved path as the working directory, as the folder the prompt shows, and as the scope. A folder
+  that is missing or is not a folder fails before the prompt.
+- `"permissions"` takes only the powers a driver holds: `clipboard-read`, `clipboard-write`, `path-read` with its
+  directories, `pane-capture`, `driver-commands`, and the browser kinds. A driver acts for its own pane, so
+  `pane-control`, `host-launch`, and the window kinds are refused. `driver-commands` takes no scope. The commands are
+  reviewed when the driver declares them.
+
+A declared power is a limit and not a grant. The driver still asks at the time of use, and the user still answers. A
+verified driver that asks for a clipboard, browser, command, or read power its package did not declare is refused with
+an `error` frame that names the missing declaration. No prompt shows. A path request must lie inside the declared
+directories and the start folder. The launch prompt grants none of these powers, and Allow Once covers the launch only.
+
 ### Driver commands
 
 A driver declares commands the way a Janet controller does. The user runs one from the command palette, or from a key.

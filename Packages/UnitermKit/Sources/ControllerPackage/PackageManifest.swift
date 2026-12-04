@@ -93,6 +93,12 @@ public struct PackageManifest: Sendable {
     let listed = controller.descriptor
     let wanted: ControllerEntryKind = entry == .janet ? .janet : .native
 
+    guard listed.role == .controller else {
+      throw ControllerPackageError.contents(
+        "This package is a driver. A pane starts it, and uniterm run does not. Declare it as an "
+          + "exec driver's package.")
+    }
+
     guard listed.entryKind == wanted else {
       throw ControllerPackageError.contents(
         wanted == .janet
@@ -106,6 +112,29 @@ public struct PackageManifest: Sendable {
           + "granted.")
     }
 
+    return try measured(controller: controller, signature: signature, counts: counts)
+  }
+
+  /// The same for a package a pane starts as an exec driver. A controller package is refused by
+  /// name, and so is a package whose entry is not native.
+  public static func checkDriver(descriptor: Data, signature: Data?, counts: Data) throws
+    -> PackageManifest
+  {
+    let controller = try VerifiedController(descriptorBytes: descriptor, signatureBytes: signature)
+
+    guard controller.descriptor.role == .driver else {
+      throw ControllerPackageError.contents(
+        "This package is a controller. Run it with uniterm run, or uniterm controller run for a "
+          + "native entry. A pane starts a driver package only.")
+    }
+
+    return try measured(controller: controller, signature: signature, counts: counts)
+  }
+
+  private static func measured(
+    controller: VerifiedController, signature: Data?, counts: Data
+  ) throws -> PackageManifest {
+    let listed = controller.descriptor
     let files = try readCounts(counts, against: listed)
     var total = 0
 

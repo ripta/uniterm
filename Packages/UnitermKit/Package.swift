@@ -344,6 +344,10 @@ let package = Package(
     .executableTarget(
       name: "ControllerNativeFixture", dependencies: ["ScriptWire"],
       path: "Tests/ControllerNativeFixture"),
+    // A native entry for the exec driver tests. It runs the program its first argument names, with
+    // the rest as that program's arguments, so a verified package's entry can start a scripted
+    // driver. It links nothing beyond the system library, which the load check admits.
+    .executableTarget(name: "ExecNativeFixture", path: "Tests/ExecNativeFixture"),
     .testTarget(
       name: "ControllerPackageTests",
       dependencies: [
@@ -501,7 +505,7 @@ let package = Package(
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "BrowserApplet", "BrowserModel", "BrowserTestSupport", "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
-        "AppletTestSupport",
+        "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture",
       ]),
   ],
   swiftLanguageModes: [.v6],

@@ -5,10 +5,10 @@ import XCTest
 
 @testable import LayoutKit
 
-/// Schema version 3: a pane's exec declaration in its saved control, and the upgrade from version
+/// Schema versions 3 and 4: a pane's exec declaration in its saved control, and the upgrade from version
 /// 2. The expected JSON is written by hand, so the writer does not vouch for itself.
 final class LayoutExecCodecTests: XCTestCase {
-  private func file(control: String, version: Int = 3) -> Data {
+  private func file(control: String, version: Int = 4) -> Data {
     Data(
       """
       {"version":\(version),"windows":[{"frame":{"x":0,"y":0,"width":9,"height":9},"highWaterMark":1,
@@ -37,7 +37,7 @@ final class LayoutExecCodecTests: XCTestCase {
       + #""environmentKeys":["API_KEY","TOKEN"]}}"#
 
     XCTAssertTrue(text.contains(expected), text)
-    XCTAssertTrue(text.hasPrefix(#"{"version":3,"#))
+    XCTAssertTrue(text.hasPrefix(#"{"version":4,"#))
 
     guard case .pane(_, _, let control) = try LayoutCodec.decode(Data(text.utf8)).windows[0].tree
     else { return XCTFail("expected a pane") }
@@ -99,5 +99,69 @@ final class LayoutExecCodecTests: XCTestCase {
     else { return XCTFail("expected a pane") }
 
     XCTAssertEqual(saved, SavedPaneControl(access: .remoteControlled, driver: .none))
+  }
+
+  /// Catches a version 3 file that does not upgrade to a version 4 reader, and an upgrade that
+  /// changes a bare program's declaration. A version 3 declaration has no package.
+  func testAVersion3FileUpgradesWithItsBareProgramUnchanged() throws {
+    let control =
+      #"{"access":"disconnected","driver":"exec","exec":{"argv":["/usr/bin/perl","x"]}}"#
+
+    guard
+      case .pane(_, _, let saved) = try LayoutCodec.decode(file(control: control, version: 3))
+        .windows[0].tree
+    else { return XCTFail("expected a pane") }
+
+    XCTAssertEqual(saved.exec?.executable, "/usr/bin/perl")
+    XCTAssertNil(saved.exec?.package)
+    XCTAssertEqual(saved.exec?.arguments, ["/usr/bin/perl", "x"])
+  }
+
+  /// Catches a package that is lost on save or read back as a bare program, which would run the
+  /// first argument as an executable. The expected JSON is written by hand.
+  func testAPackageDeclarationSavesItsFolderAndTheArgumentsAfterTheEntry() throws {
+    let exec = try ExecDeclaration(
+      package: "/synthetic/driver", arguments: ["--flag", "two words"], directory: "/synthetic",
+      environmentKeys: ["TOKEN"])
+    let tree = SavedNode.pane(
+      id: NodeID(rawValue: 1), applet: fakeDescription("p1"),
+      control: SavedPaneControl(access: .disconnected, driver: .none, exec: exec))
+
+    let text = String(
+      decoding: try LayoutCodec.encode(SavedLayout(windows: [window(tree: tree, mark: 1)])),
+      as: UTF8.self)
+
+    let expected =
+      #""exec":{"package":"/synthetic/driver","argv":["--flag","two words"],"#
+      + #""directory":"/synthetic","environmentKeys":["TOKEN"]}"#
+
+    XCTAssertTrue(text.contains(expected), text)
+
+    guard case .pane(_, _, let control) = try LayoutCodec.decode(Data(text.utf8)).windows[0].tree
+    else { return XCTFail("expected a pane") }
+
+    XCTAssertEqual(control.exec, exec)
+    XCTAssertNil(control.exec?.executable)
+  }
+
+  /// Catches a damaged package that reads as a bare program or as a package with another folder.
+  /// A package that is not text, or not absolute, damages the whole declaration.
+  func testADamagedPackageReadsAsNoDeclaration() throws {
+    let damaged = [
+      #"{"access":"disconnected","driver":"exec","exec":{"package":7,"argv":["/bin/x"]}}"#,
+      #"{"access":"disconnected","driver":"exec","exec":{"package":"rel","argv":[]}}"#,
+      #"{"access":"disconnected","driver":"exec","exec":{"package":"","argv":[]}}"#,
+      #"{"access":"disconnected","driver":"exec","exec":{"package":"/p","argv":["/bin/x",1]}}"#,
+    ]
+
+    for control in damaged {
+      guard
+        case .pane(_, _, let saved) = try LayoutCodec.decode(file(control: control)).windows[0]
+          .tree
+      else { return XCTFail("expected a pane") }
+
+      XCTAssertNil(saved.exec, control)
+      XCTAssertEqual(saved.driver, .none, control)
+    }
   }
 }

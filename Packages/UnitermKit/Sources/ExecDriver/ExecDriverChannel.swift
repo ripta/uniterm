@@ -136,6 +136,15 @@ public final class ExecDriverChannel: AppletEventSink {
   private var driverSchemaVersion: AppletSchemaVersion?
 
   private let launch: ExecLaunch
+
+  /// The verified copy of a package's entry, which is run in place of a bare executable.
+  private let entry: String?
+
+  /// Runs once the transport has ended: the child exited and its output reached its end. A channel
+  /// that ended earlier, by close or by failure, still waits for this, since the child's group may
+  /// be shutting down. The notify closure holds it, so a channel that is released first still
+  /// reports it.
+  private let transportEnded: (@MainActor () -> Void)?
   private let environment: ExecEnvironment
   private weak var applet: (any AppletCommandHandling)?
   private let schema: AppletCommandSchema
@@ -173,8 +182,13 @@ public final class ExecDriverChannel: AppletEventSink {
   /// `currentReads` gives what a command with no path carries, and what the driver's events are
   /// built with: the access the driver holds, and the grant it stands on. Without it the driver
   /// holds nothing.
+  ///
+  /// `entry` is a verified package's entry, which uniterm spawns with the launch's arguments after
+  /// it. `transportEnded` runs when the driver's process and its output are both done, however
+  /// the channel itself ended.
   public init(
-    launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
+    launch: ExecLaunch, entry: String? = nil, transportEnded: (@MainActor () -> Void)? = nil,
+    environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
     authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
@@ -187,6 +201,8 @@ public final class ExecDriverChannel: AppletEventSink {
     self.paneIdentity = paneIdentity
     self.places = places
     self.launch = launch
+    self.entry = entry
+    self.transportEnded = transportEnded
     self.environment = environment
     self.applet = applet
     schema = applet.commandSchema
@@ -255,14 +271,20 @@ public final class ExecDriverChannel: AppletEventSink {
     }
 
     let transport: ExecTransport
+    let arguments = entry.map { [$0] + launch.arguments } ?? launch.arguments
+    let ended = transportEnded
 
     do {
       transport = try ExecTransport.spawn(
-        arguments: launch.arguments, directory: launch.directory,
+        arguments: arguments, directory: launch.directory,
         environment: environment.environment(adding: launch.environment), killGrace: killGrace
       ) { [weak self] event in
         DispatchQueue.main.async {
-          MainActor.assumeIsolated { self?.handle(event) }
+          MainActor.assumeIsolated {
+            if case .exited = event { ended?() }
+
+            self?.handle(event)
+          }
         }
       }
     } catch {

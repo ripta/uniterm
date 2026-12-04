@@ -112,4 +112,72 @@ final class PackageSourceTests: XCTestCase {
     XCTAssertEqual(manifest.files.map(\.count), [files["lib/a.janet"]!.count, main.count])
     XCTAssertEqual(manifest.totalBytes, main.count + files["lib/a.janet"]!.count)
   }
+
+  /// Catches a skipped folder that is read, listed, or counted against the entry bound, and a skip
+  /// that lets something other than a folder through. A folder named in `skip` is left out at any
+  /// depth, with a link or a special file inside it. A link or a file that only has the name is
+  /// refused as it would be anywhere else.
+  func testASkippedFolderIsLeftOutAtAnyDepthAndOnlyAFolderIsSkipped() throws {
+    var builder = ControllerPackageBuilder(files: ["main.janet": main, "lib/a.janet": main])
+
+    builder.extraFields = [#""skip": ["node_modules"]"#]
+
+    let package = try builder.write()
+    let manager = FileManager.default
+
+    for place in ["node_modules/deep/more", "lib/node_modules"] {
+      try manager.createDirectory(
+        at: package.appendingPathComponent(place), withIntermediateDirectories: true)
+    }
+
+    try main.write(to: package.appendingPathComponent("node_modules/deep/more/x.js"))
+    try manager.createSymbolicLink(
+      at: package.appendingPathComponent("lib/node_modules/escape"),
+      withDestinationURL: URL(fileURLWithPath: "/etc/hosts"))
+    XCTAssertEqual(mkfifo(package.appendingPathComponent("node_modules/pipe").path, 0o600), 0)
+
+    let contents = try PackageSource.read(at: package.path)
+
+    XCTAssertEqual(Set(contents.files.keys), ["main.janet", "lib/a.janet"])
+    XCTAssertEqual(contents.segments.count, 2 + 2)
+
+    let linked = try builder.write()
+
+    try manager.createSymbolicLink(
+      at: linked.appendingPathComponent("lib/node_modules"),
+      withDestinationURL: linked.appendingPathComponent("main.janet"))
+    XCTAssertTrue(refusal(linked).contains("lib/node_modules is a link"), refusal(linked))
+
+    let plain = try builder.write()
+
+    try main.write(to: plain.appendingPathComponent("lib/node_modules"))
+    XCTAssertTrue(
+      refusal(plain).contains("lib/node_modules is in the package and not listed"), refusal(plain))
+  }
+
+  /// Catches a skipped folder whose contents count toward the bound on a package's entries, which
+  /// would refuse a package for the dependencies it asks uniterm to ignore.
+  func testASkippedFolderDoesNotCountTowardTheEntryBound() throws {
+    var builder = ControllerPackageBuilder(files: ["main.janet": main])
+
+    builder.extraFields = [#""skip": ["vendor"]"#]
+
+    let package = try builder.write()
+    let vendor = package.appendingPathComponent("vendor", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: vendor, withIntermediateDirectories: true)
+
+    for index in 0...PackageFiles.maxEntries {
+      XCTAssertTrue(
+        FileManager.default.createFile(
+          atPath: vendor.appendingPathComponent("f\(index)").path, contents: nil))
+    }
+
+    XCTAssertNoThrow(try PackageSource.read(at: package.path))
+
+    let crowded = try ControllerPackageBuilder(files: ["main.janet": main]).write()
+
+    try FileManager.default.copyItem(at: vendor, to: crowded.appendingPathComponent("vendor"))
+    XCTAssertTrue(refusal(crowded).contains("more than"), refusal(crowded))
+  }
 }

@@ -92,6 +92,31 @@ final class ControllerSignerTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: package.appendingPathComponent("controller.sig")), before)
   }
 
+  /// Catches a signer that refuses a package for the folders its descriptor skips, or signs a
+  /// descriptor whose listed files are not what the folder holds. Files inside a skipped folder are
+  /// not part of what is signed.
+  func testTheSignerHonorsTheDescriptorsSkippedFolders() throws {
+    var builder = ControllerPackageBuilder(files: ["main.janet": Data("(print 1)\n".utf8)])
+
+    builder.extraFields = [#""skip": ["node_modules"]"#]
+
+    let package = try builder.write()
+    let junk = package.appendingPathComponent("node_modules/dep", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: junk, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: junk.appendingPathComponent("index.js"))
+
+    XCTAssertEqual(keyCommand("sign", "--key", "fixture", package.path), 0)
+
+    var unskipped = ControllerPackageBuilder(files: ["main.janet": Data("(print 1)\n".utf8)])
+
+    unskipped.unlisted = ["node_modules/dep/index.js": Data("x".utf8)]
+
+    let other = try unskipped.write()
+
+    XCTAssertNotEqual(keyCommand("sign", "--key", "fixture", other.path), 0)
+  }
+
   /// Catches a loader that reads the shared fixture's snapshot differently from the app, or that
   /// loads any of the shared bad descriptors from a snapshot.
   func testTheLoaderReadsTheSharedFixturesAsTheAppDoes() throws {

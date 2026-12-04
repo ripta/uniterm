@@ -44,4 +44,39 @@ final class ExecDeclarationTests: XCTestCase {
       try ExecLaunch(declaration: declaration, environment: ["TOKEN": "x"], home: "/h").directory,
       "/h")
   }
+
+  /// Catches a package declaration that reads as a bare executable, one that takes a relative
+  /// folder, and a loader key that reaches a spawn. The package folder and the arguments after the
+  /// entry are kept apart from the executable.
+  func testAPackageDeclarationNamesAFolderAndRefusesLoaderKeysAndRelativePaths() throws {
+    let declaration = try ExecDeclaration(
+      package: "/work/driver", arguments: ["--flag"], directory: "/work",
+      environmentKeys: ["B", "A"])
+
+    XCTAssertEqual(declaration.package, "/work/driver")
+    XCTAssertNil(declaration.executable)
+    XCTAssertEqual(declaration.arguments, ["--flag"])
+    XCTAssertEqual(declaration.environmentKeys, ["A", "B"])
+    XCTAssertEqual(declaration.programName, "driver")
+    XCTAssertNotEqual(
+      declaration,
+      try ExecDeclaration(arguments: ["/work/driver"], directory: "/work", environmentKeys: ["A"]))
+
+    XCTAssertEqual(
+      try ExecDeclaration(
+        package: "/work/driver", arguments: [], directory: nil, environmentKeys: []
+      ).arguments, [])
+
+    let bad: [(String, [String], ExecDeclarationError)] = [
+      ("", [], .noProgram), ("driver", [], .relativeProgram("driver")),
+      ("/work/driver", ["DYLD_INSERT_LIBRARIES"], .loaderKey("DYLD_INSERT_LIBRARIES")),
+      ("/work/driver", ["OK", "DYLD_X"], .loaderKey("DYLD_X")),
+    ]
+
+    for (package, keys, error) in bad {
+      XCTAssertThrowsError(
+        try ExecDeclaration(package: package, arguments: [], directory: nil, environmentKeys: keys)
+      ) { XCTAssertEqual($0 as? ExecDeclarationError, error) }
+    }
+  }
 }

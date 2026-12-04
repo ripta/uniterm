@@ -293,7 +293,7 @@ final class ControllerDescriptorTests: XCTestCase {
         "browser-cookies", "pane-capture", "browser-network-read", "browser-emulation",
         "browser-console", "browser-network-control", "browser-debug", "browser-inspector-raw",
         "ask-user", "input-file", "input-folder", "controller-commands", "pane-zoom", "window-open",
-        "window-placement",
+        "window-placement", "driver-commands",
       ])
 
     for kind in ControllerPermissionEditions.current.kinds {
@@ -436,5 +436,131 @@ final class ControllerDescriptorTests: XCTestCase {
 
     XCTAssertEqual(all.permissions.count, 5)
     XCTAssertEqual(browser.permissions, [.paneControl, .browserNavigation, .browserRead])
+  }
+
+  // MARK: Driver packages
+
+  private static let digest = String(repeating: "a", count: 64)
+
+  /// A native descriptor with the extra fields, files, and permissions the test names.
+  private func driverDescriptor(
+    extra: String = #", "role": "driver""#, permissions: String = "",
+    files: String = #""bin/entry": "sha256:\#(digest)""#, entry: String = "bin/entry",
+    kind: String = "native"
+  ) -> Data {
+    Data(
+      #"{"format": 0, "id": "dev.uniterm.fixture.driver", "name": "Driver", "entry": {"kind": "\#(kind)", "path": "\#(entry)"}, "files": {\#(files)}, "permissions": [\#(permissions)]\#(extra)}"#
+        .utf8)
+  }
+
+  /// Catches a descriptor with no role that stops reading as a controller, and a driver role that
+  /// reads as one. Every other field of a driver reads as the author wrote it.
+  func testARoleDefaultsToControllerAndADriverCarriesItsFields() throws {
+    XCTAssertEqual(try ControllerDescriptor.parse(driverDescriptor(extra: "")).role, .controller)
+
+    let driver = try ControllerDescriptor.parse(
+      driverDescriptor(
+        extra:
+          #", "role": "driver", "environment": ["B_KEY", "A_KEY"], "skip": ["node_modules", ".git"], "read-start-folder": true"#,
+        permissions: #"{"kind": "clipboard-write"}, {"kind": "driver-commands"}"#))
+
+    XCTAssertEqual(driver.role, .driver)
+    XCTAssertEqual(driver.environmentKeys, ["A_KEY", "B_KEY"])
+    XCTAssertEqual(driver.skipFolders, [".git", "node_modules"])
+    XCTAssertTrue(driver.readsStartFolder)
+    XCTAssertEqual(driver.permissions, [.clipboardWrite, ControllerPermission(.driverCommands)])
+
+    XCTAssertThrowsError(try ControllerDescriptor.parse(driverDescriptor(extra: #", "role": "x""#)))
+  }
+
+  /// Catches a driver that declares a power only a controller holds, and a controller that declares
+  /// a driver's. A driver acts for one pane, so pane control and host launch are refused by name.
+  func testADriverDeclaresDriverPowersAndAControllerDoesNot() throws {
+    for refused in [
+      #"{"kind": "pane-control"}"#, #"{"kind": "host-launch"}"#, #"{"kind": "window-open"}"#,
+    ] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(driverDescriptor(permissions: refused)), refused
+      ) { error in
+        XCTAssertTrue("\(error)".contains("a driver package cannot declare"), "\(error)")
+      }
+    }
+
+    for allowed in [
+      #"{"kind": "clipboard-read"}"#, #"{"kind": "pane-capture"}"#, #"{"kind": "browser-read"}"#,
+      #"{"kind": "path-read", "directories": ["/work"]}"#,
+    ] {
+      XCTAssertNoThrow(
+        try ControllerDescriptor.parse(driverDescriptor(permissions: allowed)), allowed)
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        driverDescriptor(extra: "", permissions: #"{"kind": "driver-commands"}"#)))
+  }
+
+  /// Catches a driver entry that is not native, and fields that only a driver may carry showing up
+  /// on a controller.
+  func testDriverOnlyFieldsAndANativeEntryAreEnforced() throws {
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        driverDescriptor(
+          files: #""main.janet": "sha256:\#(Self.digest)""#, entry: "main.janet", kind: "janet"))
+    ) { error in
+      XCTAssertTrue("\(error)".contains("must be native"), "\(error)")
+    }
+
+    for extra in [
+      #", "environment": ["A"]"#, #", "read-start-folder": true"#,
+    ] {
+      XCTAssertThrowsError(try ControllerDescriptor.parse(driverDescriptor(extra: extra)), extra)
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        driverDescriptor(extra: #", "role": "driver", "read-start-folder": false"#)))
+  }
+
+  /// Catches an environment list that names a loader key, repeats a key, or holds a malformed one.
+  /// A DYLD_ key would load code the package never listed.
+  func testTheEnvironmentListRefusesLoaderKeysAndMalformedOnes() throws {
+    for keys in [
+      #"["DYLD_INSERT_LIBRARIES"]"#, #"["A", "A"]"#, #"["1A"]"#, #"["A-B"]"#, #"[""]"#,
+    ] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          driverDescriptor(extra: #", "role": "driver", "environment": \#(keys)"#)), keys)
+    }
+  }
+
+  /// Catches a skip list that is not folder names, and a listed file that lies in a skipped folder,
+  /// which would be a file the signer and the copy both leave out.
+  func testSkipNamesArePlainAndNoListedFileLiesInASkippedFolder() throws {
+    for names in [#"["a/b"]"#, #"["."]"#, #"[".."]"#, #"[""]"#, #"["x", "x"]"#] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          driverDescriptor(extra: #", "role": "driver", "skip": \#(names)"#)), names)
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        driverDescriptor(
+          extra: #", "role": "driver", "skip": ["vendor"]"#,
+          files: #""bin/entry": "sha256:\#(Self.digest)", "vendor/x": "sha256:\#(Self.digest)""#))
+    ) { error in
+      XCTAssertTrue("\(error)".contains("which the descriptor skips"), "\(error)")
+    }
+  }
+
+  /// Catches a path check that refuses a leading underscore, which package managers write, and one
+  /// that lets a leading dot or hyphen through.
+  func testAPathMayStartWithAnUnderscoreButNotADotOrHyphen() throws {
+    for path in ["_vendor/a", "a/_b", "_main"] {
+      XCTAssertNoThrow(try ControllerDescriptor.checkPath(path), path)
+    }
+
+    for path in [".hidden", "a/.b", "-a", "a/-b", "", "a//b", "../a"] {
+      XCTAssertThrowsError(try ControllerDescriptor.checkPath(path), path)
+    }
   }
 }

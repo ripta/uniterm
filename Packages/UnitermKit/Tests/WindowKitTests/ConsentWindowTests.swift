@@ -353,11 +353,12 @@ final class ConsentWindowTests: XCTestCase {
   /// Lays out a notes pane with an exec driver beside the window's first pane, for connection 1,
   /// and returns the new pane.
   private func ownedExecPane(
-    _ fixture: ExecPaneFixture, _ controller: MainWindowController
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController, exec: String? = nil
   ) async throws -> NodeID {
     let pane = controller.focusedPane
     let argv = ExecTestDriver.arguments("stall", type: NotesFixture.typeID)
       .map { "\"\($0)\"" }.joined(separator: ",")
+    let declaration = exec ?? #"{"argv":[\#(argv)]}"#
 
     controller.enableRemoteControl(pane)
 
@@ -367,7 +368,7 @@ final class ConsentWindowTests: XCTestCase {
           ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
         layout:
           #"{"split":"row","children":[{"pane-id":"\#(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID))"},"#
-          + #"{"open":"fixture-notes","exec":{"argv":[\#(argv)]}}]}"#,
+          + #"{"open":"fixture-notes","exec":\#(declaration)}]}"#,
         caller: fixture.caller(controller, pane), stillAllowed: {})
     }
 
@@ -400,7 +401,7 @@ final class ConsentWindowTests: XCTestCase {
 
     // The run is asked with the launch's folder resolved.
     authority.launches[1] = [
-      declaration.executable + " in " + (HostLaunchScope.resolved(home) ?? home)
+      (declaration.executable ?? "") + " in " + (HostLaunchScope.resolved(home) ?? home)
     ]
 
     // Two covered runs with other arguments and other values each start with no question, and
@@ -454,6 +455,117 @@ final class ConsentWindowTests: XCTestCase {
     XCTAssertTrue(
       fixture.windows.launchAuthority.requests.isEmpty,
       "a launch the ended controller staged still waits")
+  }
+
+  /// Catches a controller's host-launch cover that reaches a package, and a layout request that
+  /// starts one. The program declares the package through a layout request. The authority covers
+  /// every bare launch and the run owns the pane. The declaration is inert, and Run still asks,
+  /// with the package's review, and the authority is never consulted about it.
+  func testAControllersHostLaunchNeverCoversAPackageOnItsOwnedPane() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let authority = FakeControllerAuthority()
+    let runs = fixture.scratch.appendingPathComponent("runs")
+
+    try FileManager.default.createDirectory(at: runs, withIntermediateDirectories: true)
+    fixture.windows.driverRunsRoot = runs
+    controller.controllerAuthority = authority
+    authority.coversAll = true
+
+    let package = try fixture.makePackage()
+    let arguments = ExecTestDriver.arguments("stall", type: NotesFixture.typeID)
+      .map { "\"\($0)\"" }.joined(separator: ",")
+    let member = try await ownedExecPane(
+      fixture, controller, exec: #"{"package":"\#(package.path)","argv":[\#(arguments)]}"#)
+
+    XCTAssertEqual(controller.execAttachments[member]?.declaration.package, package.path)
+    XCTAssertTrue(
+      fixture.windows.launchAuthority.requests.isEmpty, "a layout request started a package")
+    controller.runExecDriver(member)
+
+    try await waitUntil("the package launch asks") {
+      fixture.windows.launchAuthority.requests.count == 1
+    }
+
+    XCTAssertNotNil(fixture.windows.launchAuthority.requests.first?.review)
+    XCTAssertNil(controller.execAttachments[member]?.channel, "the owner's cover started it")
+    XCTAssertEqual(authority.asked, 0, "the controller's authority was asked about a package")
+
+    fixture.windows.launchAuthority.decide(
+      try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .deny)
+  }
+
+  /// Catches a package launch that offers Allow in This Pane, and a bare launch that stops
+  /// offering it. The panel shows Allow Once and Deny for a package row. The bare row also shows
+  /// Allow in This Pane.
+  func testAPackageRowOffersAllowOnceAndDenyOnly() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let runs = fixture.scratch.appendingPathComponent("runs")
+
+    try FileManager.default.createDirectory(at: runs, withIntermediateDirectories: true)
+    fixture.windows.driverRunsRoot = runs
+    controller.openPane(.terminalShell, axis: .row)
+
+    let first = controller.focusedPane
+    let package = try fixture.makePackage()
+
+    try controller.declareExecDriver(fixture.declaration("exit", ["0"]), for: first)
+    controller.runExecDriver(first)
+
+    try await waitUntil("the bare launch asks") {
+      fixture.windows.launchAuthority.requests.count == 1
+    }
+
+    controller.openPane(.terminalShell, axis: .row)
+
+    let second = controller.focusedPane
+
+    try controller.declareExecDriver(
+      try ExecDeclaration(
+        package: package.path, arguments: ExecTestDriver.arguments("exit", type: "x"),
+        directory: nil, environmentKeys: []), for: second)
+    controller.runExecDriver(second)
+
+    try await waitUntil("the package launch asks") {
+      fixture.windows.launchAuthority.requests.count == 2
+    }
+
+    let panel = PendingRequestsWindowController(scriptHost: nil, windows: fixture.windows)
+
+    addTeardownBlock { @MainActor in panel.close() }
+
+    let content = try XCTUnwrap(panel.window?.contentView)
+
+    var views = [content]
+    var deny: NSButton?
+
+    while let view = views.popLast() {
+      if let button = view as? NSButton, button.title == "Deny" { deny = button }
+
+      views += view.subviews
+    }
+
+    guard
+      let table = content.firstDescendant(identifier: "pending-requests-table") as? NSTableView,
+      let once = content.firstDescendant(identifier: "pending-requests-allow-once"),
+      let inPane = content.firstDescendant(identifier: "pending-requests-allow-in-pane"),
+      let deny
+    else { return XCTFail("the panel lacks a table or a launch button") }
+
+    let launches = fixture.windows.launchAuthority.requests
+
+    for (index, request) in launches.enumerated() {
+      table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+
+      XCTAssertFalse(once.isHidden, "row \(index)")
+      XCTAssertFalse(deny.isHidden, "row \(index)")
+      XCTAssertEqual(inPane.isHidden, request.review != nil, "row \(index)")
+    }
+
+    XCTAssertEqual(launches.map { $0.review != nil }, [false, true])
+
+    for request in launches { fixture.windows.launchAuthority.decide(request.id, .deny) }
   }
 
   /// Lays out a notes pane with an exec driver beside `anchor`, for a connection that acts from
@@ -574,7 +686,8 @@ final class ConsentWindowTests: XCTestCase {
     let restoredHome = restored.execEnvironment?.home ?? NSHomeDirectory()
 
     authority.launches[1] = [
-      declaration.executable + " in " + (HostLaunchScope.resolved(restoredHome) ?? restoredHome)
+      (declaration.executable ?? "") + " in "
+        + (HostLaunchScope.resolved(restoredHome) ?? restoredHome)
     ]
     restored.refreshControlMarks()
 
