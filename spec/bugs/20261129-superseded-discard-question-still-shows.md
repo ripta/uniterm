@@ -1,7 +1,7 @@
 # A map's superseded discard question still shows before the current one
 
 **Status:** open, not confirmed
-**Estimate:** small to medium; one design call, below. Traced in code, not seen on screen.
+**Estimate:** small to medium; no open design decisions. Traced in code, not seen on screen.
 
 ## Observed
 
@@ -29,3 +29,16 @@ lifetime the applet can end, or a confirm that returns a handle with a dismiss c
 load ends its question.
 
 Found during UTERM-070 M1, whose aside load makes the queue reachable by a second choice during the question.
+
+## Triage 2026-12-04
+
+Traced again in the current code. The bug stands.
+
+- `loadAside` in `MapViewerApplet.swift` awaits `host?.applet(self, confirm:)`. A later choice bumps `asideGeneration`. The earlier load only notices after the sheet is answered, in `requireCurrentAside`.
+- `MainWindowController.applet(_:confirm:)` calls `confirmer(question, window)`. `CloseConfirmer` takes no lifetime, so nothing can end the sheet.
+- `CloseDialog.presentEnding` already ends a sheet as a cancel when a `LinkLifetime` ends. The confirm path does not reach it.
+- `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing` covers the ignored answer. No test covers the sheet itself.
+
+Design call resolved as trivial. A confirm that takes a `LinkLifetime` follows the existing lifetime pattern in `CloseDialog` and `RoutedOpener`. It needs no new handle type.
+
+Fix would touch `AppletKit/Applet.swift` (confirm gains an optional lifetime), `WindowKit/MainWindowController.swift`, `WindowKit/PaneStatusHost.swift`, `MapViewerApplet.swift` (one lifetime per aside generation, ended on supersede and close), and the confirm conformers in tests (`RecordingHost`, `BrowserHarness`, `ReplProcessTreeTests`, `TerminalLinkClickTests`).
