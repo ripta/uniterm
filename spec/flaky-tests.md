@@ -356,6 +356,9 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `package` attempt 1 of #172, run 47410042329, which changes only the UI-test input
   recorder. The field held `Hello, wörld! 1+`, 16 of the 20 characters. Every sighting lost the last three or four
   keys of the burst.
+- Seen again: 2026-12-04, in CI `package` attempt 2 of #172, run 47410042329. The field held `Hello, wörld! 1+1=`,
+  18 of 20, after the full wait, and the page logged only 18 keydown events. So the last keys never reached the page
+  at all. They were not merely slow.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
@@ -972,6 +975,8 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   Once in the local `make test-package` that checked the browser download batch before its push. Both failed the
   first case, the 0,40 precise scroll, with "no oracle". The class passed alone right after the local failure, and the
   CI rerun passed.
+- Seen again: 2026-12-04, in CI `package` attempt 2 of #172, run 47410042329, at `ImageViewerScrollTests.swift:117`,
+  "no oracle", in the same job as a typed-text failure. #172 changes only the UI-test input recorder.
 - Status: unresolved. The earlier fix does not cover this sighting. "Say whether the scroll test's oracle moves
   after its bound" makes a "no oracle" failure keep polling for up to 10 s more, then say whether and when the
   reference scroll view moved, which screen held its window, and whether the main display slept. The case fails
