@@ -1,14 +1,20 @@
 # A click on a placeholder pane leaves the keyboard in another pane
 
 **Status:** open
-**Estimate:** medium; one non-trivial decision, named by the 2026-11-28 sweep's design check. The cause below holds.
-The decision is which clicks `PaneFrameView` takes. A press that no applet view handles climbs to the frame, so an
-unguarded `mouseDown` that calls the applet's `focus()` also fires inside a focused pane. A click on a Questions form's
-blank space would then send the keyboard back to its first field, and a blank click in a browser would select the
-address. The options are to act only when the pane is not focused, to act only when the press hit the frame itself, or
-to act unguarded. No existing `mouseDown` calls `focus()`. `GhosttySurfaceView` makes only itself first responder. The
-`hitTest` part of the `PlaceholderView` change below is likely unneeded. See whether a heading click focuses the pane
-on unfixed code first.
+**Estimate:** small; no open design decisions. The 2026-12-04 triage resolved the one decision the 2026-11-28 sweep
+named. The decision is which clicks `PaneFrameView` takes. A press that no applet view handles climbs to the frame, so
+an unguarded `mouseDown` that calls the applet's `focus()` also fires inside a focused pane. A click on a Questions
+form's blank space would then send the keyboard back to its first field, and a blank click in a browser would select
+the address. The complete option is to act only when the pane is not focused (`isFocused` is false). It fixes the
+gutter and the placeholder's blank space and heading, and it changes nothing inside a focused pane. Acting only when
+the press hit the frame itself would miss the heading and the blank space, since those hit-test to a label or to
+`PlaceholderView`. Acting unguarded has the regressions above. No existing `mouseDown` calls `focus()`.
+`GhosttySurfaceView` makes only itself first responder. The `hitTest` part of the `PlaceholderView` change below is
+likely unneeded. See whether a heading click focuses the pane on unfixed code first.
+
+**Reproduced:** 2026-12-04. `make test-app-select UI_TESTS=PlaceholderPaneReviewUITests/testPlaceholdersBesideAShellForReview`
+passed with 1 test executed. The test wraps its assertion in a strict `XCTExpectFailure`, so a pass means the click
+still leaves the keyboard in the shell. `PaneFrameView` still has no `mouseDown`.
 
 ## Observed
 
