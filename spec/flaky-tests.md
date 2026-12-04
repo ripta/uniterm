@@ -153,6 +153,9 @@ fixed ones.
   `Hello, wörld! 1+`, 16 of the 20 characters, so the last four keys never reached the page in time. The test took
   19.3 s.
 - Checked: it passed 3 of 3 alone locally on the same head, and it passed on the rerun of the failed jobs.
+- Seen again: 2026-12-04, in CI `package` attempt 1 of #167, run 47366038227, which changes only a window kit test.
+  `BrowserInputTests.swift:243` timed out the same way after 19.4 s. The log does not show what the field held. It
+  ran right after `testNamedKeysAndModifiersReachTheField`, which passed.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
