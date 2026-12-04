@@ -600,4 +600,55 @@ final class ControllersWindowTests: XCTestCase {
     XCTAssertFalse(plain.contains("Lies in or names: Documents"), plain)
     XCTAssertTrue(resolved.contains("Lies in or names: Documents"), resolved)
   }
+
+  /// Catches an entry with many remembered folders growing the window past the screen, which put
+  /// Revoke where no pointer reached it. With the window ordered in and a 60 folder row selected,
+  /// the frame stays inside the visible frame, Revoke sits inside the content, the list keeps
+  /// its height, and the detail scrolls. It cannot prove the placement on a screen of another size.
+  func testALongDetailScrollsAndKeepsRevokeInsideTheWindow() async throws {
+    let store = ControllerTrustStore(directory: folder.appendingPathComponent("trust"))
+    let policy = ControllerPolicy(
+      selector: .fileVersion(version: String(repeating: "5", count: 64)), name: "Presenter",
+      scopes: Set((0..<60).map { .inputFolder("/Users/synthetic/folder-\($0)") }),
+      approved: "2026-12-01T10:00:00Z")
+
+    try store.update { _ in [policy] }
+
+    let controller = ControllersWindowController(scriptHost: host)
+    let window = try XCTUnwrap(controller.window)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    try await bounded("the window reads the policies") { await controller.settle() }
+
+    let content = try XCTUnwrap(window.contentView)
+
+    guard let table = content.firstDescendant(identifier: "controllers-table") as? NSTableView,
+      let revoke = content.firstDescendant(identifier: "controllers-revoke") as? NSButton,
+      let detail = content.firstDescendant(identifier: "controllers-detail") as? NSTextField
+    else { return XCTFail("the window lacks its table, detail, or Revoke button") }
+
+    window.alphaValue = 0
+    window.orderFront(nil)
+
+    defer { window.orderOut(nil) }
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+    content.layoutSubtreeIfNeeded()
+
+    let visible = try XCTUnwrap((window.screen ?? NSScreen.main)?.visibleFrame)
+
+    XCTAssertGreaterThan(detail.stringValue.split(separator: "\n").count, 60)
+    XCTAssertTrue(
+      visible.contains(window.frame), "the window \(window.frame) leaves the screen \(visible)")
+
+    let frame = revoke.convert(revoke.bounds, to: content)
+
+    XCTAssertTrue(content.bounds.contains(frame), "Revoke sits outside the window: \(frame)")
+    XCTAssertNotNil(detail.enclosingScrollView, "the detail does not scroll")
+
+    let list = try XCTUnwrap(table.enclosingScrollView).frame.height
+
+    XCTAssertGreaterThanOrEqual(list, 100, "the list was squeezed to \(list) points")
+  }
 }

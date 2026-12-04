@@ -76,6 +76,12 @@ public final class ControllersWindowController: NSWindowController {
     window?.makeKeyAndOrderFront(nil)
   }
 
+  public override func showWindow(_ sender: Any?) {
+    super.showWindow(sender)
+
+    if let window { VisibleFrameFit.fit(window) }
+  }
+
   private func buildContent() {
     guard let contentView = window?.contentView else { return }
 
@@ -119,7 +125,17 @@ public final class ControllersWindowController: NSWindowController {
     revokeButton.action = #selector(revokePressed)
     revokeButton.setAccessibilityIdentifier("controllers-revoke")
 
-    for view in [heading, scrollView, unreadable, detail, notice, revokeButton] {
+    let detailScroll = NSScrollView()
+    let preferredDetailHeight = detailScroll.heightAnchor.constraint(equalToConstant: 120)
+
+    preferredDetailHeight.priority = .defaultHigh
+
+    detailScroll.documentView = detail
+    detailScroll.hasVerticalScroller = true
+    detailScroll.drawsBackground = false
+    detail.translatesAutoresizingMaskIntoConstraints = false
+
+    for view in [heading, scrollView, unreadable, detailScroll, notice, revokeButton] {
       view.translatesAutoresizingMaskIntoConstraints = false
       contentView.addSubview(view)
     }
@@ -137,12 +153,17 @@ public final class ControllersWindowController: NSWindowController {
 
       unreadable.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
       unreadable.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-      unreadable.bottomAnchor.constraint(equalTo: detail.topAnchor, constant: -12),
+      unreadable.bottomAnchor.constraint(equalTo: detailScroll.topAnchor, constant: -12),
 
-      detail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-      detail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-      detail.bottomAnchor.constraint(equalTo: notice.topAnchor, constant: -8),
-      detail.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
+      detail.topAnchor.constraint(equalTo: detailScroll.contentView.topAnchor),
+      detail.leadingAnchor.constraint(equalTo: detailScroll.contentView.leadingAnchor),
+      detail.widthAnchor.constraint(equalTo: detailScroll.contentView.widthAnchor),
+
+      detailScroll.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
+      detailScroll.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
+      detailScroll.bottomAnchor.constraint(equalTo: notice.topAnchor, constant: -8),
+      detailScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80),
+      preferredDetailHeight,
 
       notice.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
       notice.trailingAnchor.constraint(equalTo: revokeButton.leadingAnchor, constant: -12),

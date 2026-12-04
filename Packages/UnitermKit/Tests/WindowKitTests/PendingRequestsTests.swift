@@ -380,15 +380,15 @@ extension PendingRequestsTests {
     let visible = NSRect(x: 0, y: 56, width: 1000, height: 600)
 
     XCTAssertEqual(
-      PendingRequestsWindowController.fitted(
+      VisibleFrameFit.fitted(
         NSRect(x: 0, y: -568, width: 720, height: 1016), in: visible),
       NSRect(x: 0, y: 56, width: 720, height: 600))
     XCTAssertEqual(
-      PendingRequestsWindowController.fitted(
+      VisibleFrameFit.fitted(
         NSRect(x: 900, y: 400, width: 720, height: 360), in: visible),
       NSRect(x: 280, y: 296, width: 720, height: 360))
     XCTAssertEqual(
-      PendingRequestsWindowController.fitted(
+      VisibleFrameFit.fitted(
         NSRect(x: 100, y: 100, width: 720, height: 360), in: visible),
       NSRect(x: 100, y: 100, width: 720, height: 360))
   }
