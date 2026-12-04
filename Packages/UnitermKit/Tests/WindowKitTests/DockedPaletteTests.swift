@@ -429,8 +429,11 @@ final class DockedPaletteTests: XCTestCase {
 
   /// Catches a placeholder that does not name the key, or names a stale one after a remap.
   func testThePlaceholderNamesTheMenuItemsCurrentKey() throws {
-    let saved = NSApp.mainMenu
-    defer { NSApp.mainMenu = saved }
+    // The test runs alone in its own process under `swift test --parallel`, where no earlier test
+    // created the shared application, so `NSApp` is still nil until something asks for it.
+    let application = NSApplication.shared
+    let saved = application.mainMenu
+    defer { application.mainMenu = saved }
 
     let fixture = try makeFixture()
     let commandMenu = CommandMenu(
