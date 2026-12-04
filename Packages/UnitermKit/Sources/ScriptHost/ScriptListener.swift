@@ -669,13 +669,21 @@ public final class ScriptListener: @unchecked Sendable {
 
     defer { if !handedOver { writer?.abort() } }
 
+    // The command exits when it learns of a refusal, so the run folder goes before any refusal is
+    // sent. Removed after it, the folder could still be there when the run has ended for the
+    // command.
+    func refuse(_ error: any Error) {
+      writer?.abort()
+      refuseContent(connection, error)
+    }
+
     let receiver = PackageReceiver(sink: writer)
 
     for file in manifest.files {
       do {
         try receiver.beginFile(file)
       } catch {
-        refuseContent(connection, error)
+        refuse(error)
 
         return nil
       }
@@ -687,6 +695,7 @@ public final class ScriptListener: @unchecked Sendable {
         },
         overran: "The program sent more bytes of \(file.path) than the \(file.count) the package "
           + "announced.",
+        beforeRefusing: { writer?.abort() },
         consume: { try receiver.append($0) })
 
       guard complete else { return nil }
@@ -694,7 +703,7 @@ public final class ScriptListener: @unchecked Sendable {
       do {
         try receiver.endFile()
       } catch {
-        refuseContent(connection, error)
+        refuse(error)
 
         return nil
       }
@@ -705,7 +714,7 @@ public final class ScriptListener: @unchecked Sendable {
     do {
       snapshot = try writer?.finish()
     } catch {
-      refuseContent(connection, error)
+      refuse(error)
 
       return nil
     }
@@ -720,10 +729,11 @@ public final class ScriptListener: @unchecked Sendable {
   /// the text the caller gives. A `consume` that throws refuses the stream with the error.
   ///
   /// Returns false when the connection ended, was refused, or broke the count. The caller then
-  /// stops reading.
+  /// stops reading. `beforeRefusing` runs before any refusal goes out, so the caller can drop what
+  /// the refused stream left behind before the peer hears of it.
   private func readChunks(
     from connection: ScriptConnection, count: Int, stopped: (Int) -> String, overran: String,
-    consume: (Data) throws -> Void
+    beforeRefusing: () -> Void = {}, consume: (Data) throws -> Void
   ) -> Bool {
     var received = 0
 
@@ -735,12 +745,14 @@ public final class ScriptListener: @unchecked Sendable {
           case .chunk(let bytes) = try ScriptHelperMessage.decode(
             type: frame.type, body: frame.body)
         else {
+          beforeRefusing()
           refuseStream(connection, stopped(received))
 
           return false
         }
 
         guard bytes.count <= count - received else {
+          beforeRefusing()
           refuseStream(connection, overran)
 
           return false
@@ -751,6 +763,7 @@ public final class ScriptListener: @unchecked Sendable {
         do {
           try consume(bytes)
         } catch {
+          beforeRefusing()
           refuseContent(connection, error)
 
           return false
@@ -760,6 +773,8 @@ public final class ScriptListener: @unchecked Sendable {
       } catch WireError.closed {
         return false
       } catch {
+        beforeRefusing()
+
         if !connection.isClosed {
           continuation.yield(.refused(connection.peer, .protocolViolation(describe(error))))
         }
