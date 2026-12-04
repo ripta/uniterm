@@ -1295,6 +1295,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   `testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer`.
 - Status: fixed in #155. It moves to Fixed once its clean CI runs count.
 
+### `PaneTreeUITests.testClickingAPaneFocusesIt`
+
+- Seen: 2026-12-04, once in CI `app (1)` attempt 1 of #169, run 47395310386. #169 lands UTERM-024, which adds
+  controller palette commands and delivers a controller's keys from the text viewer's Markdown page.
+- Evidence: `UnitermUITestCase.swift:607`, "Return left the launcher", the same helper failure as the
+  `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` and
+  `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal` entries. Those two were seen on heads that
+  did not change key handling. The kept log was not read.
+- Status: unresolved.
+
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
 - Seen: 2026-12-01, once, in CI `app (1)` attempt 1 on #154's second head. That head changed only a package test. The
