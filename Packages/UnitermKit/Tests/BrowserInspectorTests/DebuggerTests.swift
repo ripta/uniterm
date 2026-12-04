@@ -178,6 +178,33 @@ final class DebuggerTests: XCTestCase {
     await expectRuns(fixture.webView)
   }
 
+  /// Catches a pause that lands before the bridge hooks in. The frontend connects its backend while
+  /// its document loads, and a page that runs `debugger;` every 50 ms can pause before the bridge is
+  /// in. The frontend then handled the pause itself and called `bringToFront`. Its window came up,
+  /// and the connect ended as the user's inspector. Each of six connects must succeed, with
+  /// the window hidden, and every pause must reach the bridge as a foreign one.
+  func testAPageThatPausesAtOnceNeverShowsTheHiddenInspectorWhileItConnects() async throws {
+    let server = try await FixtureServer.start(handler: pages)
+
+    defer { server.stop() }
+
+    for attempt in 0..<6 {
+      let fixture = await page(server, "/statements")
+      let heard = Heard()
+      let control = try await start(fixture, heard)
+
+      try control.enable()
+
+      let counted = await until { heard.foreign > 0 }
+
+      XCTAssertTrue(counted, "connect \(attempt): \(heard.notices)")
+      XCTAssertTrue(heard.pauses.isEmpty, "connect \(attempt)")
+      await expectRuns(fixture.webView, "the page stayed paused after connect \(attempt)")
+
+      await control.stop()
+    }
+  }
+
   /// Catches a page's own debugger statement pausing it, the frontend's window coming up, and a
   /// foreign pause staying invisible to the controller. The page must keep running, no pause may
   /// reach the controller, and the count of pauses the frontend resumed must be reported.

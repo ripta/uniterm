@@ -271,6 +271,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     Self.knownFrontends.setObject(frontend, forKey: inspected)
 
     InspectorStorageIsolation.install(on: frontend)
+    InspectorEarlyHold.install(on: frontend)
 
     try await awaitFrontendLoaded(frontend, freshLoad: watch?.view === frontend ? watch : nil)
 
@@ -293,6 +294,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       Self.knownFrontends.setObject(again, forKey: inspected)
 
       InspectorStorageIsolation.install(on: again)
+      InspectorEarlyHold.install(on: again)
 
       try await awaitFrontendLoaded(again, freshLoad: reopened.view === again ? reopened : nil)
 
@@ -1122,8 +1124,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     }
   }
 
-  /// Gives the frontend back to the user's inspector. The script comes off, so a document WebKit
-  /// loads later runs on the shared stores. A document that still runs on the replacement is not
+  /// Gives the frontend back to the user's inspector. The scripts come off, so a document WebKit
+  /// loads later runs on the shared stores, with no hold on its backend connection. A document that still runs on the replacement is not
   /// left for the user to open. A visible one is reloaded in place. A hidden one is closed, and
   /// WebKit loads a fresh document when the user opens Inspect Element. A close that is about to
   /// close the inspector leaves that to itself.
@@ -1131,6 +1133,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     let frontend = session.frontend
 
     InspectorStorageIsolation.remove(from: frontend)
+    InspectorEarlyHold.remove(from: frontend)
 
     try? await awaitFrontendLoaded(frontend, freshLoad: nil)
 

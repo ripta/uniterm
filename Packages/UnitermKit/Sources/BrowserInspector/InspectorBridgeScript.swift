@@ -2142,10 +2142,19 @@ enum InspectorBridgeScript {
           return B.original.apply(this, arguments);
         };
         connection.dispatch = B.wrapper;
+        var early = window.__unitermEarlyHold;
         try {
-          B.bring = InspectorFrontendHost.bringToFront;
+          B.bring = early && early.bring ? early.bring : InspectorFrontendHost.bringToFront;
           InspectorFrontendHost.bringToFront = function () { B.bringCalls++; };
         } catch (error) { B.bring = null; }
+      }
+
+      // The document-start hold kept every message from the first pause on. They go through the
+      // wrapper now, in order, so a pause that came before the bridge is resumed as a foreign one.
+      function releaseEarlyHold() {
+        var early = window.__unitermEarlyHold;
+        if (!early || typeof early.release !== "function") { return; }
+        early.release(function (message) { B.connection.dispatch(message); });
       }
 
       function unhook() {
@@ -2164,6 +2173,7 @@ enum InspectorBridgeScript {
         if (ready) {
           try {
             hook();
+            releaseEarlyHold();
             post("ready", { target: mainTargetId(), registrations: registrations() });
           } catch (error) {
             post("failed", { reason: String(error && error.message || error) });
