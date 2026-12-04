@@ -15,7 +15,7 @@ The user approved the work-queue plan on 2026-12-03. The run is `next 3`, which 
 | UTERM-066 M1 | Row review | DONE |
 | UTERM-055 M1 | M1 Exec capture frames | DONE |
 | UTERM-055 M1 | Row review | DONE |
-| Run | Final review and full suites | IN PROGRESS |
+| Run | Final review and full suites | DONE |
 
 The run started on branch `agent/petunia`, at the commit "8< --- snip ---". Specs and code live in the same repository, so each specs edit rides its milestone's commit.
 
@@ -241,3 +241,37 @@ Fixed:
 The run-level ADR check found the run consistent with ADR-06, 08, 11, 13, and 14. It found no cross-row decision that clears the ADR bar.
 
 Checks on the fixes: `make fmt-check`, `make lint`, and `make check` pass. `make test-package-select` on 10 classes ran 163 tests with 0 failures. The classes were ExecPackageDriverTests, ExecDriverCaptureTests, ExecDriverReadTests, ExecDriverCommandsTests, ExecLaunchIsolationTests, ExecPaneTests, BrowserDriverTests, PendingRequestsTests, PermissionRequestsTests, and ExecDriverChannelTests.
+
+### Full suites
+
+| Suite | Result |
+| --- | --- |
+| `make test-package` | 5212 tests, 10 skipped, 2 failures, in 13.7 min |
+| `make fuzz` | 30 tests, 0 failures, in 7.3 min |
+| `make test-app` | 308 tests, 4 failures, in 35.8 min |
+
+`make test-package` had two failures:
+
+- `ExecPackageDriverTests.testAnUndeclaredPowerIsRefusedWithNoPromptAndADeclaredOneAsks` was this run's own race.
+  - The test read the status log as soon as the permission row appeared. The driver's refusal lines arrive on stderr after that.
+  - The test now waits for the lines. The final count stays exactly 3.
+  - Fixed in "Wait for a packaged driver's refusals before counting them". The class then passed 3 runs alone.
+  - The fix reads the cause from the log. The race was not reproduced against the old test.
+- `BrowserInspectorTests.DebuggerTests.testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` failed with `InvalidTransition`.
+  - The run left the browser inspector, the browser applet, and their tests byte-identical to the base.
+  - It failed in 2 of 3 runs with the `DebuggerTests` filter. That meets the confirmed bar.
+  - It is logged in `spec/flaky-tests.md` under the existing `BrowserInspectorTests.DebuggerTests` entry, and still needs a fix.
+
+`make test-app` had four failures. The run touched none of these tests' features. Each passed when rerun alone with `make test-app-select`. All four are logged in `spec/flaky-tests.md` as potential flakes:
+
+- `BrowserPageUITests.testReturnOnAFocusedLinkToAnotherAppIsRefusedWithANotice`, new
+- `CommandPaletteUITests.testATabThatClosesWhileThePaletteShowsKeepsItsRowUntilTheQueryChanges`, new
+- `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt`, seen again
+- `ImageViewerUITests.testScrollMovesAZoomedImageTheWayATableMoves`, seen again
+
+Every UI test the run added or changed passed in the full suite:
+
+- `ExecPaneUITests.testADriverAsksToReadAFolderTheUserAllowsAndRevokes`
+- `ExecPaneUITests.testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG`
+
+So did every other exec-pane and Pending Requests UI test.
