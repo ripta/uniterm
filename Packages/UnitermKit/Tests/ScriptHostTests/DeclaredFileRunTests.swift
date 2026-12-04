@@ -846,9 +846,9 @@ final class DeclaredFileRunTests: XCTestCase {
 
   /// Catches a run with an input file that starts before the user answers, a sheet that does not
   /// name the folder, and a grant that lasts longer than the run or reaches a path read. Both
-  /// choices put the folder in the run's grant. Revoking ends it, the declared mark never enters
-  /// the request, and the run's grant holds no path-reading power. Neither choice writes the trust
-  /// store.
+  /// choices put the folder in the run's grant. Revoking ends the grant, and the run's end does
+  /// not restore it. The declared mark never enters the request, and the run's grant holds no
+  /// path-reading power. Neither choice writes the trust store.
   func testBothChoicesGrantTheFolderForTheRunAndTheRevokeEndsIt() async throws {
     let file = try presenter()
     let talk = try deck("# Deck\nCaf\u{E9}\n")
@@ -886,8 +886,13 @@ final class DeclaredFileRunTests: XCTestCase {
       host.revokeControllers([run.connection])
 
       XCTAssertNil(host.inputFolderGrant(connection: run.connection), "a revoke kept the grant")
-      expect(await waitUntil { !started.process.isRunning }, "the revoked run kept running")
-      XCTAssertNil(host.inputFolderGrant(connection: run.connection))
+
+      // A revoke refuses the run's calls and never signals its process. The fixture makes no
+      // call after it prints, so the test ends the run itself.
+      started.process.signal(SIGTERM)
+      expect(await waitUntil { !started.process.isRunning }, "the run kept running")
+      XCTAssertNil(
+        host.inputFolderGrant(connection: run.connection), "the run's end restored the grant")
       seenRuns = []
     }
 

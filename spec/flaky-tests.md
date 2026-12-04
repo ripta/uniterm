@@ -62,6 +62,20 @@ fixed ones.
 
 ## Potential
 
+### `DeclaredFileRunTests.testBothChoicesGrantTheFolderForTheRunAndTheRevokeEndsIt`
+
+- Seen: 2026-12-04, once in CI `package` of #165, a batch that streams a declared script's bytes. Both passes of
+  the loop failed "the revoked run kept running", about 30 s apart. The test took 62.974 s. Not the first test in its
+  job.
+- Evidence: the test passed in 60.527 s on #164's CI and in 60.275 s locally. Each pass of its loop waited out the
+  fixture's 30-second sleep.
+- Cause: a revoke refuses a run's calls and ends its grant. It never signals the process, and UTERM-032 promises no
+  more. The fixture makes no call after it prints, so it ran until its sleep ended. The wait for the process to exit
+  had the same 30-second bound, so the test raced the fixture's sleep. The product was right.
+- Fix: "End the revoked run in the input folder revoke test". The test sends SIGTERM after the revoke checks, then
+  checks the run's end does not restore the grant. It passed in 0.221 s locally, and its class passed 37 of 37.
+- Status: fixed, awaiting clean CI runs.
+
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
 - Seen: 2026-12-01, twice in CI, both in shard 0 of 3, where it ran second, after
