@@ -4,7 +4,7 @@
 **Fixed:** 2026-12-04
 **Estimate:** small. The Pending Requests fix is the pattern.
 
-**Fix note:** Commit a7e9edf1 "Keep the Controllers window's Revoke button on screen for a long entry" put the detail in a bounded scroll view and fits the window to the visible frame. The test ControllersWindowTests/testALongDetailScrollsAndKeepsRevokeInsideTheWindow passes (1 test, 0 failures).
+**Fix note:** The commit "Keep the Controllers window's Revoke button on screen for a long entry" put the detail in a bounded scroll view and fits the window to the visible frame. The test ControllersWindowTests/testALongDetailScrollsAndKeepsRevokeInsideTheWindow passes (1 test, 0 failures).
 
 ## Observed
 
