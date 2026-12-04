@@ -1297,6 +1297,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
     wait. Then the 1 s wall-clock bound measures the runner, not uniterm.
 
+### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
+
+- Seen: 2026-12-04, in CI `package` attempt 2 of #173, run 47411023062, which changes only a palette test.
+- Evidence: `ControllerRunTests.swift:602`, `runFolders.isEmpty` was false. The run was refused, as it should be, but
+  its snapshot folder was still there when the command had exited.
+- Cause found: when the load check refuses a native package, the listener sends the refusal first, and a `defer`
+  removes the snapshot folder after. The command can exit, and the test can look, before the folder is gone. Every
+  refusal while a snapshot is being written has the same order.
+- Status: cause found, fix in progress.
+
 ### `MapCaptureTests.testAPinInTheImageIsTheLiveMarkerAtItsPlace`
 
 - Seen: 2026-12-04, in CI `package` attempt 1 of #173, run 47411023062, which changes only a palette test.
