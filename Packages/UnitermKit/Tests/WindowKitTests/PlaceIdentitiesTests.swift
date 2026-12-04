@@ -11,8 +11,15 @@ final class PlaceIdentitiesTests: XCTestCase {
   /// Catches an identity that changes between two looks at one place, one that two places share, or
   /// one that carries the window or pane number it names. A program holds the text it was given and
   /// can read nothing from it.
+  ///
+  /// The draws are fixed, so no draw can spell the pane's number by chance. A system draw holds
+  /// "4242" in one of the three identities in about 1 run in 750.
   func testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber() {
-    let identities = PlaceIdentities()
+    var drawn: UInt64 = 0xA000_0000_0000_0000
+    let identities = PlaceIdentities(draw: {
+      drawn += 1
+      return drawn
+    })
     let tab = AppletTabID.make()
 
     let window = identities.window(7)
