@@ -9,7 +9,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/scripts/build-ghostty.sh"
-CACHE="${GHOSTTY_CACHE_DIR:-$ROOT/.cache/ghostty}"
+# Every worktree of a clone shares the main checkout's cache, so a new worktree neither rebuilds
+# Ghostty nor fetches its packages. `git worktree list` names the main checkout first. A copy with
+# no git, such as a source tarball, keeps its cache in its own root.
+if [[ -n "${GHOSTTY_CACHE_DIR:-}" ]]; then
+  CACHE="$GHOSTTY_CACHE_DIR"
+elif MAIN_CHECKOUT="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')" &&
+  [[ -n "$MAIN_CHECKOUT" ]]; then
+  CACHE="$MAIN_CHECKOUT/.cache/ghostty"
+else
+  CACHE="$ROOT/.cache/ghostty"
+fi
 
 die() {
   echo "error: $*" >&2

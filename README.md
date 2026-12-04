@@ -73,8 +73,9 @@ match `GHOSTTY_TREE_SHA256`, a hash over every file in the source tree. To bump 
 `GHOSTTY_COMMIT`, run `scripts/build-ghostty.sh tree-hash`, record its output as `GHOSTTY_TREE_SHA256`, then update the
 toolchain fields.
 
-The libghostty build, the pinned Zig, its package cache, and the artifacts live under `.cache/ghostty`. A rebuild of the pinned
-commit needs no network once that cache exists.
+The libghostty build, the pinned Zig, its package cache, and the artifacts live under `.cache/ghostty` in the main
+checkout. Every worktree of the clone uses that one cache. A rebuild of the pinned commit needs no network once that
+cache exists. `GHOSTTY_CACHE_DIR` names another cache.
 
 ### Testing while iterating
 

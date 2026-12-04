@@ -25,7 +25,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PIN_FILE="${GHOSTTY_PIN_FILE:-$ROOT/ghostty.pin}"
-CACHE="${GHOSTTY_CACHE_DIR:-$ROOT/.cache/ghostty}"
+# Every worktree of a clone shares the main checkout's cache, so a new worktree neither rebuilds
+# Ghostty nor fetches its packages. `git worktree list` names the main checkout first. A copy with
+# no git, such as a source tarball, keeps its cache in its own root.
+if [[ -n "${GHOSTTY_CACHE_DIR:-}" ]]; then
+  CACHE="$GHOSTTY_CACHE_DIR"
+elif MAIN_CHECKOUT="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')" &&
+  [[ -n "$MAIN_CHECKOUT" ]]; then
+  CACHE="$MAIN_CHECKOUT/.cache/ghostty"
+else
+  CACHE="$ROOT/.cache/ghostty"
+fi
 OUT="${LICENSES_DIR:-$ROOT/Licenses}"
 SWIFT_PINS="${SWIFTPM_PINS_FILE:-$ROOT/Packages/UnitermKit/Package.resolved}"
 SWIFT_CHECKOUTS="${SWIFTPM_CHECKOUTS_DIRS:-$ROOT/.build/SourcePackages/checkouts:$ROOT/.build/swiftpm/checkouts}"
