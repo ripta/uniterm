@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-12-02
+**Updated:** 2026-12-04
 
 ## Dependencies
 
@@ -73,6 +73,8 @@ row names the driver with the text pane chrome shows for it, which uniterm draws
 - The palette row keeps the "Controller" kind word and names the driver as pane chrome does: the executable's name
   marked as a driver, with its PID. Chrome gains the PID for drivers, so the row and chrome show the same text. The
   driver supplies no title.
+
+Superseded in part by UTERM-066; see Decision Log.
 
 Rationale: an explicit grant per run, bound to the live requester, is what ADR-09 asks for a separate power. It covers
 every launch path, including a user's Run and a restored pane's Run. Putting commands in the exec declaration would
@@ -431,6 +433,9 @@ Amended 2026-12-02; see Decision Log.
   `perl (driver 1, PID 4242)`. The decision "The palette row names it as pane chrome does, which gains the driver's PID"
   holds, and the status rows were one more surface that it covers. The channel now issues its producer once the child
   has spawned.
+- 2026-12-04: Superseded in part by UTERM-066. "How a driver gets the power" said nothing is remembered across runs,
+  since a driver has no verified identity. UTERM-066 M1 gives a driver started from a package a verified identity, and
+  UTERM-066 M2 lets such a driver keep remembered approvals. A driver started from a bare executable still asks each run.
 
 ## References
 
