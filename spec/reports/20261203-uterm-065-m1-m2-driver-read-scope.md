@@ -131,3 +131,60 @@ ADR impact found no conflict. Its two uncovered points do not pass the ADR bar:
 ### Freeze hunks not made by this run
 
 `proposals.py freeze` reports hunks of origin `other` in UTERM-001, 002, 004, 005, 007, 009, 013, 047, and 069. They predate this run, and the run left them alone.
+
+## M2 Driver read access in replies and events
+
+### Commits
+
+- "Build every reply and event to an exec driver with the read access it holds"
+
+### What landed
+
+- One builder, `driverReads(of:)`, gives every driver path the attachment's read access: own-pane and member commands, with or without paths, and the `find` reply.
+- Applet events carry the access through a new `readAccess` on the event sink, which defaults to the empty access. The image viewer's `shown` now carries path, index, count, and partial when the driver's scope holds the source. That meets UTERM-006 M5's bullet for `shown`.
+- The read grant has a generation. The dispatcher samples a grant token at delivery, and a pending reply built under the grant fails with `refused` when the grant ends. This fires at revalidation or at completion. The driver's channel stays connected.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check` | pass |
+| `make test-package-select` on 10 classes, after the review fixes | 232 tests, 0 failures |
+| `proposals.py check` | only the row-finish findings the coordinator owns |
+
+The 10 classes are:
+
+- ExecDriverReadTests
+- ExecReadFramesTests
+- ExecDriverChannelTests
+- ExecDriverCommandsTests
+- ControlDispatcherTests
+- ControlDispatcherPathTests
+- ImageViewerControlTests
+- TextViewerRemoteTests
+- MapRemoteTests
+- PathReadWindowTests
+
+No UI test was added or changed. Under the narrowed UI scope, no UI test ran.
+
+Test cost: the 10 classes take about 28 s of test time.
+
+### Best guesses
+
+These are recorded in the proposal's As built:
+
+- The `find` reply to a driver carries the attachment's access, under "every reply".
+- The resolution is captured when the scope is resolved, and not refreshed. A changed link can only hide paths.
+- `controllerSentRoot` stays nil for a driver.
+- A pending reply built under the grant fails when the grant ends, whatever it carries. It fails with the existing `refused` code.
+- The channel's new init parameter is `currentReads`.
+
+### Review
+
+There were no correctness findings.
+
+- Fixed: a test type had moved a doc comment off `Call` in ImageViewerControlTests.
+- Reverted: a Decision Log line in UTERM-006 that recorded no decision. The M5 link now lives in UTERM-065's As built.
+- Dismissed: the reset at a new run's start does not revalidate. The reviewer marked it PLAUSIBLE and non-blocking. The old run already ended through `endDriverClipboard`, which does revalidate.
+
+ADR impact found no conflict, and found the change consistent with ADR-11 and ADR-14 P7, P11, and P15. Its candidate, "every reply and event to a driver uses its current access", is UTERM-065's own settled decision. No ADR candidate is recorded.

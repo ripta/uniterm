@@ -47,8 +47,10 @@ final class TextViewerRemote {
 
     /// Asked when the reply is built. False hides what came from the pane's file. It holds the
     /// access the caller had when it began to wait, and asks the pane for its source again. A
-    /// run's power can grow while it waits and can never shrink short of ending the run, which
-    /// fails the wait, so the held access is never wider than the caller's own.
+    /// controller's power can grow while it waits and can never shrink short of ending its run,
+    /// which fails the wait. A driver's read grant can end while its run goes on, so the
+    /// dispatcher fails a wait built under it when the grant ends. Either way the held access is
+    /// never wider than the caller's own.
     let mayShow: @MainActor () -> Bool
   }
 

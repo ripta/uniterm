@@ -277,7 +277,7 @@ None.
 
 ### M2: Driver read access in replies and events
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Replies to a driver's own-pane commands and its member commands carry the attachment's read access
 - Applet events sent to a driver carry the attachment's read access
@@ -288,6 +288,33 @@ None.
   access
 - After a Revoke, a `wait` on the driver's own image pane that started while the grant stood fails, though the
   driver's channel stays connected
+
+**As built:**
+
+- One builder, `driverReads(of:opened:)`, gives every command to a driver its access and the grant the access stands on.
+  Both submit sites use it: the own pane's no-path branch, through a `currentReads` closure the window hands the
+  channel, and the member-command site. `driverOpenedPaths` uses it too.
+- `ExecAttachment` counts the grants it loses in `readGeneration`. `readGrantToken` is nil without a grant and after a
+  revoke, so a grant's end changes the name.
+- `CommandReads` gained a `grant` closure. The dispatcher samples it as it delivers a command. A pending reply fails
+  with the new public `ControlDispatcher.grantEnded` error when the name changes, at `revalidatePending()` and when the
+  applet completes it. A reply started with no grant never fails for one that came later. The window also revalidates
+  where it ends a driver's questions and powers, so the failure does not depend on a revoke's other calls.
+- `AppletEventSink` gained a `readAccess`, which defaults to the empty access. `AppletEventOutlet.access` reads the
+  connected sink's. The exec channel answers with the access its window gives while it is connected, and the empty one
+  after. The image viewer's `shown` event is built with it, so a driver whose scope holds the image gets the path, the
+  index, and the count. That meets UTERM-006 M5's bullet on the driver's `shown` carrying path, index, count, and
+  partial. The map's file pin rule is unchanged.
+- A real `wait-for-notes` held under the grant fails with "grant ended" after a Revoke. The channel stays connected, and
+  a note set later answers only itself.
+- The driver's scope directories were already resolved off the main thread by M1. A test shows the resolved path in the
+  access. It cannot show the thread.
+- The new tests are `ExecDriverReadTests`, `ControlDispatcherTests`, `ImageViewerControlTests`,
+  `TextViewerRemoteTests`, and `ExecDriverChannelTests`. No UI test changed.
+- Best guesses: the channel's new `currentReads` parameter is how the window hands it the access. The `find` reply to a driver carries the attachment's access, since the rule is every reply. The access
+  is taken when the scope is resolved and not refreshed, and a link that changes can only hide paths. The controller's
+  sent root stays nil for a driver, so a controller's "what I sent" rule does not apply to it. A pending reply fails
+  when the grant ends, whatever it carries.
 
 ## Decision Log
 

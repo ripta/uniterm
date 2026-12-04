@@ -356,6 +356,86 @@ final class ControlDispatcherTests: XCTestCase {
     XCTAssertEqual(setup.results.all["kept"], .success(.object(["length": .number(5)])))
   }
 
+  /// A wait submitted under the read grant that `token` names.
+  private func grantedWait(
+    _ tag: String, for text: String, on setup: Waiting, token: GrantToken
+  ) {
+    setup.dispatch.submit(
+      submission("wait-for-notes", .object(["contains": .string(text)]), type: NotesFixture.typeID),
+      to: setup.applet, authority: { nil },
+      reads: CommandReads(access: { .none }, grant: { token.value }),
+      reply: { setup.results.all[tag] = $0 })
+  }
+
+  /// Catches a pending reply that outlives the read grant it was built under. A grant that ends
+  /// fails the reply at the next revalidation, and tells the applet to drop it. A wait under a
+  /// grant that still stands is left alone.
+  func testEndingTheReadGrantFailsAPendingReplyBuiltUnderIt() {
+    let setup = waiting()
+    let token = GrantToken(1)
+
+    grantedWait("wait", for: "never", on: setup, token: token)
+    turn()
+    setup.dispatch.revalidatePending()
+
+    XCTAssertNil(setup.results.all["wait"], "a standing grant failed the wait")
+
+    token.value = nil
+    setup.dispatch.revalidatePending()
+
+    XCTAssertEqual(setup.results.all["wait"], .failure(ControlDispatcher.grantEnded))
+    XCTAssertEqual(setup.applet.cancelledWaits, 1)
+    XCTAssertEqual(setup.dispatch.pendingCount, 0)
+  }
+
+  /// Catches an answer that reaches the caller after its grant ended, when no revalidation ran. The
+  /// applet completes the wait, and the caller hears the grant ended in place of the result. A
+  /// later grant is not the grant the wait was built under.
+  func testACompletedPendingReplyFailsWhenItsReadGrantEnded() {
+    let setup = waiting()
+    let token = GrantToken(1)
+
+    grantedWait("wait", for: "deadline", on: setup, token: token)
+    turn()
+
+    token.value = 2
+    set("the deadline", on: setup)
+
+    XCTAssertEqual(setup.results.all["wait"], .failure(ControlDispatcher.grantEnded))
+    XCTAssertEqual(setup.dispatch.pendingCount, 0)
+  }
+
+  /// Catches a wait that held no grant being failed by one that came later, and a command sent
+  /// before the grant and delivered after it. The first survives and answers. The second is built
+  /// with the grant at delivery, so it fails when that grant ends.
+  func testAWaitThatStartedWithNoGrantSurvivesAndOneDeliveredUnderAGrantFailsWithIt() {
+    let setup = waiting()
+    let token = GrantToken(nil)
+
+    grantedWait("early", for: "never", on: setup, token: token)
+    turn()
+
+    token.value = 1
+    setup.dispatch.revalidatePending()
+
+    XCTAssertNil(setup.results.all["early"], "a wait with no grant was failed by a new grant")
+
+    let late = GrantToken(nil)
+
+    grantedWait("delivered-under", for: "never", on: setup, token: late)
+    late.value = 7
+    turn()
+    late.value = nil
+    setup.dispatch.revalidatePending()
+
+    XCTAssertEqual(setup.results.all["delivered-under"], .failure(ControlDispatcher.grantEnded))
+    XCTAssertNil(setup.results.all["early"])
+
+    set("never", on: setup)
+
+    XCTAssertEqual(setup.results.all["early"], .success(.object(["length": .number(5)])))
+  }
+
   /// Catches an applet that is gone with callers still waiting on it, which would leave them
   /// waiting for a reply that can never come. The window's pane close and window close are proved
   /// in the WindowKit tests.
@@ -519,6 +599,13 @@ private final class RecordingSink: AppletEventSink {
 @MainActor
 private final class Flag {
   var on = true
+}
+
+@MainActor
+private final class GrantToken {
+  var value: UInt64?
+
+  init(_ value: UInt64?) { self.value = value }
 }
 
 extension Result where Failure == AppletCommandError {

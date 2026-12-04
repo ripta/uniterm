@@ -32,12 +32,20 @@ public struct CommandReads {
   /// What the caller may read and see right now.
   public let access: @MainActor () -> ReadAccess
 
+  /// Names the grant that `access` stands on, or nil while the caller holds none. A grant that ends
+  /// and a later one never share a name. The dispatcher asks it as it delivers the command. A
+  /// reply the applet holds open fails when the name changes, so a reply built under a grant never
+  /// outlives it. A caller whose access shrinks only as its run ends needs no name.
+  public let grant: @MainActor () -> UInt64?
+
   public init(
     opened: [String: Result<OpenedPath, ScopedOpenError>] = [:],
-    access: @escaping @MainActor () -> ReadAccess
+    access: @escaping @MainActor () -> ReadAccess,
+    grant: @escaping @MainActor () -> UInt64? = { nil }
   ) {
     self.opened = opened
     self.access = access
+    self.grant = grant
   }
 
   /// A caller with no power: it reads nothing and sees no user's file.
@@ -80,6 +88,7 @@ public final class ControlDispatcher {
     let command: ValidatedAppletCommand
     let opened: [String: Result<OpenedPath, ScopedOpenError>]
     let access: @MainActor () -> ReadAccess
+    let grant: @MainActor () -> UInt64?
     let caller: @MainActor () -> CommandCaller
     let tab: AppletTabID?
     let authority: Authority
@@ -95,6 +104,11 @@ public final class ControlDispatcher {
     let authority: Authority
     let answer: Answer
     let caller: AppletCaller?
+
+    /// Asks which read grant the caller holds now, and what it held when the command was
+    /// delivered. A reply fails once they differ.
+    let grant: @MainActor () -> UInt64?
+    let grantAtStart: UInt64?
   }
 
   public let maximumQueued: Int
@@ -187,7 +201,8 @@ public final class ControlDispatcher {
       queue.append(
         Entry(
           applet: handler, command: command, opened: reads.opened, access: reads.access,
-          caller: caller, tab: tab, authority: authority, reply: reply, baseFolder: baseFolder))
+          grant: reads.grant, caller: caller, tab: tab, authority: authority, reply: reply,
+          baseFolder: baseFolder))
       scheduleDrain()
     }
   }
@@ -383,6 +398,7 @@ public final class ControlDispatcher {
     }
 
     let access = entry.access()
+    let grantAtStart = entry.grant()
     var opened: [String: OpenedPath] = [:]
 
     for (name, result) in entry.opened {
@@ -452,7 +468,7 @@ public final class ControlDispatcher {
         return
       }
 
-      hold(reply, for: entry, applet: applet)
+      hold(reply, for: entry, applet: applet, grantAtStart: grantAtStart)
     }
   }
 
@@ -541,16 +557,20 @@ public final class ControlDispatcher {
         "this run holds no read grant. Ask for one with request-read, and wait for the user to "
           + "allow it")
     case .grantEnded:
-      return AppletCommandError(
-        .refused,
-        "this run's read grant ended. It needs a new run to ask for one again")
+      return grantEnded
     }
   }
+
+  /// The error for a command refused, or a reply failed, because the run's read grant ended. It
+  /// reports no effect undone, since a reply that fails here changed nothing.
+  public static let grantEnded = AppletCommandError(
+    .refused, "this run's read grant ended. It needs a new run to ask for one again")
 
   // MARK: Pending replies
 
   private func hold(
-    _ reply: PendingReply, for entry: Entry, applet: any AppletCommandHandling
+    _ reply: PendingReply, for entry: Entry, applet: any AppletCommandHandling,
+    grantAtStart: UInt64?
   ) {
     guard pending.count < maximumPending else {
       let busy = AppletCommandError(
@@ -580,7 +600,7 @@ public final class ControlDispatcher {
 
     pending[id] = PendingEntry(
       applet: applet, reply: reply, authority: entry.authority, answer: entry.reply,
-      caller: caller)
+      caller: caller, grant: entry.grant, grantAtStart: grantAtStart)
 
     let current = entry.caller
 
@@ -597,7 +617,7 @@ public final class ControlDispatcher {
       entry.answer(.failure(error))
 
     case .success(let value):
-      if let refusal = entry.authority() {
+      if let refusal = entry.authority() ?? Self.endedGrant(of: entry) {
         entry.answer(.failure(refusal))
       } else {
         entry.answer(.success(value))
@@ -614,10 +634,19 @@ public final class ControlDispatcher {
 
       if entry.applet == nil {
         entry.reply.cancel(AppletCommandError(.notFound, "the pane closed"))
-      } else if let refusal = entry.authority() {
+      } else if let refusal = entry.authority() ?? Self.endedGrant(of: entry) {
         entry.reply.cancel(refusal)
       }
     }
+  }
+
+  /// The refusal for a reply built under a read grant that has since ended, or nil. A reply
+  /// started with no grant stands whatever the caller is given later, since it carries nothing a
+  /// grant gave it.
+  private static func endedGrant(of entry: PendingEntry) -> AppletCommandError? {
+    guard let started = entry.grantAtStart, entry.grant() != started else { return nil }
+
+    return grantEnded
   }
 
   /// Fails every pending reply with `error`, as when the window closes.
