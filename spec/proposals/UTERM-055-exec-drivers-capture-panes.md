@@ -1,8 +1,8 @@
 # UTERM-055: Exec Drivers Capture Panes
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-29
+**Updated:** 2026-12-03
 
 ## Dependencies
 

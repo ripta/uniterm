@@ -13,9 +13,9 @@ The user approved the work-queue plan on 2026-12-03. The run is `next 3`, which 
 | UTERM-065 M1-M2 | Row review | DONE |
 | UTERM-066 M1 | M1 Package declarations and a verified spawn | DONE |
 | UTERM-066 M1 | Row review | DONE |
-| UTERM-055 M1 | M1 Exec capture frames | IN PROGRESS |
-| UTERM-055 M1 | Row review | QUEUED |
-| Run | Final review and full suites | QUEUED |
+| UTERM-055 M1 | M1 Exec capture frames | DONE |
+| UTERM-055 M1 | Row review | DONE |
+| Run | Final review and full suites | IN PROGRESS |
 
 The run started on branch `agent/petunia`, at the commit "8< --- snip ---". Specs and code live in the same repository, so each specs edit rides its milestone's commit.
 
