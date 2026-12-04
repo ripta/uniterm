@@ -49,7 +49,9 @@ final class ExecDriverChannelTests: XCTestCase {
     _ rest: [String] = [],
     directory: String? = nil, keys: [String] = [], values: [String: String] = [:],
     killGrace: DispatchTimeInterval = .seconds(2), host: ExecDriverChannel.HostHandler? = nil,
-    reads: ExecDriverChannel.PathOpener? = nil, hosting other: (any AppletCommandHandling)? = nil
+    reads: ExecDriverChannel.PathOpener? = nil,
+    currentReads: @escaping @MainActor () -> CommandReads = { .none },
+    hosting other: (any AppletCommandHandling)? = nil
   ) throws -> ExecDriverChannel {
     let declaration = try ExecDeclaration(
       arguments: ExecTestDriver.arguments(mode, type: type, schema: schema, rest),
@@ -62,7 +64,7 @@ final class ExecDriverChannelTests: XCTestCase {
       launch: launch, environment: environment, applet: other ?? applet,
       paneIdentity: Self.paneIdentity, dispatcher: dispatcher, authority: { nil },
       producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
-      killGrace: killGrace, host: host, reads: reads,
+      killGrace: killGrace, host: host, reads: reads, currentReads: currentReads,
       onEnd: { [weak self] end in self?.ended.append(end) })
 
     channels.append(channel)
@@ -1187,6 +1189,31 @@ final class ExecDriverChannelTests: XCTestCase {
     XCTAssertTrue(
       historyTexts.contains("error message: uniterm cannot read that path for you"),
       "\(historyTexts)")
+  }
+
+  /// Catches a command with no path, and an event, that are built with the empty access though the
+  /// window holds a grant for the driver. The channel asks the window's closure each time. A
+  /// command that names no path carries the access it gives, and so does the sink the applet builds
+  /// its events with. A channel that is no longer connected tells nothing.
+  func testACommandWithNoPathAndTheEventSinkCarryTheAccessTheWindowGives() async throws {
+    let scope = try ReadScope(directories: [scratch.resolvingSymlinksInPath().path])
+    let held = ReadAccess(scope: scope)
+    let paths = PathsFixture()
+
+    let channel = try start(
+      "declare", type: PathsFixture.typeID, [#"command:{"name":"seen","arguments":{}}"#],
+      directory: scratch.path,
+      currentReads: { CommandReads(access: { held }) }, hosting: paths)
+
+    await waitUntil("the command is delivered") { paths.accesses.count == 1 }
+
+    XCTAssertEqual(paths.lastAccess, held)
+    XCTAssertEqual(channel.readAccess, held)
+    XCTAssertEqual(paths.events.access, held)
+
+    channel.close()
+
+    XCTAssertEqual(channel.readAccess, .none, "an ended channel told the scope")
   }
 
   /// Catches a revocation the driver is never told of. The frame names the end and why, and the

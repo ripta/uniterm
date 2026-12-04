@@ -57,7 +57,15 @@ final class ExecAttachment {
   var commandsState: DriverCommandsState = .none
 
   /// What the run's one request to have paths read has come to. A new run starts with none.
-  var readState: DriverReadState = .none
+  var readState: DriverReadState = .none {
+    didSet {
+      if case .granted = oldValue, readState != oldValue { readGeneration &+= 1 }
+    }
+  }
+
+  /// Counts the read grants this attachment has held and lost, so a grant's end changes the
+  /// name that `readGrantToken` gives.
+  private(set) var readGeneration: UInt64 = 0
 
   /// The path walks this run has running. A new run starts with its own.
   var walks = DriverWalks()
@@ -373,6 +381,7 @@ extension MainWindowController {
 
         return await driverOpenedPaths(paths, attachment: attachment)
       },
+      currentReads: { [weak attachment] in Self.driverReads(of: attachment) },
       onEnd: { [weak self, weak attachment] end in
         guard let self, let attachment else { return }
 
@@ -434,6 +443,9 @@ extension MainWindowController {
     attachment.browserGrants = []
     attachment.commandsState = .none
     attachment.readState = .none
+
+    // A reply built under the read grant fails with it, whichever path ended the grant.
+    dispatcher.revalidatePending()
 
     guard let pane = attachment.pane else { return }
 
@@ -632,7 +644,9 @@ extension MainWindowController {
 
         let paths = dispatcher.pathArguments(of: submission, for: applet)
 
-        guard !paths.isEmpty, let attachment = execAttachments[pane] else { return send(.none) }
+        guard !paths.isEmpty, let attachment = execAttachments[pane] else {
+          return send(Self.driverReads(of: execAttachments[pane]))
+        }
 
         // The walk reads the disk off the main thread, so the command is submitted when it returns.
         Task { @MainActor [weak self, weak attachment] in
@@ -901,7 +915,8 @@ extension MainWindowController {
   ) {
     do {
       let results = try find(
-        PlaceQuery(query), for: driverFinder(from: pane, as: owner), access: .none)
+        PlaceQuery(query), for: driverFinder(from: pane, as: owner),
+        access: execAttachments[pane]?.readAccess ?? .none)
 
       reply(.success(.object(["results": .array(results.map(\.json))])))
     } catch {

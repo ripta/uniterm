@@ -221,6 +221,15 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   queued fail. A path command sent afterwards is refused as having its grant ended. The driver keeps its own channel. A
   request still waiting leaves the panel, and a request after a revoke is refused. The pane's control badge names the
   scope's directories while the grant stands, and offers Revoke.
+- Every reply and event sent to the driver is built with the access the grant gives it, so each applet redacts for a
+  driver as it does for a controller that holds the same scope. A driver with no grant, a pending request, a denial,
+  or an ended grant gets the empty access, which is what it got before the request existed. A `shown` event from the
+  image viewer carries the image's path, index, and count while the scope holds the image, and only `outside-scope`
+  otherwise. The access is the one the driver holds when the reply or event is built.
+- A reply still pending when the grant ends fails with a `refused` error that says the grant ended. A `wait` on the
+  driver's own image pane that started under the grant is such a reply. The failure reports no effect undone, since a
+  wait changes nothing. The driver keeps its channel, and a later event or reply carries the empty access. A command
+  sent before the grant and delivered after it is built with the access at delivery.
 
 ## The Functions
 

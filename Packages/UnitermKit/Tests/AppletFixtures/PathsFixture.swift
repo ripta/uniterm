@@ -49,6 +49,12 @@ import SourceAccess
     /// The arguments the last command carried, which never hold a path.
     public private(set) var lastArguments: [String: JSONValue] = [:]
 
+    /// The access each command was delivered with, oldest first.
+    public private(set) var accesses: [ReadAccess] = []
+
+    /// The access the last command was delivered with.
+    public var lastAccess: ReadAccess? { accesses.last }
+
     /// The read of images the last command that declares a granted folder was handed, if any.
     public private(set) var imageFolder: ImageFolderGrant?
 
@@ -68,6 +74,7 @@ import SourceAccess
       -> AppletCommandReply
     {
       lastArguments = command.arguments
+      accesses.append(command.access)
       lastCommandHeldGrant = command.imageFolder != nil
 
       switch command.name {

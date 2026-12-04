@@ -55,6 +55,15 @@ extension ExecAttachment {
 
     return ReadAccess(scope: grant.scope, resolvedDirectories: grant.resolved)
   }
+
+  /// Names the grant that `readAccess` stands on, or nil while the run holds none. It changes
+  /// when the grant ends, so a reply built under it can tell. A revoke clears it at once, before the
+  /// state itself leaves `granted`.
+  var readGrantToken: UInt64? {
+    guard readGrant != nil, !revoked else { return nil }
+
+    return readGeneration
+  }
 }
 
 /// What the Pending Requests panel says about a driver's request to have paths read.
@@ -260,16 +269,12 @@ extension MainWindowController {
   func driverOpenedPaths(
     _ paths: [(name: String, path: String)], attachment: ExecAttachment
   ) async -> CommandReads {
-    guard !paths.isEmpty else { return .none }
-
-    let access: @MainActor () -> ReadAccess = { [weak attachment] in
-      attachment?.readAccess ?? .none
-    }
+    guard !paths.isEmpty else { return Self.driverReads(of: attachment) }
 
     func refused(_ error: ScopedOpenError) -> CommandReads {
-      CommandReads(
-        opened: Dictionary(uniqueKeysWithValues: paths.map { ($0.name, .failure(error)) }),
-        access: access)
+      Self.driverReads(
+        of: attachment,
+        opened: Dictionary(uniqueKeysWithValues: paths.map { ($0.name, .failure(error)) }))
     }
 
     guard let grant = attachment.readGrant, !attachment.revoked else {
@@ -288,7 +293,21 @@ extension MainWindowController {
 
     slots.running -= 1
 
-    return CommandReads(opened: opened, access: access)
+    return Self.driverReads(of: attachment, opened: opened)
+  }
+
+  /// What every command to a driver carries, and the one place it is built. The access and the
+  /// grant it stands on are read from the attachment when the dispatcher asks, so a command never
+  /// holds more than the run holds when it is delivered. A command with no attachment carries
+  /// nothing.
+  static func driverReads(
+    of attachment: ExecAttachment?,
+    opened: [String: Result<OpenedPath, ScopedOpenError>] = [:]
+  ) -> CommandReads {
+    CommandReads(
+      opened: opened,
+      access: { [weak attachment] in attachment?.readAccess ?? .none },
+      grant: { [weak attachment] in attachment?.readGrantToken })
   }
 
   // MARK: The badge

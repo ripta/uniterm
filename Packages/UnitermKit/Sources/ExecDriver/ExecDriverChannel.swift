@@ -147,6 +147,7 @@ public final class ExecDriverChannel: AppletEventSink {
   private let killGrace: DispatchTimeInterval
   private let host: HostHandler?
   private let openPaths: PathOpener?
+  private let currentReads: @MainActor () -> CommandReads
   private let paneIdentity: String
   private let places: Places
 
@@ -168,15 +169,21 @@ public final class ExecDriverChannel: AppletEventSink {
   ///
   /// `reads` opens the paths a command to the driver's own pane names. Without it, such a command
   /// is refused, as it is for a driver that holds no read grant.
+  ///
+  /// `currentReads` gives what a command with no path carries, and what the driver's events are
+  /// built with: the access the driver holds, and the grant it stands on. Without it the driver
+  /// holds nothing.
   public init(
     launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
     authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
-    reads: PathOpener? = nil, onEnd: @escaping @MainActor (End) -> Void
+    reads: PathOpener? = nil, currentReads: @escaping @MainActor () -> CommandReads = { .none },
+    onEnd: @escaping @MainActor (End) -> Void
   ) {
     openPaths = reads
+    self.currentReads = currentReads
     self.paneIdentity = paneIdentity
     self.places = places
     self.launch = launch
@@ -322,6 +329,10 @@ public final class ExecDriverChannel: AppletEventSink {
 
     transport?.send(ExecWire.frame(.event(name: name, data: .object(sent))))
   }
+
+  /// The access the driver holds now, which the applet builds each event with. A channel that is
+  /// not connected tells nothing, so a late event carries the empty access too.
+  public var readAccess: ReadAccess { isConnected ? currentReads().access() : .none }
 
   public func outletClosed() {
     end(.closed)
@@ -601,7 +612,7 @@ public final class ExecDriverChannel: AppletEventSink {
     let paths = dispatcher.pathArguments(of: submission, for: applet)
 
     guard !paths.isEmpty, let openPaths else {
-      return submitOwn(submission, to: applet, id: id, tab: tab, reads: .none)
+      return submitOwn(submission, to: applet, id: id, tab: tab, reads: currentReads())
     }
 
     // The walk reads the disk off the main thread, so the command is submitted when it returns.

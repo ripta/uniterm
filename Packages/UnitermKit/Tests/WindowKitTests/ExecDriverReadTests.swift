@@ -94,15 +94,18 @@ final class ExecDriverReadTests: XCTestCase {
     var log: [String] { controller.statusCenter.history.map(\.text) }
   }
 
-  private func startAnchor(_ rest: [String], mode: String = "declare") throws -> Anchor {
+  private func startAnchor(
+    _ rest: [String], mode: String = "declare", type: String = PathsFixture.typeID,
+    applet: @escaping () -> any Applet = { PathsFixture() }
+  ) throws -> Anchor {
     let fixture = try makeFixture()
 
-    fixture.nextApplet = { PathsFixture() }
+    fixture.nextApplet = applet
 
     let controller = try fixture.openWindow()
     let pane = controller.focusedPane
     let declaration = try ExecDeclaration(
-      arguments: ExecTestDriver.arguments(mode, type: PathsFixture.typeID, rest),
+      arguments: ExecTestDriver.arguments(mode, type: type, rest),
       directory: scopePath, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
@@ -625,6 +628,224 @@ final class ExecDriverReadTests: XCTestCase {
     XCTAssertTrue(fixture.windows.permissionRequests.rows.isEmpty)
     XCTAssertNil(controller.execAttachments[pane]?.readGrant)
     XCTAssertFalse(history(controller).contains { $0.hasPrefix("got read") })
+  }
+
+  // MARK: Read access in replies and events
+
+  private var seen: String { #"command:{"name":"seen"}"# }
+
+  private func paths(_ anchor: Anchor) throws -> PathsFixture {
+    try XCTUnwrap(anchor.controller.paneArea.applet(for: anchor.pane) as? PathsFixture)
+  }
+
+  /// Catches a reply or an event built with the empty access while the driver holds a grant, and
+  /// one built with the grant after it ended. Three commands reach the driver's own pane: one before
+  /// the user answers, one under the grant, and one after a revoke. The first and the last are given
+  /// the empty access, and the second the attachment's. The pane's events are built with the same
+  /// access, and the driver keeps its channel.
+  func testAnOwnPaneCommandAndTheEventsCarryTheAccessTheDriverHoldsNow() async throws {
+    let gate = base.appendingPathComponent("later")
+    let anchor = try startAnchor([seen, request([scopePath]), seen, "wait:\(gate.path)", seen])
+    let applet = try paths(anchor)
+
+    await waitUntil("the first command is delivered") { applet.accesses.count == 1 }
+
+    XCTAssertEqual(applet.accesses[0], .none, "a command sent before the answer held a scope")
+    XCTAssertEqual(applet.events.access, .none)
+
+    try await allow(anchor)
+    await waitUntil("the second command is delivered") { applet.accesses.count == 2 }
+
+    let held = anchor.attachment.readAccess
+
+    XCTAssertEqual(applet.accesses[1], held)
+    XCTAssertEqual(held.scope?.directories, [scopePath])
+    XCTAssertEqual(applet.events.access, held)
+
+    anchor.controller.revokeController(anchor.pane)
+
+    XCTAssertEqual(applet.events.access, .none, "an event after the revoke carried the scope")
+
+    try Data().write(to: gate)
+    await waitUntil("the third command is delivered") { applet.accesses.count == 3 }
+
+    XCTAssertEqual(applet.accesses[2], .none)
+    XCTAssertEqual(anchor.attachment.channel?.isConnected, true)
+  }
+
+  /// Catches a driver that never asked, one denied, and one whose request waits being given more
+  /// than the empty access at the own-pane site and on its events. Each is what it got before a
+  /// driver could ask.
+  func testADriverWithNoGrantIsGivenTheEmptyAccess() async throws {
+    let never = try startAnchor([seen])
+    let neverApplet = try paths(never)
+
+    await waitUntil("the command is delivered") { neverApplet.accesses.count == 1 }
+
+    XCTAssertEqual(neverApplet.accesses, [.none])
+    XCTAssertEqual(neverApplet.events.access, .none)
+
+    let denied = try startAnchor([request([scopePath]), seen])
+    let deniedApplet = try paths(denied)
+
+    await waitUntil("the request reaches the panel") { !denied.permissions.rows.isEmpty }
+
+    XCTAssertEqual(deniedApplet.events.access, .none, "a request that waits held a scope")
+
+    denied.permissions.decide(try XCTUnwrap(denied.permissions.rows.first?.id), .deny)
+    await waitUntil("the command after the denial is delivered") {
+      deniedApplet.accesses.count == 1
+    }
+
+    XCTAssertEqual(deniedApplet.accesses, [.none])
+    XCTAssertEqual(deniedApplet.events.access, .none)
+  }
+
+  /// Catches a member command that skips the attachment's access. A command to a pane of the
+  /// driver's group is given the empty access before the user answers and the attachment's after
+  /// it. A revoked driver cannot command a member, so the end of the grant is the own pane's test.
+  func testAMemberCommandCarriesTheAccessTheDriverHoldsNow() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let seenMember =
+      #"{"leaf":1,"applet":"fixture-paths","schema":[0,0],"name":"seen","arguments":{}}"#
+    let ask = #"{"type":"request-read","await":true,"directories":["\#(scopePath)"]}"#
+
+    controller.enableRemoteControl(pane)
+
+    let declaration = try ExecDeclaration(
+      arguments: ExecTestDriver.arguments(
+        "layout", type: SlidesFixture.typeID, [groupLayout(), seenMember, ask, seenMember]),
+      directory: scopePath, environmentKeys: [])
+
+    try controller.declareExecDriver(declaration, for: pane)
+    controller.runExecDriver(pane)
+
+    let launches = fixture.windows.launchAuthority
+
+    launches.decide(try XCTUnwrap(launches.requests.first?.id), .allowOnce)
+
+    await waitUntil("the request waits beside the published layout") {
+      controller.paneIDs.count == 2 && !fixture.windows.permissionRequests.rows.isEmpty
+    }
+
+    let member = try XCTUnwrap(
+      controller.paneArea.applet(for: try XCTUnwrap(controller.paneIDs.last)) as? PathsFixture)
+
+    await waitUntil("the first command is delivered") { member.accesses.count == 1 }
+
+    XCTAssertEqual(member.accesses[0], .none)
+
+    fixture.windows.permissionRequests.decide(
+      try XCTUnwrap(fixture.windows.permissionRequests.rows.first?.id), .allowForSession)
+
+    await waitUntil("the second command is delivered", detail: "\(history(controller))") {
+      member.accesses.count == 2
+    }
+
+    let held = try XCTUnwrap(controller.execAttachments[pane]).readAccess
+
+    XCTAssertEqual(member.accesses[1], held)
+    XCTAssertEqual(held.scope?.directories, [scopePath])
+  }
+
+  /// Catches a scope written through a link that holds no path the pane reports. The directories'
+  /// links resolve once, off the main thread, when the user is asked. A scope given as a link to the
+  /// scope folder carries that real path in the access every reply and event is built with, so a
+  /// path under the real folder is shown to the driver.
+  ///
+  /// This proves the resolved path reaches the access. It does not prove the thread the walk ran
+  /// on, which the code fixes with a detached task.
+  func testAScopeGivenThroughALinkResolvesToItsRealPathInTheAccess() async throws {
+    let link = base.appendingPathComponent("link")
+
+    try FileManager.default.createSymbolicLink(
+      atPath: link.path, withDestinationPath: scopePath)
+
+    let anchor = try startAnchor([request([link.path]), seen])
+    let applet = try paths(anchor)
+
+    try await allow(anchor)
+    await waitUntil("the command is delivered") { applet.accesses.count == 1 }
+
+    let held = try XCTUnwrap(applet.lastAccess)
+
+    let real = try XCTUnwrap(realpath(scopePath, nil).map { String(cString: $0) })
+
+    XCTAssertEqual(held.resolvedDirectories, [link.path: real])
+    XCTAssertEqual(held.scope?.directories, [link.path])
+    XCTAssertTrue(held.mayShow(source: real + "/trip/b.txt"), "a path under the real folder")
+    XCTAssertFalse(held.mayShow(source: base.path + "/outside/s.txt"))
+    XCTAssertEqual(applet.events.access, held)
+  }
+
+  /// Catches a driver whose find is answered with the empty access whatever it holds. The find
+  /// reply redacts a file pane's source, so a driver that holds the scope finds the pane that shows
+  /// a file under it, as a controller with that scope does, and one that does not hold it never
+  /// learns the file.
+  func testAFindReplyIsBuiltWithTheDriversAccess() async throws {
+    let find = #"request:{"type":"find","subject":"panes"}"#
+    let file = scopePath + "/a.txt"
+    let showing: () -> any Applet = {
+      let applet = PathsFixture()
+
+      applet.userFileSource = file
+
+      return applet
+    }
+    let held = try startAnchor([request([scopePath]), find], applet: showing)
+    let unheld = try startAnchor([find], applet: showing)
+
+    try await allow(held)
+
+    await waitUntil("both finds are answered") {
+      held.log.contains { $0.hasPrefix("found:") } && unheld.log.contains { $0.hasPrefix("found:") }
+    }
+
+    let seeing = held.log.first { $0.hasPrefix("found:") } ?? ""
+    let blind = unheld.log.first { $0.hasPrefix("found:") } ?? ""
+
+    XCTAssertTrue(seeing.contains(#""title":"Paths fixture""#), seeing)
+    XCTAssertTrue(blind.contains(#""title":"""#), blind)
+    XCTAssertFalse(blind.contains("Paths fixture"), blind)
+  }
+
+  /// Catches a wait that answers after the grant it started under ended, in a real driver's own
+  /// pane. A `wait-for-notes` sent under the grant waits in the dispatcher. A revoke fails it with
+  /// the grant-ended error, the applet drops it, and the driver keeps its channel. A note set
+  /// later answers only itself, so the wait is never answered with its result.
+  func testAWaitStartedUnderTheGrantFailsAfterARevokeAndTheChannelStays() async throws {
+    let gate = base.appendingPathComponent("later")
+    let wait = #"command:{"name":"wait-for-notes","arguments":{"contains":"go"}}"#
+    let set = #"command:{"name":"set-notes","arguments":{"text":"go"}}"#
+    let anchor = try startAnchor(
+      [request([scopePath]), wait, "wait:\(gate.path)", set], type: NotesFixture.typeID,
+      applet: { NotesFixture() })
+    let notes = try XCTUnwrap(
+      anchor.controller.paneArea.applet(for: anchor.pane) as? NotesFixture)
+
+    try await allow(anchor)
+    await waitUntil("the wait is held") { notes.waitingCount == 1 }
+
+    anchor.controller.revokeController(anchor.pane)
+
+    XCTAssertEqual(notes.cancelledWaits, 1)
+    XCTAssertEqual(notes.waitingCount, 0)
+    XCTAssertEqual(anchor.attachment.channel?.isConnected, true)
+
+    try Data().write(to: gate)
+    await waitUntil("the wait fails", detail: "\(anchor.log)") { !messages(anchor).isEmpty }
+
+    XCTAssertTrue(messages(anchor)[0].contains("grant ended"), "\(messages(anchor))")
+
+    await waitUntil("the later note is answered") { notes.text == "go" }
+    await waitUntil("the driver hears that answer", detail: "\(anchor.log)") {
+      anchor.log.filter { $0 == "got reply" }.count == 2
+    }
+
+    XCTAssertEqual(messages(anchor).count, 1, "a second failure reached the driver")
+    XCTAssertEqual(anchor.log.filter { $0 == "got error refused" }.count, 1)
   }
 
   /// Catches a badge that lists past its bound. A grant of eleven directories names eight and
