@@ -8,10 +8,10 @@ The user approved the work-queue plan on 2026-12-03. The run is `next 3`, which 
 
 | Row | Milestone | Status |
 | --- | --- | --- |
-| UTERM-065 M1-M2 | M1 The driver read grant | IN PROGRESS |
-| UTERM-065 M1-M2 | M2 Driver read access in replies and events | QUEUED |
-| UTERM-065 M1-M2 | Row review | QUEUED |
-| UTERM-066 M1 | M1 Package declarations and a verified spawn | QUEUED |
+| UTERM-065 M1-M2 | M1 The driver read grant | DONE |
+| UTERM-065 M1-M2 | M2 Driver read access in replies and events | DONE |
+| UTERM-065 M1-M2 | Row review | DONE |
+| UTERM-066 M1 | M1 Package declarations and a verified spawn | IN PROGRESS |
 | UTERM-066 M1 | Row review | QUEUED |
 | UTERM-055 M1 | M1 Exec capture frames | QUEUED |
 | UTERM-055 M1 | Row review | QUEUED |

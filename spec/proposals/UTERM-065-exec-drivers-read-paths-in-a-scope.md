@@ -1,8 +1,8 @@
 # UTERM-065: Exec Drivers Read Paths in a Scope
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-26
+**Updated:** 2026-12-03
 
 ## Dependencies
 
