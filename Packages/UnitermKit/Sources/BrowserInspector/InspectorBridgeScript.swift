@@ -362,12 +362,12 @@ enum InspectorBridgeScript {
         held.items.forEach(function (text) { tapTarget(targetId, text); });
       }
 
-      function tapWorker(params) {
+      function tapWorker(params, targetId) {
         if (!params || typeof params.workerId !== "string" || typeof params.message !== "string") { return; }
         if (rawWorkerMessage(params)) { return true; }
         var head = params.message.slice(0, 64);
         if (/^\{"(result|error)"/.test(head) && ctlSettleReply(params.message)) { return true; }
-        if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(head)) { return dbgWorkerEvent(params, head); }
+        if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(head)) { return dbgWorkerEvent(params, head, targetId); }
         if (/^\{"method":"Console\.messageRepeatCountUpdated"/.test(head)) { countDrop("console", "repeat"); return; }
         var network = /^\{"method":"Network\./.test(head);
         if (!network && !/^\{"method":"Console\.messageAdded"/.test(head)) { return; }
@@ -385,6 +385,18 @@ enum InspectorBridgeScript {
         }
         var inner = JSON.parse(params.message);
         forwardEvent("console", "Console.messageAdded", inner.params, params.workerId, undefined, params.message.length);
+      }
+
+      // A worker's message from a target the bridge has not validated yet. Only the bridge's own
+      // replies and a worker's debugger events are taken. A pause the frontend saw would leave the
+      // worker stopped, since only the bridge resumes it.
+      function tapEarlyWorker(targetId, innerText) {
+        var params = JSON.parse(innerText).params;
+        if (!params || typeof params.workerId !== "string" || typeof params.message !== "string") { return false; }
+        var head = params.message.slice(0, 64);
+        if (/^\{"(result|error)"/.test(head) && ctlSettleReply(params.message)) { return true; }
+        if (/^\{"method":"Debugger\.(paused|resumed|breakpointResolved)"/.test(head)) { return dbgWorkerEvent(params, head, targetId); }
+        return false;
       }
 
       function trackWorker(params, live) {
@@ -942,15 +954,18 @@ enum InspectorBridgeScript {
 
       // A dedicated worker's pause arrives wrapped. A controller never debugs a worker, so every
       // such pause resumes, whether or not the worker is tracked.
-      function dbgWorkerEvent(params, head) {
-        if (/^\{"method":"Debugger\.paused"/.test(head) && B.validated !== null
+      // A worker's pause is never the controller's, so it is resumed on the target it came from,
+      // validated or not.
+      function dbgWorkerEvent(params, head, targetId) {
+        if (/^\{"method":"Debugger\.paused"/.test(head)
           && params.workerId.length > 0 && params.workerId.length <= CONFIG.maxWorkerId) {
           var seq = nextCtlSeq();
           if (seq === 0) { countDrop("control", "ids-exhausted"); return true; }
           var commandId = CONFIG.ctlIdBase + seq;
           B.ctl.callbacks[commandId] = { done: function () { }, outer: 0 };
           var inner = JSON.stringify({ id: commandId, method: "Debugger.resume", params: {} });
-          ctlSend("Worker.sendMessageToWorker", { workerId: params.workerId, message: inner }, function () { });
+          ctlSend("Worker.sendMessageToWorker", { workerId: params.workerId, message: inner }, function () { }, false,
+            targetId);
           countDrop("control", "foreign-pause");
         }
         return true;
@@ -1981,6 +1996,7 @@ enum InspectorBridgeScript {
         if (/^\{"method":"ScriptProfiler\./.test(early)) { return profEvent(targetId, innerText, early); }
         if (targetId !== B.validated) {
           if (ctlSettleReply(innerText)) { return true; }
+          if (/^\{"method":"Worker\.dispatchMessageFromWorker"/.test(early) && tapEarlyWorker(targetId, innerText)) { return true; }
           if (targetId === B.incoming) { hold(targetId, innerText); } else { B.dropped++; }
           return false;
         }
@@ -2005,7 +2021,7 @@ enum InspectorBridgeScript {
         if (isOurs(message.id)) { finish(message.id, message); return false; }
         if (message.method === "Worker.workerCreated") { trackWorker(message.params, true); return false; }
         if (message.method === "Worker.workerTerminated") { trackWorker(message.params, false); return false; }
-        if (message.method === "Worker.dispatchMessageFromWorker") { return tapWorker(message.params) === true; }
+        if (message.method === "Worker.dispatchMessageFromWorker") { return tapWorker(message.params, targetId) === true; }
         if (message.method === "Console.messageRepeatCountUpdated") { countDrop("console", "repeat"); return false; }
         if (message.method === "Network.requestIntercepted" || message.method === "Network.responseIntercepted") {
           return ctlIntercept(message.method, message.params);

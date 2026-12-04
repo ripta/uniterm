@@ -50,6 +50,16 @@ final class DebuggerTests: XCTestCase {
         headers: [("Content-Type", "text/javascript")],
         body: Data("setInterval(function () { debugger; }, 20);".utf8))
 
+    case "/w-at-once.js":
+      return .init(
+        headers: [("Content-Type", "text/javascript")],
+        body: Data("setInterval(function () { debugger; }, 1);".utf8))
+
+    case "/worker-at-once":
+      return .html(
+        "<html><body><script>var count = 0; setInterval(function () { count++; }, 50); var w = new Worker(\"/w-at-once.js\");</script></body></html>"
+      )
+
     case "/worker":
       return .html(
         "<html><body><script>var count = 0; setInterval(function () { count++; }, 50); var w = new Worker(\"/w.js\");</script></body></html>"
@@ -517,6 +527,30 @@ final class DebuggerTests: XCTestCase {
     XCTAssertEqual(heard.pauses.count, pauses, "a later debugger statement paused the controller")
 
     await control.stop()
+  }
+
+  /// Catches a worker pause that lands before the bridge validates its target. The bridge resumed a
+  /// worker's pause only once the target was validated, so an earlier one stayed paused, and the
+  /// count stopped. A worker that pauses every millisecond pauses before validation on nearly every
+  /// connect. Each of four connects must keep counting resumed pauses.
+  func testAWorkerThatPausesBeforeValidationIsResumed() async throws {
+    let server = try await FixtureServer.start(handler: pages)
+
+    defer { server.stop() }
+
+    for attempt in 0..<4 {
+      let fixture = await page(server, "/worker-at-once")
+      let heard = Heard()
+      let control = try await start(fixture, heard)
+
+      try control.enable()
+
+      await expectUntil(
+        { heard.foreign >= 5 }, "connect \(attempt): worker pauses stopped: \(heard.notices)")
+      XCTAssertTrue(heard.pauses.isEmpty, "connect \(attempt)")
+
+      await control.stop()
+    }
   }
 
   /// Catches a dedicated worker that pauses on a `debugger` statement in a loop and stays paused, and
