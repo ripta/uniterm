@@ -95,3 +95,26 @@ Fixed:
 11. `askDriver` joined the isolation test's forbidden names for script paths.
 
 ADR impact found no conflict, deviation, or supersession. It found the change consistent with ADR-08, 11, 13, 14, and 16. Two candidates were weighed and do not clear the ADR bar: an exec-owned `reason` namespace, and `ended` as a reason shared across transports. Both stay in the proposal. Revisit them when the exec wire is declared stable, or when a third transport adopts `reason`.
+
+## Row review (UTERM-055 M1)
+
+### Commits
+
+- "Drop the capture's unused scale and replace sleeps with barriers in capture tests"
+- "Mark UTERM-055 implemented and move its row to history"
+
+The row review found no blocking issue. It confirmed that the `scale` change leaves every shipped applet's reply unchanged. Each one already passes the window's backing scale. The browser's full-page clamp keeps its density.
+
+It confirmed that the new tests are not vacuous, and it found no security problem. `proposals.py freeze --row-commit` reports no UTERM-055 hunk.
+
+Fixed:
+
+1. The capture finish took a `scale` parameter it no longer used. The parameter is gone.
+2. Nothing pinned a script capture's reply `scale` to the image's density. `ProgramCaptureTests.testTheReplysScaleIsTheDensityTheImageRecords` now does. It reads the density from the PNG's pHYs bytes.
+3. The docs said only a *pane* capture is refused with `outside-read-scope`. Content captures are refused too. The `ended`/`denied` bullet was rewrapped.
+4. Two proposal bullets were rewrapped and split, with no word changes.
+5. Four "nothing was sent" proofs in `ExecDriverCaptureTests` used real sleeps. Each now waits for a later request's answer as a barrier.
+
+Checks: `make fmt-check`, `make lint`, and `make check` pass. `make test-package-select` passes on ExecDriverCaptureTests, ProgramCaptureTests, ScreenshotNamingTests, ExecCaptureFramesTests, BrowserDriverTests, ExecResultHoldTests, and ExecPaneTests. `proposals.py check` reports only the row finish.
+
+No UI test changed in this round.

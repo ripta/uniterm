@@ -25,6 +25,9 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
   var mode = Mode.immediate
   var failure: CaptureReason?
   var clamped = false
+
+  /// The density of the image it makes, when it is not the request's.
+  var imageScale: CGFloat?
   var userFileSource: String?
 
   /// True for an applet that draws any tab it has, as the terminal does. A viewer that draws only
@@ -102,7 +105,7 @@ final class ProgramCapturingApplet: FakeApplet, PaneCapturing, UserFileSourcing 
         bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
     }
 
-    return CapturedImage(image: image, scale: request.scale, isClamped: clamped)
+    return CapturedImage(image: image, scale: imageScale ?? request.scale, isClamped: clamped)
   }
 }
 
@@ -626,6 +629,34 @@ final class ProgramCaptureTests: XCTestCase {
     let fields = try await capture()
 
     XCTAssertEqual(fields["clamped"], .bool(true))
+  }
+
+  /// Catches a script reply whose `scale` is the window's, not the image's. The applet makes an
+  /// image at a density the window does not have. The reply's `scale` must equal the density the
+  /// PNG's own pHYs chunk records, which the test reads from the bytes.
+  func testTheReplysScaleIsTheDensityTheImageRecords() async throws {
+    let window = try XCTUnwrap(controller.window?.backingScaleFactor)
+    let own: CGFloat = window == 3 ? 2 : 3
+
+    applet.imageScale = own
+
+    let fields = try await capture()
+    let handle = try handle(fields)
+
+    guard
+      case .record(let chunk) = try fixture.scripting.readCapture(
+        handle: handle, offset: 0, caller: fixture.caller),
+      case .bytes(let data)? = chunk["data"]
+    else { return XCTFail("no bytes") }
+
+    let info = try XCTUnwrap(PNGInfo(data), "the first chunk holds the PNG's header chunks")
+    let recorded = Double(try XCTUnwrap(info.pixelsPerMeter)) * 0.0254 / 72
+
+    guard case .number(let scale)? = fields["scale"] else { return XCTFail("no scale") }
+
+    XCTAssertEqual(scale, recorded, accuracy: 0.01)
+    XCTAssertEqual(scale, Double(own), accuracy: 0.01)
+    XCTAssertNotEqual(scale, Double(window), "the reply took the window's scale")
   }
 
   /// Catches a completed result nobody read that outlives its pane or its run. Pane close frees it,
