@@ -901,6 +901,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   to move without reaching an end. The test launches the app twice, so it gets the suite's 120-second ceiling, as
   `MessageHistoryUITests` does. The local failures above are a separate symptom, and this fix does not address them.
 
+- Seen again: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no image or data viewer code.
+- Evidence: `ImageViewerUITests.swift:651` failed with "XCTUnwrap failed ... no visible row".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
 - Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
@@ -1151,6 +1155,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   `FileOpenUITests.swift:264`, "the rmdir never ran", and the runner restarted after the test timed out. No uniterm
   crash report appeared.
 - Checked: the change under test touches no menu and no shell input. Both passed alone on the same tree.
+- Seen again: 2026-12-04, the Open With test, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no file-open or menu code.
+- Evidence: `FileOpenUITests.swift:615` failed with "clearing the pick did not route the file to the map".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
 - Status: unresolved.
 
 ### `ProcessReaperTests.testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper`
@@ -1266,6 +1273,23 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
   keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
   the app. A window from a system framework names that framework, which says what showed it.
+
+### `BrowserPageUITests.testReturnOnAFocusedLinkToAnotherAppIsRefusedWithANotice`
+
+- Seen: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no browser or status bar code.
+- Evidence: `BrowserPageUITests.swift:199` failed with "the status bar never showed the refusal". uniterm was
+  frontmost, and no element had keyboard focus.
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing. The kept log
+  for the full run is `.build/DerivedData-test/ui-test-kept-log.txt.gz`, and it was not read.
+- Status: unresolved.
+
+### `CommandPaletteUITests.testATabThatClosesWhileThePaletteShowsKeepsItsRowUntilTheQueryChanges`
+
+- Seen: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no palette or tab code.
+- Evidence: `CommandPaletteUITests.swift:394` failed with "the closed tab's row left the open palette".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing. The entry for
+  `testATabThatClosesWhileThePaletteShowsDisappearsFromTheList` covers a sibling test of the same feature.
+- Status: unresolved.
 
 ## Fixed
 
