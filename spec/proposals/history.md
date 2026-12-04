@@ -70,3 +70,4 @@
 | UTERM-028 M1 | UTERM-024, UTERM-063 M2 | Exec drivers gain UTERM-024's commands, keys, and events. Its frames land in place at version 0, after UTERM-063 M2's strict decoders |
 | UTERM-065 M1-M2 | UTERM-063 M2 | Its read frames land in place at version 0, after UTERM-063 M2's strict decoders. Placed after UTERM-028 M1, the other driver frame work, now in history |
 | UTERM-066 M1 | UTERM-063 | Split from M2-M3: the package declaration lands in place at version 0, after UTERM-063's reset. Placed beside UTERM-065, the other driver work |
+| UTERM-055 M1 | UTERM-028 M1, UTERM-054 M5, UTERM-019 M3 | Needs UTERM-028 M1's driver grant and queued-frame drop, and UTERM-054's capture. Its frames land in place at version 0, after UTERM-063 M2, as UTERM-028 M1's did. UTERM-019 M3 gains the check for the `data` and `offset` keys, and builds the read hold M1 reuses. UTERM-054 M5 builds the read-scope rule for `20261122-capture-bypasses-image-viewer-read-scope` |
