@@ -279,6 +279,88 @@ version is still 0, and the app's hello is the same one it always sent. A driver
   wait changes nothing. The driver keeps its channel, and a later event or reply carries the empty access. A command
   sent before the grant and delivered after it is built with the access at delivery.
 
+### Driver captures
+
+A driver captures a pane or one of its tabs as a PNG, and reads the image back in chunks. The user allows the power for
+the run. The exec protocol version is still 0, and the app's hello is the same one it always sent. A driver that sends
+no capture frame runs as before. A uniterm built before these frames refuses a `capture` by name, and takes no other
+action.
+
+- `{"type":"capture","id":3,"pane":"p:...","of":"content","tab":"t:..."}` captures. `pane` is the identity the hello
+  and a find return, and it is required. The driver's own pane is the one its hello named, and the other targets are
+  remote-controlled members of groups the run owns. `of` is `content`, `pane`, or `full-page`. A `content` or
+  `full-page` capture names a tab in `tab`, the string a find returns. A `pane` capture names the pane and no tab.
+  A frame with no `pane` is refused by name and ends the driver, as a `command` with no `pane-id` is. A `pane` capture
+  that names a tab, and a `content` or `full-page` capture that names none, are answered with `bad-argument`. A
+  capture never selects a tab.
+- The reply is held until the PNG is ready, and matches the request by `id`, like any reply. It is
+  `{"handle":"h1","size":1234,"clamped":false,"scale":2}`. `handle` is a string. `size` is the PNG's bytes. `scale` is
+  the image's pixels per point after any clamp, which is the density the PNG records. `clamped` says the image holds
+  less than the target, so `clamped` with `scale` tells a cropped image from a scaled one. The time bound starts when
+  the capture starts, not when the user is asked. A driver cannot cancel its own pending capture. The user's cancel
+  and the time bound end it. A second capture of a pane that has one pending is refused with `busy`.
+- `{"type":"read-result","id":4,"handle":"h1","offset":0}` reads a chunk. `offset` counts raw bytes. The reply is
+  `{"data":"...","offset":0}`. `data` is the chunk's bytes as base64, and `offset` echoes the read, since replies
+  arrive in any order. A chunk holds at most 512 KiB of raw bytes, which fits a 1 MiB frame after base64. It may hold
+  fewer. A driver advances by the length of the bytes it decoded, and has read the image when the offset plus that
+  length reaches `size`. A read does not free the handle, so a chunk may be read again.
+- `{"type":"discard","id":5,"handle":"h1"}` frees a handle, and answers `{}`. A driver discards a handle it no longer
+  needs. The run's end, a revoke, and the target pane's close free the rest.
+- A handle belongs to the run's attachment. A read or a discard of another driver's handle, of one that is unknown,
+  and of one already freed, answers the same `not-found`. A handle freed by the target pane's close answers that way
+  too. A tab holds 16 handles, and a run keeps at most 32 MiB of results together with the browser's.
+- The panel row for a capture offers Allow Once and Allow for This Run, names the pane and what the capture shows, and
+  says a capture reads whatever the pane shows. The power covers the driver's own pane and the remote-controlled members
+  of its groups alike. Allow Once covers one capture, and its handle reads after the capture finishes. A pane capture
+  of a pane that shows a file the driver's read scope does not hold is refused with `outside-read-scope`. A
+  verified package that did not declare `pane-capture` is refused with `refused`, and the user is never asked.
+- A revoke ends the power and fails every pending capture, including one of the driver's own pane. It also ends every
+  handle. The driver keeps its own applet commands and events. A capture of the driver's own pane after a revoke is
+  refused. The run's end and the pane's close end the same things. A capture of the driver's own pane does not fail when
+  the user changes the pane's mode. A capture of a member does fail when the member loses remote control, leaves the
+  run's groups, or changes owner.
+
+The error object of any reply may carry a `reason` beside `code` and `message`. A reason appears only for the reasons
+in the table below. A refusal for a bad argument, a missing place or pane, `busy`, an undeclared power, or a failed
+`read-result` carries a `code` and a `message` alone. Each reason rides one fixed `code`:
+
+| Reason | Code |
+| --- | --- |
+| `unselected-tab` | `refused` |
+| `pane-hidden` | `refused` |
+| `window-minimized` | `refused` |
+| `no-content` | `failed` |
+| `too-large` | `failed` |
+| `render-failed` | `failed` |
+| `unsupported-content` | `refused` |
+| `timed-out` | `failed` |
+| `cancelled` | `failed` |
+| `page-blocked` | `failed` |
+| `tiles-unavailable` | `failed` |
+| `outside-tab-scope` | `refused` |
+| `unknown-tab` | `not-found` |
+| `outside-read-scope` | `refused` |
+| `ended` | `refused` |
+| `denied` | `refused` |
+
+- A driver acts on the `code`. A newer uniterm may send a reason this table does not have, since the capture reasons
+  only grow. A driver that does not know one treats it as its code does. A `no-content` on a tab that is still loading
+  is retryable, so a driver may send the capture again after a short wait. Every error on a `capture` frame means nothing
+  was captured.
+- `ended` says the run's authority ended while the capture or a read waited: the user revoked the driver, the run or
+  the pane ended, or the target left the run's groups. `denied` says the user answered Deny, or denied the power earlier in the run. The driver's
+  next capture is refused the same way until the user chooses Ask Again in Window > Pending Requests. A refusal for a verified package's undeclared power, a full-page capture of a pane
+  that is not a browser (`unsupported-content`), and a tab the pane does not have (`unknown-tab`) never reach the user.
+- A read of a held result runs when the app's outbound queue has room, so a driver that sends every read of an image
+  before it reads its stdin gets every chunk and is not ended. The same hold covers a browser's `read-result` commands,
+  and the two share one count. The app promises a floor on the reads it holds, never an exact count, and never
+  publishes the room it waits for. A read past the count is refused with `busy`. A `busy` on a `read-result` leaves the
+  handle readable, so the same read is safe to send again once the driver has read its replies.
+- A revoke drops the chunk replies the app queued and has not yet written, and writes an `error` for each one's `id` in
+  its place, with the reason `ended`. A reply the writer already took is written whole, once. A `read-result` error after
+  a revoke therefore means the chunks the driver already has are partial. Other queued replies and events keep their
+  place.
+
 ## The Functions
 
 | Function             | Takes                                 | Answers                                          |

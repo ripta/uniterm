@@ -275,9 +275,14 @@ public struct AppletCommandError: Error, Sendable, Equatable {
   public let code: Code
   public let message: String
 
-  public init(_ code: Code, _ message: String) {
+  /// A finer name for why, for a caller that acts on more than the code. Only a few failures carry
+  /// one, such as a capture's. The exec wire sends it beside the code.
+  public let reason: String?
+
+  public init(_ code: Code, _ message: String, reason: String? = nil) {
     self.code = code
     self.message = message
+    self.reason = reason
   }
 }
 

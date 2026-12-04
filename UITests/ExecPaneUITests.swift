@@ -21,9 +21,11 @@ final class ExecPaneUITests: UnitermUITestCase {
     #"{"name":"set-deck","arguments":{"titles":["Intro","Results","Close"]}}"#
 
   /// Plants one window whose only pane is a slides fixture with a driver declared in `mode`.
-  private func plantExecPane(mode: String, keys: [String], rest: [String]? = nil) throws {
+  private func plantExecPane(
+    mode: String, keys: [String], rest: [String]? = nil, access: String = "disconnected"
+  ) throws {
     let control: [String: Any] = [
-      "access": "disconnected", "driver": "exec",
+      "access": access, "driver": "exec",
       "exec": [
         "argv": [
           "/usr/bin/perl", Self.driverScript, mode, "fixture-slides", "0",
@@ -472,6 +474,150 @@ final class ExecPaneUITests: UnitermUITestCase {
         + ". The rows were: " + values.joined(separator: " | "))
   }
 
+  /// Catches a driver's full-page capture of a tab its layout opened that never reaches the panel,
+  /// whose row hides what a capture reads, and whose PNG is not the image the reply describes. A
+  /// real web view stands behind the browser member, which the package tests cannot make. The driver
+  /// opens a browser pane on a 3000 point page from a loopback server, asks to capture its full page,
+  /// and the user allows the navigation and the capture for the run.
+  /// It then reads the PNG back chunk by chunk, and the history shows the joined bytes are a PNG of
+  /// the reported size, with the density the PNG's own pHYs chunk records equal to the reply's scale.
+  ///
+  /// The image must be taller than the window, which only a full-page capture gives. The driver
+  /// sends the capture again while the page has nothing to show yet. A clamped capture's scale is
+  /// proven by a package test, which clamps through a fixture.
+  ///
+  /// Attaches `driver-capture-panel` and `driver-capture-history`.
+  func testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG() throws {
+    // The fixture server starts from a terminal pane, and it outlives the app. So the app runs once
+    // with its default terminal to start the server, quits, and comes back with the planted layout.
+    let first = launchApp()
+
+    _ = waitForTerminal(in: first)
+
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    try server.write(
+      page: "tall.html",
+      "<!doctype html><title>Tall</title><body style=\"margin:0\">"
+        + "<div style=\"height:3000px;background:linear-gradient(red,blue)\">tall</div></body>")
+
+    let port = try server.start(in: self, app: first, lifetime: 900)
+
+    first.terminate()
+
+    let layout =
+      #"{"split":"row","children":[{"pane-id":"@own"},"#
+      + #"{"open":"browser","control":"remote-controlled","url":"http://127.0.0.1:\#(port)/tall.html"}]}"#
+
+    try plantExecPane(mode: "layout-capture", keys: [], rest: [layout], access: "remote-controlled")
+
+    let app = launchWithFixtures()
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+
+    // A restored pane comes back disconnected, whatever its saved mode, so the layout the driver
+    // sends is refused until the user enables remote control.
+    enableRemoteControl(pane: 1, in: app)
+    act("click Run", app) { run.click() }
+    approveOnce(in: app, value: nil)
+
+    // The layout's url asks for the browser navigation power, and then the capture asks for its
+    // own. Each row is answered in turn from the panel, which stays open.
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+    let detail = panel.staticTexts["pending-requests-detail"]
+    var sawCapture = false
+
+    for _ in 0..<3 where !sawCapture {
+      if !row.appears(timeout: 30) {
+        act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+        keepHistory(of: window, named: "driver-capture-missing-row-history")
+        XCTFail("a request never reached the panel")
+
+        return
+      }
+
+      act("select the request", app) { row.click() }
+
+      let text = (detail.value as? String) ?? ""
+
+      if text.contains("the full page of a tab") {
+        sawCapture = true
+
+        XCTAssertTrue(
+          text.contains("reads whatever the pane shows"),
+          "the panel did not say a capture reads whatever the pane shows")
+        XCTAssertTrue(panel.buttons["pending-requests-allow-once"].exists)
+        keepScreenshot(of: panel, named: "driver-capture-panel")
+      }
+
+      act("click Allow for This Run", app) {
+        panel.buttons["pending-requests-allow-session"].click()
+      }
+    }
+
+    XCTAssertTrue(sawCapture, "the capture's own row never reached the panel")
+    act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+
+    act("open the history", app) { window.groups["status-bar"].click() }
+
+    let rows = window.staticTexts.matching(identifier: "history-row")
+
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "the history never opened")
+
+    let deadline = Date().addingTimeInterval(60)
+    var values: [String] = []
+
+    while Date() < deadline {
+      values = rows.allElementsBoundByIndex.map { ($0.value as? String) ?? "(no value)" }
+
+      if values.contains(where: { $0.contains("after discard done") }) { break }
+
+      Thread.sleep(forTimeInterval: 0.25)
+    }
+
+    keepElementScreenshot(window, named: "driver-capture-history")
+    keepHistory(of: window, named: "driver-capture-history-text")
+
+    let joined = values.first { $0.contains("joined ") }
+    let result = values.first { $0.contains("capture result: ") }
+    let density = values.first { $0.contains("png density: ") }
+
+    XCTAssertTrue(joined?.hasSuffix("png ok") == true, "the PNG did not join: \(values)")
+
+    let height = values.first { $0.contains("png size: ") }.flatMap { text -> Int? in
+      guard let size = text.components(separatedBy: "png size: ").last else { return nil }
+
+      return size.components(separatedBy: "x").last.flatMap { Int($0) }
+    }
+
+    XCTAssertGreaterThan(
+      height ?? 0, Int(window.frame.height),
+      "a full-page image should be taller than the window: \(String(describing: height))")
+    XCTAssertTrue(
+      server.requests("GET /tall.html").count >= 1, "the page was never fetched from the server")
+
+    let scale = result.flatMap { text -> Double? in
+      guard let range = text.range(of: #""scale":"#) else { return nil }
+
+      return Double(text[range.upperBound...].prefix { "0123456789.".contains($0) })
+    }
+    let recorded = density.flatMap {
+      Double($0.components(separatedBy: "png density: ").last ?? "")
+    }
+
+    XCTAssertNotNil(scale, "the reply carried no scale: \(String(describing: result))")
+    XCTAssertNotNil(recorded, "the PNG recorded no density: \(String(describing: density))")
+    XCTAssertEqual(scale ?? -1, recorded ?? -2, accuracy: 0.01)
+    XCTAssertTrue(
+      values.contains { $0.contains("got error not-found") },
+      "a read after the discard did not answer not-found: \(values)")
+  }
+
   /// What each interaction found: the app's state before and after it, and how long it took. A
   /// failure carries the trail, so a click that did not land says whether uniterm was frontmost
   /// and whether the app stayed busy after it.
@@ -496,6 +642,24 @@ final class ExecPaneUITests: UnitermUITestCase {
     var described = issue
     described.compactDescription += ". Trail: " + trail.joined(separator: "; ")
     super.record(described)
+  }
+
+  /// Attaches the history's rows as text, so a failure shows the driver's frames. It opens the
+  /// history from the status bar when it is not open.
+  private func keepHistory(of window: XCUIElement, named name: String) {
+    let rows = window.staticTexts.matching(identifier: "history-row")
+
+    if !rows.firstMatch.exists { window.groups["status-bar"].click() }
+
+    _ = rows.firstMatch.appears(timeout: 5)
+
+    let text = rows.allElementsBoundByIndex.map { ($0.value as? String) ?? "(no value)" }
+      .joined(separator: "\n")
+    let attachment = XCTAttachment(string: text.isEmpty ? "(the history had no rows)" : text)
+
+    attachment.name = name
+    attachment.lifetime = .keepAlways
+    add(attachment)
   }
 
   /// Keeps a screenshot of uniterm's own element, never of the screen.

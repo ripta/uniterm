@@ -191,6 +191,17 @@ public enum ExecDriverMessage: Sendable, Equatable {
   /// long after.
   case requestRead(id: JSONValue, directories: JSONValue)
 
+  /// A capture of a pane or one of its tabs. The pane is an identity, the driver's own or a member
+  /// of a group it owns. Only a content or full-page capture names a tab, and only a pane capture
+  /// names none. The reply is held until the PNG is ready, and carries a handle for it.
+  case capture(id: JSONValue, pane: String, of: ExecCaptureTarget, tab: String?)
+
+  /// A read of one chunk of a kept capture, from a byte offset.
+  case readResult(id: JSONValue, handle: String, offset: Int)
+
+  /// Frees a kept capture.
+  case discard(id: JSONValue, handle: String)
+
   /// The driver refuses the app, such as for an app hello it does not support. The text is shown.
   case refusal(String)
 }
@@ -245,7 +256,10 @@ public enum ExecAppMessage: Sendable, Equatable {
     protocolVersion: Int, appletType: String, schemaVersion: AppletSchemaVersion, paneID: String)
   case event(name: String, data: JSONValue)
   case reply(id: JSONValue, result: JSONValue)
-  case error(id: JSONValue?, code: String, message: String)
+
+  /// `reason` is a finer name than the code, which only a few failures carry. A driver that does
+  /// not know a reason acts on the code.
+  case error(id: JSONValue?, code: String, message: String, reason: String? = nil)
 
   /// The user invoked one of the driver's commands. The pane is the identity of the pane whose
   /// content had the keyboard, as the hello and every answer name a pane.
@@ -298,11 +312,12 @@ public enum ExecWire {
     case .reply(let id, let result):
       object = ["type": .string("reply"), "id": id, "result": result]
 
-    case .error(let id, let code, let text):
-      object = [
-        "type": .string("error"), "id": id ?? .null,
-        "error": .object(["code": .string(code), "message": .string(text)]),
-      ]
+    case .error(let id, let code, let text, let reason):
+      var error: [String: JSONValue] = ["code": .string(code), "message": .string(text)]
+
+      if let reason { error["reason"] = .string(reason) }
+
+      object = ["type": .string("error"), "id": id ?? .null, "error": .object(error)]
 
     case .invocation(let command, let pane, let input):
       let kind: JSONValue
@@ -457,6 +472,42 @@ public enum ExecWire {
       return .requestRead(
         id: try requestID(fields["id"]), directories: fields["directories"] ?? .null)
 
+    case "capture":
+      try refuseUnknownKeys(of: fields, in: "capture", known: ["id", "pane", "of", "tab"], retired)
+
+      let id = try requestID(fields["id"])
+
+      guard let target = fields["pane"] else {
+        throw .unrecognized(
+          "a \"capture\" message that names no pane, which this uniterm refuses. Name the pane "
+            + "with pane, the identity the app's hello and a find carry")
+      }
+
+      guard case .string(let text)? = fields["of"], let of = ExecCaptureTarget(rawValue: text)
+      else { throw .malformed("its of is not content, pane, or full-page") }
+
+      var tab: String?
+
+      if let named = fields["tab"] { tab = try identity(named, "tab") }
+
+      return .capture(id: id, pane: try identity(target, "pane"), of: of, tab: tab)
+
+    case "read-result":
+      try refuseUnknownKeys(
+        of: fields, in: "read-result", known: ["id", "handle", "offset"], retired)
+
+      let offset = try integer(fields["offset"], "offset")
+
+      guard offset >= 0 else { throw .malformed("its offset is not a whole number of 0 or more") }
+
+      return .readResult(
+        id: try requestID(fields["id"]), handle: try handle(fields["handle"]), offset: offset)
+
+    case "discard":
+      try refuseUnknownKeys(of: fields, in: "discard", known: ["id", "handle"], retired)
+
+      return .discard(id: try requestID(fields["id"]), handle: try handle(fields["handle"]))
+
     case "error":
       // The text is `error.message` or the top-level `message`. Both forms are read.
       try refuseUnknownKeys(of: fields, in: "error", known: ["error", "message"], retired)
@@ -531,6 +582,15 @@ public enum ExecWire {
     guard case .string(let text)? = value, !text.isEmpty,
       text.utf8.count <= ExecProtocol.maxNameBytes
     else { throw .malformed("its \(field) is not a name") }
+
+    return text
+  }
+
+  /// A handle is the text a capture's reply gave. Its bound is an identity's.
+  private static func handle(_ value: JSONValue?) throws(ExecWireError) -> String {
+    guard case .string(let text)? = value, !text.isEmpty,
+      text.utf8.count <= ExecProtocol.maxIdentityBytes
+    else { throw .malformed("its handle is not a handle") }
 
     return text
   }

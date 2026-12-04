@@ -38,6 +38,11 @@ enum ExecOutboundKind: Sendable, Equatable {
   /// A user's invocation of a driver's command. Revocation and the end of a run drop it while it
   /// waits. Only a frame the writer already took off the queue can still reach the driver.
   case invocation
+
+  /// The success reply to a driver's read of a kept capture, for the request ID it answers. A
+  /// revocation replaces it where it sits with an error reply, so the driver never takes a chunk
+  /// of a result the user ended, and still hears one answer for each request.
+  case captureRead(id: JSONValue)
 }
 
 /// What the transport's threads report. The channel hops to the main thread for each one.
@@ -382,6 +387,43 @@ final class ExecTransport: @unchecked Sendable {
     if tell { notify(.outboundRoom) }
 
     return dropped.count
+  }
+
+  /// Replaces every capture read reply that still waits in the queue with the frame `replacement`
+  /// builds for its request ID, in the same place, and returns how many it replaced. Every other
+  /// frame keeps its place, so each replacement stays in order with the replies around it.
+  ///
+  /// The writer takes a frame off the queue before it writes it. A reply it is writing now is not
+  /// here to replace, so it is written whole, once.
+  @discardableResult
+  func replaceQueuedCaptureReads(with replacement: (JSONValue) -> Data) -> Int {
+    state.lock()
+
+    var replaced = 0
+    var freed = 0
+
+    for index in outbound.indices {
+      guard case .captureRead(let id) = outbound[index].kind else { continue }
+
+      let frame = replacement(id)
+
+      freed += outbound[index].data.count - frame.count
+      outbound[index] = (frame, .ordinary)
+      replaced += 1
+    }
+
+    outboundBytes -= freed
+
+    // The room a replacement frees is room a held read may be waiting for.
+    let tell = freed > 0 && wantsRoomSignal
+
+    if tell { wantsRoomSignal = false }
+
+    state.unlock()
+
+    if tell { notify(.outboundRoom) }
+
+    return replaced
   }
 
   /// The bytes queued for stdin and not yet written.

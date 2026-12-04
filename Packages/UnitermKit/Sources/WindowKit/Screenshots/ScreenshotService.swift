@@ -44,7 +44,7 @@ public enum SystemScreenshotPanel {
 
 /// How a capture ended, after the PNG is encoded.
 enum ScreenshotOutcome {
-  case png(Data, isClamped: Bool)
+  case png(Data, isClamped: Bool, scale: CGFloat)
   case failed(CaptureFailure)
 
   /// The program that asked lost its authority, or the pane closed, before the capture finished. The
@@ -234,10 +234,13 @@ public final class ScreenshotService {
     }
   }
 
-  /// Ends every pending capture of a pane that a program asked for, as the pane's close does.
-  func endPrograms(window: ObjectIdentifier, pane: NodeID) {
+  /// Ends every pending capture of a pane that a program asked for, as the pane's close does. The
+  /// captures `keeping` asked for stay pending.
+  func endPrograms(window: ObjectIdentifier, pane: NodeID, keeping: AppletCaller? = nil) {
     for (key, entry) in pending
-    where key.window == window && key.pane == pane && key.requester == .program {
+    where key.window == window && key.pane == pane && key.requester == .program
+      && (keeping == nil || entry.owner != keeping)
+    {
       end(key, sequence: entry.sequence, with: .ended)
     }
   }
@@ -257,7 +260,7 @@ public final class ScreenshotService {
 
         self?.end(
           key, sequence: sequence,
-          with: data.map { .png($0, isClamped: capture.isClamped) }
+          with: data.map { .png($0, isClamped: capture.isClamped, scale: capture.scale) }
             ?? .failed(CaptureFailure(.renderFailed)))
       }
     }
