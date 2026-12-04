@@ -53,6 +53,14 @@ public enum ScriptProtocol {
   /// the message's own header.
   public static let maxDeclarationBytes = 32 * 1024
 
+  /// The most bytes one chunk of a byte stream may carry. A stream's begin announces how many
+  /// bytes follow, and the chunks that follow are cut at this size or less.
+  public static let maxChunkBytes = 32 * 1024
+
+  /// The most bytes of sidecar signature a file begin may carry. The signature reader's own cap is
+  /// defined from this, so the two cannot drift.
+  public static let maxSignatureBytes = 4 * 1024
+
   /// The longest status text a script may post, in UTF-8 bytes. It matches the host function's own
   /// check in the Janet shim.
   public static let maxStatusBytes = 2048
@@ -785,20 +793,43 @@ public struct ControllerBegin: Equatable, Sendable {
   }
 }
 
-/// A run of a declared script file, which the bundle's own command asks the app to admit. It names
-/// the file by its resolved path and nothing else. The app reads and copies the file itself, so a
-/// digest or a name the peer could claim never reaches it. What the file declares comes later, in
-/// a declaration the command reads from the app's copy.
+/// A run of a declared script file, which the bundle's own command asks the app to admit. The
+/// command read the file with the invoker's own access, so the app never opens a path the program
+/// chose. The begin announces what follows: the script's bytes arrive in `chunk` messages right
+/// after it, exactly `byteCount` of them, and the declaration comes after the last chunk.
+///
+/// The begin carries what the app cannot get from the bytes alone. That is the file's name for the
+/// review, the sidecar signature the command read beside it, and the capabilities the user granted.
+/// The app hashes the bytes it receives and verifies the signature over them. A digest or a
+/// verified flag from the command would be a claim the app cannot check, so none is sent.
 public struct FileBegin: Equatable, Sendable {
-  /// The file's absolute path, with every link resolved by the command.
+  /// The file's absolute path, with every link resolved by the command. The app opens nothing at
+  /// it. A review shows it as the program's claim, and an approval of a file with no ID of its own
+  /// is grouped by it.
   public let path: String
+
+  /// The file's last path component, which titles the review when the declaration names none.
+  public let name: String
+
+  /// How many bytes follow in chunks. The app refuses a count over its cap before it reads any.
+  public let byteCount: Int
+
+  /// The bytes of the `.sig` beside the file, or nil when there is none. A present signature of no
+  /// bytes is still present, and the app refuses it.
+  public let signature: Data?
 
   /// The Janet capabilities the user granted the run with `--allow`. Each must be one the
   /// declaration lists.
   public let capabilities: [String]
 
-  public init(path: String, capabilities: [String] = []) {
+  public init(
+    path: String, name: String, byteCount: Int, signature: Data? = nil,
+    capabilities: [String] = []
+  ) {
     self.path = path
+    self.name = name
+    self.byteCount = byteCount
+    self.signature = signature
     self.capabilities = capabilities
   }
 }
@@ -912,13 +943,22 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// `controllerAdmitted` or `controllerRefused`, and no call is answered before that.
   case controllerBegin(ControllerBegin)
 
-  /// Declares the connection a run of a declared script file, in place of `begin`. The app answers
-  /// with `fileAdmitted` or `controllerRefused`, and no call is answered before the run is
-  /// admitted.
+  /// Declares the connection a run of a declared script file, in place of `begin`. The script's
+  /// bytes follow in chunks, then the declaration. The app answers with `fileRunAdmitted` or
+  /// `controllerRefused`, and no call is answered before the run is admitted.
   case fileBegin(FileBegin)
 
-  /// What the file's first form declares, read by the command from the app's copy and converted to
-  /// the descriptor's permission structure as JSON text. It follows `fileAdmitted`, and only once.
+  /// The next bytes of the stream a begin announced. The app reads a chunk only after it has
+  /// authenticated the peer, and only up to the count the begin gave. A chunk is never empty.
+  ///
+  /// A chunk carries no name or position, so what the bytes are comes from the begin that
+  /// announced them. A begin that announces several parts, such as a package's descriptor and its
+  /// files, gives each part's byte count, and the parts are cut from the stream in that order.
+  case chunk(Data)
+
+  /// What the file's first form declares, read by the command from the bytes it sent and converted
+  /// to the descriptor's permission structure as JSON text. It follows the last chunk, and only
+  /// once.
   ///
   /// `inputFolder` is the canonical folder of the input file the command read, for a file that
   /// declares one. It is nil for a file that declares none. The text of the input file never
@@ -950,6 +990,9 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
   /// The frame type of the one call that carries content.
   static let sendType: UInt8 = 4
+
+  /// The frame type of a chunk.
+  static let chunkType: UInt8 = 20
 
   /// Whether the message tells the app what the connection is: a script, a REPL, a controller run,
   /// a file, an open, or a question session. The identity message must come before one.
@@ -985,7 +1028,8 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .pong: return 8
     case .memoryLimit: return 9
     case .controllerBegin: return 10
-    case .fileBegin: return 11
+    case .fileBegin: return 19
+    case .chunk: return Self.chunkType
     case .fileDeclaration: return 18
     case .undeclaredBegin: return 13
     case .openBegin: return 14
@@ -1014,7 +1058,22 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
     case .fileBegin(let begin):
       body.put(string: begin.path, limit: ScriptProtocol.maxDirectoryBytes)
+      body.put(string: begin.name, limit: ScriptProtocol.maxFileNameBytes)
+      body.put(UInt32(clamping: begin.byteCount))
+
+      // A signature too long for its field is written as it stands, and the reader refuses it, so
+      // the app never verifies a cut signature.
+      if let signature = begin.signature {
+        body.put(UInt8(1))
+        body.put(UInt16(clamping: signature.count))
+        body.put(raw: signature.prefix(Int(UInt16.max)))
+      } else {
+        body.put(UInt8(0))
+      }
+
       body.put(capabilities: begin.capabilities)
+
+    case .chunk(let bytes): body.put(raw: bytes)
 
     case .fileDeclaration(let json, let folder):
       let bytes = Data(json.utf8.prefix(ScriptProtocol.maxDeclarationBytes))
@@ -1076,8 +1135,11 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
   /// The most body bytes a message of `type` may declare.
   public static func bodyLimit(type: UInt8) -> Int {
-    type == sendType
-      ? ScriptProtocol.maxSendBytes + ScriptProtocol.maxControlBody : ScriptProtocol.maxControlBody
+    switch type {
+    case sendType: return ScriptProtocol.maxSendBytes + ScriptProtocol.maxControlBody
+    case chunkType: return ScriptProtocol.maxChunkBytes
+    default: return ScriptProtocol.maxControlBody
+    }
   }
 
   /// Decodes one frame. A tag this build does not know, a value it does not know, and bytes after
@@ -1104,7 +1166,8 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case 8: return "pong"
     case 9: return "memory limit"
     case 10: return "controller begin"
-    case 11: return "file begin"
+    case 19: return "file begin"
+    case chunkType: return "chunk"
     case 18: return "file declaration"
     case 13: return "undeclared begin"
     case 14: return "open begin"
@@ -1176,11 +1239,44 @@ public enum ScriptHelperMessage: Equatable, Sendable {
       message = .controllerBegin(
         ControllerBegin(entry: entry, package: package, capabilities: capabilities))
 
-    case 11:
+    case 19:
       let path = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+      let name = try reader.string(limit: ScriptProtocol.maxFileNameBytes)
+      let count = Int(try reader.u32())
+      let signature: Data?
+
+      switch try reader.u8() {
+      case 0:
+        signature = nil
+
+      case 1:
+        let length = Int(try reader.u16())
+
+        guard length <= ScriptProtocol.maxSignatureBytes else {
+          throw WireError.tooLong(declared: length, limit: ScriptProtocol.maxSignatureBytes)
+        }
+
+        signature = try reader.bytes(count: length)
+
+      case let other:
+        throw ScriptRetiredNames.unknownValue("a signature flag", other)
+      }
+
       let capabilities = try reader.capabilities()
 
-      message = .fileBegin(FileBegin(path: path, capabilities: capabilities))
+      message = .fileBegin(
+        FileBegin(
+          path: path, name: name, byteCount: count, signature: signature,
+          capabilities: capabilities))
+
+    case chunkType:
+      let bytes = reader.rest()
+
+      guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxChunkBytes else {
+        throw WireError.badValue("a chunk is not 1 to \(ScriptProtocol.maxChunkBytes) bytes")
+      }
+
+      message = .chunk(bytes)
 
     case 18:
       let json = try reader.json(
@@ -1303,10 +1399,9 @@ public enum ScriptAppMessage: Equatable, Sendable {
   /// keeps waiting for the admission or the refusal. It may come once, before either.
   case controllerReviewing(String)
 
-  /// The app read the file, made its private copy, and waits for the declaration. `snapshot` is the
-  /// copy's path, and `version` the SHA-256 of the whole file. The command reads the copy once,
-  /// checks its hash against `version`, and only then parses it.
-  case fileAdmitted(snapshot: String, version: Data)
+  /// The app verified a script file and admitted its run. The command runs the bytes it sent and
+  /// read nowhere again. The message names no path and no digest, since the app made no copy.
+  case fileRunAdmitted
 
   /// The app admitted a script file that declares nothing. The command runs it now.
   case undeclaredAdmitted
@@ -1332,7 +1427,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case .controllerAdmitted: return 7
     case .controllerRefused: return 8
     case .controllerReviewing: return 9
-    case .fileAdmitted: return 10
+    case .fileRunAdmitted: return 14
     case .undeclaredAdmitted: return 11
     case .openDone: return 12
     case .questionOnlyAdmitted: return 13
@@ -1363,9 +1458,9 @@ public enum ScriptAppMessage: Equatable, Sendable {
 
     case .ping(let nonce): body.put(nonce)
 
-    case .stop, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted: break
+    case .stop, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted, .fileRunAdmitted: break
 
-    case .controllerAdmitted(let snapshot, let version), .fileAdmitted(let snapshot, let version):
+    case .controllerAdmitted(let snapshot, let version):
       body.put(string: snapshot, limit: ScriptProtocol.maxDirectoryBytes)
       body.put(raw: version.prefix(ScriptProtocol.versionDigestBytes))
 
@@ -1412,7 +1507,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case 7: return "controller admitted"
     case 8: return "controller refused"
     case 9: return "controller reviewing"
-    case 10: return "file admitted"
+    case 14: return "file run admitted"
     case 11: return "undeclared admitted"
     case 12: return "open done"
     case 13: return "question-only admitted"
@@ -1514,12 +1609,10 @@ public enum ScriptAppMessage: Equatable, Sendable {
 
       return .controllerReviewing(text)
 
-    case 10:
-      let snapshot = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
-      let version = try reader.bytes(count: ScriptProtocol.versionDigestBytes)
+    case 14:
       try reader.finished()
 
-      return .fileAdmitted(snapshot: snapshot, version: version)
+      return .fileRunAdmitted
 
     case 11:
       try reader.finished()

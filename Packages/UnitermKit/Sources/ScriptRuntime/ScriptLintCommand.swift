@@ -61,7 +61,7 @@ enum ScriptLintCommand {
     let source: Data
 
     do {
-      source = try ScriptHelperMain.readScript(at: path)
+      source = try ScriptHelperMain.readSource(at: path).bytes
     } catch {
       return ScriptHelperMain.fail(
         "cannot read \(path): \(error.localizedDescription)",

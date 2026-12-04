@@ -1,25 +1,23 @@
 import ControllerTestSupport
-import CryptoKit
 import Darwin
 import Foundation
+import ScriptWire
 import SourceAccess
 import XCTest
 
 @testable import ControllerPackage
 
-/// A script file's declaration and its private copy: what the shared reader refuses, how the two
-/// readers of a permission list agree, and what nothing done to the source can change.
+/// A script file's declaration and its signature: what the shared reader refuses, how the two
+/// readers of a permission list agree, and what the command and the app each check of a `.sig`.
 final class DeclaredFileTests: XCTestCase {
   private var folder: URL!
-  private var runs: URL!
 
   override func setUpWithError() throws {
     folder = try ControllerFixtures.temporaryFolder()
-    runs = folder.appendingPathComponent("runs")
   }
 
   override func tearDown() {
-    ControllerSnapshot.removeStale(in: runs)
+    try? FileManager.default.removeItem(at: folder)
   }
 
   private func parse(_ permissions: String, header: String? = nil, typos: String? = nil) throws
@@ -274,7 +272,7 @@ final class DeclaredFileTests: XCTestCase {
     XCTAssertThrowsError(try FileDeclaration.parse(#"{"permissions":[3]}"#))
   }
 
-  // MARK: Snapshots
+  // MARK: The size cap
 
   private func write(_ text: String, named name: String = "script.janet") throws -> URL {
     let file = folder.appendingPathComponent(name)
@@ -284,106 +282,42 @@ final class DeclaredFileTests: XCTestCase {
     return file
   }
 
-  private func mode(_ url: URL) -> mode_t {
-    var info = stat()
-
-    _ = lstat(url.path, &info)
-
-    return info.st_mode & 0o777
+  /// Catches the cap being a different size from a packaged file's.
+  func testTheCapMatchesAPackagedFilesCap() {
+    XCTAssertEqual(DeclaredFileBytes.maxBytes, ControllerDescriptor.maxFileBytes)
   }
 
-  /// Catches a version that is not the SHA-256 of the whole file, a copy that is writable, and a
-  /// copy that differs from the source. The digest was computed outside the code under test.
-  func testTheCopyHoldsTheWholeFileReadOnlyAndTheVersionIsItsDigest() throws {
-    let text = "(declare-permissions {:kind :pane-control})\n(print :ran)\n"
-    let source = try write(text)
-    let made = try DeclaredFileSnapshot.create(from: source.path, in: runs)
-
-    XCTAssertEqual(
-      made.versionHex, "687547e1c963f8097c23ed1982b20f9293fcd6430656017ad3a78af1c477b4a9")
-    XCTAssertEqual(try Data(contentsOf: made.file), Data(text.utf8))
-    XCTAssertEqual(mode(made.file), 0o400)
-    XCTAssertEqual(mode(made.directory), 0o500)
-    XCTAssertEqual(made.sourceName, "script.janet")
-    XCTAssertEqual(
-      try FileManager.default.contentsOfDirectory(atPath: made.directory.path), ["script.janet"])
-
-    made.remove()
-
-    XCTAssertFalse(FileManager.default.fileExists(atPath: made.directory.path))
-    made.remove()
+  /// Catches the begin's signature bound drifting from the signature reader's cap, which would send
+  /// a `.sig` the reader refuses or refuse one it reads.
+  func testTheBeginsSignatureBoundIsTheSignatureReadersCap() {
+    XCTAssertEqual(ScriptProtocol.maxSignatureBytes, ControllerSignature.maxBytes)
   }
 
-  /// Catches a copy that follows its source after the copy was made. The source is rewritten and
-  /// deleted, and the copy and its version stay.
-  func testChangingTheSourceAfterwardChangesNothingTheCopyHolds() throws {
+  /// Catches signing reading a script that a declared run would refuse: a link, a pipe, a folder,
+  /// and a file over the cap. The signature is made over the bytes of the resolved file only.
+  func testSigningReadsOnlyARegularFileWithinTheCap() throws {
     let source = try write("(print :one)\n")
-    let made = try DeclaredFileSnapshot.copy(
-      from: source.path, in: runs,
-      afterCopying: { try? Data("(print :two)\n".utf8).write(to: source) })
-
-    XCTAssertEqual(try Data(contentsOf: made.file), Data("(print :one)\n".utf8))
-
-    try Data("(print :three)\n".utf8).write(to: source)
-    try FileManager.default.removeItem(at: source)
-
-    XCTAssertEqual(try Data(contentsOf: made.file), Data("(print :one)\n".utf8))
-    XCTAssertEqual(
-      made.version, Data(SHA256.hash(data: Data("(print :one)\n".utf8))))
-  }
-
-  /// Catches a read of the copy that parses bytes other than the version the app sent.
-  func testReadingTheCopyChecksItsHashFirst() throws {
-    let made = try DeclaredFileSnapshot.create(
-      from: try write("(print :one)\n").path, in: runs)
 
     XCTAssertEqual(
-      try DeclaredFileSnapshot.read(at: made.file.path, version: made.version),
-      Data("(print :one)\n".utf8))
+      try DeclaredFileBytes.bytesForSigning(at: source.path), Data("(print :one)\n".utf8))
 
-    XCTAssertThrowsError(
-      try DeclaredFileSnapshot.read(at: made.file.path, version: Data(repeating: 1, count: 32))
-    ) { error in
-      XCTAssertTrue("\(error)".contains("not the version uniterm verified"), "\(error)")
-    }
-  }
+    let link = folder.appendingPathComponent("link.janet")
 
-  private func assertRefused(
-    _ path: String, saying fragment: String, file: StaticString = #filePath, line: UInt = #line
-  ) {
-    XCTAssertThrowsError(
-      try DeclaredFileSnapshot.create(from: path, in: runs), file: file, line: line
-    ) { error in
-      XCTAssertTrue("\(error)".contains(fragment), "\(error)", file: file, line: line)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+
+    XCTAssertThrowsError(try DeclaredFileBytes.bytesForSigning(at: link.path)) {
+      XCTAssertTrue("\($0)".contains("is a link"), "\($0)")
     }
 
-    let left = (try? FileManager.default.contentsOfDirectory(atPath: runs.path)) ?? []
-
-    XCTAssertEqual(left, [], "a refused file left a folder", file: file, line: line)
-  }
-
-  /// Catches a copy made of something that is not a regular file of a size the caps allow: a
-  /// pipe, a device, a link, a folder, a relative path, and a file one byte over the cap.
-  func testAPipeADeviceALinkAFolderAndAnOversizeFileAreRefused() throws {
     let fifo = folder.appendingPathComponent("pipe")
 
     XCTAssertEqual(mkfifo(fifo.path, 0o600), 0)
-    assertRefused(fifo.path, saying: "is not a regular file")
-    assertRefused("/dev/null", saying: "is under /dev")
-    assertRefused(folder.path, saying: "is not a regular file")
 
-    // The app opens this path itself, so it would copy a file the app holds open.
-    for path in ["/dev/fd/0", "/dev/fd/63", "/dev/stdin", "/dev"] {
-      assertRefused(path, saying: "is under /dev")
+    for path in [fifo.path, folder.path] {
+      XCTAssertThrowsError(try DeclaredFileBytes.bytesForSigning(at: path)) {
+        XCTAssertTrue("\($0)".contains("is not a regular file"), "\($0)")
+      }
     }
-
-    let target = try write("(print :ran)\n")
-    let link = folder.appendingPathComponent("link.janet")
-
-    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-    assertRefused(link.path, saying: "is a link")
-    assertRefused("script.janet", saying: "absolute path")
-    assertRefused(folder.appendingPathComponent("missing.janet").path, saying: "does not exist")
 
     let big = folder.appendingPathComponent("big.janet")
 
@@ -391,14 +325,12 @@ final class DeclaredFileTests: XCTestCase {
 
     let handle = try FileHandle(forWritingTo: big)
 
-    try handle.truncate(atOffset: UInt64(DeclaredFileSnapshot.maxBytes) + 1)
+    try handle.truncate(atOffset: UInt64(DeclaredFileBytes.maxBytes) + 1)
     try handle.close()
-    assertRefused(big.path, saying: "is over \(DeclaredFileSnapshot.maxBytes) bytes")
-  }
 
-  /// Catches the cap being a different size from a packaged file's.
-  func testTheCapMatchesAPackagedFilesCap() {
-    XCTAssertEqual(DeclaredFileSnapshot.maxBytes, ControllerDescriptor.maxFileBytes)
+    XCTAssertThrowsError(try DeclaredFileBytes.bytesForSigning(at: big.path)) {
+      XCTAssertTrue("\($0)".contains("is over \(DeclaredFileBytes.maxBytes) bytes"), "\($0)")
+    }
   }
 
   // MARK: Signatures
@@ -440,90 +372,100 @@ final class DeclaredFileTests: XCTestCase {
       Data("uniterm controller descriptor 1\n".utf8))
   }
 
-  /// Catches a snapshot that drops the signature beside the file, or reads it as another file's.
-  /// The fingerprint is the fixture key's, and a file with no `.sig` is unsigned.
-  func testASnapshotCarriesTheSignatureThatVerifiedOverItsBytes() throws {
-    let source = try write("(declare-permissions {:id \"dev.example.a\"})\n(print :ran)\n")
+  /// Catches a signature that is dropped on the way to the app, or read as another file's. The
+  /// command sends the bytes of the `.sig` beside the file, and a file with none is unsigned. The
+  /// fingerprint is the fixture key's, and the app verifies the signature over the bytes it
+  /// received.
+  func testTheCommandSendsTheSignatureBesideTheFileAndTheAppVerifiesItOverTheBytes() throws {
+    let text = "(declare-permissions {:id \"dev.example.a\"})\n(print :ran)\n"
+    let source = try write(text)
 
-    XCTAssertNil(try DeclaredFileSnapshot.create(from: source.path, in: runs).signature)
+    XCTAssertNil(try DeclaredFileBytes.readSignature(besides: source.path))
 
     let signature = try sign(source)
-    let made = try DeclaredFileSnapshot.create(from: source.path, in: runs)
+    let sent = try XCTUnwrap(try DeclaredFileBytes.readSignature(besides: source.path))
+    let verified = try DeclaredFileBytes.verify(signature: sent, over: Data(text.utf8))
 
-    XCTAssertEqual(made.signature, signature)
-    XCTAssertEqual(made.signature?.keyFingerprint, ControllerFixtures.Hello.keyFingerprint)
-    XCTAssertEqual(
-      try FileManager.default.contentsOfDirectory(atPath: made.directory.path), ["script.janet"])
+    XCTAssertEqual(verified, signature)
+    XCTAssertEqual(verified.keyFingerprint, ControllerFixtures.Hello.keyFingerprint)
   }
 
   /// Catches a present `.sig` that falls back to an unsigned file. Each way a signature can be
-  /// wrong refuses the file and leaves no folder: edited bytes, a package's signature, text that
-  /// is not a signature, a signature over the cap, and a link.
-  func testASignatureThatDoesNotVerifyRefusesTheFile() throws {
+  /// wrong refuses the file: edited bytes, a package's signature, text that is not a signature, a
+  /// signature over the cap, a link, and a folder. The command refuses what it cannot read, and the
+  /// app refuses what does not verify over the bytes it received.
+  func testASignatureThatDoesNotReadOrVerifyRefusesTheFile() throws {
     let source = try write("(declare-permissions {:id \"dev.example.a\"})\n(print :one)\n")
     let sidecar = URL(fileURLWithPath: source.path + ".sig")
+    let edited = Data("(declare-permissions {:id \"dev.example.a\"})\n(print :two)\n".utf8)
+
+    func assertVerifyRefused(saying fragment: String, line: UInt = #line) throws {
+      let sent = try XCTUnwrap(try DeclaredFileBytes.readSignature(besides: source.path))
+
+      XCTAssertThrowsError(try DeclaredFileBytes.verify(signature: sent, over: edited), line: line)
+      {
+        guard case ControllerPackageError.fileSignature = $0 else {
+          return XCTFail("not a file-signature error: \($0)", line: line)
+        }
+
+        XCTAssertTrue("\($0)".contains(fragment), "\($0)", line: line)
+      }
+    }
+
+    func assertReadRefused(saying fragment: String, line: UInt = #line) {
+      XCTAssertThrowsError(try DeclaredFileBytes.readSignature(besides: source.path), line: line) {
+        guard case ControllerPackageError.fileSignature = $0 else {
+          return XCTFail("not a file-signature error: \($0)", line: line)
+        }
+
+        XCTAssertTrue("\($0)".contains(fragment), "\($0)", line: line)
+      }
+    }
 
     _ = try sign(source)
-    try Data("(declare-permissions {:id \"dev.example.a\"})\n(print :two)\n".utf8).write(to: source)
-    assertRefused(source.path, saying: "the file was changed after it was signed")
+    try assertVerifyRefused(saying: "the file was changed after it was signed")
 
     _ = try sign(source, as: .descriptor)
-    assertRefused(source.path, saying: "the file was changed after it was signed")
+    try assertVerifyRefused(saying: "the file was changed after it was signed")
 
     try Data("not json".utf8).write(to: sidecar)
-    assertRefused(source.path, saying: "the file's .sig")
+    try assertVerifyRefused(saying: "the file's .sig")
+
+    try Data().write(to: sidecar)
+    try assertVerifyRefused(saying: "the file's .sig")
 
     try Data(repeating: 0x20, count: ControllerSignature.maxBytes + 1).write(to: sidecar)
-    assertRefused(source.path, saying: "is over \(ControllerSignature.maxBytes) bytes")
-    assertFileSignatureError(source.path)
+    assertReadRefused(saying: "is over \(ControllerSignature.maxBytes) bytes")
 
     try FileManager.default.removeItem(at: sidecar)
 
     let elsewhere = try write("{}", named: "elsewhere.sig")
 
     try FileManager.default.createSymbolicLink(at: sidecar, withDestinationURL: elsewhere)
-    assertRefused(source.path, saying: "is a link")
-    assertFileSignatureError(source.path)
+    assertReadRefused(saying: "is a link")
 
     try FileManager.default.removeItem(at: elsewhere)
-    assertRefused(source.path, saying: "is a link")
-    assertFileSignatureError(source.path)
+    assertReadRefused(saying: "is a link")
 
     try FileManager.default.removeItem(at: sidecar)
     try FileManager.default.createDirectory(at: sidecar, withIntermediateDirectories: false)
-    assertRefused(source.path, saying: "is not a regular file")
-    assertFileSignatureError(source.path)
+    assertReadRefused(saying: "is not a regular file")
   }
 
-  /// Every way a `.sig` can fail surfaces as the file-signature error, so callers handle one case.
-  private func assertFileSignatureError(
-    _ path: String, file: StaticString = #filePath, line: UInt = #line
-  ) {
-    XCTAssertThrowsError(
-      try DeclaredFileSnapshot.create(from: path, in: runs), file: file, line: line
-    ) { error in
-      guard case ControllerPackageError.fileSignature = error else {
-        return XCTFail("not a file-signature error: \(error)", file: file, line: line)
-      }
+  /// Catches a signature accepted for bytes it does not cover. The app verifies over the bytes it
+  /// received, so a command that sent a signature of one file with the bytes of another is refused,
+  /// and a `.sig` of no bytes is refused rather than read as unsigned.
+  func testASignatureOverOtherBytesIsRefusedAndAnEmptyOneIsNotUnsigned() throws {
+    let signed = Data("(declare-permissions {:id \"dev.example.a\"})\n(print :one)\n".utf8)
+    let other = Data("(declare-permissions {:id \"dev.example.a\"})\n(print :two)\n".utf8)
+    let signature = try ControllerSignature.sign(
+      signed, as: .scriptFile, with: try ControllerFixtures.signingKey())
+    let sent = try signature.encoded()
+
+    XCTAssertNoThrow(try DeclaredFileBytes.verify(signature: sent, over: signed))
+    XCTAssertThrowsError(try DeclaredFileBytes.verify(signature: sent, over: other)) {
+      XCTAssertTrue("\($0)".contains("the file was changed"), "\($0)")
     }
-  }
-
-  /// Catches a signature verified over the source as it stood at the start and not over the bytes
-  /// copied. The source is rewritten while it is copied, so the copy is the old bytes, and a
-  /// signature over the new bytes must refuse.
-  func testTheSignatureIsCheckedAgainstTheBytesCopied() throws {
-    let old = "(declare-permissions {:id \"dev.example.a\"})\n(print :one)\n"
-    let new = "(declare-permissions {:id \"dev.example.a\"})\n(print :two)\n"
-    let source = try write(new)
-
-    _ = try sign(source)
-    try Data(old.utf8).write(to: source)
-
-    XCTAssertThrowsError(
-      try DeclaredFileSnapshot.copy(
-        from: source.path, in: runs, afterCopying: { try? Data(new.utf8).write(to: source) })
-    ) { error in
-      XCTAssertTrue("\(error)".contains("the file was changed"), "\(error)")
-    }
+    XCTAssertThrowsError(try DeclaredFileBytes.verify(signature: Data(), over: signed))
   }
 }

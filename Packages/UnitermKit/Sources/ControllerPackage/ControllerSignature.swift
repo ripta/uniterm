@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import ScriptWire
 import Security
 
 /// A controller's optional `controller.sig`: an Ed25519 signature over the exact bytes of its
@@ -18,7 +19,7 @@ public struct ControllerSignature: Equatable, Sendable {
   /// The sidecar signature of a script file is named after the file.
   public static let fileSuffix = ".sig"
 
-  public static let maxBytes = 4 * 1024
+  public static let maxBytes = ScriptProtocol.maxSignatureBytes
 
   /// What a signature covers. The subject's domain line is signed ahead of the bytes, so a
   /// signature made for one subject never verifies for another, whatever the bytes are.

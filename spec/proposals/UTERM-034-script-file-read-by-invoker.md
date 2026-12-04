@@ -1,8 +1,8 @@
 # UTERM-034: Who Reads a Script File
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-19
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -62,17 +62,19 @@ Existing tests copy arbitrary absolute paths on purpose, so none of them covers 
 Original question: the app must not open a path the program chose, with the app's grants. Who reads the script file?
 
 Decision: the command reads the file once, with the invoker's own access, and sends its bytes to the app. The app never
-opens a path for a declared file. Settled 2026-11-22 (autonomous), amended the same day; see Decision Log.
+opens a path for a declared file. Settled 2026-11-22 (autonomous), amended 2026-12-01; see Decision Log.
 
 - The command reads the script once, as its routing read does today, within the declared-file cap. Its routing between
   a declared and an undeclared file uses those bytes, so the routing and the run cannot see two versions of the file.
   An undeclared script may still come from a pipe, as today.
 - A declared file must be a regular file, per UTERM-021. The command checks the descriptor it read. A declared file
   from a pipe, a device, or a path under `/dev` is refused once routing finds the declaration, before anything is sent.
-- The file begin carries the file's name for display, the byte count, and the signature bytes. The script's bytes follow
-  in chunks, each within the control-frame cap. The app reads a chunk only after it has authenticated the peer as the
-  bundled command, and only up to the byte count in the begin. It refuses a begin whose count is over the cap before it
-  reads any chunk. A connection that sends more or fewer bytes than it announced is refused.
+- The file begin carries the file's name for display, the resolved path as the program's claim, the byte count, and the
+  signature bytes. The app opens nothing at the path. The review shows it as a claim, and an approval of a file with no
+  ID of its own is grouped by it. The script's bytes follow in chunks, each within the control-frame cap. The app reads
+  a chunk only after it has authenticated the peer as the bundled command, and only up to the byte count in the begin.
+  It refuses a begin whose count is over the cap before it reads any chunk. A connection that sends more or fewer bytes
+  than it announced is refused.
 - The command parses the declaration from the bytes it read, and sends it right after the last chunk. One deadline, from
   the begin to the declaration, bounds the whole exchange. The app no longer answers with a snapshot and a version
   before the declaration, since the command no longer checks a copy.
@@ -172,7 +174,7 @@ None.
 
 ### M1: The command reads a declared file
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The app never opens a path for a declared script file or its signature.
 
@@ -204,6 +206,40 @@ The app never opens a path for a declared script file or its signature.
 - When UTERM-032 has landed, its input-file mark and folder come from the bytes the command read, and its sections
   "Which argument is the input file" and "How the text reaches the script" and its snapshot check are amended to match
 - The bug `spec/bugs/20261116-script-snapshot-reads-program-chosen-path.md` is closed by this milestone's commit
+
+**As built:**
+
+- The wire has four new pieces. A helper file begin takes tag 19 and carries the claimed path, the name, the byte count,
+  the signature bytes behind a presence flag, and the capabilities. A chunk takes tag 20 and carries bare bytes, up to
+  32 KiB, with no name or position. The app's admission of a file takes tag 14 and carries nothing. The retired helper
+  tag 11 and app tag 10 are refused by name. Chunks take their boundaries from the counts a begin announces, so a package
+  begin that announces several counts reuses them. No package code was built, so that reuse is checked only as far as
+  the chunk messages having no shape tied to one file.
+- The reader thread parks after a file begin until the host has run the full command check, the one-session claim, and
+  the cap check. A peer that is not the command is refused with no chunk frame read, which a counter on the listener
+  proves. The one deadline starts in the begin's handler, so it covers the authentication, the stream, and the
+  declaration. It is sized from the announced byte count: 5 seconds plus 0.5 second for each MiB, rounded up. A file at
+  the 32 MiB cap gets 21 seconds. The rule takes a total byte count, so a package begin that announces several counts
+  can use it on their sum, and 128 MiB gets 69 seconds. A test pins the numbers and a test overrides the deadline.
+- The reader hashes the bytes as they arrive and keeps them only when the begin came with a signature, since only the
+  signature check needs them whole. A signed file is held in memory up to the 32 MiB cap while it is verified, off the
+  main actor.
+- The command does every local step before it connects: the regular-file and `/dev` checks, the declaration, the input
+  file, and the `.sig` beside the resolved path. The app's deadline never spans a slow input read. The kind of file is
+  asked of the descriptor the routing read used.
+- A refusal while the command is still sending is reported as the app's text. The command sends with a stall limit of
+  30 seconds on each write, which is longer than the app's 21 seconds for the largest file, and a test pins that. After a failed write it reads any refusal the
+  app sent. With none, it reports that uniterm stopped reading and did not say why. The test that sends a file of
+  several socket buffers to a host that refuses at the begin failed without that read and passes with it. A second test
+  has a fake app that takes the begin and then neither reads nor closes, with a shortened limit, and the command ends
+  within the bound with the stopped-reading text.
+- A declared file writes nothing under the runs root. A run's snapshot is absent for a file and for a direct client, so
+  no placeholder path can reach a removal.
+- The check left to the user is the privacy-prompt check on a Mac where uniterm holds a Documents grant and the launching
+  program does not. No code test can show it.
+- The bug `spec/bugs/20261116-script-snapshot-reads-program-chosen-path.md` is closed. UTERM-021 already carried its
+  supersession markers. UTERM-032 gained markers and a supersession entry, since it is implemented and frozen. UTERM-003
+  is left as written.
 
 ## Decision Log
 
@@ -267,6 +303,30 @@ The app never opens a path for a declared script file or its signature.
   and that UTERM-032 and UTERM-029 "bump ScriptWire's version... Whichever lands later bumps again". The Impacts line,
   the risk "bump the same wire version", and M1's check on an older command said the same. ScriptWire stays at 0, so the
   change lands in place. The old begin is refused by name. A swapped bundle is caught by the identity check.
+- 2026-12-01 (run best guesses): M1 built. The user decided none of these.
+  - The file begin carries the resolved path as the program's claim, beside the name, the count, and the signature. The
+    settled text named only the name, the count, and the signature. With no path, the review of a file started outside a
+    tab loses its "Path" line, and a file with no ID of its own loses the key that groups its versions, so a bare name
+    would group unrelated files of one name and Trust This Version would replace their approvals. The app opens nothing
+    at the path. Amended "Who reads the script". Rests on UTERM-021 "Trust records for files" and the review's claim
+    lines. If the guess is wrong, the path is dropped and an ID-less file's versions are no longer grouped.
+  - The signature's size bound is one constant. The signature reader's own cap is defined from it.
+  - The signature rides behind a presence flag, so a `.sig` of no bytes is present and is refused, never read as
+    unsigned. This follows "Where the sidecar signature is read".
+  - A begin that announces no bytes is refused with the cap check, since an empty file declares nothing.
+  - The command settles everything it can before it connects. This moves the declaration's parse, the input file's read,
+    and the `.sig` read ahead of the begin. The settled text says only that the command parses the declaration from the
+    bytes it read and sends it after the last chunk, which still holds.
+  - The admission is a message of its own with no fields, tag 14, so it names no path. The retired app tag 10 and helper
+    tag 11 are named in the retired table.
+  - A signed file is kept whole in memory while it is verified, up to the cap. An unsigned file is hashed as it arrives
+    and kept nowhere.
+  - A run's snapshot is optional. A declared file and a direct client have none, where a direct client held its
+    executable's path in the snapshot's place.
+  - The one deadline from begin to declaration grows with the announced bytes: 5 seconds plus 0.5 second for each MiB,
+    rounded up. The fixed 5 seconds also covered authentication and up to 32 MiB of chunks, so a loaded machine could
+    refuse a large file. The 2 MiB per second floor and the 30 second stall limit are unmeasured on a slow machine. If
+    the guess is wrong, the base or the per-MiB allowance changes in one place.
 
 ## References
 

@@ -154,12 +154,10 @@ final class ControllerSignerTests: XCTestCase {
       try FileManager.default.contentsOfDirectory(atPath: root.path).sorted(),
       ["tidy.janet", "tidy.janet.sig"], "a temporary file was left behind")
 
-    let snapshot = try DeclaredFileSnapshot.create(
-      from: file.path, in: root.appendingPathComponent("runs"))
+    let sent = try XCTUnwrap(try DeclaredFileBytes.readSignature(besides: file.path))
 
-    defer { snapshot.remove() }
-
-    XCTAssertEqual(snapshot.signature, signature)
+    XCTAssertEqual(
+      try DeclaredFileBytes.verify(signature: sent, over: Data(text.utf8)), signature)
   }
 
   /// Catches a signer that signs a file the app would refuse, which would leave a signature that
@@ -191,8 +189,8 @@ final class ControllerSignerTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".sig"))
   }
 
-  /// Catches a signer that writes beside the link and not the file. The app reads the `.sig` beside
-  /// the resolved path, so a signature beside the link would never be found.
+  /// Catches a signer that writes beside the link and not the file. The command reads the `.sig`
+  /// beside the resolved path, so a signature beside the link would never be found.
   func testTheSignerWritesBesideTheResolvedFile() throws {
     let file = try scriptFile("(declare-permissions {:id \"dev.example.tidy\"})\n")
     let link = root.appendingPathComponent("link.janet")

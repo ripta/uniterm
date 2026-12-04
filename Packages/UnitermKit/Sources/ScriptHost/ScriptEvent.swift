@@ -66,6 +66,21 @@ public enum ScriptRefusal: Sendable, Equatable {
   }
 }
 
+/// The bytes of a declared script file as the app received them. The version is the SHA-256 the
+/// listener took over every byte, and never a digest the command claimed.
+public struct ReceivedFile: Sendable, Equatable {
+  /// The SHA-256 of the whole file.
+  public let version: Data
+
+  /// The bytes, kept only when the file came with a signature to verify over them.
+  public let bytes: Data?
+
+  public init(version: Data, bytes: Data?) {
+    self.version = version
+    self.bytes = bytes
+  }
+}
+
 /// What the listener hands to the main actor, in order. Every event is already decoded and
 /// checked.
 public enum ScriptEvent: Sendable {
@@ -77,9 +92,9 @@ public enum ScriptEvent: Sendable {
   /// A helper declared the connection a run of a declared script file.
   case fileBegun(ScriptConnection, FileBegin)
 
-  /// A helper reported what the app's copy of its file declares, as JSON text. The app reads it
-  /// strictly before it believes any of it.
-  case fileDeclared(ScriptConnection, json: String, inputFolder: String?)
+  /// A helper reported what the file it sent declares, as JSON text. The app reads it strictly
+  /// before it believes any of it. `file` is what the app received and hashed itself.
+  case fileDeclared(ScriptConnection, json: String, inputFolder: String?, file: ReceivedFile)
 
   /// A helper declared the connection a run of a script file that declares nothing.
   case undeclaredBegun(ScriptConnection, UndeclaredBegin)

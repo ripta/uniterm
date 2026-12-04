@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import ProcessInspection
@@ -15,6 +16,20 @@ public final class ScriptListener: @unchecked Sendable {
   /// How long a peer may take from connecting to declaring itself a script or a REPL before it is
   /// turned away. Without a bound, same-user peers could hold every slot by never declaring.
   static let declarationTimeout: TimeInterval = 5
+
+  /// What a declared file's one deadline adds for each MiB the begin announces. It assumes the
+  /// bytes move at no less than 2 MiB a second, which leaves a cap-sized file about 4 times the
+  /// time that authentication, hashing, and a socket on an idle machine take.
+  static let secondsPerMiB: TimeInterval = 0.5
+
+  /// The one deadline for a declared file, from its begin to its declaration. It is the base wait
+  /// plus an allowance for each MiB announced, rounded up. `totalBytes` is the sum of every count
+  /// the begin announces, so a begin for several files uses the same rule.
+  static func declarationTimeout(forBytes totalBytes: Int) -> TimeInterval {
+    let mebibytes = (max(totalBytes, 0) + (1 << 20) - 1) >> 20
+
+    return declarationTimeout + Double(mebibytes) * secondsPerMiB
+  }
 
   /// This instance's own address, `<pid>.sock`.
   public let path: String
@@ -35,6 +50,7 @@ public final class ScriptListener: @unchecked Sendable {
   private let lock = NSLock()
   private var connections: [UInt64: ScriptConnection] = [:]
   private var serving = 0
+  private var chunkFrames = 0
   private var nextConnectionID: UInt64 = 1
   private var stopped = false
 
@@ -354,7 +370,7 @@ public final class ScriptListener: @unchecked Sendable {
   /// not declared by then is closed. A declared connection reads without a bound.
   private func readCalls(from connection: ScriptConnection, descriptor: Int32, deadline: Date) {
     var role = Role.undeclared
-    var fileBegun = false
+    var received: ReceivedFile?
     var fileDeclared = false
     var identity: Data?
 
@@ -405,9 +421,20 @@ public final class ScriptListener: @unchecked Sendable {
           guard role == .undeclared else { throw WireError.badValue("a second begin") }
 
           role = .script
-          fileBegun = true
           setReadTimeout(0, on: descriptor)
           continuation.yield(.fileBegun(connection, begin))
+
+          guard let file = readFileBytes(from: connection, begin: begin) else { return }
+
+          received = file
+
+        case .chunk:
+          refuseStream(
+            connection,
+            "The program sent a chunk of bytes that no begin announced, or more bytes than its begin "
+              + "announced.")
+
+          return
 
         case .undeclaredBegin(let begin):
           guard role == .undeclared else { throw WireError.badValue("a second begin") }
@@ -438,12 +465,13 @@ public final class ScriptListener: @unchecked Sendable {
           continuation.yield(.questionBegun(connection))
 
         case .fileDeclaration(let json, let inputFolder):
-          guard fileBegun, !fileDeclared else {
+          guard let file = received, !fileDeclared else {
             throw WireError.badValue("a declaration from a connection that began no file, or twice")
           }
 
           fileDeclared = true
-          continuation.yield(.fileDeclared(connection, json: json, inputFolder: inputFolder))
+          continuation.yield(
+            .fileDeclared(connection, json: json, inputFolder: inputFolder, file: file))
 
         case .attach(let token):
           guard role == .undeclared else {
@@ -507,6 +535,86 @@ public final class ScriptListener: @unchecked Sendable {
         return
       }
     }
+  }
+
+  /// Reads the chunks a file begin announced, once the host allows them. The count is a claim the
+  /// reader enforces: a stream that stops short, or runs past it, is refused. The bytes are hashed
+  /// as they arrive. They are kept only for a file that came with a signature, since only the
+  /// signature's check needs them whole.
+  ///
+  /// Returns nil when the connection ended, was refused, or broke the count. The reader then
+  /// stops, so a refused peer's chunks are never read.
+  private func readFileBytes(from connection: ScriptConnection, begin: FileBegin) -> ReceivedFile? {
+    guard connection.awaitChunkPermission() else { return nil }
+
+    var hasher = SHA256()
+    var kept: Data? = begin.signature == nil ? nil : Data()
+    var count = 0
+
+    kept?.reserveCapacity(begin.byteCount)
+
+    while count < begin.byteCount {
+      do {
+        let frame = try connection.socket.readFrame(limit: ScriptHelperMessage.bodyLimit(type:))
+
+        guard
+          case .chunk(let bytes) = try ScriptHelperMessage.decode(
+            type: frame.type, body: frame.body)
+        else {
+          refuseStream(
+            connection,
+            "The script's bytes stopped after \(count) of the \(begin.byteCount) its begin "
+              + "announced.")
+
+          return nil
+        }
+
+        guard bytes.count <= begin.byteCount - count else {
+          refuseStream(
+            connection,
+            "The program sent more bytes than the \(begin.byteCount) its begin announced.")
+
+          return nil
+        }
+
+        noteChunk()
+        hasher.update(data: bytes)
+        kept?.append(bytes)
+        count += bytes.count
+      } catch WireError.closed {
+        return nil
+      } catch {
+        if !connection.isClosed {
+          continuation.yield(.refused(connection.peer, .protocolViolation(describe(error))))
+        }
+
+        return nil
+      }
+    }
+
+    return ReceivedFile(version: Data(hasher.finalize()), bytes: kept)
+  }
+
+  /// Tells the peer why its stream is refused, straight on the socket, since the reader closes the
+  /// connection next and a queued reply could lose the race.
+  private func refuseStream(_ connection: ScriptConnection, _ text: String) {
+    try? connection.socket.send(ScriptAppMessage.controllerRefused(text).frame())
+    continuation.yield(.refused(connection.peer, .protocolViolation(text)))
+  }
+
+  private func noteChunk() {
+    lock.lock()
+    chunkFrames += 1
+    lock.unlock()
+  }
+
+  /// How many chunk frames the reader has taken off any connection. A test reads it to show that a
+  /// refused peer's chunks were never read.
+  var chunkFramesRead: Int {
+    lock.lock()
+    defer { lock.unlock() }
+
+    return chunkFrames
   }
 
   /// Refuses a connection whose command identity does not hold, and tells the peer why when it can

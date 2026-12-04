@@ -127,6 +127,8 @@ UTERM-063 and does not bump, so they land in place after UTERM-063 M2. Amended 2
 
 ### Which argument is the input file
 
+Superseded in part by UTERM-034; see Decision Log.
+
 Original question: a position, the last argument, or a named flag such as `--deck`, and what happens when the argument
 is missing. The choice is a published contract under UTERM-021, which refuses unknown fields.
 
@@ -148,6 +150,8 @@ command and the script parse the same arguments separately. A script option that
 folder".
 
 ### How the text reaches the script
+
+Superseded in part by UTERM-034; see Decision Log.
 
 Original question: whether the command opens the file onto the script's stdin, or a host call returns the text.
 
@@ -343,6 +347,8 @@ None.
 ### M1: An input file granted for one run
 
 **Status:** DONE
+
+Superseded in part by UTERM-034; see Decision Log.
 
 - Starts after UTERM-015 M4, for the protected-location list
 - A script that declares an input file gets the named file's text and no file access of its own
@@ -629,6 +635,22 @@ None.
   Context warns against", and the reference "ADR-09: control authority requires authenticated identity and explicit
   scope" with "ADR-14: a controller controls what it opened, within authenticated identity and explicit scope". ADR-14
   P10 carries the reuse rule, and its Context carries the habitual-approval warning.
+
+- 2026-12-01 (run best guesses): Superseded in part by UTERM-034. The command reads a declared script once, with the
+  invoker's access, and sends its bytes to the app, so no snapshot exists. The input-file mark and the folder come from
+  the declaration in those bytes, and the folder rides on the declaration that follows the last chunk. This replaces
+  the snapshot's declaration in two decisions and one check:
+  - "Which argument is the input file": "The snapshot's declaration decides whether a run has an input file, per
+    UTERM-021 "Where the declaration is read". The command checks the argument after it parses the snapshot, and before
+    it sends the declaration." The declaration in the bytes the command read decides. The command parses it and reads
+    the input before it connects, so a refused input is still refused before anything reaches the app.
+  - "How the text reaches the script": "The command opens the file after the snapshot's declaration marks an input
+    file, and before it sends the declaration." The command opens the input file after the script's own declaration
+    marks one, before it connects.
+  - M1's check "A file that gains the input-file mark between the command's first read and the snapshot is checked and
+    opened by the snapshot's declaration". There is no second read, so a file cannot gain the mark between two reads.
+    The command's one read decides the mark, and the test that pins it is the one for a file with no mark.
+  - M1's As built sentences that name the snapshot are superseded the same way.
 
 ## References
 

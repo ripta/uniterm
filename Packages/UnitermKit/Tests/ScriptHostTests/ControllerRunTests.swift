@@ -507,7 +507,9 @@ final class ControllerRunTests: XCTestCase {
     XCTAssertEqual(admitted.entryKind, .native)
     XCTAssertEqual(admitted.entryPath, "bin/fixture")
     XCTAssertEqual(admitted.sourceRoot, TestSessionRoot.identity)
-    XCTAssertTrue(admitted.snapshot.path.hasPrefix(runs.path), admitted.snapshot.path)
+    let snapshot = try XCTUnwrap(admitted.snapshot)
+
+    XCTAssertTrue(snapshot.path.hasPrefix(runs.path), snapshot.path)
 
     expect(await waitUntil { self.runFolders.isEmpty }, "the snapshot outlived its process")
   }

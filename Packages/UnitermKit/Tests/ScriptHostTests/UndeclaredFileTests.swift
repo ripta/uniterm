@@ -386,15 +386,13 @@ final class UndeclaredFileTests: XCTestCase {
   func testACommandThatFailsTheCheapCheckStillClaimsItsPlace() async throws {
     try startHost(helper: StaleHelper())
 
-    let file = try script("(declare-permissions)\n(print :ran)\n", named: "declared")
     let first = try await connect()
 
-    try first.send(
-      ScriptHelperMessage.fileBegin(FileBegin(path: file.resolvingSymlinksInPath().path)).frame())
+    try ScriptFixtures.sendFile(first, bytes: Data("(declare-permissions)\n(print :ran)\n".utf8))
 
-    guard case .fileAdmitted = try await read(first) else {
-      return XCTFail("the declared file was not admitted")
-    }
+    expect(
+      await waitUntil { self.host.processSessions.count == 1 },
+      "the declared file's begin took no place")
 
     let second = try await connect()
 

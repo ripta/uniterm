@@ -461,19 +461,15 @@ extension ScriptHost {
 
     case .file(let file):
       controllerRuns[connection.id] = ControllerRun(
-        identity: file.identity, name: file.name, entryKind: .janet,
-        entryPath: file.snapshot.sourceName, scopes: waiting.requested, approval: approval,
-        standing: standing, pid: connection.peer.pid, generation: token.pidVersion,
-        connection: connection.id, sourceRoot: connection.binding?.root, window: caller?.window,
-        pane: caller?.pane, snapshot: file.snapshot.directory)
-      controllerSnapshots[connection.id] = file.snapshot.directory
+        identity: file.identity, name: file.name, entryKind: .janet, entryPath: file.sourceName,
+        scopes: waiting.requested, approval: approval, standing: standing,
+        pid: connection.peer.pid, generation: token.pidVersion, connection: connection.id,
+        sourceRoot: connection.binding?.root, window: caller?.window, pane: caller?.pane,
+        snapshot: nil)
       runArtifacts[connection.id] = KeptRun(artifact: artifact, claim: waiting.claim)
       sessions[connection.id, default: Session()].name = Self.label(for: file.name)
 
-      if !waiting.reasked {
-        connection.send(
-          .controllerAdmitted(snapshot: file.snapshot.file.path, version: file.snapshot.version))
-      }
+      if !waiting.reasked { connection.send(.fileRunAdmitted) }
 
     case .direct(let client):
       var run = ControllerRun(
@@ -481,7 +477,7 @@ extension ScriptHost {
         entryPath: client.path ?? "", scopes: waiting.requested, approval: approval,
         standing: standing, pid: connection.peer.pid, generation: token.pidVersion,
         connection: connection.id, sourceRoot: connection.binding?.root, window: caller?.window,
-        pane: caller?.pane, snapshot: artifact.directory)
+        pane: caller?.pane, snapshot: nil)
 
       run.isDirectClient = true
       controllerRuns[connection.id] = run
@@ -661,10 +657,7 @@ extension ScriptHost {
 
     waitingAdmissions = [:]
 
-    for pending in pendingDeclarations.values {
-      pending.deadline.cancel()
-      pending.snapshot.remove()
-    }
+    for pending in pendingDeclarations.values { pending.deadline.cancel() }
 
     pendingDeclarations = [:]
     controllerReviews = []
