@@ -553,12 +553,13 @@ final class DebuggerTests: XCTestCase {
   }
 
   /// Catches a profile past the frontend's parse limit that is parsed anyway, and one that fails
-  /// with no reason. The limit is lowered so an ordinary profile is past it. The refusal is a
+  /// with no reason. The limit is lowered to one character, so every profile is past it. A slow
+  /// runner takes few samples, and its profile stayed under a limit of 2000. The refusal is a
   /// `too-large` failure that names the message's size.
   func testAProfileMessagePastTheParseLimitIsRefusedWithItsSize() async throws {
     let saved = InspectorLimits.profileParseChars
 
-    InspectorLimits.profileParseChars = 2000
+    InspectorLimits.profileParseChars = 1
 
     defer { InspectorLimits.profileParseChars = saved }
 
@@ -566,7 +567,7 @@ final class DebuggerTests: XCTestCase {
 
     defer { server.stop() }
 
-    let fixture = await page(server, "/busy")
+    let fixture = await page(server, "/styled")
     let heard = Heard()
     let control = try await start(fixture, heard, capability: .profiler)
 
@@ -575,7 +576,7 @@ final class DebuggerTests: XCTestCase {
 
       XCTFail("a profile past the limit was kept")
     } catch NetworkBodyError.tooLarge(let size, _) {
-      XCTAssertGreaterThan(size, 2000)
+      XCTAssertGreaterThan(size, 1)
     } catch {
       XCTFail("\(error)")
     }
