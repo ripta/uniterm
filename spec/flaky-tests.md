@@ -1542,7 +1542,14 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `UnitermUITestCase.swift:607`, "Return left the launcher", the same helper failure as the
   `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` and
   `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal` entries. Those two were seen on heads that
-  did not change key handling. The kept log was not read.
+  did not change key handling.
+- Seen again: 2026-12-04, attempt 2 of the same run, at the same point.
+- Evidence from the kept logs of both attempts: after Cmd-D the launcher's field took focus. About 400 ms later a
+  window turned key, at the same moment XCTest sent Return, and the app never dequeued the Return. XCTest then waited
+  5 s for the app to go idle. In passing tests a window also turns key after Cmd-D, but 80 ms or more before the
+  Return, which then arrives. uniterm opens no window there. The recorder named the window only by number, so the PR
+  "Name the class of each window the input recorder sees turn key" adds its class. A likely suspect is the input source
+  indicator macOS shows beside a newly focused text field. That is not checked.
 - Status: unresolved.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
