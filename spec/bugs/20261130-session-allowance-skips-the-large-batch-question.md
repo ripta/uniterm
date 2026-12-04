@@ -1,7 +1,7 @@
 # A session's open allowance skips the large-batch question as if the user had approved the count
 
 **Status:** open
-**Validation:** traced in code, not seen on screen. Whether the skip is intended is a design call.
+**Estimate:** small to medium; two non-trivial design decisions (see Triage 2026-12-04)
 
 ## Observed
 
@@ -35,3 +35,24 @@ A design call with two options:
 
 UTERM-075 bounds how often such a session opens, one Opening turn per command, but not how large one command is beyond
 the 256-path wire limit.
+
+## Triage 2026-12-04
+
+The trace holds on the current code. It was not run on screen.
+
+- `ScriptOpen.swift:125` finishes an open with no question when the session's grant holds.
+- That open reaches `receiveProgramOpen`, which queues a request with a program anchor.
+- `LaunchOpenCoordinator.swift:294` maps any program anchor to `.approvedProgram`.
+- `RoutedOpener.swift:122` then skips `approveBatch`.
+- A per-command approval names the paths and count, so `countApproved` is true for it.
+- A standing allowance names neither. The doc on `countApproved` and `approvedProgram` is wrong for it.
+- No test in `RoutedOpenerTests.swift` or `ScriptOpenWindowTests.swift` asserts that a standing allowance skips the question.
+
+The same skip reaches a Launch Services sender's standing grant. `LaunchOpenCoordinator.swift:156` calls
+`receiveProgramOpen` for a sender in `grants`, with no question.
+
+Decisions that are not trivial:
+
+1. Whether a standing allowance covers any batch size. Either answer is coherent. Reword the doc, or ask about a large
+   batch.
+2. If it asks, whether the Launch Services standing grant behaves the same way. The two grants are separate features.
