@@ -114,27 +114,10 @@ public final class PendingRequestsWindowController: NSWindowController {
     windows.launchAuthority.onChange = { [weak self] in self?.refresh() }
   }
 
-  /// The frame a panel may take on a screen. It is never taller than the visible area and never
-  /// outside it, so no button sits where a pointer cannot reach.
-  static func fitted(_ frame: NSRect, in visible: NSRect) -> NSRect {
-    var fitted = frame
-
-    fitted.size.height = min(frame.height, visible.height)
-    fitted.size.width = min(frame.width, visible.width)
-    fitted.origin.x = min(max(frame.minX, visible.minX), visible.maxX - fitted.width)
-    fitted.origin.y = min(max(frame.minY, visible.minY), visible.maxY - fitted.height)
-
-    return fitted
-  }
-
   public override func showWindow(_ sender: Any?) {
     super.showWindow(sender)
 
-    guard let window, let visible = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-
-    let frame = Self.fitted(window.frame, in: visible)
-
-    if frame != window.frame { window.setFrame(frame, display: true) }
+    if let window { VisibleFrameFit.fit(window) }
   }
 
   @available(*, unavailable)
