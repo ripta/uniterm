@@ -50,3 +50,7 @@ No existing test covers it. `ControllersWindowTests.swift` has no frame or scrol
   `ControllersWindowTests.swift`.
 - The fix would touch `Packages/UnitermKit/Sources/WindowKit/ControllersWindowController.swift` and
   `Packages/UnitermKit/Tests/WindowKitTests/ControllersWindowTests.swift`.
+
+## Triage 2026-12-04
+
+Re-read the code. `ControllersWindowController.swift` still adds `detail` straight to the content view with only a 80 point minimum height (line 145). No scroll view wraps it. The file has no commit since the 2026-12-03 triage. The estimate and fix above stand.
