@@ -1545,7 +1545,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Cause found: when the load check refuses a native package, the listener sends the refusal first, and a `defer`
   removes the snapshot folder after. The command can exit, and the test can look, before the folder is gone. Every
   refusal while a snapshot is being written has the same order.
-- Status: cause found, fix in progress.
+- Fix: "Remove a refused native run's folder before the command hears of it", in #176. Its protocol test failed every
+  run on main and passes with the fix.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MapCaptureTests.testAPinInTheImageIsTheLiveMarkerAtItsPlace`
 
