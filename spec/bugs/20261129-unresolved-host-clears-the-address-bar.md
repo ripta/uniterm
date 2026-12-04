@@ -2,6 +2,8 @@
 
 **Status:** open
 
+**Estimate:** small to medium; four non-trivial design decisions (what the bar holds, whether it is marked, where the failed address lives, when it clears). See "Fix".
+
 ## Observed
 
 The user types an address into a browser pane's address bar and presses Return. The host name does not resolve. The
@@ -52,6 +54,12 @@ Run with `make test-package-select PACKAGE_TESTS='ProbeUnresolvedHostTests'` on 
 afterwards.
 
 By hand: open a browser pane, press Cmd-L, type `nosuchhost.invalid`, and press Return.
+
+## Reconfirmed 2026-12-04
+
+A temporary probe in `BrowserAppletTests` repeated the three repro rows against the current build. All three still fail. The bar was empty for both new-tab rows, and it held the fixture page's address for the third. The second row's warning names `https://nosuchhost.invalid/`, so the browser resolved the bare host to HTTPS. The probe was removed afterwards.
+
+The code paths in "Cause" are unchanged. `BrowserApplet.address(of:)` still reads only `currentURL` or the stored record URL. It never reads `failedLoad`. No spec or ADR says what the bar shows after a failed load, so no contract makes this by design.
 
 ## Fix
 
