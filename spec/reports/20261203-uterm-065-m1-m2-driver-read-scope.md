@@ -188,3 +188,27 @@ There were no correctness findings.
 - Dismissed: the reset at a new run's start does not revalidate. The reviewer marked it PLAUSIBLE and non-blocking. The old run already ended through `endDriverClipboard`, which does revalidate.
 
 ADR impact found no conflict, and found the change consistent with ADR-11 and ADR-14 P7, P11, and P15. Its candidate, "every reply and event to a driver uses its current access", is UTERM-065's own settled decision. No ADR candidate is recorded.
+
+## Row review (UTERM-065 M1-M2)
+
+### Commits
+
+- "Split the read scope's best guesses into one line each"
+- "Mark UTERM-065 implemented and move its row to history"
+
+### Findings
+
+The holistic review found no correctness, security, plan, or doc-mismatch issue. It confirmed:
+
+- The M1 grant lifecycle covers every path M2's token depends on: run start, run end, pane close, revoke, and the failed `drives()` guard.
+- A driver's read access has one rule.
+- `docs/scripting.md` matches the code.
+
+It had two minor findings:
+
+1. Fixed. The M2 As built's best-guesses bullet ran about 190 columns. It is now split into one line per guess.
+2. Left for the user, no change. The range 88e94acd..HEAD also holds "Confirm the Controllers detail overflow on a layout probe, and estimate it as a small fix". That is a bug-triage commit another session made on this branch during the run. It is not part of this row.
+
+The row's ADR impact found no conflict, deviation, or supersession, and no uncovered decision that clears the ADR bar.
+
+The fix touched only proposal text, so the only check it took was `proposals.py check`.

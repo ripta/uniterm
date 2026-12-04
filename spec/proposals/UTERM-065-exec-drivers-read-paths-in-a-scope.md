@@ -311,10 +311,12 @@ None.
   access. It cannot show the thread.
 - The new tests are `ExecDriverReadTests`, `ControlDispatcherTests`, `ImageViewerControlTests`,
   `TextViewerRemoteTests`, and `ExecDriverChannelTests`. No UI test changed.
-- Best guesses: the channel's new `currentReads` parameter is how the window hands it the access. The `find` reply to a driver carries the attachment's access, since the rule is every reply. The access
-  is taken when the scope is resolved and not refreshed, and a link that changes can only hide paths. The controller's
-  sent root stays nil for a driver, so a controller's "what I sent" rule does not apply to it. A pending reply fails
-  when the grant ends, whatever it carries.
+- Best guesses:
+  - The channel's new `currentReads` parameter is how the window hands it the access.
+  - The `find` reply to a driver carries the attachment's access, since the rule is every reply.
+  - The access is taken when the scope is resolved and not refreshed. A link that changes can only hide paths.
+  - The controller's sent root stays nil for a driver. A controller's "what I sent" rule does not apply to it.
+  - A pending reply fails when the grant ends, whatever it carries.
 
 ## Decision Log
 
