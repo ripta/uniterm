@@ -1,7 +1,7 @@
 # The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs
 
-**Status:** open, not confirmed
-**Estimate:** small; one design call, below. The cause is traced, not confirmed in libghostty's source.
+**Status:** open
+**Estimate:** medium; one non-trivial decision, shared with UTERM-074. A test-only fix is small. The same defect is covered by that proposal.
 
 ## Observed
 
@@ -36,3 +36,22 @@ prepared environment so it never mutates the test process's own. The second keep
 intact for later tests.
 
 Found during UTERM-047 M1, which does not touch the environment scrub.
+
+## Triage notes
+
+Triaged 2026-12-04.
+
+- Same defect as `20261127-terminal-test-exits-silently-under-make-select`. Both name the same test. Both end the process
+  when the environment holds a variable the scrub removes. This file adds the crash address and the cause below.
+- The engine-level cause is the bug `20261127-terminal-engine-changes-the-apps-own-environment`. The draft proposal
+  UTERM-074 covers all three bugs.
+- Reproduced. `make test-package-select` on the test prints "started", then no result, and make reports Error 1. No new
+  libghostty crash report was written on this run.
+- Cause confirmed by a probe. The test's `setUp` already starts an engine. The test then calls
+  `InheritedEnvironment.scrubProcess()`. Its doc comment says to call it before the engine starts.
+- The probe moved the `MAKEFLAGS` set and the scrub into `setUp`, ahead of the first engine. The test then passed
+  (Executed 1 test, 0 failures). The probe is removed.
+- The test breaks the scrub's own contract. The app does not, so the app is not affected.
+- A test-only fix has no trivial answer. The scrub must run before the first engine, but `setUp` builds one for every
+  test. Options: scrub once per process in class setup, run the shell in a child process with a prepared environment, or
+  take UTERM-074's engine-level change. The choice belongs with that proposal.
