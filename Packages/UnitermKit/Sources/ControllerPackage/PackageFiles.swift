@@ -1,0 +1,198 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// Reads a package folder through one opened directory descriptor, a component at a time, without
+/// following a link. The command reads a package it sends, the signer checks one in place, and a
+/// finished snapshot is read back through the same code, so all of them refuse the same things.
+enum PackageFiles {
+  /// The most entries a package's folders may hold, files and folders together.
+  static let maxEntries = 4096
+
+  static func openDirectory(_ path: String, what: String) throws -> Int32 {
+    let descriptor = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+
+    guard descriptor >= 0 else {
+      throw ControllerPackageError.io("cannot open \(what): \(errnoText())")
+    }
+
+    return descriptor
+  }
+
+  /// Opens a file by its packaged path, one component at a time. No component may be a link, and
+  /// the file must be a plain file. A FIFO or a device never blocks the open.
+  static func openFile(_ path: String, in root: Int32) throws -> Int32 {
+    var components = path.split(separator: "/").map(String.init)
+    let name = components.removeLast()
+    var directory = root
+    var opened: [Int32] = []
+
+    defer { for descriptor in opened { close(descriptor) } }
+
+    for component in components {
+      let next = openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+
+      guard next >= 0 else { throw refusal(path, errno) }
+
+      opened.append(next)
+      directory = next
+    }
+
+    let file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+
+    guard file >= 0 else { throw refusal(path, errno) }
+
+    var info = stat()
+
+    guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+      close(file)
+
+      throw ControllerPackageError.contents("\(path) is not a plain file")
+    }
+
+    return file
+  }
+
+  static func refusal(_ path: String, _ code: Int32) -> ControllerPackageError {
+    switch code {
+    case ENOENT: return .contents("\(path) is listed in controller.json and is missing")
+    case ELOOP, ENOTDIR:
+      return .contents("\(path) passes through a link, which a package may not hold")
+    default: return .io("cannot open \(path): \(String(cString: strerror(code)))")
+    }
+  }
+
+  static func readFile(_ path: String, in root: Int32, limit: Int) throws -> Data {
+    let file = try openFile(path, in: root)
+
+    defer { close(file) }
+
+    var bytes = Data()
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+
+    while true {
+      let count = Darwin.read(file, &buffer, buffer.count)
+
+      guard count >= 0 else {
+        throw ControllerPackageError.io("cannot read \(path): \(errnoText())")
+      }
+
+      if count == 0 { return bytes }
+
+      bytes.append(contentsOf: buffer[..<count])
+
+      guard bytes.count <= limit else {
+        throw ControllerPackageError.contents("\(path) is over \(limit) bytes")
+      }
+    }
+  }
+
+  static func readOptionalFile(_ name: String, in root: Int32, limit: Int) throws -> Data? {
+    var info = stat()
+
+    guard fstatat(root, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+      guard errno == ENOENT else { throw refusal(name, errno) }
+
+      return nil
+    }
+
+    return try readFile(name, in: root, limit: limit)
+  }
+
+  /// What a folder holds, as paths relative to it. A link or a special file anywhere throws.
+  static func listTree(_ root: Int32, what: String) throws -> (
+    files: Set<String>, folders: Set<String>
+  ) {
+    var files = Set<String>()
+    var folders = Set<String>()
+    var count = 0
+
+    func walk(_ directory: Int32, prefix: String, depth: Int) throws {
+      guard depth <= ControllerDescriptor.maxPathDepth else {
+        throw ControllerPackageError.contents("\(what) nests folders too deeply")
+      }
+
+      // A duplicate would share the folder's read offset, so a second listing of the same
+      // folder would see nothing. A fresh open of "." gets an offset of its own.
+      let copy = openat(directory, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+
+      guard copy >= 0, let stream = fdopendir(copy) else {
+        if copy >= 0 { close(copy) }
+
+        throw ControllerPackageError.io("cannot list \(what): \(errnoText())")
+      }
+
+      defer { closedir(stream) }
+
+      while let entry = readdir(stream) {
+        let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
+          String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+        }
+
+        if name == "." || name == ".." { continue }
+
+        count += 1
+
+        guard count <= maxEntries else {
+          throw ControllerPackageError.contents("\(what) holds more than \(maxEntries) entries")
+        }
+
+        let path = prefix.isEmpty ? name : prefix + "/" + name
+        var info = stat()
+
+        guard fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+          throw ControllerPackageError.io("cannot read \(path): \(errnoText())")
+        }
+
+        switch info.st_mode & S_IFMT {
+        case S_IFREG:
+          files.insert(path)
+
+        case S_IFDIR:
+          folders.insert(path)
+
+          let child = openat(directory, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+
+          guard child >= 0 else { throw refusal(path, errno) }
+
+          defer { close(child) }
+
+          try walk(child, prefix: path, depth: depth + 1)
+
+        case S_IFLNK:
+          throw ControllerPackageError.contents("\(path) is a link, which a package may not hold")
+
+        default:
+          throw ControllerPackageError.contents("\(path) is not a plain file or a folder")
+        }
+      }
+    }
+
+    try walk(root, prefix: "", depth: 0)
+
+    return (files, folders)
+  }
+
+  /// The folder must hold the descriptor, the signature when there is one, and the listed files,
+  /// and no other file. A file that is not listed could be code the descriptor does not cover.
+  static func checkTree(
+    _ root: Int32, matches descriptor: ControllerDescriptor, signed: Bool, what: String
+  ) throws {
+    let tree = try listTree(root, what: what)
+    var expected = Set(descriptor.files.keys)
+
+    expected.insert(ControllerDescriptor.fileName)
+
+    if signed { expected.insert(ControllerSignature.fileName) }
+
+    if let unlisted = tree.files.subtracting(expected).sorted().first {
+      throw ControllerPackageError.contents(
+        "\(unlisted) is in the package and not listed in controller.json")
+    }
+
+    if let missing = expected.subtracting(tree.files).sorted().first {
+      throw ControllerPackageError.contents(
+        "\(missing) is listed in controller.json and is missing")
+    }
+  }
+}

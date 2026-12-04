@@ -1,3 +1,4 @@
+import ControllerPackage
 import CryptoKit
 import Darwin
 import Foundation
@@ -373,14 +374,19 @@ public final class ScriptListener: @unchecked Sendable {
     var received: ReceivedFile?
     var fileDeclared = false
     var identity: Data?
+    var frameType: UInt8?
 
     while !connection.isClosed {
+      frameType = nil
+
       do {
         if role == .undeclared {
           setReadTimeout(max(deadline.timeIntervalSinceNow, 0.001), on: descriptor)
         }
 
         let frame = try connection.socket.readFrame(limit: ScriptHelperMessage.bodyLimit(type:))
+
+        frameType = frame.type
 
         let message = try ScriptHelperMessage.decode(type: frame.type, body: frame.body)
 
@@ -416,6 +422,10 @@ public final class ScriptListener: @unchecked Sendable {
           role = .script
           setReadTimeout(0, on: descriptor)
           continuation.yield(.controllerBegun(connection, begin))
+
+          guard let package = readPackageBytes(from: connection, begin: begin) else { return }
+
+          continuation.yield(.packageReceived(connection, package))
 
         case .fileBegin(let begin):
           guard role == .undeclared else { throw WireError.badValue("a second begin") }
@@ -529,6 +539,16 @@ public final class ScriptListener: @unchecked Sendable {
         return
       } catch {
         if !connection.isClosed {
+          // A tag this build retired is an older program's begin. Its refusal names the retired
+          // message, so the program can say what to do. Any other failure before the begin,
+          // including a tag nobody ever used, is told nothing, as before.
+          if role == .undeclared, let type = frameType,
+            ScriptRetiredNames.current.retiresHelperMessage(tag: type),
+            case WireError.notRecognized(let text) = error
+          {
+            try? connection.socket.send(ScriptAppMessage.controllerRefused(text).frame())
+          }
+
           continuation.yield(.refused(connection.peer, .protocolViolation(describe(error))))
         }
 
@@ -545,15 +565,169 @@ public final class ScriptListener: @unchecked Sendable {
   /// Returns nil when the connection ended, was refused, or broke the count. The reader then
   /// stops, so a refused peer's chunks are never read.
   private func readFileBytes(from connection: ScriptConnection, begin: FileBegin) -> ReceivedFile? {
-    guard connection.awaitChunkPermission() else { return nil }
+    guard connection.awaitChunkPermission() != nil else { return nil }
 
     var hasher = SHA256()
     var kept: Data? = begin.signature == nil ? nil : Data()
-    var count = 0
 
     kept?.reserveCapacity(begin.byteCount)
 
-    while count < begin.byteCount {
+    let complete = readChunks(
+      from: connection, count: begin.byteCount,
+      stopped: { count in
+        "The script's bytes stopped after \(count) of the \(begin.byteCount) its begin announced."
+      },
+      overran: "The program sent more bytes than the \(begin.byteCount) its begin announced.",
+      consume: { bytes in
+        hasher.update(data: bytes)
+        kept?.append(bytes)
+      })
+
+    guard complete else { return nil }
+
+    return ReceivedFile(version: Data(hasher.finalize()), bytes: kept)
+  }
+
+  /// Reads a controller package's stream once the host allows it: the descriptor, the signature,
+  /// the table of listed files, and then each file in the table's order. It reads the descriptor,
+  /// the signature, and the table whole, since they are small and bounded, and checks them before
+  /// it takes one byte of any file. Each file's chunks are hashed, and written for a native entry,
+  /// before the next chunk is read, so one chunk is all it holds. A file that does not match the
+  /// digest the descriptor lists ends the stream.
+  ///
+  /// The checks run on this thread, so no file byte is read before they pass and none of the work
+  /// touches the main actor. The reader owns a native entry's partial run folder until it hands
+  /// the finished snapshot over, and removes it on every path that does not.
+  ///
+  /// Returns nil when the connection ended or the stream was refused.
+  private func readPackageBytes(from connection: ScriptConnection, begin: ControllerBegin)
+    -> ReceivedPackage?
+  {
+    guard let grant = connection.awaitChunkPermission() else { return nil }
+
+    do {
+      try PackageManifest.checkAnnounced(begin)
+    } catch {
+      refuseContent(connection, error)
+
+      return nil
+    }
+
+    func section(_ name: String, _ count: Int) -> Data? {
+      var bytes = Data()
+
+      bytes.reserveCapacity(count)
+
+      let complete = readChunks(
+        from: connection, count: count,
+        stopped: { "\(name) stopped after \($0) of the \(count) bytes its begin announced." },
+        overran: "The program sent more bytes than the \(count) its begin announced for \(name).",
+        consume: { bytes.append($0) })
+
+      return complete ? bytes : nil
+    }
+
+    guard let descriptor = section("controller.json", begin.descriptorBytes) else { return nil }
+
+    var signature: Data?
+
+    if let count = begin.signatureBytes {
+      guard let bytes = section("controller.sig", count) else { return nil }
+
+      signature = bytes
+    }
+
+    guard let counts = section("the table of files", begin.countsBytes) else { return nil }
+
+    let manifest: PackageManifest
+
+    do {
+      manifest = try PackageManifest.check(
+        descriptor: descriptor, signature: signature, counts: counts, entry: begin.entry,
+        capabilities: begin.capabilities)
+    } catch {
+      refuseContent(connection, error)
+
+      return nil
+    }
+
+    var writer: SnapshotWriter?
+
+    if begin.entry == .native {
+      guard let runsRoot = grant.runsRoot else { return nil }
+
+      do {
+        writer = try SnapshotWriter(manifest: manifest, descriptorBytes: descriptor, in: runsRoot)
+      } catch {
+        refuseContent(connection, error)
+
+        return nil
+      }
+    }
+
+    var handedOver = false
+
+    defer { if !handedOver { writer?.abort() } }
+
+    let receiver = PackageReceiver(sink: writer)
+
+    for file in manifest.files {
+      do {
+        try receiver.beginFile(file)
+      } catch {
+        refuseContent(connection, error)
+
+        return nil
+      }
+
+      let complete = readChunks(
+        from: connection, count: file.count,
+        stopped: {
+          "\(file.path) stopped after \($0) of the \(file.count) bytes the package announced."
+        },
+        overran: "The program sent more bytes of \(file.path) than the \(file.count) the package "
+          + "announced.",
+        consume: { try receiver.append($0) })
+
+      guard complete else { return nil }
+
+      do {
+        try receiver.endFile()
+      } catch {
+        refuseContent(connection, error)
+
+        return nil
+      }
+    }
+
+    let snapshot: ControllerSnapshot?
+
+    do {
+      snapshot = try writer?.finish()
+    } catch {
+      refuseContent(connection, error)
+
+      return nil
+    }
+
+    handedOver = true
+
+    return ReceivedPackage(controller: manifest.controller, snapshot: snapshot)
+  }
+
+  /// Reads chunks until `count` bytes have gone to `consume`, one chunk at a time. A frame that is
+  /// not a chunk, a stream that stops short, and a chunk that runs past the count are refused with
+  /// the text the caller gives. A `consume` that throws refuses the stream with the error.
+  ///
+  /// Returns false when the connection ended, was refused, or broke the count. The caller then
+  /// stops reading.
+  private func readChunks(
+    from connection: ScriptConnection, count: Int, stopped: (Int) -> String, overran: String,
+    consume: (Data) throws -> Void
+  ) -> Bool {
+    var received = 0
+
+    while received < count {
       do {
         let frame = try connection.socket.readFrame(limit: ScriptHelperMessage.bodyLimit(type:))
 
@@ -561,38 +735,48 @@ public final class ScriptListener: @unchecked Sendable {
           case .chunk(let bytes) = try ScriptHelperMessage.decode(
             type: frame.type, body: frame.body)
         else {
-          refuseStream(
-            connection,
-            "The script's bytes stopped after \(count) of the \(begin.byteCount) its begin "
-              + "announced.")
+          refuseStream(connection, stopped(received))
 
-          return nil
+          return false
         }
 
-        guard bytes.count <= begin.byteCount - count else {
-          refuseStream(
-            connection,
-            "The program sent more bytes than the \(begin.byteCount) its begin announced.")
+        guard bytes.count <= count - received else {
+          refuseStream(connection, overran)
 
-          return nil
+          return false
         }
 
         noteChunk()
-        hasher.update(data: bytes)
-        kept?.append(bytes)
-        count += bytes.count
+
+        do {
+          try consume(bytes)
+        } catch {
+          refuseContent(connection, error)
+
+          return false
+        }
+
+        received += bytes.count
       } catch WireError.closed {
-        return nil
+        return false
       } catch {
         if !connection.isClosed {
           continuation.yield(.refused(connection.peer, .protocolViolation(describe(error))))
         }
 
-        return nil
+        return false
       }
     }
 
-    return ReceivedFile(version: Data(hasher.finalize()), bytes: kept)
+    return true
+  }
+
+  /// Tells the peer why its package is refused. A package that fails its checks is the command's
+  /// to report, so this is no protocol violation and the host is not told of one.
+  private func refuseContent(_ connection: ScriptConnection, _ error: any Error) {
+    let text = "uniterm refused the controller: \(error)"
+
+    try? connection.socket.send(ScriptAppMessage.controllerRefused(text).frame())
   }
 
   /// Tells the peer why its stream is refused, straight on the socket, since the reader closes the

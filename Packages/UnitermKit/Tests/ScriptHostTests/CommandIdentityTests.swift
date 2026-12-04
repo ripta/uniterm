@@ -135,7 +135,9 @@ final class CommandIdentityTests: XCTestCase {
 
     try peer.send(ScriptHelperMessage.identity(codeDirectoryHash: other).frame())
     try peer.send(
-      ScriptHelperMessage.controllerBegin(ControllerBegin(entry: .janet, package: "/p")).frame())
+      ScriptHelperMessage.controllerBegin(
+        ControllerBegin(entry: .janet, descriptorBytes: 1, countsBytes: 1)
+      ).frame())
 
     guard case .controllerRefused(let text) = try read(peer) else {
       return XCTFail("the app did not refuse the swapped command")

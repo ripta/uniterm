@@ -14,6 +14,12 @@ public struct ConnectionBinding: Sendable, Equatable {
   }
 }
 
+/// What the host grants a reader that may take a stream's chunks.
+struct StreamGrant: Sendable {
+  /// The folder a native package's snapshot is written under. A declared file needs none.
+  var runsRoot: URL?
+}
+
 /// One helper's connection to the app, after its hello was accepted.
 ///
 /// The main actor holds a connection to answer its calls. It never blocks on the peer. A reply is
@@ -45,9 +51,10 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
   let slots = DispatchSemaphore(value: maxInFlight)
 
   /// Holds the reader back from a stream's chunks until the host has authenticated the peer. The
-  /// reader waits on it after a begin that announces bytes, and a close wakes it.
+  /// reader waits on it after a begin that announces bytes, and a close wakes it. Declared files
+  /// and controller packages share it.
   private let chunkGate = DispatchSemaphore(value: 0)
-  private var chunksAllowed = false
+  private var chunkGrant: StreamGrant?
 
   private let writer: DispatchQueue
   private let lock = NSLock()
@@ -132,24 +139,25 @@ public final class ScriptConnection: @unchecked Sendable, Identifiable {
   }
 
   /// Lets the reader go on to the chunks of the stream the connection began. The host calls it only
-  /// once the peer is the bundled command, and the begin passed its checks.
-  func allowChunks() {
+  /// once the peer is the bundled command, and the begin passed its checks. The grant carries what
+  /// the reader needs from the host to take the stream.
+  func allowChunks(_ grant: StreamGrant = StreamGrant()) {
     lock.lock()
-    chunksAllowed = true
+    chunkGrant = grant
     lock.unlock()
 
     chunkGate.signal()
   }
 
-  /// Waits until the host allows the chunks, and returns true. Returns false when the connection
-  /// closed first, which is how a refusal reaches the reader with its chunks unread.
-  func awaitChunkPermission() -> Bool {
+  /// Waits until the host allows the chunks, and returns what it granted. Returns nil when the
+  /// connection closed first, which is how a refusal reaches the reader with its chunks unread.
+  func awaitChunkPermission() -> StreamGrant? {
     chunkGate.wait()
 
     lock.lock()
     defer { lock.unlock() }
 
-    return chunksAllowed && !closed
+    return closed ? nil : chunkGrant
   }
 
   /// Answers a call. Safe from any thread, and never blocks the caller.

@@ -1,6 +1,7 @@
 import ControllerPackage
 import CryptoKit
 import Foundation
+import ScriptWire
 
 /// The controller fixtures that the app's, the signer's, and the loader's tests share.
 ///
@@ -114,6 +115,46 @@ public enum ControllerFixtures {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
     return folder
+  }
+}
+
+extension ControllerFixtures {
+  /// A snapshot of `package` made the way a run makes one: the package is read once, as the
+  /// command reads it, and its bytes go through the manifest check, the receiver, and the writer,
+  /// as the app takes them off the socket. A package that fails any step throws, and the run folder
+  /// the writer made is removed.
+  public static func snapshot(of package: URL, in runs: URL) throws -> ControllerSnapshot {
+    let contents = try PackageSource.read(at: package.path)
+
+    return try snapshot(of: contents, in: runs)
+  }
+
+  /// The same, from the bytes of a package that was already read.
+  public static func snapshot(of contents: PackageContents, in runs: URL) throws
+    -> ControllerSnapshot
+  {
+    let manifest = try PackageManifest.check(
+      descriptor: contents.descriptorBytes, signature: contents.signatureBytes,
+      counts: contents.counts, entry: contents.descriptor.entryKind == .native ? .native : .janet,
+      capabilities: [])
+    let writer = try SnapshotWriter(
+      manifest: manifest, descriptorBytes: contents.descriptorBytes, in: runs)
+
+    do {
+      let receiver = PackageReceiver(sink: writer)
+
+      for file in manifest.files {
+        try receiver.beginFile(file)
+        try receiver.append(contents.files[file.path] ?? Data())
+        try receiver.endFile()
+      }
+
+      return try writer.finish()
+    } catch {
+      writer.abort()
+
+      throw error
+    }
   }
 }
 

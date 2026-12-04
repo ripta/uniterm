@@ -93,6 +93,47 @@ final class MachOLoadCheckTests: XCTestCase {
         ]))
   }
 
+  /// Catches a check over a package on disk that skips a library it never read, or that reads one
+  /// without the caller's digest check. The check sees every listed path, so a packaged library
+  /// beside a system candidate is found without being read. It reads only the images it reaches,
+  /// and a read that throws, as a digest mismatch does, ends the check.
+  func testALazyReadSeesEveryListedPathAndReadsOnlyWhatItReaches() throws {
+    let library = Self.image([.library("/usr/lib/libSystem.B.dylib")])
+    let entry = Self.image([
+      .library("@rpath/libswiftCore.dylib"), .rpath("@loader_path/../lib"),
+    ])
+    let files = [
+      "bin/tool": entry, "lib/libswiftCore.dylib": library, "lib/unreached.dylib": library,
+    ]
+    var reads: [String] = []
+
+    try MachOLoadCheck.check(
+      entry: "bin/tool", listed: Set(files.keys),
+      read: { path in
+        reads.append(path)
+
+        return files[path]!
+      })
+
+    XCTAssertEqual(reads, ["bin/tool", "lib/libswiftCore.dylib"])
+
+    struct Tampered: Error {}
+
+    XCTAssertThrowsError(
+      try MachOLoadCheck.check(
+        entry: "bin/tool", listed: Set(files.keys),
+        read: { path in
+          if path != "bin/tool" { throw Tampered() }
+
+          return entry
+        })
+    ) { XCTAssertTrue($0 is Tampered, "\($0)") }
+
+    XCTAssertThrowsError(
+      try MachOLoadCheck.check(entry: "bin/other", listed: Set(files.keys), read: { files[$0]! })
+    ) { XCTAssertTrue("\($0)".contains("is not packaged"), "\($0)") }
+  }
+
   /// Catches each way a load command can reach outside the package and the system.
   func testLoadPathsOutsideThePackageAndTheSystemAreRefused() {
     assertRefused(

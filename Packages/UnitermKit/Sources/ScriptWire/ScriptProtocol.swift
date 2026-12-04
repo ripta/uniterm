@@ -761,9 +761,16 @@ public enum ScriptResult: Equatable, Sendable {
   case failure(ScriptFailureKind, String)
 }
 
-/// A run of a controller package, which the bundle's own command asks the app to admit. It names
-/// the package by path and nothing else. The app reads, verifies, and copies the package itself, so
-/// a digest or a name the peer could claim never reaches it.
+/// A run of a controller package, which the bundle's own command asks the app to admit. The command
+/// read the package with the invoker's own access, so the app never opens a path the program chose.
+///
+/// The begin names no path. It announces the bytes that follow in chunks, in this order: the
+/// descriptor, the signature when there is one, a table of each listed file's path and byte count,
+/// and then each listed file in the table's order. The descriptor is too large for a control frame,
+/// so it rides the stream. The app reads no chunk until it has authenticated the peer, refuses on
+/// the descriptor and the table before it accepts a file's bytes, and hashes each file as it
+/// arrives against the digest the descriptor lists. A digest from the command would be a claim the
+/// app cannot check, so none is sent.
 public struct ControllerBegin: Equatable, Sendable {
   public enum Entry: UInt8, Sendable, Equatable, CaseIterable {
     /// The command runs the package's Janet entry in its own VM, once the app admits it.
@@ -779,17 +786,30 @@ public struct ControllerBegin: Equatable, Sendable {
 
   public let entry: Entry
 
-  /// The package folder's absolute path, with every link resolved by the command.
-  public let package: String
-
   /// The Janet capabilities the user granted the run with `--allow`. Each must be one the
   /// descriptor declares.
   public let capabilities: [String]
 
-  public init(entry: Entry, package: String, capabilities: [String] = []) {
+  /// How many bytes of `controller.json` come first. The app refuses a count over its cap before
+  /// it reads any.
+  public let descriptorBytes: Int
+
+  /// How many bytes of signature follow the descriptor, or nil when the package has none. A
+  /// present signature of no bytes is still present, and the app refuses it.
+  public let signatureBytes: Int?
+
+  /// How many bytes of the table of listed files come after the signature.
+  public let countsBytes: Int
+
+  public init(
+    entry: Entry, capabilities: [String] = [], descriptorBytes: Int, signatureBytes: Int? = nil,
+    countsBytes: Int
+  ) {
     self.entry = entry
-    self.package = package
     self.capabilities = capabilities
+    self.descriptorBytes = descriptorBytes
+    self.signatureBytes = signatureBytes
+    self.countsBytes = countsBytes
   }
 }
 
@@ -939,8 +959,9 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// writes this frame itself, in one write, before it exits.
   case memoryLimit
 
-  /// Declares the connection a controller run, in place of `begin`. The app answers with
-  /// `controllerAdmitted` or `controllerRefused`, and no call is answered before that.
+  /// Declares the connection a controller run, in place of `begin`. The package's bytes arrive in
+  /// `chunk` messages right after it. The app answers with `controllerAdmitted` or
+  /// `controllerRefused`, and no call is answered before that.
   case controllerBegin(ControllerBegin)
 
   /// Declares the connection a run of a declared script file, in place of `begin`. The script's
@@ -953,7 +974,8 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   ///
   /// A chunk carries no name or position, so what the bytes are comes from the begin that
   /// announced them. A begin that announces several parts, such as a package's descriptor and its
-  /// files, gives each part's byte count, and the parts are cut from the stream in that order.
+  /// files, gives each part's byte count, and the parts are cut from the stream in that order. A
+  /// chunk never spans two parts. A package's own table says the count of each of its files.
   case chunk(Data)
 
   /// What the file's first form declares, read by the command from the bytes it sent and converted
@@ -994,6 +1016,10 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   /// The frame type of a chunk.
   static let chunkType: UInt8 = 20
 
+  /// The frame type of a controller begin. Tag 10 named a package path for the app to read, and is
+  /// retired.
+  static let controllerBeginType: UInt8 = 21
+
   /// Whether the message tells the app what the connection is: a script, a REPL, a controller run,
   /// a file, an open, or a question session. The identity message must come before one.
   public var declaresRole: Bool {
@@ -1027,7 +1053,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .replEvaluating: return 7
     case .pong: return 8
     case .memoryLimit: return 9
-    case .controllerBegin: return 10
+    case .controllerBegin: return Self.controllerBeginType
     case .fileBegin: return 19
     case .chunk: return Self.chunkType
     case .fileDeclaration: return 18
@@ -1053,8 +1079,17 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
     case .controllerBegin(let begin):
       body.put(begin.entry.rawValue)
-      body.put(string: begin.package, limit: ScriptProtocol.maxDirectoryBytes)
       body.put(capabilities: begin.capabilities)
+      body.put(UInt32(clamping: begin.descriptorBytes))
+
+      if let signature = begin.signatureBytes {
+        body.put(UInt8(1))
+        body.put(UInt32(clamping: signature))
+      } else {
+        body.put(UInt8(0))
+      }
+
+      body.put(UInt32(clamping: begin.countsBytes))
 
     case .fileBegin(let begin):
       body.put(string: begin.path, limit: ScriptProtocol.maxDirectoryBytes)
@@ -1165,7 +1200,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case 7: return "REPL evaluating"
     case 8: return "pong"
     case 9: return "memory limit"
-    case 10: return "controller begin"
+    case controllerBeginType: return "controller begin"
     case 19: return "file begin"
     case chunkType: return "chunk"
     case 18: return "file declaration"
@@ -1226,18 +1261,29 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
     case 9: message = .memoryLimit
 
-    case 10:
+    case controllerBeginType:
       let entryByte = try reader.u8()
 
       guard let entry = ControllerBegin.Entry(rawValue: entryByte) else {
         throw ScriptRetiredNames.unknownValue("a controller entry kind", entryByte)
       }
 
-      let package = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
       let capabilities = try reader.capabilities()
+      let descriptor = Int(try reader.u32())
+      let signature: Int?
+
+      switch try reader.u8() {
+      case 0: signature = nil
+      case 1: signature = Int(try reader.u32())
+      case let other: throw ScriptRetiredNames.unknownValue("a signature flag", other)
+      }
+
+      let counts = Int(try reader.u32())
 
       message = .controllerBegin(
-        ControllerBegin(entry: entry, package: package, capabilities: capabilities))
+        ControllerBegin(
+          entry: entry, capabilities: capabilities, descriptorBytes: descriptor,
+          signatureBytes: signature, countsBytes: counts))
 
     case 19:
       let path = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
@@ -1387,10 +1433,12 @@ public enum ScriptAppMessage: Equatable, Sendable {
   /// when no form is running.
   case stop
 
-  /// The app verified the controller and admitted the run. `snapshot` is the folder of the run's
-  /// private copy, and `version` the SHA-256 of its descriptor. The command loads only what that
-  /// folder holds, and only when its descriptor has that digest.
-  case controllerAdmitted(snapshot: String, version: Data)
+  /// The app verified the controller and admitted the run. `version` is the SHA-256 of the
+  /// descriptor the app received, which the command checks against the descriptor it sent.
+  /// `snapshot` is the folder of the run's private copy, and only a native entry has one, since it
+  /// must run from disk. A Janet entry runs from the bytes the command already holds, and the app
+  /// writes nothing for it.
+  case controllerAdmitted(snapshot: String?, version: Data)
 
   /// The app refused the run. The text says why, and the command shows it and runs nothing.
   case controllerRefused(String)
@@ -1424,7 +1472,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case .history: return 4
     case .ping: return 5
     case .stop: return 6
-    case .controllerAdmitted: return 7
+    case .controllerAdmitted: return 15
     case .controllerRefused: return 8
     case .controllerReviewing: return 9
     case .fileRunAdmitted: return 14
@@ -1461,7 +1509,13 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case .stop, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted, .fileRunAdmitted: break
 
     case .controllerAdmitted(let snapshot, let version):
-      body.put(string: snapshot, limit: ScriptProtocol.maxDirectoryBytes)
+      if let snapshot {
+        body.put(UInt8(1))
+        body.put(string: snapshot, limit: ScriptProtocol.maxDirectoryBytes)
+      } else {
+        body.put(UInt8(0))
+      }
+
       body.put(raw: version.prefix(ScriptProtocol.versionDigestBytes))
 
     case .controllerRefused(let text), .controllerReviewing(let text):
@@ -1504,7 +1558,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case 4: return "history"
     case 5: return "ping"
     case 6: return "stop"
-    case 7: return "controller admitted"
+    case 15: return "controller admitted"
     case 8: return "controller refused"
     case 9: return "controller reviewing"
     case 14: return "file run admitted"
@@ -1590,8 +1644,15 @@ public enum ScriptAppMessage: Equatable, Sendable {
 
       return .stop
 
-    case 7:
-      let snapshot = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+    case 15:
+      let snapshot: String?
+
+      switch try reader.u8() {
+      case 0: snapshot = nil
+      case 1: snapshot = try reader.string(limit: ScriptProtocol.maxDirectoryBytes)
+      case let other: throw ScriptRetiredNames.unknownValue("a snapshot flag", other, from: .app)
+      }
+
       let version = try reader.bytes(count: ScriptProtocol.versionDigestBytes)
       try reader.finished()
 

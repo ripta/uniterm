@@ -8,10 +8,13 @@ import ScriptWire
 /// The command's controller modes: running a Janet or a native controller package, and signing
 /// one.
 ///
-/// A run asks the app first. The app authenticates this command, verifies the package itself, and
-/// answers with a private snapshot of it. Only the snapshot is loaded, and only once its descriptor
-/// has the digest the app verified, so nothing of the package runs before the app admits it. The
-/// command keeps its own standard streams, signals, working directory, and exit status throughout.
+/// A run reads the package first, once, with the invoker's own access, so the app never opens a path
+/// the program chose. The command sends the bytes. The app authenticates this command and checks
+/// each file's bytes against the digests the descriptor lists. A Janet entry then runs from the
+/// bytes the command read, once the version the app admits is the digest of the descriptor it sent.
+/// A native entry runs from a snapshot the app wrote from the same bytes. Nothing of the package
+/// runs before the app admits it. The command keeps its own standard streams, signals, working
+/// directory, and exit status throughout.
 enum ControllerCommands {
   static var usageText: String {
     """
@@ -19,7 +22,8 @@ enum ControllerCommands {
            uniterm controller sign --key NAME package|file.janet
            uniterm controller keygen NAME
 
-    run      runs a package's native entry, from uniterm's verified copy of the package.
+    run      runs a package's native entry, from uniterm's verified copy of the package. The copy is
+             made from the bytes this command reads, so the package is read with your own access.
     sign     signs a package's controller.json with the key NAME in your login Keychain, and
              writes controller.sig. Given a script file instead, it signs the file's exact bytes
              and writes file.janet.sig beside it. The file must declare an :id in its
@@ -54,40 +58,86 @@ enum ControllerCommands {
       && isFolder.boolValue
   }
 
+  /// What the command says when it cannot read a package. The read refuses a link, a special file,
+  /// and a file the descriptor does not list, by name, before any byte goes to the app.
+  private static func unreadable(_ package: String, _ error: any Error) -> Int32 {
+    ScriptHelperMain.fail(
+      "cannot read the package \(package): \(error)", status: ScriptHelperMain.Exit.noInput)
+  }
+
+  /// A package the app admitted, with the bytes the command read and sent.
+  private struct Sent {
+    let session: ScriptSession
+    let contents: PackageContents
+    let snapshot: String?
+  }
+
+  /// A run that ended before it started, with the exit status the command returns.
+  private struct Stopped: Error {
+    let status: Int32
+  }
+
+  /// Reads the package, sends it, and returns the admitted session. The admitted version must be
+  /// the SHA-256 of the descriptor this command sent, or the run does not start.
+  private static func send(
+    package: String, entry: ControllerBegin.Entry, capabilities: [String],
+    address: ScriptHelperMain.Address
+  ) -> Result<Sent, Stopped> {
+    guard let resolved = realpath(package) else {
+      return .failure(
+        Stopped(
+          status: ScriptHelperMain.fail(
+            "cannot find the package \(package)", status: ScriptHelperMain.Exit.noInput)))
+    }
+
+    let contents: PackageContents
+
+    do {
+      contents = try PackageSource.read(at: resolved)
+    } catch {
+      return .failure(Stopped(status: unreadable(package, error)))
+    }
+
+    let opened: (session: ScriptSession, snapshot: String?, version: Data)
+
+    do {
+      opened = try ScriptSession.openController(
+        path: address.path, begin: contents.begin(entry: entry, capabilities: capabilities),
+        segments: contents.segments)
+    } catch {
+      return .failure(Stopped(status: ScriptHelperMain.connectionFailure(error, address: address)))
+    }
+
+    guard opened.version == contents.version else {
+      opened.session.close()
+
+      return .failure(
+        Stopped(
+          status: ScriptHelperMain.fail(
+            "uniterm admitted a different version of the controller than this command sent, so "
+              + "the run was not started.",
+            status: ScriptHelperMain.Exit.unavailable)))
+    }
+
+    return .success(Sent(session: opened.session, contents: contents, snapshot: opened.snapshot))
+  }
+
   /// `uniterm run` with a package: the Janet entry runs in this process's VM, once admitted.
   static func runJanet(
     package: String, allowed: [String], denied: UInt32, arguments: [String],
     address: ScriptHelperMain.Address, environment: [String: String]
   ) -> Int32 {
-    guard let resolved = realpath(package) else {
-      return ScriptHelperMain.fail(
-        "cannot find the package \(package)", status: ScriptHelperMain.Exit.noInput)
+    let sent: Sent
+
+    switch send(package: package, entry: .janet, capabilities: allowed, address: address) {
+    case .failure(let stopped): return stopped.status
+    case .success(let made): sent = made
     }
 
-    let opened: (session: ScriptSession, snapshot: String, version: Data)
+    let session = sent.session
+    let descriptor = sent.contents.descriptor
 
-    do {
-      opened = try ScriptSession.openController(
-        path: address.path,
-        begin: ControllerBegin(entry: .janet, package: resolved, capabilities: allowed))
-    } catch {
-      return ScriptHelperMain.connectionFailure(error, address: address)
-    }
-
-    let session = opened.session
-    let loaded: (descriptor: ControllerDescriptor, files: [String: Data])
-
-    do {
-      loaded = try ControllerSnapshot.load(at: opened.snapshot, version: opened.version)
-    } catch {
-      session.close()
-
-      return ScriptHelperMain.fail(
-        "uniterm's copy of the controller did not verify: \(error)",
-        status: ScriptHelperMain.Exit.unavailable)
-    }
-
-    guard loaded.descriptor.entryKind == .janet else {
+    guard descriptor.entryKind == .janet else {
       session.close()
 
       return ScriptHelperMain.fail(
@@ -107,11 +157,11 @@ enum ControllerCommands {
 
     uniterm_janet_enable_run_sigint()
 
-    let entry = loaded.descriptor.entryPath
+    let entry = descriptor.entryPath
 
     guard
       let failure = ScriptVM.runPackage(
-        name: entry, entry: entry, files: loaded.files, session: session, sandbox: denied,
+        name: entry, entry: entry, files: sent.contents.files, session: session, sandbox: denied,
         arguments: [package] + arguments)
     else { return ScriptHelperMain.Exit.ok }
 
@@ -170,26 +220,25 @@ enum ControllerCommands {
       return ScriptHelperMain.fail("\(error)", status: ScriptHelperMain.Exit.unavailable)
     }
 
-    guard let resolved = realpath(package) else {
+    let sent: Sent
+
+    switch send(package: package, entry: .native, capabilities: [], address: address) {
+    case .failure(let stopped): return stopped.status
+    case .success(let made): sent = made
+    }
+
+    defer { sent.session.close() }
+
+    guard let snapshot = sent.snapshot else {
       return ScriptHelperMain.fail(
-        "cannot find the package \(package)", status: ScriptHelperMain.Exit.noInput)
+        "uniterm admitted the native controller without a copy to run, so the run was not started.",
+        status: ScriptHelperMain.Exit.unavailable)
     }
-
-    let opened: (session: ScriptSession, snapshot: String, version: Data)
-
-    do {
-      opened = try ScriptSession.openController(
-        path: address.path, begin: ControllerBegin(entry: .native, package: resolved))
-    } catch {
-      return ScriptHelperMain.connectionFailure(error, address: address)
-    }
-
-    defer { opened.session.close() }
 
     let descriptor: ControllerDescriptor
 
     do {
-      descriptor = try ControllerSnapshot.load(at: opened.snapshot, version: opened.version)
+      descriptor = try ControllerSnapshot.load(at: snapshot, version: sent.contents.version)
         .descriptor
     } catch {
       return ScriptHelperMain.fail(
@@ -202,9 +251,9 @@ enum ControllerCommands {
         "the package's entry is not native", status: ScriptHelperMain.Exit.unavailable)
     }
 
-    opened.session.close()
+    sent.session.close()
 
-    let entry = (opened.snapshot as NSString).appendingPathComponent(descriptor.entryPath)
+    let entry = (snapshot as NSString).appendingPathComponent(descriptor.entryPath)
     var child = environment.filter { loaderVariables(in: [$0.key: $0.value]).isEmpty }
 
     child[ScriptHelperMain.addressVariable] = address.path

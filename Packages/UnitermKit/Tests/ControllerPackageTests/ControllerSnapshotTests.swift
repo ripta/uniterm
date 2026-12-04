@@ -6,8 +6,9 @@ import XCTest
 
 @testable import ControllerPackage
 
-/// A run's private copy of a package: what it refuses, and that nothing done to the source before,
-/// during, or after the copy changes what it holds.
+/// A run's private copy of a package: what it refuses, and that nothing done to the source after
+/// the command's read changes what it holds. The app reads no source folder, so the copy is made
+/// from the bytes the command read.
 final class ControllerSnapshotTests: XCTestCase {
   private var runs: URL!
 
@@ -19,10 +20,8 @@ final class ControllerSnapshotTests: XCTestCase {
     ControllerSnapshot.removeStale(in: runs)
   }
 
-  private func snapshot(_ package: URL, afterCopying: ((String) -> Void)? = nil) throws
-    -> ControllerSnapshot
-  {
-    try ControllerSnapshot.create(from: package.path, in: runs, afterCopying: afterCopying)
+  private func snapshot(_ package: URL) throws -> ControllerSnapshot {
+    try ControllerFixtures.snapshot(of: package, in: runs)
   }
 
   private func assertRefused(
@@ -119,49 +118,48 @@ final class ControllerSnapshotTests: XCTestCase {
     assertRefused(changed, saying: "lib/a.janet does not match the digest")
   }
 
-  /// Catches a copy that takes source bytes that changed during the copy. A file replaced after it
-  /// was copied leaves the snapshot's verified copy alone. A file replaced before its turn fails
-  /// its digest, and no snapshot is made.
-  func testReplacingTheSourceDuringTheCopyCannotSubstituteCode() throws {
+  /// Catches a copy that takes source bytes that changed after the command read them. A file
+  /// replaced, linked away, or removed after the read leaves the snapshot's verified copy alone,
+  /// since the bytes come from the one read and the source is never opened again.
+  func testReplacingTheSourceAfterTheReadCannotSubstituteCode() throws {
     let original = Data("(print :original)\n".utf8)
     let substitute = Data("(print :substitute)\n".utf8)
     let builder = ControllerPackageBuilder(files: ["a.janet": original, "main.janet": original])
+    let package = try builder.write()
+    let contents = try PackageSource.read(at: package.path)
+    let outside = package.deletingLastPathComponent().appendingPathComponent("outside.janet")
 
-    let early = try builder.write()
-    let made = try snapshot(early) { path in
-      if path == "a.janet" { try? substitute.write(to: early.appendingPathComponent("a.janet")) }
-    }
+    try substitute.write(to: package.appendingPathComponent("a.janet"))
+    try substitute.write(to: outside)
+    try FileManager.default.removeItem(at: package.appendingPathComponent("main.janet"))
+    try FileManager.default.createSymbolicLink(
+      at: package.appendingPathComponent("main.janet"), withDestinationURL: outside)
+
+    let made = try ControllerFixtures.snapshot(of: contents, in: runs)
 
     XCTAssertEqual(try Data(contentsOf: made.directory.appendingPathComponent("a.janet")), original)
+    XCTAssertEqual(
+      try Data(contentsOf: made.directory.appendingPathComponent("main.janet")), original)
+  }
 
-    let late = try builder.write()
+  /// Catches a snapshot made from bytes that do not match the digests the descriptor lists. A
+  /// listed file whose bytes changed before the command read them is refused by name, and the
+  /// writer removes the run folder it had started.
+  func testBytesThatFailTheirListedDigestLeaveNoFolder() throws {
+    let builder = ControllerPackageBuilder(files: ["main.janet": Data("(print :a)\n".utf8)])
+    let package = try builder.write()
+    var contents = try PackageSource.read(at: package.path)
 
-    XCTAssertThrowsError(
-      try snapshot(late) { path in
-        if path == "a.janet" {
-          try? substitute.write(to: late.appendingPathComponent("main.janet"))
-        }
-      }
-    ) { error in
-      XCTAssertTrue("\(error)".contains("main.janet does not match"), "\(error)")
+    contents = PackageContents(
+      descriptorBytes: contents.descriptorBytes, signatureBytes: nil,
+      descriptor: contents.descriptor, files: ["main.janet": Data("(print :b)\n".utf8)],
+      counts: contents.counts)
+
+    XCTAssertThrowsError(try ControllerFixtures.snapshot(of: contents, in: runs)) { error in
+      XCTAssertTrue("\(error)".contains("main.janet"), "\(error)")
     }
 
-    let linked = try builder.write()
-    let outside = linked.deletingLastPathComponent().appendingPathComponent("outside.janet")
-
-    try original.write(to: outside)
-    XCTAssertThrowsError(
-      try snapshot(linked) { path in
-        guard path == "a.janet" else { return }
-
-        let target = linked.appendingPathComponent("main.janet")
-
-        try? FileManager.default.removeItem(at: target)
-        try? FileManager.default.createSymbolicLink(at: target, withDestinationURL: outside)
-      }
-    ) { error in
-      XCTAssertTrue("\(error)".contains("main.janet passes through a link"), "\(error)")
-    }
+    XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: runs.path)) ?? [], [])
   }
 
   /// Catches a snapshot that follows its source. Editing a file, replacing the whole package folder

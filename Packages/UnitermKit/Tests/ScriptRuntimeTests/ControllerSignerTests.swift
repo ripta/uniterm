@@ -95,9 +95,8 @@ final class ControllerSignerTests: XCTestCase {
   /// Catches a loader that reads the shared fixture's snapshot differently from the app, or that
   /// loads any of the shared bad descriptors from a snapshot.
   func testTheLoaderReadsTheSharedFixturesAsTheAppDoes() throws {
-    let snapshot = try ControllerSnapshot.create(
-      from: ControllerFixtures.package("janet-hello").path,
-      in: root.appendingPathComponent("runs"))
+    let snapshot = try ControllerFixtures.snapshot(
+      of: ControllerFixtures.package("janet-hello"), in: root.appendingPathComponent("runs"))
 
     defer { snapshot.remove() }
 

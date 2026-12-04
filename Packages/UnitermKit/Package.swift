@@ -330,7 +330,7 @@ let package = Package(
     // The controller packages, keys, and descriptors that the app's, the signer's, and the
     // loader's tests share, so all three are held to one reading of the same bytes.
     .target(
-      name: "ControllerTestSupport", dependencies: ["ControllerPackage"],
+      name: "ControllerTestSupport", dependencies: ["ControllerPackage", "ScriptWire"],
       path: "Tests/ControllerTestSupport", resources: [.copy("Fixtures")]),
     // A native controller for the tests: it connects to the app and makes one call. It speaks the
     // wire through ScriptWire, so it links no Janet.
