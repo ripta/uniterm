@@ -212,6 +212,25 @@ public final class ControlDispatcher {
     return found
   }
 
+  /// The submission with each path-typed argument passed through `transform`. A caller that
+  /// resolves a relative path does it here, before the arguments are checked, since a path argument
+  /// must be absolute. A command the applet does not declare, or arguments that are not an object,
+  /// come back as they are, for the checks to refuse.
+  public func transformingPaths(
+    of submission: AppletCommandSubmission, for applet: any Applet, _ transform: (String) -> String
+  ) -> AppletCommandSubmission {
+    guard let handler = applet as? any AppletCommandHandling,
+      handler.commandSchema.appletType == submission.appletType,
+      let declared = handler.commandSchema.command(named: submission.name),
+      case .object(let fields) = submission.arguments
+    else { return submission }
+
+    return AppletCommandSubmission(
+      appletType: submission.appletType, schemaVersion: submission.schemaVersion,
+      name: submission.name,
+      arguments: .object(declared.arguments.transformingPaths(in: fields, transform)))
+  }
+
   private func check(
     _ submission: AppletCommandSubmission, for applet: any Applet, authority: Authority,
     reads: CommandReads, caller: CommandCaller
@@ -516,6 +535,15 @@ public final class ControlDispatcher {
         .refused,
         "this run may not read paths now. It declared the power, and the user allowed the run "
           + "once. Allow for This Run or trust it, and run it again, to let it read")
+    case .noGrant:
+      return AppletCommandError(
+        .refused,
+        "this run holds no read grant. Ask for one with request-read, and wait for the user to "
+          + "allow it")
+    case .grantEnded:
+      return AppletCommandError(
+        .refused,
+        "this run's read grant ended. It needs a new run to ask for one again")
     }
   }
 

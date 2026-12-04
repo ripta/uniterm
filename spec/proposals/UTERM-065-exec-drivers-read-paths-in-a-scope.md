@@ -231,7 +231,7 @@ None.
 
 ### M1: The driver read grant
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A driver's request frame reaches the Pending Requests panel, which lists its directories and protected locations
 - The panel row says the grant governs what uniterm opens and reports for the driver, not what the driver can read
@@ -259,6 +259,21 @@ None.
 - A driver holds at most 4 concurrent walks, counted per driver channel
 - A saved layout holds no scope, and a restored pane's Run asks again
 - The exec protocol version stays 0, and the exec wire documentation describes the request frame
+
+**As built:**
+
+- A path command to a driver's own pane reaches the window through a `PathOpener` closure the window supplies, since
+  the ExecDriver module cannot see WindowKit. A member command takes the same window code. Both resolve a relative
+  path against the driver's starting folder before the arguments are checked, then open it in the scope.
+- A path outside the scope gets the one `unreadable` error. A path inside it keeps its cause, as a controller's does.
+  The walk bound answers `unreadable` as well, whatever the path.
+- The panel row and the badge menu list at most 8 directories and count the rest. The row also names the protected
+  places the scope lies in or leaves out.
+- The walk count is one per driver run, and a member command's walk counts against it as the own pane's does. A run
+  that is stuck costs only itself.
+- The exec package gained a dependency on SourceAccess for `ReadScope`.
+- The UI test `testADriverAsksToReadAFolderTheUserAllowsAndRevokes` is written and was not run in this milestone.
+- A request that fails the "still drives the pane" check after its links resolve leaves the run able to ask again.
 
 ### M2: Driver read access in replies and events
 

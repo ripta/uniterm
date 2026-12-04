@@ -824,7 +824,10 @@ final class ExecDriverCommandsTests: XCTestCase {
     var attachment: ExecAttachment { controller.execAttachments[member]! }
   }
 
-  private func makeShared(covers: Bool, declaration: String) async throws -> Shared {
+  private func makeShared(
+    covers: Bool, declaration: String, type: String = NotesFixture.typeID,
+    open applet: String = "fixture-notes"
+  ) async throws -> Shared {
     let fixture = try makeFixture()
     let authority = StandInAuthority()
 
@@ -843,7 +846,7 @@ final class ExecDriverCommandsTests: XCTestCase {
     let argv = String(
       decoding: try JSONSerialization.data(
         withJSONObject: ExecTestDriver.arguments(
-          "declare", type: NotesFixture.typeID, [declaration])),
+          "declare", type: type, [declaration])),
       as: UTF8.self)
 
     controller.enableRemoteControl(pane)
@@ -853,7 +856,7 @@ final class ExecDriverCommandsTests: XCTestCase {
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       layout:
         #"{"split":"row","children":[{"pane-id":"\#(fixture.windows.paneIdentity(pane, in: controller.scriptWindowID))"},"#
-        + #"{"open":"fixture-notes","control":"remote-controlled","exec":{"argv":\#(argv)}}]}"#,
+        + #"{"open":"\#(applet)","control":"remote-controlled","exec":{"argv":\#(argv)}}]}"#,
       caller: fixture.caller(controller, pane), stillAllowed: {})
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"],
@@ -907,6 +910,29 @@ final class ExecDriverCommandsTests: XCTestCase {
     XCTAssertEqual(
       shared.controller.keyOwner(of: shared.member), GroupOwner(connection: 1),
       "a declaration nobody answered took the keys")
+  }
+
+  /// Catches a covered launch that gives the driver the read scope. The connection covers the
+  /// launch, so nothing asks to launch. No read row reaches the panel, no scope stands, and a path
+  /// command the driver then sends is refused as having no grant, so nothing is read.
+  func testAHostLaunchGrantNeverGivesTheDriverTheReadScope() async throws {
+    let shared = try await makeShared(
+      covers: true, declaration: #"command:{"name":"read-file","arguments":{"path":"/a.txt"}}"#,
+      type: PathsFixture.typeID, open: "fixture-paths")
+
+    XCTAssertTrue(shared.fixture.windows.launchAuthority.requests.isEmpty, "the launch asked")
+
+    await waitUntil("the driver is refused") {
+      history(shared.controller).contains { $0.contains("holds no read grant") }
+    }
+
+    let applet = try XCTUnwrap(
+      shared.controller.paneArea.applet(for: shared.member) as? PathsFixture)
+
+    XCTAssertEqual(applet.lastArguments, [:])
+    XCTAssertEqual(shared.attachment.readState, DriverReadState.none)
+    XCTAssertNil(shared.attachment.readGrant)
+    XCTAssertTrue(shared.permissions.rows.isEmpty)
   }
 
   /// Catches a pane with two controllers that lists one of them. The member of a connection's

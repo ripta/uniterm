@@ -7,6 +7,7 @@ import PlaceSearch
 import Preferences
 import QuestionsApplet
 import ScriptHost
+import SourceAccess
 import StatusKit
 import Theme
 
@@ -135,6 +136,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// Decides whether a directory a driver's layout names is a folder here. Tests replace it.
   var directoryExists: @Sendable (String) -> Bool = WindowScripting.isDirectory
+
+  /// What opens one path a driver's command names, inside the driver's read scope. Tests replace it
+  /// with one that blocks.
+  var scopedOpener: WindowScripting.ScopedOpener = { ScopedOpen.open(path: $0, in: $1) }
+
+  /// The most path walks one driver run may have running at once.
+  var maxDriverWalks = WindowScripting.defaultMaxWalksPerCaller
 
   /// The one dispatch every applet command in this window goes through, from a remote caller or
   /// an exec driver. Tests replace it with one they step by hand.

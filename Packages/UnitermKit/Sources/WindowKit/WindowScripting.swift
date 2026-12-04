@@ -1279,7 +1279,7 @@ public final class WindowScripting: ScriptWindowAPI {
   /// Opens each path a command names, inside `scope`, off the main actor. A caller with no scope
   /// opens nothing and touches no disk. Every path then fails the same way, whatever it names.
   @concurrent
-  private nonisolated static func open(
+  nonisolated static func open(
     _ paths: [(name: String, path: String)], in access: ReadAccess, using opener: ScopedOpener
   ) async -> [String: Result<OpenedPath, ScopedOpenError>] {
     var opened: [String: Result<OpenedPath, ScopedOpenError>] = [:]

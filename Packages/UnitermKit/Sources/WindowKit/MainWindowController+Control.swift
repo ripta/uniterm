@@ -47,8 +47,8 @@ extension MainWindowController {
   /// The controllers that have authority over the pane: the owners of the groups that hold it as
   /// a member or as their source, and the connections that act for it. An owner is a connection
   /// or a running driver. A driver running in the pane counts while its run holds a clipboard,
-  /// browser, or commands grant, so a driver that owns no group can still be revoked from its own
-  /// pane.
+  /// browser, commands, or read grant, so a driver that owns no group can still be revoked from
+  /// its own pane.
   func controllers(of pane: NodeID) -> Set<GroupOwner> {
     var found = Set<GroupOwner>()
 
@@ -67,7 +67,7 @@ extension MainWindowController {
 
     if let attachment = execAttachments[pane], let owner = attachment.owner, !attachment.revoked,
       !attachment.clipboardGrants.isEmpty || !attachment.browserGrants.isEmpty
-        || attachment.grantedCommands != nil
+        || attachment.grantedCommands != nil || attachment.readGrant != nil
     {
       found.insert(owner)
     }
@@ -347,6 +347,7 @@ extension MainWindowController {
     for attachment in execAttachments.values {
       if let owner = attachment.owner, owners.contains(owner) {
         let heldCommands = attachment.grantedCommands != nil
+        let heldRead = attachment.readGrant != nil
 
         attachment.revoked = true
         attachment.channel?.failHeldReads(
@@ -354,6 +355,11 @@ extension MainWindowController {
         endDriverClipboard(of: attachment)
 
         if heldCommands { attachment.channel?.endCommands(because: .revoked) }
+
+        if heldRead {
+          attachment.readState = .ended
+          attachment.channel?.endRead(because: .revoked)
+        }
       }
     }
 
@@ -476,6 +482,7 @@ extension MainWindowController {
     mark.controllerLines = controllerLines(for: pane)
     mark.revocations = revocations(for: pane)
     mark.keys = keyTaking(for: pane)
+    mark.reads = readTaking(for: pane)
 
     if unownedGroup(of: pane) != nil {
       mark.adoptions = adoptionCandidates().map {

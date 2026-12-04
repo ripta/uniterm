@@ -262,8 +262,18 @@ enum ControllerReviewText {
 
     guard case .pathRead(let scope) = permission.kind else { return lines }
 
-    let labels = scope.protectedLabels(resolved: resolved)
     let indent = String(repeating: " ", count: prefix.count + 2)
+
+    return lines + protectedLines(of: scope, resolved: resolved, indent: indent)
+  }
+
+  /// The lines that name the protected locations a read scope lies in or names, and the ones it
+  /// leaves out. The sheet and the Pending Requests panel word them alike.
+  static func protectedLines(
+    of scope: ReadScope, resolved: [String: String] = [:], indent: String
+  ) -> [String] {
+    let labels = scope.protectedLabels(resolved: resolved)
+    var lines: [String] = []
 
     if !labels.lyingIn.isEmpty {
       lines.append(indent + "Lies in or names: " + labels.lyingIn.joined(separator: ", "))

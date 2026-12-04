@@ -123,4 +123,19 @@ public struct ExecLaunch: Sendable, Hashable {
   }
 
   public var arguments: [String] { declaration.arguments }
+
+  /// The absolute path a driver means by `path`. A relative path names a place under the folder
+  /// the driver started in, the way it does for any program. An absolute path stays as written.
+  ///
+  /// The change is lexical. Empty and `.` components go, and a `..` stays, so the scope check
+  /// refuses it as it refuses one in an absolute path. An empty path stays empty and names nothing.
+  public func resolving(_ path: String) -> String {
+    guard !path.isEmpty, !path.hasPrefix("/") else { return path }
+
+    let names = path.split(separator: "/").filter { $0 != "." }.joined(separator: "/")
+
+    guard !names.isEmpty else { return directory }
+
+    return directory.hasSuffix("/") ? directory + names : directory + "/" + names
+  }
 }

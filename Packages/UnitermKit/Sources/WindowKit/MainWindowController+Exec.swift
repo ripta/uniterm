@@ -56,6 +56,15 @@ final class ExecAttachment {
   /// What the run's one declaration of commands has come to. A new run starts with none.
   var commandsState: DriverCommandsState = .none
 
+  /// What the run's one request to have paths read has come to. A new run starts with none.
+  var readState: DriverReadState = .none
+
+  /// The path walks this run has running. A new run starts with its own.
+  var walks = DriverWalks()
+
+  /// The launch the running driver was approved for, which relative paths resolve against.
+  var launch: ExecLaunch?
+
   /// The keys whose loss to another owner the user was told of in this run, so each is told once.
   var droppedKeys: Set<ControllerKey> = []
 
@@ -272,6 +281,9 @@ extension MainWindowController {
     attachment.clipboardGrants = []
     attachment.browserGrants = []
     attachment.commandsState = .none
+    attachment.readState = .none
+    attachment.walks = DriverWalks()
+    attachment.launch = launch
     attachment.droppedKeys = []
     pushControl(paneControls.set(driver: .exec, for: pane), to: pane)
 
@@ -342,6 +354,10 @@ extension MainWindowController {
           return driverDeclared(
             commands, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
 
+        case .requestRead(let scope):
+          return driverRequestedRead(
+            scope, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
+
         case .layout, .command:
           break
         }
@@ -351,6 +367,11 @@ extension MainWindowController {
         }
 
         driverAsked(request, from: pane, as: owner, beyond: beyond, reply: reply)
+      },
+      reads: { [weak self, weak attachment] paths in
+        guard let self, let attachment else { return .none }
+
+        return await driverOpenedPaths(paths, attachment: attachment)
       },
       onEnd: { [weak self, weak attachment] end in
         guard let self, let attachment else { return }
@@ -412,6 +433,7 @@ extension MainWindowController {
     attachment.clipboardGrants = []
     attachment.browserGrants = []
     attachment.commandsState = .none
+    attachment.readState = .none
 
     guard let pane = attachment.pane else { return }
 
@@ -502,7 +524,10 @@ extension MainWindowController {
     case .declareCommands:
       reply(.failure(AppletCommandError(.failed, "a declaration is answered elsewhere")))
 
-    case .command(let target, let tabIdentity, let submission):
+    case .requestRead:
+      reply(.failure(AppletCommandError(.failed, "a read request is answered elsewhere")))
+
+    case .command(let target, let tabIdentity, let sent):
       guard case .pane(scriptWindowID, let member)? = placeIdentities.place(of: target) else {
         return reply(.failure(AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
       }
@@ -532,6 +557,13 @@ extension MainWindowController {
       guard authority() == nil, let applet = paneArea.applet(for: member) else {
         return reply(
           .failure(authority() ?? AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
+      }
+
+      // A relative path means a place under the folder the driver started in. It resolves before
+      // the arguments are checked, since a path argument must be absolute.
+      let launch = execAttachments[pane]?.launch
+      let submission = dispatcher.transformingPaths(of: sent, for: applet) {
+        launch?.resolving($0) ?? $0
       }
 
       let finder = driverFinder(from: pane, as: owner)
@@ -564,34 +596,50 @@ extension MainWindowController {
         [weak self, weak applet] once in
         guard let self, let applet else { return reply(.failure(Self.gone)) }
 
-        dispatcher.submit(
-          submission, to: applet,
-          authority: { [weak self, weak applet] in
-            if let refusal = authority() { return refusal }
+        let send: @MainActor (CommandReads) -> Void = { [weak self, weak applet] reads in
+          guard let self, let applet else { return reply(.failure(Self.gone)) }
 
-            guard let self, let applet, paneArea.applet(for: member) === applet,
-              control(of: member).generation == generation
-            else {
-              return AppletCommandError(
-                .refused, "the pane's control changed after the command was sent")
-            }
+          dispatcher.submit(
+            submission, to: applet,
+            authority: { [weak self, weak applet] in
+              if let refusal = authority() { return refusal }
 
-            return nil
-          },
-          caller: { [weak self] in
-            let held = self?.execAttachments[pane]?.browserGrants ?? []
+              guard let self, let applet, paneArea.applet(for: member) === applet,
+                control(of: member).generation == generation
+              else {
+                return AppletCommandError(
+                  .refused, "the pane's control changed after the command was sent")
+              }
 
-            return CommandCaller(
-              identity: grant,
-              permissions: WindowScripting.appletPermissions(held.union(once)),
-              standing: WindowScripting.appletPermissions(held), kind: .driver)
-          },
-          tab: named,
-          reply: { [weak self] result in
-            guard let self else { return reply(result) }
+              return nil
+            },
+            reads: reads,
+            caller: { [weak self] in
+              let held = self?.execAttachments[pane]?.browserGrants ?? []
 
-            reply(result.map { referencingPlaces(in: $0, pane: member) })
-          })
+              return CommandCaller(
+                identity: grant,
+                permissions: WindowScripting.appletPermissions(held.union(once)),
+                standing: WindowScripting.appletPermissions(held), kind: .driver)
+            },
+            tab: named,
+            reply: { [weak self] result in
+              guard let self else { return reply(result) }
+
+              reply(result.map { referencingPlaces(in: $0, pane: member) })
+            })
+        }
+
+        let paths = dispatcher.pathArguments(of: submission, for: applet)
+
+        guard !paths.isEmpty, let attachment = execAttachments[pane] else { return send(.none) }
+
+        // The walk reads the disk off the main thread, so the command is submitted when it returns.
+        Task { @MainActor [weak self, weak attachment] in
+          guard let self, let attachment else { return reply(.failure(Self.gone)) }
+
+          send(await driverOpenedPaths(paths, attachment: attachment))
+        }
       }
 
       guard
@@ -730,7 +778,7 @@ extension MainWindowController {
         clipboard.writeText(text)
         reply(.success(.object([:])))
 
-      case .layout, .command, .find, .declareCommands:
+      case .layout, .command, .find, .declareCommands, .requestRead:
         reply(.failure(AppletCommandError(.failed, "not a clipboard request")))
       }
     }
@@ -826,7 +874,7 @@ extension MainWindowController {
 
       return sourceRefusal(pane, doing: "command other panes")
 
-    case .clipboardRead, .clipboardWrite, .find, .declareCommands:
+    case .clipboardRead, .clipboardWrite, .find, .declareCommands, .requestRead:
       return nil
     }
   }

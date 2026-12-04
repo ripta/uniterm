@@ -119,6 +119,13 @@ sub observe {
     if ($message->{type} eq "commands") {
         print STDERR "commands state: $message->{state} $message->{reason}\n";
     }
+    if ($message->{type} eq "read") {
+        print STDERR "read state: $message->{state} $message->{reason}\n";
+    }
+    if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
+        && ref $message->{result}{directories} eq "ARRAY") {
+        print STDERR "read directories: " . join(",", @{$message->{result}{directories}}) . "\n";
+    }
     if ($message->{type} eq "reply" && ref $message->{result} eq "HASH"
         && exists $message->{result}{text}) {
         print STDERR "clipboard text: " . ($message->{result}{text} // "(none)") . "\n";
@@ -170,7 +177,8 @@ if ($mode eq "script") {
     # It waits for the answer to one before it sends the next, and logs every line it reads. An
     # argument "wait:PATH" waits until that file exists, so a test decides when the next goes. An
     # argument "command:JSON" sends a command to the driver's own pane, with the JSON's "name" and
-    # "arguments", and does not wait for its answer.
+    # "arguments", and does not wait for its answer. An argument "request:JSON" sends that message
+    # as a request, such as a read request, and waits for its answer.
     read_app_hello();
     hello($protocol, $schema);
     print STDERR "driver ready\n";
@@ -182,6 +190,17 @@ if ($mode eq "script") {
         if ($text =~ /^command:(.*)$/) {
             my $own = $json->decode($1);
             command($own->{name}, $own->{arguments});
+            next;
+        }
+        if ($text =~ /^request:(.*)$/) {
+            my $id = $next_id;
+            request($json->decode($1));
+            while (my $line = <STDIN>) {
+                chomp $line;
+                my $message = $json->decode($line);
+                observe($message);
+                last if defined $message->{id} && $message->{id} == $id;
+            }
             next;
         }
         my $id = $next_id;
@@ -212,7 +231,8 @@ if ($mode eq "script") {
 } elsif ($mode eq "layout") {
     # Sends the layout in its first argument and waits for the answer. Each later argument is a
     # command for the pane at its "leaf" index in the reply, sent once the layout is published. A
-    # message marked "later" waits for the user's Next instead, one per press. A later message with
+    # message marked "later" waits for the user's Next instead, one per press. A typed message marked
+    # "await" waits for its answer before the next one is sent. A later message with
     # a type is sent as it is, such as a second layout, with "leafN" panes resolved.
     my ($layout, @commands) = @rest;
     read_app_hello();
@@ -237,6 +257,7 @@ if ($mode eq "script") {
         for my $command (map { $json->decode($_) } @commands) {
             my $leaf = delete $command->{leaf};
             my $later = delete $command->{later};
+            my $await = delete $command->{await};
             my $message;
             if (defined $command->{type}) {
                 resolve_leaves($command, $panes);
@@ -247,6 +268,14 @@ if ($mode eq "script") {
             }
             if ($later) {
                 push @on_advance, $message;
+            } elsif ($await) {
+                my $id = $next_id;
+                request($message);
+                while (my $line = <STDIN>) {
+                    my $answer = $json->decode($line);
+                    observe($answer);
+                    last if defined $answer->{id} && $answer->{id} == $id;
+                }
             } else {
                 request($message);
             }

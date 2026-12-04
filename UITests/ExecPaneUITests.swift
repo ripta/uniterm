@@ -390,6 +390,88 @@ final class ExecPaneUITests: UnitermUITestCase {
         + ". The rows were: " + values.joined(separator: " | "))
   }
 
+  /// Catches a read request that never reaches the panel with its directory and the note on what the
+  /// grant governs, a grant that stands after the user revokes, and a driver that is never told. The
+  /// package tests prove each answer the driver gets. Only this shows the row in the panel and the
+  /// revoke through the palette.
+  ///
+  /// Attaches `driver-read-panel` and `driver-read-history`.
+  func testADriverAsksToReadAFolderTheUserAllowsAndRevokes() throws {
+    let folder = "/Users/Shared"
+
+    try plantExecPane(
+      mode: "declare", keys: [],
+      rest: [#"request:{"type":"request-read","directories":["\#(folder)"]}"#])
+
+    let app = launchWithFixtures()
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+
+    act("click Run", app) { run.click() }
+    approveOnce(in: app, value: nil)
+
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 20), "the read request never reached the panel")
+    act("select the request", app) { row.click() }
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains(folder) },
+      "the panel did not list the directory")
+    XCTAssertTrue(
+      (detail.value as? String)?.contains("does not limit what the driver itself can read") == true,
+      "the panel did not say what the grant governs")
+    XCTAssertTrue(panel.buttons["pending-requests-allow-session"].exists)
+    XCTAssertFalse(panel.buttons["pending-requests-allow-once"].exists)
+
+    keepScreenshot(of: panel, named: "driver-read-panel")
+
+    act("click Allow for This Run", app) {
+      panel.buttons["pending-requests-allow-session"].click()
+    }
+    act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+
+    app.typeKey("k", modifierFlags: .command)
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed. \(focusReport(app))")
+
+    app.typeText("Revoke All Controllers")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(palette.disappears(timeout: 5), "the palette stayed after the revoke")
+
+    act("open the history", app) { window.groups["status-bar"].click() }
+
+    let rows = window.staticTexts.matching(identifier: "history-row")
+
+    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "the history never opened")
+
+    let expected = ["read directories: " + folder, "read state: ended revoked"]
+    let deadline = Date().addingTimeInterval(10)
+    var values: [String] = []
+    var missing = expected
+
+    while Date() < deadline, !missing.isEmpty {
+      values = rows.allElementsBoundByIndex.map { ($0.value as? String) ?? "(no value)" }
+      missing = expected.filter { line in !values.contains { $0.contains(line) } }
+
+      if !missing.isEmpty { Thread.sleep(forTimeInterval: 0.25) }
+    }
+
+    keepElementScreenshot(window, named: "driver-read-history")
+    XCTAssertTrue(
+      missing.isEmpty,
+      "the driver's stderr never showed: " + missing.joined(separator: " | ")
+        + ". The rows were: " + values.joined(separator: " | "))
+  }
+
   /// What each interaction found: the app's state before and after it, and how long it took. A
   /// failure carries the trail, so a click that did not land says whether uniterm was frontmost
   /// and whether the app stayed busy after it.

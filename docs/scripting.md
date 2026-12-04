@@ -187,6 +187,41 @@ sent. A driver that never declares a command gets no command frame.
   written are dropped. The replies and events queued beside them stay, in order, and a frame being written is
   finished. When the run ends, the app closes the channel and writes nothing more.
 
+### Driver read access
+
+A driver asks for a read scope while it runs. The user allows it for that run. The driver can then name paths inside the
+scope in its commands, and uniterm opens them as it does for a controller that holds `path-read`. The exec protocol
+version is still 0, and the app's hello is the same one it always sent. A driver that never asks reads no path.
+
+- The driver sends `{"type":"request-read","id":2,"directories":["/Users/me/Pictures","./trip"]}` after the hello. The
+  `id` is required. A list holds 1 to 32 directories, each a string of at most 1024 bytes. A key other than `id` and
+  `directories` is refused by name, as in every frame.
+- A relative directory, in the request or in a later command, means a place under the folder the driver started in. That
+  is the directory its declaration names, or the user's home when it names none. A driver started in `~/Pictures` that
+  names `./trip` means `~/Pictures/trip`. The app resolves it before it checks the scope, and a reply reports the
+  resolved path. A `..` is refused, as it is in an absolute path.
+- The reply waits for the user. The panel offers Allow for This Run and Deny, with no Allow Once. It lists the
+  directories and any protected place they lie in, name, or leave out. On Allow, the reply is
+  `{"type":"reply","id":2,"result":{"directories":["/Users/me/Pictures","/Users/me/Pictures/trip"]}}`, with the resolved
+  directories. Nothing reads before that reply, and the app writes it before any path command can read.
+- The grant governs what uniterm opens and reports for the driver. It does not limit what the driver process itself can
+  read, and the panel says so.
+- A refusal is an `error` frame, with a `code` and a `message`. `refused` says the user denied it, the request ended
+  before the user answered, the user revoked the driver, or the run already asked. `bad-argument` says the list breaks
+  a rule above. `busy` says the driver has too many requests waiting in the panel. A refusal for `bad-argument` or `busy`
+  uses up nothing, so the driver may send a fixed request again. A second request while the first waits is refused at
+  once. Any other request reaches the panel once in a run, and a driver that needs another directory needs a new run.
+  A denial holds until the run ends, and the panel offers no Ask Again.
+- The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, a saved layout
+  holds no scope, and nothing is remembered, so the next run asks again.
+- A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
+  with one error, whether it is missing, unsupported, or denied. A driver has at most 4 path walks running at once, and
+  the rest are refused the same way.
+- A revocation pushes `{"type":"read","state":"ended","reason":"revoked"}` to a driver that held the grant. Reads still
+  queued fail. A path command sent afterwards is refused as having its grant ended. The driver keeps its own channel. A
+  request still waiting leaves the panel, and a request after a revoke is refused. The pane's control badge names the
+  scope's directories while the grant stands, and offers Revoke.
+
 ## The Functions
 
 | Function             | Takes                                 | Answers                                          |

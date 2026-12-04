@@ -90,10 +90,13 @@ let package = Package(
     // An applet's exec driver: the JSON-lines wire, the bounded pipes, and the child process. It
     // reads and writes on threads of its own and hops to the main thread with bounded batches. A
     // driver's declared commands are read with ControllerPackage's rules, so a driver and a Janet
-    // controller are held to the same bounds and the same key spellings.
+    // controller are held to the same bounds and the same key spellings. A driver's read request
+    // takes SourceAccess's read scope bounds the same way.
     .target(
       name: "ExecDriver",
-      dependencies: ["AppletKit", "ControllerPackage", "ProcessInspection", "StatusKit"]),
+      dependencies: [
+        "AppletKit", "ControllerPackage", "ProcessInspection", "SourceAccess", "StatusKit",
+      ]),
     .target(
       name: "WindowKit",
       dependencies: [
@@ -471,8 +474,9 @@ let package = Package(
     .testTarget(
       name: "ExecDriverTests",
       dependencies: [
-        "ExecDriver", "AppletKit", "AppletFixtures", "ControllerPackage", "StatusKit",
-        "TableTestSupport", "ExecTestSupport", "ProcessInspection", "ProcessTestSupport",
+        "ExecDriver", "AppletKit", "AppletFixtures", "ControllerPackage", "SourceAccess",
+        "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
+        "ProcessTestSupport",
       ]),
     .testTarget(name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel"]),
     .testTarget(
