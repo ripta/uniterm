@@ -121,9 +121,10 @@ extension ScriptVM {
   }
 
   /// Runs a declared script file's bytes. The loader finds only the bundled uniterm module, so no
-  /// import reaches a file.
+  /// import reaches a file. `input` is the file the script takes, when its declaration names one.
   static func runDeclared(
-    name: String, source: Data, session: ScriptSession, sandbox: UInt32, arguments: [String]
+    name: String, source: Data, session: ScriptSession, sandbox: UInt32, arguments: [String],
+    input: InputFile? = nil
   ) -> ScriptFailure? {
     var failure = uniterm_script_failure()
 
@@ -133,15 +134,34 @@ extension ScriptVM {
         userdata: userdata, post_status: postStatusCallback, call: callCallback)
 
       return withCStrings(arguments) { pointers in
-        source.withUnsafeBytes { raw in
-          uniterm_janet_run_declared(
-            &host, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, sandbox, pointers,
-            pointers.count, &failure)
+        withInput(input) { shim in
+          source.withUnsafeBytes { raw in
+            uniterm_janet_run_declared(
+              &host, name, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, sandbox,
+              pointers, pointers.count, shim, &failure)
+          }
         }
       }
     }
 
     return scriptFailure(status: status, failure: failure, name: name)
+  }
+
+  /// Calls `body` with the input in the shim's form, or nil for no input. The pointers last for the
+  /// call.
+  private static func withInput<Result>(
+    _ input: InputFile?, _ body: (UnsafePointer<uniterm_input>?) -> Result
+  ) -> Result {
+    guard let input else { return body(nil) }
+
+    return input.text.withUnsafeBytes { raw in
+      input.folder.withCString { folder in
+        var shim = uniterm_input(
+          text: raw.bindMemory(to: UInt8.self).baseAddress, text_length: raw.count, folder: folder)
+
+        return body(&shim)
+      }
+    }
   }
 
   private static func scriptFailure(

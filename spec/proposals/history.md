@@ -60,3 +60,4 @@
 | UTERM-019 M4-M6 | None | Split after M3: these follow M3 in order and need nothing more from these proposals |
 | UTERM-070 M5 | UTERM-070 M4 | The user's hands-on check of the four viewers in the running app. It advances when the user reports the check |
 | UTERM-020 M1-M9 | UTERM-019 M6 | Its Dependencies name UTERM-019 whole, including trusted input. M1 starts after UTERM-019 M1. M1-M4 are done. M5-M9 build on the hidden bridge, per the user's decision of 2026-11-30 on host ingress |
+| UTERM-032 M1-M2 | None | |

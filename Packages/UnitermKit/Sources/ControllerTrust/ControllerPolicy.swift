@@ -103,12 +103,13 @@ public struct ControllerPolicy: Hashable, Sendable {
     selector: ControllerSelector, name: String, scopes: Set<ControllerPermission>,
     approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
+    // The input-file mark is a declaration's, and never a request or a stored power.
+    let scopes = scopes.filter { !$0.isDeclarationOnly }
+
     self.selector = selector
     self.name = name
     self.scopes = scopes
-    self.externalScopes = externalScopes.filter {
-      PermissionContainment.uncovered([$0], by: scopes).isEmpty
-    }
+    self.externalScopes = externalScopes.filter { PermissionContainment.isWithin($0, scopes) }
     self.approved = approved
     self.versionOf = versionOf.flatMap {
       selector.kindName == "version" && Self.isPlainVersionOf($0) ? $0 : nil
@@ -125,16 +126,29 @@ public struct ControllerPolicy: Hashable, Sendable {
 
   /// The permissions of `requested` this policy does not cover for a run started in a tab. Empty
   /// means covered.
-  public func uncovered(_ requested: Set<ControllerPermission>) -> [ControllerPermission] {
-    PermissionContainment.uncovered(requested, by: scopes)
+  public func uncovered(
+    _ requested: Set<ControllerPermission>, protected: ProtectedLocations = .current
+  ) -> [ControllerPermission] {
+    PermissionContainment.uncovered(requested, by: scopes, protected: protected)
   }
 
   /// True when some scope covers runs started outside a tab.
   public var coversExternal: Bool { !externalScopes.isEmpty }
 
   /// The permissions of `requested` this policy does not cover for a run started outside a tab.
-  public func uncoveredExternal(_ requested: Set<ControllerPermission>) -> [ControllerPermission] {
-    PermissionContainment.uncovered(requested, by: externalScopes)
+  public func uncoveredExternal(
+    _ requested: Set<ControllerPermission>, protected: ProtectedLocations = .current
+  ) -> [ControllerPermission] {
+    PermissionContainment.uncovered(requested, by: externalScopes, protected: protected)
+  }
+
+  /// The input folders the policy holds.
+  public var inputFolders: [InputFolderScope] {
+    scopes.compactMap { permission in
+      guard case .inputFolder(let scope) = permission.kind else { return nil }
+
+      return scope
+    }
   }
 }
 
@@ -144,7 +158,8 @@ public struct ControllerPolicy: Hashable, Sendable {
 /// kind whose meaning grew asks the user again.
 public enum PermissionContainment {
   public static func uncovered(
-    _ requested: Set<ControllerPermission>, by approved: Set<ControllerPermission>
+    _ requested: Set<ControllerPermission>, by approved: Set<ControllerPermission>,
+    protected: ProtectedLocations = .current
   ) -> [ControllerPermission] {
     let reads = readScopes(in: approved)
 
@@ -153,8 +168,26 @@ public enum PermissionContainment {
         return !isCovered(scope, edition: wanted.edition, by: reads)
       }
 
-      return !approved.contains { wanted.isCovered(by: $0) }
+      return !approved.contains { wanted.isCovered(by: $0, protected: protected) }
     }.sorted()
+  }
+
+  /// True when `permission`, one of a policy's outside-a-tab scopes, lies within `scopes`. A
+  /// folder lies within a scope folder by its names alone. Neither a name the build does not
+  /// know nor a location the list gained takes that away, so a policy a build wrote reads back
+  /// whole. A run's coverage still applies both.
+  public static func isWithin(
+    _ permission: ControllerPermission, _ scopes: Set<ControllerPermission>
+  ) -> Bool {
+    guard case .inputFolder(let inner) = permission.kind else {
+      return uncovered([permission], by: scopes).isEmpty
+    }
+
+    return scopes.contains { held in
+      guard case .inputFolder(let outer) = held.kind else { return false }
+
+      return held.edition == permission.edition && InputFolder.lies(inner, within: outer)
+    }
   }
 
   /// The path-reading scopes of a set, each with the edition it was approved at.
@@ -183,13 +216,32 @@ public enum PermissionContainment {
   }
 
   /// The union of an existing approval and a newly approved request, with nothing the new request
-  /// already covers listed twice.
+  /// already covers listed twice. A folder that covers folders already held replaces them, except
+  /// one that records a name this build does not know, which stays as it is.
   public static func merged(
-    _ existing: Set<ControllerPermission>, with added: Set<ControllerPermission>
+    _ existing: Set<ControllerPermission>, with added: Set<ControllerPermission>,
+    protected: ProtectedLocations = .current
   ) -> Set<ControllerPermission> {
     var result = existing
 
-    for permission in added where !result.contains(where: { permission.isCovered(by: $0) }) {
+    for permission in added
+    where !result.contains(where: { permission.isCovered(by: $0, protected: protected) }) {
+      if case .inputFolder(let scope) = permission.kind {
+        for held in result {
+          guard case .inputFolder(let heldScope) = held.kind, held.edition == permission.edition,
+            heldScope.isKnown(by: protected),
+            InputFolder.isCovered(
+              heldScope, by: scope, protected: protected, comparison: scope.comparison)
+          else { continue }
+
+          result.remove(held)
+        }
+
+        result.insert(permission)
+
+        continue
+      }
+
       // Two read scopes of one edition add up to one, so the list never holds the power twice.
       if case .pathRead(let scope) = permission.kind,
         let held = result.first(where: {
@@ -220,7 +272,9 @@ extension ControllerPermission {
   /// names the same executable, a directory inside the approved one, and no environment key
   /// beyond the approved keys. A path-reading scope is narrower when its effective scope, with the
   /// protected locations removed, lies inside the approved one. Every other scope must be the same.
-  public func isCovered(by approved: ControllerPermission) -> Bool {
+  public func isCovered(
+    by approved: ControllerPermission, protected: ProtectedLocations = .current
+  ) -> Bool {
     guard kind.name == approved.kind.name, edition == approved.edition else { return false }
 
     switch (kind, approved.kind) {
@@ -230,7 +284,10 @@ extension ControllerPermission {
         && Set(wanted.environmentKeys).isSubset(of: Set(scope.environmentKeys))
 
     case (.pathRead(let wanted), .pathRead(let scope)):
-      return wanted.isCovered(by: scope)
+      return wanted.isCovered(by: scope, protected: protected)
+
+    case (.inputFolder(let wanted), .inputFolder(let scope)):
+      return InputFolder.isCovered(wanted, by: scope, protected: protected)
 
     default:
       return kind == approved.kind
@@ -339,6 +396,14 @@ extension ControllerPermission {
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"
+
+    case .inputFile:
+      text = "Take one input file, which uniterm reads for you"
+
+    case .inputFolder(let scope):
+      text =
+        "Let the text viewer show images and PDF pages from \(scope.folder) or a folder inside "
+        + "it, in panes it controls"
 
     case .pathRead(let scope):
       text =

@@ -779,15 +779,17 @@ enum ScriptLint {
 
         if use.call == .capture { usesCapture = true }
 
-        guard let power = use.call?.power ?? ScriptHelperFunctions.power(of: use.name) else {
-          continue
-        }
+        let power =
+          use.call?.power?.rawValue ?? ScriptHelperFunctions.power(of: use.name)?.rawValue
+          ?? (ScriptInputFunctions.names.contains(use.name) ? ScriptInputFunctions.permission : nil)
 
-        used.insert(power.rawValue)
+        guard let power else { continue }
 
-        guard !declared.contains(power.rawValue) else { continue }
+        used.insert(power)
 
-        needed.insert(power.rawValue)
+        guard !declared.contains(power) else { continue }
+
+        needed.insert(power)
 
         let reason =
           declares ? "which the file does not declare" : "and the file declares nothing"
@@ -795,7 +797,7 @@ enum ScriptLint {
         findings.append(
           Finding(
             line: use.line, column: use.column, kind: .undeclaredPower,
-            message: "\(use.written) needs \(power.rawValue), \(reason)"))
+            message: "\(use.written) needs \(power), \(reason)"))
       }
 
       for exec in layoutExecs where !declared.contains("host-launch") {

@@ -417,8 +417,8 @@ public final class ScriptHost {
       bindConnection(connection)
       beginFile(connection, request)
 
-    case .fileDeclared(let connection, let json):
-      receiveDeclaration(connection, json: json)
+    case .fileDeclared(let connection, let json, let inputFolder):
+      receiveDeclaration(connection, json: json, inputFolder: inputFolder)
 
     case .undeclaredBegun(let connection, let request):
       begin(connection, .undeclared(request))

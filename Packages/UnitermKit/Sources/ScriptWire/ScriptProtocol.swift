@@ -919,7 +919,12 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
   /// What the file's first form declares, read by the command from the app's copy and converted to
   /// the descriptor's permission structure as JSON text. It follows `fileAdmitted`, and only once.
-  case fileDeclaration(String)
+  ///
+  /// `inputFolder` is the canonical folder of the input file the command read, for a file that
+  /// declares one. It is nil for a file that declares none. The text of the input file never
+  /// crosses. A folder too long for the frame is sent as an empty one, which the app refuses, since
+  /// a folder that was cut would name another folder.
+  case fileDeclaration(String, inputFolder: String?)
 
   /// Declares the connection a run of a script file that declares nothing, in place of `begin`.
   /// The app answers with `undeclaredAdmitted` or `controllerRefused`, and may first say the run
@@ -981,7 +986,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case .memoryLimit: return 9
     case .controllerBegin: return 10
     case .fileBegin: return 11
-    case .fileDeclaration: return 12
+    case .fileDeclaration: return 18
     case .undeclaredBegin: return 13
     case .openBegin: return 14
     case .questionBegin: return 15
@@ -1011,7 +1016,24 @@ public enum ScriptHelperMessage: Equatable, Sendable {
       body.put(string: begin.path, limit: ScriptProtocol.maxDirectoryBytes)
       body.put(capabilities: begin.capabilities)
 
-    case .fileDeclaration(let json), .directDeclaration(let json):
+    case .fileDeclaration(let json, let folder):
+      let bytes = Data(json.utf8.prefix(ScriptProtocol.maxDeclarationBytes))
+
+      body.put(UInt32(bytes.count))
+      body.put(raw: bytes)
+
+      if let folder {
+        let folderBytes = Data(folder.utf8)
+        let fits = folderBytes.count <= ScriptProtocol.maxDirectoryBytes
+
+        body.put(UInt8(1))
+        body.put(UInt16(fits ? folderBytes.count : 0))
+        body.put(raw: fits ? folderBytes : Data())
+      } else {
+        body.put(UInt8(0))
+      }
+
+    case .directDeclaration(let json):
       let bytes = Data(json.utf8.prefix(ScriptProtocol.maxDeclarationBytes))
 
       body.put(UInt32(bytes.count))
@@ -1083,7 +1105,7 @@ public enum ScriptHelperMessage: Equatable, Sendable {
     case 9: return "memory limit"
     case 10: return "controller begin"
     case 11: return "file begin"
-    case 12: return "file declaration"
+    case 18: return "file declaration"
     case 13: return "undeclared begin"
     case 14: return "open begin"
     case 15: return "question begin"
@@ -1160,9 +1182,21 @@ public enum ScriptHelperMessage: Equatable, Sendable {
 
       message = .fileBegin(FileBegin(path: path, capabilities: capabilities))
 
-    case 12:
-      message = .fileDeclaration(
-        try reader.json(limit: ScriptProtocol.maxDeclarationBytes, what: "the declaration is"))
+    case 18:
+      let json = try reader.json(
+        limit: ScriptProtocol.maxDeclarationBytes, what: "the declaration is")
+
+      switch try reader.u8() {
+      case 0:
+        message = .fileDeclaration(json, inputFolder: nil)
+
+      case 1:
+        message = .fileDeclaration(
+          json, inputFolder: try reader.string(limit: ScriptProtocol.maxDirectoryBytes))
+
+      case let other:
+        throw ScriptRetiredNames.unknownValue("an input folder flag", other)
+      }
 
     case 13:
       let name = try reader.string(limit: ScriptProtocol.maxNameBytes)

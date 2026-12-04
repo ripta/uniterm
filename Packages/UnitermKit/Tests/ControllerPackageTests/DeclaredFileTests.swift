@@ -2,6 +2,7 @@ import ControllerTestSupport
 import CryptoKit
 import Darwin
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ControllerPackage
@@ -42,6 +43,81 @@ final class DeclaredFileTests: XCTestCase {
     } catch {
       return "\(error)"
     }
+  }
+
+  // MARK: The input file
+
+  /// Catches the placement rule drifting. A script file declares input-file, a controller package
+  /// and the store never do, and the folder kind belongs to the store alone, so no declaration of
+  /// either shape may name it.
+  func testInputFileIsDeclaredInAFileOnlyAndTheFolderKindInNoDeclaration() throws {
+    let declaration = try parse(#"{"kind":"input-file"},{"kind":"pane-control"}"#)
+
+    XCTAssertTrue(declaration.takesInputFile)
+    XCTAssertEqual(ControllerPermissionPlacement.places(of: "input-file"), [.file])
+    XCTAssertEqual(ControllerPermissionPlacement.places(of: "input-folder"), [.store])
+    XCTAssertEqual(ControllerPermissionPlacement.places(of: "pane-control").count, 3)
+
+    XCTAssertTrue(
+      refusal(#"{"kind":"input-folder"}"#).contains("not a kind a declaration may name"))
+    XCTAssertTrue(refusal(#"{"kind":"input-file","version":0}"#).contains("names a :version"))
+
+    let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
+
+    for kind in ["input-file", "input-folder"] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          Data(
+            #"{"format": 0, "id": "dev.uniterm.fixture.two", "name": "X", "entry": {"kind": "janet", "path": "main.janet"}, "files": \#(files), "permissions": [{"kind": "\#(kind)"}]}"#
+              .utf8)), kind
+      ) { error in
+        let text = "\(error)"
+
+        XCTAssertTrue(
+          text.contains("cannot take an input file") || text.contains("not a kind a declaration"),
+          text)
+      }
+    }
+  }
+
+  /// Catches a request that carries the declared mark, and a folder that is not a plain path. The
+  /// request swaps the mark for the folder kind, so the mark never enters a review key or a store,
+  /// and the mark and the folder must arrive together.
+  func testTheRequestSwapsTheMarkForTheFolderAndTheTwoMustPair() throws {
+    let declaration = try parse(#"{"kind":"input-file"},{"kind":"pane-control"}"#)
+    let requested = try declaration.requested(inputFolder: "/Users/synthetic/talks")
+
+    XCTAssertEqual(requested, [.paneControl, .inputFolder("/Users/synthetic/talks")])
+    XCTAssertFalse(requested.contains(.inputFile))
+    XCTAssertTrue(requested.allSatisfy { $0.kindName != "input-file" })
+
+    XCTAssertThrowsError(try declaration.requested(inputFolder: nil))
+    XCTAssertThrowsError(try parse(#"{"kind":"pane-control"}"#).requested(inputFolder: "/a"))
+
+    for folder in [
+      "", "a", "/a/", "/a/../b", "/a//b", "/a/./b", "/a\nb",
+      "/" + String(repeating: "x", count: 1030),
+    ] {
+      XCTAssertThrowsError(try declaration.requested(inputFolder: folder), folder)
+    }
+
+    XCTAssertNoThrow(try declaration.requested(inputFolder: "/"))
+  }
+
+  /// Catches a denial that two spellings of one folder escape. APFS keeps a name's spelling and
+  /// compares without regard to normalization, and a case-insensitive volume also without regard to
+  /// case. Different folders keep different keys.
+  func testTheFolderComparisonKeyFoldsNormalizationAndCase() {
+    let folding = PathComparison.alwaysFolding
+
+    XCTAssertEqual(
+      InputFolder.comparisonKey("/Users/me/Caf\u{E9}", using: folding),
+      InputFolder.comparisonKey("/users/ME/cafe\u{301}", using: folding))
+    XCTAssertEqual(
+      InputFolder.comparisonKey("/a/\u{212A}", using: folding),
+      InputFolder.comparisonKey("/A/k", using: folding))
+    XCTAssertNotEqual(InputFolder.comparisonKey("/a/b"), InputFolder.comparisonKey("/a/b/c"))
+    XCTAssertNotEqual(InputFolder.comparisonKey("/a/b"), InputFolder.comparisonKey("/a/c"))
   }
 
   // MARK: Declarations

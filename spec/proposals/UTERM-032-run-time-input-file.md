@@ -1,8 +1,8 @@
 # UTERM-032: Input File Granted at Run Time
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -92,7 +92,7 @@ Rationale: the presenter needs only images. A wider grant would widen silently a
 ### Approval lifetimes
 
 Decision: the user chooses Allow Once, Allow for This Run, or a remembered trust choice, as UTERM-021 offers a declared
-file. A remembered approval covers the same folder, or one inside it, on later runs, per ADR-09's reuse rule. A
+file. A remembered approval covers the same folder, or one inside it, on later runs, per ADR-14 P10's reuse rule. A
 different folder asks again.
 
 - Allow Once and Allow for This Run grant the folder alike, for that run only. Today Allow Once keeps only Janet
@@ -102,7 +102,7 @@ different folder asks again.
 Amended 2026-11-16; see Decision Log.
 
 Rationale: rehearsing a talk runs the same deck many times. Asking every run trains the user to approve without
-reading, which ADR-09's Context warns against. The user chose this.
+reading, which ADR-14's Context warns against. The user chose this.
 
 ### Protected folders
 
@@ -159,7 +159,9 @@ named binding in the uniterm module. The script's stdin stays the invoker's.
   anything blocks and before any sheet names it. The open never blocks and never makes a terminal the controlling
   terminal.
 - The text, the canonical path, and the folder all come from that one open. The folder is the parent of the file's
-  canonical path. The open descriptor must be the file that canonical path names, or the run is refused.
+  canonical path. The open descriptor must be the file that canonical path names, or the run is refused. The folder
+  must be a plain absolute path: no empty, `.`, or `..` component, no control character, and at most 1024 bytes. The
+  command refuses one that is not, and the app refuses it again. Amended 2026-12-01; see Decision Log.
 - The command sends the folder to the app beside the declaration report, in the same in-place ScriptWire
   change as "Version skew". The app refuses a declaration that marks an input file and arrives with no folder, and a folder that
   arrives with no mark.
@@ -201,7 +203,7 @@ subtraction, so a remembered `~` does not cover a deck under `~/Documents`.
 
 Decision: the input folder is a permission kind of its own, held in the run's requested permissions. A remembered
 policy that holds one lives in the one trust store, `policy.json`, beside every other approval, as UTERM-067 "One store
-holds every approval" sets. Amended 2026-11-26; see Decision Log.
+holds every approval" sets. Amended 2026-12-01; see Decision Log.
 
 - The run's request holds the folder like any other permission. So the review key, coverage, merging, and the "new
   since you trusted it" lines work on it as they do on every other power. A run that asks only for a folder still gets
@@ -209,7 +211,8 @@ holds every approval" sets. Amended 2026-11-26; see Decision Log.
 - The kind is stored only. The meanings table marks it so, and the one reader of declarations and `controller.json`
   refuses it there. The stored scope type's rule that arguments are never part of it gains this one exception.
 - Coverage: the requested canonical folder lies inside an approved one, and lies in no protected location that the
-  approved folder does not lie in or name. Paths compare as APFS compares names.
+  approved folder does not lie in or name. Paths compare by the rule of the requested folder's own volume, which is
+  case-sensitive for a case-sensitive volume, and exact when the volume cannot be asked.
 - Each stored folder records, by stable name, the protected locations inside it that its sheet excluded. A remembered
   folder covers a request only while every recorded name is still on this build's list. A name the build does not know,
   or one the list dropped, makes that folder ask again. A location added to the list later is excluded at once, since
@@ -220,9 +223,16 @@ holds every approval" sets. Amended 2026-11-26; see Decision Log.
   scope that lies in a protected location. The window names that location.
 - A file policy that holds a folder is one entry in the store, naming its artifact kind, under the store's one lock.
   A build that cannot read it keeps it unread and grants nothing from it, per UTERM-067.
-- Each policy holds at most a fixed number of folders. A remember past the cap is refused with a message that names
-  the policy, and the run is offered Allow once and Allow for This Run. The store's own bound is UTERM-067's, and never
-  asks the user to revoke approvals.
+- Each policy holds at most 32 folders, counted after a folder that covers held ones has replaced them. A remember past
+  the cap is refused with a message that names the policy, and the run is offered Allow once and Allow for This Run. The
+  store's own bound is UTERM-067's, and never asks the user to revoke approvals.
+- A folder that covers folders a policy already holds replaces them. A held folder that records a name this build does
+  not know stays as it is, so a rewrite never changes what such a folder recorded.
+- A policy's outside-a-tab folder must lie within one of its folders by their names alone. A name the build does not
+  know and a location the list gained never take that away, so a policy the writer made always reads back whole.
+  Coverage of a run still applies both.
+- Every folder records the Photos library, since a library can sit anywhere below a folder. The window and the sheet
+  name the places the current list leaves out, and say plainly when a record names a place this build does not know.
 - The Controllers & Permissions window lists each remembered folder under its policy, with the protected locations it
   lies in or names. Revoking is per policy, as today.
 
@@ -239,8 +249,8 @@ would then stop working there. Recording names instead asks again only for the f
 ### What a denial covers
 
 Decision: a startup denial of a run with an input folder covers that file version on that exact folder only. Folders
-compare as APFS compares names. For a run with an input folder, a remembered approval that covers it admits it before
-any denial is checked. Other runs keep today's order.
+compare by the rule of the denied folder's own volume. For a run with an input folder, a remembered approval that covers
+it admits it before any denial is checked. Other runs keep today's order. Amended 2026-12-01; see Decision Log.
 
 - A run on a different folder gets a sheet. A run with no input folder is denied as today, by version.
 - A program can raise one sheet per folder it names, bounded by the 32 connections the listener accepts. It can already
@@ -332,7 +342,7 @@ None.
 
 ### M1: An input file granted for one run
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Starts after UTERM-015 M4, for the protected-location list
 - A script that declares an input file gets the named file's text and no file access of its own
@@ -355,17 +365,37 @@ None.
 - Allow Once and Allow for This Run both put the folder in the run's grant for that run only
 - Revoking the run removes the folder from its grant, and the grant ends with the run
 - A restored pane never starts the script and holds no folder grant
-- A startup denial covers that version on that exact folder, compared as APFS compares names, and a run on another
-  folder gets a sheet. The Ask Again row names the folder, escaped as the sheet line is
-- Until M2, a run with an input folder is offered Allow Once and Allow for This Run only. No folder kind is ever
-  written to the trust store
+- A startup denial covers that version on that exact folder, compared by the folder's own volume rule, and a run on
+  another folder gets a sheet. The Ask Again row names the folder, escaped as the sheet line is. Amended 2026-12-01; see
+  Decision Log
+- A run with an input folder is offered Allow Once and Allow for This Run. M1 wrote no folder kind to the trust store,
+  and M2 adds the remembered choices. Amended 2026-12-01; see Decision Log
 - The sheet's folder line escapes the program-chosen path
 - The grant covers the deck's own canonical folder and grants no path read under UTERM-015's power. UTERM-030 M2 owns
   the image loads and their checks
 
+**As built:**
+
+- The command reads the input in its own process through one open of the resolved path, with `O_NOFOLLOW`,
+  `O_NONBLOCK`, and `O_NOCTTY`. It refuses a path under `/dev`, a FIFO, a folder, a file over 8 MiB, and text that is
+  not UTF-8 before it sends the declaration, so no sheet names any of them. The cap, the canonical-path rule for links,
+  the wire tag, and the denial comparison are run best guesses. See the Decision Log entry of 2026-12-01.
+- No test can make a terminal node outside `/dev`, and the `/dev` refusal comes first, so the controlling-terminal check
+  is pinned by the open's flags and not by the bug. A test also cannot change the script between the command's first
+  read and the app's snapshot. The check that the snapshot's declaration decides is pinned by where the command reads the
+  mark. Likewise no test can swap the input file at the instant between the command's resolve and its open, so the
+  descriptor check is tested as a pure comparison of device, inode, and name, which pins the fix and not the race.
+- Layout restore never reaches the script host, and a run is not saved state. The restored-pane check is tested as a
+  restart: a new host holds no run, no review, and no grant, and starts no script.
+- M1 offered a run with an input folder Allow Once and Allow for This Run only, refused a trust choice in the review, and
+  dropped the folder kind when a policy was built, so none was written to the trust store. M2 lifts all three. See the
+  Decision Log entry of 2026-12-01 for M2. Amended 2026-12-01; see Decision Log.
+- The grant is the folder permission in the live run's standing set, so a revoke and the run's end remove it. The
+  Controllers & Permissions window shows a live run's folder line with the run's other powers.
+
 ### M2: Remembered input folders
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Starts after M1
 - Each entry of UTERM-015's protected-location list carries a stable name, and the list's test pins each name to its
@@ -374,7 +404,8 @@ None.
 - A protected location added later that encloses a remembered folder leaves it covering, and the window names it
 - A remembered approval covers a later run on the same folder, or one inside it, and a different folder asks again
 - A remembered `~` does not cover a deck under `~/Documents`
-- Folder coverage holds against case variants of the same path
+- Folder coverage holds against case variants of the same path on a case-insensitive volume, and a case-sensitive
+  volume's variant is a different folder that asks again. Amended 2026-12-01; see Decision Log
 - A remembered folder whose recorded protected-location name this build does not know, or the list dropped, asks again.
   A location added to the list later is excluded from it at once
 - A run a remembered approval covers is admitted even after a denial of a narrower folder
@@ -388,6 +419,19 @@ None.
 - Remembering a folder that covers stored folders replaces them
 - The Controllers & Permissions window lists each remembered folder under its policy, with the protected locations it
   lies in or names
+
+**As built:**
+
+- A folder's coverage is its own function, by the folder's volume rule, and `ReadScope.isCovered` is unchanged. The stored
+  folder holds its path and the recorded names, and the file reader keeps a name it does not know as opaque, so a rewrite
+  by a build that does not know one writes it back unchanged. The folder cap, the name form, the replacement rule, the
+  record of the Photos library, the outside-a-tab rule, and where the names are computed are run best guesses. See the
+  Decision Log entry of 2026-12-01 for M2.
+- Admission orders its checks in one pure function, so the four combinations of folder, coverage, removal, and denial
+  are tested without a process. The race where a revoke lands between the lookup and the run's start cannot be forced
+  in a test. It is pinned by the function's table and by the existing check on a removal during admission.
+- The change touches the entry list of UTERM-015's protected locations, which gained stable names pinned by a test.
+  UTERM-015's own text was not edited.
 
 ## Decision Log
 
@@ -523,9 +567,71 @@ None.
 - 2026-11-27: Brought in line with UTERM-063 at the user's direction. The risk "An input file is a new approval
   contract" said "Mitigation: version the declaration under UTERM-021". A declaration names a permission by kind alone
   and carries no version, so the mitigation now says that. "Version skew" already said ScriptWire stays at 0.
+- 2026-12-01 (run best guesses): M1 built. The user decided none of these.
+  - Amended "How the text reaches the script". It said "The folder is the parent of the file's canonical path." It now
+    also requires a plain absolute folder, refused in the command and again in the app. A path with a control character
+    in a folder name is refused, not escaped, since the sheet's line and the denial row escape a path that is allowed
+    and the app's folder kind takes plain paths only.
+  - The size cap is 8 MiB. A deck is text, and the text stays in the command, so the cap guards memory in the helper.
+  - A hard link grants the folder of the name the command used, and a symlink the folder of its target. Both come from
+    the path the open descriptor names, which the command checks against the resolved path by device, inode, and name.
+  - The ScriptWire message that carries the declaration took a new tag, 18, with an optional folder. Tag 12 is retired
+    by name. A folder too long for the frame is sent empty, so the app refuses it and never reads a cut folder.
+  - The startup denial key is the verified version plus the folder, folded as APFS compares names (replaced
+    2026-12-01 by the folder's volume rule; see the entry below): canonical decomposition, then case folding, in a
+    function for the folder kind alone. `ReadScope.isCovered` is unchanged.
+  - A policy drops a run-only kind when it is built, and the review of a folder run refuses a trust choice with a
+    message. Both are defense in depth beside the review offering no trust choice, so nothing writes a folder to the
+    store before M2.
+  - A program that talks to the socket directly may not declare `input-file`. Only a script file run with `uniterm run`
+    has a command that reads an input file.
+- 2026-12-01 (run best guesses): M2 built. The user decided none of these.
+  - Amended M1's check and As built bullet that said "Until M2, a run with an input folder is offered Allow Once and
+    Allow for This Run only", and that no folder kind is written to the trust store. M2 offers the remembered choices.
+  - Amended "The stored approval". It said "Each policy holds at most a fixed number of folders." The number is 32,
+    counted after replacement, and enforced when a remember is saved and never in the reader. The user decided no
+    number. The text gained three bullets: a covering folder replaces held ones except one that records a name this
+    build does not know, an outside-a-tab folder lies within a policy folder by names alone, and every folder records
+    the Photos library. The earlier amendment marker of 2026-11-26 was replaced.
+  - Names are lowercase letters, digits, and `-`, at most 32 bytes, and a folder records at most 64. The reader checks
+    only that form. The list's test holds a literal registry of every name and extent, so a changed extent fails until
+    the entry takes a new name.
+  - The Photos library is recorded for every folder, since `place` removes a library anywhere below a folder. The
+    sheet and the window show the places the current list leaves out, as a path-reading power's sheet does, and name a
+    recorded place this build does not know.
+  - Recorded names are computed in the declaration's detached lookup, with the home folder's links resolved, so the
+    names match the canonical folder the command sends and coverage reads the same list. The main actor reads no disk.
+  - Coverage first compared with the fold always applied. That was wrong under ADR-14 P10, since a case-sensitive
+    volume's remembered `/x/Talks` then covered the different folder `/x/talks`, which widens an approval with no
+    consent. See the entry below.
+  - A run that a covering approval admits keeps the deck's own folder as its standing grant, not the stored folder.
+  - A review of a folder run offers the trust choices like any other. The folder-only notice and the refusal are gone.
+  - UTERM-015's text was not edited. It could note that its entries carry stable names, which a later edit may add.
+
+- 2026-12-01 (run best guesses): M2 review fixes. The user decided none of these.
+  - Amended "The stored approval", "What a denial covers", M1's startup-denial check, M2's case-variant check, and M2's
+    As built. They said paths and folders "compare as APFS compares names", which M2 had built as a fold that always
+    applies, and M1 had built into the denial key. Under ADR-14 P10 that was wrong on a case-sensitive volume. They now
+    say the rule is the requested folder's own volume, asked off the main actor, and exact when it cannot be asked. The
+    denial key follows the same rule, and so do the sheet's and the window's labels. Protected places still fold, since
+    hiding a name that another volume would equate with one is always safe. A policy's outside-a-tab folder check folds
+    too, since it decides only whether the policy is well formed. The volume rule is a request-only attribute and is
+    never stored.
+  - The cap refuses a remember only when it adds a folder and the count after replacement passes 32. A policy that
+    already holds more, through folders this build keeps unchanged, can still take another power.
+  - A cap refusal puts the removal counters back, since nothing was removed.
+  - The sheet and the window name protected places from the list with the home folder's links resolved, read off the
+    main actor, so they name every place the grant subtracts.
+  - Amended M1's As built bullet that said "Until M2 ..." with the marker it lacked.
+
+- 2026-12-01 (run best guesses): Correction of a superseded citation. ADR-09 is superseded by ADR-14. Replaced "per
+  ADR-09's reuse rule" with "per ADR-14 P10's reuse rule", "which ADR-09's Context warns against" with "which ADR-14's
+  Context warns against", and the reference "ADR-09: control authority requires authenticated identity and explicit
+  scope" with "ADR-14: a controller controls what it opened, within authenticated identity and explicit scope". ADR-14
+  P10 carries the reuse rule, and its Context carries the habitual-approval warning.
 
 ## References
 
 - ADR-03: restored state never runs a program
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
 - ADR-10: helper sandboxing

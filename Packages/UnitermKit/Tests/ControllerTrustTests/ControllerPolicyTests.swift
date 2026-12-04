@@ -200,6 +200,24 @@ final class ControllerPolicyTests: XCTestCase {
     }
   }
 
+  /// Catches the declared input-file mark reaching the store. A policy drops it when it is built,
+  /// and a hand-written entry naming it stays unread, so it grants nothing and the file's other
+  /// entries still apply.
+  func testNoPolicyHoldsTheInputFileMarkAndAnEntryNamingOneStaysUnread() throws {
+    let policy = Self.policy([.paneControl, .inputFile])
+
+    XCTAssertEqual(policy.scopes, [.paneControl])
+
+    let good = String(
+      decoding: ControllerPolicyFile.encode([Self.policy([.paneControl])]), as: UTF8.self)
+    let text = good.replacingOccurrences(
+      of: "\"kind\": \"pane-control\"", with: "\"kind\": \"input-file\"")
+    let document = try ControllerPolicyFile.read(Data(text.utf8))
+
+    XCTAssertEqual(document.policies, [])
+    XCTAssertEqual(document.kept.count, 1)
+  }
+
   // MARK: The store
 
   /// Catches a policy file or folder another user can read, or a write that leaves a temp file.

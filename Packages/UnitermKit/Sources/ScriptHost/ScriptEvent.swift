@@ -79,7 +79,7 @@ public enum ScriptEvent: Sendable {
 
   /// A helper reported what the app's copy of its file declares, as JSON text. The app reads it
   /// strictly before it believes any of it.
-  case fileDeclared(ScriptConnection, json: String)
+  case fileDeclared(ScriptConnection, json: String, inputFolder: String?)
 
   /// A helper declared the connection a run of a script file that declares nothing.
   case undeclaredBegun(ScriptConnection, UndeclaredBegin)

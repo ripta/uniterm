@@ -44,12 +44,16 @@ enum ControllerReviewText {
 
     if review.revises != nil, !review.added.isEmpty {
       lines.append("New since you trusted it:")
-      lines += review.added.flatMap { permissionLines(for: $0, prefix: "  + ") }
+      lines += review.added.flatMap {
+        permissionLines(for: $0, prefix: "  + ", protected: review.protectedLocations)
+      }
     }
 
     lines.append("Asks for:")
     lines += review.requested.flatMap {
-      permissionLines(for: $0, prefix: "  ", resolved: review.resolvedReadDirectories)
+      permissionLines(
+        for: $0, prefix: "  ", resolved: review.resolvedReadDirectories,
+        protected: review.protectedLocations)
     }
 
     if review.requested.contains(where: { $0.kindName == "path-read" }) {
@@ -203,15 +207,50 @@ enum ControllerReviewText {
     return lines
   }
 
+  /// The labels with each one once, in order. Two places can share a label.
+  private static func once(_ labels: [String]) -> [String] {
+    var seen = Set<String>()
+
+    return labels.filter { seen.insert($0).inserted }
+  }
+
   /// The lines that show one permission. A path-reading power adds a line for every protected
   /// location its scope lies in or names, and one for each it leaves out, so the user sees what
   /// the plain directories do not say. `resolved` holds the directories with their links resolved,
   /// read off the main thread, so a link into a protected place is named too.
   static func permissionLines(
     for permission: ControllerPermission, prefix: String, suffix: String = "",
-    resolved: [String: String] = [:]
+    resolved: [String: String] = [:], protected: ProtectedLocations = .current
   ) -> [String] {
     var lines = [prefix + LaunchApprovalText.escaped(permission.displayText) + suffix]
+
+    if case .inputFolder(let scope) = permission.kind {
+      let indent = String(repeating: " ", count: prefix.count + 2)
+      let names = PathComparison.plainComponents(of: scope.folder)
+      let inside = Self.once(
+        names.map { protected.labels(lyingIn: $0, using: scope.comparison) } ?? [])
+      let outside = Self.once(
+        names.map { protected.labels(leftOutOf: $0, using: scope.comparison) } ?? [])
+      let labels = (lyingIn: inside, leftOut: outside.filter { !inside.contains($0) })
+
+      if !labels.lyingIn.isEmpty {
+        lines.append(indent + "Lies in or names: " + labels.lyingIn.joined(separator: ", "))
+      }
+
+      if !labels.leftOut.isEmpty {
+        lines.append(indent + "Leaves out: " + labels.leftOut.joined(separator: ", "))
+      }
+
+      let unknown = scope.unknown(to: protected)
+
+      if !unknown.isEmpty {
+        lines.append(
+          indent + "Recorded a protected location this uniterm does not know: "
+            + unknown.joined(separator: ", ") + ". It asks again for this folder.")
+      }
+
+      return lines
+    }
 
     guard case .pathRead(let scope) = permission.kind else { return lines }
 
@@ -494,6 +533,17 @@ enum ControllerReviewText {
       power,
       "Revoke ends its authority. Its next call is refused.",
     ].joined(separator: "\n")
+  }
+
+  /// What a denial shows. A startup denied on an input folder names the folder, escaped as the
+  /// sheet's own line is, since the program chose the path.
+  static func summary(_ denial: PermissionRequests.Denial) -> String {
+    let place =
+      denial.folder.map { " on the input folder \(LaunchApprovalText.escaped($0))" } ?? ""
+
+    return
+      "You denied \(denial.subject): \(denial.title)\(place). Later requests are refused "
+      + "without asking until you choose Ask Again."
   }
 
   /// What each choice of an undeclared file's review covers.

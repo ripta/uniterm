@@ -508,6 +508,34 @@ final class ScriptLintTests: XCTestCase {
     XCTAssertTrue(idle[0].message.contains("ask-user"))
   }
 
+  // MARK: The input file
+
+  /// Catches an input function that counts as no use. A call to either counts as a use of
+  /// input-file, a call in a file that does not declare it is reported, and a declared input-file
+  /// that no call reads is reported unused.
+  func testTheInputFunctionsCountAsUsingInputFile() {
+    let declared = declaration(["input-file"]) + "(import uniterm)\n"
+
+    for call in ["(uniterm/input-text)", "(uniterm/input-folder)"] {
+      XCTAssertEqual(summary(findings(declared + call)), [], call)
+
+      let undeclared = findings("(declare-permissions)\n(import uniterm)\n" + call)
+
+      XCTAssertEqual(undeclared.map(\.kind), [.undeclaredPower], call)
+      XCTAssertTrue(undeclared[0].message.contains("needs input-file"), undeclared[0].message)
+
+      let bare = findings("(import uniterm)\n" + call)
+
+      XCTAssertEqual(bare.map(\.kind), [.undeclaredPower], call)
+      XCTAssertTrue(bare[0].message.contains("declares nothing"), bare[0].message)
+    }
+
+    let idle = findings(declared + "(uniterm/post-status :info \"x\")\n")
+
+    XCTAssertEqual(idle.map(\.kind), [.unusedPower])
+    XCTAssertTrue(idle[0].message.contains("input-file"))
+  }
+
   // MARK: Browser powers
 
   /// Catches a declared browser power reported unused in a file that uses it, and one that uses
@@ -683,7 +711,8 @@ final class ScriptLintTests: XCTestCase {
     let table = Set(ScriptCallKind.allCases.map(\.janetName))
 
     XCTAssertEqual(
-      module.subtracting(table), Set(["api-version"] + ScriptHelperFunctions.powers.keys))
+      module.subtracting(table),
+      Set(["api-version"] + ScriptHelperFunctions.powers.keys + ScriptInputFunctions.names))
     XCTAssertEqual(table.subtracting(module), [])
     XCTAssertEqual(ScriptLint.moduleFunctions().count, module.count, "a name is listed twice")
   }

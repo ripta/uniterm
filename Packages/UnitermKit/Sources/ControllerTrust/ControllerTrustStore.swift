@@ -33,9 +33,12 @@ public enum ControllerTrustStoreError: Error, Equatable, Sendable, CustomStringC
   case readOnly(String)
   case io(String)
 
+  /// The change itself was refused, and nothing was written.
+  case refused(String)
+
   public var description: String {
     switch self {
-    case .readOnly(let text), .io(let text): return text
+    case .readOnly(let text), .io(let text), .refused(let text): return text
     }
   }
 }
@@ -135,10 +138,10 @@ public struct ControllerTrustStore: Sendable {
 
   /// Replaces the policies with what `change` makes of them, and returns what it did. The file is
   /// read again under the lock first, so a change another instance made is kept. Every entry this
-  /// build cannot read is written back unchanged.
+  /// build cannot read is written back unchanged. A change that throws writes nothing.
   @discardableResult
   public func update(
-    _ change: @Sendable ([ControllerPolicy]) -> [ControllerPolicy]
+    _ change: @Sendable ([ControllerPolicy]) throws(ControllerTrustStoreError) -> [ControllerPolicy]
   ) throws(ControllerTrustStoreError) -> ControllerTrustChange {
     do {
       return try locked {
@@ -149,7 +152,7 @@ public struct ControllerTrustStore: Sendable {
             loaded.state.notice ?? "uniterm cannot write its controller policies")
         }
 
-        let policies = change(loaded.state.policies)
+        let policies = try change(loaded.state.policies)
         let encoded = ControllerPolicyFile.encode(
           policies, kept: loaded.document.kept, members: loaded.document.members)
 

@@ -121,6 +121,17 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// no pane of the controller's own and grants no pane control.
   case askUser
 
+  /// A script file takes one input file, which the command reads with the invoker's own access.
+  /// Only a script file's declaration holds it. The app replaces it with `inputFolder` before the
+  /// run is reviewed, so it never enters a request, a review, or a store.
+  case inputFile
+
+  /// The folder of a run's input file, as a canonical path, with the protected locations its sheet
+  /// left out. It lets the text viewer show images and PDF pages from the folder, in panes the run
+  /// controls. It grants no path read. Only a store or a run's request holds it, and no
+  /// declaration may name it.
+  case inputFolder(InputFolderScope)
+
   /// The kind as the descriptor and the policy file spell it.
   public var name: String {
     switch self {
@@ -143,6 +154,8 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .browserDebug: return "browser-debug"
     case .browserInspectorRaw: return "browser-inspector-raw"
     case .askUser: return "ask-user"
+    case .inputFile: return "input-file"
+    case .inputFolder: return "input-folder"
     }
   }
 
@@ -155,8 +168,9 @@ public enum ControllerPermissionKind: Hashable, Sendable {
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
-      .browserInspectorRaw, .askUser:
+      .browserInspectorRaw, .askUser, .inputFile:
       return ""
+    case .inputFolder(let scope): return scope.folder
     case .capability(let name): return name
     case .hostLaunch(let scope): return scope.executable
     }
@@ -190,6 +204,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
     "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0,
     "browser-network-control": 0, "browser-debug": 0, "browser-inspector-raw": 0, "ask-user": 0,
+    "input-file": 0, "input-folder": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of
@@ -202,6 +217,183 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   public func edition(of kind: String) -> Int? { table[kind] }
 
   public var kinds: Set<String> { Set(table.keys) }
+}
+
+/// Where a permission meaning may appear: a controller package's `controller.json`, a script
+/// file's declaration, or the trust store.
+public enum PermissionPlace: Sendable {
+  case package
+  case file
+  case store
+}
+
+/// One rule says where each permission meaning may appear, and every reader of permissions asks it.
+/// A kind that no place names is not placed anywhere, so a new kind is refused everywhere until its
+/// row says otherwise.
+public enum ControllerPermissionPlacement {
+  /// The places a kind may appear in. A kind with no row of its own may appear in all three.
+  public static func places(of kind: String) -> Set<PermissionPlace> {
+    switch kind {
+    case "input-file": return [.file]
+    case "input-folder": return [.store]
+    default: return [.package, .file, .store]
+    }
+  }
+
+  /// Why `kind` may not appear in `place`, or nil when it may.
+  public static func refusal(of kind: String, in place: PermissionPlace) -> String? {
+    guard !places(of: kind).contains(place) else { return nil }
+
+    switch (kind, place) {
+    case ("input-file", .package):
+      return "a controller package cannot take an input file. Only a script file declares "
+        + "input-file"
+
+    case ("input-file", _):
+      return "input-file is declared in a script file and never stored. uniterm replaces it with "
+        + "the input folder when it reviews the run"
+
+    default:
+      return "\(kind) is not a kind a declaration may name. uniterm sets it from the input file's "
+        + "folder when it reviews the run"
+    }
+  }
+}
+
+/// The folder of a run's input file and the protected locations its sheet left out.
+public struct InputFolderScope: Hashable, Sendable {
+  /// The canonical folder.
+  public let folder: String
+
+  /// The names of the protected locations inside the folder that its sheet excluded, sorted. A
+  /// build treats a name it does not know as opaque, keeps it as it is, and asks again for the
+  /// folder.
+  public let recorded: [String]
+
+  /// How the folder's own volume compares names. A run's request carries what the volume said,
+  /// asked off the main actor. A folder read from the store carries none, and compares exactly,
+  /// so a different spelling can only ask again. The store never holds it, and it plays no part in
+  /// equality, so two records of one folder stay equal.
+  public let comparison: PathComparison
+
+  public init(folder: String, recorded: [String], comparison: PathComparison = .exact) {
+    self.folder = folder
+    self.recorded = recorded
+    self.comparison = comparison
+  }
+
+  /// The folder with the names `protected` lists inside it.
+  public init(
+    folder: String, protected: ProtectedLocations = .current, comparison: PathComparison = .exact
+  ) {
+    self.folder = folder
+    self.comparison = comparison
+    recorded =
+      PathComparison.plainComponents(of: folder).map {
+        protected.names(strictlyInside: $0)
+      } ?? []
+  }
+
+  public static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.folder == rhs.folder && lhs.recorded == rhs.recorded
+  }
+
+  public func hash(into hasher: inout Hasher) {
+    hasher.combine(folder)
+    hasher.combine(recorded)
+  }
+
+  /// True when every recorded name is on `protected`'s list. A name the build does not know means
+  /// the list changed under the folder, so what it would cover may be more than its sheet showed.
+  public func isKnown(by protected: ProtectedLocations) -> Bool {
+    recorded.allSatisfy(protected.knownNames.contains)
+  }
+
+  /// The recorded names `protected` does not list.
+  public func unknown(to protected: ProtectedLocations) -> [String] {
+    let known = protected.knownNames
+
+    return recorded.filter { !known.contains($0) }
+  }
+}
+
+/// The folder of a run's input file, as the command sends it and the app holds it.
+public enum InputFolder {
+  /// The most folders one remembered approval holds.
+  public static let maxRemembered = 32
+
+  /// The most recorded names one folder holds. The reader checks the count and each name's form
+  /// only, since a name it does not know stays opaque.
+  public static let maxRecorded = 64
+
+  /// The most bytes of one recorded name.
+  public static let maxNameBytes = 32
+
+  /// True when `name` has the form of a protected location's name.
+  public static func isPlainName(_ name: String) -> Bool {
+    !name.isEmpty && name.utf8.count <= maxNameBytes
+      && name.utf8.allSatisfy {
+        ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2D
+      }
+  }
+
+  /// True when a run asking for `wanted` is covered by the approved folder: it lies in the folder
+  /// or is the folder, by the rule of the requested folder's own volume, and lies in no protected
+  /// location that the approved folder does not lie in or name. Every name the approval recorded
+  /// must be on the current list, or the folder asks again. A location the list gained since is
+  /// excluded at once, since the subtraction reads the current list.
+  public static func isCovered(
+    _ wanted: InputFolderScope, by approved: InputFolderScope,
+    protected: ProtectedLocations = .current, comparison: PathComparison? = nil
+  ) -> Bool {
+    guard approved.isKnown(by: protected),
+      let target = PathComparison.plainComponents(of: wanted.folder),
+      let holder = PathComparison.plainComponents(of: approved.folder)
+    else { return false }
+
+    return (comparison ?? wanted.comparison).isInside(target, holder)
+      && protected.place(holding: target, strictlyInside: holder) == nil
+  }
+
+  /// True when `inner` lies in `outer` as the names go, with no regard to what either leaves out.
+  /// A policy's outside-a-tab scope must lie in one of its scopes, and a location the list gained
+  /// or lost must not undo that. The names fold whatever the volume says, since a policy read from
+  /// the store knows no volume and the check must accept what any writer made. It decides only
+  /// whether a policy is well formed. What a run is covered by is decided by `isCovered`.
+  public static func lies(_ inner: InputFolderScope, within outer: InputFolderScope) -> Bool {
+    guard let target = PathComparison.plainComponents(of: inner.folder),
+      let holder = PathComparison.plainComponents(of: outer.folder)
+    else { return false }
+
+    return PathComparison.alwaysFolding.isInside(target, holder)
+  }
+
+  /// The most bytes of a folder path. It is a script's directory limit.
+  public static let maxBytes = ControllerDescriptor.maxPathBytes
+
+  /// Checks that `path` is a plain absolute path: no empty, `.`, or `..` component and no control
+  /// character, within the byte limit. The check is lexical, so it reads no disk. The command
+  /// sends a canonical path, and the app trusts nothing beyond what this reads.
+  public static func validate(_ path: String) throws {
+    guard PathComparison.plainComponents(of: path) != nil else {
+      throw ControllerPackageError.declaration(
+        "the input folder must be an absolute path of at most \(maxBytes) bytes, with no '.', "
+          + "'..', or empty component and no control character")
+    }
+  }
+
+  /// What two spellings of one folder share on its volume. APFS keeps the spelling a name was
+  /// created with and compares names without regard to Unicode normalization. A volume formatted
+  /// case-insensitive, the default, also compares without regard to case, and a case-sensitive
+  /// volume does not. The key follows `comparison`, so a denial covers exactly the folder the user
+  /// denied. A key made with no volume to ask is exact.
+  public static func comparisonKey(
+    _ path: String, using comparison: PathComparison = .exact
+  ) -> String {
+    guard let names = PathComparison.plainComponents(of: path) else { return path }
+
+    return "/" + names.map { comparison.key($0) }.joined(separator: "/")
+  }
 }
 
 /// A power a controller declares: a kind, with its scope, at one edition of its meaning.
@@ -239,6 +431,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let browserDebug = ControllerPermission(.browserDebug)
   public static let browserInspectorRaw = ControllerPermission(.browserInspectorRaw)
   public static let askUser = ControllerPermission(.askUser)
+  public static let inputFile = ControllerPermission(.inputFile)
 
   public static func capability(_ name: String) -> ControllerPermission {
     ControllerPermission(.capability(name))
@@ -252,8 +445,32 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     ControllerPermission(.pathRead(scope))
   }
 
+  public static func inputFolder(
+    _ folder: String, protected: ProtectedLocations = .current,
+    comparison: PathComparison = .exact
+  ) -> ControllerPermission {
+    ControllerPermission(
+      .inputFolder(InputFolderScope(folder: folder, protected: protected, comparison: comparison)))
+  }
+
+  public static func inputFolder(_ folder: String, recorded: [String]) -> ControllerPermission {
+    ControllerPermission(.inputFolder(InputFolderScope(folder: folder, recorded: recorded)))
+  }
+
   /// The kind's name, as the descriptor spells it.
   public var kindName: String { kind.name }
+
+  /// True for the mark a declaration makes and no request or store ever holds.
+  public var isDeclarationOnly: Bool {
+    kind == .inputFile
+  }
+
+  /// True for the folder of a run's input file.
+  public var isInputFolder: Bool {
+    if case .inputFolder = kind { return true }
+
+    return false
+  }
 
   /// The capability's name, when this is a capability.
   public var capabilityName: String? {
@@ -290,6 +507,9 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .browserDebug: return "7i"
     case .browserInspectorRaw: return "7j"
     case .askUser: return "8"
+    case .inputFile: return "9"
+    case .inputFolder(let scope):
+      return "9a" + scope.folder + "\u{0}" + scope.recorded.joined(separator: ",")
     }
   }
 }

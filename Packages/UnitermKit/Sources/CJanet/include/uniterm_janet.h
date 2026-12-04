@@ -207,15 +207,30 @@ uniterm_script_status uniterm_janet_run_package(const uniterm_host *host, const 
                                                 uniterm_script_failure *failure);
 
 /*
+ * The input file a declared script file takes: the text the command read with the invoker's own
+ * access, and the canonical folder of the file. `uniterm/input-text` and `uniterm/input-folder`
+ * return them. The caller keeps the memory alive for the run.
+ */
+typedef struct uniterm_input {
+    const uint8_t *text;
+    size_t text_length;
+    const char *folder;
+} uniterm_input;
+
+/*
  * Runs a declared script file as uniterm_janet_run runs a script, with a fixed module loader that
  * resolves only the bundled uniterm module. No import finds a file, relative or absolute, and
  * native modules and images have no loader at all. `name` is the file's name in errors.
+ *
+ * `input` is the file's input, or NULL for a file that declares no input file. The input
+ * functions raise an error in a run with none.
  */
 uniterm_script_status uniterm_janet_run_declared(const uniterm_host *host, const char *name,
                                                  const uint8_t *source, size_t length,
                                                  uint32_t sandbox_flags,
                                                  const char *const *arguments,
                                                  size_t argument_count,
+                                                 const uniterm_input *input,
                                                  uniterm_script_failure *failure);
 
 /* The most bytes of JSON a declaration may convert to. ScriptProtocol holds the same number. */

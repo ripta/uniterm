@@ -437,13 +437,13 @@ public final class ScriptListener: @unchecked Sendable {
           setReadTimeout(0, on: descriptor)
           continuation.yield(.questionBegun(connection))
 
-        case .fileDeclaration(let json):
+        case .fileDeclaration(let json, let inputFolder):
           guard fileBegun, !fileDeclared else {
             throw WireError.badValue("a declaration from a connection that began no file, or twice")
           }
 
           fileDeclared = true
-          continuation.yield(.fileDeclared(connection, json: json))
+          continuation.yield(.fileDeclared(connection, json: json, inputFolder: inputFolder))
 
         case .attach(let token):
           guard role == .undeclared else {

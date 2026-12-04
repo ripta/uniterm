@@ -59,8 +59,12 @@ public struct ScriptRetiredNames: Equatable, Sendable {
 
   /// The names this build retired. A program's window, pane, and tab numbers are gone, and so is
   /// the target that picked the nearest pane when its call arrived. A program names a place by an
-  /// identity it was given, which it finds with a query.
+  /// identity it was given, which it finds with a query. A file's declaration now carries the
+  /// folder of its input file, so the message that carried none took a new tag.
   public static let current = ScriptRetiredNames(
+    messages: [
+      Message(sender: .helper, tag: 12, name: "file declaration with no input folder field")
+    ],
     calls: [Call(tag: 3, name: "list-panes with a window number")],
     targets: [
       Target(tag: 0, name: "a pane reference of window, pane, and tab numbers"),

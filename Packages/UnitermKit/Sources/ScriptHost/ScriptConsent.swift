@@ -91,6 +91,11 @@ public struct ControllerReview: Identifiable, Equatable, Sendable {
   /// the protected places a link leads into. It is empty until then.
   public var resolvedReadDirectories: [String: String] = [:]
 
+  /// The protected places, with the home folder's links resolved. The review fills it in off the
+  /// main thread when the request holds an input folder, so the panel names every place the grant
+  /// leaves out. It is the plain list until then.
+  public var protectedLocations: ProtectedLocations = .current
+
   public var isSigned: Bool { identity.keyFingerprint != nil }
 
   /// True when the waiting runs started outside any uniterm tab. Such a review is never shared
@@ -182,20 +187,44 @@ enum PowerCheck {
 // MARK: Startup review
 
 extension ScriptHost {
-  /// The key of a controller version's startup denial.
-  static func startupKey(_ identity: ControllerIdentity) -> PermissionRequests.Key {
+  /// The key of a controller version's startup denial. A run with an input folder is denied on
+  /// that folder alone, and the key follows the folder's own volume rule for names. A run on
+  /// another folder still gets a sheet.
+  static func startupKey(
+    _ identity: ControllerIdentity, inputFolder: InputFolderScope? = nil
+  ) -> PermissionRequests.Key {
     PermissionRequests.Key(
       requester: .controllerVersion(
         controllerID: identity.controllerID, version: identity.version),
-      power: "startup")
+      power: inputFolder.map {
+        "startup\u{0}" + InputFolder.comparisonKey($0.folder, using: $0.comparison)
+      } ?? "startup")
   }
 
   /// The key of a run's startup denial. A direct client's is its code and its declared name. A
-  /// controller's is its verified version.
-  static func startupKey(_ artifact: RunArtifact) -> PermissionRequests.Key {
+  /// controller's is its verified version, and the folder of its input file when it has one.
+  static func startupKey(
+    _ artifact: RunArtifact, inputFolder: InputFolderScope? = nil
+  ) -> PermissionRequests.Key {
     if case .direct(let client) = artifact { return client.key }
 
-    return startupKey(artifact.identity)
+    return startupKey(artifact.identity, inputFolder: inputFolder)
+  }
+
+  /// The folder of the input file a request holds, when it holds one, with its volume's rule.
+  static func inputFolderScope(
+    in permissions: some Collection<ControllerPermission>
+  ) -> InputFolderScope? {
+    for permission in permissions {
+      if case .inputFolder(let scope) = permission.kind { return scope }
+    }
+
+    return nil
+  }
+
+  /// The path of the folder of the input file a request holds, when it holds one.
+  static func inputFolder(in permissions: some Collection<ControllerPermission>) -> String? {
+    inputFolderScope(in: permissions)?.folder
   }
 
   /// Puts a verified run before the user. A review of the same version and powers that already
@@ -219,9 +248,7 @@ extension ScriptHost {
       lastReviewID += 1
 
       let nearest = trust.nearest
-      let uncovered =
-        waiting.external
-        ? nearest?.uncoveredExternal(waiting.requested) : nearest?.uncovered(waiting.requested)
+      let uncovered = nearest == nil ? nil : trust.nearestUncovered
 
       controllerReviews.append(
         ControllerReview(
@@ -229,7 +256,8 @@ extension ScriptHost {
           identity: identity, requested: requested, added: uncovered ?? requested,
           revises: nearest?.selector,
           canRemember: !isDirect && trust.writable && controllerSettings?.trust != nil,
-          notice: isDirect ? nil : trust.notice, waiting: [peer],
+          notice: isDirect ? nil : trust.notice,
+          waiting: [peer],
           versionOf: waiting.artifact.versionOf, older: trust.older, external: waiting.external,
           isDirect: isDirect,
           revisesTabOnly: waiting.external && nearest != nil && nearest?.coversExternal == false,
@@ -256,17 +284,28 @@ extension ScriptHost {
 
     for case .pathRead(let scope) in requested.map(\.kind) { directories += scope.directories }
 
-    guard !directories.isEmpty, let scope = try? ReadScope(directories: Array(Set(directories)))
-    else { return }
+    let scope = directories.isEmpty ? nil : try? ReadScope(directories: Array(Set(directories)))
+    let hasFolder = requested.contains { $0.isInputFolder }
+
+    guard scope != nil || hasFolder else { return }
 
     Task { @MainActor [weak self] in
-      let resolved = await Task.detached { scope.resolvedDirectories() }.value
+      let (resolved, protected) = await Task.detached {
+        () -> ([String: String], ProtectedLocations?) in
+        (
+          scope?.resolvedDirectories() ?? [:],
+          hasFolder ? ProtectedLocations.current.resolvingLinks() : nil
+        )
+      }.value
 
       guard let self, let index = controllerReviews.firstIndex(where: { $0.id == id }) else {
         return
       }
 
       controllerReviews[index].resolvedReadDirectories = resolved
+
+      if let protected { controllerReviews[index].protectedLocations = protected }
+
       pendingChanged()
     }
   }
@@ -293,7 +332,8 @@ extension ScriptHost {
       let asksOnly = sessions[first.connection]?.kind == .questionOnly
       let standing =
         choice == .allowOnce && !asksOnly
-        ? waiting.requested.filter { $0.capabilityName != nil } : waiting.requested
+        ? waiting.requested.filter { $0.capabilityName != nil || $0.isInputFolder }
+        : waiting.requested
 
       admitRun(waiting, approval: choice == .allowOnce ? .once : .session, standing: standing)
 
@@ -351,21 +391,35 @@ extension ScriptHost {
         trustRemovalsUnderWay += 1
       }
 
-      let outcome = await Task.detached { () -> (String?, [ControllerSelector]) in
+      let outcome = await Task.detached { () -> (String?, [ControllerSelector], Bool) in
+        let protected =
+          policy.scopes.contains { $0.isInputFolder }
+          ? ProtectedLocations.current.resolvingLinks() : .current
+
         do {
-          let change = try store.update { policies in
-            Self.trusting(policy, replacing: named, extendingExternal: extending, in: policies)
+          let change = try store.update { policies throws(ControllerTrustStoreError) in
+            let result = Self.trusting(
+              policy, replacing: named, extendingExternal: extending, in: policies,
+              protected: protected)
+
+            try Self.checkFolderCap(of: policy, before: policies, after: result)
+
+            return result
           }
 
-          return (nil, change.removedSelectors)
+          return (nil, change.removedSelectors, false)
+        } catch ControllerTrustStoreError.refused(let text) {
+          return (text, [], true)
         } catch {
-          return ("uniterm could not save the trust: \(error)", [])
+          return ("uniterm could not save the trust: \(error)", [], false)
         }
       }.value
 
       if replacing {
         trustRemovalsUnderWay -= 1
-        trustRemovals += 1
+
+        // A refused remember removed nothing, so the count goes back to where it was.
+        if outcome.2 { trustRemovals -= 1 } else { trustRemovals += 1 }
       }
 
       if let saved = outcome.0 { return saved }
@@ -399,11 +453,15 @@ extension ScriptHost {
       removeFromReviews(connections)
       let artifact = connections.lazy.compactMap { self.waitingAdmissions[$0]?.artifact }.first
 
+      let folder = Self.inputFolderScope(in: review.requested)
+
       permissionRequests.recordDenial(
-        artifact.map(Self.startupKey) ?? Self.startupKey(review.identity),
+        artifact.map { Self.startupKey($0, inputFolder: folder) }
+          ?? Self.startupKey(review.identity, inputFolder: folder),
         subject: review.isDirect
           ? "\(review.name) (direct client)" : "\(review.name) (\(review.identity.controllerID))",
-        title: review.isDirect ? "Act as this program" : "Start this version")
+        title: review.isDirect ? "Act as this program" : "Start this version",
+        folder: folder?.folder)
 
       for connection in connections {
         guard let waiting = waitingAdmissions.removeValue(forKey: connection) else { continue }
@@ -476,20 +534,22 @@ extension ScriptHost {
   /// in.
   nonisolated static func trusting(
     _ policy: ControllerPolicy, replacing: Set<ControllerSelector>,
-    extendingExternal: Bool = false, in policies: [ControllerPolicy]
+    extendingExternal: Bool = false, in policies: [ControllerPolicy],
+    protected: ProtectedLocations = .current
   ) -> [ControllerPolicy] {
     let same = policies.filter { $0.selector == policy.selector }
     let scopes = same.reduce(into: Set<ControllerPermission>()) {
-      $0 = PermissionContainment.merged($0, with: $1.scopes)
+      $0 = PermissionContainment.merged($0, with: $1.scopes, protected: protected)
     }
     var external = same.reduce(into: Set<ControllerPermission>()) {
-      $0 = PermissionContainment.merged($0, with: $1.externalScopes)
+      $0 = PermissionContainment.merged($0, with: $1.externalScopes, protected: protected)
     }
 
-    external = PermissionContainment.merged(external, with: policy.externalScopes)
+    external = PermissionContainment.merged(
+      external, with: policy.externalScopes, protected: protected)
 
     if extendingExternal && !external.isEmpty {
-      external = PermissionContainment.merged(external, with: policy.scopes)
+      external = PermissionContainment.merged(external, with: policy.scopes, protected: protected)
     }
 
     let kept = policies.filter { entry in
@@ -499,9 +559,32 @@ extension ScriptHost {
     return kept + [
       ControllerPolicy(
         selector: policy.selector, name: policy.name,
-        scopes: PermissionContainment.merged(scopes, with: policy.scopes),
+        scopes: PermissionContainment.merged(scopes, with: policy.scopes, protected: protected),
         approved: policy.approved, versionOf: policy.versionOf, externalScopes: external)
     ]
+  }
+
+  /// Refuses a remembered approval that adds a folder and would hold more than the cap, counted
+  /// after a folder that covers held ones has replaced them. A remember that adds none is never
+  /// refused, so an approval that already holds more, such as through folders this build keeps
+  /// unchanged, can still take another power. The text names the policy and says what the run
+  /// still gets.
+  nonisolated static func checkFolderCap(
+    of policy: ControllerPolicy, before: [ControllerPolicy], after: [ControllerPolicy]
+  ) throws(ControllerTrustStoreError) {
+    func folders(_ policies: [ControllerPolicy]) -> Int {
+      policies.filter { $0.selector == policy.selector }
+        .reduce(into: Set<InputFolderScope>()) { $0.formUnion($1.inputFolders) }.count
+    }
+
+    let held = folders(after)
+
+    guard held > InputFolder.maxRemembered, held > folders(before) else { return }
+
+    throw .refused(
+      "\"\(policy.name)\" already remembers \(InputFolder.maxRemembered) input folders, which is "
+        + "the most one approval holds, so this folder was not remembered. Allow Once or Allow "
+        + "for This Run still grants it for this run.")
   }
 
   /// Removes a remembered policy, then ends the authority of every live run it admitted, with the
@@ -620,6 +703,15 @@ extension ScriptHost {
     return ReadAccess(
       scope: scope, controllerSentRoot: sent, isDeclaredButNotGranted: scope == nil && declared,
       resolvedDirectories: resolvedReadDirectories)
+  }
+
+  /// The folder of the input file that a live run's grant holds, or nil when it holds none. Both
+  /// Allow Once and Allow for This Run put it there, and only for the run. The grant ends when the
+  /// run is revoked or its connection closes, and nothing stores it. It grants no path read.
+  public func inputFolderGrant(connection id: UInt64) -> String? {
+    guard let run = liveRun(id) else { return nil }
+
+    return Self.inputFolder(in: run.standing)
   }
 
   /// Resolves the links in every read-scope directory a live run holds, off the main actor, and

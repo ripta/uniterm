@@ -5,6 +5,7 @@ import FileRouting
 import Foundation
 import ProcessInspection
 import ScriptWire
+import SourceAccess
 
 /// A command process, told apart from another that reused its ID. The process ID version changes
 /// when a process starts another executable, so the entry a command execs is a new key.
@@ -312,7 +313,7 @@ extension ScriptHost {
 
   /// Reads the declaration the command reported, with the strict reader, and goes on to trust and
   /// review. The command's claim is believed no further than that reading.
-  func receiveDeclaration(_ connection: ScriptConnection, json: String) {
+  func receiveDeclaration(_ connection: ScriptConnection, json: String, inputFolder: String?) {
     guard let settings = controllerSettings,
       let pending = pendingDeclarations.removeValue(forKey: connection.id)
     else { return connection.close() }
@@ -323,6 +324,17 @@ extension ScriptHost {
 
     do {
       declaration = try FileDeclaration.parse(json)
+    } catch {
+      controllerAdmissions.remove(connection.id)
+      pending.snapshot.remove()
+
+      return refuseController(connection, "uniterm refused the script file: \(error)")
+    }
+
+    let permissions: Set<ControllerPermission>
+
+    do {
+      permissions = try declaration.requested(inputFolder: inputFolder)
     } catch {
       controllerAdmissions.remove(connection.id)
       pending.snapshot.remove()
@@ -363,8 +375,7 @@ extension ScriptHost {
     let artifact = FileRunArtifact(
       snapshot: snapshot, declaration: declaration, identity: identity,
       name: declaration.name ?? title, versionOf: declaration.id ?? pending.request.path)
-    let requested = Self.requested(
-      declaration.permissions, capabilities: pending.request.capabilities)
+    let capabilities = pending.request.capabilities
     let revision = trustRemovals
     let store = settings.trust
     let versionOf = artifact.versionOf
@@ -372,8 +383,29 @@ extension ScriptHost {
     let path = pending.request.path
 
     Task { @MainActor [weak self] in
-      let trust = await Task.detached {
-        Self.lookUp(requested, for: identity, versionOf: versionOf, external: external, in: store)
+      // The home folder's links and the folder's volume are read off the main actor, so the
+      // protected places a folder records are the ones its coverage is later judged against. The
+      // mark and the folder were checked above.
+      let (requested, trust) = await Task.detached {
+        () -> (Set<ControllerPermission>, TrustLookup) in
+        let protected =
+          inputFolder == nil
+          ? ProtectedLocations.current : ProtectedLocations.current.resolvingLinks()
+        // The volume is asked here, so the folder's names compare as that volume compares them. A
+        // volume that cannot be asked compares exactly.
+        let comparison = inputFolder.map { PathComparison.ofVolume(at: $0) } ?? .exact
+        let resolved =
+          (try? declaration.requested(
+            inputFolder: inputFolder, protected: protected, comparison: comparison))
+          ?? permissions
+        let requested = Self.requested(resolved, capabilities: capabilities)
+
+        return (
+          requested,
+          Self.lookUp(
+            requested, for: identity, versionOf: versionOf, external: external, in: store,
+            protected: protected)
+        )
       }.value
 
       self?.fileDeclared(

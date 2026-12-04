@@ -46,8 +46,9 @@ final class ScriptWireFuzzTests: XCTestCase {
       ).frame(),
       ScriptHelperMessage.questionBegin.frame(),
       ScriptHelperMessage.identity(codeDirectoryHash: Data(repeating: 0x77, count: 20)).frame(),
-      ScriptHelperMessage.fileDeclaration(#"{"permissions":[{"kind":"pane-control"}]}"#)
-        .frame(),
+      ScriptHelperMessage.fileDeclaration(
+        #"{"permissions":[{"kind":"input-file"}]}"#, inputFolder: "/Users/synthetic/talks"
+      ).frame(),
       ScriptHelperMessage.request(id: 3, call: .postStatus(level: .warning, text: "synthetic"))
         .frame(),
     ]

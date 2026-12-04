@@ -276,6 +276,12 @@ public enum ControllerPolicyFile {
       }
     }
 
+    if artifact == .package, scopes.contains(where: { $0.isInputFolder }) {
+      throw ControllerPolicyFileError.unreadable(
+        "a controller package cannot hold an input folder, since only a script file takes an "
+          + "input file")
+    }
+
     let selector = try readSelector(fields["selector"]!, artifact: artifact)
     var versionOf: String?
 
@@ -303,7 +309,7 @@ public enum ControllerPolicyFile {
           throw ControllerPolicyFileError.unreadable("an external scope is listed twice")
         }
 
-        guard PermissionContainment.uncovered([permission], by: scopes).isEmpty else {
+        guard PermissionContainment.isWithin(permission, scopes) else {
           throw ControllerPolicyFileError.unreadable("an external scope is not one of the scopes")
         }
       }
@@ -396,6 +402,10 @@ public enum ControllerPolicyFile {
       fields = try value.members(
         of: "a path-read scope", required: ["kind", "edition", "directories"])
 
+    case "input-folder":
+      fields = try value.members(
+        of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"])
+
     default:
       fields = try value.members(of: "a \(kind) scope", required: ["kind", "edition"])
     }
@@ -450,6 +460,38 @@ public enum ControllerPolicyFile {
 
     case "ask-user":
       permission = .askUser
+
+    case "input-file":
+      throw ControllerPolicyFileError.unreadable(
+        ControllerPermissionPlacement.refusal(of: kind, in: .store)
+          ?? "input-file is never stored")
+
+    case "input-folder":
+      if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
+        throw ControllerPolicyFileError.unreadable(refusal)
+      }
+
+      let folder = try fields["folder"]!.string("an input folder")
+
+      do {
+        try InputFolder.validate(folder)
+      } catch {
+        throw ControllerPolicyFileError.unreadable("\(error)")
+      }
+
+      let names = try fields["recorded"]!.array("an input folder's recorded names").map {
+        try $0.string("a recorded protected-location name")
+      }
+
+      guard names.count <= InputFolder.maxRecorded, names.allSatisfy(InputFolder.isPlainName),
+        Set(names).count == names.count
+      else {
+        throw ControllerPolicyFileError.unreadable(
+          "an input folder's recorded names are at most \(InputFolder.maxRecorded) distinct "
+            + "lowercase names")
+      }
+
+      permission = .inputFolder(InputFolderScope(folder: folder, recorded: names))
 
     case "capability":
       let name = try fields["name"]!.string("a capability's name")
@@ -676,6 +718,15 @@ public enum ControllerPolicyFile {
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
       .browserInspectorRaw, .askUser:
       break
+
+    case .inputFile:
+      preconditionFailure("a policy never holds the input-file mark")
+
+    case .inputFolder(let scope):
+      members += [
+        ("folder", .string(scope.folder)),
+        ("recorded", .array(scope.recorded.map(JSONText.string))),
+      ]
 
     case .capability(let name):
       members.append(("name", .string(name)))
