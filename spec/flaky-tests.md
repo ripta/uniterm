@@ -351,6 +351,11 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `package` attempt 1 of #167, run 47366038227, which changes only a window kit test.
   `BrowserInputTests.swift:243` timed out the same way after 19.4 s. The log does not show what the field held. It
   ran right after `testNamedKeysAndModifiersReachTheField`, which passed.
+- Seen again: 2026-12-04, in CI `package` of #168, while landing a batch. The field held `Hello, wörld! 1+1`, 17 of
+  the 20 characters.
+- Seen again: 2026-12-04, in CI `package` attempt 1 of #172, run 47410042329, which changes only the UI-test input
+  recorder. The field held `Hello, wörld! 1+`, 16 of the 20 characters. Every sighting lost the last three or four
+  keys of the burst.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
@@ -384,6 +389,8 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #167, run 47366038227, at line 251 with the same message. It
   ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #167 changes only
   a window kit test and this file.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #172, run 47410042329, at line 251 with the same message, in
+  the same position. #172 changes only the UI-test input recorder. It does not carry the cookie fix in #171.
 - Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
   the browser's cookie store. A package probe found no cookie file on disk before the write.
 - Status: fixed, awaiting clean CI runs.
