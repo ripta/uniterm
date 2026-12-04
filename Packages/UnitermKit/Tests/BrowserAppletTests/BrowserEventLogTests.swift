@@ -162,8 +162,26 @@ final class BrowserEventLogTests: XCTestCase {
     XCTAssertEqual(BrowserEventKind.visible(to: [.paneCapture]), [.captureFinished])
     XCTAssertEqual(BrowserEventKind.visible(to: [.browserCookies]), [.cookiesFinished])
     XCTAssertEqual(
-      BrowserEventKind.visible(to: [.browserRead, .browserScript, .paneCapture, .browserCookies]),
-      all)
+      BrowserEventKind.visible(to: [.browserNetworkRead]),
+      [
+        .resourceLoaded, .networkRequest, .networkResponse, .networkFinished, .networkWatch,
+        .bodyFinished,
+      ])
+    XCTAssertEqual(BrowserEventKind.visible(to: [.browserEmulation]), [])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserConsole]),
+      [.consoleMessage, .uncaughtException, .consoleWatch])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserNetworkControl]),
+      [.networkIntercepted, .networkControl])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [.browserDebug]),
+      [.debuggerPaused, .debuggerResumed, .debuggerState])
+    XCTAssertEqual(
+      BrowserEventKind.visible(to: [
+        .browserRead, .browserScript, .paneCapture, .browserCookies, .browserNetworkRead,
+        .browserConsole, .browserNetworkControl, .browserDebug,
+      ]), all)
   }
 
   /// Catches a worst-case reply that passes the script reply cap. Sixty-four events whose messages
@@ -182,6 +200,42 @@ final class BrowserEventLogTests: XCTestCase {
           "message-truncated": .bool(false),
         ], limits: limits, runBytes: 0)
     }
+
+    let read = log.read(after: 0, kinds: all, limits: limits)
+    let reply = BrowserEventHub.reply(
+      events: read.events.map(\.value), cursor: read.cursor, dropped: 0, kinds: all)
+    let encoded = try JSONEncoder().encode(reply)
+
+    XCTAssertFalse(read.events.isEmpty)
+    XCTAssertLessThanOrEqual(encoded.count, 63 * 1024)
+  }
+
+  /// Catches an event whose nested text escapes the bound. Console events carry arguments and stack
+  /// frames in arrays and objects. A worst-case console event counts for its nested strings too, so
+  /// a reply of 64 of them stays under the script reply cap.
+  func testNestedTextCountsAgainstTheBoundsAndAReplyOfConsoleEventsStaysUnderTheCap() throws {
+    let limits = BrowserEventLimits()
+    var log = BrowserEventLog()
+    let control = String(repeating: "\u{01}", count: 256)
+    let frame: JSONValue = .object([
+      "function": .string(String(repeating: "\u{01}", count: 128)),
+      "url": .string(String(repeating: "\u{01}", count: 512)), "line": .number(1),
+      "column": .number(1),
+    ])
+
+    var fields: [String: JSONValue] = [
+      "text": .string(String(repeating: "\u{01}", count: 1024)),
+      "args": .array(Array(repeating: .string(control), count: 8)),
+      "frames": .array(Array(repeating: frame, count: 4)),
+    ]
+
+    let flat = BrowserEvent.size(of: ["text": fields["text"]!])
+
+    XCTAssertGreaterThan(BrowserEvent.size(of: fields), flat + 8 * 256 * 6)
+
+    for _ in 0..<64 { log.append(.uncaughtException, fields, limits: limits, runBytes: 0) }
+
+    fields = [:]
 
     let read = log.read(after: 0, kinds: all, limits: limits)
     let reply = BrowserEventHub.reply(

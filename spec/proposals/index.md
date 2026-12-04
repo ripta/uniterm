@@ -21,7 +21,7 @@
 | [UTERM-017](UTERM-017-status-bar-placement.md) | Where notices go, their levels, window status slots, and the shared queue | implemented |
 | [UTERM-018](UTERM-018-open-in-nearest-capable-pane.md) | Every open walks to the nearest pane that can handle it | accepted |
 | [UTERM-019](UTERM-019-browser-automation.md) | Controller scripts run JavaScript, follow page events, and send input in their own browser tabs | implemented |
-| [UTERM-020](UTERM-020-inspector-bridge.md) | Console, network, interception, and debugging for controller tabs through a hidden Web Inspector | accepted |
+| [UTERM-020](UTERM-020-inspector-bridge.md) | Console, network, interception, and debugging for controller tabs through a hidden Web Inspector | implemented |
 | [UTERM-021](UTERM-021-declared-script-permissions.md) | Script files declare their powers, with strict mode by default and a lint | implemented |
 | [UTERM-022](UTERM-022-questions-applet.md) | Scripts ask the user forms in a tabbed Questions pane, with live validation | implemented |
 | [UTERM-023](UTERM-023-controller-runs-with-sip-off.md) | What uniterm does for controller runs on a Mac with SIP off | implemented |
@@ -76,7 +76,8 @@
 | [UTERM-072](UTERM-072-the-hsts-store-keeps-entries-it-cannot-read.md) | The browser's HSTS file keeps the entries it cannot read, and one bad entry no longer empties the list | draft |
 | [UTERM-073](UTERM-073-open-with-shows-the-choices-it-cannot-read.md) | The Open With chooser shows a saved choice it cannot read, and offers to clear it | draft |
 | [UTERM-074](UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md) | The terminal engine passes each child its environment and leaves the app's own alone | draft |
-| [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | draft |
+| [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | accepted |
+| [UTERM-076](UTERM-076-a-controllers-menu-bar-icon-and-menu.md) | A controller's icon in the macOS menu bar, with a menu whose rows invoke its commands | accepted |
 
 ## Dependency Graph
 
@@ -147,6 +148,7 @@ UTERM-071 ← UTERM-067
 UTERM-072 ← UTERM-005, UTERM-067
 UTERM-073 ← UTERM-015, UTERM-067
 UTERM-074 ← UTERM-023, UTERM-046
+UTERM-076 ← UTERM-003, UTERM-004, UTERM-021, UTERM-024, UTERM-032, UTERM-043, UTERM-063, UTERM-075
 ```
 
 ## Not Yet Filed

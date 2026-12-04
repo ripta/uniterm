@@ -14,6 +14,20 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   case scriptFinished = "script-finished"
   case captureFinished = "capture-finished"
   case cookiesFinished = "cookies-finished"
+  case resourceLoaded = "resource-loaded"
+  case consoleMessage = "console-message"
+  case uncaughtException = "uncaught-exception"
+  case consoleWatch = "console-watch"
+  case networkIntercepted = "network-intercepted"
+  case networkControl = "network-control"
+  case debuggerPaused = "debugger-paused"
+  case debuggerResumed = "debugger-resumed"
+  case debuggerState = "debugger"
+  case networkRequest = "network-request"
+  case networkResponse = "network-response"
+  case networkFinished = "network-finished"
+  case networkWatch = "network-watch"
+  case bodyFinished = "body-finished"
 
   /// The kinds a caller holding `powers` may see.
   ///
@@ -24,7 +38,11 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
   /// covers frames too, since a script cannot target a frame it cannot name. It covers the event
   /// that a run-script finished, since the event names the script's handle and result size. Pane
   /// capture covers the event that a PDF or a find finished, which names its handle and size the
-  /// same way. Browser cookies covers the event that a cookie read or write finished.
+  /// same way. Browser cookies covers the event that a cookie read or write finished. Browser
+  /// network read covers the event that a resource load completed, the network reports, and the end
+  /// of a body fetch. Browser console covers a console message, an uncaught error, and the report
+  /// that a console watch started, lost events, or stopped. Browser network control covers a held
+  /// request and the report that control started, held a rule, lost requests, or stopped.
   static func visible(to powers: Set<AppletCommandPermission>) -> Set<BrowserEventKind> {
     var kinds: Set<BrowserEventKind> = []
 
@@ -45,6 +63,25 @@ enum BrowserEventKind: String, CaseIterable, Sendable {
 
     if powers.contains(.browserCookies) {
       kinds.insert(.cookiesFinished)
+    }
+
+    if powers.contains(.browserNetworkRead) {
+      kinds.formUnion([
+        .resourceLoaded, .networkRequest, .networkResponse, .networkFinished, .networkWatch,
+        .bodyFinished,
+      ])
+    }
+
+    if powers.contains(.browserConsole) {
+      kinds.formUnion([.consoleMessage, .uncaughtException, .consoleWatch])
+    }
+
+    if powers.contains(.browserNetworkControl) {
+      kinds.formUnion([.networkIntercepted, .networkControl])
+    }
+
+    if powers.contains(.browserDebug) {
+      kinds.formUnion([.debuggerPaused, .debuggerResumed, .debuggerState])
     }
 
     return kinds
@@ -84,7 +121,12 @@ struct BrowserEventLimits: Sendable, Equatable {
 
   static let messageBytes = 1024
   static let originBytes = 256
+  static let mimeBytes = 128
   static let failureBytes = 256
+
+  /// The most tabs one run holds a hidden inspector on at once, for the console, the network, or
+  /// both. Each is a hidden inspector frontend in a content process.
+  static let inspectorTabsPerRun = 4
 }
 
 /// One buffered event. `bytes` is what the event counts for against the buffer's bounds.
@@ -110,18 +152,71 @@ struct BrowserEvent: Sendable, Equatable {
   static func size(of fields: [String: JSONValue]) -> Int {
     var total = 64
 
-    for (key, value) in fields {
-      total += key.utf8.count + 8
-
-      if case .string(let text) = value {
-        for byte in text.utf8 {
-          total += byte < 0x20 ? 6 : (byte == 0x22 || byte == 0x5C ? 2 : 1)
-        }
-      }
-    }
+    for (key, value) in fields { total += key.utf8.count + 8 + size(of: value) }
 
     return total
   }
+
+  private static func size(of value: JSONValue) -> Int {
+    switch value {
+    case .string(let text):
+      var total = 0
+
+      for byte in text.utf8 { total += byte < 0x20 ? 6 : (byte == 0x22 || byte == 0x5C ? 2 : 1) }
+
+      return total
+
+    case .array(let items):
+      return items.reduce(8) { $0 + 4 + size(of: $1) }
+
+    case .object(let members):
+      return members.reduce(8) { $0 + $1.key.utf8.count + 8 + size(of: $1.value) }
+
+    default:
+      return 0
+    }
+  }
+}
+
+/// The kind of a resource load, from its response's content type. The list is fixed, so a page
+/// cannot invent a name that a script then trusts.
+enum ResourceKind: String, CaseIterable, Sendable {
+  case document
+  case script
+  case stylesheet
+  case image
+  case font
+  case media
+  case data
+  case other
+
+  init(mimeType: String?) {
+    let mime = (mimeType ?? "").lowercased()
+
+    switch true {
+    case mime == "text/html" || mime == "application/xhtml+xml": self = .document
+    case mime.contains("javascript") || mime.contains("ecmascript"): self = .script
+    case mime == "text/css": self = .stylesheet
+    case mime.hasPrefix("image/"): self = .image
+    case mime.contains("font"): self = .font
+    case mime.hasPrefix("audio/") || mime.hasPrefix("video/"): self = .media
+    case mime.contains("json") || mime.contains("xml") || mime == "text/plain": self = .data
+    default: self = .other
+    }
+  }
+}
+
+/// What a tab holds from the direct private calls.
+struct DirectSettings: Equatable, Sendable {
+  var watchesResourceLoads = false
+  var watchesConsole = false
+  var watchesNetwork = false
+  var controlsNetwork = false
+  var debugs = false
+  var watchesRaw = false
+  var deviceScale: Double?
+
+  var isDefault: Bool { self == DirectSettings() }
 }
 
 /// Fields for the events that carry text a page chose, cut to their caps.

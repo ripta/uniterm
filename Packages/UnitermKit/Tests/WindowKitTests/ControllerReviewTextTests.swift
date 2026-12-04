@@ -68,8 +68,8 @@ final class ControllerReviewTextTests: XCTestCase {
   /// mouse clicks, scrolling, and key presses, and that the page sees them as the user's. It names
   /// pop-ups, clipboard writes, fullscreen, and sound. It says a click counts as the user's for
   /// downloads and links to other apps. It says no window or menu key goes out, and
-  /// it never says the kind grants nothing. The kind is at edition 1 and grants commands, so an
-  /// approval made at edition 0 asks again.
+  /// it never says the kind grants nothing. The kind is at edition 2 and grants commands, so an
+  /// approval made at edition 0 or 1 asks again.
   func testTheBrowserInputSheetNamesTheInputAndWhatUserActivationUnlocks() {
     let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
 
@@ -82,11 +82,14 @@ final class ControllerReviewTextTests: XCTestCase {
     }
 
     XCTAssertFalse(sheet.contains("grants nothing"), sheet)
-    XCTAssertEqual(ControllerPermission.browserInput.edition, 1)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
     XCTAssertTrue(ControllerPermissionEditions.grantingNothing.isEmpty)
-    XCTAssertNotEqual(
-      ControllerPermission(.browserInput, edition: 0), ControllerPermission.browserInput,
-      "an approval at edition 0 is another permission")
+
+    for older in [0, 1] {
+      XCTAssertNotEqual(
+        ControllerPermission(.browserInput, edition: older), ControllerPermission.browserInput,
+        "an approval at edition \(older) is another permission")
+    }
   }
 
   /// Catches a capture sheet that hides what a capture of the source pane reveals, or what the
@@ -118,6 +121,132 @@ final class ControllerReviewTextTests: XCTestCase {
         ControllerPermission(.paneCapture, edition: older), ControllerPermission.paneCapture,
         "an approval at edition \(older) is another permission")
     }
+  }
+
+  /// Catches a network read sheet that hides what headers and bodies hold. It names the headers,
+  /// cookies, and authorization a request carries, the bodies it can read and their limits, and the
+  /// context menu change. The edition moved when headers and bodies joined, so an older approval
+  /// asks again.
+  func testTheBrowserNetworkReadSheetNamesHeadersCookiesBodiesAndTheirLimits() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNetworkRead]))
+
+    for word in [
+      "each request", "address, method, type, result", "request and response headers",
+      "cookies and authorization", "body of a response", "2 MiB, or 8 MiB for a binary",
+      "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("no headers"), sheet)
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserNetworkRead.edition, 1)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserNetworkRead, edition: 0),
+      ControllerPermission.browserNetworkRead,
+      "an approval at edition 0 is another permission")
+  }
+
+  /// Catches a console sheet that hides what a log can hold or the context menu change. A page
+  /// chooses its own log lines, so the sheet says they may hold a token or personal data, names the
+  /// workers it covers, says earlier messages are not reported, and says Inspect Element appears
+  /// while a tab is watched.
+  func testTheBrowserConsoleSheetNamesWhatALogCanHoldAndTheContextMenu() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserConsole]))
+
+    for word in [
+      "write to their console", "errors they do not catch", "dedicated workers",
+      "token or personal data", "before the watch started", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserConsole.edition, 0)
+  }
+
+  /// Catches a network control sheet that hides what the power does. A held request carries the
+  /// user's signed-in session, so the sheet says a program can hold, change, answer with a made-up
+  /// response, or fail what the pages send, that it can turn the cache off, that an unanswered
+  /// request continues after 30 seconds, and that Inspect Element appears while a tab is controlled.
+  func testTheBrowserNetworkControlSheetNamesWhatAHeldRequestCanDo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserNetworkControl]))
+
+    for word in [
+      "hold, change, answer with a made-up response, or fail", "signed in as you", "cache",
+      "30 seconds", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserNetworkControl.edition, 0)
+  }
+
+  /// Catches a debug sheet that hides what the power does. A pause freezes the page, code run in a
+  /// paused frame acts as the page signed in as the user, and the sheet says when a pause ends and
+  /// that heap snapshots are not available.
+  func testTheBrowserDebugSheetNamesWhatAPauseAndAFrameEvaluationCanDo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserDebug]))
+
+    for word in [
+      "pause", "30 seconds", "Resume or Stop", "run code in a paused frame", "signed in as you",
+      "5 seconds", "Heap snapshots are not available", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(word), "\(word): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserDebug.edition, 0)
+  }
+
+  /// Catches a raw sheet that promises more than raw delivers, or hides what page code does. Raw
+  /// reads, page code needs browser script as well, the sheet names what page code can write and
+  /// send and that it stays after the run, and it names what raw never does.
+  func testTheBrowserInspectorRawSheetSaysWhatRawReadsWhatPageCodeDoesAndWhatStaysOut() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInspectorRaw]))
+
+    for sentence in [
+      "reads the DOM, the style sheets, and the storage of the site's own origin in tabs it opened",
+      "console messages and their network events with headers",
+      "With browser script as well, it runs page code as you and edits the page.",
+      "Page code can write that site's storage and cookies, send requests signed in as you, and "
+        + "navigate the page, and what it wrote or sent stays after the run.",
+      "Raw does not pause a page, hold or change a request, set a breakpoint, or capture the page",
+      "The session ends with the run.", "Inspect Element",
+    ] {
+      XCTAssertTrue(sheet.contains(sentence), "\(sentence): \(sheet)")
+    }
+
+    for claim in ["includes the other inspector powers", "take back", "Everything ends"] {
+      XCTAssertFalse(sheet.contains(claim), "\(claim): \(sheet)")
+    }
+
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInspectorRaw.edition, 0)
+  }
+
+  /// Catches an emulation sheet that names a power the build lacks. Timezone is off in this
+  /// build, so the sheet names the device scale and the end with the run, and not a zone.
+  func testTheBrowserEmulationSheetNamesOnlyDeviceScale() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserEmulation]))
+
+    XCTAssertTrue(sheet.contains("device scale"), sheet)
+    XCTAssertTrue(sheet.contains("ends with the run"), sheet)
+    XCTAssertFalse(sheet.lowercased().contains("timezone"), sheet)
+    XCTAssertFalse(sheet.contains("grants nothing"), sheet)
+  }
+
+  /// Catches an input sheet that leaves out the script run with the user's activation, which grew
+  /// the kind to edition 2, so an approval from edition 1 asks again.
+  func testTheBrowserInputSheetNamesScriptRunWithActivationAndTheKindIsAtEditionTwo() {
+    let sheet = ControllerReviewText.summary(Self.review(requested: [.browserInput]))
+
+    XCTAssertTrue(sheet.contains("Held with browser script, it also runs script"), sheet)
+    XCTAssertTrue(sheet.contains("your own click or key press"), sheet)
+    XCTAssertEqual(ControllerPermission.browserInput.edition, 2)
+    XCTAssertNotEqual(
+      ControllerPermission(.browserInput, edition: 1), ControllerPermission.browserInput)
   }
 
   /// Catches a cookies sheet that hides what the kind returns or how far it reaches. It says the
@@ -201,6 +330,9 @@ final class ControllerReviewTextTests: XCTestCase {
       ("browser-script", .browserScript), ("browser-input", .browserInput),
       ("browser-cookies", .browserCookies), ("pane-capture", .paneCapture),
       ("browser-navigation", .browserNavigation), ("browser-read", .browserRead),
+      ("browser-network-read", .browserNetworkRead), ("browser-emulation", .browserEmulation),
+      ("browser-console", .browserConsole), ("browser-network-control", .browserNetworkControl),
+      ("browser-debug", .browserDebug),
     ]
 
     for (kind, permission) in named {

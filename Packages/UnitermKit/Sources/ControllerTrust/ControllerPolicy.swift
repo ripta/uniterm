@@ -281,7 +281,9 @@ extension ControllerPermission {
       text =
         "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
         + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
-        + "play sound. A click counts as yours for downloads and for links to other apps"
+        + "play sound. A click counts as yours for downloads and for links to other apps. With "
+        + "browser script it can also run script that the page treats as started by your own "
+        + "click or key press"
 
     case .browserCookies:
       text =
@@ -293,6 +295,47 @@ extension ControllerPermission {
         "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
         + "the output of earlier commands, and a file of yours only where it may read that file. "
         + "Also write a browser tab it opened as a PDF, and find text in it"
+
+    case .browserNetworkRead:
+      text =
+        "Watch every request the pages of the browser tabs it opened make, with each address, "
+        + "method, type, result, and the request and response headers, cookies and authorization "
+        + "included, and read the body of each response, up to 2 MiB, or 8 MiB for a binary "
+        + "response to a fetch. An address, a header, or a "
+        + "body may carry a token, and Inspect Element appears in those tabs' menus while it "
+        + "watches"
+
+    case .browserEmulation:
+      text =
+        "Change the device scale of the browser tabs it opened, which changes how their pages draw"
+
+    case .browserConsole:
+      text =
+        "Read the console messages and uncaught errors of the pages of the browser tabs it opened, "
+        + "and of the dedicated workers those pages start. A log line can carry a token or personal "
+        + "data"
+
+    case .browserNetworkControl:
+      text =
+        "Hold, change, answer with a made-up response, or fail the requests of the pages of the "
+        + "browser tabs it opened, signed in as you, and turn those pages' cache off"
+
+    case .browserDebug:
+      text =
+        "Pause the pages of the browser tabs it opened for up to 30 seconds at a time, read their "
+        + "call stacks, run code in a paused frame, which needs browser script as well, profile "
+        + "them for up to 5 seconds, and read the CSS rules that match an element. Code run in a "
+        + "frame and CSS rules can reveal tokens or personal data. What that code started in the "
+        + "page is cut when the run ends. Inspect Element appears in those tabs' menus while it "
+        + "debugs"
+
+    case .browserInspectorRaw:
+      text =
+        "Read the DOM, style sheets, and own-origin storage of the browser tabs it opened, and the "
+        + "events those pages raise, including console messages and network events with headers. "
+        + "With browser script as well, run page code in them as you, which can write storage and "
+        + "cookies, send requests, and navigate, and edit their pages. Results can reveal tokens "
+        + "or personal data, and Inspect Element appears in those tabs' menus while it runs"
 
     case .askUser:
       text = "Ask you questions in a Questions pane and read your answers"

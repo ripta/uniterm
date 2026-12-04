@@ -430,6 +430,24 @@ public enum ControllerPolicyFile {
     case "pane-capture":
       permission = .paneCapture
 
+    case "browser-network-read":
+      permission = .browserNetworkRead
+
+    case "browser-emulation":
+      permission = .browserEmulation
+
+    case "browser-console":
+      permission = .browserConsole
+
+    case "browser-debug":
+      permission = .browserDebug
+
+    case "browser-inspector-raw":
+      permission = .browserInspectorRaw
+
+    case "browser-network-control":
+      permission = .browserNetworkControl
+
     case "ask-user":
       permission = .askUser
 
@@ -654,7 +672,9 @@ public enum ControllerPolicyFile {
 
     switch permission.kind {
     case .paneControl, .clipboardRead, .clipboardWrite, .browserNavigation, .browserRead,
-      .browserScript, .browserInput, .browserCookies, .paneCapture, .askUser:
+      .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
+      .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+      .browserInspectorRaw, .askUser:
       break
 
     case .capability(let name):

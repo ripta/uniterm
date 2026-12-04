@@ -11,7 +11,15 @@ final class ControllerDriver {
   let harness: BrowserHarness
   let grant: AppletCaller
 
-  var powers: Set<AppletCommandPermission> = [.browserNavigation, .browserRead, .browserScript]
+  static let scriptOnlyPowers: Set<AppletCommandPermission> = [
+    .browserNavigation, .browserRead, .browserScript,
+  ]
+
+  /// What a driver holds when a test names no powers. A test class that runs without the private
+  /// call adds browser input here for the length of a test.
+  static var defaultPowers = scriptOnlyPowers
+
+  var powers = ControllerDriver.defaultPowers
 
   private var turns: [@MainActor () -> Void] = []
   private lazy var dispatcher = ControlDispatcher { [weak self] body in self?.turns.append(body) }
@@ -25,7 +33,8 @@ final class ControllerDriver {
   func send(
     _ name: String, _ arguments: [String: JSONValue] = [:], on tab: String? = nil,
     as caller: AppletCaller? = nil, holding held: Set<AppletCommandPermission>? = nil,
-    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script
+    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script,
+    observing: (@MainActor (Result<AppletReply, AppletCommandError>) -> Void)? = nil
   ) -> Result<AppletReply, AppletCommandError>? {
     var result: Result<AppletReply, AppletCommandError>?
     let identity = caller ?? grant
@@ -40,7 +49,10 @@ final class ControllerDriver {
         CommandCaller(identity: identity, permissions: powers, standing: standing, kind: kind)
       },
       tab: tab.flatMap(AppletTabID.init(reply:)),
-      answer: { result = $0 })
+      answer: {
+        result = $0
+        observing?($0)
+      })
 
     let bodies = turns
 
@@ -140,12 +152,14 @@ final class ControllerDriver {
   /// Reads a handle until it finishes, then every chunk of it. It polls through the applet's own
   /// reads and yields between them, and never sleeps.
   func outcome(
-    of handle: String, on tab: String, kind: AppletCallerKind = .script,
+    of handle: String, on tab: String, kind: AppletCallerKind = .script, seconds: Double = 15,
     file: StaticString = #filePath, line: UInt = #line
   ) async throws -> Outcome {
     var first: (fields: [String: JSONValue], data: Data?) = ([:], nil)
 
-    await harness.eventually("the handle \(handle) finishes", file: file, line: line) {
+    await harness.eventually(
+      "the handle \(handle) finishes", seconds: seconds, file: file, line: line
+    ) {
       guard let reply = try? self.read(handle, offset: 0, on: tab, kind: kind) else { return true }
 
       first = reply

@@ -718,7 +718,14 @@ enum ScriptLint {
     static let browserHelpers: Set<String> = [
       "capabilities", "events", "wait-for", "each-event", "run-script", "await-result",
       "await-bytes", "await-find", "pdf", "find-text", "page-settings", "get-cookies", "set-cookie",
-      "await-cookies", "click", "scroll", "press-key", "type-text",
+      "await-cookies", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
+      "run-gesture-script", "set-device-scale", "set-timezone", "watch-console", "watch-network",
+      "get-response-body", "await-body", "add-interception", "remove-interception",
+      "continue-request", "mock-response", "fail-request", "set-cache-disabled",
+      "set-network-throttle", "watch-debugger", "set-breakpoint", "remove-breakpoint", "pause",
+      "resume", "step", "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
+      "start-profile", "stop-profile", "take-heap-snapshot", "await-debug-result", "watch-raw",
+      "raw-subscribe", "send-raw", "next-raw-events", "await-raw-result",
     ]
 
     private enum Lookup {
@@ -823,7 +830,9 @@ enum ScriptLint {
             switch kind {
             case "host-launch": usesLayout
             case "pane-capture": usesCommand || usesCapture
-            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies":
+            case "path-read", "browser-read", "browser-script", "browser-input", "browser-cookies",
+              "browser-network-read", "browser-emulation", "browser-console",
+              "browser-network-control", "browser-debug", "browser-inspector-raw":
               usesCommand
             case "browser-navigation": usesCommand || usesLayout
             default: used.contains(kind)

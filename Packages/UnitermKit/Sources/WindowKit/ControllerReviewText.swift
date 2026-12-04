@@ -80,6 +80,30 @@ enum ControllerReviewText {
       lines.append(paneCaptureShowsPanes)
     }
 
+    if review.requested.contains(where: { $0.kindName == "browser-network-read" }) {
+      lines.append(browserNetworkReadSeesLoads)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-emulation" }) {
+      lines.append(browserEmulationChangesPages)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-console" }) {
+      lines.append(browserConsoleReadsLogs)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-network-control" }) {
+      lines.append(browserNetworkControlChangesRequests)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-debug" }) {
+      lines.append(browserDebugPausesPages)
+    }
+
+    if review.requested.contains(where: { $0.kindName == "browser-inspector-raw" }) {
+      lines.append(browserInspectorRawGrantsAdmittedPowers)
+    }
+
     if offered(for: review).contains(.trustVersionKeepingOlder) {
       lines += replacementLines(for: review)
     }
@@ -226,7 +250,9 @@ enum ControllerReviewText {
     "Browser script runs JavaScript in the tabs it opened. It can read and change anything a page "
     + "shows, signed in as you. It answers a page's dialogs. It also sees each dialog's message, "
     + "and the frames a page embeds with their origins, through page events and the frame list, "
-    + "even with no browser read."
+    + "even with no browser read. The page sees none of your activation from its scripts. On a "
+    + "build whose WebKit uniterm has not checked, running a script also needs browser input, "
+    + "since the page then sees your activation, and browser script alone is refused."
 
   /// What a review that asks for pane capture says. A capture of the pane the program runs in shows
   /// the user's visible terminal output, including what earlier commands printed, which no other
@@ -239,6 +265,76 @@ enum ControllerReviewText {
     + "text, which selects and scrolls to a match. Searches reveal any text the page holds. Held "
     + "with browser navigation, a capture or a PDF shows any site you are signed in to, since "
     + "navigation can load any site."
+
+  /// What a review that asks for browser network read says. The kind covers each load that a tab it
+  /// opened makes, with its headers, and the bodies of its responses. Headers carry cookies and
+  /// authorization. A body holds whatever the page was sent. Watching a tab turns on its developer
+  /// tools support, which adds Inspect Element to the page's context menu until the run ends.
+  static let browserNetworkReadSeesLoads =
+    "Browser network read reports each request that the pages of tabs it opened make, such as "
+    + "scripts, images, and requests a page sends. It sees the address, method, type, result, and "
+    + "the request and response headers, which carry cookies and authorization. It can also read "
+    + "the body of a response, up to 2 MiB, or 8 MiB for a binary response to a fetch, which can hold "
+    + "anything the page was sent, such as an "
+    + "account page or a token. Watching a tab turns on its developer tools support, so the "
+    + "page's context menu offers Inspect Element until the run ends."
+
+  /// What a review that asks for browser emulation says. This build covers device scale only.
+  static let browserEmulationChangesPages =
+    "Browser emulation changes the device scale of the tabs it opened, which changes how their "
+    + "pages draw and what they report about the screen. It ends with the run."
+
+  /// What a review that asks for browser console says. A page and its dedicated workers decide
+  /// what they log, so a log line can hold anything the page knows. Watching a tab turns on its
+  /// developer tools support, which adds Inspect Element to the page's context menu until the run
+  /// ends.
+  static let browserConsoleReadsLogs =
+    "Browser console reads what the pages of tabs it opened write to their console, and the "
+    + "errors they do not catch, including those of the dedicated workers a page starts. A page "
+    + "may log a token or personal data, and uncaught errors name the page's script addresses. "
+    + "Messages from before the watch started are not reported. While a tab is watched, its "
+    + "context menu offers Inspect Element."
+
+  /// What a review that asks for browser network control says. A held request carries the user's
+  /// signed-in session, so a program that changes one acts as the user toward that site. A mock
+  /// shows the page something the site never sent. The program can also turn the page's cache off.
+  /// Control turns on the tab's developer tools support, which adds Inspect Element to the page's
+  /// context menu until the run ends.
+  static let browserNetworkControlChangesRequests =
+    "Browser network control can hold, change, answer with a made-up response, or fail what the "
+    + "pages of tabs it opened send and receive, signed in as you. It can turn off those pages' "
+    + "cache. A request nobody answers continues unchanged after 30 seconds. Everything ends with "
+    + "the run. While a tab is controlled, its context menu offers Inspect Element."
+
+  /// What a review that asks for browser debug says. A pause freezes the page. Evaluation in a paused
+  /// frame runs the program's code in the page, signed in as the user, so it needs browser script as
+  /// well. A profile and matched CSS rules are read from the page. Evaluation with a user gesture
+  /// needs browser input as well. The run's end rebuilds the tab, which cuts what the code started.
+  static let browserDebugPausesPages =
+    "Browser debug can pause the pages of tabs it opened, for up to 30 seconds each time, and read "
+    + "their call stacks. With browser script as well, it can run code in a paused frame as the "
+    + "page, signed in as you, and read what that code returns. A gesture for that code needs "
+    + "browser input as well. The effects of that code in the page are cut when the run ends, "
+    + "because the tab is rebuilt. It can profile a page for up to 5 seconds and read the CSS "
+    + "rules that match an element. A pause ends at 30 seconds, when you press Resume or Stop in "
+    + "the pane, and when the run ends. Heap snapshots are not available. While a tab is debugged, "
+    + "its context menu offers Inspect Element."
+
+  /// What a review that asks for browser inspector raw says. Raw reads the DOM, the style sheets,
+  /// and the main origin's storage of the tabs the program opened, and the events they raise, which
+  /// include console messages and network events with their headers. Running page code and editing
+  /// the page need browser script as well, and page code can do more than the table's refused
+  /// commands do. Raw never pauses, intercepts, sets a breakpoint, or captures.
+  static let browserInspectorRawGrantsAdmittedPowers =
+    "Browser inspector raw reads the DOM, the style sheets, and the storage of the site's own "
+    + "origin in tabs it opened, and the events those pages raise, which include their console "
+    + "messages and their network events with headers. A result can reveal tokens or personal "
+    + "data. With browser script as well, it runs page code as you and edits the page. Page code "
+    + "can write that site's storage and cookies, send requests signed in as you, and navigate "
+    + "the page, and what it wrote or sent stays after the run. Raw does not pause a page, hold "
+    + "or change a request, set a breakpoint, or capture the page, and it uses none of the powers "
+    + "that browser cookies, input, or capture grant. The session ends with the run. While a tab is "
+    + "inspected, its context menu offers Inspect Element."
 
   /// What a review that asks for browser cookies says. A session cookie works outside uniterm, so a
   /// program that reads one can sign in as the user elsewhere. The origins reached are the ones the
@@ -259,10 +355,11 @@ enum ControllerReviewText {
     + "if you made them. A click moves keyboard focus to the tab. The page sees real input from "
     + "you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
     + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
-    + "form field is entered as if you typed it. A click it makes counts as yours for the "
-    + "browser's own checks, so a click on a download link saves the file with no question, and a "
-    + "click on a link to another app hands the link on as yours would. It sends no window or menu "
-    + "key."
+    + "form field is entered as if you typed it. Held with browser script, it also runs script "
+    + "that the page treats as started by your own click or key press. A click it makes counts "
+    + "as yours for the browser's own checks, so a click on a download link saves the file with "
+    + "no question, and a click on a link to another app hands the link on as yours would. It "
+    + "sends no window or menu key."
 
   /// What a review that asks to read paths says about the choices. A run allowed once reads
   /// nothing, since each read would need its own question.

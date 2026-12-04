@@ -165,8 +165,12 @@ further permission it needs.
   answers with a tab's address and title and needs `browser-read`.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
   permission whose data it shows: `browser-read` for navigation, redirect, process-loss, and frame events,
-  `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished, and
-  `browser-cookies` for cookies-finished. A reader never sees a kind its program's permissions hide.
+  `browser-script` for dialog, frame, and script-finished events, `pane-capture` for capture-finished,
+  `browser-cookies` for cookies-finished, `browser-network-read` for resource-loaded, network-request,
+  network-response, network-finished, network-watch, and body-finished, `browser-console` for console-message,
+  uncaught-exception, and console-watch, `browser-debug` for debugger-paused, debugger-resumed, and debugger, and
+  `browser-network-control` for network-intercepted and network-control. A reader never sees a kind its program's
+  permissions hide.
 - **Results.** A command that finishes later answers at once with a handle, and its result is read under the handle
   with `read-result` in chunks of at most 48 KiB. A tab holds 16 handles at once, pending or done, and the next is
   refused with `busy`. One result is at most 16 MiB, and one program's results together at most 32 MiB. A result over a
@@ -208,7 +212,12 @@ the set only once its command works.
 
 - `run-script` runs JavaScript as the body of an async function and answers with a handle. The source is at most 16 KiB.
   Named `arguments` bind as variables. `frame` names a frame from `list-frames`. `world` is `isolated`, the default, or
-  `page`. A script can read and change anything the page shows, signed in as the user.
+  `page`. A script can read and change anything the page shows, signed in as the user. The page sees no user
+  activation from it. Where uniterm cannot guarantee that, `run-script` also needs `browser-input`.
+  A page-world run keeps its outcome in a closure on the page's `window` until uniterm reads it. The page can see that
+  the closure exists by its random name. It cannot read the outcome or replace it, and an isolated-world run is out of
+  the page's reach. A page that patched a JavaScript builtin before the run started can still watch the script as it
+  runs, as it could under WebKit's own call. An exception's `line` is always 0, as WebKit reports it.
 - `(browser/await-result reader handle deadline)` waits for the `script-finished` event, reads every chunk, and returns
   the value. The text is read as one form and never evaluated. A script that threw raises `:script` with the error.
   The helper discards the handle on every way out.
@@ -284,8 +293,9 @@ run ends, or the grant is revoked. There is no helper. Use `send-command`.
 
 ### Input
 
-The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and
-sound, which pages allow only after a user's act, are open to it.
+The page sees real input, as if the user made it. Pop-ups, clipboard writes, fullscreen, and sound, which pages allow
+only after a user's act, are open to it. Input is the only way to give a page user activation. A script that
+`run-script` runs carries none, so a page's `window.open` from it is blocked as it is from the page's own script.
 
 | Command     | Needs           | Helper                                              | Answers       |
 | ----------- | --------------- | --------------------------------------------------- | ------------- |
@@ -316,3 +326,256 @@ sound, which pages allow only after a user's act, are open to it.
   to another pane of the same window.
 - A click counts as the user's click for the browser's own gates. A link to another app and a download it starts go
   through as they do for the user.
+
+## Browser Direct Methods
+
+These are `send-command` commands to a browser tab that the program opened, and the `uniterm/browser` helpers for them.
+Each one names its own capability. `(browser/capabilities)` lists the capability when this build can run it. A command
+whose capability is missing is refused with `unsupported`, and the message names the capability.
+
+| Command                | Helper                                               | Capability               | Needs                                |
+| ---------------------- | ---------------------------------------------------- | ------------------------ | ------------------------------------ |
+| `watch-resource-loads` | `(browser/watch-resource-loads tab &opt on)`         | `browser/resource-loads` | `browser-network-read`               |
+| `watch-console`        | `(browser/watch-console tab &opt on)`                | `browser/console`        | `browser-console`                    |
+| `watch-network`        | `(browser/watch-network tab &opt on)`                | `browser/network-read`   | `browser-network-read`               |
+| `get-response-body`    | `(browser/get-response-body tab request)`            | `browser/network-read`   | `browser-network-read`               |
+| `add-interception`     | `(browser/add-interception tab url &named :stage :regex :case-sensitive)` | `browser/network-control` | `browser-network-control` |
+| `remove-interception`  | `(browser/remove-interception tab rule)`             | `browser/network-control` | `browser-network-control`            |
+| `continue-request`     | `(browser/continue-request tab intercept &named :url :method :post-data :set-headers :remove-headers)` | `browser/network-control` | `browser-network-control` |
+| `mock-response`        | `(browser/mock-response tab intercept status &named :status-text :mime :headers :body :base64)` | `browser/network-control` | `browser-network-control` |
+| `fail-request`         | `(browser/fail-request tab intercept &named :error)` | `browser/network-control` | `browser-network-control`            |
+| `set-cache-disabled`   | `(browser/set-cache-disabled tab &opt disabled)`     | `browser/network-control` | `browser-network-control`            |
+| `set-network-throttle` | `(browser/set-network-throttle tab &named :latency-ms ...)` | `browser/network-throttle` | `browser-network-control`    |
+| `watch-debugger`       | `(browser/watch-debugger tab &opt on)`               | `browser/debugger`       | `browser-debug`                      |
+| `set-breakpoint`       | `(browser/set-breakpoint tab line &named :url :url-regex :column)` | `browser/debugger` | `browser-debug`              |
+| `remove-breakpoint`    | `(browser/remove-breakpoint tab breakpoint)`         | `browser/debugger`       | `browser-debug`                      |
+| `pause`                | `(browser/pause tab)`                                | `browser/debugger`       | `browser-debug`                      |
+| `resume`               | `(browser/resume tab)`                               | `browser/debugger`       | `browser-debug`                      |
+| `step`                 | `(browser/step tab kind)`                            | `browser/debugger`       | `browser-debug`                      |
+| `set-pause-on-exceptions` | `(browser/set-pause-on-exceptions tab state)`     | `browser/debugger`       | `browser-debug`                      |
+| `evaluate-on-frame`    | `(browser/evaluate-on-frame tab frame expression &named :gesture)` | `browser/debugger` | `browser-debug` and `browser-script`, and `browser-input` with `:gesture` |
+| `get-matched-styles`   | `(browser/get-matched-styles tab selector)`          | `browser/css-rules`      | `browser-debug`                      |
+| `start-profile`        | `(browser/start-profile tab duration-ms)`            | `browser/profiler`       | `browser-debug`                      |
+| `stop-profile`         | `(browser/stop-profile tab)`                         | `browser/profiler`       | `browser-debug`                      |
+| `take-heap-snapshot`   | `(browser/take-heap-snapshot tab)`                   | `browser/heap-snapshot`  | `browser-debug`                      |
+| `watch-raw`            | `(browser/watch-raw tab &opt on)`                    | `browser/raw-inspector`  | `browser-inspector-raw`              |
+| `raw-subscribe`        | `(browser/raw-subscribe tab events)`                 | `browser/raw-inspector`  | `browser-inspector-raw`              |
+| `send-raw`             | `(browser/send-raw tab method &named :params :worker)` | `browser/raw-inspector` | `browser-inspector-raw`              |
+| `next-raw-events`      | `(browser/next-raw-events tab &named :cursor :generation :timeout-ms)` | `browser/raw-inspector` | `browser-inspector-raw` |
+| `run-gesture-script`   | `(browser/run-gesture-script tab src &named :world)` | `browser/gesture-script` | `browser-script` and `browser-input` |
+| `set-device-scale`     | `(browser/set-device-scale tab scale)`               | `browser/device-scale`   | `browser-emulation`                  |
+| `set-timezone`         | `(browser/set-timezone tab zone)`                    | `browser/timezone`       | `browser-emulation`                  |
+
+- `watch-resource-loads` starts the report of the tab's resource loads. Loads are not watched until it runs, so the
+  tab's navigation events are never crowded out. Each load that completes is one `resource-loaded` event with `url` and
+  `truncated`, `method`, `type`, `status`, `mime`, `cached`, `error`, `main`, and `frame`. The `frame` is the ID that
+  `list-frames` gives. It is absent for a load of a document, since that document is not announced yet, and when the
+  frame is not on the list. The `type` is one of `document`, `script`, `stylesheet`, `image`, `font`, `media`, `data`,
+  and `other`. An event has no header and no body.
+  Read the events with `(browser/events)` or `(browser/each-event)`. A caller needs `browser-network-read` to see them.
+  The tab's 256-event buffer holds them, so a flood drops the oldest events and counts them in `dropped`. A watched tab
+  also shares the run's 512 KiB event budget with the run's other tabs, so one tab's loads can evict another tab's
+  events. A page the tab opens is never watched.
+- `watch-console` starts the report of the tab's console. It opens a hidden Web Inspector on the tab and turns on its
+  developer tools support, so the page's context menu offers Inspect Element until the watch ends. It answers at once
+  with `watching`. A `console-watch` event with `state` `ready` follows when the connection is up. Messages from
+  before that are not reported. A `console-message` event carries `level`, `source`, `type`, `text`, `truncated`,
+  `url`, `line`, `column`, `args`, and `worker`. An `uncaught-exception` event is an error the page did not catch,
+  including an unhandled promise rejection, with the same fields and up to 4 `frames`. The `text` is cut to 1024
+  bytes, and `bytes` then holds its full size. A report past 16 KiB arrives with `oversized` and no text. At most 8
+  `args` come as text of at most 256 bytes each, and an object shows as its description, never as a handle. Messages
+  whose source is the network are not reported, since a load's address belongs to `browser-network-read`. A dedicated
+  worker that the page starts after the watch began is reported with its `worker` ID. A shared worker, a service
+  worker, and a worker that was running before the watch report nothing. A repeat of the previous message is counted
+  as lost, not reported. What the page logs past a burst of 256 events, or a steady 200 a second, is counted. A
+  `console-watch` event with `state` `lost` carries the `reason`, the `count`, and the `total` since the watch
+  started. WebKit itself may deliver fewer lines than a page logs in a tight loop, and no count covers those. The
+  tab's 256-event buffer also drops its oldest events and counts them in `dropped`. A `console-watch` event with
+  `state` `stopped` and a `reason` ends the watch. The reasons are `user-inspector`, when the user opens Web Inspector
+  on the tab, `frontend-gone`, `invalid-message`, when a page logs a value the adapter does not know,
+  `revalidation-failed`, `connect-failed`, and `cleanup-failed`. A stopped watch starts again only by another
+  `watch-console`. A program watches at most 4 tabs at once and is refused with `busy` past that. The run's end, a
+  revoked grant, the tab leaving the controller, and the tab closing end the watch. A page whose log line has a shape
+  the adapter does not know can end its own watch, so a script that needs every line should watch for `stopped`.
+- `watch-network` starts the report of the tab's network. It shares the tab's hidden Web Inspector with
+  `watch-console`, turns on the page's developer tools support, and so offers Inspect Element until the last watch on
+  the tab ends. It answers at once with `watching`. A `network-watch` event with `state` `ready` follows. Loads from
+  before that are not reported. Each request is a `network-request` event, each response a `network-response` event,
+  and each end or failure a `network-finished` event. All carry `request`, an opaque reference to the request that
+  `get-response-body` takes. A request event carries `url`, `method`, `type`, `frame`, `headers`, `header-count`,
+  `post-bytes`, and, for a redirect hop, `redirect-status` and `redirect-location`. A request body is reported as its
+  size only. A response event carries `status`, `status-text`, `mime`, `source`, and `headers`. A finished event
+  carries `size`, `size-known`, and `failed`, with `error` and `canceled` for a failure. A load WebKit answers from its
+  memory cache is one finished event with `cached` and its `size`. `headers` is a list of `[name value]` pairs cut to
+  32 pairs, 64-byte names, 512-byte values, and 4 KiB together, with `header-count` beside and `headers-truncated` when
+  anything was cut. They include cookies and authorization. A request a dedicated worker makes arrives as a page
+  request. A request of a main document that a cross-site navigation starts is lost before the new page commits, so
+  its response and end may arrive with no request. WebSockets are not reported. A `network-watch` event with `state`
+  `lost` carries the `reason`, `count`, and `total`, and one with `state` `stopped` and a `reason` ends the watch, for
+  the same reasons as the console. A program holds a hidden inspector on at most 4 tabs, for the console or the
+  network or both, and is refused with `busy` past that. The tab's 256-event buffer drops its oldest events and counts
+  them in `dropped`. A caller needs `browser-network-read` to see these events, and a caller that loses it reads none.
+- `get-response-body` reads the body of a finished request by its `request` reference and answers at once with a
+  `handle`. Read it with `read-result` in chunks of at most 48 KiB and free it with `discard-result`. A
+  `body-finished` event names the `handle`, the `size`, whether it is `text`, and on failure a `reason`. The body is
+  decoded, so a gzip response is read as its content. A body may be 2 MiB, and 8 MiB when it is a binary response to
+  a `fetch` or an XHR. WebKit returns a script, a stylesheet, a document, or an image as text whatever its declared
+  type, so only a fetch or an XHR may take the larger limit. The text limit is lower because WebKit relays a body
+  through the app whole, and a body of control characters costs six times its size in the app's memory, which
+  measured 185 MB at 8 MiB. A size of zero is never known, and neither is one WebKit reports for a response its cache
+  answered, so those are refused with `size-unknown`.
+  A body past its limit, a body whose size is not known,
+  a response that has not finished, and a reference from another run, another page, another watch, or an evicted
+  request are refused with an error that names the reason, and nothing is fetched. A request whose own load a
+  cross-site navigation tore has no size to trust, so it is refused with `size-unknown`. A body WebKit no longer holds
+  fails the handle with `expired`, and the request is never made again. A tab reads one body at a time, and is
+  refused with `busy` while one runs. The run's 32 MiB of results counts a body twice while it is in flight, so a
+  body that does not fit is refused with `busy`. The frontend keeps a body for 30 seconds, and the transfer fails
+  with `timed-out` when a chunk does not arrive. The size comes from the bytes WebKit received for an unencoded
+  response, and from the larger of its own counts for an encoded one, so a size may run over and never under.
+- `add-interception` adds a rule and answers at once with its `rule` reference. A rule holds the requests of the tab
+  whose whole address is the `url`, or with `regex` whose address matches the expression anywhere. A rule at the
+  `request` stage, the default, holds a request before it is sent. A rule at the `response` stage holds it after the
+  server answered. A held request is one `network-intercepted` event with `intercept`, `stage`, `rule`, `url`,
+  `truncated`, and `method` and `post-bytes` or `status`, `status-text`, and `mime`. It carries no header and no body.
+  A rule applies once a `network-control` event with `state` `rule-ready` and its `rule` arrives, so wait for that
+  before the page action that should be held. A request sent sooner may pass. After a cross-site navigation swaps the
+  page target, requests also pass unheld until a `network-control` event with `state` `reapplied` arrives. A rule
+  WebKit or the frontend refuses arrives as `rule-failed` with a `reason` and is gone. A pattern the frontend cannot
+  compile is `bad-pattern`. A removal WebKit refuses is `rule-failed` too, and the rule stays until the run ends,
+  when a reset removes it again. The bridge matches rules in the frontend's JavaScript. It does not match an address
+  over 2048 characters, so that request is not held and continues. A pathological regular expression can still stall
+  the frontend's thread, which also runs the answers and the 40-second fallback, so a held request stays held until
+  it recovers. WebKit matches regular-expression rules in the page's own process as well. A program holds 32 rules, patterns of 2048 bytes, and 64 held
+  requests at once. A request past 64 continues at once and counts in a `lost` event with the reason
+  `intercept-overflow`, and a burst past 128 reports with `intercept-rate`. Control opens the same hidden inspector as
+  the watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A `network-control` event
+  reports `ready`, `rule-ready`, `rule-failed`, `lost`, `expired`, `answer-failed`, `cache-ready`, `cache-failed`, `reapplied`, and
+  `stopped` with a `reason`, such as `user-inspector` or `view-replaced`. A caller needs `browser-network-control` to
+  see the events and the commands.
+- `continue-request`, `mock-response`, and `fail-request` answer a held request by its `intercept` reference and
+  return `answered` at once. What WebKit says later arrives as `answer-failed`. `continue-request` with no other
+  argument lets the request go. At the request stage `:url`, `:method`, `:post-data`, `:set-headers` as `[name value]`
+  pairs, and `:remove-headers` change it, applied on top of its own headers, at most 16 edits. A response cannot be
+  edited, only replaced by `mock-response`. A mock sends `status` 100 to 599, `status-text`, `mime`, up to 16
+  `headers`, and a `body` of text or `base64`, each at most 16 KiB decoded. `fail-request` takes `general`,
+  `access-control`, `cancellation`, or `timeout`, and works at the request stage only. A request nobody answers within
+  30 seconds continues unmodified and an `expired` event names it. A late answer, an answer twice, a reference from
+  another run or page or control, and one after the view was replaced are refused with `not-found`.
+- `set-cache-disabled` turns the page's cache off with true, on with false, and gives it back to the inspector's own
+  setting with no argument. The hidden inspector keeps storage of its own, in memory, so the user's Disable Caches
+  choice, Local Overrides, and stored breakpoints in Web Inspector never reach a controller's tab, and nothing the
+  hidden inspector saves reaches the user's. The cache setting lives only while the hidden inspector is connected, so
+  when the last watch or control on a tab ends the page caches as usual. The bridge also keeps breakpoints inactive
+  while it runs, except while a controller debugs the tab, so a `debugger` statement in a page does not pause it or
+  bring a window up, and a reset gives the frontend's own setting back.
+- Everything control holds ends with the run, a revoked grant, the tab leaving the controller, a replaced view, the
+  tab closing, or the user opening Web Inspector. Rules go, held requests continue unmodified, and the cache returns.
+  No request is replayed.
+- `set-network-throttle` is refused with `unsupported`, naming `browser/network-throttle`. This WebKit's inspector
+  protocol has no command that slows the network.
+- `watch-debugger` starts controller debugging of the tab, or with false stops it and resumes the page. It opens the same
+  hidden inspector as the watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A
+  `debugger` event with `state` `ready` says breakpoints and pauses work. The frontend consumes every pause, so a
+  page's own `debugger` statement never pauses it and never brings a window up. A pause the page caused is resumed at
+  once and counted in a `foreign-pauses` event. A tab that has a pop-up, or is one, is refused with `shared-page-group`,
+  since a pause measured here stopped a pop-up's timers and a pop-up belongs to no controller. A pop-up that appears
+  while the tab is debugged ends debugging the way a recovery does.
+- `set-breakpoint` sets a breakpoint at a `line` of a script, by its whole `:url` or by a `:url-regex` its address
+  matches, and answers at once with a `breakpoint` reference. A regular expression runs in the page's process, so a
+  backtracking one can stall the page. A program holds 32 breakpoints and patterns of 2048 bytes. A `debugger` event
+  with `state` `breakpoint-resolved` says WebKit found the line, and `breakpoint-failed` says it did not. A breakpoint
+  has no condition and no action, since both would run page code. A pause is one `debugger-paused` event with
+  `episode`, `reason`, `breakpoint` when one of the program's own caused it, `frames`, and `frames-cut`. A frame is
+  `index`, `function`, `url`, `line`, and `column`, and at most 16 are kept. The frame's `index` names it for
+  `evaluate-on-frame` for as long as the page stays in that pause.
+- A pause lasts at most 30 seconds from the first pause of an episode. A step keeps the episode and its deadline. A
+  resume ends it, and a later pause starts a new one. At the deadline the host resumes the page and removes the
+  breakpoints, a `debugger` event with `state` `deadline` and `recovered` says so, and debugging stays off. Every
+  debugger command is refused with `not-found` and `recovered` until `watch-debugger` starts it again. So a recurring
+  breakpoint cannot pause the page a second time. The pane shows a card over a paused page with Resume and Stop.
+  Resume does what the deadline does. Stop ends every inspector feature of the tab, console and network too, with the
+  stop reason `user-stopped`. A paused tab in the background shows a marker in the tab bar. The timer and the pane
+  never wait on the program, so they work while it reads no event and while an evaluation is unanswered. If the
+  frontend cannot confirm a resume, debugging ends with `cleanup-failed`, and the pane says so and offers Reload. The
+  tab is never reloaded on its own.
+  A step sends no resume. One that leaves the outermost frame pauses at the next statement the page runs, and when the
+  page runs none it settles after 2 seconds as a `debugger-resumed` event, which ends the episode. The
+  user's own navigation, by address, Reload, Back, or Forward, resumes a paused page first and clears the stopped card.
+- `evaluate-on-frame` runs `expression` in a frame of the current pause, signed in as the user, and answers with a
+  handle. It runs page code, so it needs `browser-script` as well as `browser-debug`, and a call without it is refused
+  as `permission-missing`. The tab counts as scripted, so the run's end rebuilds it and cuts what the code started. The
+  result is read with `await-debug-result` after a `debugger` event with `state` `result` names it. It is JSON of a `kind` and a `value`: a string up to 4096 characters, a number, a boolean, `undefined`, or `null`, a
+  `string-too-long` with its `size`, an `object` whose `value` names its type, or an `error`. No object of the page's
+  ever leaves it. `:gesture true` makes the page see user activation and needs `browser-input` as well. Without it no
+  activation was measured on this build. An expression that never returns leaves the page unable to resume, and the
+  debugger ends with `cleanup-failed`.
+- `get-matched-styles` answers with a handle for the CSS rules that match the first element a selector finds, at most
+  32 rules with 24 properties each, with their selector, origin, address, and `!important`. A reply the size of a whole
+  page is cut in the frontend, and WebKit has relayed it through the app before the cut.
+- `start-profile` profiles the page for at most 5,000 ms and answers with a handle. The frontend keeps a compact copy of
+  frames and samples, refuses one past 8 MiB with `too-large`, and sends it in chunks. The relay is not bounded.
+  WebKit sends the whole profile through the app before the frontend can measure it, and no option limits a profile's
+  depth or samples. On this debug build a busy page of 1.5 seconds gave 22 KB. A page that recurses 8,000 deep gave a
+  message of 39 MB for 1.5 seconds, which the frontend refused as `too-large`, with a 130 MB peak in the app and the
+  main actor stalled for 67 ms. At the 5 second cap that page delivered nothing in 23 seconds. `stop-profile` ends a
+  profile early. A page being recorded in a user's timeline refuses with `busy`.
+- `take-heap-snapshot` is refused with `unsupported`, naming `browser/heap-snapshot`. A snapshot has no size parameter,
+  so there is no bound to check before WebKit sends it. On this build a snapshot of a small page was 185 KB, and a
+  real page is far larger.
+- `watch-raw` starts raw protocol access to the tab, or with false ends it. It opens the same hidden inspector as the
+  watches, counts against the same 4 tabs, and offers Inspect Element until it ends. A raw record with `state`
+  `ready`, read with `next-raw-events`, says calls work. `browser-inspector-raw` reads the DOM, the style sheets, and
+  the main origin's storage of tabs the program opened, and the events they raise, which include console messages and
+  network events with their headers. A command that runs page code or edits the page needs `browser-script` as well,
+  and is refused with `permission-missing` without it. Page code runs as the user and can write that origin's storage
+  and cookies, send requests, and navigate, and what it wrote or sent stays after the run. Raw does not pause a page,
+  hold or change a request, set a breakpoint, or capture, and it grants nothing that cookies, input, or capture grant.
+- `send-raw` sends one protocol command of uniterm's admitted table and answers at once with a handle, since a call may
+  change the page. The reply is JSON, read with `await-raw-result`. A record of kind `result` in the raw ring names the
+  handle. The table names every command the frontend registers for the page, and a command it does not name is refused
+  before anything is sent. A refusal names its class: `frontend-owned` for a domain switch or a target route,
+  `typed-route` for what a typed command already owns, `unbounded-bulk`, `shared-scope` for cookies and storage
+  writes, `no-reset` for inspector state uniterm cannot take back, `user-visible`, `navigation-or-capture` (which
+  includes the canvas and layer image reads), `unmeasured`, and `unknown`. A call that creates objects uses the object
+  group `uniterm-raw` whatever it sends, and ending raw releases the group. `includeCommandLineAPI` and `saveResult`
+  are refused. `emulateUserGesture` needs `browser-input` as well. A `contextId` or object id, including one in the
+  `arguments` of `callFunctionOn`, must name a page-world context of the tab's main origin, so uniterm's own content
+  worlds are out of reach, and a format the frontend does not know is refused. An object id or style sheet id must be
+  one a raw reply or event handed out, or the call is refused as `not-issued`, so ids that the frontend or the typed
+  debugger hold are out of reach. A `frameId` must be a frame of the main origin, and `Page.getResourceTree` and
+  `CSS.getAllStyleSheets` leave other origins' frames and sheets out of their replies. Storage commands
+  need the main frame's origin, and `IndexedDB.requestData` takes at most 100 results a page. `:worker` names a live
+  dedicated worker the bridge tracks, for the `Runtime` commands only. `DOM.getDocument` answers from the document the
+  frontend holds, since WebKit's own answer would cancel every node id the frontend and the program hold. A call that
+  runs code or changes the page makes the tab count as scripted, so it is rebuilt when the run ends. Four calls run at
+  once, and a fifth is refused with `busy`.
+- A raw reply is checked after WebKit has relayed it whole through the app, so the limits bound what is kept and
+  forwarded and not the relay. A reply up to 16 KiB is read inline. A larger one waits in the frontend and the host
+  pulls it in chunks, up to 8 MiB. A reply past 8 MiB, or past the frontend's parse limit of 32 Mi characters, is
+  refused with `too-large` and its size. A reply that fails the host's check, such as a value nested past 32 levels,
+  fails its own call with `invalid-reply`, and the session goes on. A typed body or profile read takes the transfer
+  slot from a raw result that waits for it, and that raw call fails as `preempted`. A raw result counts toward the
+  run's 32 MiB.
+- `raw-subscribe` replaces the raw subscriptions with up to 32 event names. A name may not be a target or worker
+  wrapper, an inspector or tracking event, or an interception event, and raw cannot turn a domain on, so only the
+  frontend's own domains raise events. `next-raw-events` reads the raw ring, which holds 1,024 records or 1 MiB for the
+  tab's session, with at most 16 KiB each and 8 MiB for the run. An event past 16 KiB, one the lane's rate dropped, and
+  an evicted one are counted by reason in `dropped` and never stored. Raw events never enter the typed event buffer.
+  A read fits the script reply limit and leaves what does not fit behind the cursor. One read waits per tab, and a
+  waiting read checks `browser-inspector-raw` and its session again when it completes. Ending raw, the run, a revoked
+  grant, a replaced view, the tab closing, or the user's inspector discards the ring.
+- `run-gesture-script` runs the source in the main frame as the user's own click would start it, so the page sees user
+  activation. The source is the body of a synchronous function. It does not await a promise. Its answer is read with
+  `await-result`, as run-script's is. It needs `browser-input` as well as `browser-script`, since it grants what input
+  grants. A caller that holds only one of them is refused with `permission-missing`.
+- `set-device-scale` sets the device scale a tab reports, from 0.5 to 4. A scale of 0 clears it. It reaches the one tab.
+  A pop-up the page opens keeps the native scale. It survives navigation and a rebuild of the tab's view.
+- `set-timezone` is refused in this build. The process-pool route failed its smoke test, since a pop-up inherits its
+  opener's zone, and a tab that exists cannot take a pool without being recreated. The per-target protocol route was not
+  tried.
+- Nothing set by these commands reaches the saved layout. Each ends with the run, a revoked grant, or the tab leaving
+  the controller.
+- `run-script` gives the page no user activation, so it adds no power that input grants. Where the compatibility record
+  does not cover the running WebKit, uniterm cannot run a script without activation. There `run-script` also needs
+  `browser-input`, and a caller without it is refused with `permission-missing` and an error that names browser input.

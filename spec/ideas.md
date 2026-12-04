@@ -561,3 +561,4 @@ still show a button that runs that command.
 
 Still open: whether the action covers one window or every window, and whether it reaches background tabs of the
 terminal applet. Also open: the order the programs start in, and what happens when one fails to start.
+

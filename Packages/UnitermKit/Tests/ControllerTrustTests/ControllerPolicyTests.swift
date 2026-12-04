@@ -621,9 +621,11 @@ final class ControllerPolicyTests: XCTestCase {
   /// Catches a new power lost in the file, covered by another power, or one that covers another.
   /// ADR-09 keeps each of browser script, browser input, browser cookies, and pane capture its
   /// own power, and an approval stored before they existed holds none of them.
-  func testTheFourNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
+  func testTheNewPowersRoundTripAndEachIsCoveredOnlyByItself() throws {
     let powers: [ControllerPermission] = [
-      .browserScript, .browserInput, .browserCookies, .paneCapture,
+      .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
+      .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+      .browserInspectorRaw,
     ]
     let policies = [Self.policy(Set(powers))]
     let bytes = ControllerPolicyFile.encode(policies)
@@ -631,7 +633,11 @@ final class ControllerPolicyTests: XCTestCase {
 
     XCTAssertEqual(try ControllerPolicyFile.decode(bytes), policies)
 
-    for name in ["browser-script", "browser-input", "browser-cookies", "pane-capture"] {
+    for name in [
+      "browser-script", "browser-input", "browser-cookies", "pane-capture",
+      "browser-network-read", "browser-emulation", "browser-console", "browser-network-control",
+      "browser-debug", "browser-inspector-raw",
+    ] {
       XCTAssertTrue(text.contains("\"\(name)\""), name)
     }
 
@@ -671,7 +677,7 @@ final class ControllerPolicyTests: XCTestCase {
   /// and what a page may do after it. Browser navigation names page settings, pane capture names
   /// PDF output and find in page, and browser cookies names reading and writing session cookies,
   /// since this build grants them.
-  /// Each later part joins its kind's text, with an edition bump, in the milestone that builds it.
+  /// A part joins its kind's text, with an edition bump, once a build grants it.
   func testTheDisplayTextNamesOnlyWhatABuildGrants() {
     let read = ControllerPermission.browserRead.displayText.lowercased()
 
@@ -688,6 +694,42 @@ final class ControllerPolicyTests: XCTestCase {
       "links to other apps",
     ] {
       XCTAssertTrue(input.contains(word), input)
+    }
+
+    XCTAssertTrue(input.contains("browser script"), input)
+    XCTAssertTrue(input.contains("click or key press"), input)
+
+    let network = ControllerPermission.browserNetworkRead.displayText.lowercased()
+
+    XCTAssertFalse(network.contains("grants nothing"), network)
+
+    for word in [
+      "request", "address", "method", "headers", "cookies", "authorization", "body", "8 mib",
+      "token",
+    ] {
+      XCTAssertTrue(network.contains(word), network)
+    }
+
+    let emulation = ControllerPermission.browserEmulation.displayText.lowercased()
+
+    XCTAssertFalse(emulation.contains("grants nothing"), emulation)
+    XCTAssertTrue(emulation.contains("device scale"), emulation)
+    XCTAssertFalse(emulation.contains("timezone"), "timezone is off, so the text omits it")
+
+    let console = ControllerPermission.browserConsole.displayText.lowercased()
+
+    XCTAssertFalse(console.contains("grants nothing"), console)
+
+    for word in ["console messages", "uncaught errors", "dedicated workers", "token"] {
+      XCTAssertTrue(console.contains(word), console)
+    }
+
+    let control = ControllerPermission.browserNetworkControl.displayText.lowercased()
+
+    XCTAssertFalse(control.contains("grants nothing"), control)
+
+    for word in ["hold, change", "made-up response", "fail", "signed in as you", "cache"] {
+      XCTAssertTrue(control.contains(word), control)
     }
 
     let cookies = ControllerPermission.browserCookies.displayText.lowercased()
@@ -728,7 +770,7 @@ final class ControllerPolicyTests: XCTestCase {
       ControllerPermission(.browserRead, edition: 0),
       ControllerPermission(.paneCapture, edition: 1),
       ControllerPermission(.browserCookies, edition: 0),
-      ControllerPermission(.browserInput, edition: 0),
+      ControllerPermission(.browserInput, edition: 1),
     ]
     let decoded = try ControllerPolicyFile.decode(
       ControllerPolicyFile.encode([Self.policy(stored)]))
@@ -737,7 +779,8 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(ControllerPermission.browserRead.edition, 1, "page events grew it")
     XCTAssertEqual(ControllerPermission.paneCapture.edition, 2, "PDF output and find grew it")
     XCTAssertEqual(ControllerPermission.browserCookies.edition, 1, "its commands grew it")
-    XCTAssertEqual(ControllerPermission.browserInput.edition, 1, "its commands grew it")
+    XCTAssertEqual(
+      ControllerPermission.browserInput.edition, 2, "script run with activation grew it")
     XCTAssertEqual(
       Set(
         decoded[0].uncovered([

@@ -44,6 +44,50 @@ final class ScriptLintTests: XCTestCase {
 
   // MARK: Powers
 
+  /// Catches a declared direct-method power reported unused while its helper is called. A helper is
+  /// a sent command, so each kind counts as used by it, and a file that sends none still reports
+  /// the kind.
+  func testTheDirectMethodKindsAreUsedByTheirHelpers() {
+    let helpers = [
+      ("browser-network-read", "(browser/watch-resource-loads t)"),
+      ("browser-network-read", "(browser/watch-network t)"),
+      ("browser-network-read", "(browser/get-response-body t \"r1\")"),
+      ("browser-emulation", "(browser/set-device-scale t 2)"),
+      ("browser-console", "(browser/watch-console t)"),
+      ("browser-network-control", "(browser/add-interception t \"http://x.test/\")"),
+      ("browser-network-control", "(browser/continue-request t \"i1\")"),
+      ("browser-network-control", "(browser/mock-response t \"i1\" 200)"),
+      ("browser-network-control", "(browser/fail-request t \"i1\")"),
+      ("browser-network-control", "(browser/set-cache-disabled t true)"),
+      ("browser-network-control", "(browser/set-network-throttle t)"),
+      ("browser-debug", "(browser/watch-debugger t)"),
+      ("browser-debug", "(browser/set-breakpoint t 3 :url \"http://x.test/a.js\")"),
+      ("browser-debug", "(browser/evaluate-on-frame t 0 \"1\")"),
+      ("browser-debug", "(browser/start-profile t 100)"),
+      ("browser-inspector-raw", "(browser/watch-raw t)"),
+      ("browser-inspector-raw", "(browser/send-raw t \"Runtime.evaluate\")"),
+      ("browser-inspector-raw", "(browser/next-raw-events t)"),
+      ("browser-input", "(browser/run-gesture-script t \"return 1\")"),
+    ]
+
+    for (kind, call) in helpers {
+      let source =
+        "(declare-permissions {:kind :pane-control} {:kind :\(kind)})\n"
+        + "(import uniterm/browser)\n\(call)\n"
+
+      XCTAssertFalse(
+        findings(source).contains { $0.kind == .unusedPower },
+        "\(kind): \(summary(findings(source)))"
+      )
+
+      let idle =
+        "(declare-permissions {:kind :pane-control} {:kind :\(kind)})\n(import uniterm)\n"
+        + "(uniterm/list-windows)\n"
+
+      XCTAssertTrue(findings(idle).contains { $0.kind == .unusedPower }, kind)
+    }
+  }
+
   /// Catches a call reported against the wrong power, a declared power reported unused while a
   /// call uses it, and a power the file never uses going unreported.
   func testLiteralCallsAreComparedWithTheDeclaration() {
@@ -397,6 +441,13 @@ final class ScriptLintTests: XCTestCase {
         source: declared
           + "(import uniterm/browser)\n(browser/click t 1 2)\n(browser/scroll t 1 2 :delta-y 3)\n"
           + "(browser/press-key t :enter)\n(browser/type-text t \"x\")\n",
+        kinds: [], fragments: []),
+      Case(
+        name: "the direct method helpers",
+        source: declared
+          + "(import uniterm/browser)\n(browser/watch-resource-loads t)\n"
+          + "(browser/run-gesture-script t \"return 1\" :world :page)\n"
+          + "(browser/set-device-scale t 2)\n(browser/set-timezone t \"Asia/Tokyo\")\n",
         kinds: [], fragments: []),
       Case(
         name: "a page helper, undeclared",

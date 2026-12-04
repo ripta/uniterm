@@ -22,6 +22,28 @@ public enum AppletCommandPermission: String, Sendable, Hashable, CaseIterable {
   /// Reading and writing a browser tab's cookies.
   case browserCookies = "browser-cookies"
 
+  /// Watching the loads a browser tab's page makes, without headers or bodies.
+  case browserNetworkRead = "browser-network-read"
+
+  /// Changing how a browser tab's page sees its screen, such as its device scale.
+  case browserEmulation = "browser-emulation"
+
+  /// Reading the console messages and uncaught exceptions of a browser tab's page, and of the
+  /// dedicated workers that page owns.
+  case browserConsole = "browser-console"
+
+  /// Holding, changing, mocking, and failing the requests of a browser tab's page, and turning its
+  /// cache off.
+  case browserNetworkControl = "browser-network-control"
+
+  /// Breakpoints, pauses, evaluation in a paused frame, profiles, and matched CSS rules of a browser
+  /// tab's page.
+  case browserDebug = "browser-debug"
+
+  /// Raw inspector protocol reads and events of a browser tab's page, within the admitted table.
+  /// A raw command that runs page code or changes the page needs browser script as well.
+  case browserInspectorRaw = "browser-inspector-raw"
+
   /// Capturing what a pane shows. The browser's PDF output and find in page need it too.
   case paneCapture = "pane-capture"
 }

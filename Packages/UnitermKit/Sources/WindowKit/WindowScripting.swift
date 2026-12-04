@@ -1081,6 +1081,12 @@ public final class WindowScripting: ScriptWindowAPI {
     case .browserInput: return .browserInput
     case .browserCookies: return .browserCookies
     case .paneCapture: return .paneCapture
+    case .browserNetworkRead: return .browserNetworkRead
+    case .browserEmulation: return .browserEmulation
+    case .browserConsole: return .browserConsole
+    case .browserNetworkControl: return .browserNetworkControl
+    case .browserDebug: return .browserDebug
+    case .browserInspectorRaw: return .browserInspectorRaw
     }
   }
 

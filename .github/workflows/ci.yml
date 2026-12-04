@@ -118,7 +118,9 @@ jobs:
     needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
-    timeout-minutes: 30
+    # The job needs about 31 minutes, build included, since the inspector bridge's real WebKit
+    # suites landed. A slow runner needs room past that.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

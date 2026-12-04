@@ -496,6 +496,9 @@ public final class ControlDispatcher {
       applet: applet, reply: reply, authority: entry.authority, answer: entry.reply,
       caller: caller)
 
+    let current = entry.caller
+
+    reply.currentPermissions = { current().permissions }
     reply.attach { [weak self] result in self?.finish(id, with: result) }
   }
 

@@ -418,8 +418,15 @@ final class BrowserRunEndTests: XCTestCase {
     let driver = ControllerDriver(harness)
     let (reference, _) = try await opened(driver, "/popup-source", titled: "Source")
 
-    try await script(
-      driver, "setTimeout(function () { window.open('/popup') }, 0); return 1", on: reference)
+    let opener = try driver.fields(
+      driver.send(
+        "run-gesture-script",
+        ["source": .string("window.open('/popup'); return 1"), "world": .string("page")],
+        on: reference, holding: driver.powers.union([.browserInput])))
+
+    guard case .string(let handle)? = opener["handle"] else { return XCTFail("no handle") }
+
+    _ = try await driver.outcome(of: handle, on: reference)
     await harness.host.until("the pop-up opens and loads") {
       harness.applet.tabCount == 3 && harness.applet.tabs.last?.pageTitle == "Popup"
         && harness.applet.tabs.last?.isLoading == false

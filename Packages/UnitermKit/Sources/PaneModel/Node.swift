@@ -37,9 +37,8 @@ public struct Split: Sendable, Equatable {
 }
 
 /// The controller that owns a group. It is a live connection, named by the ID its listener gave
-/// it, or a running exec driver, named by the ID its window gave that run. A connection's ID is
-/// never reused within a launch, and a driver's never within its window, which holds every group
-/// the driver owns. A saved layout never holds one.
+/// it, or a running exec driver, named by the ID the window set gave that run. Neither ID is ever
+/// reused within a launch, in any window. A saved layout never holds one.
 public struct GroupOwner: Sendable, Hashable, Comparable, CustomStringConvertible {
   public enum Kind: Int, Sendable, Hashable {
     case connection

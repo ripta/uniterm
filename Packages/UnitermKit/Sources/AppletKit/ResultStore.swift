@@ -105,6 +105,9 @@ public final class ResultStore {
     let tab: AppletTabID
     let kind: AppletCallerKind
     var phase: Phase
+
+    /// What a pending slot holds back from its grant's run budget while its work runs.
+    var reserved = 0
   }
 
   public let limits: ResultLimits
@@ -150,17 +153,26 @@ public final class ResultStore {
 
   func heldBytes(of owner: AppletCaller) -> Int {
     slots.values.reduce(0) { total, slot in
-      guard slot.owner == owner, case .ready(let data) = slot.phase else { return total }
+      guard slot.owner == owner else { return total }
 
-      return total + data.count
+      switch slot.phase {
+      case .ready(let data): return total + data.count
+      case .pending: return total + slot.reserved
+      case .failed: return total
+      }
     }
   }
 
   /// Makes a slot for work that will finish later. Refused with `busy` when the tab holds its most
   /// handles already, and the error says how to free one.
-  public func reserve(owner: AppletCaller, tab: AppletTabID, kind: AppletCallerKind)
-    throws(AppletCommandError) -> String
-  {
+  ///
+  /// Work that holds memory while it runs, such as a body being assembled, passes the bytes it may
+  /// hold. They count toward the grant's run budget from now until the slot finishes, so work in
+  /// flight cannot take the budget twice over. A reservation past the budget is refused with
+  /// `busy`.
+  public func reserve(
+    owner: AppletCaller, tab: AppletTabID, kind: AppletCallerKind, holding bytes: Int = 0
+  ) throws(AppletCommandError) -> String {
     guard count(on: tab) < limits.handlesPerTab else {
       throw AppletCommandError(
         .busy,
@@ -168,13 +180,53 @@ public final class ResultStore {
           + "discard-result command, and retry")
     }
 
+    let held = retainedBytes(of: owner)
+
+    guard bytes <= 0 || held + bytes <= limits.bytesPerRun else {
+      throw AppletCommandError(
+        .busy,
+        "this run already keeps \(held) bytes of results and transfers, and the most is "
+          + "\(limits.bytesPerRun). Discard results you have read, and retry")
+    }
+
     serial += 1
 
     let handle = "h\(serial)"
 
-    slots[handle] = Slot(owner: owner, tab: tab, kind: kind, phase: .pending)
+    slots[handle] = Slot(
+      owner: owner, tab: tab, kind: kind, phase: .pending, reserved: max(bytes, 0))
 
     return handle
+  }
+
+  /// Lowers what a pending slot holds back, as when the work copy that doubled it is released. The
+  /// reservation never grows.
+  public func shrinkReservation(of handle: String, to bytes: Int) {
+    guard var slot = slots[handle], case .pending = slot.phase, bytes < slot.reserved else {
+      return
+    }
+
+    slot.reserved = max(bytes, 0)
+    slots[handle] = slot
+  }
+
+  /// Raises what a pending slot holds back, as when the size of the result it waits for is known.
+  /// Returns false when the slot is gone or finished, or when the grant's run budget cannot take
+  /// the larger amount, and then the slot keeps what it held.
+  @discardableResult
+  public func growReservation(of handle: String, to bytes: Int) -> Bool {
+    guard var slot = slots[handle], case .pending = slot.phase else { return false }
+
+    guard bytes > slot.reserved else { return true }
+
+    let others = retainedBytes(of: slot.owner) - slot.reserved
+
+    guard bytes <= limits.bytesPerResult, others + bytes <= limits.bytesPerRun else { return false }
+
+    slot.reserved = bytes
+    slots[handle] = slot
+
+    return true
   }
 
   /// Finishes a slot with its bytes. A result over the per-result or per-run bound is refused, and
@@ -196,11 +248,13 @@ public final class ResultStore {
       return nil
     }
 
-    if retainedBytes(of: slot.owner) + data.count > limits.bytesPerRun {
+    let others = retainedBytes(of: slot.owner) - slot.reserved
+
+    if others + data.count > limits.bytesPerRun {
       slot.phase = .failed(
         .object([
           "message": .string(
-            "this run already keeps \(retainedBytes(of: slot.owner)) bytes of results, and the "
+            "this run already keeps \(others) bytes of results, and the "
               + "most is \(limits.bytesPerRun). Discard results you have read")
         ]))
       slots[handle] = slot

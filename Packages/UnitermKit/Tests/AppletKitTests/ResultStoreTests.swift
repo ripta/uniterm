@@ -284,6 +284,69 @@ final class ResultStoreTests: XCTestCase {
     XCTAssertEqual(results.count, 0)
   }
 
+  /// Catches work in flight that escapes the run budget. A pending slot counts what it reserved,
+  /// so four transfers that each hold a copy twice over cannot take 32 MiB together before any
+  /// of them finishes. The next one is refused with a clear error, and a finished or failed slot
+  /// gives its reservation back.
+  func testAReservationCountsTowardTheRunCapWhileTheWorkRuns() throws {
+    let results = store { $0.bytesPerRun = 100 }
+
+    let first = try results.reserve(owner: alice, tab: tab, kind: .script, holding: 60)
+
+    XCTAssertEqual(results.retainedBytes(of: alice), 60)
+
+    XCTAssertThrowsError(
+      try results.reserve(owner: alice, tab: otherTab, kind: .script, holding: 50)
+    ) {
+      let error = $0 as? AppletCommandError
+
+      XCTAssertEqual(error?.code, .busy)
+      XCTAssertTrue(
+        error?.message.contains("Discard results") == true, "\(String(describing: error))")
+    }
+
+    XCTAssertNoThrow(try results.reserve(owner: bob, tab: tab, kind: .script, holding: 100))
+
+    results.fail(first, with: .object(["message": .string("gone")]))
+
+    XCTAssertEqual(results.retainedBytes(of: alice), 0, "a failed slot holds nothing")
+    XCTAssertNoThrow(try results.reserve(owner: alice, tab: otherTab, kind: .script, holding: 100))
+  }
+
+  /// Catches a finished slot that counts its own reservation twice. Work that reserved twice its
+  /// result finishes inside the cap, and what it keeps afterwards is the result alone.
+  func testAFinishingSlotDoesNotCountItsOwnReservationAgainstItself() throws {
+    let results = store { $0.bytesPerRun = 100 }
+    let handle = try results.reserve(owner: alice, tab: tab, kind: .script, holding: 100)
+
+    XCTAssertEqual(results.complete(handle, with: Data(count: 50)), 50)
+    XCTAssertEqual(results.retainedBytes(of: alice), 50)
+  }
+
+  /// Catches a reservation that is never given back. Shrinking it, as when the frontend's copy is
+  /// released, frees the budget at once, and it never grows.
+  func testShrinkingAReservationFreesTheBudgetAndNeverGrowsIt() throws {
+    let results = store { $0.bytesPerRun = 100 }
+    let handle = try results.reserve(owner: alice, tab: tab, kind: .script, holding: 80)
+
+    results.shrinkReservation(of: handle, to: 40)
+
+    XCTAssertEqual(results.retainedBytes(of: alice), 40)
+
+    results.shrinkReservation(of: handle, to: 90)
+
+    XCTAssertEqual(results.retainedBytes(of: alice), 40)
+  }
+
+  /// Catches a handle with no reservation that behaves differently from before.
+  func testAHandleThatReservesNothingCountsNothingUntilItCompletes() throws {
+    let results = store { $0.bytesPerRun = 10 }
+    let handle = try results.reserve(owner: alice, tab: tab, kind: .script)
+
+    XCTAssertEqual(results.retainedBytes(of: alice), 0)
+    XCTAssertNil(results.complete(handle, with: Data(count: 11)))
+  }
+
   /// Catches a read-hold count that is smaller than the bytes a run may keep divided by the chunk
   /// ceiling, which would refuse a driver that sends every read for all its handles at once.
   func testTheHeldReadCountCoversEveryChunkARunMayKeepWithAMargin() {

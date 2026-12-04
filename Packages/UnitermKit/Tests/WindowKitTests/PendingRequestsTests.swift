@@ -59,10 +59,12 @@ final class PendingRequestsTests: XCTestCase {
     windows.activeController?.statusCenter.history.map(\.text) ?? []
   }
 
-  fileprivate func ask(_ power: String, subject: String = "build.janet, PID 42") {
+  fileprivate func ask(
+    _ power: String, subject: String = "build.janet, PID 42", detail: String = ""
+  ) {
     _ = windows.permissionRequests.ask(
       .init(requester: .terminal(window: 1, pane: 1), power: power), subject: subject,
-      title: "Read the clipboard", detail: "", sessionTitle: "Allow for This Run",
+      title: "Read the clipboard", detail: detail, sessionTitle: "Allow for This Run",
       answer: { _ in })
   }
 
@@ -274,5 +276,62 @@ extension NSView {
 
   fileprivate func firstDescendant<T: NSView>(of type: T.Type) -> T? {
     descendants(of: type).first
+  }
+}
+
+extension PendingRequestsTests {
+  /// Catches a request that names many powers growing the panel past the screen, which put the
+  /// Allow buttons where no pointer reached them. The detail is 60 lines. With the panel ordered in,
+  /// it keeps its height, its Allow Once button sits inside its content, and the detail scrolls.
+  func testALongRequestScrollsItsDetailAndKeepsTheButtonsInsideThePanel() throws {
+    let detail = (0..<60).map { "power \($0): read and change what a page shows" }
+      .joined(separator: "\n")
+
+    ask("clipboard-read", detail: detail)
+
+    let (panel, table) = try makePanel()
+    let window = try XCTUnwrap(panel.window)
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    window.alphaValue = 0
+    window.orderFront(nil)
+    window.contentView?.layoutSubtreeIfNeeded()
+
+    defer { window.orderOut(nil) }
+
+    XCTAssertLessThanOrEqual(window.frame.height, 420, "the panel grew to fit the detail")
+
+    let content = try XCTUnwrap(window.contentView)
+    let allow = try XCTUnwrap(
+      content.descendants(of: NSButton.self).first { $0.title == "Allow Once" })
+    let frame = allow.convert(allow.bounds, to: content)
+
+    XCTAssertTrue(content.bounds.contains(frame), "Allow Once sits outside the panel: \(frame)")
+
+    let label = try XCTUnwrap(
+      content.descendants(of: NSTextField.self)
+        .first { $0.accessibilityIdentifier() == "pending-requests-detail" })
+
+    XCTAssertTrue(label.enclosingScrollView != nil, "the detail does not scroll")
+  }
+
+  /// The frame a panel may take on a screen: never taller than the visible area, and never
+  /// outside it.
+  func testAFrameIsFittedInsideTheVisibleFrame() {
+    let visible = NSRect(x: 0, y: 56, width: 1000, height: 600)
+
+    XCTAssertEqual(
+      PendingRequestsWindowController.fitted(
+        NSRect(x: 0, y: -568, width: 720, height: 1016), in: visible),
+      NSRect(x: 0, y: 56, width: 720, height: 600))
+    XCTAssertEqual(
+      PendingRequestsWindowController.fitted(
+        NSRect(x: 900, y: 400, width: 720, height: 360), in: visible),
+      NSRect(x: 280, y: 296, width: 720, height: 360))
+    XCTAssertEqual(
+      PendingRequestsWindowController.fitted(
+        NSRect(x: 100, y: 100, width: 720, height: 360), in: visible),
+      NSRect(x: 100, y: 100, width: 720, height: 360))
   }
 }

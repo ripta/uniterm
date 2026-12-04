@@ -1,3 +1,4 @@
+import BrowserInspector
 import Darwin
 import Foundation
 import OSLog
@@ -6,14 +7,15 @@ import WebKit
 
 /// Reads the id of a web view's content process and ends the process with SIGKILL.
 ///
-/// This is the one place the product uses private WebKit API. A spinning page keeps its content
-/// process running after its web view is released, a non-persistent store, a navigation to
-/// `about:blank`, and WebKit's own private close and kill calls. A signal to the process id is the
-/// only measured way to end it.
+/// A spinning page keeps its content process running after its web view is released, a
+/// non-persistent store, a navigation to `about:blank`, and WebKit's own private close and kill
+/// calls. A signal to the process id is the only measured way to end it.
 ///
-/// The read uses `_webProcessIdentifier`, behind `responds(to:)`. A macOS release that drops the
-/// property makes `identifier(of:)` return nil, so nothing is signalled and a hung process outlives
-/// its view as it did before.
+/// The read goes through the private WebKit module, which checks the selector's name and type
+/// encoding. A macOS release that drops or changes the property makes `identifier(of:)` return nil,
+/// so nothing is signalled and a hung process outlives its view as it did before. The read does not
+/// wait on the module's compatibility record, so hang recovery still works on a build the smoke
+/// tests have not passed.
 ///
 /// A signal to the wrong process is worse than no signal, so `kill` refuses what is not a content
 /// process. `kill(0, ...)` signals this process's own group. Ids at or below 1 are never signalled.
@@ -70,15 +72,7 @@ struct WebContentProcess: Sendable {
   /// The content process of `view`, or nil when it has none yet or this macOS does not report it.
   @MainActor
   func identifier(of view: WKWebView) -> pid_t? {
-    let name = "_webProcessIdentifier"
-
-    guard view.responds(to: NSSelectorFromString(name)),
-      let number = view.value(forKey: name) as? NSNumber
-    else { return nil }
-
-    let pid = pid_t(number.int32Value)
-
-    return pid > 1 ? pid : nil
+    PrivateWebKit.contentProcessIdentifier(of: view)
   }
 
   /// The content process of `view` with the time it started, or nil when it has none or the
@@ -320,5 +314,13 @@ enum LiveContentViews {
 
   static func contains(where match: (WKWebView) -> Bool) -> Bool {
     views.allObjects.contains(where: match)
+  }
+}
+
+/// The content process id of a web view, for the debug build's test hook.
+public enum BrowserContentProcess {
+  @MainActor
+  public static func identifier(of view: WKWebView) -> pid_t? {
+    PrivateWebKit.contentProcessIdentifier(of: view)
   }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
 import StatusKit
@@ -498,6 +499,8 @@ final class BrowserRemoteTests: XCTestCase {
 
   // MARK: Capabilities
 
+  private static let noPrivateCalls = PrivateCapabilityReport(available: [])
+
   /// Every name this proposal lists. The key-fit check reads all of them, and a test that needs a
   /// name this build lacks injects it.
   private static let proposedNames: Set<String> = [
@@ -523,7 +526,7 @@ final class BrowserRemoteTests: XCTestCase {
   /// script would trust and send, or one that needs a permission or a tab. It names the pane,
   /// holds no power, and answers at once. Each milestone that builds a feature adds its names.
   func testCapabilitiesAnswersWhatThisBuildImplementsWithNoPowerAndNoTab() async throws {
-    let harness = try await make()
+    let harness = try await make(services: .testing(privateCapabilities: Self.noPrivateCalls))
     defer { harness.stop() }
 
     let result = send(harness, "capabilities", holding: [])
@@ -556,7 +559,7 @@ final class BrowserRemoteTests: XCTestCase {
   /// the reply is immediate and arrives with a page load never answered and a held page script
   /// running. A pending reply is the only way a command can wait.
   func testCapabilitiesNeverWaitsOnWebKit() async throws {
-    let harness = try await make()
+    let harness = try await make(services: .testing(privateCapabilities: Self.noPrivateCalls))
     defer { harness.stop() }
 
     _ = try open(harness, "/never-answered")
@@ -936,7 +939,15 @@ final class BrowserRemoteTests: XCTestCase {
         "open", "navigate", "reload", "back", "forward", "select", "read", "next-events",
         "list-frames", "run-script", "read-result", "discard-result", "answer-dialog",
         "inject-script", "remove-injection", "pdf", "find", "set-page-settings", "get-cookies",
-        "set-cookie", "click", "scroll", "press-key", "type-text", "capabilities",
+        "set-cookie", "click", "scroll", "press-key", "type-text", "watch-resource-loads",
+        "watch-console", "watch-network", "get-response-body", "add-interception",
+        "remove-interception", "continue-request", "mock-response", "fail-request",
+        "set-cache-disabled", "set-network-throttle", "watch-debugger", "set-breakpoint",
+        "remove-breakpoint", "pause", "resume", "step", "set-pause-on-exceptions",
+        "evaluate-on-frame", "get-matched-styles", "start-profile", "stop-profile",
+        "take-heap-snapshot", "watch-raw", "raw-subscribe", "send-raw", "next-raw-events",
+        "run-gesture-script", "set-device-scale",
+        "set-timezone", "capabilities",
       ])
 
     for command in schema.commands {
@@ -962,11 +973,38 @@ final class BrowserRemoteTests: XCTestCase {
           command.permission == .browserScript,
           [
             "run-script", "read-result", "discard-result", "answer-dialog", "inject-script",
-            "remove-injection",
+            "remove-injection", "run-gesture-script",
           ].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserNetworkRead,
+          ["watch-resource-loads", "watch-network", "get-response-body"].contains(command.name),
+          command.name)
+        XCTAssertEqual(
+          command.permission == .browserEmulation,
+          ["set-device-scale", "set-timezone"].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserConsole, command.name == "watch-console", command.name)
+        XCTAssertEqual(
+          command.permission == .browserNetworkControl,
+          [
+            "add-interception", "remove-interception", "continue-request", "mock-response",
+            "fail-request", "set-cache-disabled", "set-network-throttle",
+          ].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserDebug,
+          [
+            "watch-debugger", "set-breakpoint", "remove-breakpoint", "pause", "resume", "step",
+            "set-pause-on-exceptions", "evaluate-on-frame", "get-matched-styles",
+            "start-profile", "stop-profile", "take-heap-snapshot",
+          ].contains(command.name), command.name)
+        XCTAssertEqual(
+          command.permission == .browserInspectorRaw,
+          ["watch-raw", "raw-subscribe", "send-raw", "next-raw-events"].contains(command.name),
+          command.name)
       }
 
-      XCTAssertEqual(command.mayWait, command.name == "next-events", command.name)
+      XCTAssertEqual(
+        command.mayWait, ["next-events", "next-raw-events"].contains(command.name), command.name)
 
       guard case .object(let fields) = command.example else {
         return XCTFail("\(command.name) has no example object")

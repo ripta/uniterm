@@ -1,0 +1,252 @@
+{
+  "entries" : [
+    {
+      "adapterRevision" : "36a6b7808c16e8dd10e3d95229e72427229dadb60aac4f1dd647ef50f6d1d2f8",
+      "architecture" : "arm64",
+      "capabilities" : {
+        "browser/console" : {
+          "detail" : "a page's log, warning, uncaught error, and unhandled rejection arrived, an exception classified as one. A dedicated worker's log carried its worker ID. A shared worker and a service worker produced nothing. A flood of 3000 logs was cut and counted, and the developer extras came back after the watch stopped",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/css-rules" : {
+          "detail" : "the matched rules of an element, with a property and its priority, cut to 32 rules and 24 properties",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/debugger" : {
+          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 7 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/device-scale" : {
+          "detail" : "a scale of 3 reached only its view, survived a cross-origin load, left a pop-up and another view native, needed the call again on a new view, and cleared back to native",
+          "prerequisites" : [
+            "WKWebView _setOverrideDeviceScaleFactor: v24@0:8d16"
+          ],
+          "result" : "pass"
+        },
+        "browser/gesture-script" : {
+          "detail" : "gesture off opened 0 window, gesture on opened 1. With javaScriptCanOpenWindowsAutomatically off, the public evaluateJavaScript opened 1 and the public callAsyncJavaScript opened 1, so a page has user activation from the public calls on this build. A call that names a subframe ran in it and opened 0 window. A run parked in the page and read by later gesture-off calls finished as finished and opened 0 window",
+          "prerequisites" : [
+            "WKWebView _evaluateJavaScript:withSourceURL:inFrame:inContentWorld:withUserGesture:completionHandler: v60@0:8@16@24@32@40B48@?52"
+          ],
+          "result" : "pass"
+        },
+        "browser/heap-snapshot" : {
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 182782 bytes, past the forward limit",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "fail"
+        },
+        "browser/inspector" : {
+          "detail" : "connected, one command and one event, frontend outside the app",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/network-control" : {
+          "detail" : "continue, modify, mock, and fail at the request stage, mock at the response stage, the host deadline, scope to the page, cache off for the page and back, stop releases once; a removed Accept header was put back by WebKit; a dedicated worker's fetch was not held; a same-site document request was held, a cross-site one was not held; closing the frontend with a request held released it, 1 hit(s) at the server",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/network-read" : {
+          "detail" : "headers, sizes, bodies equal, over-limit refused with no repeat, memory-cache report not made by this WebKit; a refusal grew the app by 0 KB",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/network-throttle" : {
+          "detail" : "Network.setEmulatedConditions is not in this WebKit's protocol, so the command has nothing to call",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "fail"
+        },
+        "browser/profiler" : {
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 26661 bytes, +3 MB peak, 1712 ms, main actor stalled 6 ms; /deep 1500 ms profile 437725 bytes, +74 MB peak, 2594 ms, main actor stalled 41 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23056 ms, main actor stalled 16 ms",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/raw-inspector" : {
+          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 96 ms, main actor stalled 7 ms; 2 MiB of control characters (2097152 chars): too-large, +27 MB peak, 65 ms, main actor stalled 10 ms; past the limit (8388609 chars): too-large, +16 MB ",
+          "prerequisites" : [
+            "WKPreferences _developerExtrasEnabled B16@0:8",
+            "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
+            "WKWebView _inspector @16@0:8",
+            "WKWebView _webProcessIdentifier i16@0:8",
+            "_WKInspector close v16@0:8",
+            "_WKInspector connect v16@0:8",
+            "_WKInspector hide v16@0:8",
+            "_WKInspector inspectorWebView @16@0:8",
+            "_WKInspector isConnected B16@0:8",
+            "_WKInspector isVisible B16@0:8",
+            "_WKInspector show v16@0:8",
+            "_WKInspector webView @16@0:8",
+            "capability browser/inspector",
+            "class _WKInspector"
+          ],
+          "result" : "pass"
+        },
+        "browser/resource-loads" : {
+          "detail" : "each load of the observed view arrived once with method, status, and type, with no body. Another view's loads stayed out. Nothing arrived after stop",
+          "prerequisites" : [
+            "WKFrameInfo _handle @16@0:8",
+            "WKWebView _setResourceLoadDelegate: v24@0:8@16",
+            "_WKFrameHandle frameID Q16@0:8",
+            "_WKResourceLoadInfo frame @16@0:8",
+            "_WKResourceLoadInfo loadedFromCache B16@0:8",
+            "_WKResourceLoadInfo originalHTTPMethod @16@0:8",
+            "_WKResourceLoadInfo originalURL @16@0:8",
+            "_WKResourceLoadInfo parentFrame @16@0:8",
+            "class _WKResourceLoadInfo"
+          ],
+          "result" : "pass"
+        },
+        "browser/timezone" : {
+          "detail" : "the process-pool route failed. 6 of 7 measured scenarios held. failed: a pop-up belongs to no controller and keeps the system zone, and it reported Pacific/Kiritimati. By construction, not measured: a tab that exists cannot take a pool without being recreated. The protocol route was not tried",
+          "prerequisites" : [
+            "WKProcessPool _initWithConfiguration: @24@0:8@16",
+            "_WKProcessPoolConfiguration setTimeZoneOverride: v24@0:8@16",
+            "_WKProcessPoolConfiguration timeZoneOverride @16@0:8",
+            "class _WKProcessPoolConfiguration"
+          ],
+          "result" : "fail"
+        }
+      },
+      "macOSBuild" : "25G342",
+      "recorded" : "2026-12-04",
+      "webKitVersion" : "21624 (21624.5.1.11.3)"
+    }
+  ],
+  "format" : 0
+}

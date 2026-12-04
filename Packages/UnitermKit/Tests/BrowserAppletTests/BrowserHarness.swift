@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
 import Preferences
@@ -122,12 +123,17 @@ extension BrowserServices {
     reveal: FakeRevealer = FakeRevealer(), files: DownloadFileOperations = .live,
     sweeper: DownloadSweeper = DownloadSweeper(), cancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
+    privateCapabilities: PrivateCapabilityReport = PrivateCapabilityReport(
+      available: [.userGestureScript]),
+    capabilities: AppletCapabilitySet? = nil,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) -> BrowserServices {
     BrowserServices(
       searchEngine: engine, hsts: hsts, downloadsDirectory: { downloads }, reveal: reveal,
       downloadFiles: files, downloadSweeper: sweeper,
-      downloadCancelGrace: cancelGrace, clock: clock, hang: hang, waitScheduler: waitScheduler)
+      downloadCancelGrace: cancelGrace, clock: clock, hang: hang,
+      capabilities: capabilities ?? BrowserCapabilities.set(adding: privateCapabilities),
+      privateCapabilities: privateCapabilities, waitScheduler: waitScheduler)
   }
 }
 

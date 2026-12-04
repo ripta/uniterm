@@ -94,6 +94,29 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// The controller captures what a pane shows. One power covers every applet.
   case paneCapture
 
+  /// The controller watches the loads that the pages of the browser tabs it opened make.
+  case browserNetworkRead
+
+  /// The controller changes how the pages of the browser tabs it opened see their screen.
+  case browserEmulation
+
+  /// The controller reads the console messages and uncaught exceptions of the pages of the browser
+  /// tabs it opened.
+  case browserConsole
+
+  /// The controller holds, changes, mocks, and fails the requests of the pages of the browser tabs
+  /// it opened, and turns their cache off.
+  case browserNetworkControl
+
+  /// The controller pauses the pages of the browser tabs it opened, evaluates in their paused
+  /// frames, profiles them, and reads their matched CSS rules.
+  case browserDebug
+
+  /// The controller sends the admitted raw inspector protocol reads to the browser tabs it opened,
+  /// and reads the raw events they raise. A command that runs page code or changes the page needs
+  /// browser script as well.
+  case browserInspectorRaw
+
   /// The controller shows the user forms and reads their answers. The power has no scope. It opens
   /// no pane of the controller's own and grants no pane control.
   case askUser
@@ -113,6 +136,12 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .browserInput: return "browser-input"
     case .browserCookies: return "browser-cookies"
     case .paneCapture: return "pane-capture"
+    case .browserNetworkRead: return "browser-network-read"
+    case .browserEmulation: return "browser-emulation"
+    case .browserConsole: return "browser-console"
+    case .browserNetworkControl: return "browser-network-control"
+    case .browserDebug: return "browser-debug"
+    case .browserInspectorRaw: return "browser-inspector-raw"
     case .askUser: return "ask-user"
     }
   }
@@ -123,7 +152,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   public var scopeName: String {
     switch self {
     case .paneControl, .clipboardRead, .clipboardWrite, .pathRead, .browserNavigation,
-      .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture, .askUser:
+      .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
+      .browserNetworkRead,
+      .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+      .browserInspectorRaw, .askUser:
       return ""
     case .capability(let name): return name
     case .hostLaunch(let scope): return scope.executable
@@ -141,8 +173,9 @@ public enum ControllerPermissionKind: Hashable, Sendable {
 /// running script, answering dialogs, and the events and frames they unlock joined the second.
 /// Browser navigation is at edition 1, since user agent, zoom, and print-media emulation joined it.
 /// Pane capture is at edition 2, since the capture calls joined it first, and PDF output and find
-/// in page joined it next. Browser cookies and browser input are at edition 1, since their
-/// commands joined them. Every other kind is at edition 0.
+/// in page joined it next. Browser cookies is at edition 1, since its commands joined it. Browser
+/// input is at edition 2, since script run with a user's activation joined it after its first
+/// commands. Every other kind is at edition 0.
 public struct ControllerPermissionEditions: Hashable, Sendable {
   private let table: [String: Int]
 
@@ -154,8 +187,9 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
   public static let current = ControllerPermissionEditions([
     "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
-    "browser-script": 1, "browser-input": 1, "browser-cookies": 1, "pane-capture": 2,
-    "ask-user": 0,
+    "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
+    "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0,
+    "browser-network-control": 0, "browser-debug": 0, "browser-inspector-raw": 0, "ask-user": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of
@@ -198,6 +232,12 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let browserInput = ControllerPermission(.browserInput)
   public static let browserCookies = ControllerPermission(.browserCookies)
   public static let paneCapture = ControllerPermission(.paneCapture)
+  public static let browserNetworkRead = ControllerPermission(.browserNetworkRead)
+  public static let browserEmulation = ControllerPermission(.browserEmulation)
+  public static let browserConsole = ControllerPermission(.browserConsole)
+  public static let browserNetworkControl = ControllerPermission(.browserNetworkControl)
+  public static let browserDebug = ControllerPermission(.browserDebug)
+  public static let browserInspectorRaw = ControllerPermission(.browserInspectorRaw)
   public static let askUser = ControllerPermission(.askUser)
 
   public static func capability(_ name: String) -> ControllerPermission {
@@ -243,6 +283,12 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .browserInput: return "7b"
     case .browserCookies: return "7c"
     case .paneCapture: return "7d"
+    case .browserNetworkRead: return "7e"
+    case .browserEmulation: return "7f"
+    case .browserConsole: return "7g"
+    case .browserNetworkControl: return "7h"
+    case .browserDebug: return "7i"
+    case .browserInspectorRaw: return "7j"
     case .askUser: return "8"
     }
   }

@@ -1,6 +1,8 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
+import OSLog
 import StatusKit
 import WebKit
 
@@ -9,6 +11,9 @@ import WebKit
 protocol BrowserTabDelegate: AnyObject {
   /// The page, its title, its loading state, or the history changed.
   func tabDidChange(_ tab: BrowserTab)
+
+  /// A controller's raw session on the tab began, produced a record, or ended.
+  func tab(_ tab: BrowserTab, raw notice: RawNotice)
 
   /// Something the user should hear about, such as a refused navigation or a failed load.
   func tab(_ tab: BrowserTab, notice level: StatusLevel, text: String)
@@ -124,7 +129,7 @@ final class BrowserTab: NSObject {
     return view
   }
 
-  private var current: WKWebView?
+  private(set) var current: WKWebView?
 
   /// Whether the web view exists. It goes back to false when the content process ends or hangs and
   /// the tab drops the web view.
@@ -398,6 +403,8 @@ final class BrowserTab: NSObject {
 
     if !pageSettings.isDefault { pageSettings.apply(to: view) }
 
+    applyDirectSettings(to: view)
+
     observe(view)
 
     return view
@@ -418,6 +425,201 @@ final class BrowserTab: NSObject {
     guard !pageSettings.isDefault else { return }
 
     setPageSettings(.default)
+  }
+
+  /// What a controller set through the direct private calls. Like the page settings, it lives on
+  /// the tab and never reaches the saved layout. A web view built while it holds takes it again,
+  /// and the run's end drops it before any rebuild.
+  var directSettings = DirectSettings()
+  var directGate = PrivateCapabilityGate(report: PrivateCapabilityReport(available: []))
+  private var resourceObservation: ResourceLoadObservation?
+
+  /// The console watch of the view on screen, and the count that tells a late callback from an old
+  /// watch that it is old. Every start, cut, and stop moves the count.
+  var consoleHandle: ConsoleWatch?
+  var consoleEpoch = 0
+
+  /// What the watch has lost since the controller asked for it. It survives a rebuilt view.
+  var consoleLostTotal = 0
+
+  /// The last of the work that opens or closes a watch's inspector, run one piece at a time. A
+  /// watch that starts waits for the one before it to close, so it reads the developer extras the
+  /// page really had and never the ones the closing watch left on.
+  var inspectorChain: Task<Void, Never>?
+
+  /// The hidden inspector the tab's console and network watches share, and the view it belongs
+  /// to. A new view gets a new session.
+  var inspectorSession: InspectorTabSession?
+  weak var inspectorSessionView: WKWebView?
+
+  /// The network watch of the view on screen, with the count that tells a late callback from an old
+  /// watch, the controller that asked for it, and what it has lost since.
+  var networkHandle: NetworkWatch?
+  var networkEpoch = 0
+  var networkOwner: AppletCaller?
+  var networkLostTotal = 0
+
+  /// The opaque references the watch has handed out, each bound to the run, the view, the page, and
+  /// the watch that reported the request.
+  var networkReferences = NetworkReferences()
+
+  /// A controller's network control on the view on screen.
+  var networkControl = NetworkControlState()
+
+  /// A controller's debugging of the view on screen.
+  var debug = DebugState()
+
+  /// A controller's raw protocol hold on the view on screen.
+  var raw = RawState()
+
+  /// The body transfer that runs now, if one does. A tab runs one at a time.
+  var bodyTransfer: Task<Void, Never>?
+
+  /// Counts the main-frame documents the tab has committed. A reference to a request of an earlier
+  /// document is stale.
+  private(set) var navigationGeneration = 0
+
+  /// Starts or stops the report of this tab's resource loads. It is idempotent.
+  func watchResourceLoads(_ watch: Bool, gate: PrivateCapabilityGate) throws {
+    directGate = gate
+
+    guard watch != directSettings.watchesResourceLoads else { return }
+
+    if watch {
+      if let current { try attachResourceObservation(to: current) }
+    } else {
+      stopResourceObservation()
+    }
+
+    directSettings.watchesResourceLoads = watch
+  }
+
+  /// Sets or clears the device scale of the tab's web view and of every one it builds later.
+  func setDeviceScale(_ scale: Double?, gate: PrivateCapabilityGate) throws {
+    directGate = gate
+
+    if let current {
+      try DirectWebKit.setDeviceScale(scale, on: current, gate: gate)
+    } else if let scale {
+      try DirectWebKit.setDeviceScale(scale, on: webView, gate: gate)
+    }
+
+    directSettings.deviceScale = scale
+  }
+
+  /// Ends everything a controller set through the direct calls, on the view on screen too.
+  func endDirectControl() {
+    stopResourceObservation()
+    cutConsole()
+    cutNetwork()
+    cutNetworkControl()
+    cutDebug()
+    cutRaw(reason: "run-ended")
+
+    if directSettings.deviceScale != nil, let current {
+      do { try DirectWebKit.setDeviceScale(nil, on: current, gate: directGate) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("the device scale did not clear: \(String(describing: error))")
+      }
+    }
+
+    directSettings = DirectSettings()
+  }
+
+  /// Runs a script with a user's activation in the main frame, and hands the page's answer to
+  /// `completion`. The expression is synchronous. The call refuses before it runs when the
+  /// capability is off.
+  func runGestureScript(
+    expression: String, world: ScriptWorld, gate: PrivateCapabilityGate,
+    completion: @escaping @MainActor (Result<Any?, any Error>) -> Void
+  ) throws {
+    noteScripted()
+
+    try DirectWebKit.evaluate(
+      expression, in: world.contentWorld, withUserGesture: true, on: webView, gate: gate,
+      completion: completion)
+  }
+
+  private func applyDirectSettings(to view: WKWebView) {
+    guard !directSettings.isDefault else { return }
+
+    if directSettings.watchesConsole { beginConsole(on: view) }
+
+    if directSettings.watchesNetwork { beginNetwork(on: view) }
+
+    if directSettings.debugs, debug.handle == nil { beginDebug(on: view) }
+
+    if directSettings.watchesRaw, raw.handle == nil { beginRaw(on: view) }
+
+    if directSettings.controlsNetwork, networkControl.handle == nil {
+      beginNetworkControl(on: view)
+    }
+
+    if directSettings.watchesResourceLoads {
+      do { try attachResourceObservation(to: view) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("resource load observation did not attach: \(String(describing: error))")
+      }
+    }
+
+    if let scale = directSettings.deviceScale {
+      do { try DirectWebKit.setDeviceScale(scale, on: view, gate: directGate) } catch {
+        Logger(subsystem: "dev.uniterm.app", category: "browser")
+          .error("the device scale did not apply: \(String(describing: error))")
+      }
+    }
+  }
+
+  private func attachResourceObservation(to view: WKWebView) throws {
+    resourceObservation?.stop()
+
+    let built = generation
+
+    resourceObservation = try DirectWebKit.observeResourceLoads(on: view, gate: directGate) {
+      [weak self] load in
+      guard let self, generation == built else { return }
+
+      recordResourceLoad(load)
+    }
+  }
+
+  private func stopResourceObservation() {
+    resourceObservation?.stop()
+    resourceObservation = nil
+  }
+
+  private func recordResourceLoad(_ load: ResourceLoad) {
+    var fields = BrowserEventFields.address(load.url)
+
+    fields["method"] = .string(BrowserEventFields.cut(load.method, to: 16).text)
+    let kind = ResourceKind(mimeType: load.mimeType)
+
+    fields["type"] = .string(kind.rawValue)
+    fields["cached"] = .bool(load.fromCache)
+    fields["main"] = .bool(load.isMainFrame)
+
+    if let status = load.status { fields["status"] = .number(Double(status)) }
+
+    if let mime = load.mimeType {
+      fields["mime"] = .string(BrowserEventFields.cut(mime, to: BrowserEventLimits.mimeBytes).text)
+    }
+
+    if let error = load.error {
+      fields["error"] = .string(
+        BrowserEventFields.cut(error, to: BrowserEventLimits.failureBytes).text)
+    }
+
+    // A load of a document completes before that document's reporter announces it, so the table
+    // still names the document it replaces. A frame is named only for what a document loads.
+    if kind != .document, let number = load.frameNumber,
+      let known = frames.live.first(where: {
+        (try? DirectWebKit.frameIdentifier(of: $0.info, gate: directGate)) == number
+      })
+    {
+      fields["frame"] = .string(known.id)
+    }
+
+    record(.resourceLoaded, fields)
   }
 
   func record(_ kind: BrowserEventKind, _ fields: [String: JSONValue] = [:]) {
@@ -543,16 +745,54 @@ final class BrowserTab: NSObject {
 
   /// Runs a controller's script and hands the page's answer to `completion`. The body is wrapped,
   /// so the frame check and the result copy run in the page's own call.
+  ///
+  /// With `gate` the run goes through the private evaluate, so the page sees no user activation.
+  /// Without it the run goes through WebKit's public call, which gives the page one. The caller
+  /// allows that only for a controller that also holds browser input.
   func runScript(
-    body: String, arguments: [String: Any], in frame: WKFrameInfo?, world: ScriptWorld,
+    body: String, arguments: [String: JSONValue], in frame: WKFrameInfo?, world: ScriptWorld,
+    gate: PrivateCapabilityGate?, isWanted: @escaping @MainActor () -> Bool = { true },
     completion: @escaping @MainActor (Result<Any, any Error>) -> Void
   ) {
     noteScripted()
 
-    webView.callAsyncJavaScript(
-      body, arguments: arguments, in: frame, in: world.contentWorld,
-      completionHandler: { result in completion(result) })
+    guard let gate else {
+      webView.callAsyncJavaScript(
+        body, arguments: arguments.mapValues { $0.foundationValue }, in: frame,
+        in: world.contentWorld, completionHandler: { result in completion(result) })
+
+      return
+    }
+
+    let view = webView
+    let built = generation
+
+    let run = PrivateScriptRun(
+      view: view, frame: frame, world: world.contentWorld, gate: gate,
+      viewIsCurrent: { [weak self, weak view] in
+        guard let self, let view else { return false }
+
+        return !isClosed && generation == built && webView === view
+      },
+      isWanted: isWanted)
+
+    privateRunsInFlight += 1
+
+    let finished: @MainActor (Result<Any, any Error>) -> Void = { [weak self] result in
+      self?.privateRunsInFlight -= 1
+      completion(result)
+    }
+
+    do {
+      try run.start(body: body, arguments: arguments, completion: finished)
+    } catch {
+      finished(.failure(error))
+    }
   }
+
+  /// How many runs started through the private call have not finished. A run ends when its page
+  /// answers, its view leaves, or nobody waits for it any more.
+  private(set) var privateRunsInFlight = 0
 
   /// Drops the web view and builds a new one at the page's history, as recovery from a lost content
   /// process does, with no content-process-terminated event, since nothing was lost. The old
@@ -655,6 +895,8 @@ final class BrowserTab: NSObject {
   /// `byUser` is true for an address the user typed. Such a load on a web view that already exists
   /// arms the bound for a content process that never answers.
   func load(_ url: URL, assumed: AssumedLoad? = nil, byUser: Bool = false) {
+    if byUser { yieldDebuggerToUser() }
+
     let existed = isMaterialized
     let held = restoredState
 
@@ -817,6 +1059,12 @@ final class BrowserTab: NSObject {
   /// Takes every reference between the web view and this tab away, and the web view off the screen.
   private func detach(_ view: WKWebView) {
     LiveContentViews.remove(view)
+    stopResourceObservation()
+    cutConsole()
+    cutNetwork()
+    cutNetworkControl(reason: "view-replaced")
+    cutDebug(reason: "view-replaced")
+    cutRaw(reason: "view-replaced")
 
     view.navigationDelegate = nil
     view.uiDelegate = nil
@@ -1513,6 +1761,7 @@ extension BrowserTab: WKNavigationDelegate {
     hangRecovery.sawLife()
 
     gate.intent = nil
+    navigationGeneration += 1
     committed()
     stateChanged()
     record(.navigationCommitted, BrowserEventFields.address(webView.url?.absoluteString ?? ""))
@@ -1700,7 +1949,7 @@ extension BrowserTab: WKUIDelegate {
 extension BrowserTab: HangRecoveryOwner {
   var watchedView: WKWebView? { current }
 
-  var holdsDialog: Bool { delegate?.tabHoldsDialog(self) == true }
+  var holdsDialog: Bool { delegate?.tabHoldsDialog(self) == true || isPausedByDebugger }
 
   var canAsk: Bool { delegate != nil }
 

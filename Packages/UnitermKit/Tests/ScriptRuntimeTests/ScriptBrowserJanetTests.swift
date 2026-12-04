@@ -937,7 +937,7 @@ final class ScriptBrowserJanetTests: XCTestCase {
   func testEachAwaitHelperFailsAtOnceWhenItsFinishedEventIsHidden() {
     for (helper, kinds) in [
       ("await-bytes", ["script-finished"]), ("await-find", ["script-finished"]),
-      ("await-result", ["capture-finished"]),
+      ("await-result", ["capture-finished"]), ("await-debug-result", ["script-finished"]),
     ] {
       let host = resultHost(text: "", kinds: kinds)
       let outcome = run(
@@ -1083,6 +1083,262 @@ final class ScriptBrowserJanetTests: XCTestCase {
     XCTAssertEqual(sent[3].1, ["key": "enter"])
     XCTAssertEqual(sent[4].1, ["key": "a", "modifiers": ["shift", "control"]])
     XCTAssertEqual(sent[5].1, ["text": "hello"])
+  }
+
+  /// Catches direct-method helpers that send the wrong command or body. Each names only the fields
+  /// it was given, the gesture helper returns the handle it was answered with, and a watch call
+  /// with no flag sends no flag.
+  func testDirectMethodHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "watching": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-resource-loads "tab-3")
+      (browser/watch-resource-loads "tab-3" false)
+      (browser/watch-console "tab-3")
+      (browser/watch-console "tab-3" false)
+      (browser/run-gesture-script "tab-3" "return 1")
+      (browser/run-gesture-script "tab-3" "return 2" :world :page)
+      (browser/set-device-scale "tab-3" 2)
+      (browser/set-timezone "tab-3" "Asia/Tokyo")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "watch-resource-loads", "watch-resource-loads", "watch-console", "watch-console",
+        "run-gesture-script", "run-gesture-script", "set-device-scale", "set-timezone",
+      ])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, [:])
+    XCTAssertEqual(sent[3].1, ["enabled": false])
+    XCTAssertEqual(sent[4].1, ["source": "return 1"])
+    XCTAssertEqual(sent[5].1, ["source": "return 2", "world": "page"])
+    XCTAssertEqual(sent[6].1, ["scale": 2])
+    XCTAssertEqual(sent[7].1, ["zone": "Asia/Tokyo"])
+  }
+
+  /// Catches a network helper that sends the wrong command or more than it was given. The watch
+  /// sends no flag when none is given, and a body request sends only its reference.
+  func testNetworkHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "watching": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-network "tab-3")
+      (browser/watch-network "tab-3" false)
+      (browser/get-response-body "tab-3" "r7")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(sent.map(\.0), ["watch-network", "watch-network", "get-response-body"])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, ["request": "r7"])
+  }
+
+  /// Catches a network control helper that sends the wrong command or more than it was given. A
+  /// header edit goes as a list of pairs, a mock sends the status it was handed, and a cache call
+  /// with no flag sends none.
+  func testNetworkControlHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["rule": .string("r1"), "answered": .bool(true)]))
+    }
+    let outcome = run(
+      """
+      (browser/add-interception "tab-3" "http://x.test/")
+      (browser/add-interception "tab-3" "^http" :stage :response :regex true :case-sensitive false)
+      (browser/remove-interception "tab-3" "r1")
+      (browser/continue-request "tab-3" "i1")
+      (browser/continue-request "tab-3" "i1" :url "http://y.test/" :set-headers [["X-A" "1"]] :remove-headers [:x-b])
+      (browser/mock-response "tab-3" "i1" 418 :body "x" :headers [["A" "b"]])
+      (browser/fail-request "tab-3" "i1")
+      (browser/fail-request "tab-3" "i1" :error :timeout)
+      (browser/set-cache-disabled "tab-3")
+      (browser/set-cache-disabled "tab-3" true)
+      (browser/set-network-throttle "tab-3" :latency-ms 200)
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "add-interception", "add-interception", "remove-interception", "continue-request",
+        "continue-request", "mock-response", "fail-request", "fail-request", "set-cache-disabled",
+        "set-cache-disabled", "set-network-throttle",
+      ])
+    XCTAssertEqual(sent[0].1, ["url": "http://x.test/", "stage": "request"])
+    XCTAssertEqual(
+      sent[1].1,
+      ["url": "^http", "stage": "response", "regex": true, "case-sensitive": false])
+    XCTAssertEqual(sent[2].1, ["rule": "r1"])
+    XCTAssertEqual(sent[3].1, ["intercept": "i1"])
+    XCTAssertEqual(
+      sent[4].1,
+      [
+        "intercept": "i1", "url": "http://y.test/", "set-headers": [["X-A", "1"]],
+        "remove-headers": ["x-b"],
+      ])
+    XCTAssertEqual(
+      sent[5].1, ["intercept": "i1", "status": 418, "body": "x", "headers": [["A", "b"]]])
+    XCTAssertEqual(sent[6].1, ["intercept": "i1", "error": "general"])
+    XCTAssertEqual(sent[7].1, ["intercept": "i1", "error": "timeout"])
+    XCTAssertEqual(sent[8].1, [:])
+    XCTAssertEqual(sent[9].1, ["disabled": true])
+    XCTAssertEqual(sent[10].1, ["latency-ms": 200])
+  }
+
+  /// Catches a debug helper that sends the wrong command, sends a keyword as a keyword where the
+  /// schema takes a string, or sends a field it was not given. Each of the twelve commands is sent
+  /// once, and `await-debug-result`, which sends none, has its own hidden-kind test.
+  func testDebugHelpersSendTheirCommandsWithOnlyTheNamedFields() {
+    let host = Host { call in
+      guard case .sendCommand = call else { return .value(.null) }
+
+      return .value(.record(["handle": .string("h1"), "breakpoint": .string("b1")]))
+    }
+    let outcome = run(
+      """
+      (browser/watch-debugger "tab-3")
+      (browser/watch-debugger "tab-3" false)
+      (browser/set-breakpoint "tab-3" 4 :url "http://x.test/a.js")
+      (browser/set-breakpoint "tab-3" 4 :url-regex "a[.]js" :column 2)
+      (browser/remove-breakpoint "tab-3" "b1")
+      (browser/pause "tab-3")
+      (browser/resume "tab-3")
+      (browser/step "tab-3" :over)
+      (browser/set-pause-on-exceptions "tab-3" :uncaught)
+      (browser/evaluate-on-frame "tab-3" 0 "1 + 1")
+      (browser/evaluate-on-frame "tab-3" 1 "1" :gesture true)
+      (browser/get-matched-styles "tab-3" "body")
+      (browser/start-profile "tab-3" 200)
+      (browser/stop-profile "tab-3")
+      (browser/take-heap-snapshot "tab-3")
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+
+    let sent = host.calls.compactMap { call -> (String, NSDictionary?)? in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command != "discard-result"
+      else { return nil }
+
+      return (command, fields(arguments))
+    }
+
+    XCTAssertEqual(
+      sent.map(\.0),
+      [
+        "watch-debugger", "watch-debugger", "set-breakpoint", "set-breakpoint",
+        "remove-breakpoint", "pause", "resume", "step", "set-pause-on-exceptions",
+        "evaluate-on-frame", "evaluate-on-frame", "get-matched-styles", "start-profile",
+        "stop-profile", "take-heap-snapshot",
+      ])
+    XCTAssertEqual(sent[0].1, [:])
+    XCTAssertEqual(sent[1].1, ["enabled": false])
+    XCTAssertEqual(sent[2].1, ["line": 4, "url": "http://x.test/a.js"])
+    XCTAssertEqual(sent[3].1, ["line": 4, "url-regex": "a[.]js", "column": 2])
+    XCTAssertEqual(sent[4].1, ["breakpoint": "b1"])
+    XCTAssertEqual(sent[5].1, [:])
+    XCTAssertEqual(sent[7].1, ["kind": "over"])
+    XCTAssertEqual(sent[8].1, ["state": "uncaught"])
+    XCTAssertEqual(sent[9].1, ["frame": 0, "expression": "1 + 1"])
+    XCTAssertEqual(sent[10].1, ["frame": 1, "expression": "1", "gesture": true])
+    XCTAssertEqual(sent[11].1, ["selector": "body"])
+    XCTAssertEqual(sent[12].1, ["duration-ms": 200])
+  }
+
+  /// Catches a body wait that parses what it must not. A body-finished event for the handle ends
+  /// await-body's wait, and the body comes back as the raw bytes, never parsed. A body that did not
+  /// arrive raises a :body failure with the error, and a controller that cannot see the event
+  /// fails at once.
+  func testAwaitBodyReturnsRawBytesAndRaisesABodyFailure() {
+    let body = #"{"a":[1,2]}"#
+    let host = resultHost(
+      text: body,
+      events: [
+        event(
+          "body-finished", 1,
+          [
+            "handle": .string("h1"), "size": .integer(UInt64(body.utf8.count)),
+            "error": .bool(false),
+          ])
+      ], kinds: ["body-finished"])
+    let outcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def raw (browser/await-body reader "h1" 5000))
+      (assert (string? raw))
+      (assert (= raw "\(body.replacingOccurrences(of: "\"", with: "\\\""))"))
+      """, host: host)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.text)
+    XCTAssertEqual(commands(host).last, "discard-result")
+
+    let failed = resultHost(
+      text: "",
+      events: [
+        event(
+          "body-finished", 1,
+          ["handle": .string("h1"), "size": .integer(0), "error": .bool(true)])
+      ], kinds: ["body-finished"],
+      readError: .record(["kind": .string("expired"), "message": .string("gone")]))
+    let failedOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-body reader "h1" 5000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :body) (string "kind " (failure :kind)))
+      (assert (= ((failure :error) :kind) "expired"))
+      """, host: failed)
+
+    XCTAssertEqual(failedOutcome.status, UNITERM_SCRIPT_OK, failedOutcome.text)
+
+    let hidden = resultHost(text: "", kinds: ["script-finished"])
+    let hiddenOutcome = run(
+      """
+      (def reader (browser/events "pane-7" "tab-3"))
+      (def [ok failure] (protect (browser/await-body reader "h1" 60000)))
+      (assert (not ok))
+      (assert (= (failure :kind) :hidden-kind))
+      """, host: hidden)
+
+    XCTAssertEqual(hiddenOutcome.status, UNITERM_SCRIPT_OK, hiddenOutcome.text)
   }
 
   /// Catches a cookie call that cannot be waited for. A cookies-finished event for the handle ends

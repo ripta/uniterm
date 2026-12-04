@@ -43,6 +43,9 @@ final class BrowserView: NSView, NSTextFieldDelegate {
   /// Shows one JavaScript dialog over the page, inside the pane.
   let dialogView = BrowserDialogView()
 
+  /// Covers the page while a controller has it paused, and explains a debugger that stopped.
+  let pauseView = BrowserPauseView()
+
   /// The user chose Load over HTTP on the error page.
   var onLoadOverHTTP: () -> Void = {}
 
@@ -131,6 +134,7 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     tabBar.isHidden = true
 
     dialogView.translatesAutoresizingMaskIntoConstraints = false
+    pauseView.translatesAutoresizingMaskIntoConstraints = false
 
     errorPage.translatesAutoresizingMaskIntoConstraints = false
     errorPage.onLoadOverHTTP = { [weak self] in self?.onLoadOverHTTP() }
@@ -218,6 +222,17 @@ final class BrowserView: NSView, NSTextFieldDelegate {
       dialogView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0),
       Self.yielding(dialogView.bottomAnchor.constraint(equalTo: bottomAnchor)),
     ])
+
+    pauseView.removeFromSuperview()
+    addSubview(pauseView, positioned: .above, relativeTo: dialogView)
+
+    NSLayoutConstraint.activate([
+      pauseView.topAnchor.constraint(equalTo: toolbar.bottomAnchor),
+      pauseView.leadingAnchor.constraint(equalTo: leadingAnchor),
+      pauseView.trailingAnchor.constraint(equalTo: trailingAnchor),
+      pauseView.heightAnchor.constraint(greaterThanOrEqualToConstant: 0),
+      Self.yielding(pauseView.bottomAnchor.constraint(equalTo: bottomAnchor)),
+    ])
   }
 
   /// Covers the page with what went wrong, or uncovers it.
@@ -278,6 +293,7 @@ final class BrowserView: NSView, NSTextFieldDelegate {
     tabBar.apply(palette)
     errorPage.apply(palette)
     dialogView.apply(palette)
+    pauseView.apply(palette)
     addressField.textColor = addressIsInvalid ? palette[.red].nsColor : palette[.text].nsColor
     securityIcon.contentTintColor = palette[.yellow].nsColor
     profileButton.contentTintColor = palette[.subtext0].nsColor

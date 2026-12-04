@@ -32,6 +32,15 @@ extension BrowserApplet {
       throw AppletCommandError(.badArgument, "the source is missing")
     }
 
+    let withoutActivation = services.privateCapabilities.isAvailable(.userGestureScript)
+
+    guard withoutActivation || command.permissions.contains(.browserInput) else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the run-script command needs browser input as well as browser script on this build, since "
+          + "uniterm cannot run a script here without giving the page your activation")
+    }
+
     let world = try scriptWorld(of: command)
     var arguments = try typedArguments(of: command)
     var target: WKFrameInfo?
@@ -46,7 +55,7 @@ extension BrowserApplet {
 
       switch world {
       case .isolated:
-        arguments["__uniterm_token"] = frame.token
+        arguments["__uniterm_token"] = .string(frame.token)
 
       case .page:
         guard frame.origin != "null" else {
@@ -55,7 +64,7 @@ extension BrowserApplet {
             "that frame has an opaque origin, so a page-world script cannot be checked in it")
         }
 
-        arguments["__uniterm_origin"] = frame.origin
+        arguments["__uniterm_origin"] = .string(frame.origin)
       }
 
       target = frame.info
@@ -70,13 +79,70 @@ extension BrowserApplet {
       source: source, resultLimit: results.limits.bytesPerResult, world: world,
       copierName: owned.scripts.copierName)
     let sent = arguments
+    let gate = withoutActivation ? privateGate : nil
 
     beginRun(of: caller, on: owned) { [weak self, weak owned] in
       guard let self, let owned, results.holds(handle) else { return }
 
-      owned.runScript(body: body, arguments: sent, in: target, world: world) {
+      owned.runScript(
+        body: body, arguments: sent, in: target, world: world, gate: gate,
+        isWanted: { [weak self] in self?.results.holds(handle) == true }
+      ) {
         [weak self] outcome in
         self?.scriptReturned(handle: handle, tab: owned.id, kind: kind, outcome.map(Optional.some))
+      }
+    }
+
+    return .immediate(.object(["handle": .string(handle)]))
+  }
+
+  /// Runs a script as a user's click or key press would start it, so the page's activation checks
+  /// pass. It needs browser input as well as browser script, since it grants what input grants.
+  /// The main frame only, and the source is a synchronous function body. The result path is
+  /// run-script's, so the answer is read under a handle with read-result.
+  func runGestureScript(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    let owned = try ownedTab(of: command)
+
+    guard command.permissions.contains(.browserInput) else {
+      throw AppletCommandError(
+        .permissionMissing,
+        "the run-gesture-script command needs browser input as well as browser script, since the "
+          + "page sees your activation")
+    }
+
+    guard let caller = command.caller, case .string(let source)? = command.arguments["source"]
+    else {
+      throw AppletCommandError(.badArgument, "the source is missing")
+    }
+
+    let gate = privateGate
+
+    try Self.refusing { try gate.run(.userGestureScript) {} }
+
+    let world = try scriptWorld(of: command)
+    let handle = try results.reserve(owner: caller, tab: owned.id, kind: command.callerKind)
+
+    resultPowers[handle] = .browserScript
+
+    let kind = command.callerKind
+    let expression = ScriptWrapper.synchronousExpression(
+      source: source, resultLimit: results.limits.bytesPerResult, world: world,
+      copierName: owned.scripts.copierName)
+
+    beginRun(of: caller, on: owned) { [weak self, weak owned] in
+      guard let self, let owned, results.holds(handle) else { return }
+
+      do {
+        try owned.runGestureScript(expression: expression, world: world, gate: gate) {
+          [weak self] outcome in
+          self?.scriptReturned(handle: handle, tab: owned.id, kind: kind, outcome)
+        }
+      } catch {
+        finishScript(
+          handle: handle, tab: owned.id,
+          failure: Self.error("failed", "the private call failed: \(error)"))
       }
     }
 
@@ -98,7 +164,7 @@ extension BrowserApplet {
   /// The script's named arguments as values WebKit binds to variables of those names. A name that is
   /// not a plain identifier, or that starts with uniterm's own prefix, is refused.
   private func typedArguments(of command: ValidatedAppletCommand) throws(AppletCommandError)
-    -> [String: Any]
+    -> [String: JSONValue]
   {
     guard let given = command.arguments["arguments"] else { return [:] }
 
@@ -111,7 +177,7 @@ extension BrowserApplet {
         .badArgument, "a script takes at most \(Self.argumentLimit) named arguments")
     }
 
-    var values: [String: Any] = [:]
+    var values: [String: JSONValue] = [:]
 
     for (name, value) in fields {
       guard name.wholeMatch(of: Self.identifier) != nil, !name.hasPrefix("__uniterm") else {
@@ -119,21 +185,10 @@ extension BrowserApplet {
           .badArgument, "\"\(name)\" is not a name a script can bind. Use a plain identifier")
       }
 
-      values[name] = Self.foundation(value)
+      values[name] = value
     }
 
     return values
-  }
-
-  private static func foundation(_ value: JSONValue) -> Any {
-    switch value {
-    case .null: return NSNull()
-    case .bool(let flag): return NSNumber(value: flag)
-    case .number(let number): return NSNumber(value: number)
-    case .string(let text): return text
-    case .array(let items): return items.map { foundation($0) }
-    case .object(let fields): return fields.mapValues { foundation($0) }
-    }
   }
 
   // MARK: Finish

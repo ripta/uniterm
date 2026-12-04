@@ -14,6 +14,9 @@ public enum AppletMarkerKind: String, Sendable, CaseIterable, Comparable {
   /// A run ended and left this tab, whose code may still run in it.
   case runEnded
 
+  /// A controller paused this tab's page. The tab's own pane offers Resume and Stop.
+  case paused
+
   public static func < (lhs: Self, rhs: Self) -> Bool {
     allCases.firstIndex(of: lhs)! < allCases.firstIndex(of: rhs)!
   }
@@ -23,6 +26,7 @@ public enum AppletMarkerKind: String, Sendable, CaseIterable, Comparable {
   public var symbolName: String {
     switch self {
     case .authority, .runEnded: return "gearshape.2.fill"
+    case .paused: return "pause.circle.fill"
     case .chip: return "cpu"
     }
   }
@@ -36,6 +40,7 @@ public enum AppletMarkerKind: String, Sendable, CaseIterable, Comparable {
     case .authority: return "A controller can act on this tab"
     case .chip: return "A controller acts for this tab"
     case .runEnded: return "A finished run's code may still run in this tab"
+    case .paused: return "A controller paused this tab's page"
     }
   }
 
@@ -45,13 +50,14 @@ public enum AppletMarkerKind: String, Sendable, CaseIterable, Comparable {
     case .authority: return "Controller can act on this tab"
     case .chip: return "Controller acts for this tab"
     case .runEnded: return "Finished run may still run in this tab"
+    case .paused: return "Controller paused this tab's page"
     }
   }
 
   /// The actions the kind can offer, in menu order.
   public var possibleActions: [AppletMarkerAction] {
     switch self {
-    case .authority, .chip: return []
+    case .authority, .chip, .paused: return []
     case .runEnded: return [.rebuildTab]
     }
   }

@@ -105,13 +105,24 @@ final class DeclaredScriptTests: XCTestCase {
     let declared = try declaration(
       """
       (declare-permissions {:kind :browser-script} {:kind :browser-input}
-        {:kind :browser-cookies} {:kind :pane-capture})
+        {:kind :browser-cookies} {:kind :pane-capture} {:kind :browser-network-read}
+        {:kind :browser-emulation} {:kind :browser-console} {:kind :browser-network-control}
+        {:kind :browser-debug} {:kind :browser-inspector-raw})
       """)
 
     XCTAssertEqual(
-      declared.permissions, [.browserScript, .browserInput, .browserCookies, .paneCapture])
+      declared.permissions,
+      [
+        .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
+        .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
+        .browserInspectorRaw,
+      ])
 
-    for kind in ["browser-script", "browser-input", "browser-cookies", "pane-capture"] {
+    for kind in [
+      "browser-script", "browser-input", "browser-cookies", "pane-capture",
+      "browser-network-read", "browser-emulation", "browser-console", "browser-network-control",
+      "browser-debug", "browser-inspector-raw",
+    ] {
       XCTAssertThrowsError(try declaration("(declare-permissions {:kind :\(kind) :version 0})"))
     }
   }

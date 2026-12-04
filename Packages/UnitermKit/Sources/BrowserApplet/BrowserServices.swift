@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import OSLog
 import Preferences
@@ -63,12 +64,28 @@ public struct BrowserServices {
   /// cannot support in this build is left out of it.
   public var capabilities: AppletCapabilitySet
 
+  /// What the startup probe found for each private capability. Each direct private call checks it
+  /// again, so a command a test lists in `capabilities` still refuses when the report says the
+  /// call is off.
+  public var privateCapabilities: PrivateCapabilityReport
+
   /// How a next-events call's timeout is scheduled. A test fires it by hand.
   public var waitScheduler: BrowserWaitScheduler
+
+  /// How long a held request waits for its answer, and the clock that measures it. A test fires the
+  /// deadline by moving its own clock.
+  var interceptTiming = InterceptTiming()
+
+  /// How long a debugger pause lasts before the host resumes the page, and the clock that measures
+  /// it. A test fires the deadline by moving its own clock. The deadline has no setting.
+  var debugTiming = InterceptTiming()
 
   /// The bounds on a tab's and a run's page events. A policy value with no setting. A test with a
   /// small bound reaches it without a flood.
   var eventLimits = BrowserEventLimits()
+
+  /// The bounds on a tab's raw events and a run's raw bytes. A policy value with no setting.
+  var rawLimits = RawEventLimits()
 
   /// The bounds on the results a tab keeps under handles. A policy value with no setting. A test
   /// with a small bound reaches it without a large result.
@@ -81,7 +98,8 @@ public struct BrowserServices {
     downloadSweeper: DownloadSweeper = DownloadSweeper(),
     downloadCancelGrace: Duration = .seconds(30),
     clock: @escaping @Sendable () -> Date = Date.init, hang: HangPolicy = .live,
-    capabilities: AppletCapabilitySet = BrowserCapabilities.shipped,
+    capabilities: AppletCapabilitySet = BrowserCapabilities.live,
+    privateCapabilities: PrivateCapabilityReport = .current,
     waitScheduler: @escaping BrowserWaitScheduler = BrowserServices.realWaitScheduler
   ) {
     self.searchEngine = searchEngine
@@ -94,6 +112,7 @@ public struct BrowserServices {
     self.clock = clock
     self.hang = hang
     self.capabilities = capabilities
+    self.privateCapabilities = privateCapabilities
     self.waitScheduler = waitScheduler
   }
 }

@@ -40,7 +40,10 @@ extension BrowserApplet {
       for owner in Set(tabOwners.values).union(popupOwners.values) { endWorkers(of: owner) }
     }
 
-    for tab in ended { tab.resetPageSettings() }
+    for tab in ended {
+      tab.resetPageSettings()
+      tab.endDirectControl()
+    }
 
     for tab in ended where tab.scriptedThisRun {
       popupOwners[tab.id] = nil

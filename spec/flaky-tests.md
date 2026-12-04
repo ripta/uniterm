@@ -599,6 +599,10 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   key-window lines show whether another app or a panel held the keyboard. For each timed-out event, the app's records
   show whether uniterm dequeued it, and which first responder held the keyboard then. UTERM-060 M5 reads this entry's
   next Cmd-T stall. It records here whether uniterm recorded the unconfirmed T events.
+- Seen again: 2026-12-01, once, in CI `app (2)` attempt 1 of #151. That PR changes no shortcut or palette code. The
+  test did not run first in its shard. `ShortcutOwnershipUITests` started after `ScriptRunUITests`. It failed at
+  `ShortcutOwnershipUITests.swift:132`, the palette still showing after Escape, as in the first sighting. The rerun of
+  the failed jobs passed. The run's kept log was not read for the unconfirmed events.
 
 ### `DataViewerUITests.testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAFile`
 
@@ -911,6 +915,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: a post from a bound terminal session does dictionary lookups and builds a label, with no process
   inspection, so the status budget does not slow the posting step. A two-note step that never finishes points at
   the typed command not reaching the shell.
+- Seen again: 2026-12-01, in CI `app (1)` attempt 2 of #155, which changes no UI or message history code. It ran past
+  XCTest's 2-minute allowance and was ended as hung, after the loss strip had shown. Each element query took about
+  5 s on that runner, from 82 s into the test onward. The other 42 tests in the shard passed after the restart.
 - Status: unresolved.
 
 ### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
@@ -971,6 +978,59 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: the uncommitted fixes then in the tree add no termination path, and the first quit came before any driver
   started. The class then passed whole, 3 tests.
 - Status: cause found. Keys from outside the test quit the app.
+
+### `HelperClientTests.testAnOversizeImageFrameIsRefusedOnItsHeader`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 of #153. That PR changes the image helper client's open message
+  and source eviction, not how the helper starts.
+- Evidence: `HelperClientTests.swift:510`. The client ended `unavailable("The image decoder could not start
+  (closed).")` where the test expects `misbehaved` naming `tooLong`.
+- Suspected cause: a race in `ImageHelperClient.ensureRunning`. It starts the reader thread before it sends hello.
+  The test's scripted helper writes its oversize header at spawn. The reader can refuse that frame and kill the helper
+  before the main thread sends hello. The send then fails with EPIPE, which reads as `closed`, so the client reports
+  the helper as unable to start. Traced from the code, not confirmed by a log.
+- Checked: 50 of 50 local runs of the test alone passed on #153's head. The rerun of the failed CI jobs passed.
+- Cause found: under full CPU load the test failed 1 of 300 runs, on the open send rather than hello. Any send can
+  lose the race to the reader's kill, and the client then reported its own ending over the reader's.
+- Fix: "Report a misbehaving helper even when a send loses the race to its kill", landed on main in #155. A failed
+  send leaves the ending to the reader, in the image client and the document job. Its new test makes the open send
+  lose the race every time, and failed before the fix.
+- Status: fixed in #155. It moves to Fixed once its clean CI runs count.
+
+### `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 1 on #154's second head. That head changed only
+  `ProgramCaptureTests`. The test passed on the PR's first head, which had the same product code.
+- Evidence: `BrowserEventsTests.swift:715`, the longest main-thread gap was 2.49 s against its 1 s bound.
+- Checked: it passed on the rerun of the failed jobs. On an idle machine the longest gap was 0.33 s, and the frame
+  table spent 0.67 s handling 2003 frame reports.
+- Cause found: each frame report scanned the whole frame list several times on the main thread, so the flood cost
+  quadratic work.
+- Fix: "Index a browser tab's frame table so a frame flood never holds the main thread", landed on main in #155. On
+  the idle machine the gap fell to 0.029 s and the reports to 0.05 s.
+- Status: fixed in #155. It moves to Fixed once its clean CI runs count.
+
+### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
+
+- Seen: 2026-12-01, once, in CI `package` attempt 2 on #154's second head. The same head's attempt 1, and the PR's
+  first head, passed it.
+- Evidence: `MapCaptureTests.swift:407`, no pixel near the pin's blue in either the tab or the pane capture. The wait
+  for the marker view to join the window had passed, so the test did not skip.
+- Cause found: MapKit adds a new marker view to the window hidden and shows it a moment later. Under full CPU load
+  the test failed 12 of 60 runs, and every failure had the marker hidden at the capture. The capture rightly leaves
+  out a hidden marker. The test waited only for the view to join the window.
+- Fix: "Wait for MapKit to show a marker before capturing it", landed on main in #155. It also fixes the same wait in
+  `testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer`.
+- Status: fixed in #155. It moves to Fixed once its clean CI runs count.
+
+### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
+
+- Seen: 2026-12-01, once, in CI `app (1)` attempt 1 on #154's second head. That head changed only a package test. The
+  test passed on the PR's first head, which had the same product code.
+- Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher", the same helper failure as the
+  `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` entry. The run's kept log was
+  not read. It passed on the rerun of the failed jobs.
+- Status: unresolved.
 
 ## Fixed
 

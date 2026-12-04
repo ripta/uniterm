@@ -976,26 +976,35 @@ public final class ScriptHost {
 
   /// What pane chrome calls a connection: its script's name and its program's PID. Nil for a
   /// connection that is gone.
+  ///
+  /// A declared name proves nothing, so a run uniterm identified also shows its kind and ID, started
+  /// inside uniterm or not. Only an external program with no such identity, a direct client or an
+  /// undeclared run, is named by its claim alone.
   public func controllerName(_ id: UInt64) -> String? {
     guard let connection = findConnection(id), !connection.isClosed else { return nil }
 
     let name = sessions[id]?.name ?? "script"
+    let pid = connection.peer.pid
 
     if isExternalProgram(id) {
-      let label = controllerRuns[id]?.name ?? name
+      guard let run = controllerRuns[id], !run.isDirectClient else {
+        return "\(controllerRuns[id]?.name ?? name), external (PID \(pid))"
+      }
 
-      return "\(label), external (PID \(connection.peer.pid))"
+      return
+        "\(run.name), external \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
     }
 
     if let run = controllerRuns[id] {
-      let kind =
-        run.isDirectClient
-        ? "direct client" : run.identity.artifact == .file ? "declared file" : "controller"
-
-      return "\(name), \(kind) \(run.identity.controllerID) (PID \(connection.peer.pid))"
+      return "\(name), \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
     }
 
-    return "\(name) (PID \(connection.peer.pid))"
+    return "\(name) (PID \(pid))"
+  }
+
+  private static func kindName(of run: ControllerRun) -> String {
+    run.isDirectClient
+      ? "direct client" : run.identity.artifact == .file ? "declared file" : "controller"
   }
 
   private func requireWindows() throws -> any ScriptWindowAPI {

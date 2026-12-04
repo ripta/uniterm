@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
 import ControllerPackage
@@ -62,7 +63,8 @@ final class BrowserWindowTests: XCTestCase {
   private static var services: BrowserServices {
     BrowserServices(
       searchEngine: { .duckDuckGo }, hsts: HSTSStore(), downloadsDirectory: { nil },
-      reveal: NoReveal())
+      reveal: NoReveal(), capabilities: BrowserCapabilities.shipped,
+      privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]))
   }
 
   private let both: Set<ControllerPermission> = [.paneControl, .browserNavigation, .browserRead]
@@ -291,6 +293,9 @@ final class BrowserWindowTests: XCTestCase {
     for (name, power) in [
       ("script", "browser-script"), ("input", "browser-input"),
       ("cookies", "browser-cookies"), ("capture", "pane-capture"),
+      ("network", "browser-network-read"), ("emulation", "browser-emulation"),
+      ("console", "browser-console"), ("netcontrol", "browser-network-control"),
+      ("debug", "browser-debug"), ("raw", "browser-inspector-raw"),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(
