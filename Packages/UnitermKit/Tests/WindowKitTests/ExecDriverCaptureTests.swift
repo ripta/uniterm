@@ -294,8 +294,10 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// image sends nothing, and the driver keeps its connection.
   func testARevokeFailsAPendingCaptureAndRefusesTheNextOne() async throws {
     let gate = NSTemporaryDirectory() + "capture-gate-\(UUID().uuidString)"
+    let after = NSTemporaryDirectory() + "capture-after-\(UUID().uuidString)"
     let anchor = try startAnchor(
-      "declare", [request("pane"), "wait:" + gate, request("pane")],
+      "declare",
+      [request("pane"), "wait:" + gate, request("pane"), "wait:" + after, request("pane")],
       configure: { $0.mode = .held })
 
     try await answer(anchor, .allowForSession)
@@ -319,9 +321,14 @@ final class ExecDriverCaptureTests: XCTestCase {
       anchor.log.filter { $0 == "error reason: ended" }.count == 2
     }
 
+    // A late image would be written before the third capture's refusal, so the driver hears it first.
     anchor.applet.finish()
+    FileManager.default.createFile(atPath: after, contents: Data())
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: after) }
 
-    try await Task.sleep(for: .milliseconds(300))
+    await waitUntil("the third capture is refused", detail: "\(anchor.log)") {
+      anchor.log.filter { $0 == "error reason: ended" }.count == 3
+    }
 
     XCTAssertFalse(anchor.log.contains { $0.hasPrefix("capture result:") }, "\(anchor.log)")
     XCTAssertNotNil(anchor.controller.execAttachments[anchor.pane]?.channel)
@@ -357,7 +364,11 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a pane close that leaves a pending capture's handle behind, and a late image that
   /// reaches a driver of a pane that is gone. The close frees the capture, and nothing is sent.
   func testAPaneCloseFreesAPendingCapture() async throws {
-    let anchor = try startAnchor("declare", [request("pane")], configure: { $0.mode = .held })
+    let after = NSTemporaryDirectory() + "capture-after-\(UUID().uuidString)"
+    let anchor = try startAnchor(
+      "declare",
+      [request("pane"), "wait:" + after, #"request:{"type":"find","subject":"tabs"}"#],
+      configure: { $0.mode = .held })
 
     try await answer(anchor, .allowForSession)
     await waitUntil("the capture is pending", detail: "\(anchor.log)") {
@@ -369,7 +380,13 @@ final class ExecDriverCaptureTests: XCTestCase {
     controller.execPaneClosed(anchor.pane)
     anchor.applet.finish()
 
-    try await Task.sleep(for: .milliseconds(200))
+    // A late image would be written before the next capture's reply, so the driver hears it first.
+    FileManager.default.createFile(atPath: after, contents: Data())
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: after) }
+
+    await waitUntil("the driver hears the next request answered", detail: "\(anchor.log)") {
+      anchor.log.filter { $0.hasPrefix("got ") }.count >= 2
+    }
 
     XCTAssertFalse(anchor.log.contains { $0.hasPrefix("capture result:") }, "\(anchor.log)")
     XCTAssertEqual(controller.programCaptures.store.count, 0, "a handle outlived its pane")
@@ -443,10 +460,15 @@ final class ExecDriverCaptureTests: XCTestCase {
     #"{"split":"row","children":[{"pane-id":"@own"},"#
     + #"{"open":"fixture-capture","control":"remote-controlled"}]}"#
 
-  /// A driver whose capture of a member pane is held in the member's applet.
-  private func startHeldMemberCapture() async throws -> (Anchor, CaptureFixture, NodeID) {
-    let capture = #"{"type":"capture","pane":"leaf1","of":"pane"}"#
-    let anchor = try startAnchor("layout", [memberLayout, capture])
+  /// A driver whose capture of a member pane is held in the member's applet. After the first capture
+  /// fails and the file `after` exists, the driver captures the member again. That answer reaches the
+  /// driver after any late image, so a test hears it before it asserts nothing was sent.
+  private func startHeldMemberCapture(after: String) async throws -> (
+    Anchor, CaptureFixture, NodeID
+  ) {
+    let capture = #"request:{"type":"capture","pane":"leaf1","of":"pane"}"#
+    let layout = "request:{\"type\":\"layout\",\"layout\":" + memberLayout + "}"
+    let anchor = try startAnchor("declare", [layout, capture, "wait:" + after, capture])
 
     anchor.controller.enableRemoteControl(anchor.pane)
 
@@ -469,7 +491,9 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a held member capture that survives the member losing remote control. The member's
   /// image is never sent, its slot is freed, and the driver hears `ended`.
   func testAHeldMemberCaptureFailsWhenTheMemberLosesRemoteControl() async throws {
-    let (anchor, member, id) = try await startHeldMemberCapture()
+    let after = NSTemporaryDirectory() + "member-after-\(UUID().uuidString)"
+    let (anchor, member, id) = try await startHeldMemberCapture(after: after)
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: after) }
 
     anchor.controller.disconnect(id)
 
@@ -478,8 +502,11 @@ final class ExecDriverCaptureTests: XCTestCase {
     }
 
     member.finish()
+    FileManager.default.createFile(atPath: after, contents: Data())
 
-    try await Task.sleep(for: .milliseconds(200))
+    await waitUntil("the driver hears the next capture answered", detail: "\(anchor.log)") {
+      anchor.log.filter { $0.hasPrefix("got error") }.count >= 2
+    }
 
     XCTAssertFalse(anchor.log.contains { $0.hasPrefix("capture result:") }, "\(anchor.log)")
     XCTAssertEqual(anchor.controller.programCaptures.store.count, 0)
@@ -489,7 +516,9 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// remote-controlled mode, so only the generation check, or the window's end of the pane's
   /// captures, can fail it. Unlike the anchor's, a member's capture is not kept.
   func testAHeldMemberCaptureFailsWhenTheMembersControlGenerationChanges() async throws {
-    let (anchor, member, id) = try await startHeldMemberCapture()
+    let after = NSTemporaryDirectory() + "member-after-\(UUID().uuidString)"
+    let (anchor, member, id) = try await startHeldMemberCapture(after: after)
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: after) }
 
     anchor.controller.pushControl(anchor.controller.paneControls.bump(id), to: id)
 
@@ -500,8 +529,11 @@ final class ExecDriverCaptureTests: XCTestCase {
     }
 
     member.finish()
+    FileManager.default.createFile(atPath: after, contents: Data())
 
-    try await Task.sleep(for: .milliseconds(200))
+    await waitUntil("the driver hears the next capture answered", detail: "\(anchor.log)") {
+      anchor.log.filter { $0.hasPrefix("got error") }.count >= 2
+    }
 
     XCTAssertFalse(anchor.log.contains { $0.hasPrefix("capture result:") }, "\(anchor.log)")
   }

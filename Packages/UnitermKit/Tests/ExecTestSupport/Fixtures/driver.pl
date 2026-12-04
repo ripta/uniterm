@@ -222,6 +222,7 @@ if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);
     print STDERR "driver ready\n";
+    my $layout_panes;
     for my $text (@rest) {
         if ($text =~ /^wait:(.*)$/) {
             select(undef, undef, undef, 0.02) until -e $1;
@@ -235,6 +236,7 @@ if ($mode eq "script") {
         if ($text =~ /^request:(.*)$/) {
             my $message = $json->decode($1);
             resolve_own($message);
+            resolve_leaves($message, $layout_panes) if $layout_panes;
             $message->{tab} = first_tab() if defined $message->{tab} && $message->{tab} eq "\@first-tab";
             my $id = $next_id;
             request($message);
@@ -242,7 +244,12 @@ if ($mode eq "script") {
                 chomp $line;
                 my $message = $json->decode($line);
                 observe($message);
-                last if defined $message->{id} && $message->{id} == $id;
+                if (defined $message->{id} && $message->{id} == $id) {
+                    # A layout's reply names the panes that "leafN" in a later request stands for.
+                    $layout_panes = $message->{result}{panes}
+                        if ref $message->{result} eq "HASH" && ref $message->{result}{panes} eq "ARRAY";
+                    last;
+                }
             }
             next;
         }

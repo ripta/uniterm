@@ -311,9 +311,9 @@ action.
   too. A tab holds 16 handles, and a run keeps at most 32 MiB of results together with the browser's.
 - The panel row for a capture offers Allow Once and Allow for This Run, names the pane and what the capture shows, and
   says a capture reads whatever the pane shows. The power covers the driver's own pane and the remote-controlled members
-  of its groups alike. Allow Once covers one capture, and its handle reads after the capture finishes. A pane capture
-  of a pane that shows a file the driver's read scope does not hold is refused with `outside-read-scope`. A
-  verified package that did not declare `pane-capture` is refused with `refused`, and the user is never asked.
+  of its groups alike. Allow Once covers one capture, and its handle reads after the capture finishes. A capture of a
+  pane that shows a file the driver's read scope does not hold is refused with `outside-read-scope`. A verified
+  package that did not declare `pane-capture` is refused with `refused`, and the user is never asked.
 - A revoke ends the power and fails every pending capture, including one of the driver's own pane. It also ends every
   handle. The driver keeps its own applet commands and events. A capture of the driver's own pane after a revoke is
   refused. The run's end and the pane's close end the same things. A capture of the driver's own pane does not fail when
@@ -348,9 +348,10 @@ in the table below. A refusal for a bad argument, a missing place or pane, `busy
   is retryable, so a driver may send the capture again after a short wait. Every error on a `capture` frame means nothing
   was captured.
 - `ended` says the run's authority ended while the capture or a read waited: the user revoked the driver, the run or
-  the pane ended, or the target left the run's groups. `denied` says the user answered Deny, or denied the power earlier in the run. The driver's
-  next capture is refused the same way until the user chooses Ask Again in Window > Pending Requests. A refusal for a verified package's undeclared power, a full-page capture of a pane
-  that is not a browser (`unsupported-content`), and a tab the pane does not have (`unknown-tab`) never reach the user.
+  the pane ended, or the target left the run's groups. `denied` says the user answered Deny, or denied the power
+  earlier in the run. The driver's next capture is refused the same way until the user chooses Ask Again in Window >
+  Pending Requests. A refusal for a verified package's undeclared power, a full-page capture of a pane that is not a
+  browser (`unsupported-content`), and a tab the pane does not have (`unknown-tab`) never reach the user.
 - A read of a held result runs when the app's outbound queue has room, so a driver that sends every read of an image
   before it reads its stdin gets every chunk and is not ended. The same hold covers a browser's `read-result` commands,
   and the two share one count. The app promises a floor on the reads it holds, never an exact count, and never

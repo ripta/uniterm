@@ -210,10 +210,9 @@ keys are the exec spelling of every byte chunk, so UTERM-019's browser read-resu
   not an exact size. The app may return fewer bytes before the end, so a driver advances by the decoded length, and a
   read is complete when the offset plus its length reaches `size`.
 - Discard: `{"type":"discard","id":n,"handle":h}`. Its result is an empty object.
-- The error object gains an optional `reason` key beside `code` and `message`, carrying UTERM-054's
-  reason kind, or one of the exec wire's own `ended` and `denied`. Each reason rides one fixed `code` from the existing
-  set. A driver that does not know a reason still
-  acts on its code, so it can tell `busy` from a refusal.
+- The error object gains an optional `reason` key beside `code` and `message`, carrying UTERM-054's reason kind, or one
+  of the exec wire's own `ended` and `denied`. Each reason rides one fixed `code` from the existing set. A driver that
+  does not know a reason still acts on its code, so it can tell `busy` from a refusal.
 - UTERM-019's browser read-result reaches a driver as a member command. Its exec result carries a chunk
   under the same `data` and `offset` keys. That binds a key UTERM-019 leaves unnamed, before UTERM-019 M3 first ships
   exec base64.
@@ -409,7 +408,9 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
   replaces queued chunk replies with `ended` errors, in order. The shared-count test moves about 60 MB through a pipe.
 - A real browser pane stands behind one UI test: a driver's layout opens a browser on a tall page from a loopback
   server, the driver captures its full page, and the PNG reads back taller than the window with the density its own
-  pHYs chunk records. That capture does not clamp. A package test proves a clamped capture's `scale` equals the recorded density, through a fixture that clamps and whose image density differs from the window's. The reply takes the scale from the finished image, not from the request.
+  pHYs chunk records. That capture does not clamp. A package test proves a clamped capture's `scale` equals the recorded
+  density, through a fixture that clamps and whose image density differs from the window's. The reply takes the scale
+  from the finished image, not from the request.
 - Decisions made as best guesses are in the Decision Log entries dated 2026-12-03.
 
 ## Decision Log

@@ -215,7 +215,7 @@ extension MainWindowController {
 
         finishProgramCapture(
           outcome, handle: handle, pane: pane, name: name, requester: requester, source: source,
-          scale: scale, stillAllowed: stillAllowed, completion: completion)
+          stillAllowed: stillAllowed, completion: completion)
       })
 
     if started == .busy {
@@ -231,7 +231,7 @@ extension MainWindowController {
 
   private func finishProgramCapture(
     _ outcome: ScreenshotOutcome, handle: String, pane: NodeID, name: String,
-    requester: GroupOwner, source: ProgramCaptureNotices, scale: CGFloat,
+    requester: GroupOwner, source: ProgramCaptureNotices,
     stillAllowed: @MainActor () -> ProgramCaptureFailure?,
     completion: @MainActor (Result<ProgramCaptureResult, ProgramCaptureFailure>) -> Void
   ) {
