@@ -1,7 +1,8 @@
 # A page that pauses at once can show the hidden inspector's window while it connects
 
-**Status:** open
-**Estimate:** medium. It needs a design call.
+**Status:** fixed 2026-12-04
+**Fixed:** 2026-12-04
+**Estimate:** medium. It needed a design call.
 
 ## Observed
 
@@ -33,3 +34,25 @@ A design call between these options:
 - Keep the frontend's window from ever showing, by stubbing `bringToFront` and `WI._debuggerDidPause` at document
   start.
 - Both: hook early, and stub the window's show at document start.
+
+Decided by the user on 2026-12-04: both. The bridge's handling goes in at document start, and the window's show is
+stubbed at document start too.
+
+## Fix note
+
+Fixed on 2026-12-04 in "Hold a pause that lands before the bridge, and keep the hidden inspector's window down".
+
+- A document-start script on the frontend view wraps the backend connection's `dispatch` as soon as the frontend
+  creates it. From the first message that carries `Debugger.paused`, it holds that message and every later one, in
+  order. When the bridge hooks in, it sends them through its own tap, which resumes a foreign pause and counts it.
+- The same script replaces `bringToFront` from the start. The bridge keeps the original and restores it when it
+  unhooks.
+- The script goes on and comes off with the storage isolation script, so a document that runs it is reloaded or closed
+  when the session ends, as a document on the replacement stores is.
+- The regression test is `DebuggerTests.testAPageThatPausesAtOnceNeverShowsTheHiddenInspectorWhileItConnects`. It
+  connects to the `/statements` page six times. Before the fix it failed within the first few connects with a
+  `user-inspector` start failure. After the fix it passes.
+- `testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` failed in 3 of 8 runs after the breakpoint test
+  before the fix, and passed 8 of 8 after it.
+- The WebKit smoke run on 2026-12-04 found 0 of 5 connects ended as a user inspector, and rewrote the record.
+

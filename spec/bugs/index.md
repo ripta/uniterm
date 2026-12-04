@@ -99,4 +99,4 @@
 | [20261129-stopped-page-reload-test-fails-in-a-full-class-run](20261129-stopped-page-reload-test-fails-in-a-full-class-run.md) | The stopped-page reload test fails once in a full `BrowserPageUITests` run | open, not confirmed |
 | [20261130-session-allowance-skips-the-large-batch-question](20261130-session-allowance-skips-the-large-batch-question.md) | A session's open allowance skips the large-batch question as if the user had approved the count | open, not confirmed |
 | [20261130-external-declared-run-chrome-shows-unverified-name](20261130-external-declared-run-chrome-shows-unverified-name.md) | Pane chrome names a declared file started outside uniterm by its self-declared name, with no verified ID | fixed |
-| [20261201-debugger-pause-at-connect-shows-inspector](20261201-debugger-pause-at-connect-shows-inspector.md) | A page that pauses at once can show the hidden inspector's window while it connects | open |
+| [20261201-debugger-pause-at-connect-shows-inspector](20261201-debugger-pause-at-connect-shows-inspector.md) | A page that pauses at once can show the hidden inspector's window while it connects | fixed |
