@@ -108,6 +108,20 @@ The app's `driverRunsRoot` wiring has no test. `AppDelegate` has no unit-test ho
 4. Fixed. The UTERM-048 Pending override was replaced by an in-place amendment.
 5. Fixed. The `ExecPackageRun` doc wording.
 
-ADR impact found no conflict. The work stays inside the ADR-14 P9 deviation under C2 that the proposal lists. It also found one ADR text oddity for the user: ADR-14's second amendment of 2026-11-26 says it removed "starts the interpreter with a command line those verified files fix", but C2's body still says it.
+ADR impact found no conflict. The row's ADR check corrected one point: M1 does not exercise the ADR-14 P9 deviation under C2 that the proposal lists. It builds native entries only and remembers no approval, so P9 engages only in M2 and M3. It also found one ADR text oddity for the user: ADR-14's second amendment of 2026-11-26 says it removed "starts the interpreter with a command line those verified files fix", but C2's body still says it.
 
 The implementer named two ADR candidates: the verified-driver trust model, and layout envelope 4. Neither passes the bar. The proposal and ADR-14 C2 already state the trust model, and the envelope bump is ADR-06's routine case. So no candidate is recorded.
+
+## Row review (UTERM-066 M1)
+
+### Commits
+
+- "Move UTERM-066 M1's row to history"
+
+The row review found nothing at any severity. It confirmed that the five milestone-review fixes hold. It traced every M1 check to code or a test. `proposals.py freeze --row-commit` reports no hunk for UTERM-048 or UTERM-066. The other hunks it reports are the ones that predate the run.
+
+The reviewer raised one nit, not counted as a finding, and it was left as is. The `isDeclarationOnly` doc looks ahead to stored driver approvals. M2 must act on that note.
+
+The row's ADR impact found no conflict or supersession. It found the work consistent with ADR-14 P1, P7, P8, P9, P11, P13, and P15, and with ADR-03, 06, 07, 08, and 13. It found no uncovered decision that clears the ADR bar.
+
+The proposal stays accepted, since M2 and M3 are still queued.

@@ -69,3 +69,4 @@
 | UTERM-026 M1-M4 | UTERM-024, UTERM-025, UTERM-032 | The presenter view extends UTERM-025's controller across two windows |
 | UTERM-028 M1 | UTERM-024, UTERM-063 M2 | Exec drivers gain UTERM-024's commands, keys, and events. Its frames land in place at version 0, after UTERM-063 M2's strict decoders |
 | UTERM-065 M1-M2 | UTERM-063 M2 | Its read frames land in place at version 0, after UTERM-063 M2's strict decoders. Placed after UTERM-028 M1, the other driver frame work, now in history |
+| UTERM-066 M1 | UTERM-063 | Split from M2-M3: the package declaration lands in place at version 0, after UTERM-063's reset. Placed beside UTERM-065, the other driver work |
