@@ -31,6 +31,33 @@ final class ControllerReviewTextTests: XCTestCase {
       isQuestions: isQuestions)
   }
 
+  /// Catches a sheet that hides a command or a key. Each declared command shows with its name, its
+  /// title as the controller wrote it but escaped, and every key it takes, and a command with no key
+  /// says so. The keys that are new since a trust show alone, as the keys the approval lacks.
+  func testTheSheetListsEachCommandWithItsKeysAndEscapesTheTitle() throws {
+    let set = ControllerCommandSet(commands: [
+      DeclaredCommand(
+        name: "next-slide", title: "Next Slide",
+        keys: [try ControllerKey(spelling: "right"), try ControllerKey(spelling: "shift-cmd-g")]),
+      DeclaredCommand(name: "spoof", title: "Quit\u{202E}\nnow"),
+    ])
+    let review = Self.review(
+      external: false, requested: [.paneControl, .controllerCommands(set)], claim: nil)
+    let text = ControllerReviewText.summary(review)
+
+    XCTAssertTrue(text.contains("Next Slide (:next-slide): :right, :cmd-shift-g"), text)
+    XCTAssertTrue(text.contains("(:spoof): no key"), text)
+    XCTAssertFalse(text.contains("\u{202E}"), "a direction override reached the sheet")
+    XCTAssertFalse(text.contains("Quit\nnow"), "a newline in a title made a second line")
+
+    let new = ControllerReviewText.permissionLines(
+      for: .controllerCommands(
+        ControllerCommandSet(approvedKeys: [try ControllerKey(spelling: "up")])),
+      prefix: "  + ")
+
+    XCTAssertTrue(new.joined(separator: "\n").contains("Keys: :up"), "\(new)")
+  }
+
   /// Catches a sheet that leaves out what the user needs to know the program: its path, the oldest
   /// waiting connection's process, where it started, and that its first open may make a window.
   func testAnExternalSheetNamesTheProgramItsOriginAndTheNewWindow() {

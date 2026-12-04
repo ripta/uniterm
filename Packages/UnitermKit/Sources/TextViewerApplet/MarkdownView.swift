@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import Theme
 import WebKit
 
@@ -109,7 +110,7 @@ final class RuleListCompiler {
 /// document's text, and its relative images come from a scheme handler. A rule list blocks every
 /// load outside that scheme. Links open only through the pane's link policy.
 @MainActor
-final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate {
+final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, ControllerKeyBody {
   static let world = WKContentWorld.world(name: "uniterm.markdown")
   static let handlerName = "uniterm"
 
@@ -293,6 +294,12 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate {
 
   func focusPage() {
     window?.makeFirstResponder(webView)
+  }
+
+  /// The page takes no typed text, since the sanitizer passes no element that does. A page that is
+  /// a standby, or that a message or another body hides, delivers no key.
+  var controllerKeyContent: NSView? {
+    isStandby || isHiddenOrHasHiddenAncestor ? nil : webView
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? {

@@ -97,6 +97,13 @@ extension ScriptHost {
           + "an input file. Only a script file run with uniterm run can.")
     }
 
+    guard !declaration.declaresCommands else {
+      return refuseController(
+        connection,
+        "uniterm refused the declaration: a program that talks to the socket directly cannot "
+          + "declare commands. Only a script file run with uniterm run can.")
+    }
+
     guard declaration.capabilities.isEmpty else {
       return refuseController(
         connection,

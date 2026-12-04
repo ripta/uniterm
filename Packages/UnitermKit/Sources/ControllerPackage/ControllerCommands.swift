@@ -1,0 +1,253 @@
+import Foundation
+
+/// One command a controller declares: its name, the title the palette shows, and the keys bound to
+/// it. The name and the keys are data the controller reads back. The title is the controller's own
+/// text, which uniterm neutralizes and bounds wherever it shows it.
+public struct DeclaredCommand: Hashable, Sendable {
+  public let name: String
+  public let title: String
+  public let keys: [ControllerKey]
+
+  public init(name: String, title: String, keys: [ControllerKey] = []) {
+    self.name = name
+    self.title = title
+    self.keys = keys
+  }
+}
+
+/// The commands a controller declares, or the keys an approval covers.
+///
+/// A declaration holds commands. An approval holds only the keys, since a command and its title are
+/// data that never widen what the user approved. The approval's set has no commands.
+public struct ControllerCommandSet: Hashable, Sendable {
+  public let commands: [DeclaredCommand]
+
+  /// Every key the commands bind, or every key an approval covers.
+  public let keys: Set<ControllerKey>
+
+  /// A declaration's commands. The reader checks them, and this takes them as they are.
+  public init(commands: [DeclaredCommand]) {
+    self.commands = commands
+    keys = Set(commands.flatMap(\.keys))
+  }
+
+  /// What an approval stores: the keys alone.
+  public init(approvedKeys: Set<ControllerKey>) {
+    commands = []
+    keys = approvedKeys
+  }
+
+  /// The set an approval of this declaration stores.
+  public var approvedForm: ControllerCommandSet { ControllerCommandSet(approvedKeys: keys) }
+
+  /// True when `self` asks for no key that `approved` does not hold.
+  public func isCovered(by approved: ControllerCommandSet) -> Bool {
+    keys.isSubset(of: approved.keys)
+  }
+
+  // MARK: Bounds
+
+  /// The most commands one declaration holds.
+  public static let maxCommands = 32
+
+  /// The most keys one command binds.
+  public static let maxKeysPerCommand = 8
+
+  /// The most keys one declaration binds in all, which is also the most an approval holds.
+  public static let maxKeys = 64
+
+  /// The most bytes of a command's name and of its title.
+  public static let maxNameBytes = 64
+  public static let maxTitleBytes = 80
+
+  /// True for a plain command name: a lowercase letter or digit first, then lowercase letters,
+  /// digits, hyphens, and underscores.
+  static func isPlainName(_ name: String) -> Bool {
+    guard !name.isEmpty, name.utf8.count <= maxNameBytes else { return false }
+
+    return name.utf8.enumerated().allSatisfy { index, byte in
+      let lower = byte >= 0x61 && byte <= 0x7A
+      let digit = byte >= 0x30 && byte <= 0x39
+
+      return lower || digit || (index > 0 && (byte == 0x2D || byte == 0x5F))
+    }
+  }
+
+  /// True for a title the palette may show: not empty after trimming, within the byte bound, and
+  /// holding no control character. Wider cleaning happens where the title shows.
+  static func isPlainTitle(_ title: String) -> Bool {
+    guard title.utf8.count <= maxTitleBytes,
+      !title.trimmingCharacters(in: .whitespaces).isEmpty
+    else { return false }
+
+    return !title.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
+  }
+
+  /// Checks a declaration's commands as a whole. The first broken rule throws `malformed`.
+  static func check(_ commands: [DeclaredCommand]) throws {
+    guard !commands.isEmpty else {
+      throw ControllerPackageError.malformed("controller-commands needs at least one command")
+    }
+
+    guard commands.count <= maxCommands else {
+      throw ControllerPackageError.malformed(
+        "controller-commands declares \(commands.count) commands, and the most it takes is "
+          + "\(maxCommands)")
+    }
+
+    var names = Set<String>()
+    var keys = Set<ControllerKey>()
+
+    for command in commands {
+      guard isPlainName(command.name) else {
+        throw ControllerPackageError.malformed(
+          "a command's name is a keyword of at most \(maxNameBytes) bytes: lowercase letters, "
+            + "digits, hyphens, and underscores, starting with a letter or a digit. It is "
+            + "\(shown(command.name))")
+      }
+
+      guard names.insert(command.name).inserted else {
+        throw ControllerPackageError.malformed(
+          "the command :\(command.name) is declared twice")
+      }
+
+      guard isPlainTitle(command.title) else {
+        throw ControllerPackageError.malformed(
+          "the title of :\(command.name) is a string of at most \(maxTitleBytes) bytes with no "
+            + "control character, and it is not empty")
+      }
+
+      guard command.keys.count <= maxKeysPerCommand else {
+        throw ControllerPackageError.malformed(
+          "the command :\(command.name) binds \(command.keys.count) keys, and the most one "
+            + "command takes is \(maxKeysPerCommand)")
+      }
+
+      for key in command.keys {
+        guard keys.insert(key).inserted else {
+          throw ControllerPackageError.malformed(
+            "the key :\(key.spelling) is bound twice. Two spellings of one key are one key")
+        }
+      }
+    }
+
+    guard keys.count <= maxKeys else {
+      throw ControllerPackageError.malformed(
+        "controller-commands binds \(keys.count) keys, and the most it takes is \(maxKeys)")
+    }
+  }
+
+  private static func shown(_ text: String) -> String {
+    "\u{201C}" + String(text.prefix(40)) + "\u{201D}"
+  }
+
+  // MARK: Reading
+
+  /// Reads the `commands` field of a declaration: a list of structs with a name, a title, and
+  /// optionally keys.
+  static func read(_ value: StrictJSON) throws -> ControllerCommandSet {
+    var commands: [DeclaredCommand] = []
+
+    for element in try value.array("the commands") {
+      let fields = try element.members(
+        of: "a command", required: ["name", "title"], optional: ["keys"])
+      let name = try fields["name"]!.string("a command's name")
+      let title = try fields["title"]!.string("a command's title")
+      var keys: [ControllerKey] = []
+
+      if let listed = fields["keys"] {
+        for spelled in try listed.array("a command's keys") {
+          let spelling = try spelled.string("a key")
+
+          do {
+            keys.append(try ControllerKey(spelling: spelling))
+          } catch {
+            throw ControllerPackageError.malformed("\(error)")
+          }
+        }
+      }
+
+      commands.append(DeclaredCommand(name: name, title: title, keys: keys))
+    }
+
+    try check(commands)
+
+    return ControllerCommandSet(commands: commands)
+  }
+
+  /// Reads the stored form of an approval: the canonical spellings of its keys.
+  public static func readApproved(_ spellings: [String]) throws -> ControllerCommandSet {
+    var keys = Set<ControllerKey>()
+
+    for spelling in spellings {
+      let key: ControllerKey
+
+      do {
+        key = try ControllerKey(spelling: spelling)
+      } catch {
+        throw ControllerPackageError.malformed("\(error)")
+      }
+
+      guard key.spelling == spelling, keys.insert(key).inserted else {
+        throw ControllerPackageError.malformed(
+          "an approved key is stored once, in its canonical spelling")
+      }
+    }
+
+    guard keys.count <= maxKeys else {
+      throw ControllerPackageError.malformed("an approval holds at most \(maxKeys) keys")
+    }
+
+    return ControllerCommandSet(approvedKeys: keys)
+  }
+}
+
+/// The permission kinds that let a controller declare commands, and what each one declares.
+///
+/// The power to read the command events and the set of names `each-command` accepts both come from
+/// here, so a second kind that declares commands joins both by joining this list.
+public struct CommandDeclarers: Sendable {
+  /// What one kind declares, or nil for a permission of another kind.
+  public typealias Declaration = @Sendable (ControllerPermission) -> [DeclaredCommand]?
+
+  private let declarations: [Declaration]
+
+  public init(_ declarations: [Declaration]) {
+    self.declarations = declarations
+  }
+
+  /// The same list with one more kind that declares commands. This is the seam a new declaring kind
+  /// joins through.
+  public func adding(_ declaration: @escaping Declaration) -> CommandDeclarers {
+    CommandDeclarers(declarations + [declaration])
+  }
+
+  /// The kinds this build knows. Only the main kind declares commands today.
+  public static let current = CommandDeclarers([
+    { permission in
+      guard case .controllerCommands(let set) = permission.kind else { return nil }
+
+      return set.commands
+    }
+  ])
+
+  /// True when any permission declares commands.
+  public func holdsPower<S: Sequence>(_ permissions: S) -> Bool
+  where S.Element == ControllerPermission {
+    permissions.contains { permission in declarations.contains { $0(permission) != nil } }
+  }
+
+  /// The commands the permissions declare, in a stable order.
+  public func declaredCommands<S: Sequence>(_ permissions: S) -> [DeclaredCommand]
+  where S.Element == ControllerPermission {
+    var commands: [DeclaredCommand] = []
+
+    for permission in permissions.sorted() {
+      for declaration in declarations {
+        if let declared = declaration(permission) { commands += declared }
+      }
+    }
+
+    return commands
+  }
+}

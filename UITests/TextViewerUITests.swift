@@ -1084,4 +1084,72 @@ final class TextViewerUITests: UnitermUITestCase {
       "a two-line selection put \(String(describing: field.value)) in the field")
     XCTAssertTrue(waitFor(count, timeout: 20) { $0 == "1 of 1" })
   }
+
+  // MARK: A controller's keys
+
+  /// Catches a controller's keys that never reach it from a real Markdown page, that also scroll the
+  /// page, or a badge that does not say the controller is taking keys. A controller that bound the
+  /// right arrow, the letter j, and the left arrow gets each from the page the program showed, and
+  /// the pane's badge says so in its accessibility value and lists the commands with the word
+  /// Controller.
+  ///
+  /// The package tests prove the route, the order, and the focus handoffs. This proves the keys
+  /// reach the real page through the real web view.
+  func testAControllersKeysReachItFromTheMarkdownPage() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      keyControllerSource(
+        commands:
+          """
+          {:name :next :title "Next Slide" :keys [:right :j]}
+                      {:name :previous :title "Previous Slide" :keys [:left]}
+          """,
+        names: ["next", "previous"], stop: "previous"),
+      named: "keys-page", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the page never showed. \(errorText(run))")
+
+    let badge = window.buttons.matching(
+      NSPredicate(format: "identifier BEGINSWITH %@", "pane-control-")
+    )
+    .matching(NSPredicate(format: "value CONTAINS %@", "controller taking keys")).firstMatch
+
+    page.click()
+
+    XCTAssertTrue(
+      badge.appears(timeout: 20), "no badge says the controller is taking keys. \(errorText(run))")
+    keepElementScreenshot(window, named: "controller-keys-indicator")
+
+    badge.click()
+
+    XCTAssertTrue(
+      app.menuItems["pane-control-key-0"].appears(timeout: 5), "the menu lists no command")
+    XCTAssertTrue(app.menuItems["pane-control-revoke"].exists, "Revoke All Controllers is gone")
+    app.typeKey(.escape, modifierFlags: [])
+    page.click()
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+    app.typeKey("j", modifierFlags: [])
+    app.typeKey(.leftArrow, modifierFlags: [])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8),
+      "next right\nnext j\nprevious left\n")
+  }
+
+  private func errorText(_ run: ScriptRun) -> String {
+    (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+  }
 }

@@ -543,6 +543,8 @@ extension ScriptHost {
       releaseHeldCalls(of: connection)
     }
 
+    if let run = controllerRuns[connection.id] { registerCommands(for: run) }
+
     controllersChanged()
   }
 

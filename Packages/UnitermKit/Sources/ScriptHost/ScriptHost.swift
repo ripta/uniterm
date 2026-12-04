@@ -229,6 +229,22 @@ public final class ScriptHost {
   /// The forms every connection opened, by handle.
   var forms = FormSlots()
 
+  /// The commands each live run declared and the events their invocations made, by connection.
+  /// One store holds them for every window. A window asks it when its palette opens and when a key
+  /// arrives, and keeps no copy, so a revoked run lingers nowhere.
+  var commandRuns: [UInt64: RunCommands] = [:]
+
+  /// The reads of command events that wait, by connection. Each holds one of the connection's
+  /// in-flight calls until it is answered.
+  var commandReads: [UInt64: [PendingCommandRead]] = [:]
+
+  var lastCommandEpoch: UInt64 = 0
+  var lastCommandReadSerial: UInt64 = 0
+
+  /// Times a read's wait. Only a test replaces it, so no test sleeps.
+  var commandTimer: (Double, @escaping @MainActor () -> Void) -> () -> Void =
+    ScriptHost.liveCommandTimer
+
   /// The most calls one connection may have waiting for the user's answer. The listener lets a
   /// connection hold this many calls unanswered, so a bound here only guards the list itself.
   static let maxHeldCalls = ScriptConnection.maxInFlight
@@ -347,6 +363,8 @@ public final class ScriptHost {
 
   public func stop() {
     for connection in forms.connections { endForms(of: connection) }
+
+    for connection in Array(commandRuns.keys) { endCommands(of: connection) }
 
     listener.stop()
     task?.cancel()
@@ -548,6 +566,12 @@ public final class ScriptHost {
     case .openForm, .waitForm, .discardForm:
       runFormCall(call, id: id, on: connection)
 
+    case .readCommandEvents(let cursor, let timeout):
+      readCommandEvents(cursor: cursor, timeoutMilliseconds: timeout, id: id, on: connection)
+
+    case .cancelCommandEvents:
+      cancelCommandReads(id: id, on: connection)
+
     default:
       connection.reply(id: id, result: run(call, on: connection, once: once))
     }
@@ -614,7 +638,8 @@ public final class ScriptHost {
       }
 
     case .openPane, .openTab, .sendCommand, .requestLayout, .readClipboard, .writeClipboard,
-      .openForm, .waitForm, .discardForm, .capture:
+      .openForm, .waitForm, .discardForm, .capture, .readCommandEvents,
+      .cancelCommandEvents:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
 
     case .readCapture(let handle, let offset):
@@ -907,6 +932,7 @@ public final class ScriptHost {
   /// with it, so no queued request outlives the authority it asked under.
   func authorityEnded(_ id: UInt64) {
     endForms(of: id)
+    endCommands(of: id)
     clipboardGrants[id] = nil
     permissionRequests.end(.connection(id))
     permissionRequests.end(.unboundOpen(id))
@@ -1234,6 +1260,8 @@ public final class ScriptHost {
   /// applets report their own sessions ending as the window closes. This also covers a session
   /// whose end was never reported.
   public func windowClosed(_ window: UInt64) {
+    for run in controllerRuns.values where run.window == window { endCommands(of: run.connection) }
+
     for (key, roots) in paneRoots where key.window == window {
       roots.forEach(sessionRoots.remove)
       paneRoots[key] = nil

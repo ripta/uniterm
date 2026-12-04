@@ -70,7 +70,7 @@ public enum ControllerPermissionReader {
       let fields = try element.members(
         of: "a permission", required: ["kind"],
         optional: [
-          "name", "executable", "directory", "environment", "directories", "version",
+          "name", "executable", "directory", "environment", "directories", "version", "commands",
         ])
       let permissionKind = try fields["kind"]!.string("a permission's kind")
 
@@ -97,6 +97,10 @@ public enum ControllerPermissionReader {
 
       guard permissionKind == "path-read" || fields["directories"] == nil else {
         throw ControllerPackageError.malformed("only path-read takes directories")
+      }
+
+      guard permissionKind == "controller-commands" || fields["commands"] == nil else {
+        throw ControllerPackageError.malformed("only controller-commands takes commands")
       }
 
       if permissionKind != "capability", fields["name"] != nil {
@@ -160,6 +164,13 @@ public enum ControllerPermissionReader {
       case "input-folder":
         throw ControllerPackageError.malformed(
           "input-folder is not a kind a declaration may name")
+
+      case "controller-commands":
+        guard let commands = fields["commands"] else {
+          throw ControllerPackageError.malformed("controller-commands needs a list of commands")
+        }
+
+        permissionValue = .controllerCommands(try ControllerCommandSet.read(commands))
 
       case "host-launch":
         guard let executable = fields["executable"], let directory = fields["directory"],

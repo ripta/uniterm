@@ -46,6 +46,61 @@ final class DeclaredScriptTests: XCTestCase {
 
   // MARK: Reading
 
+  // MARK: Commands
+
+  /// Catches the presenter's own declaration failing to read, and a command that loses its title
+  /// or a key on the way to the app.
+  func testACommandsDeclarationReadsAsTheNamesTitlesAndKeysItWrites() throws {
+    let declared = try declaration(
+      """
+      (declare-permissions {:id "dev.example.presenter" :name "Presenter"}
+        {:kind :pane-control}
+        {:kind :controller-commands
+         :commands [{:name :next-slide :title "Next Slide" :keys [:right :page-down :space]}
+                    {:name :previous-slide :title "Previous Slide" :keys [:left :cmd-left-bracket]}
+                    {:name :overview :title "Overview"}]})
+      """)
+    let set = try XCTUnwrap(declared.permissions.compactMap(\.commandSet).first)
+
+    XCTAssertEqual(set.commands.map(\.name), ["next-slide", "previous-slide", "overview"])
+    XCTAssertEqual(set.commands.map(\.title), ["Next Slide", "Previous Slide", "Overview"])
+    XCTAssertEqual(set.commands[0].keys.map(\.spelling), ["right", "page-down", "space"])
+    XCTAssertEqual(set.commands[1].keys.map(\.spelling), ["left", "cmd-left-bracket"])
+    XCTAssertEqual(set.commands[2].keys, [])
+  }
+
+  /// Catches a string where a keyword belongs inside `:commands`, or the reverse. The JSON the app
+  /// reads cannot tell the two apart, so the command's converter refuses each before it sends.
+  func testAStringWhereAKeywordBelongsInsideCommandsIsRefusedAndTheReverseToo() {
+    func source(_ command: String) -> String {
+      "(declare-permissions {:kind :pane-control} {:kind :controller-commands :commands [\(command)]})"
+    }
+
+    for (bad, fragment) in [
+      (#"{:name "next" :title "Next"}"#, ":name takes a keyword"),
+      (#"{:name :next :title :Next}"#, ":title takes a string"),
+      (#"{:name :next :title "Next" :keys ["right"]}"#, "a list of keywords"),
+      (#"{:name :next :title "Next" :keys :right}"#, ":keys takes a list of keywords"),
+      (#"{:name :next :title "Next" :keys [1]}"#, "a list of keywords"),
+    ] {
+      assertInvalid(source(bad), saying: fragment)
+    }
+
+    assertInvalid(
+      "(declare-permissions {:kind :pane-control} {:kind :controller-commands :commands {:name :a}})",
+      saying: ":commands takes a list of structs")
+    assertInvalid(
+      "(declare-permissions {:kind :pane-control} {:kind :controller-commands :commands [:a]})",
+      saying: "a list of structs")
+  }
+
+  /// Catches a command declared without pane control, which the command refuses before it sends.
+  func testCommandsWithoutPaneControlAreRefusedAndSayToAddIt() {
+    assertInvalid(
+      #"(declare-permissions {:kind :controller-commands :commands [{:name :a :title "A"}]})"#,
+      saying: "Add {:kind :pane-control}")
+  }
+
   /// Catches a declaration read as something other than what it says, with a shebang line,
   /// comments, and blank lines before it and every literal the form allows.
   func testAValidDeclarationIsReadWithOnlyAShebangAndCommentsBeforeIt() throws {

@@ -32,6 +32,11 @@ public struct FileDeclaration: Equatable, Sendable {
     Set(permissions.compactMap(\.capabilityName))
   }
 
+  /// True when the declaration lists the kind that declares commands.
+  public var declaresCommands: Bool {
+    permissions.contains { $0.commandSet != nil }
+  }
+
   /// True when the declaration marks the file as taking an input file.
   public var takesInputFile: Bool {
     permissions.contains { $0.kind == .inputFile }
@@ -116,6 +121,14 @@ public struct FileDeclaration: Equatable, Sendable {
 
     let permissions = try ControllerPermissionReader.read(
       fields["permissions"]!, allowsCapabilities: true, subject: .file)
+
+    if permissions.contains(where: { $0.commandSet != nil }),
+      !permissions.contains(where: { $0.kind == .paneControl })
+    {
+      throw ControllerPackageError.malformed(
+        "controller-commands acts on the panes the file's layout opens, so it needs pane-control. "
+          + "Add {:kind :pane-control} to the declaration")
+    }
 
     return FileDeclaration(id: id, name: name, permissions: permissions)
   }

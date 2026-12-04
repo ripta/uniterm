@@ -132,6 +132,11 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// declaration may name it.
   case inputFolder(InputFolderScope)
 
+  /// The controller declares commands the user invokes from the palette, and keys that invoke them.
+  /// Only a script file's declaration holds the commands. An approval holds the keys alone, since a
+  /// command's name and title never widen what the user approved.
+  case controllerCommands(ControllerCommandSet)
+
   /// The kind as the descriptor and the policy file spell it.
   public var name: String {
     switch self {
@@ -156,6 +161,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .askUser: return "ask-user"
     case .inputFile: return "input-file"
     case .inputFolder: return "input-folder"
+    case .controllerCommands: return "controller-commands"
     }
   }
 
@@ -168,7 +174,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
-      .browserInspectorRaw, .askUser, .inputFile:
+      .browserInspectorRaw, .askUser, .inputFile, .controllerCommands:
       return ""
     case .inputFolder(let scope): return scope.folder
     case .capability(let name): return name
@@ -204,7 +210,7 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
     "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0,
     "browser-network-control": 0, "browser-debug": 0, "browser-inspector-raw": 0, "ask-user": 0,
-    "input-file": 0, "input-folder": 0,
+    "input-file": 0, "input-folder": 0, "controller-commands": 0,
   ])
 
   /// The kinds whose review text says this build grants nothing for them. A permission of one of
@@ -236,6 +242,7 @@ public enum ControllerPermissionPlacement {
     switch kind {
     case "input-file": return [.file]
     case "input-folder": return [.store]
+    case "controller-commands": return [.file, .store]
     default: return [.package, .file, .store]
     }
   }
@@ -252,6 +259,10 @@ public enum ControllerPermissionPlacement {
     case ("input-file", _):
       return "input-file is declared in a script file and never stored. uniterm replaces it with "
         + "the input folder when it reviews the run"
+
+    case ("controller-commands", _):
+      return "a controller package cannot declare commands. Only a script file declares "
+        + "controller-commands"
 
     default:
       return "\(kind) is not a kind a declaration may name. uniterm sets it from the input file's "
@@ -433,6 +444,10 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let askUser = ControllerPermission(.askUser)
   public static let inputFile = ControllerPermission(.inputFile)
 
+  public static func controllerCommands(_ set: ControllerCommandSet) -> ControllerPermission {
+    ControllerPermission(.controllerCommands(set))
+  }
+
   public static func capability(_ name: String) -> ControllerPermission {
     ControllerPermission(.capability(name))
   }
@@ -470,6 +485,13 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     if case .inputFolder = kind { return true }
 
     return false
+  }
+
+  /// The commands and keys a controller-commands permission holds.
+  public var commandSet: ControllerCommandSet? {
+    if case .controllerCommands(let set) = kind { return set }
+
+    return nil
   }
 
   /// The capability's name, when this is a capability.
@@ -510,6 +532,9 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .inputFile: return "9"
     case .inputFolder(let scope):
       return "9a" + scope.folder + "\u{0}" + scope.recorded.joined(separator: ",")
+    case .controllerCommands(let set):
+      return "9b" + set.keys.map(\.spelling).sorted().joined(separator: ",") + "\u{0}"
+        + set.commands.map(\.name).joined(separator: ",")
     }
   }
 }

@@ -252,6 +252,14 @@ enum ControllerReviewText {
       return lines
     }
 
+    if case .controllerCommands(let set) = permission.kind {
+      let indent = String(repeating: " ", count: prefix.count + 2)
+
+      lines += commandLines(set, indent: indent)
+
+      return lines
+    }
+
     guard case .pathRead(let scope) = permission.kind else { return lines }
 
     let labels = scope.protectedLabels(resolved: resolved)
@@ -266,6 +274,25 @@ enum ControllerReviewText {
     }
 
     return lines
+  }
+
+  /// One line for each declared command, with its name and its keys, so the user sees every key the
+  /// controller takes before it takes one. The title is the controller's own text and is escaped
+  /// as every name on the sheet is. An approval keeps keys alone, so a set with no commands lists
+  /// its keys on one line.
+  static func commandLines(_ set: ControllerCommandSet, indent: String) -> [String] {
+    func keyList(_ keys: [ControllerKey]) -> String {
+      keys.isEmpty ? "no key" : keys.map { ":" + $0.spelling }.joined(separator: ", ")
+    }
+
+    guard !set.commands.isEmpty else {
+      return [indent + "Keys: " + keyList(set.keys.sorted())]
+    }
+
+    return set.commands.map { command in
+      indent + LaunchApprovalText.escaped(command.title) + " (:\(command.name)): "
+        + keyList(command.keys)
+    }
   }
 
   /// What a review that asks for browser navigation says. The browser signs in as the user, and

@@ -406,6 +406,10 @@ public enum ControllerPolicyFile {
       fields = try value.members(
         of: "an input-folder scope", required: ["kind", "edition", "folder", "recorded"])
 
+    case "controller-commands":
+      fields = try value.members(
+        of: "a controller-commands scope", required: ["kind", "edition", "keys"])
+
     default:
       fields = try value.members(of: "a \(kind) scope", required: ["kind", "edition"])
     }
@@ -492,6 +496,21 @@ public enum ControllerPolicyFile {
       }
 
       permission = .inputFolder(InputFolderScope(folder: folder, recorded: names))
+
+    case "controller-commands":
+      if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
+        throw ControllerPolicyFileError.unreadable(refusal)
+      }
+
+      do {
+        permission = .controllerCommands(
+          try ControllerCommandSet.readApproved(
+            try fields["keys"]!.array("an approved key list").map {
+              try $0.string("an approved key")
+            }))
+      } catch ControllerPackageError.malformed(let text) {
+        throw ControllerPolicyFileError.unreadable(text)
+      }
 
     case "capability":
       let name = try fields["name"]!.string("a capability's name")
@@ -727,6 +746,9 @@ public enum ControllerPolicyFile {
         ("folder", .string(scope.folder)),
         ("recorded", .array(scope.recorded.map(JSONText.string))),
       ]
+
+    case .controllerCommands(let set):
+      members.append(("keys", .array(set.keys.map(\.spelling).sorted().map(JSONText.string))))
 
     case .capability(let name):
       members.append(("name", .string(name)))

@@ -1,8 +1,8 @@
 # UTERM-024: Controller Input Channel
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-30
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -223,9 +223,9 @@ Decision: a per-run cursor buffer, in UTERM-019's shape. (autonomous)
 - A read takes a cursor and a timeout. It replies when events past the cursor exist or the timeout passes. The reply
   carries the events, the new cursor, and how many events were dropped since the cursor.
 - A read only looks. A failed or lost reply loses nothing, and several readers can each keep a cursor.
-- An event carries the command's name, the node ID of the member pane whose content had focus, and the input: the
-  palette, or the key that triggered it. Node IDs are unique within a window, and a controller's groups are all in its
-  own window, per UTERM-004 "Same window only".
+- An event carries the command's name, the pane identity a script already holds for the member pane whose content had
+  focus, and the input: the palette, or the key that triggered it. A controller's groups are all in its own window, per
+  UTERM-004 "Same window only". Amended 2026-12-01; see Decision Log.
 - An event from UTERM-076's menu bar drop-down has the input `:menu-bar` and carries no pane and no window. An event
   from a drop-down group or list entry also carries that entry's string value. An event with no entry carries no value
   field. Amended 2026-11-30; see Decision Log.
@@ -243,15 +243,15 @@ Original question: how controller commands are added and removed at runtime, how
 membership, and how the controller's name looks in a palette row and in search.
 
 Decision: `CommandRegistry` stays fixed after launch. Controller commands live in one store the whole app shares, keyed
-by run. (autonomous) Amended 2026-11-20; see Decision Log.
+by run. (autonomous) Amended 2026-12-01; see Decision Log.
 
 - The host owns which commands each run declared and whether its authority holds. Each window owns membership, through
   its own tree's group owners. A window queries the store when its palette opens and when a key arrives. Nothing is
   mirrored into windows, so a revoked controller can never linger in a window that missed an update.
 - Menu building, the menu's key route, and applet key resolution never see controller commands.
 - A controller's commands are namespaced by its run. A bad declaration is refused with an error, never a precondition.
-- A controller's key is checked against the reserved keys and remaps that are live when the key arrives. The check at
-  declaration exists only to warn the user early.
+- A controller's key is checked against the reserved keys and remaps that are live when the key arrives. Nothing is
+  checked at declaration, so the user is told on the first press that loses.
 - A palette row for a controller command keeps a kind word uniterm draws, "Controller", in the right-label slot, where
   uniterm's own commands read "Command". The row also names the controller in the text pane chrome shows for it. Search
   matches that name at the detail tier, so it never outranks a title match.
@@ -318,8 +318,9 @@ Decision: the set of keys a controller takes is the scope of its approval. (auto
   set asks again, and the review lists the new keys.
 - Commands, their titles, and which command a key triggers are data. The review shows them, and they never widen the
   approval.
-- A wider approval covers every subset of its keys. It replaces the narrower stored approval it covers, so a policy
-  does not grow with each signed version that adds a key.
+- A wider approval covers every subset of its keys. Approving keys folds them into the one stored approval, so a policy
+  does not grow with each signed version that adds a key. The fold stops at the 64 keys the store reads, and past it
+  the newly approved keys replace the held ones. Amended 2026-12-01; see Decision Log.
 
 Rationale: a key is the one thing a controller takes from the user, so ADR-09's rule that broader scopes need consent
 applies to it. A palette entry or a title grants nothing, and each row is already attributed with uniterm's kind word.
@@ -376,7 +377,8 @@ Decision: commands are fields of the permission entry, and the helpers read thro
 ```
 
 - The kind is `:controller-commands`. Command names and keys are keywords, and titles are strings.
-- A key with modifiers is one keyword, with modifiers first in a fixed order, such as `:cmd-shift-g`. A key that cannot
+- A key with modifiers is one keyword, with modifiers first in the order `cmd`, `ctrl`, `opt`, `shift`, such as
+  `:cmd-shift-g`. Amended 2026-12-01; see Decision Log. A key that cannot
   appear in a keyword has a named token, such as `:cmd-left-bracket`. The modifiers are a closed set, so `:cmd--` is
   Cmd-Minus. An unknown key refuses the file.
 - The declaration's converter types every field inside `:commands`, so a string where a keyword belongs refuses the
@@ -385,7 +387,9 @@ Decision: commands are fields of the permission entry, and the helpers read thro
 - A stored approval holds each key in this keyword spelling, which never changes meaning. A later build that folds
   keys differently, such as through another keyboard layout, moves the kind's edition rather than changing how a
   stored key reads.
-- `(uniterm/read-command-events cursor timeout)` is the raw read. It returns `{:events [...] :cursor n :dropped n}`.
+- `(uniterm/read-command-events cursor timeout)` is the raw read. It returns
+  `{:events [...] :cursor n :dropped n :commands [...]}`, where `:commands` names every declared command. The timeout is
+  in milliseconds. Amended 2026-12-01; see Decision Log.
 - `(uniterm/command-events)` returns a reader that holds its own cursor. `(uniterm/next-command reader &opt timeout)`
   returns one event, or nil on timeout, and raises on a drop. `(uniterm/each-command reader handlers &opt stop)` calls a
   handler per event, as UTERM-019's `each-event` does. Event names come back as keywords, so a handler table keyed by
@@ -511,7 +515,7 @@ None.
 
 ### M1: Commands and the event read
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A Janet controller's declared commands show in the palette, each row naming the controller, only when the palette
   opened from a member pane's content
@@ -532,8 +536,8 @@ None.
   keys. One that takes the same keys, fewer keys, or the same key spelled another way runs without review
 - After a wider key set is approved, every subset of it reuses the approval
 - A declaration with more commands or keys than the bound is refused
-- Approving a wider key set replaces the narrower stored approval it covers, so a policy does not grow with each signed
-  version
+- Approving a wider key set folds it into the narrower stored approval up to the stored bound, and replaces it past
+  that, so a policy does not grow with each signed version. Amended 2026-12-01; see Decision Log
 - A controller's title is neutralized and bounded in the palette, as tab details are
 - A declaration of the new kind without pane control is refused, and its error says to add pane control
 - Revoking a controller while the palette is open removes its rows, and choosing a stale row records nothing
@@ -549,9 +553,27 @@ None.
   `each-command` stops by its stop rule. A handler key that names no declared command is refused. A command declared
   under UTERM-076's `:menu-bar` counts as declared. Amended 2026-11-30; see Decision Log
 
+**As built:**
+
+- The bounds are run best guesses: 32 commands, 8 keys on one command, 64 keys in all, a name of at most 64 bytes, a
+  title of at most 80 bytes, a read wait of at most 30000 ms, and 64 events in one reply. The buffer's 256 is the
+  settled bound. See the Decision Log entry of 2026-12-01.
+- A cursor holds the run's epoch in its high bits and an event count in its low bits, so a cursor from before the run
+  is told from one past the newest. The raw read's reply also names the declared commands, which `command-events`
+  hands to `each-command` to refuse a handler for an undeclared name.
+- The power to declare commands, and the commands the raw read's `:commands` names, come from one list of declaring
+  kinds in the package target. `CommandDeclarers.adding` is the seam UTERM-076's `:menu-bar` joins that list through
+  when it lands. A unit test proves a stand-in kind added through it joins both the power check and
+  `declaredCommands`, and the clause that a `:menu-bar` run reads is confirmed when UTERM-076 lands. Amended
+  2026-12-01; see Decision Log.
+- The controller's own tests of the palette run in real windows with fake applets. The find field is told from content
+  by the type of the first responder, a text field or its editor, and no UI test drives a real find field. The
+  coordinator runs the palette UI classes.
+- Keys are parsed, stored, and approved here. Delivering one to a controller is M2.
+
 ### M2: Keys
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-11-20; see Decision Log.
 
@@ -563,7 +585,7 @@ Amended 2026-11-20; see Decision Log.
 - A text viewer member showing a PDF or a text file delivers no key to the controller
 - A test fails if the Markdown sanitizer allows an element or attribute that takes text
 - A remap that appears after declaration drops the controller's key, and the user is told then
-- A dropped controller key is reported once per run, not on every press
+- A dropped controller key is reported once for each key in a run, on the first press that loses, not on every press. Amended 2026-12-01; see Decision Log.
 - After the controller's `show-markdown` replaces a PDF in a focused member, a bound key reaches the controller at once
   when focus is in the Markdown content, with no click or focus move first
 - A member whose last body before a message body was Markdown keeps its keys live when Markdown returns. The bound key
@@ -589,6 +611,29 @@ Amended 2026-11-20; see Decision Log.
 - The key indicator shows on each pane where the controller's keys are live
 - A controller key reaches it only after uniterm's keys, the user's remaps, and the applet's keys, and never from
   content that takes typed text
+
+**As built:**
+
+- The Markdown body's opt-in is built here, as the milestone's checks need a body that opts in. This meets UTERM-030
+  M1's check "The Markdown body delivers controller keys". UTERM-030's row repoints that check.
+- The window decides a controller's key once, at the first of AppKit's two delivery points that sees it. Both points
+  ask the live menu first, so uniterm's items, the user's remaps, and the applet's items win, in that order, whichever
+  point a key comes through. No ADR-04 Decision bullet is touched, and no ADR is written, as the settled decision says.
+- A message body, a standby page, and a hidden Markdown page never deliver a key. The body host holds the keyboard
+  while the body that held it is hidden or removed, so it never falls to a neighbor pane. The next body that shows takes
+  it back, unless the user moved it. A Markdown page that replaces a PDF or a text body now takes the keyboard it held.
+  A Markdown page that is followed by a PDF or a text body now hands the keyboard to that body, where before the
+  keyboard was lost.
+- A sanitizer test reads the allowed elements and attributes from the page and fails on any element that takes text,
+  any editable or handler attribute, and any element that is not in a reviewed list. It also renders hostile markup and
+  finds nothing editable.
+- Package tests prove the order, the pane and body gates, the once-per-key report, the badge menu and value, and the
+  focus handoffs. A remap onto a plain arrow is proven with a stand-in for AppKit's remap flag. UI tests written for the
+  real remaps (`-NSUserKeyEquivalents`), the real web view, the terminal and find-field letter case, and the badge
+  were not run in the implementer's session. The coordinator runs them.
+- A controller's key that no menu item holds can reach it, such as a key the system keeps for itself without a menu
+  item. A controller that binds Tab keeps the key from moving focus out of the page. The bound that ADR-14 P15 needs is in the Decision Log entry of 2026-12-01.
+- The run best guesses are in the Decision Log entry of 2026-12-01.
 
 ## Decision Log
 
@@ -753,6 +798,67 @@ Amended 2026-11-20; see Decision Log.
   - M1's `each-command` check counts `:menu-bar` commands as declared.
   - "Palette only, with the controller named" gains a note that its "no menu bar item" means uniterm's main menu. Its
     text is unchanged.
+- 2026-12-01 (autonomous): M1's run best guesses, none of which a user decision settled.
+  - Bounds: 32 commands, 8 keys on one command, 64 keys in all, a command name of at most 64 bytes of lowercase
+    letters, digits, hyphens, and underscores, a title of at most 80 bytes with no control character, a key spelling of
+    at most 48 bytes, a wait of at most 30000 ms, and 64 events in one reply. A declaration of no command, a name or a
+    key bound twice, and a key spelled two ways for one chord are refused. The text only said "the bound".
+  - Modifiers spell in the order `cmd`, `ctrl`, `opt`, `shift`. The reader also takes `command`, `control`, `option`,
+    `alt`, any order, and a capital letter as Shift. The canonical spelling is what an approval stores. The text said
+    "a fixed order" with `:cmd-shift-g` as its one example.
+  - The raw read's reply gains `:commands`, the declared names, beside `:events`, `:cursor`, and `:dropped`. The text
+    listed three fields. `each-command` needs the names to refuse a handler for a command nobody declared, and the
+    script holds no other copy of its declaration. The timeout is in milliseconds, as the browser's is.
+  - `each-command`'s stop rule is a command name, a list of names, or a function of the event, and a handler returning
+    `:stop` stops too. `next-command` with no timeout waits for an event.
+  - An event names its pane by the pane identity a script already holds, and its input by `palette`, or later the key's
+    canonical spelling. The text said "the node ID".
+  - A cursor is an epoch and a count, so a cursor from before the run is refused and not mistaken for a position.
+  - The approval folds approved keys into one entry. The text said a wider approval "replaces the narrower stored
+    approval it covers", which left two entries when two versions each added a key the other lacked. The fold stops at
+    the stored bound of 64 keys, and past it the newly approved set alone is stored, which is the original behavior.
+    A union past the bound would be an entry the reader refuses, and that entry would lose its whole policy. Reading a
+    file holding the old shape needs no change, since no build has stored the kind.
+  - Allow Once gives the run its command power, as it gives its capabilities and input folder, since no use of a
+    command is a moment to ask at. Pane control still asks on its first use.
+  - A program that talks to the socket directly cannot declare commands. The text named only a Janet controller.
+  - The palette lists the rows only when the first responder is in the applet's content and is no text field or
+    field editor. A web page's own text field is not seen, which M2's opt-in rule decides for keys.
+  - A controller's rows carry their own kind, `Controller`. The Commands chip lists them with uniterm's commands.
+- 2026-12-01 (autonomous): M2's run best guesses, none of which a user decision settled.
+  - The indicator shows on one pane, the one whose opted-in content holds the keyboard. The other reading shows it on
+    every live member. "Each pane where the keys are live" holds, since only one pane has the keyboard at a time.
+  - A drop is told once for each key in a run, on the first press that loses. The text said "reported once per run".
+    A key bound to two commands in two runs is told in each run. Re-registering a run starts the count afresh.
+  - "Told then" means on the first losing press. The early warning at declaration, which "Registry mechanism" mentioned
+    and M1 never built, is not built. That bullet said "The check at declaration exists only to warn the user early."
+    It now says nothing is checked at declaration.
+  - A key the user holds down records one event for each repeat. The buffer of 256 drops the oldest, and `next-command`
+    raises as it does for any drop. The 2026-11-20 amendment removed the repeat check.
+  - The contents sidebar lists palette rows, since the palette judges the pane that had focus, and takes no key, since a
+    key needs an opted-in body.
+  - A letter typed for a PDF form field reaches the controller once a program swaps in Markdown, when the controller
+    binds it. The settled "A body that changes while the pane has focus" says so, and the docs say so plainly.
+  - The badge lists at most 8 commands and counts the rest. A command with no key reads "palette only". The badge takes
+    the keyboard symbol and the blue tint. The accessibility value gains ", controller taking keys" after the owner, so
+    the exact value on the source pane and on a member whose keys are not live stays as it was.
+  - The text of a dropped key's message names the controller, the command, the key as a menu shows it, and the owner of
+    the key: the user's shortcut, uniterm's item, or the pane's item. It says to remap that command or revoke the
+    controller.
+  - A controller's key that the run can no longer record, because its run just ended, goes on to the view.
+  - A key is matched by the characters it types ignoring modifiers, as menu items are. A layout that types a different
+    character for a key compares by that character. The proposal accepts this for menus already.
+  - A key that no menu item holds can go to a controller. A controller bound to Tab stops focus from leaving the page.
+    ADR-14 P15 forbids holding the user's input without limit, so the bound is this. uniterm's keys, the user's
+    remaps, and the applet's keys still win over the controller's. A click elsewhere moves focus out. The badge shows
+    the live keys. Revoke ends the run.
+  - The declared-names helper `declaredNames` had no production caller, since the raw read's `:commands` comes from
+    `declaredCommands`. It is removed. M1's text said the power and "the set of declared names" come from one list.
+    Both the power check and `declaredCommands` read the list, and `adding` is its seam for UTERM-076.
+  - A message body between two Markdown bodies holds the keyboard in the pane. This changes nothing for a pane that was
+    told to focus while it showed a message: that pane still waits for the document, as before.
+  - Each UI test is written and not run. They build on the shared `startScript` and `keyControllerSource` helpers added
+    to the UI test base class.
 
 ## References
 

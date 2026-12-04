@@ -911,6 +911,12 @@
   api.matchInSelection = matchInSelection;
   api.foldText = function (text) { return foldText(String(text), false).text; };
 
+  // What the sanitizer lets through, read only. A test reads it to prove no element or attribute
+  // that takes typed text is ever allowed, since a controller's keys reach the page.
+  api.sanitizerPolicy = function () {
+    return { tags: ELEMENTS.slice(), attributes: SANITIZER_CONFIG.ALLOWED_ATTR.slice() };
+  };
+
   window.umViewer = api;
 
   post({ kind: 'ready' });

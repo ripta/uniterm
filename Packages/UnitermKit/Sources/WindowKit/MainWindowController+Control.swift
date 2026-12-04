@@ -444,7 +444,9 @@ extension MainWindowController {
       }
     }
 
+    keysLivePane = liveKeysPane()
     onSuspensionChange?()
+    dropStaleControllerRows()
   }
 
   /// The badge's mark for a pane, from the control table, the tree, and the live controllers.
@@ -467,6 +469,7 @@ extension MainWindowController {
     mark.controllers = controllers(of: pane).sorted().map(controllerName)
     mark.controllerLines = controllerLines(for: pane)
     mark.revocations = revocations(for: pane)
+    mark.keys = keyTaking(for: pane)
 
     if unownedGroup(of: pane) != nil {
       mark.adoptions = adoptionCandidates().map {

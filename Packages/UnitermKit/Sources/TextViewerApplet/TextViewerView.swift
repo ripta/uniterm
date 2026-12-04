@@ -81,6 +81,25 @@ final class DropThroughPDFView: PDFView {
 final class BodyHostView: NSView {
   var onLayout: (() -> Void)?
 
+  /// True while the host holds the keyboard for a body that is gone. Only then can it become first
+  /// responder, so a click on a message or its margin leaves the keyboard where it was.
+  var isParking = false
+
+  /// Holds the keyboard while one body is gone and the next has not shown. It is no key view, so
+  /// Tab never stops here, and it adopts no key protocol, so it delivers no key to a controller.
+  override var acceptsFirstResponder: Bool { isParking }
+
+  override var canBecomeKeyView: Bool { false }
+
+  override func resignFirstResponder() -> Bool {
+    isParking = false
+
+    return super.resignFirstResponder()
+  }
+
+  /// A key that reaches the host while it parks the keyboard has nowhere to go, and it must not beep.
+  override func keyDown(with event: NSEvent) {}
+
   override func layout() {
     super.layout()
     onLayout?()
@@ -149,9 +168,11 @@ final class TextViewerView: NSView {
   override var isFlipped: Bool { true }
 
   /// The responder that held the keyboard when the pane asked for focus with no document to take
-  /// it. A pane routed a file is focused before its document shows. The document takes the
-  /// keyboard once it shows, but only from this same responder, so a focus the user moved
-  /// meanwhile stays where it is. A pane nobody asked to focus never takes the keyboard.
+  /// it, or the body host after it took the keyboard from a body that went. A pane routed a file is
+  /// focused before its document shows. A Markdown page that a message replaces leaves the keyboard
+  /// with the host. The next document takes the keyboard once it shows, but only from this same
+  /// responder, so a focus the user moved meanwhile stays where it is. A pane nobody asked to focus
+  /// never takes the keyboard.
   private weak var focusWaitsOn: NSResponder?
   private var focusWanted = false
 
@@ -295,7 +316,36 @@ final class TextViewerView: NSView {
     fatalError("init(coder:) is not supported")
   }
 
+  /// True when the first responder sits inside `view`.
+  private func keyboard(isIn view: NSView?) -> Bool {
+    guard let view, let holder = window?.firstResponder as? NSView else { return false }
+
+    return holder === view || holder.isDescendant(of: view)
+  }
+
+  /// Hiding or removing the view that holds the keyboard lets AppKit pass it to the next key view,
+  /// which can be a neighbor pane. The body host takes it first, and the next body that shows takes
+  /// it from there. A keyboard that is anywhere else is never touched, so a user's move stays.
+  private func parkKeyboard(ifHeldBy views: [NSView?]) {
+    guard views.contains(where: { keyboard(isIn: $0) }) else { return }
+
+    bodyHost.isParking = true
+
+    guard window?.makeFirstResponder(bodyHost) == true else {
+      bodyHost.isParking = false
+      return
+    }
+
+    focusWanted = true
+    focusWaitsOn = bodyHost
+  }
+
   func show(_ body: TextViewerBody) {
+    parkKeyboard(ifHeldBy: [
+      body == .pdf ? nil : pdfView, body == .text ? nil : scrollView,
+      body == .markdown ? nil : markdownView,
+    ])
+
     self.body = body
 
     pdfView.isHidden = body != .pdf
@@ -322,7 +372,9 @@ final class TextViewerView: NSView {
   }
 
   /// Takes the Markdown page out and ends its web content process.
-  func removeMarkdown() {
+  func removeMarkdown(parkingKeyboard: Bool = true) {
+    if parkingKeyboard { parkKeyboard(ifHeldBy: [markdownView]) }
+
     markdownView?.close()
     markdownView?.removeFromSuperview()
     markdownView = nil

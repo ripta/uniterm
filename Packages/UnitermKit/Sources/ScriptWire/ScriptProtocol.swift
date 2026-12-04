@@ -485,8 +485,21 @@ public enum ScriptCall: Equatable, Sendable {
   /// discard names a capture still pending.
   case discardCapture(handle: String)
 
+  /// Reads the command events a controller's run recorded, after a cursor. With no cursor it answers
+  /// at once with the newest cursor and no events, so a reader starts from now. It only looks, so
+  /// its reply may come later, after the timeout in milliseconds or once an event is waiting.
+  case readCommandEvents(cursor: UInt64?, timeoutMilliseconds: UInt32)
+
+  /// Fails every read of command events the connection has waiting, as ended, and answers at once.
+  /// A script that an interrupt cut out of a read sends it, so the abandoned read gives its slot
+  /// back and the connection can call again. It shares the read's code and its Janet function.
+  case cancelCommandEvents
+
   /// The longest result handle a script may name, in UTF-8 bytes.
   public static let maxHandleBytes = 32
+
+  /// The longest a read of command events may wait, in milliseconds.
+  public static let maxCommandEventWait: UInt32 = 30_000
 
   var code: UInt16 {
     switch self {
@@ -507,6 +520,7 @@ public enum ScriptCall: Equatable, Sendable {
     case .capture: return 16
     case .readCapture: return 17
     case .discardCapture: return 18
+    case .readCommandEvents, .cancelCommandEvents: return 19
     }
   }
 
@@ -590,6 +604,16 @@ public enum ScriptCall: Equatable, Sendable {
 
     case .discardCapture(let handle):
       body.put(string: handle, limit: Self.maxHandleBytes)
+
+    case .readCommandEvents(let cursor, let timeout):
+      body.put(cursor == nil ? UInt8(0) : UInt8(1))
+      body.put(id: cursor ?? 0)
+      body.put(timeout)
+
+    case .cancelCommandEvents:
+      body.put(UInt8(2))
+      body.put(id: 0)
+      body.put(UInt32(0))
     }
   }
 
@@ -713,6 +737,27 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 18:
       return .discardCapture(handle: try reader.string(limit: maxHandleBytes))
+
+    case 19:
+      let flag = try reader.u8()
+      let cursor = try reader.id()
+      let timeout = try reader.u32()
+
+      guard flag <= 2, flag == 1 || cursor == 0 else {
+        throw ScriptRetiredNames.unknownValue("a cursor flag", flag)
+      }
+
+      if flag == 2 {
+        guard timeout == 0 else { throw WireError.badValue("a cancel carries no wait") }
+
+        return .cancelCommandEvents
+      }
+
+      guard timeout <= maxCommandEventWait else {
+        throw WireError.badValue("a command event wait is at most \(maxCommandEventWait) ms")
+      }
+
+      return .readCommandEvents(cursor: flag == 1 ? cursor : nil, timeoutMilliseconds: timeout)
 
     default:
       throw retired.refusal(callTag: callTag)

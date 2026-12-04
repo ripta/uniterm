@@ -7,6 +7,7 @@ public enum ScriptCallPower: String, CaseIterable, Sendable {
   case clipboardRead = "clipboard-read"
   case clipboardWrite = "clipboard-write"
   case askUser = "ask-user"
+  case controllerCommands = "controller-commands"
 }
 
 /// One host call a script makes, apart from its arguments.
@@ -32,6 +33,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case capture
   case readCapture
   case discardCapture
+  case readCommandEvents
 
   /// The name of the function in the `uniterm` module, without a prefix.
   public var janetName: String {
@@ -53,6 +55,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .capture: return "capture"
     case .readCapture: return "read-capture"
     case .discardCapture: return "discard-capture"
+    case .readCommandEvents: return "read-command-events"
     }
   }
 
@@ -63,6 +66,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .readClipboard: return .clipboardRead
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
+    case .readCommandEvents: return .controllerCommands
     case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout,
       .find, .capture, .readCapture, .discardCapture:
       return .paneControl
@@ -95,6 +99,7 @@ extension ScriptCall {
     case .capture: return .capture
     case .readCapture: return .readCapture
     case .discardCapture: return .discardCapture
+    case .readCommandEvents, .cancelCommandEvents: return .readCommandEvents
     }
   }
 }
@@ -116,6 +121,9 @@ public enum ScriptHelperFunctions {
     "ask-color": .askUser,
     "ask-file": .askUser,
     "find-panes": .paneControl,
+    "command-events": .controllerCommands,
+    "next-command": .controllerCommands,
+    "each-command": .controllerCommands,
   ]
 
   public static func power(of janetName: String) -> ScriptCallPower? { powers[janetName] }

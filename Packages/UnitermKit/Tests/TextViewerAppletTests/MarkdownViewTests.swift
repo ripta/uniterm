@@ -266,6 +266,84 @@ final class MarkdownViewTests: XCTestCase {
     }
   }
 
+  /// The elements the sanitizer allows, reviewed one by one. A change to the list fails here, so a
+  /// new element is looked at for typed text before it ships.
+  private static let reviewedElements: Set<String> = [
+    "h1", "h2", "h3", "h4", "h5", "h6", "br", "b", "i", "strong", "em", "a", "pre", "code", "img",
+    "tt", "div", "ins", "del", "sup", "sub", "p", "picture", "ol", "ul", "table", "thead", "tbody",
+    "tfoot", "blockquote", "dl", "dt", "dd", "kbd", "q", "samp", "var", "hr", "ruby", "rt", "rp",
+    "li", "tr", "td", "th", "s", "strike", "summary", "details", "caption", "figure", "figcaption",
+    "abbr", "bdo", "cite", "dfn", "mark", "small", "source", "span", "time", "wbr",
+  ]
+
+  /// Catches a sanitizer that starts to pass an element or attribute that takes typed text. A
+  /// controller's keys reach a Markdown page, so such markup would let a controller read what the
+  /// user types. The allowed list holds no text-taking element and no editable or handler attribute,
+  /// every allowed element is one reviewed, and hostile markup in the real page leaves nothing
+  /// editable or form-like under the page's root. It cannot judge an element it never lists.
+  func testTheSanitizerAllowsNothingThatTakesText() async throws {
+    let rig = try await MarkdownRig.make()
+    defer { rig.close() }
+
+    let ready = await rig.show("ready")
+    XCTAssertTrue(ready)
+
+    let policy = await rig.eval("return window.umViewer.sanitizerPolicy()") as? [String: Any]
+    let tags = Set((policy?["tags"] as? [String]) ?? [])
+    let attributes = Set((policy?["attributes"] as? [String]) ?? [])
+
+    XCTAssertFalse(tags.isEmpty, "the page reported no policy")
+    XCTAssertFalse(attributes.isEmpty)
+
+    let textTaking: Set<String> = [
+      "input", "textarea", "select", "option", "optgroup", "button", "form", "fieldset", "label",
+      "output", "datalist", "keygen", "isindex", "iframe", "frame", "object", "embed", "svg",
+      "math", "template", "dialog", "script", "style", "link", "meta", "base", "audio", "video",
+      "canvas", "applet", "marquee", "center", "font",
+    ]
+
+    XCTAssertEqual(tags.intersection(textTaking), [], "an element that takes text is allowed")
+    XCTAssertEqual(tags, Self.reviewedElements, "the allowed elements changed without a review")
+    XCTAssertFalse(attributes.contains("contenteditable"))
+    XCTAssertFalse(attributes.contains("designmode"))
+    XCTAssertEqual(attributes.filter { $0.hasPrefix("on") }, [], "an event handler is allowed")
+
+    let shown = await rig.show(
+      """
+      <p contenteditable="true">edit</p>
+
+      <div contenteditable>edit</div>
+
+      <input type="text" value="v">
+
+      <textarea>t</textarea>
+
+      <svg><foreignObject><input></foreignObject></svg>
+
+      <details open><summary contenteditable="plaintext-only">s</summary>d</details>
+      """)
+
+    XCTAssertTrue(shown)
+
+    let editable = await rig.number(
+      """
+      const root = document.getElementById('um-root');
+      let found = 0;
+
+      for (const element of root.querySelectorAll('*')) {
+        const tag = element.tagName.toLowerCase();
+
+        if (element.isContentEditable || ['input', 'textarea', 'select', 'button'].includes(tag)) {
+          found += 1;
+        }
+      }
+
+      return found;
+      """)
+
+    XCTAssertEqual(editable, 0, "the page holds an element that takes text")
+  }
+
   #if DEBUG
     /// Catches a policy that holds only because the sanitizer ran. With the sanitizer replaced by a
     /// pass-through that builds executable markup from the parser's output, a remote image, a remote

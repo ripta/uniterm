@@ -700,6 +700,123 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(seenReviews.count, 4, "another ID rode on the trusted identity")
   }
 
+  private func commands(_ list: String) -> [String] {
+    ["{:kind :pane-control}", "{:kind :controller-commands :commands [\(list)]}"]
+  }
+
+  private func keys(of review: ControllerReview?) -> [String] {
+    (review?.added ?? []).compactMap(\.commandSet).flatMap(\.keys).map(\.spelling).sorted()
+  }
+
+  /// Catches commands that widen an approval without consent, and an approval that asks again for
+  /// nothing new. Under Trust This Identity a signed version that takes the same keys, fewer keys,
+  /// or one key spelled another way runs with no review, whatever it retitles or rebinds. One that
+  /// takes a key outside the approved set is reviewed, and the review lists only the new key.
+  /// Approving it replaces the narrower approval, and every subset of the wider set runs again
+  /// with no review. The run goes through the real command, the real declaration reader, and the
+  /// real policy file.
+  func testTrustThisIdentityCoversTheSameFewerAndRespelledKeysAndAsksForANewOne() async throws {
+    reviewAnswer = .trustIdentity
+
+    let first = try signed(
+      #"(print "one")"#,
+      permissions: commands(
+        #"{:name :next :title "Next" :keys [:right :cmd-shift-g]} {:name :back :title "Back" :keys [:left]}"#
+      ))
+    let result = try await run(first)
+
+    XCTAssertEqual(result.status, 0, result.standardError)
+    XCTAssertEqual(seenReviews.count, 1)
+    XCTAssertEqual(
+      seenReviews.first?.requested.compactMap(\.commandSet).first?.commands.count, 2)
+
+    reviewAnswer = .deny
+
+    let same = try signed(
+      #"(print "two")"#,
+      permissions: commands(
+        #"{:name :forward :title "Retitled" :keys [:left :shift-cmd-g]} {:name :next :title "Other" :keys [:right]}"#
+      ))
+    let reused = try await run(same)
+
+    XCTAssertEqual(reused.status, 0, reused.standardError)
+    XCTAssertEqual(reused.standardOutput, "two\n")
+    XCTAssertEqual(seenReviews.count, 1, "the same keys, retitled and rebound, asked again")
+
+    let fewer = try signed(
+      #"(print "three")"#,
+      permissions: commands(#"{:name :next :title "Next" :keys [:right]}"#))
+    let narrowed = try await run(fewer)
+
+    XCTAssertEqual(narrowed.status, 0, narrowed.standardError)
+    XCTAssertEqual(seenReviews.count, 1, "fewer keys asked again")
+
+    let wider = try signed(
+      #"(print "four")"#,
+      permissions: commands(#"{:name :next :title "Next" :keys [:right :up]}"#))
+    let asked = try await run(wider)
+
+    XCTAssertNotEqual(asked.status, 0)
+    XCTAssertEqual(asked.standardOutput, "")
+    XCTAssertEqual(seenReviews.count, 2, "a new key ran without a review")
+    XCTAssertEqual(keys(of: seenReviews.last), ["up"], "the review listed more than the new key")
+
+    reviewAnswer = .trustIdentity
+
+    let widerAgain = try signed(
+      #"(print "five")"#,
+      permissions: commands(#"{:name :next :title "Next" :keys [:right :up]}"#))
+    let approved = try await run(widerAgain)
+
+    XCTAssertEqual(approved.status, 0, approved.standardError)
+    XCTAssertEqual(seenReviews.count, 3)
+
+    let policies = ControllerTrustStore(directory: trust).read().policies
+    let held = policies.flatMap { $0.scopes.compactMap(\.commandSet) }
+
+    XCTAssertEqual(held.count, 1, "the approval grew by one entry for each version")
+    XCTAssertEqual(
+      held.first?.keys.map(\.spelling).sorted(), ["cmd-shift-g", "left", "right", "up"])
+    XCTAssertEqual(held.first?.commands, [])
+
+    reviewAnswer = .deny
+
+    for (index, subset) in [#"[:up]"#, #"[:left :right]"#, #"[:cmd-shift-g :up :right]"#]
+      .enumerated()
+    {
+      let narrower = try signed(
+        #"(print "subset")"#,
+        permissions: commands(#"{:name :next :title "Next" :keys \#(subset)}"#))
+      let ran = try await run(narrower)
+
+      XCTAssertEqual(ran.status, 0, "subset \(index): \(ran.standardError)")
+    }
+
+    XCTAssertEqual(seenReviews.count, 3, "a subset of the approved keys asked again")
+  }
+
+  /// Catches a run that registers a command before the user answered, and a denial that leaves one.
+  /// While the review waits the host holds no command for the run, and after a denial it never
+  /// does.
+  func testNoCommandIsRegisteredBeforeTheAnswerOrAfterADenial() async throws {
+    reviewAnswer = nil
+
+    let file = try declared(
+      #"(print "ran")"#,
+      permissions: commands(#"{:name :next :title "Next" :keys [:right]}"#))
+    let started = try start(file)
+
+    defer { started.process.signal(SIGTERM) }
+
+    expect(await waitUntil { !self.host.controllerReviews.isEmpty }, "no review was queued")
+    XCTAssertTrue(host.commandRuns.isEmpty)
+
+    await host.decideReview(try XCTUnwrap(host.controllerReviews.first).id, .deny)
+
+    XCTAssertTrue(host.commandRuns.isEmpty)
+    XCTAssertEqual(started.output.text, "")
+  }
+
   /// Catches an identity approval of a package that covers a signed file with the same ID and key.
   /// The approval is written as the controller store writes it, and the file is still reviewed.
   func testAPackageIdentityApprovalDoesNotCoverASignedFile() async throws {

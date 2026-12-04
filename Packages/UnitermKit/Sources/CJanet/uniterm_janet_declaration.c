@@ -45,14 +45,16 @@ static __thread output json;
 static __thread char message[MESSAGE_CAPACITY];
 static __thread char hazard[MESSAGE_CAPACITY];
 
-typedef enum role { ROLE_HEADER, ROLE_PERMISSION, ROLE_OTHER } role;
+typedef enum role { ROLE_HEADER, ROLE_PERMISSION, ROLE_COMMAND, ROLE_OTHER } role;
 
 typedef enum field_type {
     TYPE_ANY,
     TYPE_KEYWORD,
     TYPE_STRING,
     TYPE_NUMBER,
-    TYPE_STRINGS
+    TYPE_STRINGS,
+    TYPE_KEYWORDS,
+    TYPE_COMMANDS
 } field_type;
 
 static void fail(const char *format, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -182,6 +184,11 @@ static field_type expected_type(role which, const char *key) {
         if (strcmp(key, "version") == 0) return TYPE_NUMBER;
         if (strcmp(key, "executable") == 0 || strcmp(key, "directory") == 0) return TYPE_STRING;
         if (strcmp(key, "environment") == 0) return TYPE_STRINGS;
+        if (strcmp(key, "commands") == 0) return TYPE_COMMANDS;
+    } else if (which == ROLE_COMMAND) {
+        if (strcmp(key, "name") == 0) return TYPE_KEYWORD;
+        if (strcmp(key, "title") == 0) return TYPE_STRING;
+        if (strcmp(key, "keys") == 0) return TYPE_KEYWORDS;
     }
 
     return TYPE_ANY;
@@ -197,6 +204,10 @@ static const char *expected_phrase(field_type type) {
             return "a whole number such as 1";
         case TYPE_STRINGS:
             return "a list of strings in square brackets, such as [\"HOME\" \"PATH\"]";
+        case TYPE_KEYWORDS:
+            return "a list of keywords in square brackets, such as [:right :page-down]";
+        case TYPE_COMMANDS:
+            return "a list of structs in square brackets, such as [{:name :next :title \"Next\"}]";
         default:
             return "plain data";
     }
@@ -260,6 +271,8 @@ static void emit_value(Janet value, field_type type, const char *field, int dept
             break;
 
         case TYPE_STRINGS:
+        case TYPE_KEYWORDS:
+        case TYPE_COMMANDS:
             if (!is_bracket_tuple(value)) {
                 fail(":%s takes %s, not %s", field, expected_phrase(type), found);
             }
@@ -317,6 +330,26 @@ static void emit_value(Janet value, field_type type, const char *field, int dept
 
                 describe(items[index], item, sizeof(item));
                 fail(":%s takes a list of strings, and one item is %s", field, item);
+            }
+
+            if (type == TYPE_KEYWORDS && !janet_checktype(items[index], JANET_KEYWORD)) {
+                char item[96];
+
+                describe(items[index], item, sizeof(item));
+                fail(":%s takes a list of keywords, and one item is %s", field, item);
+            }
+
+            if (type == TYPE_COMMANDS) {
+                if (!janet_checktype(items[index], JANET_STRUCT)) {
+                    char item[96];
+
+                    describe(items[index], item, sizeof(item));
+                    fail(":%s takes a list of structs, and one item is %s", field, item);
+                }
+
+                emit_struct(items[index], ROLE_COMMAND, depth + 1);
+
+                continue;
             }
 
             emit_value(items[index], TYPE_ANY, field, depth + 1);

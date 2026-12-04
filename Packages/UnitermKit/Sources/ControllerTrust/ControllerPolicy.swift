@@ -104,7 +104,9 @@ public struct ControllerPolicy: Hashable, Sendable {
     approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
     // The input-file mark is a declaration's, and never a request or a stored power.
-    let scopes = scopes.filter { !$0.isDeclarationOnly }
+    // A command's name and title are data. An approval keeps the keys alone.
+    let scopes = Set(scopes.filter { !$0.isDeclarationOnly }.map(\.approvedForm))
+    let externalScopes = Set(externalScopes.map(\.approvedForm))
 
     self.selector = selector
     self.name = name
@@ -226,6 +228,35 @@ public enum PermissionContainment {
 
     for permission in added
     where !result.contains(where: { permission.isCovered(by: $0, protected: protected) }) {
+      // Two approvals of keys add up to one, as two read scopes do, so the list never holds the
+      // kind twice and a policy does not grow with each signed version that adds a key. The sum
+      // stops at the bound the reader takes. Past it the newly approved keys replace the held ones,
+      // since a stored set the reader refuses would cost the whole entry.
+      if case .controllerCommands(let set) = permission.kind {
+        var keys = set.keys
+        var held: [ControllerPermission] = []
+
+        for existing in result {
+          guard case .controllerCommands(let heldSet) = existing.kind,
+            existing.edition == permission.edition
+          else { continue }
+
+          keys.formUnion(heldSet.keys)
+          held.append(existing)
+        }
+
+        if keys.count > ControllerCommandSet.maxKeys { keys = set.keys }
+
+        for existing in held { result.remove(existing) }
+
+        result.insert(
+          ControllerPermission(
+            .controllerCommands(ControllerCommandSet(approvedKeys: keys)),
+            edition: permission.edition))
+
+        continue
+      }
+
       if case .inputFolder(let scope) = permission.kind {
         for held in result {
           guard case .inputFolder(let heldScope) = held.kind, held.edition == permission.edition,
@@ -265,6 +296,14 @@ public enum PermissionContainment {
 }
 
 extension ControllerPermission {
+  /// The permission as an approval keeps it. A command's name and title are data, so a
+  /// controller-commands permission keeps its keys alone.
+  public var approvedForm: ControllerPermission {
+    guard case .controllerCommands(let set) = kind else { return self }
+
+    return ControllerPermission(.controllerCommands(set.approvedForm), edition: edition)
+  }
+
   /// True when this permission asks for no more than `approved` allows.
   ///
   /// The kinds and the editions must match, so an approval made at an older edition never covers
@@ -288,6 +327,9 @@ extension ControllerPermission {
 
     case (.inputFolder(let wanted), .inputFolder(let scope)):
       return InputFolder.isCovered(wanted, by: scope, protected: protected)
+
+    case (.controllerCommands(let wanted), .controllerCommands(let held)):
+      return wanted.isCovered(by: held)
 
     default:
       return kind == approved.kind
@@ -404,6 +446,17 @@ extension ControllerPermission {
       text =
         "Let the text viewer show images and PDF pages from \(scope.folder) or a folder inside "
         + "it, in panes it controls"
+
+    case .controllerCommands(let set):
+      let keys = set.keys.map { ":" + $0.spelling }.sorted()
+
+      text =
+        "Declare commands you run from the command palette, and read when you run one. It may "
+        + "also take "
+        + (keys.isEmpty
+          ? "no keys"
+          : "these keys while a pane it controls has focus: "
+            + keys.joined(separator: ", "))
 
     case .pathRead(let scope):
       text =

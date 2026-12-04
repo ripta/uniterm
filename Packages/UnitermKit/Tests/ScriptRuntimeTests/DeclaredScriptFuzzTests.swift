@@ -53,6 +53,15 @@ final class DeclaredScriptFuzzTests: XCTestCase {
       {:kind :path-read :directories ["/tmp" "/tmp/x"]})
     (print "ok")
     """,
+    """
+    (declare-permissions {:id "dev.example.presenter" :name "Presenter"}
+      {:kind :pane-control}
+      {:kind :controller-commands
+       :commands [{:name :next-slide :title "Next Slide" :keys [:right :cmd-shift-g :page-down]}
+                  {:name :previous-slide :title "Previous Slide" :keys [:left]}
+                  {:name :overview :title "Overview"}]})
+    (print "ok")
+    """,
     "(declare-permissions {:kind :pane-control :kind :pane-control})\n",
     "(declare-permissions {:kind :clipboard-read :version nil})\n(print 1)\n",
     "(print 1)\n(declare-permissions)\n",

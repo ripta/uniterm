@@ -75,6 +75,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   var isPaletteVisible: Bool { paletteTarget != nil }
 
+  /// True when keyboard focus was in the content of the target pane as the palette opened, and not
+  /// in a field such as the find bar. A controller's commands list only then, since a find field
+  /// or a sheet keeps what its user types. The palette moves focus out of the pane as it opens, so
+  /// the fact is read before that and fixed until the palette hides.
+  var paletteOpenedFromContent = false
+
+  /// The pane whose badge shows now that the controller's keys are live in it. Only the pane whose
+  /// opted-in content holds the keyboard has them.
+  var keysLivePane: NodeID?
+
+  /// The key event the window decided at its key-equivalent point, so its send point never decides
+  /// it again.
+  var decidedKeyEvent: NSEvent?
+
   /// The access mode of each pane. The window holds it, never an applet.
   var paneControls = PaneControlTable()
 
@@ -365,6 +379,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       self?.onLayoutChange?()
       self?.schedulePaletteRefresh()
     }
+    paneArea.onResponderUpdate = { [weak self] in self?.refreshKeyIndicator() }
     paneArea.onFocusChange = { [weak self] in
       self?.refreshStatusBar()
       self?.recordFocusedTab()
@@ -1621,6 +1636,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     notifyLayoutIfDescriptionChanged(applet)
 
     if applet is any ControllerSuspending { refreshControlMarks() }
+
+    refreshKeyIndicator()
 
     guard applet === paneArea.applet(for: paneArea.focusedPane) else { return }
 
