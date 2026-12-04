@@ -217,7 +217,12 @@
       guard let window = notification.object as? NSWindow else { return }
 
       let at = Date.now.timeIntervalSinceReferenceDate
-      logger.log("\(change, privacy: .public) at=\(at) window=\(window.windowNumber)")
+      let kind = String(describing: type(of: window))
+
+      // The class names a window uniterm did not make, such as one the text input system shows.
+      logger.log(
+        "\(change, privacy: .public) at=\(at) window=\(window.windowNumber) class=\(kind, privacy: .public)"
+      )
     }
   }
 #endif
