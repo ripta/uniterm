@@ -104,6 +104,15 @@ fixed ones.
   rerun proves nothing.
 - Suspected cause: `spec/bugs/20261201-debugger-pause-at-connect-shows-inspector.md` describes a pause that races the
   bridge's hook. That may be the same race. It is not confirmed.
+- Seen again: 2026-12-03, once, in a local full `make test-package` during the `/work-queue` run that built UTERM-065,
+  UTERM-066 M1, and UTERM-055 M1. `git diff` over the browser inspector, the browser applet, and their tests is empty
+  for that run.
+- Evidence: `testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` failed in 1.66 s with
+  `InvalidTransition { phase: idle targetPhase: failed(deinit) }`. The string appears nowhere in this repo, so it likely
+  comes from WebKit or a dependency at teardown.
+- Checked: it passed alone, and all 211 `BrowserInspectorTests` passed together. With the `DebuggerTests` filter it
+  failed in 2 of 3 runs, with the same message, after `testABreakpointPausesTheFrame...` ran in the class.
+- Reproducing it with the class filter meets the confirmed bar in the rule. Its cause still needs a fix.
 - Status: unresolved.
 
 ### `TerminalPaletteSyncTests.testAppearanceSettingDrivesTheEngine`
