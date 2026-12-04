@@ -38,6 +38,46 @@ A design call between these options:
 Decided by the user on 2026-12-04: both. The bridge's handling goes in at document start, and the window's show is
 stubbed at document start too.
 
+## Estimate
+
+Checked 2026-12-04. The bug still reproduces. A hand run of the class shows it, see "Flaky test link".
+
+The bridge hooks in late by construction. `InspectorConnection.establish` installs only the storage isolation script
+at document start. The bridge's `waitUntilReady` polls until `InspectorBackend` and `InspectorFrontendHost` exist, then
+calls `hook()`. That hook is also where `bringToFront` is stubbed. A pause before that point runs the frontend's own
+handler. The handler calls the real `bringToFront`. `observeWindow` then sees the frontend's window and ends the
+connect with `userInspector`.
+
+Non-trivial decisions:
+
+- Mechanism. Options are an early hook, a stub of `bringToFront` and `WI._debuggerDidPause`, or both. "Both" is the
+  most complete. Whether `InspectorFrontendHost` and `WI` exist at document start is not checked. A probe settles it.
+  Without `WI` at document start, the early hook needs a property trap on `InspectorBackend`.
+- A pause that began before the hook. A stub alone may leave the page paused until the bridge takes over. Whether the
+  bridge must resume it is a behavior call.
+- Whether a window shown during connect should still count as the user's inspector, or only one shown after the
+  bridge is ready.
+
+Files the fix would touch: `InspectorConnection.swift`, `InspectorBridgeScript.swift`, and probably a new document-start
+script beside `InspectorStorageIsolation.swift`. The script must come off the frontend on close, as the isolation
+script does. Tests it reaches: `BrowserInspectorTests.DebuggerTests`, `BrowserDebuggerTests`, and the M8 smoke driver.
+
+## Flaky test link
+
+`spec/flaky-tests.md` suspects this race for two flakes in `BrowserInspectorTests.DebuggerTests`.
+
+For `testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` the link is confirmed. Two runs of
+`make test-package-select PACKAGE_TESTS=BrowserInspectorTests.DebuggerTests` on 2026-12-04 each failed it in about
+1.7 s. A temporary probe showed that `DebugControl.start` threw
+`InspectorStartFailure(end: BrowserInspector.InspectorWatchEnd.userInspector)`. That is this bug's outcome. The
+`InvalidTransition { phase: idle targetPhase: failed(deinit) }` text is only how that error prints. The string is not in
+this repo. The page is `/statements`, which runs `debugger;` from its first moment. The other tests in the class
+passed. The probe is removed.
+
+For `testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback` the evidence is against the link. Its failure came from
+`foreignPauses(count: 1)` after the connect had succeeded. The connect race ends the connect itself, so it cannot
+explain a count that stopped at 1. That flake has another cause, not found here. It passed in both runs.
+
 ## Fix note
 
 Fixed on 2026-12-04 in "Hold a pause that lands before the bridge, and keep the hidden inspector's window down".
