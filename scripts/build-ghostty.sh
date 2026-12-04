@@ -13,7 +13,7 @@
 # output as GHOSTTY_TREE_SHA256, then update the toolchain fields. A build fails when the extracted
 # source does not hash to GHOSTTY_TREE_SHA256.
 #
-# Layout under $GHOSTTY_CACHE_DIR (default .cache/ghostty in the repo):
+# Layout under $GHOSTTY_CACHE_DIR (default .cache/ghostty in the main checkout):
 #   dl/<commit>.tar.gz     the Ghostty source for the pinned commit
 #   zig/<version>/         the pinned Zig, downloaded from ziglang.org and checked against ZIG_SHA256
 #   zig-global/            Zig's global package cache, kept so a cold rebuild needs no network
@@ -27,7 +27,17 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PIN_FILE="${GHOSTTY_PIN_FILE:-$ROOT/ghostty.pin}"
-CACHE="${GHOSTTY_CACHE_DIR:-$ROOT/.cache/ghostty}"
+# Every worktree of a clone shares the main checkout's cache, so a new worktree neither rebuilds
+# Ghostty nor fetches its packages. `git worktree list` names the main checkout first. A copy with
+# no git, such as a source tarball, keeps its cache in its own root.
+if [[ -n "${GHOSTTY_CACHE_DIR:-}" ]]; then
+  CACHE="$GHOSTTY_CACHE_DIR"
+elif MAIN_CHECKOUT="$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')" &&
+  [[ -n "$MAIN_CHECKOUT" ]]; then
+  CACHE="$MAIN_CHECKOUT/.cache/ghostty"
+else
+  CACHE="$ROOT/.cache/ghostty"
+fi
 LINK_DIR="${GHOSTTY_LINK_DIR:-$ROOT/Packages/UnitermKit/Frameworks}"
 OFFLINE="${GHOSTTY_OFFLINE:-0}"
 LOCK_WAIT_SECONDS="${GHOSTTY_LOCK_WAIT_SECONDS:-1800}"

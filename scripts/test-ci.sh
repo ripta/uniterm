@@ -860,3 +860,45 @@ if [[ ! -s "$(dirname "$runner_kept_log")/ui-test-start-time.txt" ]]; then
   exit 1
 fi
 echo "PASS: the UI test runner creates the kept log's folder before it records the start time"
+
+# A new worktree must find the main checkout's Ghostty cache. A worktree with its own empty cache
+# rebuilds Ghostty and fetches its packages, which fails while a package host is down.
+cache_repo="$scratch/ghostty-cache/main"
+mkdir -p "$cache_repo/scripts"
+cp "$root/scripts/build-ghostty.sh" "$cache_repo/scripts/"
+cp "$root/ghostty.pin" "$cache_repo/"
+git -C "$cache_repo" init -q
+git -C "$cache_repo" -c user.name=test -c user.email=test@example.invalid add .
+git -C "$cache_repo" -c user.name=test -c user.email=test@example.invalid commit -qm fixture
+git -C "$cache_repo" worktree add -q "$scratch/ghostty-cache/wt" 2>/dev/null
+cache_main="$(cd "$cache_repo" && pwd -P)"
+
+expect_cache() {
+  local name="$1" want="$2"
+  shift 2
+  local got
+  got="$("$@")" || {
+    echo "FAIL: $name: build-ghostty.sh path failed" >&2
+    exit 1
+  }
+  if [[ "$got" != "$want"/artifacts/* ]]; then
+    echo "FAIL: $name: expected an artifact under $want, got $got" >&2
+    exit 1
+  fi
+}
+
+expect_cache "a worktree uses the main checkout's cache" "$cache_main/.cache/ghostty" \
+  env -u GHOSTTY_CACHE_DIR bash "$scratch/ghostty-cache/wt/scripts/build-ghostty.sh" path
+expect_cache "the main checkout uses its own cache" "$cache_main/.cache/ghostty" \
+  env -u GHOSTTY_CACHE_DIR bash "$cache_repo/scripts/build-ghostty.sh" path
+expect_cache "GHOSTTY_CACHE_DIR names another cache" "$scratch/elsewhere" \
+  env GHOSTTY_CACHE_DIR="$scratch/elsewhere" bash "$scratch/ghostty-cache/wt/scripts/build-ghostty.sh" path
+
+no_git="$scratch/ghostty-cache/tarball"
+mkdir -p "$no_git/scripts"
+cp "$root/scripts/build-ghostty.sh" "$no_git/scripts/"
+cp "$root/ghostty.pin" "$no_git/"
+no_git_root="$(cd "$no_git" && pwd)"
+expect_cache "a copy with no git uses its own root" "$no_git_root/.cache/ghostty" \
+  env -u GHOSTTY_CACHE_DIR GIT_CEILING_DIRECTORIES="$scratch" bash "$no_git/scripts/build-ghostty.sh" path
+echo "PASS: every worktree of a clone shares the main checkout's Ghostty cache"
