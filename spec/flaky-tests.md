@@ -87,6 +87,26 @@ fixed ones.
   checks the run's end does not restore the grant. It passed in 0.221 s locally, and its class passed 37 of 37.
 - Status: fixed, awaiting clean CI runs.
 
+### `TerminalSessionIntegrationTests.testEachMemberOfTheSessionsTreeTakesTheSignalPathTheTeardownExpects`
+
+- Seen: 2026-12-04, once, in CI `package` attempt 1 of #162, run 47302464553. #162 adds the inspector bridge and does
+  not touch the terminal.
+- Evidence: `TerminalSessionIntegrationTests.swift:965`, "no sleep under the shell": the tree held 2 members, not more
+  than 2. The test waits until the session reports that it runs something, then records the process tree under
+  `login`. The session reported it before `sleep` showed up in the tree.
+- Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
+- Suspected cause: not traced. The busy signal may come from the shell's fork, before the child is listed under it.
+- Status: unresolved.
+
+### `DataAsideLoadTests.testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading`
+
+- Seen: 2026-12-04, once, in CI `package` attempt 1 of #162, run 47302464553, in the same run as the terminal entry
+  above. #162 does not touch the data viewer.
+- Evidence: `DataAsideLoadTests.swift:678`, the session still loading read "idle", not "loading", after the bad send
+  failed and before the test released its gate.
+- Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
+- Status: unresolved.
+
 ### `BrowserInspectorTests.DebuggerTests`, two tests
 
 - Seen: 2026-12-01, once each, in local full `make test-package` runs during the `/work-queue` run that built
