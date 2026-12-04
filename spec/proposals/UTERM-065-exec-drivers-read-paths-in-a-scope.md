@@ -272,7 +272,7 @@ None.
 - The walk count is one per driver run, and a member command's walk counts against it as the own pane's does. A run
   that is stuck costs only itself.
 - The exec package gained a dependency on SourceAccess for `ReadScope`.
-- The UI test `testADriverAsksToReadAFolderTheUserAllowsAndRevokes` is written and was not run in this milestone.
+- The UI test `testADriverAsksToReadAFolderTheUserAllowsAndRevokes` was run and passed in 12.9 s, before and after the milestone's review fixes.
 - A request that fails the "still drives the pane" check after its links resolve leaves the run able to ask again.
 
 ### M2: Driver read access in replies and events

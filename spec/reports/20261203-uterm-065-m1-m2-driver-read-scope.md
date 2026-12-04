@@ -212,3 +212,32 @@ It had two minor findings:
 The row's ADR impact found no conflict, deviation, or supersession, and no uncovered decision that clears the ADR bar.
 
 The fix touched only proposal text, so the only check it took was `proposals.py check`.
+
+## Final review
+
+### Commits
+
+- "End a package launch that never spawned, and gather a driver's run powers in one place"
+
+The range is the run's commits. It leaves out "Confirm the Controllers detail overflow on a layout probe, and estimate it as a small fix", which another session made on this branch during the run. `proposals.py check` was clean. `proposals.py freeze` reported only the hunks that predate the run.
+
+The final review found no blocking problem. It checked how the rows interact, and found no defect in any of these:
+
+- revoke ordering across the read grant, the capture power, and held and queued replies
+- a packaged driver's declared read scope against its runtime `request-read`
+- undeclared capture
+- capture reads carrying the driver's read access
+- badge counting
+
+Fixed:
+
+1. PLAUSIBLE, then confirmed by a failing test. A launch whose channel ended without spawning, such as when the applet's outlet had closed, left the verified copy on disk. `ExecPackageDriverTests.testALaunchThatEndsWithoutATransportLeavesNoCopy` failed on the old code, with the run folder left behind. `begin` now releases the copy when the channel has ended with no process.
+   - The release is not in `driverEnded`. That fires on every end, including a kill during its grace period, and releasing there could remove the copy while the process still runs.
+2. The list of driver powers was written out in three places. One reset and one "holds a power" check now cover them all. `endDriverClipboard` is now `endDriverPowers`, and the `controllers(of:)` doc names capture.
+3. Docs: the "a declared power is a limit" paragraph now names capture. The read section's `refused` list now names an undeclared directory, and says that refusal uses up nothing.
+4. The UTERM-065 M1 As built wrongly said its UI test was not run. It ran and passed.
+5. A capture now checks for an undeclared power before it checks the pane and tab, as the other powers do. `testAnUndeclaredCaptureOfABadPaneIsRefusedAsUndeclared` covers it. That test was not run against the old order.
+
+The run-level ADR check found the run consistent with ADR-06, 08, 11, 13, and 14. It found no cross-row decision that clears the ADR bar.
+
+Checks on the fixes: `make fmt-check`, `make lint`, and `make check` pass. `make test-package-select` on 10 classes ran 163 tests with 0 failures. The classes were ExecPackageDriverTests, ExecDriverCaptureTests, ExecDriverReadTests, ExecDriverCommandsTests, ExecLaunchIsolationTests, ExecPaneTests, BrowserDriverTests, PendingRequestsTests, PermissionRequestsTests, and ExecDriverChannelTests.

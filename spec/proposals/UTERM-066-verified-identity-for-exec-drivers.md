@@ -456,7 +456,7 @@ None.
   Decision Log, 2026-12-03.
 - The entry's signature and code hash are checked again after Allow Once and before the spawn. A changed entry is
   refused and the copy is removed.
-- The copy lasts until the driver's transport ends. Every path that ends a launch early removes it.
+- The copy lasts until the driver's transport ends. Every path that ends a launch early removes it. A launch whose channel ends with no transport, such as a closed applet outlet, releases it in `begin`.
 - A verified driver's request for an undeclared clipboard, browser, command, or read power is refused with no prompt. A
   read request is compared by real paths. See the Decision Log.
 - The layout is at envelope version 4. The "older build keeps a version 4 file aside" check rests on the layout

@@ -48,8 +48,8 @@ extension MainWindowController {
   /// The controllers that have authority over the pane: the owners of the groups that hold it as
   /// a member or as their source, and the connections that act for it. An owner is a connection
   /// or a running driver. A driver running in the pane counts while its run holds a clipboard,
-  /// browser, commands, or read grant, so a driver that owns no group can still be revoked from
-  /// its own pane.
+  /// browser, capture, commands, or read power, so a driver that owns no group can still be revoked
+  /// from its own pane.
   func controllers(of pane: NodeID) -> Set<GroupOwner> {
     var found = Set<GroupOwner>()
 
@@ -67,9 +67,7 @@ extension MainWindowController {
     }
 
     if let attachment = execAttachments[pane], let owner = attachment.owner, !attachment.revoked,
-      !attachment.clipboardGrants.isEmpty || !attachment.browserGrants.isEmpty
-        || attachment.capturePower || attachment.grantedCommands != nil
-        || attachment.readGrant != nil
+      attachment.holdsPower
     {
       found.insert(owner)
     }
@@ -357,7 +355,7 @@ extension MainWindowController {
 
         attachment.channel?.failHeldReads(ended)
         attachment.channel?.replaceQueuedCaptureReads(with: ended)
-        endDriverClipboard(of: attachment)
+        endDriverPowers(of: attachment)
 
         if heldCommands { attachment.channel?.endCommands(because: .revoked) }
 

@@ -188,9 +188,10 @@ The descriptor of a driver package takes these fields beyond a controller's.
   reviewed when the driver declares them.
 
 A declared power is a limit and not a grant. The driver still asks at the time of use, and the user still answers. A
-verified driver that asks for a clipboard, browser, command, or read power its package did not declare is refused with
-an `error` frame that names the missing declaration. No prompt shows. A path request must lie inside the declared
-directories and the start folder. The launch prompt grants none of these powers, and Allow Once covers the launch only.
+verified driver that asks for a clipboard, browser, capture, command, or read power its package did not declare is
+refused with an `error` frame that names the missing declaration. No prompt shows. A path request must lie inside the
+declared directories and the start folder. The launch prompt grants none of these powers, and Allow Once covers the
+launch only.
 
 ### Driver commands
 
@@ -255,11 +256,12 @@ version is still 0, and the app's hello is the same one it always sent. A driver
 - The grant governs what uniterm opens and reports for the driver. It does not limit what the driver process itself can
   read, and the panel says so.
 - A refusal is an `error` frame, with a `code` and a `message`. `refused` says the user denied it, the request ended
-  before the user answered, the user revoked the driver, or the run already asked. `bad-argument` says the list breaks
-  a rule above. `busy` says the driver has too many requests waiting in the panel. A refusal for `bad-argument` or `busy`
-  uses up nothing, so the driver may send a fixed request again. A second request while the first waits is refused at
-  once. Any other request reaches the panel once in a run, and a driver that needs another directory needs a new run.
-  A denial holds until the run ends, and the panel offers no Ask Again.
+  before the user answered, the user revoked the driver, the run already asked, or the package did not declare the
+  directories. `bad-argument` says the list breaks a rule above. `busy` says the driver has too many requests waiting in
+  the panel. A refusal for `bad-argument`, `busy`, or an undeclared directory uses up nothing, so the driver may send a
+  fixed or narrower request again. A second request while the first waits is refused at once. Any other request reaches
+  the panel once in a run, and a driver that needs another directory needs a new run. A denial holds until the run ends,
+  and the panel offers no Ask Again.
 - The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, a saved layout
   holds no scope, and nothing is remembered, so the next run asks again.
 - A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
