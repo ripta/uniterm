@@ -90,6 +90,22 @@ final class ExecAttachment {
   /// shows. Its folder is removed once the run's transport ends, and not before.
   var packageRun: ExecPackageRun?
 
+  /// Drops every per-run driver power and the questions that waited for one. A new run starts
+  /// from this, and a run's end or a revoke returns to it.
+  func resetPowers() {
+    clipboardGrants = []
+    browserGrants = []
+    capturePower = false
+    commandsState = .none
+    readState = .none
+  }
+
+  /// True while the run holds any power that makes it a controller of its own pane.
+  var holdsPower: Bool {
+    !clipboardGrants.isEmpty || !browserGrants.isEmpty || capturePower || grantedCommands != nil
+      || readGrant != nil
+  }
+
   /// The pane the attachment drives.
   let pane: NodeID?
 
@@ -376,11 +392,7 @@ extension MainWindowController {
 
     attachment.owner = owner
     attachment.revoked = false
-    attachment.clipboardGrants = []
-    attachment.browserGrants = []
-    attachment.capturePower = false
-    attachment.commandsState = .none
-    attachment.readState = .none
+    attachment.resetPowers()
     attachment.walks = DriverWalks()
     attachment.launch = launch
     attachment.droppedKeys = []
@@ -504,6 +516,10 @@ extension MainWindowController {
       statusCenter.post(level: .warning, text: "The driver did not start: \(error).")
     }
 
+    if case .ended = channel.phase, channel.pid == nil {
+      packageRun?.release()
+    }
+
     refreshExecStatus(of: pane)
     refreshControlMarks()
   }
@@ -525,7 +541,7 @@ extension MainWindowController {
   /// A run's groups lose their owner when the run ends, however it ends. Its clipboard questions
   /// and the clipboard powers it was allowed go with it.
   private func releaseDriverOwner(of attachment: ExecAttachment) {
-    endDriverClipboard(of: attachment)
+    endDriverPowers(of: attachment)
 
     guard let owner = attachment.owner else { return }
 
@@ -533,15 +549,11 @@ extension MainWindowController {
     ownerEnded(owner)
   }
 
-  /// Ends a driver run's questions and powers: the clipboard and browser grants, and the commands
-  /// it declared. A revoke does this too. A declaration that waits is answered as ended, since the
+  /// Ends a driver run's questions and powers: the clipboard, browser, capture, commands, and read
+  /// powers. A revoke does this too. A declaration that waits is answered as ended, since the
   /// run's questions end with it.
-  func endDriverClipboard(of attachment: ExecAttachment) {
-    attachment.clipboardGrants = []
-    attachment.browserGrants = []
-    attachment.capturePower = false
-    attachment.commandsState = .none
-    attachment.readState = .none
+  func endDriverPowers(of attachment: ExecAttachment) {
+    attachment.resetPowers()
 
     // A reply built under the read grant fails with it, whichever path ended the grant.
     dispatcher.revalidatePending()

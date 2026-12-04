@@ -238,6 +238,29 @@ final class ExecPackageDriverTests: XCTestCase {
     await waitUntil("the launch asks again") { !authority.requests.isEmpty }
   }
 
+  /// Catches a launch that ends with no transport, such as an applet whose outlet closed before
+  /// the approval, and leaves its verified copy behind. The copy is gone once the pane says the
+  /// run ended. It cannot prove the removal when the process does spawn. Other tests do.
+  func testALaunchThatEndsWithoutATransportLeavesNoCopy() async throws {
+    let fixture = try makeFixture()
+    let package = try fixture.makePackage()
+    let authority = fixture.windows.launchAuthority
+    let (controller, pane) = try start(fixture, try declaration(package.path, "exit", ["0"]))
+
+    await waitUntil("the launch reaches the panel") { !authority.requests.isEmpty }
+
+    XCTAssertEqual(runFolders().count, 1, "the verified copy is made before the prompt")
+
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: pane) as? any AppletCommandHandling)
+
+    applet.events.close()
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    await waitUntil("the pane reports the run ended") { isEnded(controller, pane) }
+
+    XCTAssertEqual(runFolders(), [], "a launch that spawned nothing left its copy")
+  }
+
   /// Catches a moved package that runs a stale copy or fails without saying where uniterm looked.
   /// The pane says the package was refused and names the absolute path. Nothing asked, nothing ran.
   func testAMovedPackageFailsNamingTheAbsolutePath() async throws {

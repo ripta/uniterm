@@ -97,6 +97,10 @@ extension MainWindowController {
     attachment: ExecAttachment, run: UInt64, pane: NodeID, owner: GroupOwner,
     drives: @escaping @MainActor () -> Bool, reply: @escaping ControlDispatcher.Reply
   ) {
+    if let refusal = attachment.undeclaredRefusal(of: .paneCapture) {
+      return reply(.failure(refusal))
+    }
+
     if kind == .pane, tabIdentity != nil {
       return reply(
         .failure(
@@ -169,10 +173,6 @@ extension MainWindowController {
       tab = named
     }
 
-    let power = ControllerPermission.paneCapture
-
-    if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
-
     let target: CaptureTarget
 
     switch kind {
@@ -195,7 +195,7 @@ extension MainWindowController {
     if attachment.capturePower { return start(false) }
 
     askDriver(
-      power: power,
+      power: .paneCapture,
       detail: Self.driverCaptureDetail(
         driver: attachment.program, pane: applet.title, of: kind),
       attachment: attachment, run: run, pane: pane, drives: drives,

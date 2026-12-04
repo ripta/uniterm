@@ -419,6 +419,17 @@ final class ExecDriverCaptureTests: XCTestCase {
   /// Catches a verified driver that is asked for a power its package never declared. The capture is
   /// refused with no row and never reaches the applet.
   func testAPackagedDriverThatDidNotDeclareCaptureIsRefusedWithNoPrompt() async throws {
+    try await expectUndeclaredCaptureRefusal(#"{"type":"capture","pane":"@own","of":"pane"}"#)
+  }
+
+  /// Catches the declaration check running after the pane and tab checks. A driver that did not
+  /// declare capture and names a pane that is not one gets the undeclared refusal, as a clipboard
+  /// or read request does.
+  func testAnUndeclaredCaptureOfABadPaneIsRefusedAsUndeclared() async throws {
+    try await expectUndeclaredCaptureRefusal(#"{"type":"capture","pane":"nowhere","of":"pane"}"#)
+  }
+
+  private func expectUndeclaredCaptureRefusal(_ frame: String) async throws {
     let fixture = try makeFixture()
     let applet = CaptureFixture()
 
@@ -437,7 +448,7 @@ final class ExecDriverCaptureTests: XCTestCase {
     let declaration = try ExecDeclaration(
       package: package.path,
       arguments: ExecTestDriver.arguments(
-        "script", type: CaptureFixture.typeID, [#"{"type":"capture","pane":"@own","of":"pane"}"#]),
+        "script", type: CaptureFixture.typeID, [frame]),
       directory: nil, environmentKeys: [])
 
     try controller.declareExecDriver(declaration, for: pane)
