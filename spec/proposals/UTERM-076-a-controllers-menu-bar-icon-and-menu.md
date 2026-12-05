@@ -149,7 +149,8 @@ Decision: one new kind, `:menu-bar`, for the icon and its menu, carrying its own
 caller with no declared run is refused, and the error says to declare `:menu-bar`. (autonomous)
 
 - The review lists the kind and its declared rows. A declared run is asked about the kind until it stands, as any
-  declared power is (`ScriptConsent.swift:744-758`).
+  declared power is (`ScriptConsent.swift:744-758`). Allow Once makes the declared kind stand for the run, as it does
+  for the commands the run declares, since the review was the question. Amended 2026-12-05; see Decision Log.
 - Its rows record UTERM-024 events through UTERM-024's buffer for the run.
 - This amends two UTERM-024 rules, both decided by a review rather than the user. "Where the read lives" fails a read
   whose caller no longer holds the power to declare commands, so the read accepts `:menu-bar` too. M1 refuses an
@@ -491,7 +492,7 @@ Original question: the Janet and declaration spelling, which waited on the power
 
 Decision: the clickable commands are `:commands` entries under `:menu-bar`, in UTERM-024's entry shape. One Janet call
 sets the icon, and one sets the script's part of the drop-down, each replacing what it sets whole. An entry's value is
-a string. Amended 2026-11-30; see Decision Log. (autonomous)
+a string. Amended 2026-11-30 and 2026-12-05; see Decision Log. (autonomous)
 
 ```janet
 (declare-permissions {:id "dev.example.watcher" :name "Build Watcher"}
@@ -523,7 +524,10 @@ a string. Amended 2026-11-30; see Decision Log. (autonomous)
 - `set-menu-bar-icon` puts up the icon and replaces its symbol and tint. An omitted `:tint` means no tint.
 - `set-menu-bar-menu` replaces the script's whole part of the drop-down. An action, a group, or a list that names no
   declared `:menu-bar` command is refused, and the drop-down stays as it was.
-- An event from a choice reads `{:command :open-build :input :menu-bar :value "41"}` through UTERM-024's reader.
+- An event from a choice reads `{:name :open-build :input :menu-bar :value "41"}` through UTERM-024's reader. The
+  helpers spell the command's key `:name`, as every event does.
+- The script's part belongs to the run, not to the icon. `remove-menu-bar-icon` keeps it, and the next icon shows it.
+  It goes when the run's authority ends. A layout set before any icon shows when the icon goes up.
 - An entry's `:value` is a string within a byte bound. A longer value is refused, never cut. Values are not
   neutralized, since that would change them.
 
@@ -700,7 +704,7 @@ Amended 2026-12-05; see Decision Log.
 
 ### M2: The menu
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-05; see Decision Log.
 
@@ -754,6 +758,50 @@ Amended 2026-12-05; see Decision Log.
 - A tinted icon shows its named color while the drop-down is open, on the menu bar's appearance at the time of the
   run, and a capture of the real menu bar shows it
 - A pending read fails as ended on run end, revocation, or a lost binding
+
+**As built:**
+
+- Commands are kept for two places, the palette and the menu bar. `:menu-bar` carries its commands in a declaration,
+  and its stored form is the bare kind, so a trusted identity covers every version's commands. The palette, the keys,
+  and the stale-command checks see only the palette's commands. The read's command list is the union of both places,
+  each name once. A menu choice is checked against the menu bar's commands alone, so a palette-only name cannot be
+  chosen from the menu, and a menu-only name never reaches the palette.
+- Allow Once makes a declared `:menu-bar` stand for the run, so a menu-only run registers its commands and reads.
+  M1's per-call prompt for the kind is reached only when a review left the kind out.
+- A menu event has `:name`, `:input` `:menu-bar`, and no `:pane` or `:window`. It has `:value` only for an entry. The
+  wire reply omits each absent field. The Janet reader returns the same struct, with `:value` a string.
+- `set-menu-bar-menu` is wire call 26. The shim refuses a keyword where a value or a selection is a string, since the
+  JSON writer would turn `:41` into `"41"`. The app reads the layout as a closed set of elements and refuses the
+  first broken rule. The call replies `{:outcome replaced}` and spends no turns.
+- The row cap is 64, with each entry counted in place of its group or list. Text and a value are at most 256 bytes, and
+  a layout at most 32 KiB as JSON. The presenter neutralizes text and cuts it to the palette's 120 scalars.
+- The newest layout applies once for each run-loop turn, in every common run-loop mode, so it applies while a menu is
+  open. The layout belongs to the run. A script's removal keeps it, and the end of the run's authority drops it.
+- The stop dim spends no turns. A stop must hold 1 second before the icon dims, and the dim flips at most once every 5
+  seconds. The presenter fades the icon to 40 percent for either tint route and says stopped to the tooltip and the
+  accessibility value. The stopped line names `fg` only when `proc_pidinfo` finds a controlling terminal for the run.
+- uniterm's header and Revoke line are items made once for each icon. The script's items come and go between them. The
+  Revoke line revokes the run through the call the Controllers window uses. A title shows directly under the header
+  whatever its place in the layout, as a view with the value on the right.
+- `:separator` and the string `"separator"` read alike on the wire, since the JSON writer spells a keyword as a string.
+- The real-screen captures are in `.build/menu-bar-captures/`, named `m2-`. The tinted icon drew 228 red pixels
+  closed and 236 with its drop-down open, on a light menu bar. The stopped icon drew none at 40 percent, against 228
+  running. The open-menu capture on a dark bar is M3's. The battery item's drop-down is captured beside ours.
+- The drop-down's width is bounded. The header and the Revoke line are drawn from the controller's name in parts. The
+  script-chosen name is cut in the middle past 24 scalars, and the verified ID past 52. The kind word and the PID
+  are never cut, and the worst case stays under the palette's 120 scalars. An ordinary ID, such as
+  `dev.example.watcher`, is drawn whole. The full name is the tooltip and the accessibility label of both lines and
+  of the icon.
+- The stopped line does not repeat the name, since the header above it names the controller. The palette keeps the
+  forms that carry the name.
+- A choice made during the 1 second a stop must hold before the icon dims is dropped while the rows still show. The
+  host judges a choice by the observed stop state the palette uses, and the drop-down follows it after the dwell.
+- A group or list with no entries counts as one row against the cap.
+- Version skew: an older app refuses call 26 by name before any effect. An M1 build refuses `:commands` under
+  `:menu-bar`, since it takes none. `:pane` and `:window` are absent from a menu event on the wire, so an older reader
+  never sees one.
+- The UI test cannot read a checkmark through the accessibility tree, so the checkmark is proved in the package test on
+  the real `NSMenu` and in the capture.
 
 ### M3: Real-screen checks left to the user
 
@@ -947,6 +995,26 @@ A red hammer shows in the menu bar until Control-C ends the script.
 - 2026-12-05 (work-queue run, best guess): constants. A source holds 3 icons and the app 10. The bucket is the program
   budgets' size. A call that sets the state the icon already holds spends nothing. The tints are six. A hidden-icon line
   is a program line kind of its own, bounded like the others.
+
+- 2026-12-05 (work-queue run, best guess): M2 command model. Commands are kept for two places, so a drop-down command
+  never reaches the palette or the keys. `:menu-bar` carries its commands in a declaration, with the bare kind as its
+  stored and approved form. Checks that compare permissions by equality match it by kind, so a trusted identity covers
+  every version's commands. The read's command list is the union of both places.
+- 2026-12-05 (work-queue run, best guess): Allow Once makes a declared `:menu-bar` stand. A menu-only run registers its
+  commands at admission, and a read of its events needs the kind to stand. M1 asked per call under Allow Once. A run
+  now asks per call only when a review left the kind out. "The power that gates it" amended to say so.
+- 2026-12-05 (work-queue run, best guess): "Names" showed an event as `{:command ... :input :menu-bar :value "41"}`.
+  Every helper and doc spells the key `:name`, so the event reads `{:name ...}`. "Names" amended.
+- 2026-12-05 (work-queue run, best guess): the script's part of the drop-down belongs to the run. A script's removal of
+  its icon keeps it, and the end of the run's authority drops it. A layout set before any icon shows with the icon.
+  "Names" amended.
+- 2026-12-05 (work-queue run, best guess): constants. The row cap is 64, counting each entry of a group or list in place
+  of its element. Text and a value are at most 256 bytes, and a layout at most 32 KiB. The stop dwell is 1 second and
+  the dim flips at most once every 5 seconds. A title shows first under the header whatever its place in the layout.
+- 2026-12-05 (work-queue run, best guess): the dim is the icon at 40 percent for either tint route, since a palette
+  image is not a template and the button's disabled look alone left it at full strength.
+- 2026-12-05 (work-queue run): UTERM-043 M2's check on the palette's use of the observed stop state, which waits on
+  this proposal, is met here. UTERM-043 is not edited by this run.
 
 ## References
 

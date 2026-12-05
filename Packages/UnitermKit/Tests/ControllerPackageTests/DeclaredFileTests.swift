@@ -82,6 +82,57 @@ final class DeclaredFileTests: XCTestCase {
     XCTAssertThrowsError(try parse(#"{"kind":"menu-bar","commands":[]}"#))
   }
 
+  /// Catches the menu bar's commands read as the palette's, with keys, or past the bounds. A
+  /// declaration lists its clickable commands under the kind, in the palette's entry shape with no
+  /// keys. It needs no pane control, and the commands keep their order.
+  func testMenuBarCommandsAreReadInTheEntryShapeWithNoKeysAndWithinTheBounds() throws {
+    let declaration = try parse(
+      #"{"kind":"menu-bar","commands":[{"name":"rerun","title":"Rerun"},{"name":"mode","title":"Watch Mode"}]}"#
+    )
+    let requested = try declaration.requested(inputFolder: nil)
+
+    XCTAssertEqual(
+      requested,
+      [
+        .menuBar([
+          DeclaredCommand(name: "rerun", title: "Rerun"),
+          DeclaredCommand(name: "mode", title: "Watch Mode"),
+        ])
+      ])
+    XCTAssertFalse(declaration.declaresCommands, "the palette's check must not see these")
+    XCTAssertTrue(
+      refusal(#"{"kind":"menu-bar","commands":[{"name":"a","title":"A","keys":["right"]}]}"#)
+        .contains("keys"))
+
+    let many = (0...ControllerCommandSet.maxCommands).map { #"{"name":"c\#($0)","title":"C"}"# }
+      .joined(separator: ",")
+
+    XCTAssertTrue(
+      refusal(#"{"kind":"menu-bar","commands":[\#(many)]}"#).contains("the most it takes is"))
+    XCTAssertTrue(
+      refusal(
+        #"{"kind":"menu-bar","commands":[{"name":"a","title":"A"},{"name":"a","title":"B"}]}"#
+      )
+      .contains("declared twice"))
+  }
+
+  /// Catches a name that one kind refuses across both kinds, or a repeat inside the menu bar that
+  /// passes. A name may sit under both kinds with its own title, and a name repeated within one
+  /// kind is refused.
+  func testANameMayBeDeclaredUnderBothKindsAndNotTwiceWithinOne() throws {
+    let declaration = try parse(
+      #"{"kind":"pane-control"},{"kind":"controller-commands","commands":[{"name":"next","title":"Next Slide","keys":["right"]}]},{"kind":"menu-bar","commands":[{"name":"next","title":"Next"}]}"#
+    )
+    let requested = try declaration.requested(inputFolder: nil)
+
+    XCTAssertEqual(requested.count, 3)
+    XCTAssertEqual(
+      CommandDeclarers.current.declaredCommands(requested, in: .menuBar).map(\.title), ["Next"])
+    XCTAssertEqual(
+      CommandDeclarers.current.declaredCommands(requested, in: .palette).map(\.title),
+      ["Next Slide"])
+  }
+
   // MARK: The input file
 
   /// Catches the placement rule drifting. A script file declares input-file, a controller package

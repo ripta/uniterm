@@ -23,6 +23,8 @@ final class ScriptCodecTests: XCTestCase {
       .setMenuBarIcon(symbol: "hammer", tint: nil),
       .setMenuBarIcon(symbol: "hammer.fill", tint: "red"),
       .removeMenuBarIcon,
+      .setMenuBarMenu(
+        layout: #"[{"title":"Build","value":"Failing"},"separator",{"action":"rerun"}]"#),
       .unzoomPane(pane: pane),
       .listPanes(window: "w:0"),
       .listPanes(window: "w:" + String(repeating: "f", count: 32)),

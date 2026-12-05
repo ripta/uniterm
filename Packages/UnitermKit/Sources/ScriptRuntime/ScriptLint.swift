@@ -779,11 +779,18 @@ enum ScriptLint {
 
         if use.call == .capture { usesCapture = true }
 
-        let power =
+        let named =
           use.call?.power?.rawValue ?? ScriptHelperFunctions.power(of: use.name)?.rawValue
           ?? (ScriptInputFunctions.names.contains(use.name) ? ScriptInputFunctions.permission : nil)
 
-        guard let power else { continue }
+        guard var power = named else { continue }
+
+        // Either kind that declares commands lets a file read its events, so a file that declares
+        // only the menu bar's commands uses that kind when it reads them.
+        if power == "controller-commands", !declared.contains(power), declared.contains("menu-bar")
+        {
+          power = "menu-bar"
+        }
 
         used.insert(power)
 

@@ -97,7 +97,7 @@ extension ScriptHost {
           + "an input file. Only a script file run with uniterm run can.")
     }
 
-    guard !declaration.permissions.contains(.menuBar) else {
+    guard !declaration.permissions.contains(where: \.isMenuBar) else {
       return refuseController(
         connection,
         "uniterm refused the declaration: a program that talks to the socket directly cannot use "

@@ -859,6 +859,50 @@ final class DeclaredFileRunTests: XCTestCase {
         connection: connection, command: "next", pane: "p:1", window: "w:1", input: .palette))
   }
 
+  /// Catches a menu-only file that Allow Once leaves without its commands, or an event that carries a
+  /// pane. The file declares only the menu bar, with two commands, and the user answers Allow Once.
+  /// Its handlers run for a choice of each command, and each event names the menu bar input, no
+  /// pane, no window, and the entry's value when there is one.
+  func testAMenuOnlyFileUnderAllowOnceReadsItsChoicesThroughEachCommand() async throws {
+    reviewAnswer = .allowOnce
+
+    let file = try declared(
+      """
+      (import uniterm)
+      (def reader (uniterm/command-events))
+      (print "ready")
+      (flush)
+      (uniterm/each-command reader
+        {:rerun (fn [e] (print "rerun " (e :input) " pane=" (e :pane) " window=" (e :window) " value=" (e :value)) (flush))
+         :pick-build (fn [e] (print "pick " (e :input) " value=" (e :value)) (flush) :stop)})
+      """,
+      permissions: [
+        #"{:kind :menu-bar :commands [{:name :rerun :title "Rerun"} {:name :pick-build :title "Builds"}]}"#
+      ])
+    let started = try start(file)
+
+    defer { started.process.signal(SIGKILL) }
+
+    expect(await waitUntil { started.output.text.contains("ready") }, started.errors.text)
+
+    let connection = try XCTUnwrap(host.allControllerRuns().first?.connection)
+
+    XCTAssertEqual(host.controllerCommands(of: connection), [], "the palette has no menu command")
+    XCTAssertTrue(host.recordMenuBarEvent(connection: connection, command: "rerun", value: nil))
+
+    expect(
+      await waitUntil { started.output.text.contains("rerun menu-bar pane= window= value=\n") },
+      started.output.text + started.errors.text)
+
+    XCTAssertTrue(
+      host.recordMenuBarEvent(connection: connection, command: "pick-build", value: "41"))
+
+    expect(
+      await waitUntil { started.output.text.contains("pick menu-bar value=41") },
+      started.output.text + started.errors.text)
+    expect(await waitUntil { !started.process.isRunning }, "each-command did not stop")
+  }
+
   /// Catches an identity approval of a package that covers a signed file with the same ID and key.
   /// The approval is written as the controller store writes it, and the file is still reviewed.
   func testAPackageIdentityApprovalDoesNotCoverASignedFile() async throws {

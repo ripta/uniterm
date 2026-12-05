@@ -651,6 +651,9 @@ public final class ScriptHost {
     case .setMenuBarIcon(let symbol, let tint):
       return answer { try setMenuBarIcon(symbol: symbol, tint: tint, on: connection) }
 
+    case .setMenuBarMenu(let layout):
+      return answer { try setMenuBarMenu(layout: layout, on: connection) }
+
     case .removeMenuBarIcon:
       return answer { try removeMenuBarIcon(on: connection) }
 
@@ -917,6 +920,7 @@ public final class ScriptHost {
         stoppedPeers.remove(id)
       }
 
+      noteMenuBarStop(of: id, stopped: stopped)
       controllersChanged()
     }
 
@@ -1019,7 +1023,7 @@ public final class ScriptHost {
   func authorityEnded(_ id: UInt64) {
     endForms(of: id)
     endCommands(of: id)
-    menuBar?.remove(icon: id)
+    menuBar?.end(run: id)
     clipboardGrants[id] = nil
     permissionRequests.end(.connection(id))
     permissionRequests.end(.unboundOpen(id))
@@ -1099,6 +1103,11 @@ public final class ScriptHost {
   /// inside uniterm or not. Only an external program with no such identity, a direct client or an
   /// undeclared run, is named by its claim alone.
   public func controllerName(_ id: UInt64) -> String? {
+    controllerNameParts(id)?.full
+  }
+
+  /// The same name in parts, so a surface that has little width can bound each part on its own.
+  public func controllerNameParts(_ id: UInt64) -> ControllerNameParts? {
     guard let connection = findConnection(id), !connection.isClosed else { return nil }
 
     let name = sessions[id]?.name ?? "script"
@@ -1106,18 +1115,21 @@ public final class ScriptHost {
 
     if isExternalProgram(id) {
       guard let run = controllerRuns[id], !run.isDirectClient else {
-        return "\(controllerRuns[id]?.name ?? name), external (PID \(pid))"
+        return ControllerNameParts(
+          name: controllerRuns[id]?.name ?? name, kind: "external", pid: pid)
       }
 
-      return
-        "\(run.name), external \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
+      return ControllerNameParts(
+        name: run.name, kind: "external \(Self.kindName(of: run))",
+        id: run.identity.controllerID, pid: pid)
     }
 
     if let run = controllerRuns[id] {
-      return "\(name), \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
+      return ControllerNameParts(
+        name: name, kind: Self.kindName(of: run), id: run.identity.controllerID, pid: pid)
     }
 
-    return "\(name) (PID \(pid))"
+    return ControllerNameParts(name: name, pid: pid)
   }
 
   private static func kindName(of run: ControllerRun) -> String {
@@ -1354,7 +1366,7 @@ public final class ScriptHost {
   public func windowClosed(_ window: UInt64) {
     for run in controllerRuns.values where run.window == window {
       endCommands(of: run.connection)
-      menuBar?.remove(icon: run.connection)
+      menuBar?.end(run: run.connection)
     }
 
     for (key, roots) in paneRoots where key.window == window {

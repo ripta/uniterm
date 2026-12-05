@@ -20,12 +20,14 @@ final class MenuBarCallTests: XCTestCase {
   private var timer = ManualTimer()
   private var peers: [FramedSocket] = []
   private var hidden: [String] = []
+  private var turns: [@MainActor () -> Void] = []
 
   override func setUp() async throws {
     directory = try ScriptFixtures.makeSocketDirectory()
     presenter = RecordingMenuBar()
     timer = ManualTimer()
     hidden = []
+    turns = []
 
     let center = StatusCenter()
 
@@ -33,7 +35,9 @@ final class MenuBarCallTests: XCTestCase {
       listener: try ScriptListener.startWithoutCommandIdentityForTests(directory: directory),
       issueProducer: { center.requestProducer(for: $0) }, windows: FakeWindowAPI(),
       reaper: .inert)
-    host.installMenuBar(presenter: presenter, timer: { [unowned self] in timer.schedule($0, $1) })
+    host.installMenuBar(
+      presenter: presenter, timer: { [unowned self] in timer.schedule($0, $1) },
+      nextTurn: { [unowned self] in turns.append($0) })
     host.onMenuBarIconHidden = { [unowned self] in hidden.append($0) }
     host.start()
 
@@ -49,7 +53,9 @@ final class MenuBarCallTests: XCTestCase {
 
   // MARK: Helpers
 
-  private func connect() async throws -> (peer: FramedSocket, connection: UInt64) {
+  private func connect(excluding known: Set<UInt64> = []) async throws -> (
+    peer: FramedSocket, connection: UInt64
+  ) {
     let peer = try await ScriptFixtures.openPeer(host: host)
 
     peers.append(peer)
@@ -57,7 +63,8 @@ final class MenuBarCallTests: XCTestCase {
     try peer.send(ScriptHelperMessage.begin(name: "bash").frame())
     _ = try await call(peer, 1, .postStatus(level: .info, text: "begin"))
 
-    let connection = try XCTUnwrap(host.controllers(actingFrom: 1, pane: NodeID(rawValue: 1)).first)
+    let connection = try XCTUnwrap(
+      host.controllers(actingFrom: 1, pane: NodeID(rawValue: 1)).first { !known.contains($0) })
 
     return (peer, connection)
   }
@@ -202,7 +209,11 @@ final class MenuBarCallTests: XCTestCase {
     XCTAssertEqual(icon, connection)
     XCTAssertEqual(state, MenuBarIconState(symbol: "hammer", tint: .red))
     XCTAssertTrue(
-      label.hasPrefix("bash, declared file watcher.janet (PID \(getpid()))"), label)
+      label.full.hasPrefix("bash, declared file watcher.janet (PID \(getpid()))"), label.full)
+    XCTAssertEqual(label.kind, "declared file")
+    XCTAssertEqual(label.id, "watcher.janet")
+    XCTAssertEqual(label.pid, getpid())
+    XCTAssertEqual(label.drawn, label.full, "an ordinary name is drawn whole")
   }
 
   /// Catches a run with no window that gets no icon, and a header that names its unverified claim
@@ -221,7 +232,8 @@ final class MenuBarCallTests: XCTestCase {
     }
 
     XCTAssertEqual(
-      label, "Watcher, external declared file watcher.janet (PID \(getpid()))")
+      label.full, "Watcher, external declared file watcher.janet (PID \(getpid()))")
+    XCTAssertEqual(label.kind, "external declared file")
   }
 
   /// Catches a tint that is not one of the named colors reaching the menu bar, and an icon changed
@@ -425,5 +437,256 @@ final class MenuBarCallTests: XCTestCase {
     presenter.onHidden?(connection)
 
     XCTAssertEqual(hidden, ["bash, declared file watcher.janet (PID \(getpid()))"])
+  }
+
+  // MARK: The drop-down
+
+  private let rerun = DeclaredCommand(name: "rerun", title: "Rerun")
+  private let mode = DeclaredCommand(name: "mode", title: "Watch Mode")
+  private let builds = DeclaredCommand(name: "open-build", title: "Recent Builds")
+
+  /// Admits a file that declared the menu bar's commands, and registers them as the review does.
+  private func admitWithMenu(
+    _ connection: UInt64, palette: [DeclaredCommand] = [], windowless: Bool = false
+  ) throws {
+    var held: Set<ControllerPermission> = [.menuBar([rerun, mode, builds])]
+
+    if !palette.isEmpty {
+      held.insert(.paneControl)
+      held.insert(.controllerCommands(ControllerCommandSet(commands: palette)))
+    }
+
+    try admit(connection, scopes: held, standing: held, windowless: windowless)
+
+    host.registerCommands(for: try XCTUnwrap(host.controllerRuns[connection]))
+  }
+
+  private func runTurns() {
+    let waiting = turns
+
+    turns = []
+
+    for turn in waiting { turn() }
+  }
+
+  private func setMenu(_ json: String) -> ScriptCall { .setMenuBarMenu(layout: json) }
+
+  private func menuEvents() -> [(UInt64, [MenuBarRow])] {
+    presenter.events.compactMap {
+      if case .setMenu(let icon, let rows) = $0 { return (icon, rows) }
+
+      return nil
+    }
+  }
+
+  private func readEvents(_ peer: FramedSocket, _ id: UInt32, after cursor: UInt64? = nil)
+    async throws -> [String: ScriptValue]
+  {
+    guard
+      case .ok(let payload) = try await call(
+        peer, id, .readCommandEvents(cursor: cursor, timeoutMilliseconds: 0)),
+      case .record(let fields) = try ScriptValue.decode(payload)
+    else { throw NSError(domain: "MenuBarCallTests", code: 1) }
+
+    return fields
+  }
+
+  /// Catches a layout that is replaced late, or one that spends turns. The call answers replaced,
+  /// the presenter hears of the newest rows in the next turn, and fifty calls leave the bucket as
+  /// it was, so the icon's next change still shows.
+  func testSettingTheMenuReplacesThePartInTheNextTurnAndSpendsNoTurn() async throws {
+    let (peer, connection) = try await connect()
+
+    try admitWithMenu(connection)
+    try await assertOK(peer, 10, hammer)
+
+    let spent = host.menuBar?.budgetedSourceCount
+
+    guard case .ok(let reply) = try await call(peer, 11, setMenu(#"[{"status":"one"}]"#)) else {
+      return XCTFail("the layout was refused")
+    }
+
+    XCTAssertEqual(try ScriptValue.decode(reply), .record(["outcome": .string("replaced")]))
+    XCTAssertEqual(menuEvents().count, 0, "the layout reached the presenter before its turn")
+
+    for count in 0..<50 {
+      try await assertOK(peer, UInt32(20 + count), setMenu(#"[{"status":"n\#(count)"}]"#))
+    }
+
+    runTurns()
+
+    XCTAssertEqual(menuEvents().map(\.1), [[.status("n49")]])
+    XCTAssertEqual(host.menuBar?.budgetedSourceCount, spent)
+    XCTAssertEqual(host.menuBar?.appliedState(of: connection)?.symbol, "hammer")
+  }
+
+  /// Catches a refused layout that changes the drop-down. Each refusal names its rule, and the
+  /// layout the host holds stays the one that was set before it.
+  func testARefusedLayoutLeavesTheDropDownAsItWas() async throws {
+    let (peer, connection) = try await connect()
+
+    try admitWithMenu(connection, palette: [DeclaredCommand(name: "next", title: "Next")])
+    try await assertOK(peer, 10, hammer)
+    try await assertOK(peer, 11, setMenu(#"[{"status":"kept"}]"#))
+    runTurns()
+
+    let refused = [
+      #"[{"status":"a","heading":"b"}]"#, #"["foo"]"#, #"[{"action":"nope"}]"#,
+      #"[{"action":"next"}]"#, #"[{"title":"a"},{"title":"b"}]"#,
+    ]
+
+    for (index, layout) in refused.enumerated() {
+      let result = try await call(peer, UInt32(20 + index), setMenu(layout))
+
+      if case .failure(.badArgument, _) = result { continue }
+
+      XCTFail("\(layout) was not refused as a bad argument: \(result)")
+    }
+
+    XCTAssertEqual(host.menuBar?.layout(of: connection), [.status("kept")])
+    XCTAssertEqual(turns.count, 0, "a refusal queued a layout")
+  }
+
+  /// Catches a run with no menu bar permission that sets a drop-down, with the kind's own error.
+  func testARunThatDeclaredNoMenuBarCannotSetTheMenu() async throws {
+    let (peer, connection) = try await connect()
+
+    try admit(connection, scopes: [.paneControl], standing: [.paneControl])
+
+    let result = try await refused(peer, 10, setMenu("[]"))
+
+    XCTAssertTrue(
+      result?.contains("did not declare menu-bar") == true, "\(String(describing: result))")
+  }
+
+  /// Catches a choice that records nothing, or an event that carries a pane. A choice reaches the
+  /// controller's read with the menu bar input, the entry's value, and neither pane nor window.
+  func testChoosingARowRecordsAMenuBarEventTheControllerReads() async throws {
+    let (peer, connection) = try await connect()
+
+    try admitWithMenu(connection)
+    try await assertOK(peer, 10, hammer)
+
+    let head = try await readEvents(peer, 11)
+    let start = try XCTUnwrap(
+      { if case .integer(let cursor)? = head["cursor"] { return cursor } else { return nil } }())
+
+    presenter.onChoose?(connection, "open-build", "41")
+    presenter.onChoose?(connection, "rerun", nil)
+
+    let read = try await readEvents(peer, 12, after: start)
+
+    guard case .array(let events)? = read["events"] else { return XCTFail("no events") }
+
+    XCTAssertEqual(
+      events,
+      [
+        .record([
+          "name": .string("open-build"), "input": .string("menu-bar"), "value": .string("41"),
+        ]),
+        .record(["name": .string("rerun"), "input": .string("menu-bar")]),
+      ])
+  }
+
+  /// Puts up an icon and a drop-down, ends the run as `end` says, and checks that the drop-down
+  /// went with the icon and a stale choice records nothing.
+  private func assertStaleChoiceRecordsNothing(
+    after cause: String, line: UInt = #line, _ end: (FramedSocket, UInt64) async -> Void
+  ) async throws {
+    let (peer, connection) = try await connect()
+
+    try admitWithMenu(connection)
+    try await assertOK(peer, 10, hammer)
+    try await assertOK(peer, 11, setMenu(#"[{"action":"rerun"}]"#))
+
+    await end(peer, connection)
+
+    XCTAssertEqual(host.menuBar?.hasIcon(connection), false, cause, line: line)
+    XCTAssertNil(host.menuBar?.layout(of: connection), cause, line: line)
+    XCTAssertNil(host.commandRuns[connection], cause, line: line)
+
+    presenter.onChoose?(connection, "rerun", nil)
+
+    XCTAssertNil(host.commandRuns[connection], "\(cause): a stale choice recorded", line: line)
+  }
+
+  /// Catches a stale choice that records after revocation.
+  func testAStaleChoiceRecordsNothingAfterRevocation() async throws {
+    try await assertStaleChoiceRecordsNothing(after: "revocation") { _, connection in
+      host.revokeControllers([connection])
+    }
+  }
+
+  /// Catches a stale choice that records after the source window closes.
+  func testAStaleChoiceRecordsNothingAfterTheSourceWindowCloses() async throws {
+    try await assertStaleChoiceRecordsNothing(after: "window close") { _, _ in
+      host.windowClosed(1)
+    }
+  }
+
+  /// Catches a stale choice that records after the run's connection closes, which is how a run
+  /// ends.
+  func testAStaleChoiceRecordsNothingAfterTheConnectionCloses() async throws {
+    try await assertStaleChoiceRecordsNothing(after: "connection close") { peer, connection in
+      peer.shutdownAndClose()
+      peers.removeAll()
+
+      expect(await waitUntil { self.host.menuBar?.hasIcon(connection) == false }, "still up")
+    }
+  }
+
+  /// Catches a stale choice that records after a tab run's link breaks. The break is an end of
+  /// authority like the others, and the drop-down goes with the icon.
+  func testAStaleChoiceRecordsNothingAfterTheLinkBreaks() async throws {
+    try await assertStaleChoiceRecordsNothing(after: "broken link") { _, connection in
+      if let found = host.listener.findConnection(connection) { host.linkBroken(found) }
+    }
+  }
+
+  /// Catches a Revoke line that ends another run, or one that ends nothing. It revokes the run of
+  /// its own icon alone.
+  func testTheRevokeLineEndsThisRunAndNoOther() async throws {
+    let (first, firstID) = try await connect()
+    let (second, secondID) = try await connect(excluding: [firstID])
+
+    try admitWithMenu(firstID)
+    try admitWithMenu(secondID)
+    try await assertOK(first, 10, hammer)
+    try await assertOK(second, 10, hammer)
+
+    presenter.onRevoke?(firstID)
+
+    XCTAssertEqual(host.menuBar?.hasIcon(firstID), false)
+    XCTAssertEqual(host.menuBar?.hasIcon(secondID), true)
+    XCTAssertTrue(host.isRevoked(firstID))
+    XCTAssertFalse(host.isRevoked(secondID))
+  }
+
+  /// Catches a stop that spends turns, or a drop-down that stays live while stopped. A stop the
+  /// host observes reaches the icons, the bucket stays as it was, and a choice records nothing
+  /// while the run is stopped.
+  func testAStopReachesTheIconsSpendsNoTurnAndDropsChoices() async throws {
+    let (peer, connection) = try await connect()
+
+    try admitWithMenu(connection)
+    try await assertOK(peer, 10, hammer)
+
+    let spent = host.menuBar?.budgetedSourceCount
+
+    host.stoppedPeers.insert(connection)
+    host.noteMenuBarStop(of: connection, stopped: true)
+
+    XCTAssertEqual(timer.scheduled, 1, "the dwell timer was not asked for")
+    XCTAssertEqual(host.menuBar?.budgetedSourceCount, spent)
+
+    presenter.onChoose?(connection, "rerun", nil)
+
+    XCTAssertEqual(host.commandRuns[connection]?.recorded, 0)
+
+    host.stoppedPeers.remove(connection)
+    host.noteMenuBarStop(of: connection, stopped: false)
+    presenter.onChoose?(connection, "rerun", nil)
+
+    XCTAssertEqual(host.commandRuns[connection]?.recorded, 1)
   }
 }

@@ -631,6 +631,159 @@ final class ScriptCommandEventTests: XCTestCase {
     XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))
   }
 
+  // MARK: The menu bar's commands
+
+  private let rerun = DeclaredCommand(name: "rerun", title: "Rerun")
+  private let pick = DeclaredCommand(name: "pick-build", title: "Recent Builds")
+
+  /// Admits a run that holds the menu bar's kind alone, with no pane control and no palette kind.
+  private func admitMenuOnly(_ peer: FramedSocket) async throws -> UInt64 {
+    try await admit(
+      peer, scopes: [.menuBar([rerun, pick])], standing: [.menuBar([rerun, pick])])
+  }
+
+  private func firstEvent(_ read: [String: ScriptValue]) throws -> [String: ScriptValue] {
+    guard case .array(let events)? = read["events"], case .record(let event) = events.last else {
+      throw Unexpected(text: "the read held no event: \(read)")
+    }
+
+    return event
+  }
+
+  /// Catches a menu-only run that cannot read, or an event that invents a pane or a window. The run
+  /// holds only the menu bar's kind. Its read works, its declared names count, an action's event
+  /// has no value field, and a chosen entry's value comes back exactly as set, with no pane and no
+  /// window on the wire.
+  func testAMenuOnlyRunReadsItsEventsWithNoPaneNoWindowAndTheEntrysValue() async throws {
+    let peer = try await connect()
+    let connection = try await admitMenuOnly(peer)
+
+    XCTAssertNil(
+      host.commandReadRefusal(on: try XCTUnwrap(host.listener.findConnection(connection))))
+
+    let head = try record(
+      try await call(peer, 2, .readCommandEvents(cursor: nil, timeoutMilliseconds: 0)))
+    let start = try XCTUnwrap(integer(head["cursor"]))
+
+    XCTAssertEqual(head["commands"], .array([.string("rerun"), .string("pick-build")]))
+
+    XCTAssertTrue(host.recordMenuBarEvent(connection: connection, command: "rerun", value: nil))
+
+    let action = try firstEvent(
+      try record(
+        try await call(peer, 3, .readCommandEvents(cursor: start, timeoutMilliseconds: 0))))
+
+    XCTAssertEqual(action["name"], .string("rerun"))
+    XCTAssertEqual(action["input"], .string("menu-bar"))
+    XCTAssertEqual(Set(action.keys), ["name", "input"], "pane, window, and value are absent")
+
+    let spoken = "build #41 \u{2014} naïve \"quoted\""
+
+    XCTAssertTrue(
+      host.recordMenuBarEvent(connection: connection, command: "pick-build", value: spoken))
+
+    let chosen = try firstEvent(
+      try record(
+        try await call(peer, 4, .readCommandEvents(cursor: start + 1, timeoutMilliseconds: 0))))
+
+    XCTAssertEqual(chosen["value"], .string(spoken))
+    XCTAssertEqual(Set(chosen.keys), ["name", "input", "value"])
+  }
+
+  /// Catches a drop-down command that reaches the palette or the keys, and a palette command that a
+  /// menu choice can invoke. A run with both kinds lists only its palette commands, a menu-only
+  /// name is no palette command, and a name in both kinds records from either place with its input.
+  func testMenuCommandsNeverReachThePaletteAndEachPlaceRecordsOnlyItsOwn() async throws {
+    let peer = try await connect()
+    let shared = DeclaredCommand(name: "next-slide", title: "Next")
+    let connection = try await admit(
+      peer,
+      scopes: [
+        .paneControl, .controllerCommands(ControllerCommandSet(commands: [next])),
+        .menuBar([shared, rerun]),
+      ])
+
+    XCTAssertEqual(host.controllerCommands(of: connection).map(\.title), ["Next Slide"])
+    XCTAssertFalse(invoke(connection, "rerun"), "a menu-only name was invoked as a palette one")
+    XCTAssertFalse(
+      host.recordMenuBarEvent(connection: connection, command: "previous-slide", value: nil))
+
+    XCTAssertTrue(invoke(connection, "next-slide"))
+    XCTAssertTrue(
+      host.recordMenuBarEvent(connection: connection, command: "next-slide", value: nil))
+
+    let events = try XCTUnwrap(host.commandRuns[connection]?.events)
+
+    XCTAssertEqual(events.map(\.input), ["palette", "menu-bar"])
+    XCTAssertEqual(events.map(\.name), ["next-slide", "next-slide"])
+
+    let head = try record(
+      try await call(peer, 2, .readCommandEvents(cursor: nil, timeoutMilliseconds: 0)))
+
+    XCTAssertEqual(
+      head["commands"], .array([.string("next-slide"), .string("rerun")]),
+      "a name in both kinds is listed once")
+  }
+
+  /// Catches a click that records while the run is stopped, and a value past its bound that is
+  /// cut or kept. The run's observed stop drops the choice, a continue brings the rows back, and a
+  /// value of 257 bytes records nothing.
+  func testAStoppedRunAndAnOverlongValueRecordNothing() async throws {
+    let peer = try await connect()
+    let connection = try await admitMenuOnly(peer)
+
+    host.stoppedPeers.insert(connection)
+
+    XCTAssertFalse(host.recordMenuBarEvent(connection: connection, command: "rerun", value: nil))
+
+    host.stoppedPeers.remove(connection)
+
+    XCTAssertFalse(
+      host.recordMenuBarEvent(
+        connection: connection, command: "pick-build",
+        value: String(repeating: "v", count: ScriptHost.maxMenuBarValueBytes + 1)))
+    XCTAssertTrue(
+      host.recordMenuBarEvent(
+        connection: connection, command: "pick-build",
+        value: String(repeating: "v", count: ScriptHost.maxMenuBarValueBytes)))
+    XCTAssertEqual(host.commandRuns[connection]?.recorded, 1)
+  }
+
+  /// Catches a pending read of a menu-only run that outlives the run. Revocation fails it as ended,
+  /// and a choice after it records nothing.
+  func testAPendingReadOfAMenuOnlyRunFailsAsEndedWhenTheRunIsRevoked() async throws {
+    let peer = try await connect()
+    let connection = try await admitMenuOnly(peer)
+    let head = try record(
+      try await call(peer, 2, .readCommandEvents(cursor: nil, timeoutMilliseconds: 0)))
+    let start = try XCTUnwrap(integer(head["cursor"]))
+
+    try send(peer, 3, .readCommandEvents(cursor: start, timeoutMilliseconds: 5_000))
+    expect(await waitUntil { self.host.commandReads[connection]?.count == 1 })
+
+    host.revokeControllers([connection])
+
+    let ended = try await reply(peer, 3)
+
+    XCTAssertEqual(failure(ended)?.0, .ended)
+    XCTAssertFalse(host.recordMenuBarEvent(connection: connection, command: "rerun", value: nil))
+  }
+
+  /// Catches the seam the menu bar joined by name. The real kind declares for the menu bar's place
+  /// only, so it grants the read and the names and leaves the palette's list alone.
+  func testTheMenuBarKindJoinsThePowerAndTheDeclaredNamesForItsOwnPlace() {
+    let menu = ControllerPermission.menuBar([rerun])
+    let declarers = CommandDeclarers.current
+
+    XCTAssertTrue(declarers.holdsPower([menu]))
+    XCTAssertTrue(
+      declarers.holdsPower([.menuBar]), "a bare kind declares no commands, and holds the power")
+    XCTAssertEqual(declarers.declaredCommands([menu], in: .menuBar), [rerun])
+    XCTAssertEqual(declarers.declaredCommands([menu], in: .palette), [])
+    XCTAssertTrue([menu].holdsGrant(.menuBar))
+    XCTAssertFalse([ControllerPermission.paneControl].holdsGrant(.menuBar))
+  }
+
   // MARK: The second declarer
 
   /// Catches the power check and the declared commands accepting only the one kind. A stand-in kind

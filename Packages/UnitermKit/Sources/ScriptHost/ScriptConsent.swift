@@ -355,7 +355,7 @@ extension ScriptHost {
       let standing =
         choice == .allowOnce && !asksOnly
         ? waiting.requested.filter {
-          $0.capabilityName != nil || $0.isInputFolder || $0.commandSet != nil
+          $0.capabilityName != nil || $0.isInputFolder || $0.commandSet != nil || $0.isMenuBar
         }
         : waiting.requested
 
@@ -886,7 +886,7 @@ extension ScriptHost {
     guard let power else { return .allowed }
 
     guard !fileOnly || (run.identity.artifact == .file && !run.isDirectClient),
-      run.scopes.contains(power)
+      run.scopes.holdsGrant(power)
     else {
       let isFile = run.identity.artifact == .file && !run.isDirectClient
 
@@ -909,7 +909,9 @@ extension ScriptHost {
             + "cannot \(Self.verb(for: power))."))
     }
 
-    guard once.contains(power) || run.standing.contains(power) else { return .needsApproval(power) }
+    guard once.holdsGrant(power) || run.standing.holdsGrant(power) else {
+      return .needsApproval(power)
+    }
 
     return checkExtraPower(call, on: connection, run: run, once: once)
   }
@@ -1109,8 +1111,14 @@ extension ScriptHost {
 
   /// Keeps a power the user allowed for the session.
   private func grantStanding(_ power: ControllerPermission, to id: UInt64) {
-    if controllerRuns[id] != nil {
-      controllerRuns[id]?.standing.insert(power)
+    if let run = controllerRuns[id] {
+      if power.isMenuBar, let declared = run.scopes.first(where: \.isMenuBar) {
+        controllerRuns[id]?.standing.insert(declared)
+        registerCommands(for: controllerRuns[id] ?? run)
+      } else {
+        controllerRuns[id]?.standing.insert(power)
+      }
+
       controllersChanged()
     } else if !(listener.findConnection(id)?.isClosed ?? true) {
       clipboardGrants[id, default: []].insert(power)

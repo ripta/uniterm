@@ -8,22 +8,34 @@ import XCTest
 @MainActor
 final class RecordingMenuBar: MenuBarPresenting {
   enum Event: Equatable {
-    case show(UInt64, MenuBarIconState, String)
+    case show(UInt64, MenuBarIconState, ControllerNameParts)
     case remove(UInt64)
+    case setMenu(UInt64, [MenuBarRow])
+    case setStopped(UInt64, Bool, Bool)
   }
 
   var symbols: Set<String> = ["hammer", "hammer.fill", "bolt", "flame", "leaf", "moon", "star"]
   var events: [Event] = []
   var onHidden: ((UInt64) -> Void)?
+  var onChoose: ((UInt64, String, String?) -> Void)?
+  var onRevoke: ((UInt64) -> Void)?
 
   func hasSymbol(_ name: String) -> Bool { symbols.contains(name) }
 
-  func show(icon: UInt64, state: MenuBarIconState, label: String) {
+  func show(icon: UInt64, state: MenuBarIconState, label: ControllerNameParts) {
     events.append(.show(icon, state, label))
   }
 
   func remove(icon: UInt64) {
     events.append(.remove(icon))
+  }
+
+  func setMenu(icon: UInt64, rows: [MenuBarRow]) {
+    events.append(.setMenu(icon, rows))
+  }
+
+  func setStopped(icon: UInt64, stopped: Bool, hasTerminal: Bool) {
+    events.append(.setStopped(icon, stopped, hasTerminal))
   }
 
   var shows: [(icon: UInt64, state: MenuBarIconState)] {

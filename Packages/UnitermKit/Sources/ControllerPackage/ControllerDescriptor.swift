@@ -116,8 +116,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   case windowPlacement
 
   /// The controller puts an icon and a drop-down in the menu bar, outside every window. The kind
-  /// is the whole scope, so the rows and symbols a version shows never widen an approval.
-  case menuBar
+  /// is the whole scope, so the commands a version declares and the text it shows never widen an
+  /// approval. A declaration holds the clickable commands, with no keys. An approval holds the bare
+  /// kind, which is `menuBarApproval`.
+  case menuBar(ControllerCommandSet)
 
   /// A Janet sandbox capability, by the name `uniterm run --allow` takes. Only a Janet entry may
   /// declare one.
@@ -207,6 +209,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// A driver may declare palette commands and keys at run time. Only a driver package declares it,
   /// and it carries no scope, since the user reviews each declaration when the driver sends it.
   case driverCommands
+
+  /// The form an approval and a grant request hold: the kind alone, with no commands.
+  public static let menuBarApproval = ControllerPermissionKind.menuBar(
+    ControllerCommandSet(approvedKeys: []))
 
   /// The kind as the descriptor and the policy file spell it.
   public var name: String {
@@ -574,7 +580,13 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let paneZoom = ControllerPermission(.paneZoom)
   public static let windowOpen = ControllerPermission(.windowOpen)
   public static let windowPlacement = ControllerPermission(.windowPlacement)
-  public static let menuBar = ControllerPermission(.menuBar)
+  /// The bare kind, as an approval stores it and a call's power names it.
+  public static let menuBar = ControllerPermission(.menuBarApproval)
+
+  /// The kind with the clickable commands a declaration gives it.
+  public static func menuBar(_ commands: [DeclaredCommand]) -> ControllerPermission {
+    ControllerPermission(.menuBar(ControllerCommandSet(commands: commands)))
+  }
   public static let inputFile = ControllerPermission(.inputFile)
 
   public static func controllerCommands(_ set: ControllerCommandSet) -> ControllerPermission {
@@ -629,6 +641,17 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     return nil
   }
 
+  /// The commands a menu-bar permission declares, or nil for a permission of another kind.
+  public var menuBarCommands: ControllerCommandSet? {
+    if case .menuBar(let set) = kind { return set }
+
+    return nil
+  }
+
+  /// True for a menu-bar permission, whatever commands it holds. Two menu-bar permissions with
+  /// different commands are different values, and the grant is the same.
+  public var isMenuBar: Bool { menuBarCommands != nil }
+
   /// The capability's name, when this is a capability.
   public var capabilityName: String? {
     if case .capability(let name) = kind { return name }
@@ -646,7 +669,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .paneZoom: return "0a"
     case .windowOpen: return "0b"
     case .windowPlacement: return "0c"
-    case .menuBar: return "0d"
+    case .menuBar(let set): return "0d" + set.commands.map(\.name).joined(separator: ",")
     case .capability(let name): return "1" + name
     case .clipboardRead: return "2"
     case .clipboardWrite: return "3"

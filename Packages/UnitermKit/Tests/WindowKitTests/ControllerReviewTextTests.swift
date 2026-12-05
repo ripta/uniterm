@@ -58,6 +58,29 @@ final class ControllerReviewTextTests: XCTestCase {
     XCTAssertTrue(new.joined(separator: "\n").contains("Keys: :up"), "\(new)")
   }
 
+  /// Catches a review that hides the menu bar's commands, or says the kind grants nothing. The
+  /// sheet names the kind as an icon and a drop-down, lists each declared command with its title
+  /// escaped, and shows the kind alone when the file declares no command.
+  func testTheSheetListsTheMenuBarKindAndEachOfItsCommands() {
+    let commands = [
+      DeclaredCommand(name: "rerun", title: "Rerun"),
+      DeclaredCommand(name: "spoof", title: "Quit\u{202E}\nnow"),
+    ]
+    let text = ControllerReviewText.summary(
+      Self.review(external: false, requested: [.menuBar(commands)], claim: nil))
+
+    XCTAssertTrue(text.contains("Show an icon and a drop-down in the menu bar"), text)
+    XCTAssertTrue(text.contains("Rerun (:rerun)"), text)
+    XCTAssertTrue(text.contains("(:spoof)"), text)
+    XCTAssertFalse(text.contains("\u{202E}"), "a direction override reached the sheet")
+
+    let bare = ControllerReviewText.summary(
+      Self.review(external: false, requested: [.menuBar], claim: nil))
+
+    XCTAssertTrue(bare.contains("Show an icon and a drop-down in the menu bar"), bare)
+    XCTAssertFalse(bare.contains("(:"), bare)
+  }
+
   /// Catches a sheet that leaves out what the user needs to know the program: its path, the oldest
   /// waiting connection's process, where it started, and that its first open may make a window.
   func testAnExternalSheetNamesTheProgramItsOriginAndTheNewWindow() {

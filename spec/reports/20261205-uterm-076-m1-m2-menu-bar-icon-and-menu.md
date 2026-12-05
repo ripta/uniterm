@@ -61,7 +61,56 @@ The two failures are recorded as sightings in `spec/flaky-tests.md`, under the e
 
 ## M2: The menu
 
-Queued.
+Commit: "Give a controller's menu bar icon a drop-down".
+
+### What was built
+
+- `set-menu-bar-menu`, call code 26, replaces the script's part of the drop-down. Its elements are title, status, heading, separator, action, pick-one choices, and list. The whole call is refused on the first broken rule, and the drop-down stays as it was.
+- uniterm draws the header naming the controller, and a "Revoke" line with the shared reach subtitle and the app icon. Both keep their place while the menu is open.
+- Choosing a row records a UTERM-024 event with `:input :menu-bar`, the command's `:name`, and the entry's `:value`. The event carries no `:pane` or `:window`. Nothing activates uniterm.
+- Drop-down commands are kept per place, so they never reach the palette or the keys.
+- A stopped controller's icon dims, after a 1 s dwell and at most one flip per 5 s, and spends no turns. Its drop-down shows the header, a stopped line, and Revoke. The line names `fg` only when the run has a controlling terminal.
+
+### Screen captures
+
+The coordinator viewed the `m2b-` crops in `.build/menu-bar-captures/`, light bar only:
+
+- The drop-down showed header, title with badge value, grey status, actions, a heading with a checked pick-one entry and symbols, a list, and Revoke. Its width is about 436 pt, against the Battery menu's 308 pt.
+- The stopped drop-down showed the header, "Stopped by its shell. Resume it with fg in its terminal.", and Revoke.
+- The tinted icon kept its red while the drop-down was open: 236 red pixels open against 228 closed.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean |
+| full `make test-package` | exit 0, before and after the review fixes |
+| `make test-app-select` MenuBarUITests, ControllerRunUITests, ControllerConsentUITests, CommandPaletteUITests, ShortcutOwnershipUITests | 48 tests passed, before and after the review fixes |
+
+### Best guesses
+
+All are logged in the proposal's Decision Log.
+
+1. Commands are kept per place. `:menu-bar` carries its commands in a declaration, but its stored and approved form is the bare kind.
+2. Allow Once makes a declared `:menu-bar` stand, the way commands already do. This changes M1: a menu-only run under Allow Once no longer asks on each icon call. "The power that gates it" is amended.
+3. The event key is `:name`, which the existing helpers use, not the proposal example's `:command`.
+4. The layout belongs to the run. A script's remove keeps it, and the end of authority drops it.
+5. Constants: 64 rows, with each entry of a group or list counting as one row, and an empty one as one. Text and values are at most 256 bytes. A layout is at most 32 KiB.
+6. The dim is 40% alpha plus `appearsDisabled`, since a palette image ignores `appearsDisabled` alone.
+7. The drawn header and Revoke titles cut the script-chosen name past 24 scalars and the ID past 52, in the middle. The kind word and the PID always show. The full name is the tooltip and the accessibility label.
+8. A click during the 1 s stop dwell records nothing, as the palette's observed state does.
+
+### Review findings
+
+- The drop-down drew about 790 pt wide, from the full controller name in the header and Revoke lines: fixed with the bound in guess 7.
+- The stopped line repeated the name the header already shows: fixed, and the palette keeps its named form.
+- An empty group or list counted as zero rows: fixed.
+- A duplicate value bound: fixed.
+- No test of `hasControllingTerminal` with no terminal: added, with real session-leader children.
+- Extra Amended markers in "Names": folded into one.
+- Version skew for code 26 was unstated: As built line added.
+- A test flake found on the way: `MenuBarCallTests.testTheRevokeLineEndsThisRunAndNoOther` could take the first run's connection from a set. Fixed in the test.
+- adr-impact: consistent with ADR-14, ADR-13, ADR-03, and ADR-15. It named the M1 candidate again, a power with no window or pane target. The row records no candidate, for the reason in M1.
 
 ## Row review
 

@@ -135,3 +135,14 @@ public struct SuspensionState: Equatable, Sendable {
     return changed
   }
 }
+
+extension ProcessInspection {
+  /// True when the process has a controlling terminal, where a shell could continue it with `fg`.
+  /// Returns nil when the process does not exist, has exited, or the system refuses the query. A
+  /// process that launchd started has none.
+  public static func hasControllingTerminal(pid: pid_t) -> Bool? {
+    guard let info = record(of: pid) else { return nil }
+
+    return info.kp_eproc.e_tdev != -1
+  }
+}

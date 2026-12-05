@@ -437,7 +437,7 @@ public enum ControllerPolicyFile {
       permission = .windowPlacement
 
     case "menu-bar":
-      permission = .menuBar
+      permission = .menuBarApproval
 
     case "clipboard-read":
       permission = .clipboardRead

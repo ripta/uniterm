@@ -250,4 +250,113 @@ final class ScriptCommandsJanetTests: XCTestCase {
       (assert (not ((protect (uniterm/read-command-events -1 0)) 0)))
       """, host: host)
   }
+
+  // MARK: The menu bar's events and layout
+
+  /// Catches a menu bar event that gains a pane or a window, loses its value, or reads its input as
+  /// a string. The reader returns `:menu-bar`, the entry's string value, and no `:pane` or
+  /// `:window` key at all, and an event with no entry has no `:value` key.
+  func testAMenuBarEventHasTheMenuBarInputItsValueAndNoPaneOrWindow() {
+    let host = Host { call in
+      guard case .readCommandEvents(let cursor, _) = call else { return .value(.null) }
+
+      switch cursor {
+      case nil: return Self.reply(cursor: 1, commands: ["open-build", "rerun"])
+
+      case 1:
+        return Self.reply(
+          [
+            .record(
+              ["name": .string("open-build"), "input": .string("menu-bar"), "value": .string("41")]
+            ),
+            .record(["name": .string("rerun"), "input": .string("menu-bar")]),
+          ], cursor: 3, commands: ["open-build", "rerun"])
+
+      default: return Self.reply(cursor: 3, commands: ["open-build", "rerun"])
+      }
+    }
+
+    assertRuns(
+      """
+      (def reader (uniterm/command-events))
+      (def chosen (uniterm/next-command reader 100))
+      (assert (= (chosen :name) :open-build))
+      (assert (= (chosen :input) :menu-bar))
+      (assert (= (chosen :value) "41"))
+      (assert (nil? (chosen :pane)))
+      (assert (nil? (chosen :window)))
+      (assert (= (length (keys chosen)) 3))
+      (def action (uniterm/next-command reader 100))
+      (assert (nil? (action :value)))
+      (assert (= (length (keys action)) 2))
+      """, host: host)
+  }
+
+  /// Catches an `each-command` that refuses a name declared only under the menu bar, or one that
+  /// skips the guard for a name nobody declared.
+  func testEachCommandAcceptsAMenuBarNameAndStillRefusesAnUndeclaredOne() {
+    let host = Host { call in
+      guard case .readCommandEvents(let cursor, _) = call else { return .value(.null) }
+
+      if cursor == nil { return Self.reply(cursor: 1, commands: ["rerun"]) }
+
+      return Self.reply(
+        [.record(["name": .string("rerun"), "input": .string("menu-bar")])], cursor: 2,
+        commands: ["rerun"])
+    }
+
+    assertRuns(
+      """
+      (def reader (uniterm/command-events))
+      (var seen nil)
+      (uniterm/each-command reader {:rerun (fn [e] (set seen (e :input)) :stop)})
+      (assert (= seen :menu-bar))
+      (def refused (protect (uniterm/each-command reader {:go-away (fn [e] :stop)})))
+      (assert (not (first refused)))
+      (assert (= ((refused 1) :kind) :bad-argument))
+      """, host: host)
+  }
+
+  /// Catches a layout that reaches the wire in another shape, a keyword where a string belongs, and
+  /// a layout past its bound that is sent. Elements keep their order, `:separator` is the bare
+  /// string, and the shim refuses `:41` as a value before anything is sent.
+  func testSetMenuBarMenuSendsTheLayoutAsJSONAndRefusesAKeywordValue() throws {
+    let host = Host { call in
+      if case .setMenuBarMenu = call { return .value(.record(["outcome": .string("replaced")])) }
+
+      return .value(.null)
+    }
+
+    assertRuns(
+      """
+      (def reply
+        (uniterm/set-menu-bar-menu
+          [{:title "Build" :value "Failing"} :separator {:action :rerun}
+           {:choices :mode :selected "save"
+            :entries [{:title "On Save" :symbol "bolt" :value "save"}]}]))
+      (assert (= (reply :outcome) "replaced"))
+      (def keyword-value (protect (uniterm/set-menu-bar-menu [{:list :open-build :entries [{:title "A" :value :41}]}])))
+      (assert (not (first keyword-value)))
+      (def keyword-selected (protect (uniterm/set-menu-bar-menu [{:choices :mode :selected :save :entries []}])))
+      (assert (not (first keyword-selected)))
+      (def huge (protect (uniterm/set-menu-bar-menu [{:status (string/repeat "a" 40000)}])))
+      (assert (not (first huge)))
+      (def not-a-list (protect (uniterm/set-menu-bar-menu {:status "a"})))
+      (assert (not (first not-a-list)))
+      """, host: host)
+
+    let sent = host.calls.compactMap { call -> String? in
+      if case .setMenuBarMenu(let layout) = call { return layout }
+
+      return nil
+    }
+
+    XCTAssertEqual(sent.count, 1, "a refused layout reached the wire")
+
+    let parsed = try JSONSerialization.jsonObject(with: Data(sent[0].utf8)) as? [Any]
+
+    XCTAssertEqual(parsed?.count, 4)
+    XCTAssertEqual(parsed?[1] as? String, "separator")
+    XCTAssertEqual((parsed?[2] as? [String: String])?["action"], "rerun")
+  }
 }

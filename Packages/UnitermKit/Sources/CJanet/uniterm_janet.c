@@ -339,7 +339,8 @@ enum {
     CALL_OPEN_WINDOW = 22,
     CALL_PLACE_WINDOW = 23,
     CALL_SET_MENU_BAR_ICON = 24,
-    CALL_REMOVE_MENU_BAR_ICON = 25
+    CALL_REMOVE_MENU_BAR_ICON = 25,
+    CALL_SET_MENU_BAR_MENU = 26
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1589,6 +1590,63 @@ static Janet cfun_set_menu_bar_icon(int32_t argc, Janet *argv) {
     return invoke_call(request, 1);
 }
 
+/* The JSON writer spells a keyword as a string, so a script's :41 would come back as "41". An
+ * entry's value is the script's own string and the app returns it unchanged, so the shim refuses
+ * any other type before it is written. */
+static void check_menu_bar_string(Janet holder, const char *key, const char *what) {
+    if (!janet_checktypes(holder, JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) return;
+
+    Janet value = janet_get(holder, janet_ckeywordv(key));
+
+    if (!janet_checktype(value, JANET_NIL) && !janet_checktype(value, JANET_STRING)) {
+        janet_panicf("%s must be a string", what);
+    }
+}
+
+/*
+ * The drop-down is a tuple or array of elements. Each element is a struct whose kind comes from its
+ * key, or the keyword :separator. The app checks every rule that does not depend on a Janet type.
+ */
+static Janet cfun_set_menu_bar_menu(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    const Janet *elements;
+    int32_t count;
+
+    if (!janet_indexed_view(argv[0], &elements, &count)) {
+        janet_panic("the menu must be a tuple or array of elements");
+    }
+
+    for (int32_t index = 0; index < count; index++) {
+        Janet element = elements[index];
+
+        check_menu_bar_string(element, "value", "an element's :value");
+        check_menu_bar_string(element, "selected", "a group's :selected");
+
+        if (!janet_checktypes(element, JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) continue;
+
+        const Janet *entries;
+        int32_t entry_count;
+
+        if (janet_indexed_view(janet_get(element, janet_ckeywordv("entries")), &entries,
+                               &entry_count)) {
+            for (int32_t entry = 0; entry < entry_count; entry++) {
+                check_menu_bar_string(entries[entry], "value", "an entry's :value");
+            }
+        }
+    }
+
+    json_context context = {"the menu", UNITERM_JANET_MAX_MENU_BAR_MENU_BYTES, 1};
+    JanetBuffer *json = json_object(argv[0], &context);
+    JanetBuffer *request = janet_buffer(json->count + 8);
+
+    put_u16(request, CALL_SET_MENU_BAR_MENU);
+    put_u32(request, (uint32_t)json->count);
+    janet_buffer_push_bytes(request, json->data, json->count);
+
+    return invoke_call(request, 1);
+}
+
 static Janet cfun_remove_menu_bar_icon(int32_t argc, Janet *argv) {
     (void)argv;
     janet_fixarity(argc, 0);
@@ -2306,6 +2364,22 @@ static const JanetReg uniterm_cfuns[] = {
      "tint that is not named, and a script past its icon caps are refused, and the icon stays as "
      "it was. The script needs the :menu-bar permission. The icon leaves when the run ends or "
      "loses its grant."},
+    {"set-menu-bar-menu", cfun_set_menu_bar_menu,
+     "(uniterm/set-menu-bar-menu elements)\n\nReplaces the script's whole part of its menu bar "
+     "drop-down, and returns {:outcome replaced}. The elements are a tuple or array, each one "
+     "a struct whose kind is its key, or :separator. {:title text :value text} is the script's "
+     "title with a value beside it, and at most one is allowed. {:status text} is a grey line "
+     "and {:heading text} a section heading. {:action :name} is a clickable row for a command "
+     "the file declared under :menu-bar. {:choices :name :selected value :entries [...]} is a "
+     "pick-one group and {:list :name :entries [...]} a list. An entry is {:title text :value "
+     "string}, and may carry a :symbol, an SF Symbol name. A group's :selected and every :value "
+     "are strings. Choosing an action records its command's event. Choosing an entry records it "
+     "with the entry's value. A group's checkmark moves only when the next call selects the "
+     "entry. A struct with two kind keys, another bare keyword, a command the file did not "
+     "declare, a symbol the running macOS lacks, a second title, text or a value past its "
+     "bound, and more than the row cap are refused, and the drop-down stays as it was. The call "
+     "spends no turns. The script needs the :menu-bar permission. The drop-down goes when the "
+     "run ends or loses its grant."},
     {"remove-menu-bar-icon", cfun_remove_menu_bar_icon,
      "(uniterm/remove-menu-bar-icon)\n\nTakes the script's menu bar icon down at once, and "
      "cancels a change that was waiting for a turn. It returns {:outcome outcome}, removed or "
@@ -2495,7 +2569,7 @@ static const char helper_source[] =
     "  (put reader :cursor (reply :cursor))\n"
     "  (each raw (reply :events)\n"
     "    (array/push (reader :queue)\n"
-    "                {:name (keyword (raw :name)) :pane (raw :pane) :window (raw :window) :input (keyword (raw :input))}))\n"
+    "                {:name (keyword (raw :name)) :pane (raw :pane) :window (raw :window) :value (raw :value) :input (keyword (raw :input))}))\n"
     "  (def dropped (reply :dropped))\n"
     "  (when (> dropped 0)\n"
     "    (command-failure :dropped\n"
@@ -2509,7 +2583,7 @@ static const char helper_source[] =
     "  @{:cursor (head :cursor) :queue @[] :commands (tuple ;(map keyword (head :commands)))})\n"
     "\n"
     "(defn next-command\n"
-    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :window window-id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
+    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :window window-id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, :menu-bar for a choice in the menu bar drop-down, or the key that invoked the command, such as :right. A menu bar event has no :pane and no :window. It has a :value, a string, when the user chose a group or list entry, and none for an action. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
     "  [reader &opt timeout]\n"
     "  (def queue (reader :queue))\n"
     "  (def limit (when timeout (+ (os/clock) (/ timeout 1000))))\n"

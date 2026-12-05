@@ -6,6 +6,10 @@ import Theme
 /// What the pane's control badge shows. The window builds it from its own control table and the
 /// pane tree, never from the applet.
 struct PaneControlMark: Equatable {
+  /// What revoking a connection's controller ends, in words. The badge, the tab menu, the palette,
+  /// and the menu bar's Revoke line all say it, so they agree.
+  static let connectionRevocationReach = "Its grant ends in every window."
+
   var access: PaneAccessMode
   var driver: PaneDriverKind
 

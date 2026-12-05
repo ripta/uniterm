@@ -16,6 +16,92 @@ public enum MenuBarTint: String, CaseIterable, Sendable {
   static var spellings: String { allCases.map { ":\($0.rawValue)" }.joined(separator: ", ") }
 }
 
+/// The parts of the name pane chrome gives a controller: the name its script chose, the kind of
+/// program, its verified ID, and its PID. A drop-down draws the parts bounded, so a long script name
+/// or file name cannot make it wider than a system drop-down. The full text names the controller
+/// where width does not matter, such as a tooltip and an accessibility label.
+public struct ControllerNameParts: Equatable, Sendable {
+  /// The name the script chose. It proves nothing, so it is bounded hardest.
+  public var name: String
+
+  /// The kind word, such as `declared file` or `external declared file`. It is never cut.
+  public var kind: String?
+
+  /// The verified ID, when the program has one.
+  public var id: String?
+  public var pid: Int32?
+
+  /// The longest script-chosen name the drop-down draws, in unicode scalars.
+  public static let maxNameScalars = 24
+
+  /// The longest verified ID the drop-down draws. An ordinary ID, such as a reverse-DNS name, is
+  /// well inside it and is drawn whole. The two bounds keep the worst case under the palette's
+  /// 120 scalars, so the kind word and the PID are never cut by the later neutralizing.
+  public static let maxIDScalars = 52
+
+  public init(name: String, kind: String? = nil, id: String? = nil, pid: Int32? = nil) {
+    self.name = name
+    self.kind = kind
+    self.id = id
+    self.pid = pid
+  }
+
+  /// The name as pane chrome words it, in full.
+  public var full: String {
+    var text = name
+
+    if let kind {
+      text += ", " + kind + (id.map { " " + $0 } ?? "")
+    }
+
+    if let pid { text += " (PID \(pid))" }
+
+    return text
+  }
+
+  /// The name as a drop-down draws it. The name and the ID are cut in the middle past their
+  /// bounds. The kind word and the PID always stay.
+  public var drawn: String {
+    var text = Self.middle(name, keeping: Self.maxNameScalars)
+
+    if let kind {
+      text += ", " + kind + (id.map { " " + Self.middle($0, keeping: Self.maxIDScalars) } ?? "")
+    }
+
+    if let pid { text += " (PID \(pid))" }
+
+    return text
+  }
+
+  /// `text` cut in the middle with an ellipsis so that it holds at most `limit` scalars.
+  static func middle(_ text: String, keeping limit: Int) -> String {
+    let scalars = Array(text.unicodeScalars)
+
+    guard scalars.count > limit, limit > 1 else { return text }
+
+    let head = limit / 2
+    let tail = limit - 1 - head
+    var result = String.UnicodeScalarView()
+
+    result.append(contentsOf: scalars.prefix(head))
+    result.append("\u{2026}")
+    result.append(contentsOf: scalars.suffix(tail))
+
+    return String(result)
+  }
+}
+
+extension ControllerNameParts: ExpressibleByStringInterpolation {
+  /// A plain name with no kind, ID, or PID. A caller with only a string, and a test, use it.
+  public init(stringLiteral value: String) {
+    self.init(name: value)
+  }
+
+  public init(stringInterpolation: DefaultStringInterpolation) {
+    self.init(name: String(stringInterpolation: stringInterpolation))
+  }
+}
+
 /// What a menu bar icon shows: an SF Symbol and, when the controller tinted it, a named color.
 public struct MenuBarIconState: Equatable, Sendable {
   public var symbol: String
@@ -36,10 +122,26 @@ public protocol MenuBarPresenting: AnyObject {
 
   /// Puts up the icon for `icon`, or changes it in place. `label` names the controller in text
   /// uniterm draws, for the tooltip and the accessibility label.
-  func show(icon: UInt64, state: MenuBarIconState, label: String)
+  func show(icon: UInt64, state: MenuBarIconState, label: ControllerNameParts)
 
-  /// Takes the icon down at once.
+  /// Takes the icon down at once, with its drop-down.
   func remove(icon: UInt64)
+
+  /// Replaces the script's whole part of the icon's drop-down. uniterm's own lines stay where they
+  /// are, whether the drop-down is closed or open. Nothing happens for an icon that is not up.
+  func setMenu(icon: UInt64, rows: [MenuBarRow])
+
+  /// Dims the icon and swaps the script's part of the drop-down for a line that says the controller
+  /// is stopped, or puts both back. `hasTerminal` says whether the run has a terminal to resume it
+  /// in. The dim stays over any later symbol or tint.
+  func setStopped(icon: UInt64, stopped: Bool, hasTerminal: Bool)
+
+  /// Runs with an icon's number, a command, and the chosen entry's value, when the user chooses a
+  /// row of the script's part. The value is nil for an action.
+  var onChoose: ((UInt64, String, String?) -> Void)? { get set }
+
+  /// Runs with an icon's number when the user chooses uniterm's Revoke line.
+  var onRevoke: ((UInt64) -> Void)? { get set }
 
   /// Runs with an icon's number when macOS hid an icon uniterm showed. It runs once for each time
   /// the icon goes from visible to hidden.
@@ -82,7 +184,7 @@ public final class MenuBarIcons {
 
   private struct Icon {
     var source: String
-    var label: String
+    var label: ControllerNameParts
 
     /// What the presenter shows, or nil when it shows nothing yet.
     var applied: MenuBarIconState?
@@ -95,31 +197,69 @@ public final class MenuBarIcons {
     var heldOrder: UInt64 = 0
   }
 
+  /// How long a stop holds before the icon dims. A process that stops and continues at once never
+  /// dims.
+  public static let stopDwell: TimeInterval = 1
+
+  /// The least time between two flips of one icon's dim.
+  public static let dimFlipInterval: TimeInterval = 5
+
+  /// What uniterm observes of a run's stop, and what the icon shows of it. The dim has bounds of
+  /// its own and spends none of the run's turns.
+  private struct StopState {
+    var observed = false
+    var hasTerminal = false
+    var observedAt: TimeInterval = 0
+    var shown = false
+    var lastFlip: TimeInterval?
+    var cancel: (() -> Void)?
+  }
+
   private var icons: [UInt64: Icon] = [:]
   private var buckets: [String: TurnBucket] = [:]
   private var nextHeldOrder: UInt64 = 0
   private var cancelTimer: (() -> Void)?
 
+  /// The script's part of each run's drop-down. It belongs to the run, so a script's removal of its
+  /// icon keeps it and only the end of the run's authority drops it.
+  private var layouts: [UInt64: [MenuBarRow]] = [:]
+  private var layoutsPending: Set<UInt64> = []
+  private var stops: [UInt64: StopState] = [:]
+
   private let presenter: any MenuBarPresenting
   private let clock: () -> TimeInterval
   private let timer: (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
+  private let nextTurn: (@escaping @MainActor () -> Void) -> Void
 
   /// Runs with an icon's number when macOS hid it.
   public var onHidden: ((UInt64) -> Void)?
 
+  /// Runs with an icon's number, a command, and an entry's value when the user chooses a row.
+  public var onChoose: ((UInt64, String, String?) -> Void)?
+
+  /// Runs with an icon's number when the user chooses the Revoke line.
+  public var onRevoke: ((UInt64) -> Void)?
+
   /// `timer` waits the given seconds, then runs its closure, and returns a function that cancels
-  /// the wait. Only a test replaces it, so no test sleeps.
+  /// the wait. `nextTurn` runs its closure on a later turn of the main run loop. Only a test
+  /// replaces either, so no test sleeps.
   public init(
     presenter: any MenuBarPresenting,
     clock: @escaping () -> TimeInterval = { SystemStatusClock().now },
     timer: @escaping (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void =
-      MenuBarIcons.liveTimer
+      MenuBarIcons.liveTimer,
+    nextTurn: @escaping (@escaping @MainActor () -> Void) -> Void = MenuBarIcons.liveNextTurn
   ) {
     self.presenter = presenter
     self.clock = clock
     self.timer = timer
+    self.nextTurn = nextTurn
 
     presenter.onHidden = { [weak self] icon in self?.onHidden?(icon) }
+    presenter.onChoose = { [weak self] icon, command, value in
+      self?.onChoose?(icon, command, value)
+    }
+    presenter.onRevoke = { [weak self] icon in self?.onRevoke?(icon) }
   }
 
   /// The icons that exist: shown, or put up and held.
@@ -134,6 +274,9 @@ public final class MenuBarIcons {
 
   public func hasIcon(_ id: UInt64) -> Bool { icons[id] != nil }
 
+  /// True when the running macOS has an SF Symbol of this name.
+  public func hasSymbol(_ name: String) -> Bool { presenter.hasSymbol(name) }
+
   public func appliedState(of id: UInt64) -> MenuBarIconState? { icons[id]?.applied }
 
   public func heldState(of id: UInt64) -> MenuBarIconState? { icons[id]?.held }
@@ -141,7 +284,7 @@ public final class MenuBarIcons {
   /// Puts up the icon of run `id`, or changes it. `source` is the key its caps and bucket use.
   /// A symbol the running macOS lacks and a run past a cap are refused before anything changes.
   public func set(
-    icon id: UInt64, source: String, state: MenuBarIconState, label: String
+    icon id: UInt64, source: String, state: MenuBarIconState, label: ControllerNameParts
   ) throws -> Outcome {
     guard presenter.hasSymbol(state.symbol) else {
       throw ScriptCallError.badArgument(
@@ -185,7 +328,8 @@ public final class MenuBarIcons {
     presenter.show(icon: id, state: applied, label: icon.label)
   }
 
-  /// Takes the icon of run `id` down at once. It spends nothing, and drops a held state.
+  /// Takes the icon of run `id` down at once, as the script asks. It spends nothing, and drops a
+  /// held state. The run's layout stays, so the next icon shows the same drop-down.
   @discardableResult
   public func remove(icon id: UInt64) -> Outcome {
     guard let icon = icons.removeValue(forKey: id) else { return .none }
@@ -199,9 +343,107 @@ public final class MenuBarIcons {
 
   /// Takes every icon down. Nothing is kept.
   public func removeAll() {
-    for id in Array(icons.keys) { remove(icon: id) }
+    for id in Set(icons.keys).union(layouts.keys).union(stops.keys) { end(run: id) }
 
     buckets = [:]
+  }
+
+  /// The run's authority ended. Its icon, its layout, and its stop state go at once, and a change
+  /// that was waiting does nothing.
+  public func end(run id: UInt64) {
+    remove(icon: id)
+    layouts[id] = nil
+    layoutsPending.remove(id)
+    stops.removeValue(forKey: id)?.cancel?()
+  }
+
+  /// Sets the script's part of run `id`'s drop-down. The newest layout applies at most once for
+  /// each run-loop turn, so a script that sends layouts in a tight loop never stalls the main
+  /// thread. It spends no turns from the bucket, since the user sees a drop-down only once opened.
+  public func setMenu(run id: UInt64, rows: [MenuBarRow]) {
+    layouts[id] = rows
+
+    guard layoutsPending.insert(id).inserted else { return }
+
+    nextTurn { [weak self] in self?.applyLayout(of: id) }
+  }
+
+  public func layout(of id: UInt64) -> [MenuBarRow]? { layouts[id] }
+
+  private func applyLayout(of id: UInt64) {
+    layoutsPending.remove(id)
+
+    guard let rows = layouts[id], icons[id]?.applied != nil else { return }
+
+    presenter.setMenu(icon: id, rows: rows)
+  }
+
+  // MARK: The stop dim
+
+  /// Takes one reading of whether run `id`'s process is stopped. The icon dims once the stop has
+  /// held for `stopDwell`, and flips at most once every `dimFlipInterval`. Neither spends a turn
+  /// from a bucket. A run that has neither an icon nor a layout is not tracked.
+  public func noteStop(run id: UInt64, stopped: Bool, hasTerminal: Bool) {
+    guard icons[id] != nil || layouts[id] != nil || stops[id] != nil else { return }
+
+    var state = stops[id] ?? StopState()
+
+    if state.observed != stopped { state.observedAt = clock() }
+
+    state.observed = stopped
+    state.hasTerminal = hasTerminal
+    stops[id] = state
+
+    evaluateDim(of: id)
+  }
+
+  public func isDimmed(_ id: UInt64) -> Bool { stops[id]?.shown == true }
+
+  private func evaluateDim(of id: UInt64) {
+    guard var state = stops[id] else { return }
+
+    state.cancel?()
+    state.cancel = nil
+
+    let now = clock()
+
+    guard state.observed != state.shown else {
+      stops[id] = state
+
+      return
+    }
+
+    var due = state.lastFlip.map { $0 + Self.dimFlipInterval } ?? now
+
+    if state.observed { due = max(due, state.observedAt + Self.stopDwell) }
+
+    guard now >= due else {
+      state.cancel = timer(due - now) { [weak self] in self?.evaluateDim(of: id) }
+      stops[id] = state
+
+      return
+    }
+
+    state.shown = state.observed
+    state.lastFlip = now
+    stops[id] = state
+    pushStopped(id, state)
+  }
+
+  private func pushStopped(_ id: UInt64, _ state: StopState) {
+    guard icons[id]?.applied != nil else { return }
+
+    presenter.setStopped(icon: id, stopped: state.shown, hasTerminal: state.hasTerminal)
+  }
+
+  /// What a presenter that was just handed a new icon is given besides the symbol: the run's
+  /// drop-down and its dim.
+  private func finishPlacing(_ id: UInt64) {
+    if let rows = layouts[id] { presenter.setMenu(icon: id, rows: rows) }
+
+    if let state = stops[id], state.shown {
+      presenter.setStopped(icon: id, stopped: true, hasTerminal: state.hasTerminal)
+    }
   }
 
   /// Applies every held state whose source has a turn now, oldest hold first. A source out of
@@ -223,11 +465,15 @@ public final class MenuBarIcons {
 
       guard bucket(for: icon.source).canSpend(at: now) else { continue }
 
+      let isNew = icon.applied == nil
+
       spend(source: icon.source, at: now)
       icon.applied = held
       icon.held = nil
       icons[id] = icon
       presenter.show(icon: id, state: held, label: icon.label)
+
+      if isNew { finishPlacing(id) }
     }
 
     rescheduleDrain()
@@ -242,10 +488,15 @@ public final class MenuBarIcons {
     let now = clock()
 
     if bucket(for: icon.source).canSpend(at: now), icon.held == nil {
+      let isNew = icon.applied == nil
+
       spend(source: icon.source, at: now)
       icon.applied = state
       icons[id] = icon
       presenter.show(icon: id, state: state, label: icon.label)
+
+      if isNew { finishPlacing(id) }
+
       rescheduleDrain()
 
       return .shown
@@ -317,6 +568,14 @@ public final class MenuBarIcons {
     cancelTimer = timer(max(0, first - now)) { [weak self] in
       self?.cancelTimer = nil
       self?.drain()
+    }
+  }
+
+  /// Runs `fire` on a later turn of the main run loop, in every common mode, so it runs while a menu
+  /// is open and tracking.
+  public nonisolated static func liveNextTurn(_ fire: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) {
+      MainActor.assumeIsolated { fire() }
     }
   }
 
