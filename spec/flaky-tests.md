@@ -62,6 +62,22 @@ fixed ones.
 
 ## Potential
 
+### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
+  no package test runs.
+- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
+  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
+  8.4 s. Locally it takes 1.7 s.
+- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
+  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
+  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
+  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
+- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
+  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
+  "releasing request N threw ...", or the bridge's own answer to `dispose`.
+- Status: unresolved.
+
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
