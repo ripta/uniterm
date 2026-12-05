@@ -993,8 +993,12 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `ExecDriverChannelTests.swift:435` failed with "an emit to a stalled driver took 5.472993850708008e-05 s,
   against 2.4493932723999023e-05 s to a reading one". The bound is twice the healthy cost, 4.9e-05 s. The rerun of the
   failed jobs, attempt 2, passed this test.
-- Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
-  shifts between the two measured runs can still cross it.
+- Fix: "Measure stalled emits in pairs with emits to a reading driver". Each driver now hosts its own applet, and the
+  test alternates chunks of 1,000 emits between them, ten pairs in all. It requires the median of the ten
+  stalled-to-reading ratios to stay under 2. A runner whose speed shifts slows both chunks of a pair alike. A send
+  made to sleep 200 µs while more than 64 KiB waited still fails it, at a median ratio of 10.3. The load shift itself
+  is not reproduced in a test, so the test pins the fix, not the failure.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MessageHistoryUITests.testFocusMessageHistoryDrivesARowCursorWithRealKeys`
 

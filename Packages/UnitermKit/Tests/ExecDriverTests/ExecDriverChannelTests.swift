@@ -461,62 +461,70 @@ final class ExecDriverChannelTests: XCTestCase {
   ///
   /// A median keeps one runner pause from counting. A pause lands in a single chunk, while a stall
   /// that slows every emit moves every chunk.
-  private func emitEvents(_ count: Int, to channel: ExecDriverChannel) -> TimeInterval {
+  /// Emits 1,000 events through `fixture` and returns the cost per emit, or nil when the channel
+  /// was no longer connected for the first one.
+  private func emitChunk(through fixture: SlidesFixture, while channel: ExecDriverChannel)
+    -> TimeInterval?
+  {
     let title = String(repeating: "t", count: 200)
-    var costs: [TimeInterval] = []
+    let started = Date()
+    var emitted = 0
 
-    for _ in stride(from: 0, to: count, by: 1_000) where channel.isConnected {
-      let started = Date()
-      var emitted = 0
-
-      for _ in 0..<1_000 where channel.isConnected {
-        applet.events.emit("slide-shown", .object(["index": .number(1), "title": .string(title)]))
-        emitted += 1
-      }
-
-      if emitted > 0 {
-        costs.append(Date().timeIntervalSince(started) / Double(emitted))
-      }
+    for _ in 0..<1_000 where channel.isConnected {
+      fixture.events.emit("slide-shown", .object(["index": .number(1), "title": .string(title)]))
+      emitted += 1
     }
 
-    let sorted = costs.sorted()
+    return emitted > 0 ? Date().timeIntervalSince(started) / Double(emitted) : nil
+  }
+
+  private func median(_ values: [Double]) -> Double {
+    let sorted = values.sorted()
+
     return sorted.isEmpty ? 0 : sorted[sorted.count / 2]
   }
 
   /// Catches events to a driver that never reads stdin blocking or slowing the main thread, or
   /// piling up past the retained bound instead of failing.
   ///
-  /// The stalled emits are measured per emit against emits to a driver that reads them, on the same
-  /// machine in the same run. A loaded runner slows both, so only the stall itself can fail it.
+  /// Each driver hosts its own applet, so an emit reaches one driver only. The test emits 1,000
+  /// events to the reading driver and then 1,000 to the stalled one, ten times over, and compares
+  /// the two chunks of each pair. A runner whose speed shifts slows both chunks of a pair alike, so
+  /// only the stall itself can fail it. The median of the ten ratios keeps one runner pause from
+  /// counting.
   ///
-  /// Both measured runs send 10,000 events, about 2.6 MB, under the 4 MiB retained bound. A reader
-  /// that falls behind on a loaded runner therefore cannot get the healthy driver cut off. The
-  /// stalled run is measured while its writes back up but before it fails, since an emit after
-  /// the failure returns at once and would hide a slow path. More events then pass the bound,
-  /// unmeasured, so the stalled channel fails.
+  /// Each driver gets 10,000 measured events, about 2.6 MB, under the 4 MiB retained bound. A
+  /// reader that falls behind on a loaded runner therefore cannot get the reading driver cut off.
+  /// The stalled driver is measured while its writes back up but before it fails, since an emit
+  /// after the failure returns at once and would hide a slow path. More events then pass the
+  /// bound, unmeasured, so the stalled channel fails.
   func testAStalledStdinFailsWithoutBlockingTheEmitter() async throws {
+    let stalledApplet = SlidesFixture()
     let healthy = try start("drain")
+    let channel = try start("stall", hosting: stalledApplet)
 
-    await waitUntil("the healthy driver's hellos finish") { healthy.isConnected }
+    await waitUntil("both drivers' hellos finish") { healthy.isConnected && channel.isConnected }
 
-    let baseline = emitEvents(10_000, to: healthy)
+    var ratios: [Double] = []
+
+    for _ in 0..<10 {
+      guard let reading = emitChunk(through: applet, while: healthy),
+        let stalled = emitChunk(through: stalledApplet, while: channel)
+      else { break }
+
+      ratios.append(stalled / reading)
+    }
 
     XCTAssertTrue(healthy.isConnected, "a driver that reads every event was cut off")
-    healthy.close()
-    ended = []
-
-    let channel = try start("stall")
-
-    await waitUntil("the hellos finish") { channel.isConnected }
-
-    let stalled = emitEvents(10_000, to: channel)
-
     XCTAssertTrue(channel.isConnected, "the stalled driver failed before its writes were measured")
+    XCTAssertEqual(ratios.count, 10, "not every pair was measured")
     XCTAssertLessThan(
-      stalled, 2 * baseline,
-      "an emit to a stalled driver took \(stalled) s, against \(baseline) s to a reading one")
+      median(ratios), 2,
+      "an emit to a stalled driver cost \(median(ratios)) times one to a reading driver: \(ratios)")
 
-    _ = emitEvents(30_000, to: channel)
+    healthy.close()
+
+    for _ in 0..<30 { _ = emitChunk(through: stalledApplet, while: channel) }
 
     func failure() -> String? {
       for end in ended {
