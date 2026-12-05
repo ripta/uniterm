@@ -457,10 +457,10 @@ let package = Package(
     .testTarget(
       name: "ScriptHostTests",
       dependencies: [
-        "ControllerNativeFixture", "ControllerPackage", "ControllerTestSupport", "FileRouting",
-        "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost", "ScriptWire",
-        "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit", "DefaultsTestSupport",
-        "LogTestSupport",
+        "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
+        "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
+        "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
+        "DefaultsTestSupport", "LogTestSupport",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(

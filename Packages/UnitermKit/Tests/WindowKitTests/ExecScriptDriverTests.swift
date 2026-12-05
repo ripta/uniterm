@@ -277,6 +277,55 @@ final class ExecScriptDriverTests: XCTestCase {
     authority.decide(request.id, .deny)
   }
 
+  /// Catches Trust This Identity on a script driver with no interpreter bound that saves the
+  /// approval but not the pick, saves the pick under the wrong key, or asks again for either on a
+  /// newer signed version. The first run binds the interpreter under the signing key and saves the
+  /// identity approval. A newer version signed by the same key holds the powers and the path.
+  func testTrustThisIdentityWithAnUnboundInterpreterKeepsBothForTheNextSignedVersion()
+    async throws
+  {
+    let key = try ControllerFixtures.signingKey()
+    let authority = fixture.windows.launchAuthority
+
+    _ = try start(try makePackage(signedWith: key))
+
+    var request = try await nextRequest()
+
+    XCTAssertNil(request.review?.interpreter?.bound)
+    XCTAssertEqual(request.review?.offers, [.version, .identity])
+
+    authority.decide(request.id, .trustIdentity, interpreter: Self.perl)
+
+    await waitUntil("the remembered write lands") { clipboard.text == "synthetic" }
+
+    let saved = bindings.read().bindings
+
+    XCTAssertEqual(saved.map(\.path), [Self.perl])
+    XCTAssertNotNil(saved.first?.key.keyFingerprint, "the pick is keyed to the signing key")
+
+    let policies = host.controllerSettings?.trust?.read().policies ?? []
+
+    XCTAssertEqual(policies.count, 1)
+
+    guard case .driverIdentity(_, let signer)? = policies.first?.selector else {
+      return XCTFail("the approval is not an identity approval: \(policies)")
+    }
+
+    XCTAssertEqual(saved.first?.key.keyFingerprint, signer, "the pick and the approval share a key")
+
+    let newer = try makePackage(files: ["data": Data("v2".utf8)], signedWith: key)
+
+    _ = try start(newer)
+
+    request = try await nextRequest()
+
+    XCTAssertEqual(request.review?.interpreter?.bound, Self.perl, "a new version asked again")
+    XCTAssertEqual(request.review?.held.count, 1, "the identity approval holds the powers")
+    XCTAssertEqual(request.review?.offers, [], "nothing is left to approve")
+
+    authority.decide(request.id, .deny)
+  }
+
   /// Catches a binding that answers for another package. Two packages that share an ID and differ
   /// in command or signing key each ask for their own, and a new version that changes its command
   /// asks again.

@@ -184,6 +184,48 @@ ExecScriptDriverTests covers:
 
 None. The binding store's keep-unreadable rule is ADR-18. A separate store for bindings is a local, reversible choice.
 
+## Flake follow-up
+
+`InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure` failed twice in this run's full package suites. The project's rule fixes a flake in the same session, so the coordinator ran it as its own work before the row review.
+
+- Commit: "Close an inspector WebKit shows again after the host closed it".
+- `InvalidTransition` is not in the repo or the build. It sits in the macOS dyld shared cache. The error the host threw was `userInspectorOpen`.
+- Cause: a product race. After a failed connect, the host closes the inspector while its frontend still loads. WebKit then shows the reused frontend again, about 0.25 s later. The next connect refused that window as the user's.
+- Fix: a visible inspector within two close settles of the host's own close is closed once more, and the connect re-checks. Anything visible after that is still the user's. The connect claims its state before the wait, so a second connect cannot attach to the same inspector. A test drives two connects into that window, and it failed with the claim removed.
+- A cause fix was tried: stopping the frontend's load at the close. It still failed 2 of 5 runs, so it was reverted. The private inspector API has no call that stops WebKit's reload.
+- Best guess: the two-settle window rests on one observation. A user who opens their own inspector within 0.5 s of the host's close has it closed once. `spec/flaky-tests.md` records both.
+- Evidence: the test failed 3 of 7 runs on the `BrowserInspectorTests` filter before the fix, and passed 5 of 5 after. A pass proves little for a race, so the entry reads "fixed, awaiting clean CI runs".
+- A reviewer checked the fix. It found the re-entrancy hole, a stale refusal snapshot, duplicated duration code, and comment craft. All were fixed.
+
 ## Row review
 
-Queued.
+A fresh reviewer and an `adr-impact` agent reviewed the range from the rebased base to M3's commit. A fresh implementer fixed the findings.
+
+Commit: "Close the gaps the driver trust review found".
+
+### Findings and dispositions
+
+1. A stale lookup could undo a revoke. `DriverTrust.lookUp` adopted its read after an await, with no check for a write since. CONFIRMED by a test that failed first, and fixed. The implementer then named a residual: two writes in this process could adopt out of order. CONFIRMED by a test that failed first, and fixed. The trust store now stamps each write with a sequence under its lock, and the window copy adopts only newer state.
+2. A removal seen at a lookup did not end live runs' remembered commands and read grants. Fixed: such a lookup now notifies, as an in-process revoke does. The As built says what a revoke in another process reaches: the next lookup or launch in this process.
+3. The bounded file read and lock were copied between the two stores. Fixed with one shared helper. The detached write wrapper is shared too.
+4. The Controllers & Permissions heading left out driver approvals. Fixed.
+5. The launch review said every use asks, and listed held powers twice. Fixed: the header allows the remembered exception, and each held power shows once.
+6. Test gaps: Trust This Identity with an unbound interpreter, and an approval and a binding listed together and revoked apart. Both added.
+7. adr-impact: ADR-14 P15. Remembered driver approvals are standing grants, and the proposal listed no P15 position. The trace found UTERM-019 and UTERM-039 record "P15, no carve-out" for the same gap, and UTERM-075 closes it in this run. UTERM-066's ADR Deviations now carries the same entry, as a run best guess.
+8. adr-impact: what a revoke reaches across uniterm processes. Controllers behave the same way today, so this row decided nothing new. It is not recorded as an ADR candidate. It is named here for the user.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean |
+| `make test-package-select` on the touched classes | pass |
+| full `make test-package`, round 1 | 5317 tests, 3 failures, all `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` (see below) |
+| full `make test-package`, round 2 | exit 0 |
+| `make test-app-select` ExecPaneUITests, PendingRequestsUITests, ControllerConsentUITests | not yet run: automation mode timed out |
+
+The implementer's UI run timed out enabling automation mode, so the coordinator ran it. Both coordinator runs timed out the same way, after a 60-second wait. That step needs the user's approval at the screen. Another session's UI run, in the worktree `petunia-next-uterm-065-066`, also held the screen lock for the second attempt. The fixes commit on the package checks. The UI classes are owed, and the row's finish waits for them.
+
+### Unowned failures
+
+- `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` failed once in round 1's full suite, in 38.7 s. It timed out waiting for handles h1 and h3 to finish, and a `.busy` was missing. It passed alone and in round 2's full suite. It has no entry in `spec/flaky-tests.md`. See "Flake follow-up 2".

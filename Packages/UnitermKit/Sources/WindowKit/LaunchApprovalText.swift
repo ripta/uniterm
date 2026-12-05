@@ -85,8 +85,8 @@ enum LaunchApprovalText {
       lines.append("Declared powers: none")
     } else {
       lines.append(
-        "Declared powers. The driver may ask for these, and each use asks you. It is refused "
-          + "anything else with no prompt:")
+        "Declared powers. The driver may ask for these. Each use asks you, unless a remembered "
+          + "approval holds it. It is refused anything else with no prompt:")
 
       for power in review.powers {
         lines.append("  \(escaped(power))\(review.held.contains(power) ? " [remembered]" : "")")
@@ -95,10 +95,8 @@ enum LaunchApprovalText {
 
     if !review.held.isEmpty {
       lines.append(
-        "Remembered: an earlier approval of this package already holds these powers, so a use of "
-          + "one asks nothing. Revoke it in Controllers & Permissions:")
-
-      for power in review.held { lines.append("  \(escaped(power))") }
+        "Remembered: an earlier approval of this package already holds the powers marked "
+          + "[remembered], so a use of one asks nothing. Revoke it in Controllers & Permissions.")
     }
 
     if let notice = review.trustNotice { lines.append("Trust: \(escaped(notice))") }

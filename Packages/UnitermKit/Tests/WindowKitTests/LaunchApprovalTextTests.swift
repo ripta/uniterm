@@ -88,6 +88,29 @@ final class LaunchApprovalTextTests: XCTestCase {
     XCTAssertFalse(plain.contains("Read scope"), plain)
   }
 
+  /// Catches a prompt that says every use asks while a remembered approval holds the power, and one
+  /// that lists a held power twice. A held power shows once, marked, and the header says a
+  /// remembered approval is the exception.
+  func testAHeldPowerShowsOnceAndTheHeaderAllowsTheException() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+    let review = DriverPackageReview(
+      name: "Plain", id: "dev.example.plain", version: "ab12", keyFingerprint: nil,
+      source: "/synthetic/driver", entry: "bin/entry",
+      powers: ["Read the clipboard", "Write the clipboard"], startFolder: nil,
+      held: ["Write the clipboard"])
+    let text = LaunchApprovalText.request(launch, pane: "p", review: review)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+    XCTAssertTrue(text.contains("unless a remembered approval holds it"), text)
+    XCTAssertEqual(lines.filter { $0.contains("Write the clipboard") }.count, 1, text)
+    XCTAssertTrue(lines.contains("  Write the clipboard [remembered]"), text)
+    XCTAssertTrue(lines.contains("  Read the clipboard"), text)
+    XCTAssertTrue(lines.contains { $0.hasPrefix("Remembered:") }, text)
+  }
+
   /// Catches a script driver prompt that lets the interpreter command, a flag, or the bound path
   /// start a line of its own, and one that claims the entry's signature was checked. The prompt
   /// says what is verified and what is not, and what a store that cannot keep a pick means.

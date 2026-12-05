@@ -772,4 +772,50 @@ final class ControllersWindowTests: XCTestCase {
 
     XCTAssertEqual(Set(store.read().bindings.map(\.path)), ["/new/python3", "/usr/local/bin/node"])
   }
+
+  /// Catches a table that drops one kind of row when it shows both, a revoke of a driver approval
+  /// that takes the interpreter binding with it, and a heading that leaves driver approvals out.
+  /// The approval and the binding of one package list together, revoking the approval leaves the
+  /// binding, and the heading names the driver approvals.
+  func testADriverApprovalAndItsInterpreterBindingListTogetherAndRevokeApart() async throws {
+    let trust = try XCTUnwrap(host.controllerSettings?.trust)
+    let bindings = try XCTUnwrap(host.controllerSettings?.interpreterBindings)
+    let id = "dev.example.script"
+    let driver = ControllerPolicy(
+      selector: .driverVersion(driverID: id, version: String(repeating: "ab", count: 32)),
+      name: "Script driver", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z",
+      versionOf: id)
+    let binding = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: nil),
+      path: "/usr/bin/python3")
+
+    try trust.update { _ in [driver] }
+    try bindings.bind(binding)
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads both") { await window.settle() }
+
+    XCTAssertTrue(window.rows.contains(.policy(driver)), "the approval is listed")
+    XCTAssertTrue(window.rows.contains(.binding(binding)), "the binding is listed")
+
+    func labels(in view: NSView) -> [String] {
+      view.subviews.flatMap { subview -> [String] in
+        let own = (subview as? NSTextField)?.stringValue
+        return (own.map { [$0] } ?? []) + labels(in: subview)
+      }
+    }
+
+    let heading = labels(in: try XCTUnwrap(window.window?.contentView))
+      .first { $0.hasPrefix("Remembered") }
+
+    XCTAssertTrue(try XCTUnwrap(heading).contains("driver approvals"), heading ?? "")
+
+    try await bounded("the revoke is done") { await window.revoke(.policy(driver)) }
+
+    XCTAssertFalse(window.rows.contains(.policy(driver)))
+    XCTAssertTrue(window.rows.contains(.binding(binding)), "the binding stays")
+    XCTAssertEqual(bindings.read().bindings, [binding])
+    XCTAssertEqual(trust.read().policies, [])
+  }
 }

@@ -36,19 +36,32 @@ public struct DriverTrustLookup: Sendable, Equatable {
 /// The store is read when a launch is prepared, and the driver entries are kept here as the live
 /// policy. Every write and every revoke that this process makes updates them at once, so a check at
 /// the effect reads the policy as it stands now and never the one the launch prompt showed. A
-/// change made by another uniterm process is read at the next launch.
+/// change made by another uniterm process is read at the next lookup or launch in this process,
+/// and a removal it made ends live use then.
 ///
 /// A driver without a verified identity never reaches this type, so it is never offered an
 /// approval and never holds one.
 @MainActor
 public final class DriverTrust {
+  public typealias Read = (state: ControllerTrustState, sequence: UInt64)
+  public typealias Reader = @Sendable (ControllerTrustStore) -> Read
+
   public let changes = ChangeObservers()
 
   private let store: ControllerTrustStore?
+  private let reader: Reader
   private var policies: [ControllerPolicy] = []
 
-  public init(store: ControllerTrustStore?) {
+  /// The store sequence of the state `policies` holds. A read or a write finishes off the main
+  /// actor and adopts later, so results can arrive in any order. A result older than this is
+  /// dropped, so a stale read or an earlier write never undoes a newer one.
+  private var adopted: UInt64 = 0
+
+  /// `reader` reads the store off the main actor. Tests pass one that waits, to put a write between
+  /// a lookup's read and its adoption.
+  public init(store: ControllerTrustStore?, reader: @escaping Reader = { $0.readSequenced() }) {
     self.store = store
+    self.reader = reader
   }
 
   /// The identity uniterm gives a verified driver package.
@@ -70,9 +83,10 @@ public final class DriverTrust {
         notice: "This uniterm remembers no driver trust.")
     }
 
-    let state = await Task.detached { store.read() }.value
+    let read = reader
+    let (state, sequence) = await Task.detached { read(store) }.value
 
-    adopt(state.policies, notify: false)
+    adoptRead(state.policies, sequence: sequence)
 
     let uncovered = Self.uncovered(declared, in: matching(identity))
     let held = declared.subtracting(uncovered)
@@ -125,31 +139,47 @@ public final class DriverTrust {
       approved: ISO8601DateFormatter().string(from: Date()),
       versionOf: choice == .version ? identity.controllerID : nil)
 
-    let outcome = await Task.detached { () -> (String?, [ControllerPolicy]) in
-      do {
-        let change = try store.update { policies throws(ControllerTrustStoreError) in
-          ScriptHost.trusting(policy, replacing: [], in: policies)
-        }
-
-        return (nil, change.after)
-      } catch {
-        return ("uniterm could not save the trust: \(error)", [])
+    let outcome = await StoreWrite.run("uniterm could not save the trust") {
+      try store.update { policies throws(ControllerTrustStoreError) in
+        ScriptHost.trusting(policy, replacing: [], in: policies)
       }
-    }.value
+    }
 
-    if let failure = outcome.0 { return failure }
+    if let failure = outcome.failure { return failure }
 
-    adopt(outcome.1)
+    if let change = outcome.value { adopt(change.after, sequence: change.sequence) }
 
     return nil
   }
 
   /// Takes the policies a write left as the live ones, and tells the observers. A removal calls it
-  /// before anything else runs, so no use of a power sees the approval after the revoke.
-  func adopt(_ all: [ControllerPolicy], notify: Bool = true) {
-    policies = all.filter { $0.selector.artifact == .driver }
+  /// before anything else runs, so no use of a power sees the approval after the revoke. A write
+  /// numbered at or below the last adoption finished out of order, and a newer state already holds
+  /// its effect, so it adopts nothing.
+  func adopt(_ all: [ControllerPolicy], sequence: UInt64) {
+    guard sequence > adopted else { return }
 
-    if notify { changes.notify() }
+    policies = all.filter { $0.selector.artifact == .driver }
+    adopted = sequence
+
+    changes.notify()
+  }
+
+  /// Takes what a lookup read, unless a newer write was adopted first. A read at the same number
+  /// still adopts, since another process may have changed the file without taking a number. It
+  /// tells the observers only when the read lost an approval the live policy held, as another
+  /// uniterm process removing one does. Live runs then end what that approval held, the same as
+  /// for a revoke made here.
+  private func adoptRead(_ all: [ControllerPolicy], sequence: UInt64) {
+    guard sequence >= adopted else { return }
+
+    let read = all.filter { $0.selector.artifact == .driver }
+    let lost = !Set(policies).isSubset(of: Set(read))
+
+    policies = read
+    adopted = sequence
+
+    if lost { changes.notify() }
   }
 
   private func matching(_ identity: ControllerIdentity) -> [ControllerPolicy] {

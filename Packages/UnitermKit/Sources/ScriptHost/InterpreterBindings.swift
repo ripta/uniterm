@@ -81,15 +81,9 @@ public final class InterpreterBindings {
     }
 
     let binding = InterpreterBinding(key: key, path: path)
-    let failure = await Task.detached { () -> String? in
-      do {
-        try store.bind(binding)
-
-        return nil
-      } catch {
-        return "uniterm could not save the interpreter: \(error)"
-      }
-    }.value
+    let failure = await StoreWrite.run("uniterm could not save the interpreter") {
+      try store.bind(binding)
+    }.failure
 
     if failure == nil { changes.notify() }
 
@@ -101,15 +95,9 @@ public final class InterpreterBindings {
   public func remove(_ key: InterpreterBindingKey) async -> String? {
     guard let store else { return "uniterm cannot save the interpreter now." }
 
-    let failure = await Task.detached { () -> String? in
-      do {
-        try store.remove(key)
-
-        return nil
-      } catch {
-        return "uniterm could not remove the interpreter binding: \(error)"
-      }
-    }.value
+    let failure = await StoreWrite.run("uniterm could not remove the interpreter binding") {
+      try store.remove(key)
+    }.failure
 
     if failure == nil { changes.notify() }
 

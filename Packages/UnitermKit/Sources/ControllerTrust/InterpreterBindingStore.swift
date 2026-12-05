@@ -1,6 +1,5 @@
 import AtomicFile
 import ControllerPackage
-import Darwin
 import Foundation
 
 /// What picks one binding: a package's ID, its interpreter command, and its signing key. An
@@ -352,45 +351,9 @@ public struct InterpreterBindingStore: Sendable {
     return Data(out)
   }
 
-  /// Reads at most one byte past the bound, so a huge file is refused without reading it all. Only
-  /// a regular file is read, and the open never waits.
   private func readBounded() throws -> Data {
-    let descriptor = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-
-    guard descriptor >= 0 else {
-      if errno == ENOENT { throw CocoaError(.fileReadNoSuchFile) }
-
-      throw InterpreterBindingStoreError.io(
-        "cannot open \(fileURL.path): \(String(cString: strerror(errno)))")
-    }
-
-    defer { close(descriptor) }
-
-    var info = stat()
-
-    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-      throw InterpreterBindingStoreError.io("\(fileURL.path) is not a regular file")
-    }
-
-    var data = Data()
-    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-
-    while data.count <= Self.maxBytes {
-      let count = Darwin.read(descriptor, &buffer, buffer.count)
-
-      if count < 0, errno == EINTR { continue }
-
-      guard count >= 0 else {
-        throw InterpreterBindingStoreError.io(
-          "cannot read \(fileURL.path): \(String(cString: strerror(errno)))")
-      }
-
-      if count == 0 { break }
-
-      data.append(contentsOf: buffer[0..<count])
-    }
-
-    return data
+    try LockedFile.readBounded(
+      fileURL, maxBytes: Self.maxBytes, fail: { InterpreterBindingStoreError.io($0) })
   }
 
   // MARK: Lock
@@ -403,24 +366,6 @@ public struct InterpreterBindingStore: Sendable {
       throw InterpreterBindingStoreError.io("cannot make \(directory.path): \(error)")
     }
 
-    let descriptor = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-
-    guard descriptor >= 0 else {
-      throw InterpreterBindingStoreError.io(
-        "cannot open \(lockURL.path): \(String(cString: strerror(errno)))")
-    }
-
-    defer { close(descriptor) }
-
-    while flock(descriptor, LOCK_EX) != 0 {
-      guard errno == EINTR else {
-        throw InterpreterBindingStoreError.io(
-          "cannot lock \(lockURL.path): \(String(cString: strerror(errno)))")
-      }
-    }
-
-    defer { flock(descriptor, LOCK_UN) }
-
-    return try body()
+    return try LockedFile.locked(at: lockURL, fail: { InterpreterBindingStoreError.io($0) }, body)
   }
 }

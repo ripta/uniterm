@@ -46,6 +46,12 @@
   snapshot uniterm makes, and starts the interpreter with a command line the descriptor fixes. C2 covers it. What a
   remembered approval trusts without checking is the code the script imports at run time, the interpreter's install,
   and its startup files, per "Trust covers what uniterm verified, and says so".
+- ADR-14 P15, no carve-out: a remembered driver approval is a standing grant, as a controller's remembered approval
+  is. It holds the browser commands that claim the user's attention, such as input and tab opens, with no bound
+  across calls. UTERM-019 and UTERM-039 record the same gap for controllers. UTERM-075 closes it, and its per-run
+  budget for a driver's commands closes it for drivers too. The other remembered powers carry their own bounds.
+  Capture is bounded by its targets, the run, and its caps. Read is bounded by its folders. The clipboard and commands
+  name their targets. Amended 2026-12-05; see Decision Log.
 
 ## Summary
 
@@ -504,9 +510,17 @@ None.
   aside.
 - The window reaches the store through `DriverTrust`, wired beside the controller authority. It reads the store when a
   launch is prepared and keeps the driver entries as the live policy. A trust choice and a revoke update that policy at
-  once. A change another uniterm process makes is read at the next launch.
+  once. A change another uniterm process makes is read at the next lookup or launch in this process. A lookup
+  that adopts a read losing an approval the live policy held tells the observers, so live runs end what it held
+  as for a local revoke. A revoke in another process reaches this one no sooner than that lookup, and until then a
+  live run keeps its remembered commands and read grant. The store numbers this process's writes under its lock, and
+  a read reports the latest number it follows. The live policy adopts a write only when its number is newer than the
+  last adopted, and a read only when its number is not older. A stale lookup, or a write that finishes after a newer
+  one, adopts nothing, so neither grants a revoked approval again or drops a new one. Amended 2026-12-05; see Decision
+  Log.
 - The start prompt offers Trust This Version, and Trust This Identity when the package is signed, only while some
-  declared power is not yet held. It names the held powers as remembered. Allow Once and Deny stay, and the launch is
+  declared power is not yet held. It marks each held power as remembered once in the list of declared powers, and the
+  list's header says a use asks unless a remembered approval holds it. Allow Once and Deny stay, and the launch is
   never remembered. A trust choice saves every declared power, with the read scope widened by the resolved start folder.
 - Every use of a remembered power checks the live policy and the run's binding at the effect: the clipboard, the
   browser powers, capture, commands, and read. A stale run number, a released snapshot, a revoked run, or an ended
@@ -591,6 +605,8 @@ None.
   skipped `__pycache__`. Each keeps a remembered approval across the re-launch. A test shows an unpackaged import
   runs with no warning. It cannot show uniterm never reads a script, which is the absence of code, so the review of
   the verifier's diff holds that.
+- The policy file and the binding file share one locked-file helper for the bounded regular-file read and the lock.
+  Each store keeps its own format and errors. Amended 2026-12-05; see Decision Log.
 - The UI test shows the first-launch prompt with the suggestion filled in. Controllers & Permissions has no UI test.
 
 ## Decision Log
@@ -815,6 +831,26 @@ None.
 - 2026-12-05: M3 best guess: before the spawn uniterm checks that the bound path is a regular file the user can
   execute, and reads nothing else of the interpreter. A missing interpreter ends the launch with the path and where to
   change it, and the copy is released. (run best guess)
+- 2026-12-05: Row review fix: a lookup read the store off the main actor and adopted what it read, so a revoke or a
+  new approval that landed between the read and the adoption was undone until the next adoption. A lookup that adopts
+  a read losing an approval now notifies, so a removal another uniterm process made ends live use at the next lookup
+  or launch in this process, as a local revoke does. Amended the M2 As built. (run best guess)
+- 2026-12-05: Row review fix: two writes of this process could adopt out of order, so a remember's older snapshot
+  brought back an approval a later revoke removed. The store numbers each write under its lock, and a read reports
+  the latest number. The live policy keeps the last number adopted and drops an older write or a read older than it.
+  This also settles the lookup race above. The interpreter bindings keep no live copy, so they have no adoption to
+  order. (run best guess)
+- 2026-12-05: Row review fix: the policy file and the binding file shared a near copy of the bounded regular-file read
+  and the lock. Both stores now use one helper. The M3 As built says so. (run best guess)
+- 2026-12-05: Row review fix: the launch prompt said every use asks, though a remembered power asks nothing, and
+  listed a held power twice. The header now says a use asks unless a remembered approval holds it, and each held power
+  shows once, marked remembered. The Controllers & Permissions heading names driver approvals. Amended the M2 As built.
+  (run best guess)
+- 2026-12-05: Added the ADR-14 P15 entry to ADR Deviations, no carve-out. Controllers' remembered approvals carry the
+  same position in UTERM-019 and UTERM-039, which record no bound across calls for the commands that claim the user's
+  attention, and UTERM-075 closes both. A remembered driver approval is the same kind of standing grant over the same
+  commands. UTERM-055 and UTERM-065 give capture and read bounds of their own, so they need no entry. UTERM-075 bounds
+  a driver's commands per run, so it closes this entry once built. (run best guess)
 
 ## References
 

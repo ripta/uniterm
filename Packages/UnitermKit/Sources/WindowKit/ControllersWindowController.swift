@@ -91,7 +91,8 @@ public final class ControllersWindowController: NSWindowController {
 
     let heading = NSTextField(
       labelWithString:
-        "Remembered controller and script file approvals, interpreter bindings, and the runs live now:"
+        "Remembered controller, script file, and driver approvals, interpreter bindings, and the "
+        + "runs live now:"
     )
 
     heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
@@ -482,6 +483,7 @@ public final class ControllersWindowController: NSWindowController {
 
   /// A policy's name with what it names: a controller's ID, a signed file's ID, or "script file"
   /// for an unsigned file, which has no ID.
+  ///
   /// A driver entry always names its role. Another entry names it when a sibling of another role
   /// shares its ID and key, so the two read as one program in two roles.
   static func subjectText(_ policy: ControllerPolicy, sibling: Bool = false) -> String {
