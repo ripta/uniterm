@@ -1,6 +1,7 @@
 # Splitting a pane moves its untouched neighbor by a few points
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 **Estimate:** medium; one non-trivial decision and one scope question, named by the 2026-11-28 sweep's design check.
 The cause below holds. Keeping pixel lengths on split alone moves the nudge to close. Today, Split Down and then closing
 the new pane is exact, because the two errors cancel. With the split fixed, that close grows the neighbor by 2.5
@@ -51,8 +52,13 @@ Not checked: `insert(at:in:)` adds a same-axis sibling too, and may shift neighb
 
 The user chose to fix split and close. Both keep an untouched neighbor's length to the point. Close takes the area's
 size, as `close(_:in:)`, so it can give the removed pane's length and its divider to the neighbors without shifting
-the rest. Split followed by close returns the layout it started from. The fix updates the app caller in
-`PaneAreaView` and the test call sites.
+the rest. The fix updates the app caller in `PaneAreaView` and the test call sites.
 
 `insert(at:in:)` does not change. Its doc says the inserted pane takes its weight and its siblings share the rest, so
 its siblings are meant to resize.
+
+## Fix
+
+"Keep untouched neighbors exact when a pane splits or closes". A split along its parent's axis takes the new divider's room from the two halves alone, and rewrites the other weights to keep their lengths. Close, now `close(_:in:)`, gives the removed pane's length and its divider to its neighbors, and every other sibling keeps its length. `PaneTreeTests` pins the split, a middle close, an end close, and a nested column. The split and close tests failed before the fix.
+
+Split followed by close returns the starting layout only when the new pane is the last child of its parent. A new pane in the middle has two neighbors, and close gives each half of its space, as its doc has always said. So the pane that was split gets back only half. Exactness also assumes no pane sits at its minimum size, since the lengths come from the clamped layout.

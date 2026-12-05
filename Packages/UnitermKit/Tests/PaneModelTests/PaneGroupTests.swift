@@ -48,7 +48,7 @@ final class PaneGroupTests: XCTestCase {
     let member = made.pane
     let second = try tree.split(member, axis: .row, in: wide, for: owner).pane
 
-    _ = try tree.close(member)
+    _ = try tree.close(member, in: wide)
 
     let group = try XCTUnwrap(tree.groups.first)
 
@@ -61,7 +61,7 @@ final class PaneGroupTests: XCTestCase {
     XCTAssertEqual(root.children.count, 2, "the group's content merged into the parent row")
     XCTAssertEqual(root.children[1].node.id, made.group)
 
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     let alone = try XCTUnwrap(tree.groups.first, "a group around one member collapsed")
 
@@ -73,7 +73,7 @@ final class PaneGroupTests: XCTestCase {
   func testAGroupWithNoMemberLeftIsRemovedAndItsIDRetires() throws {
     var tree = try ownedTree()
 
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     XCTAssertTrue(tree.groups.isEmpty)
     XCTAssertEqual(tree.root, .pane(Pane(id: id(1))))
@@ -146,13 +146,13 @@ final class PaneGroupTests: XCTestCase {
     _ = try tree.split(id(1), axis: .row, in: wide)
     let made = try tree.split(id(2), axis: .row, in: wide, for: owner)
 
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     let placement = try XCTUnwrap(tree.placement(of: made.pane))
 
     XCTAssertEqual(placement.neighbor, id(1))
 
-    _ = try tree.close(made.pane)
+    _ = try tree.close(made.pane, in: wide)
 
     XCTAssertTrue(tree.groups.isEmpty)
     XCTAssertTrue(tree.isRetired(made.group))

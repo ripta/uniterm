@@ -62,7 +62,7 @@ final class PanePlacementTests: XCTestCase {
   func testAReopenedPaneTakesItsFormerPlaceAndWeight() throws {
     var tree = try threeInARow()
     let placement = try XCTUnwrap(tree.placement(of: id(2)))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     let reopened = try tree.insert(at: placement, in: wide)
 
@@ -78,7 +78,7 @@ final class PanePlacementTests: XCTestCase {
     var tree = PaneTree(metrics: flat)
     try tree.split(id(1), axis: .row, in: wide)
     let placement = try XCTUnwrap(tree.placement(of: id(2)))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     let reopened = try tree.insert(at: placement, in: wide)
 
@@ -94,7 +94,7 @@ final class PanePlacementTests: XCTestCase {
     var tree = PaneTree(metrics: flat)
     try tree.split(id(1), axis: .row, in: wide)
     let placement = try XCTUnwrap(tree.placement(of: id(2)))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     try tree.insert(at: placement, in: wide)
 
@@ -113,7 +113,7 @@ final class PanePlacementTests: XCTestCase {
     var tree = PaneTree(metrics: flat)
     try tree.split(id(1), axis: .row, in: wide)
     let placement = try XCTUnwrap(tree.placement(of: id(2)))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
     let below = try tree.split(id(1), axis: .column, in: wide)
 
     try tree.insert(at: placement, in: wide)
@@ -141,7 +141,7 @@ final class PanePlacementTests: XCTestCase {
     let placement = try XCTUnwrap(tree.placement(of: id(1)))
     XCTAssertEqual(placement.neighbor, id(5))
     XCTAssertEqual(placement.side, .before)
-    _ = try tree.close(id(1))
+    _ = try tree.close(id(1), in: wide)
 
     try tree.insert(at: placement, in: wide)
 
@@ -164,8 +164,8 @@ final class PanePlacementTests: XCTestCase {
 
     let placement = try XCTUnwrap(tree.placement(of: id(5)))
     XCTAssertEqual(placement.neighbor, id(4))
-    _ = try tree.close(id(5))
-    _ = try tree.close(id(4))
+    _ = try tree.close(id(5), in: wide)
+    _ = try tree.close(id(4), in: wide)
 
     try tree.insert(at: placement, in: wide)
 
@@ -180,8 +180,8 @@ final class PanePlacementTests: XCTestCase {
     var tree = try threeInARow()
     let placement = try XCTUnwrap(tree.placement(of: id(1)))
     XCTAssertEqual(placement.neighbor, id(2))
-    _ = try tree.close(id(1))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(1), in: wide)
+    _ = try tree.close(id(2), in: wide)
     XCTAssertEqual(tree.paneIDs, [id(4)])
 
     try tree.insert(at: placement, in: wide)
@@ -223,7 +223,7 @@ final class PanePlacementTests: XCTestCase {
   func testAClosedPanesIDIsRetiredAndNeverIssuedAgain() throws {
     var tree = try threeInARow()
     let placement = try XCTUnwrap(tree.placement(of: id(2)))
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     XCTAssertTrue(tree.isRetired(id(2)))
 
@@ -242,7 +242,7 @@ final class PanePlacementTests: XCTestCase {
     try tree.split(id(1), axis: .row, in: wide)
     let lower = try tree.split(id(2), axis: .column, in: wide)
     let placement = try XCTUnwrap(tree.placement(of: id(1)))
-    _ = try tree.close(lower)
+    _ = try tree.close(lower, in: wide)
     let collapsed = id(lower.rawValue + 1)
 
     XCTAssertFalse(tree.contains(collapsed))
@@ -259,7 +259,7 @@ final class PanePlacementTests: XCTestCase {
   func testAReturnedPaneNeverNestsTheSameAxis() throws {
     var tree = try threeInARow()
     let placement = try XCTUnwrap(tree.placement(of: id(4)))
-    _ = try tree.close(id(4))
+    _ = try tree.close(id(4), in: wide)
 
     try tree.insert(at: placement, in: wide)
 

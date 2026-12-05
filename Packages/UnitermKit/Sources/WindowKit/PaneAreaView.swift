@@ -260,7 +260,7 @@ final class PaneAreaView: NSView {
 
     guard let placement = tree.placement(of: pane) else { return nil }
 
-    guard case .closed(let focus) = try tree.close(pane) else { return nil }
+    guard case .closed(let focus) = try tree.close(pane, in: bounds.size) else { return nil }
 
     if zoom?.pane == pane { endZoom() }
 
