@@ -256,6 +256,35 @@ public final class QuestionsApplet: Applet {
     return true
   }
 
+  /// The pane moved into a window of its own. No program that asked a form can act for it there,
+  /// and a label such as "Pane 3" names another pane in that window.
+  ///
+  /// Every open form ends with nothing submitted, and the asker hears it as ended. Every header
+  /// that names an asking pane says the pane is no longer in the window, and names none. A pane
+  /// that closed earlier is no longer there either. The tabs stay, so the user can still read what
+  /// was asked.
+  public func didMoveToAnotherWindow() {
+    guard !closed else { return }
+
+    for entry in book.entries {
+      if entry.isOpen { resolve(entry.id, .ended) }
+
+      markAskingPaneLeft(of: entry.id)
+    }
+
+    refresh()
+  }
+
+  /// The pane that asked moved into another window. The header says it is no longer here, and
+  /// never says it closed, since it is still open.
+  public func askingPaneDidLeave(label: String) {
+    guard !closed else { return }
+
+    for entry in book.entries where tabs[entry.id]?.requester.askingPane == .open(label: label) {
+      markAskingPaneLeft(of: entry.id)
+    }
+  }
+
   /// The pane that asked closed. The header says so, and never points at another pane.
   public func askingPaneDidClose(forRequester key: String) {
     guard !closed, let entry = book.entry(forRequester: key) else { return }
@@ -273,6 +302,20 @@ public final class QuestionsApplet: Applet {
     }
   }
 
+  private func markAskingPaneLeft(of id: AppletTabID) {
+    guard let tab = tabs[id] else { return }
+
+    switch tab.requester.askingPane {
+    case .open, .gone, .left:
+      tab.requester.askingPane = .left
+
+    case .none:
+      return
+    }
+
+    tab.panel.updateRequester(tab.requester)
+  }
+
   private func markAskingPaneGone(of id: AppletTabID) {
     guard let tab = tabs[id] else { return }
 
@@ -280,7 +323,7 @@ public final class QuestionsApplet: Applet {
     case .open(let label), .gone(let label):
       tab.requester.askingPane = .gone(label: label)
 
-    case .none:
+    case .none, .left:
       return
     }
 

@@ -195,6 +195,54 @@ final class TerminalFrameCaptureTests: XCTestCase {
     }
   }
 
+  /// Catches a live terminal surface that stops taking keys or stops drawing once its view moves to
+  /// another window. The shell draws a red screen in the source window and waits for a line. Keys
+  /// that the destination window dispatches reach the shell, and the blue screen it answers with
+  /// is drawn there.
+  ///
+  /// It moves the view by hand between two plain windows. It cannot prove the app's Pop Out Pane,
+  /// which the windows UI tests drive.
+  func testLiveSurfaceAcceptsKeysAndDrawsAfterMovingWindows() async throws {
+    let script =
+      #"printf "\#(Self.red)\#(Self.clear)"; read line; if [ "$line" = go ]; then printf "\#(Self.blue)\#(Self.clear)"; fi; "#
+      + "exec sleep 600"
+    let session = try start(script: script)
+    let view = session.view
+    XCTAssertTrue(window.makeFirstResponder(view))
+
+    _ = try await waitForFrame(of: session, "the red screen in the source window") {
+      $0.count(.red) > $0.width * $0.height / 2
+    }
+
+    let destination = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 360), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    destination.isReleasedWhenClosed = false
+    defer { destination.close() }
+
+    view.removeFromSuperview()
+    let content = try XCTUnwrap(destination.contentView)
+    view.frame = content.bounds
+    content.addSubview(view)
+
+    XCTAssertTrue(view.window === destination)
+    XCTAssertTrue(destination.makeFirstResponder(view))
+    XCTAssertTrue(destination.firstResponder === view)
+
+    for (characters, keyCode) in [("g", 5), ("o", 31), ("\r", 36)] as [(String, UInt16)] {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: destination.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
+      destination.sendEvent(event)
+    }
+
+    _ = try await waitForFrame(of: session, "the blue screen in the destination window") {
+      $0.count(.blue) > $0.width * $0.height / 2
+    }
+  }
+
   /// Catches a stale frame from a hidden session. The screen is red until the child is told to turn
   /// it blue, which happens after the view is hidden and the renderer told it is occluded. A frame
   /// that is the last one drawn would stay red.

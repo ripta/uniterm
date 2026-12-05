@@ -40,9 +40,17 @@ protocol ForwardableWindow {
 
 extension NSWindow: ForwardableWindow {}
 
-public enum WindowSetError: Error, Equatable {
+public enum WindowSetError: Error, Equatable, LocalizedError {
   case cannotRestore
   case cannotRoute
+  case cannotPopOut
+
+  public var errorDescription: String? {
+    switch self {
+    case .cannotPopOut: return "This build cannot open a window for the pane."
+    case .cannotRestore, .cannotRoute: return nil
+    }
+  }
 }
 
 /// The open main windows, in the order they were opened.
@@ -76,6 +84,34 @@ public final class WindowSet {
   /// pane. No shell starts beside it, and no directory comes from another window.
   public typealias RoutedFactory =
     @MainActor (_ identifier: String, _ applet: any Applet) throws -> MainWindowController
+
+  /// Makes a fresh window around an already running pane, preserving its ID.
+  public typealias PoppedFactory =
+    @MainActor (_ identifier: String, _ pane: NodeID, _ applet: any Applet) throws
+    -> MainWindowController
+
+  private let makePoppedController: PoppedFactory?
+  var canPopOutPane: Bool { makePoppedController != nil }
+
+  public typealias PreparedFactory =
+    @MainActor (_ identifier: String, _ panes: PreparedWindowPanes) throws -> MainWindowController
+
+  private let makePreparedController: PreparedFactory?
+
+  /// The one window each program run has opened, keyed by the run's connection. An entry names the
+  /// window the run acts from and the window it opened. It outlives the opened window and marks the
+  /// run's one window as used, so a run cannot open a second after the user closes the first.
+  /// `controllerEnded` clears it.
+  var presenterWindows: [UInt64: (source: UInt64, opened: UInt64)] = [:]
+  var presenterDisplays: @MainActor () -> PresenterDisplays = PresenterDisplays.attached
+
+  /// Makes a presenter see one display, whatever the host has attached. A UI test asks for it, so a
+  /// presenter run never moves a window onto a screen the developer is working on.
+  public func presentOnOneDisplay() {
+    let only = NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+    presenterDisplays = { PresenterDisplays(frames: [only], mirrored: false, separateSpaces: true) }
+  }
 
   private let makeController: Factory
   private let makeRestoredController: RestoringFactory?
@@ -116,6 +152,10 @@ public final class WindowSet {
   /// Runs after a window closed, with its script ID. Every session in it has ended by then.
   private var onScriptWindowClosed: ((UInt64) -> Void)?
 
+  /// Runs after a pane moved into a window of its own, with the script ID of the window it left,
+  /// the pane, and the script ID of the window that holds it now.
+  private var onPaneMoved: ((UInt64, NodeID, UInt64) -> Void)?
+
   /// The states that belong to the window rather than to a pane, as the instance sees them.
   /// Every window shows them, including one that opens later. They live here, above any one
   /// window, and the set never writes them to the layout file.
@@ -134,16 +174,18 @@ public final class WindowSet {
     publishWindowStates()
   }
 
-  /// Sends each window's session starts and ends, and each window close, to the given handlers.
-  /// The app wires them to the script host once it has one.
+  /// Sends each window's session starts and ends, each window close, and each pane that moves to
+  /// another window, to the given handlers. The app wires them to the script host once it has one.
   public func wireSessionReporting(
     onStarted: @escaping (UInt64, NodeID, AppletTabID, pid_t, Int, UInt64) -> Void,
     onEnded: @escaping (UInt64, NodeID, AppletTabID, pid_t, Int) -> Void,
-    onWindowClosed: @escaping (UInt64) -> Void
+    onWindowClosed: @escaping (UInt64) -> Void,
+    onPaneMoved: @escaping (UInt64, NodeID, UInt64) -> Void
   ) {
     onSessionStarted = onStarted
     onSessionEnded = onEnded
     onScriptWindowClosed = onWindowClosed
+    self.onPaneMoved = onPaneMoved
   }
 
   private func publishWindowStates() {
@@ -167,6 +209,8 @@ public final class WindowSet {
     unsavedConfirmer: @escaping UnsavedConfirmer = UnsavedDialog.present,
     makeRestoredController: RestoringFactory? = nil,
     makeRoutedController: RoutedFactory? = nil,
+    makePreparedController: PreparedFactory? = nil,
+    makePoppedController: PoppedFactory? = nil,
     windowIDs: WindowIDSource = WindowIDSource(),
     makeController: @escaping Factory
   ) {
@@ -177,6 +221,8 @@ public final class WindowSet {
     self.unsavedConfirmer = unsavedConfirmer
     self.makeRestoredController = makeRestoredController
     self.makeRoutedController = makeRoutedController
+    self.makePreparedController = makePreparedController
+    self.makePoppedController = makePoppedController
     self.makeController = makeController
   }
 
@@ -337,6 +383,63 @@ public final class WindowSet {
     }
 
     show(controller, makeKey: makeKey)
+    return controller
+  }
+
+  /// Moves a live pane out of `source` into a window of its own. The pane keeps its ID, its applet,
+  /// and its sessions. A source left with no pane closes. When the new window cannot be made,
+  /// nothing changes and no number is used.
+  ///
+  /// The script host hears of the move, so the content a script sent to the pane follows it.
+  func popOutPane(_ pane: NodeID, from source: MainWindowController) throws {
+    guard let makePoppedController, let applet = source.paneArea.applet(for: pane) else {
+      throw WindowSetError.cannotPopOut
+    }
+
+    let number = serial + 1
+    let destination = try makePoppedController(Self.identifier(forSerial: number), pane, applet)
+    serial = number
+
+    register(destination)
+
+    if let anchor = source.window, let window = destination.window {
+      let corner = WindowCascade.topLeft(
+        after: anchor.frame, size: window.frame.size, in: visibleFrame(anchor))
+      window.setFrameTopLeftPoint(corner)
+    }
+
+    source.releaseMovedPane(pane, applet: applet, to: destination)
+    onPaneMoved?(source.scriptWindowID, pane, destination.scriptWindowID)
+    show(destination)
+
+    if source.paneArea.paneCount == 0 { source.window?.close() }
+  }
+
+  func open(presenter panes: PreparedWindowPanes, on frame: NSRect, source: UInt64)
+    throws -> MainWindowController
+  {
+    guard let makePreparedController else { throw WindowSetError.cannotRoute }
+
+    let number = serial + 1
+    let controller = try makePreparedController(Self.identifier(forSerial: number), panes)
+
+    if let window = controller.window {
+      let screen = NSScreen.screens.first { $0.frame == frame }
+      let visible = screen?.visibleFrame ?? frame
+      let width = min(window.frame.width, visible.width)
+      let height = min(window.frame.height, visible.height)
+      let centered = NSRect(
+        x: visible.midX - width / 2, y: visible.midY - height / 2, width: width, height: height)
+      window.setFrame(centered, display: false)
+    }
+
+    guard controller.paneAreaHoldsItsPanes() else { throw PaneLayoutError.noRoom }
+
+    serial = number
+    register(controller)
+    presenterWindows[panes.owner.id] = (source, controller.scriptWindowID)
+    controller.configurePreparedPanes(panes)
+    show(controller)
     return controller
   }
 
@@ -553,6 +656,7 @@ public final class WindowSet {
 
   /// A controller's authority ended. Every window takes away the groups it owned.
   public func controllerEnded(_ id: UInt64) {
+    presenterWindows[id] = nil
     for controller in controllers { controller.controllerEnded(id) }
   }
 
@@ -708,6 +812,12 @@ public final class WindowSet {
   private func windowDidClose(_ controller: MainWindowController) {
     controllers.removeAll { $0 === controller }
     refreshSuspendedSlot()
+    let sourcedHere = Set(
+      presenterWindows.compactMap { owner, windows in
+        windows.source == controller.scriptWindowID ? owner : nil
+      })
+    controllerAuthority?.revokeControllers(sourcedHere)
+    for owner in sourcedHere { controllerEnded(owner) }
     onScriptWindowClosed?(controller.scriptWindowID)
     placeIdentities.forget(window: controller.scriptWindowID)
     launchAuthority.windowClosed(controller.scriptWindowID)

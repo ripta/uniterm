@@ -14,6 +14,19 @@ final class PaneAreaView: NSView {
     let trailing: NodeID
   }
 
+  struct Zoom {
+    let pane: NodeID
+    let owner: GroupOwner?
+  }
+
+  private(set) var zoom: Zoom?
+
+  /// True while a zoom began without giving its pane the keyboard. The window hands the keyboard
+  /// over once it is key, with no sheet or palette up. Any focus that gives a pane the keyboard
+  /// clears it.
+  private(set) var needsZoomKeyboardFocus = false
+  var onZoomChange: (() -> Void)?
+
   private(set) var tree: PaneTree
   private(set) var focusedPane: NodeID {
     didSet {
@@ -52,8 +65,15 @@ final class PaneAreaView: NSView {
 
   /// `size` is the size the view starts at, before the window lays it out. Each pane's applet
   /// takes its share of it, so no applet view joins the window at zero size.
-  init(metrics: PaneMetrics = .standard, firstApplet: any Applet, size: NSSize) {
-    tree = PaneTree(metrics: metrics)
+  ///
+  /// With `preservingPane`, the first pane takes that ID, as a pane that moved from another window
+  /// keeps its own. The tree numbers its next pane after it.
+  init(
+    metrics: PaneMetrics = .standard, firstApplet: any Applet, size: NSSize,
+    preservingPane pane: NodeID? = nil
+  ) {
+    let allocator = NodeIDAllocator(highWaterMark: pane.map { $0.rawValue - 1 } ?? 0)
+    tree = PaneTree(metrics: metrics, allocator: allocator)
     focusedPane = tree.paneIDs[0]
     super.init(frame: NSRect(origin: .zero, size: size))
 
@@ -136,6 +156,7 @@ final class PaneAreaView: NSView {
   func split(_ pane: NodeID, _ axis: Axis, adding applet: any Applet) throws -> NodeID {
     let created = try tree.split(pane, axis: axis, in: bounds.size)
 
+    endZoom()
     install(applet, as: created)
     changed()
     layoutSubtreeIfNeeded()
@@ -150,6 +171,7 @@ final class PaneAreaView: NSView {
   ) throws -> NodeID {
     let created = try tree.split(pane, axis: axis, in: bounds.size, for: owner).pane
 
+    endZoom()
     install(applet, as: created)
     changed()
     layoutSubtreeIfNeeded()
@@ -164,6 +186,7 @@ final class PaneAreaView: NSView {
   ) throws -> NodeID {
     let created = try tree.split(pane, axis: axis, in: bounds.size, forSourcelessOwner: owner).pane
 
+    endZoom()
     install(applet, as: created)
     changed()
     layoutSubtreeIfNeeded()
@@ -205,6 +228,8 @@ final class PaneAreaView: NSView {
     let outcome = try tree.layOut(
       plan, anchoredAt: anchor, for: owner, slots: applets.count, in: bounds.size)
 
+    if !outcome.created.isEmpty { endZoom() }
+
     for (applet, pane) in zip(applets, outcome.created) { install(applet, as: pane) }
 
     changed()
@@ -218,6 +243,7 @@ final class PaneAreaView: NSView {
   func insert(_ applet: any Applet, at placement: PanePlacement) throws -> NodeID {
     let created = try tree.insert(at: placement, in: bounds.size)
 
+    endZoom()
     install(applet, as: created)
     changed()
     layoutSubtreeIfNeeded()
@@ -239,6 +265,8 @@ final class PaneAreaView: NSView {
 
     guard case .closed(let focus) = try tree.close(pane) else { return nil }
 
+    if zoom?.pane == pane { endZoom() }
+
     let hadFocus = pane == focusedPane
 
     paneViews.removeValue(forKey: pane)
@@ -254,10 +282,18 @@ final class PaneAreaView: NSView {
     return (view.applet, hadFocus ? focus : nil, placement)
   }
 
+  /// Detaches the only pane from a window that is about to close. There is no empty tree to lay out.
+  func detachLastPaneForMove(_ pane: NodeID) {
+    precondition(paneViews.count == 1)
+    paneViews.removeValue(forKey: pane)?.removeFromSuperview()
+  }
+
   /// Puts `applet` in an existing pane, which keeps its ID, its place, and its focus. Returns the
   /// applet it replaced for the caller to close, or nil when the pane is unknown.
   func replace(_ pane: NodeID, with applet: any Applet) -> (any Applet)? {
     guard let view = paneViews[pane] else { return nil }
+
+    if zoom?.pane == pane { endZoom() }
 
     let replaced = view.applet
     view.replaceApplet(applet)
@@ -286,6 +322,44 @@ final class PaneAreaView: NSView {
     onLayoutChange?()
   }
 
+  // MARK: Zoom
+
+  /// Makes a pane fill the area and hides the rest. Keeping the other applets running is the
+  /// caller's contract, since hiding a view stops nothing.
+  ///
+  /// With `keyboard` false the pane takes the focus mark and not the keyboard. A controller's zoom
+  /// passes false while its window is not key, a sheet is up, or the palette holds the keyboard.
+  /// Giving an applet the keyboard then would pull focus out of whatever holds it now. The window
+  /// gives the zoomed pane the keyboard later, through `needsZoomKeyboardFocus`.
+  func beginZoom(_ pane: NodeID, owner: GroupOwner? = nil, keyboard: Bool = true) {
+    guard zoom == nil, paneViews[pane] != nil else { return }
+
+    zoom = Zoom(pane: pane, owner: owner)
+    needsZoomKeyboardFocus = !keyboard
+    focus(pane, keyboard: keyboard)
+    updateZoom()
+  }
+
+  func endZoom() {
+    guard zoom != nil else { return }
+
+    zoom = nil
+    needsZoomKeyboardFocus = false
+    updateZoom()
+  }
+
+  private func updateZoom() {
+    for (id, view) in paneViews {
+      view.isHidden = zoom.map { $0.pane != id } ?? false
+    }
+
+    for view in dividerViews.values { view.isHidden = zoom != nil }
+
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    onZoomChange?()
+  }
+
   // MARK: Focus
 
   /// Marks a pane focused and gives its applet the keyboard. With `keyboard` false, only the mark
@@ -293,9 +367,13 @@ final class PaneAreaView: NSView {
   func focus(_ pane: NodeID, keyboard: Bool = true) {
     guard paneViews[pane] != nil else { return }
 
+    if let zoom, zoom.pane != pane { endZoom() }
+
     setFocusedPane(pane)
 
     guard keyboard else { return }
+
+    needsZoomKeyboardFocus = false
 
     let before = FocusTrace.describe(window: window)
 
@@ -381,7 +459,7 @@ final class PaneAreaView: NSView {
       let responder = window?.firstResponder as? NSView
     else { return }
 
-    for (id, view) in paneViews where responder.isDescendant(of: view) {
+    for (id, view) in paneViews where !view.isHidden && responder.isDescendant(of: view) {
       if id != focusedPane {
         let state = FocusTrace.describe(window: window)
 
@@ -400,6 +478,11 @@ final class PaneAreaView: NSView {
 
   override func layout() {
     super.layout()
+
+    if let zoom {
+      paneViews[zoom.pane]?.frame = bounds
+      return
+    }
 
     let layout = tree.layout(in: bounds.size)
 

@@ -18,6 +18,58 @@ final class MarkdownViewTests: XCTestCase {
 
   // MARK: Rendering
 
+  /// Catches a rendered Markdown page that reloads, loses its document, or ignores keys once its
+  /// view moves to another window. The page keeps its document without a new render, and a Return
+  /// that the destination window dispatches opens the focused disclosure.
+  ///
+  /// This is the only automated proof of a Markdown move. The windows UI tests drive a terminal
+  /// pane, so popping out a rendered Markdown viewer through the menu stays a check for the user.
+  func testLivePageKeepsItsDocumentAndAcceptsKeysAfterMovingWindows() async throws {
+    let rig = try await MarkdownRig.make()
+    defer { rig.close() }
+
+    let shown = await rig.show("<details><summary>More</summary>Live content</details>")
+    XCTAssertTrue(shown)
+    let webView = rig.view.webView
+    rig.view.focusPage()
+    let renderCount = rig.renders
+
+    let destination = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 640, height: 360), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    destination.isReleasedWhenClosed = false
+    defer { destination.close() }
+
+    rig.window.contentView = nil
+    destination.contentView = rig.view
+    rig.view.focusPage()
+    XCTAssertTrue(webView.window === destination)
+    XCTAssertTrue(destination.firstResponder === webView)
+
+    let summary = await rig.string(
+      "const summary = document.querySelector('summary'); summary.focus(); return summary.innerText"
+    )
+    XCTAssertEqual(summary, "More")
+
+    let event = try XCTUnwrap(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: destination.windowNumber, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+    destination.sendEvent(event)
+
+    let deadline = ContinuousClock.now + .seconds(3)
+    var open = false
+    while ContinuousClock.now < deadline {
+      open = await rig.count("details[open]") == 1
+      if open { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+
+    XCTAssertTrue(open)
+    XCTAssertEqual(rig.renders, renderCount)
+  }
+
   /// Catches a README construct that does not render: headings, lists, code blocks, tables, links,
   /// and emphasis from the parser, and a centered header, `<details>`, `<kbd>`, and `<picture>` from
   /// raw HTML on the allowlist.

@@ -62,6 +62,34 @@ fixed ones.
 
 ## Potential
 
+### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
+
+- Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the
+  120 s limit, and the runner aborted it.
+- Cause found: the test waited for each file question with 200 `Task.yield()` turns, not a signal. A question comes
+  after its file's read, and on a loaded runner the read took longer than the turns. No question was pending, nothing
+  answered it, and the test then awaited a load that waited on that question forever. With the bound cut to one turn,
+  the test fails and hangs locally the same way.
+- Fix: "Wait for the map test's questions on the host's signal, not a count of turns". The test awaits the recording
+  host's `questions` stream, as the terminal tests do.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
+
+### `WindowsUITests.testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn`
+
+- Seen: 2026-12-05, twice, in CI `app (2)` of #185, runs 47514724128 and 47517552639, the first two CI runs of the
+  test. #185 adds Pop Out.
+- Evidence: `WindowsUITests.swift`, "the moved shell lost its screen". The second run attached the moved terminal's
+  text and a screenshot. The shell had survived, and its command line still showed, but the `before:retained:` output
+  line under it was gone.
+- Cause found: CI's zsh prompt is the runner's long `user@host ~ %`, so the command wrapped over several rows in the
+  half-width pane. The move widens the terminal, and the reflow puts the command on fewer rows. zsh redraws its prompt
+  after a resize by moving up the rows the prompt took at the old width and clearing below, which erased the output.
+  The local prompt is a short `% `, so nothing wrapped. With CI's prompt in the test's `.zshrc`, it failed locally the
+  same way.
+- Fix: "Give the pop-out test a short prompt so the resize redraw keeps its output". The test writes the fixture
+  `.zshrc` with `PROMPT='%% '`, as other UI tests that read shell output do.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
+
 ### `PresentationUITests.testThePresenterExampleStepsADeckAndStopsFromThePalette`, the arrow step
 
 - Seen: 2026-12-05, twice, locally. Once in an experiment that held the first slide's show for 3 s, before the focus
@@ -217,6 +245,12 @@ fixed ones.
 - Evidence: `testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback` failed at `DebuggerTests.swift:614` with
   "worker pauses were not counted: foreignPauses(count: 1)" during UTERM-024 M2.
 - Checked: each passed alone, and the next full run passed. A passing rerun proves nothing.
+- Seen again: 2026-12-02, once, in a local full `make test-package` during the `/work-queue` run that built UTERM-026
+  M4. That change touches the window set, the Questions pane, and the script host. The inspector reaches none of them.
+- Evidence: `testAWorkerThatPausesInALoopIsResumedAndLeaksNoCallback` failed at `DebuggerTests.swift:614` with
+  "worker pauses were not counted: foreignPauses(count: 1)". The test took 21.5 s, and its wait for the pauses is 20 s.
+- Checked: it passed alone with the `DebuggerTests` filter, in 2.0 s. The next full run passed it in 1.5 s. A passing
+  rerun proves nothing.
 - Suspected cause: `spec/bugs/20261201-debugger-pause-at-connect-shows-inspector.md` describes a pause that races the
   bridge's hook. That may be the same race. It is not confirmed.
 - Status: unresolved.
@@ -1366,9 +1400,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
   3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
   rerun passed.
-- Status: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over the iframe
-  flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle machine it
-  ran 0.030 s of a 0.030 s gap.
+- Status, superseded below: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over
+  the iframe flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle
+  machine it ran 0.030 s of a 0.030 s gap.
   - Run time near the whole gap means the main thread was busy. Either uniterm's handling of the reports or WebKit's
     own work for the new frames held it, and the test does not tell those apart yet.
   - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
@@ -1382,6 +1416,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     measures the runner, and the bound should move to the main thread's own run time.
   - Mostly waiting means the main thread blocked on a wait during the flood. That is a hang to find, and a backtrace
     of the wait is the next step.
+- Seen again: 2026-12-05, in CI `package` of #185, run 47523388233, with the new tracing. The main thread was held for
+  3.03 s and ran for 0.36 s of it. All 75 samples in the gap found it runnable, and none found it waiting. The sampler
+  took 75 samples where an idle machine takes about 600, so it was starved too. The runner did not schedule a ready
+  main thread.
+- Cause found: the 1 s wall-clock bound measured the runner's scheduling, not uniterm's work.
+- Fix: "Bound the iframe flood's main-thread work and waits, not the runner's scheduling". The test now fails when the
+  main thread runs for a second in one turn, or waits for about a second in one gap by the samples' share. A ready
+  thread the runner did not schedule fails neither. A probe that slept 1.3 s on the main thread failed on the wait, and
+  one that spun 1.3 s failed on the run time.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 

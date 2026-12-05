@@ -135,6 +135,16 @@ enum StandardCommands {
       screenshot(.savePaneScreenshot, "Save Pane Screenshot As\u{2026}", .pane, .save),
       screenshot(.copyFullPageScreenshot, "Copy Full Page Screenshot", .fullPage, .copy),
       screenshot(.saveFullPageScreenshot, "Save Full Page Screenshot As\u{2026}", .fullPage, .save),
+      Command(
+        .zoomPane, "Zoom Pane", scope: .window,
+        menu: MenuPlacement(.view, section: 2),
+        isAvailable: { $0.actionsEnabled && $0.controller?.canTogglePaneZoom == true },
+        run: { $0.controller?.togglePaneZoom() }),
+      Command(
+        .popOutPane, "Pop Out Pane", scope: .pane,
+        menu: MenuPlacement(.view, section: 2),
+        isAvailable: { $0.actionsEnabled && $0.controller?.canPopOutPane($0.pane) == true },
+        run: { $0.controller?.popOutPane($0.pane) }),
       focus(.focusNextPane, "Focus Next Pane", KeyChord("]"), .next, 2),
       focus(.focusPreviousPane, "Focus Previous Pane", KeyChord("["), .previous, 2),
       focus(.focusPaneLeft, "Focus Pane Left", arrow(NSLeftArrowFunctionKey), .toward(.left), 3),

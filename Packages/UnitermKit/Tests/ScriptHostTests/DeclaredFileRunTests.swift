@@ -856,7 +856,7 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertNil(host.commandReads[connection])
     XCTAssertFalse(
       host.recordCommandEvent(
-        connection: connection, command: "next", pane: "p:1", input: .palette))
+        connection: connection, command: "next", pane: "p:1", window: "w:1", input: .palette))
   }
 
   /// Catches an identity approval of a package that covers a signed file with the same ID and key.

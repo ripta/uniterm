@@ -175,7 +175,8 @@ final class ScriptCommandEventTests: XCTestCase {
   }
 
   private func invoke(_ connection: UInt64, _ name: String = "next-slide") -> Bool {
-    host.recordCommandEvent(connection: connection, command: name, pane: "p:1", input: .palette)
+    host.recordCommandEvent(
+      connection: connection, command: name, pane: "p:1", window: "w:1", input: .palette)
   }
 
   // MARK: Registering
@@ -602,7 +603,7 @@ final class ScriptCommandEventTests: XCTestCase {
 
     XCTAssertTrue(
       host.recordCommandEvent(
-        connection: connection, command: "next-slide", pane: "p:1",
+        connection: connection, command: "next-slide", pane: "p:1", window: "w:2",
         input: .key(try ControllerKey(spelling: "cmd-shift-right-bracket"))))
 
     let read = try record(
@@ -613,6 +614,7 @@ final class ScriptCommandEventTests: XCTestCase {
     }
 
     XCTAssertEqual(event["input"], .string("cmd-shift-right-bracket"))
+    XCTAssertEqual(event["window"], .string("w:2"))
 
     XCTAssertTrue(host.noteDroppedKey(connection: connection, key: right))
     XCTAssertFalse(host.noteDroppedKey(connection: connection, key: right))

@@ -196,6 +196,14 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// Panes that closed. Pane 6 closes as soon as it takes a file.
   private(set) var closedPanes: Set<UInt64> = []
 
+  /// Panes that moved to another window, by pane, and the window each is open in now. A test moves
+  /// one after a script ends.
+  private(set) var movedPanes: [UInt64: UInt64] = [:]
+
+  func movePane(_ pane: UInt64, to window: UInt64) { movedPanes[pane] = window }
+
+  func closePane(_ pane: UInt64) { closedPanes.insert(pane) }
+
   /// How many windows `listWindows` reports.
   var windowCount = 2
 
@@ -203,6 +211,39 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// names opening a pane first. Only opening a pane and a first form take such a program.
   private func requireWindow(_ caller: ScriptCaller) throws {
     if case .external(nil) = caller.source { throw ScriptCallError.openAPaneFirst }
+  }
+
+  /// The outcomes the screen calls answer with. They name what the call asked for, so a test sees
+  /// the call reach the layer, and they say nothing about what a real window would do.
+  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(zoom ? .zoomPane(pane: target) : .unzoomPane(pane: target))
+    callers.append(caller)
+
+    return .record(["outcome": .string(zoom ? "zoomed" : "unzoomed")])
+  }
+
+  func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.openWindow(layout: layout))
+    callers.append(caller)
+    heldPowers.append(powers())
+
+    return .record(["outcome": .string("shared-spaces")])
+  }
+
+  func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.placeWindow)
+    callers.append(caller)
+
+    return .record(["outcome": .string("shared-spaces")])
   }
 
   func listWindows(caller: ScriptCaller) throws -> ScriptValue {
@@ -354,7 +395,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func isOpen(_ pane: ScriptPaneReference) -> Bool {
-    pane.window == 7 && pane.pane != 404 && !closedPanes.contains(pane.pane)
+    pane.window == (movedPanes[pane.pane] ?? 7) && pane.pane != 404
+      && !closedPanes.contains(pane.pane)
   }
 
   /// An alias stands for pane 2 of window 7. An identity is read as the class comment says.

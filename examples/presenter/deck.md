@@ -1,6 +1,11 @@
 # A Talk in the Terminal
 
-Press Space, the arrow keys, or Page Down to step.
+Press Space, the arrow keys, or Page Down to step. Press Z to zoom the slide.
+
+<!-- notes:
+Introduce the talk. The notes stay on the primary display when a separate
+audience display is attached.
+-->
 
 ---
 

@@ -545,7 +545,7 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .sendCommand, .requestLayout, .capture:
+    case .openPane, .openTab, .sendCommand, .requestLayout, .capture, .openWindow, .placeWindow:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -624,6 +624,12 @@ public final class ScriptHost {
     case .listWindows:
       return answer { try requireWindows().listWindows(caller: try requireCaller(connection)) }
 
+    case .zoomPane(let target), .unzoomPane(let target):
+      return answer {
+        try requireWindows().setPaneZoom(
+          call.kind == .zoomPane, target: target, caller: try requireCaller(connection))
+      }
+
     case .listPanes(let window):
       return answer {
         try requireWindows().listPanes(
@@ -637,7 +643,8 @@ public final class ScriptHost {
           query, caller: try requireCaller(connection), access: readAccess(for: connection.id))
       }
 
-    case .openPane, .openTab, .sendCommand, .requestLayout, .readClipboard, .writeClipboard,
+    case .openPane, .openTab, .sendCommand, .requestLayout, .openWindow, .placeWindow,
+      .readClipboard, .writeClipboard,
       .openForm, .waitForm, .discardForm, .capture, .readCommandEvents,
       .cancelCommandEvents:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
@@ -718,6 +725,17 @@ public final class ScriptHost {
             stillAllowed: stillAllowed),
           commandRan: true)
 
+      case .openWindow(let layout):
+        return Self.result(
+          of: try await requireWindows().openWindow(
+            layout: layout, caller: caller,
+            powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
+            stillAllowed: stillAllowed))
+
+      case .placeWindow:
+        return Self.result(
+          of: try await requireWindows().placeWindow(caller: caller, stillAllowed: stillAllowed))
+
       case .requestLayout(let pane, let layout):
         return Self.result(
           of: try await requireWindows().requestLayout(
@@ -789,7 +807,7 @@ public final class ScriptHost {
       return .failure(.refused, unapprovedText(for: connection))
     }
 
-    guard connection.validateBinding(registry: sessionRoots) else {
+    guard bindingHolds(connection) else {
       linkBroken(connection)
 
       // A program that is gone cannot ask. One that still runs is external now, and asks again.
@@ -909,17 +927,42 @@ public final class ScriptHost {
   /// admitted program with no tab, its window. Nil when the root is in no pane the host knows, and
   /// for a program that nobody approved.
   func caller(for connection: ScriptConnection) -> ScriptCaller? {
-    if let root = connection.binding?.root {
-      guard let key = paneRoots.first(where: { $0.value.contains(root) })?.key else { return nil }
+    if let binding = connection.binding {
+      guard let key = paneKey(for: binding) else { return nil }
 
       return ScriptCaller(
         connection: connection.id, window: key.window, pane: NodeID(rawValue: key.pane),
-        root: root)
+        root: binding.root)
     }
 
     guard let state = externalSource(of: connection) else { return nil }
 
     return ScriptCaller(connection: connection.id, source: .external(window: state.window))
+  }
+
+  /// The pane a session root is recorded for. Nil when no pane holds it.
+  func paneKey(of root: ProcessIdentity) -> PaneKey? {
+    paneRoots.first(where: { $0.value.contains(root) })?.key
+  }
+
+  /// The pane a binding acts from. A binding made with a place acts from that pane only, so a root
+  /// that a moved pane reports under another window is not found for it.
+  func paneKey(for binding: ConnectionBinding) -> PaneKey? {
+    guard let place = binding.place else { return paneKey(of: binding.root) }
+
+    return paneRoots[place]?.contains(binding.root) == true ? place : nil
+  }
+
+  /// True while the connection's binding holds: its peer is the process admitted, its root keeps
+  /// the generation it bound under, and the root is still recorded for the pane it bound in.
+  ///
+  /// The pane check makes the answer independent of the order in which a move reports its steps.
+  /// The root and generation alone hold again once the new window records the root.
+  func bindingHolds(_ connection: ScriptConnection) -> Bool {
+    guard connection.validateBinding(registry: sessionRoots) else { return false }
+    guard let binding = connection.binding, binding.place != nil else { return true }
+
+    return paneKey(for: binding) != nil
   }
 
   private func requireCaller(_ connection: ScriptConnection) throws -> ScriptCaller {
@@ -973,8 +1016,7 @@ public final class ScriptHost {
   /// longer the process it admitted, has none.
   public func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? {
     guard !revokedControllers.contains(id), let connection = findConnection(id),
-      !connection.isClosed, let binding = connection.binding,
-      connection.validateBinding(registry: sessionRoots)
+      !connection.isClosed, let binding = connection.binding, bindingHolds(connection)
     else { return nil }
 
     let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
@@ -1075,7 +1117,7 @@ public final class ScriptHost {
       return
     }
 
-    connection.bind(to: root, generation: generation)
+    connection.bind(to: root, generation: generation, place: paneKey(of: root))
     controllersChanged()
   }
 
@@ -1117,19 +1159,25 @@ public final class ScriptHost {
     Task { [weak self] in
       do {
         try await load.value
-        self?.sentLoadCommitted(new, in: key)
+        self?.sentLoadCommitted(new)
       } catch {
-        self?.sentLoadEnded(new, in: key)
+        self?.sentLoadEnded(new)
       }
     }
 
     return sent.reply
   }
 
+  /// The pane that holds `file` while it loads. A pane that moved to another window has its files
+  /// under the window that holds it now, so a load that began before the move finds them there.
+  private func key(loading file: Held) -> PaneKey? {
+    held.first { $0.value.loading[file.id] != nil }?.key
+  }
+
   /// The pane shows `file` now. The file it showed before is no longer needed. A file the host no
   /// longer holds, because its pane closed, changes nothing.
-  private func sentLoadCommitted(_ file: Held, in key: PaneKey) {
-    guard let sentContent, var files = held[key],
+  private func sentLoadCommitted(_ file: Held) {
+    guard let sentContent, let key = key(loading: file), var files = held[key],
       files.loading.removeValue(forKey: file.id) != nil
     else { return }
 
@@ -1140,8 +1188,8 @@ public final class ScriptHost {
   }
 
   /// The pane did not take `file`, because it failed to load or a later swap took its place.
-  private func sentLoadEnded(_ file: Held, in key: PaneKey) {
-    guard let sentContent, var files = held[key],
+  private func sentLoadEnded(_ file: Held) {
+    guard let sentContent, let key = key(loading: file), var files = held[key],
       files.loading.removeValue(forKey: file.id) != nil
     else { return }
 
@@ -1275,6 +1323,21 @@ public final class ScriptHost {
     }
 
     endExternals(inWindow: window)
+  }
+
+  /// A pane moved into a window of its own and kept its ID. The files a script sent to it follow it,
+  /// since the pane still shows them. The host would otherwise take the pane for closed and give
+  /// the files back at the next call. A load that has yet to settle commits under the new window.
+  ///
+  /// The session roots are not moved here. The panes report each one ending in the old window and
+  /// starting in the new one.
+  public func paneMoved(from window: UInt64, pane: NodeID, to destination: UInt64) {
+    let old = PaneKey(window: window, pane: pane.rawValue)
+    let new = PaneKey(window: destination, pane: pane.rawValue)
+
+    guard let files = held.removeValue(forKey: old) else { return }
+
+    held[new] = files
   }
 
   /// The session root a grant to the pane binds to, or nil when the pane runs no recorded session.

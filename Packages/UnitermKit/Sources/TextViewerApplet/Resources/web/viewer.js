@@ -22,6 +22,9 @@
   const BATCH_GROUPS = 128;
   const BATCH_TOKENS = 2048;
   const MAX_UNIT_GROUPS = 400;
+
+  // The presenter swaps a slide's speaker notes for this comment, alone on its line.
+  const NOTES_PLACEHOLDER = '<!--um-notes-->';
   const VOID_ELEMENTS = new Set([
     'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr',
   ]);
@@ -947,8 +950,30 @@
 
       if (generation !== state.generation) return;
 
-      const env = {};
-      const parsed = md.parse(text, env);
+      let env = {};
+      let parsed = md.parse(text, env);
+
+      // A slide's notes arrive as the placeholder comment. A block comment splits a paragraph or a
+      // list in two, so a note between two lines would change the slide's layout.
+      //
+      // Lines that hold only the placeholder leave before layout, and the slide parses again. A deck's
+      // own empty comment stays, since an author uses one to split two lists.
+      //
+      // The first parse finds the lines. It leaves the same text inside a code block, and inline in a
+      // paragraph, where it belongs to the slide.
+      if (options.slide === true && text.includes(NOTES_PLACEHOLDER)) {
+        const noteLines = new Set(parsed
+          .filter(token => token.type === "html_block" && token.level === 0 && token.map &&
+            token.map[1] === token.map[0] + 1 && token.content.trim() === NOTES_PLACEHOLDER)
+          .map(token => token.map[0]));
+
+        if (noteLines.size > 0) {
+          const withoutNotes = text.split(/\r\n?|\n/)
+            .filter((_, index) => !noteLines.has(index)).join("\n");
+          env = {};
+          parsed = md.parse(withoutNotes, env);
+        }
+      }
       const groups = groupTokens(parsed);
       const anchor = options.anchor || null;
       let restored = anchor === null;

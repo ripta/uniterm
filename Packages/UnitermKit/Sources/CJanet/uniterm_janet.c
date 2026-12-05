@@ -333,7 +333,11 @@ enum {
     CALL_CAPTURE = 16,
     CALL_READ_CAPTURE = 17,
     CALL_DISCARD_CAPTURE = 18,
-    CALL_READ_COMMAND_EVENTS = 19
+    CALL_READ_COMMAND_EVENTS = 19,
+    CALL_ZOOM_PANE = 20,
+    CALL_UNZOOM_PANE = 21,
+    CALL_OPEN_WINDOW = 22,
+    CALL_PLACE_WINDOW = 23
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1155,6 +1159,25 @@ static Janet cfun_open_tab(int32_t argc, Janet *argv) {
     return invoke(request);
 }
 
+static Janet pane_zoom_call(int32_t argc, Janet *argv, uint16_t code) {
+    janet_fixarity(argc, 1);
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, code);
+    put_target(request, argv[0]);
+
+    return invoke(request);
+}
+
+static Janet cfun_zoom_pane(int32_t argc, Janet *argv) {
+    return pane_zoom_call(argc, argv, CALL_ZOOM_PANE);
+}
+
+static Janet cfun_unzoom_pane(int32_t argc, Janet *argv) {
+    return pane_zoom_call(argc, argv, CALL_UNZOOM_PANE);
+}
+
 static Janet cfun_send(int32_t argc, Janet *argv) {
     janet_fixarity(argc, 3);
 
@@ -1491,6 +1514,34 @@ static Janet cfun_request_layout(int32_t argc, Janet *argv) {
     put_target(request, argv[0]);
     put_u32(request, (uint32_t)json->count);
     janet_buffer_push_bytes(request, json->data, json->count);
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_open_window(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    if (!janet_checktypes(argv[0], JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) {
+        janet_panic("the layout must be a struct or table");
+    }
+
+    json_context context = {"the layout", UNITERM_JANET_MAX_LAYOUT_BYTES, 1};
+    JanetBuffer *json = json_object(argv[0], &context);
+    JanetBuffer *request = janet_buffer(json->count + 8);
+
+    put_u16(request, CALL_OPEN_WINDOW);
+    put_u32(request, (uint32_t)json->count);
+    janet_buffer_push_bytes(request, json->data, json->count);
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_place_window(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+
+    JanetBuffer *request = janet_buffer(8);
+    put_u16(request, CALL_PLACE_WINDOW);
 
     return invoke_call(request, 1);
 }
@@ -2106,15 +2157,19 @@ static const JanetReg uniterm_cfuns[] = {
      "with every link resolved. It is the folder the text viewer may show images and PDF pages "
      "from, once you approve the run. Any run with no input file gets an error."},
     {"list-windows", cfun_list_windows,
-     "(uniterm/list-windows)\n\nReturns the script's own window as an array of one "
-     "{:window-id id :pane-id id :control mode}, with :title and :key when its pane is "
-     "remote-controlled. A script outside any pane gets an error."},
+     "(uniterm/list-windows)\n\nReturns the script's own window, then the window the script "
+     "opened, as an array. The own window is {:window-id id :pane-id id :control mode}, with "
+     ":title, :key, and :zoom when its pane is remote-controlled. The opened window is "
+     "{:window-id id :opened true}, with :title and :zoom under the same rule. A :zoom is there "
+     "only while a pane of that window is zoomed. It is {:window-id id :pane-id id :origin "
+     "origin}, where the origin is user, this-run, or another-controller. A script outside any "
+     "pane gets an error."},
     {"list-panes", cfun_list_panes,
      "(uniterm/list-panes window-id)\n\nReturns the panes the script may control in its own "
-     "window as an array of structs with :window-id, :pane-id, :applet, :control, :owner, :title, "
-     ":focused, :tabs, and :directory when the applet reports one. Each tab is a struct of "
-     ":window-id, :pane-id, :tab-id, :title, :owner, and :selected. Returns nil for any other "
-     "window."},
+     "window, or in the window it opened, as an array of structs with :window-id, :pane-id, "
+     ":applet, :control, :owner, :title, :focused, :tabs, and :directory when the applet reports "
+     "one. Each tab is a struct of :window-id, :pane-id, :tab-id, :title, :owner, and :selected. "
+     "Returns nil for any other window."},
     {"find-tabs", cfun_find_tabs,
      "(uniterm/find-tabs &opt query)\n\nReturns the tabs the script may act on, as an array of "
      "structs with :window-id, :pane-id, :tab-id, :applet, :title, :owner, and :selected. The "
@@ -2136,6 +2191,13 @@ static const JanetReg uniterm_cfuns[] = {
      "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
      "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
      "first tab."},
+    {"zoom-pane", cfun_zoom_pane,
+     "(uniterm/zoom-pane pane)\n\nZooms a remote-controlled member of this run. "
+     "Returns :outcome as zoomed, already-zoomed, or not-a-member. The zoomed and "
+     "already-zoomed results include a :zoom record with the pane identity and origin."},
+    {"unzoom-pane", cfun_unzoom_pane,
+     "(uniterm/unzoom-pane pane)\n\nEnds a zoom on a remote-controlled member of this run. "
+     "Returns :outcome as unzoomed, not-zoomed, or not-a-member."},
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
      "returns {:window-id id :pane-id id :tab-id id}. The pane is a pane identity. The directory "
@@ -2158,6 +2220,20 @@ static const JanetReg uniterm_cfuns[] = {
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
      ":failed, or :reply-lost when the command ran and its reply could not reach the script. A "
      "place that is not open and a place the script may not reach fail the same way."},
+    {"open-window", cfun_open_window,
+     "(uniterm/open-window layout)\n\nOpens one window on the primary display, holding the new "
+     "panes the layout names, and returns {:outcome outcome :window-id id :panes [...]}, with one "
+     "struct of :window-id, :pane-id, and :tab-id for each pane. The outcome is full-screen or "
+     "shared-spaces. With mirrored-displays, one-display, or no-audience-display as the outcome, "
+     "nothing opens and the reply holds only :outcome. A run opens one window, and a second call "
+     "is refused even after the user closes the first. A failure raises a struct of :kind and "
+     ":message."},
+    {"place-window", cfun_place_window,
+     "(uniterm/place-window)\n\nMoves the script's own window to the audience display, and "
+     "returns {:outcome outcome}. The outcome is full-screen, when the window also enters full "
+     "screen, or shared-spaces. With mirrored-displays, one-display, or no-audience-display as "
+     "the outcome, the window stays where it is. A failure raises a struct of :kind and "
+     ":message, and says when the window moved before it failed."},
     {"request-layout", cfun_request_layout,
      "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
      "from a pane the script may control, and returns {:window-id id :panes [...]} with one "
@@ -2334,7 +2410,7 @@ static const char helper_source[] =
     "  (put reader :cursor (reply :cursor))\n"
     "  (each raw (reply :events)\n"
     "    (array/push (reader :queue)\n"
-    "                {:name (keyword (raw :name)) :pane (raw :pane) :input (keyword (raw :input))}))\n"
+    "                {:name (keyword (raw :name)) :pane (raw :pane) :window (raw :window) :input (keyword (raw :input))}))\n"
     "  (def dropped (reply :dropped))\n"
     "  (when (> dropped 0)\n"
     "    (command-failure :dropped\n"
@@ -2348,7 +2424,7 @@ static const char helper_source[] =
     "  @{:cursor (head :cursor) :queue @[] :commands (tuple ;(map keyword (head :commands)))})\n"
     "\n"
     "(defn next-command\n"
-    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
+    "  \"(uniterm/next-command reader &opt timeout)\\n\\nReturns the next event as {:name :next-slide :pane id :window window-id :input :palette}, or nil when the timeout passes. The timeout is in milliseconds, and with none it waits for an event. The input is :palette, or the key that invoked the command, such as :right. When the app dropped events before the next one was read, it raises a struct of :kind :dropped and :dropped, the count. The reader has already moved past the drop, so the next call returns the next event and does not raise again.\"\n"
     "  [reader &opt timeout]\n"
     "  (def queue (reader :queue))\n"
     "  (def limit (when timeout (+ (os/clock) (/ timeout 1000))))\n"

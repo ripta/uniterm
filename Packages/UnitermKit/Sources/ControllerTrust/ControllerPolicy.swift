@@ -344,6 +344,15 @@ extension ControllerPermission {
     case .paneControl:
       text = "Control panes it may address"
 
+    case .paneZoom:
+      text = "Hide your other panes in the windows it controls"
+
+    case .windowOpen:
+      text = "Open one window of its own, holding only panes it opens"
+
+    case .windowPlacement:
+      text = "Move your window, which holds your own panes, to another display"
+
     case .capability(let name):
       text = "Janet capability \(name)"
 

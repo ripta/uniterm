@@ -224,6 +224,83 @@ final class QuestionsPlacementTests: XCTestCase {
     XCTAssertNil(view.askingMark)
   }
 
+  /// Catches the header saying the asker closed when it only moved, or naming a pane number that
+  /// the pane's new window may give to another pane. The asker pops out into a window of its own
+  /// while its form is open. The header says the pane is no longer in the window, and the form
+  /// stays open.
+  func testTheHeaderSaysTheAskerLeftWhenItsPaneMovesToAnotherWindow() throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let asker = NodeID(rawValue: pane.pane)
+
+    _ = try ask(fixture, as: "a")
+    controller.paneArea.focus(asker)
+    controller.popOutPane(asker)
+
+    XCTAssertEqual(fixture.windows.controllers.count, 2)
+
+    let found = try questions(in: controller)
+    let expected = "The pane that asked is no longer in this window"
+
+    XCTAssertTrue(found.applet.hasOpenForm(forRequester: "a"))
+    XCTAssertTrue(
+      Self.text(in: found.applet.view, contains: expected), "no header says \(expected)")
+    XCTAssertFalse(
+      Self.text(in: found.applet.view, contains: "closed, so the pane that asked is gone"),
+      "a pane that moved never closed")
+    XCTAssertFalse(
+      Self.text(in: found.applet.view, contains: "Pane \(asker.rawValue)"),
+      "the header names a pane number that retires with the move")
+  }
+
+  /// Catches a Questions pane that moves with its forms open. Each asker would wait on a pane it
+  /// can no longer act for, and the old window would keep an asker entry for a form that is over.
+  /// The forms end with nothing submitted and the badge goes. The tab stays in the new window with
+  /// its pane ID. A new form from the old window opens a Questions pane of its own, and ending that
+  /// form never touches the tab that moved.
+  func testPoppingOutTheQuestionsPaneEndsItsFormsAndTheOldWindowAsksAgainCleanly() throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let asker = NodeID(rawValue: pane.pane)
+    let view = try XCTUnwrap(controller.paneArea.paneView(for: asker))
+    let heard = try ask(fixture, as: "a")
+    let found = try questions(in: controller)
+
+    XCTAssertEqual(controller.askers, ["a": asker])
+    XCTAssertNotNil(view.askingMark)
+
+    controller.popOutPane(found.pane)
+
+    let destination = try XCTUnwrap(fixture.windows.controllers.last)
+
+    XCTAssertFalse(destination === controller)
+    XCTAssertEqual(heard.outcomes, [.ended])
+    XCTAssertTrue(controller.askers.isEmpty, "the old window kept an asker for a form that ended")
+    XCTAssertNil(view.askingMark)
+    XCTAssertNil(controller.questionsPane())
+
+    let moved = try questions(in: destination)
+
+    XCTAssertTrue(moved.applet === found.applet)
+    XCTAssertEqual(moved.pane, found.pane)
+    XCTAssertEqual(moved.applet.requesterKeys, ["a"])
+    XCTAssertFalse(moved.applet.hasOpenForm(forRequester: "a"))
+
+    let again = try ask(fixture, as: "a")
+    let fresh = try questions(in: controller)
+
+    XCTAssertFalse(fresh.applet === moved.applet)
+    XCTAssertTrue(fresh.applet.hasOpenForm(forRequester: "a"))
+    XCTAssertTrue(again.outcomes.isEmpty)
+    XCTAssertEqual(controller.askers, ["a": asker])
+
+    controller.endForm(requester: "a")
+
+    XCTAssertEqual(again.outcomes, [.ended])
+    XCTAssertEqual(
+      moved.applet.requesterKeys, ["a"], "the tab that moved was ended with the new one")
+  }
+
   /// Catches an end that keeps the tab. A requester that ends loses its tab, and the last tab
   /// takes the pane with it, as a tab the user closes does.
   func testEndingARequesterClosesItsTabAndTheLastTabClosesThePane() throws {

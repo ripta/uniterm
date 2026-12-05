@@ -826,6 +826,9 @@ extension ScriptHost {
     case .clipboardRead: return .clipboardRead
     case .clipboardWrite: return .clipboardWrite
     case .paneControl: return .paneControl
+    case .paneZoom: return .paneZoom
+    case .windowOpen: return .windowOpen
+    case .windowPlacement: return .windowPlacement
     case .askUser: return .askUser
     case .controllerCommands: return nil
     }
@@ -852,7 +855,14 @@ extension ScriptHost {
 
     let power = Self.power(for: call)
 
+    let fileOnly = power == .paneZoom || power == .windowOpen || power == .windowPlacement
+
     guard let run = controllerRuns[connection.id] else {
+      if fileOnly, let power {
+        return .refused(
+          .failure(.refused, "Only an approved script file can use \(power.kindName)."))
+      }
+
       guard let power, power != .paneControl, power != .askUser else { return .allowed }
 
       if once.contains(power) || clipboardGrants[connection.id]?.contains(power) == true {
@@ -869,7 +879,9 @@ extension ScriptHost {
 
     guard let power else { return .allowed }
 
-    guard run.scopes.contains(power) else {
+    guard !fileOnly || (run.identity.artifact == .file && !run.isDirectClient),
+      run.scopes.contains(power)
+    else {
       let isFile = run.identity.artifact == .file && !run.isDirectClient
       let subject = run.isDirectClient ? "program" : isFile ? "script" : "controller"
       let place =
@@ -970,6 +982,9 @@ extension ScriptHost {
   private static func verb(for power: ControllerPermission) -> String {
     switch power.kind {
     case .paneControl: return "act on panes"
+    case .paneZoom: return "hide other panes"
+    case .windowOpen: return "open a window"
+    case .windowPlacement: return "move the source window"
     case .askUser: return "ask you questions"
     case .clipboardRead: return "read the clipboard"
     default: return "replace the clipboard"

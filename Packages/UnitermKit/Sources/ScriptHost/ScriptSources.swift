@@ -179,7 +179,7 @@ extension ScriptHost {
   /// opened makes the program external too, since a tab run's trust never reaches a run that an
   /// unapproved program started. Returns false then, and the connection stays unbound.
   func recordOrigin(of connection: ScriptConnection, root: ProcessIdentity) -> Bool {
-    guard let key = paneRoots.first(where: { $0.value.contains(root) })?.key,
+    guard let key = paneKey(of: root),
       let windows
     else {
       origins[connection.id] = ProgramOrigin(place: .pane, attachment: .attached)

@@ -146,12 +146,32 @@ public struct FormRequester: Equatable, Sendable {
 /// target outside its scope is not found.
 @MainActor
 public protocol ScriptWindowAPI: AnyObject {
-  /// The caller's own window, with the pane it acts for and that pane's control.
+  /// The caller's own window, with the pane it acts for and that pane's control, then the window
+  /// its run opened, marked `opened`, when it has one. Each record carries a title and its zoom
+  /// only while the caller's own pane is remote-controlled. A disconnected caller sees its binding
+  /// and nothing more.
   func listWindows(caller: ScriptCaller) throws -> ScriptValue
 
-  /// The panes of the caller's window that the caller may address, or nil for any other window. The
-  /// window is an identity. A pane whose source is a user's file outside `access` is listed with
-  /// no title, tab title, or directory, since each can come from the file.
+  /// Opens the one window a run may open, holding only the panes the layout makes. It answers
+  /// with the display outcome and the panes, or refuses when the layout does not fit.
+  func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
+  /// Moves the caller's own window to the audience display, and answers with the display outcome.
+  func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
+  /// Changes zoom on a remote-controlled group member.
+  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue
+
+  /// The panes of the caller's window, or of the window its run opened, that the caller may
+  /// address, or nil for any other window. The window is an identity. A pane whose source is a
+  /// user's file outside `access` is listed with no title, tab title, or directory, since each can
+  /// come from the file.
   func listPanes(window: String, caller: ScriptCaller, access: ReadAccess) throws -> ScriptValue
 
   /// Finds the tabs or panes the caller may name, and answers with their identities. A tab result

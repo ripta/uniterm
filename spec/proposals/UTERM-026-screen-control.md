@@ -64,7 +64,7 @@ window or opens fresh there, since moving a live pane carries the unknowns of th
 `spec/ideas.md`. And how a group spans two windows.
 
 Decision: both mechanisms, each serving one need. A controller power opens a fresh window for the notes. A user command
-pops out a live pane, behind a spike. (autonomous)
+pops out a live pane, behind a spike. (autonomous) Amended 2026-12-02; see Decision Log.
 
 - The presenter opens a new window holding a fresh notes pane, which stays on the laptop. The original window keeps
   UTERM-025's layout, the terminal with the slide beside it, and goes to the projector. So a demo in any pane or tab of
@@ -74,6 +74,8 @@ pops out a live pane, behind a spike. (autonomous)
   holds every group the driver owns, per `GroupOwner`. A driver never gets the window power.
 - The new window has no anchor. Its layout holds only new panes, and needs no remote-controlled pane already open. This
   amends UTERM-004 "Layout requests" in part for the window power alone.
+- The new window's panes keep the minimum size every layout keeps. A layout that does not fit the room the window
+  opens with is refused, as a layout into an existing window is. No window opens, and the run keeps its one window.
 - A command event names its pane with a window reference beside the node ID, as every other pane reference on the wire
   already does. UTERM-024's event model carries a bare node ID and justifies it by "Same window only".
 - Pop Out Pane is a user command only. It moves the focused pane, live, into a new window of its own. No controller may
@@ -90,21 +92,57 @@ key route and serve nothing else. Converged in 1 pass.
 
 ### Pop Out Pane after the spike
 
-Decision: defer how a moved pane keeps its bindings, what undo means after a move, and how close stamps work across
-windows until the spike reports. (autonomous)
+Original question: how a moved pane keeps its bindings, what undo means after a move, and how close stamps work across
+windows. Each depended on what a live move preserves, which only the spike could show.
 
-**Revisit:** when the live-move spike milestone records its result
+Decision: a move keeps what the pane is and ends every authority over it. Amended 2026-12-02; see Decision Log.
 
-- A moved pane keeps its node ID only if the destination window's IDs allow it. Every binding keys on window and pane:
-  launch authority, session roots, the controllers acting from a pane, and every pane reference a script holds. The
-  Pop Out milestone must re-key them or end them, and ADR-02 needs a reading for a change of window.
-- Removing a pane from a group removes that group's authority over it, per UTERM-004. A popped-out member leaves its
-  group.
-- A grant's source window is the window of the pane the run started from. Popping out that pane changes it, so the
-  re-keying covers the source window too.
+**Decided by:** work-queue (run best guess), 2026-12-01
 
-Rationale: each of these depends on what a live move preserves, which only the spike shows. Settling them first would
-design against an unknown.
+- The pane keeps its node ID, its applet, its tabs, and its running sessions. ADR-02's P4 holds, since the ID never
+  changes while the pane exists. The old window retires the ID per P3, and the new window's IDs start at it. Every
+  reference a script holds names a window as well as a pane, so each is rebuilt. The old identity names nothing, and the
+  new window gives the pane an identity of its own.
+- Every binding that names the old window and pane ends. None is re-keyed. The controllers acting from the pane are
+  revoked, and with them the grant whose source window the pane was. Its launch grants, its driver's run, its pending
+  questions, and its control mode end too. The pane arrives disconnected.
+- A Questions pane keeps its tabs, and each open form in it ends with nothing submitted. The asker's wait fails as it
+  does when the pane closes, per ADR-11, and its reply says the form ended. Each header says the pane that asked is no
+  longer in the window, and never says it closed. The old window keeps no asker for a form that has ended, and its
+  next form opens a Questions pane of its own.
+- A running session's root is re-keyed, since it belongs to the shell and carries no grant. Each root reports its end in
+  the old window and its start in the new one, with the same generation, oldest first.
+- Content a script sent to the pane stays with it. The script host follows the pane to its new window, so the file the
+  pane shows is not removed as a closed pane's is.
+- A popped-out member leaves its group, and the group's authority over it ends, per UTERM-004. Its other members stay.
+- A move is not a close. It records no closed-pane entry in the old window, and Reopen Closed Pane never brings the pane
+  back.
+- The new window carries the applet's own closed-tab stamps, and its next stamp is above every one of them.
+- A declared exec driver moves with the pane and waits idle for the user's Run. Its run ends.
+- A zoom on the moved pane ends when the pane moves, whoever made it, and the old window shows its other panes again.
+- A presenter whose pane moves ends only when it cannot go on. When its slide pane moves, the presentation ends with one
+  message that says the slide pane left. When its notes pane moves, the presenter says once that the notes are no longer
+  shown, and the slides keep stepping. When the terminal that runs it moves, uniterm revokes the run and the presenter
+  ends.
+- The only pane of a window moves, and the emptied window closes.
+- Pop Out Pane has no default key, and the user may remap it, per ADR-04.
+
+Rationale: authority names a window and a pane, and a move changes both. Re-keying a grant would carry the user's
+approval to a window the user never approved it for. Ending it costs a rerun and loses no data. A form is a request that
+a program waits on. A move ends it as a revoked grant would, and the asker can ask again where it acts. A session root
+has the opposite shape. It belongs to the shell, and the shell keeps running. Ending it would leave a live shell that no
+script call can bind to. The roots go in oldest first, since a grant binds to the newest root. A file a script sent is
+the pane's own content, and the pane still shows it, so it follows the pane. M3 showed that the same views and applets
+move, so nothing else about the pane needs rebuilding. A declaration is saved data that a layout keeps, so it moves, as
+a reopened pane's does. A control mode is a grant of authority, so it stays behind, as a reopened pane's does. A move
+leaves the pane open, so a recorded close would offer to reopen a pane that is already open. The applet's closed tabs
+carry stamps from the old window's counter. The new window's counter starts above them, so Reopen Closed Tab still
+takes the newest first. A zoom hides the other panes of one window. When the zoomed pane leaves, nothing is left for the
+zoom to hide, so it ends. A presenter's slide pane that left cannot be stepped again, so the presentation has nothing
+left to run. One message says so, and no error follows on each later step. A presenter's notes pane that left costs
+the speaker a convenience and nothing the audience sees. The slides keep stepping, and one notice says the notes are
+gone, so the loss is never silent. The terminal that runs the presenter is the run's source. Its move ends every
+authority over it, and the run is revoked with it.
 
 ### Speaker notes
 
@@ -112,15 +150,17 @@ Original question: how a slide marks its notes in UTERM-025's deck format: an HT
 `notes` tag, or a heading such as `Notes:`. Where the notes pane lives: the second window.
 
 Decision: a tagged HTML comment. A block-level comment whose text starts with `notes:` holds the slide's notes. The notes
-show in the notes window. (autonomous)
+show in the notes window. (autonomous) Amended 2026-12-02; see Decision Log.
 
 - A block-level comment is one that starts a line with at most three spaces of indent, outside a fence, by the rule
   UTERM-025's slide splitter already applies. An inline comment inside a paragraph is never notes.
 - The tag is `notes:`, matched without regard to case, after any whitespace that follows `<!--`. Several tagged comments
   on one slide join in order, with a blank line between them.
 - Untagged comments stay hidden everywhere, as today.
-- The notes comment is sent to the slide as an empty comment, so the slide's block structure does not change. The notes
-  count against the notes pane's own size cap, not the slide's.
+- The notes comment is sent to the slide as a fixed placeholder comment, `<!--um-notes-->`, so the slide's block
+  structure does not change. The slide layout drops that placeholder and nothing else, so an author's own empty comment
+  keeps the block break it has in the document view. The notes count against the notes pane's own size cap, not the
+  slide's.
 
 Rationale: a comment renders as nothing in the slide view and the document view today, so a deck with no marker reads
 the same, as UTERM-025's risk "Users copy the example's deck format" requires. A fenced `notes` block or a `Notes:`
@@ -366,9 +406,9 @@ None.
 
 ### M1: Pane zoom
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-01; see Decision Log.
 
 - A pane fills its window and returns, and the other panes keep their state
 - Zoom sends a hidden pane no lifecycle event. Its applet keeps running, and a playing video or audio carries on while
@@ -385,8 +425,6 @@ Amended 2026-11-27; see Decision Log.
   focus
 - In a window that is not key, a controller zoom applies even while another pane holds the focus mark, and the mark
   moves to the zoomed pane
-- Zoom Slide pressed in the notes window zooms the slide in the projector window while the terminal there holds the
-  focus mark. The mark moves to the slide, and returning with Cmd-` puts the keyboard in the slide
 - A controller zoom that lands while a sheet is up on its window applies. The sheet's answer still acts on the pane it
   asked about, and after the sheet closes the keyboard lands in the zoomed pane
 - `list-windows` reports the zoomed pane and who made the zoom: the user, this run, or another controller, unnamed. A
@@ -402,15 +440,36 @@ Amended 2026-11-27; see Decision Log.
 - A split, and a focus move to a hidden pane, each end zoom
 - A relaunch restores a window that was zoomed with every pane shown
 
+**As built:**
+
+- Zoom hides the other pane views in place and lays out the selected pane over the pane area. The status bar says
+  Other panes hidden. A split, an insertion, a layout that creates panes, a focus move to a hidden pane, or closing or
+  replacing the zoomed pane ends zoom. The persisted tree holds no zoom state.
+- The View menu's Zoom Pane command accepts an App Shortcuts remap. Controller zoom requires an approved script file
+  with `:pane-zoom` and a remote-controlled member. Its ScriptWire version 0 calls return named outcomes, and
+  `list-windows` includes the zoom record for connected callers.
+- The non-key-window fixture verifies the focus mark, preserved views, geometry, and distinct refusal outcomes. The
+  focused UI test verifies the remap, hidden-pane indication, and restored layout. The real presenter and notes-window
+  focus check is in M2.
+- A raw-peer test at the call boundary pins who is refused and who is asked for all three screen powers, and the words
+  of each approval. A window test pins which zoom ends in which case and who made it. A run that disconnected its own
+  pane still owns the group, so it can end a zoom on a member it owns. The package fixtures cannot make a window key.
+- Two focused UI tests run a script's zoom and then type into the zoomed pane. In one the zoom lands as the user answers
+  the script's review, so the main window takes the keyboard back when it becomes key. In the other the main window is
+  key and a text viewer holds the keyboard, and the zoomed terminal takes it.
+- The hand checks are playback continuity and keyboard focus after answering a real sheet. M5 holds them.
+
 ### M2: Presenter view
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-20; see Decision Log.
+Amended 2026-12-02; see Decision Log.
 
 - The presenter shows its slide on one display and the speaker notes in a second window on the other
 - The presenter declares a Zoom Slide command, in the palette and on a key, live in the slide pane and the notes pane.
   It toggles the slide's zoom, whoever made it. Nothing zooms until the user invokes it, and a step never zooms
+- Zoom Slide pressed in the notes window zooms the slide in the projector window while the terminal there holds the
+  focus mark. The mark moves to the slide, and returning with Cmd-` puts the keyboard in the slide
 - When the user has zoomed another pane in the projector window, Zoom Slide gets the already-zoomed reply, and the
   presenter says that Zoom Pane in the zoomed pane ends it
 - Run from a window on the laptop's built-in display with one projector attached, the presenter moves the window to the
@@ -420,6 +479,8 @@ Amended 2026-11-20; see Decision Log.
 - With three or more displays, no notes window opens, and the presenter says why
 - Revoke from a badge in the notes window ends the run in both windows
 - A second `open-window` from one run is refused
+- A layout that does not fit the room the new window opens with is refused, as a layout into an existing window is, and
+  the run keeps its one window
 - `list-panes` takes the opened window's reference
 - An exec driver cannot use `open-window`, and its events carry no `:window`
 - A declared file that names both new kinds runs, while a `controller.json` that names either is refused, and its
@@ -441,9 +502,10 @@ Amended 2026-11-20; see Decision Log.
 - Closing the notes window leaves the presenter stepping in the source window, and the run cannot open another window
 - Closing the source window clears ownership in the notes window
 - `uniterm/list-windows` returns only the source window, first and with its existing fields unchanged beside the zoom
-  report, then the one window the
-  run opened. The opened window's record carries its reference, its title, and the opened mark, with no `:pane` or
-  `:control`
+  report, then the one window the run opened. The opened window's record carries its reference and the opened mark,
+  with no `:pane` or `:control`. It carries a title and a zoom report only while the caller's own pane is
+  remote-controlled, as the source window's record does. A disconnected caller sees its binding and nothing more, so it
+  gets no title and no zoom for either window
 - The notes window opens as a window the user opens does: it becomes key, and its notes pane takes focus
 - `place-window` and `open-window` reply with a distinct outcome for full screen, shared Spaces, mirrored displays, one
   display, and no audience display
@@ -461,22 +523,134 @@ Amended 2026-11-20; see Decision Log.
 - An inline comment tagged `notes:` inside a paragraph is not notes
 - A deck that has comments but no tagged ones starts, and the start message says how to tag notes
 
+**As built:**
+
+- File declarations grant `:window-open` and `:window-placement` independently. ScriptWire 0 answers with an
+  `:outcome` string and, on a successful open, the window and pane identities. A connection can publish one fresh,
+  source-less group on the primary display. A display refusal leaves the one-window allowance available. Closing
+  notes leaves the source active and uses up the run's one window. Closing the source releases the notes grant. Each
+  window saves its own group. A relaunch restores each group with no owner, and the notes group holds no source. A
+  package test round-trips both through the layout file. Every command event carries the window identity beside the
+  pane identity, and the host takes it as a required argument, so no caller can leave it out. The exec driver wire does
+  not change.
+- The new window opens at a fixed size. The window layer checks the layout against the pane area that size gives, before
+  the window registers. A layout that does not fit is refused as "the layout does not fit in the window", and the run
+  keeps its one window.
+- The presenter validates notes and slide sizes before opening panes, keeps notes text off the slide, and uses Z or
+  the palette for Zoom Slide. A tagged note becomes the fixed comment `<!--um-notes-->` in slide text. The slide layout
+  drops that comment and nothing else, so it adds no paragraph or list break. An author's own empty comment keeps the
+  break it has in the document view. The earlier `<!---->` form never reached main, so no released script or saved
+  session carries it.
+- Package fixtures exercise source and notes reach, one-window use, close behavior, and display selection. A debug
+  build reads `UNITERM_PRESENTER_DISPLAYS=one`, which gives the window layer one synthetic display, so the focused app
+  tests do not depend on the host's displays. They verify Zoom Slide from the palette and from its key, stepping, and
+  Stop. The physical display arrangement, native full-screen completion, mirroring, shared Spaces, and returning with
+  Command-Grave after Zoom Slide from the notes window remain hand checks. M5 holds them.
+
 ### M3: Live-move spike
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A live terminal surface and a live text viewer web view each move to a new window and keep rendering, input, and
   focus. The result, including any failure that rules the move out, is recorded in the As built block
 
+**As built:**
+
+- The same Ghostty view moved between two AppKit windows. The destination installed it as first responder and sent
+  keys through the window. The original running child read the keys and changed its frame from red to blue.
+- The Markdown web view kept its rendered page across the move. The destination installed that view as first
+  responder, and Return opened the page's focused disclosure. The page did not reload or render a new document.
+- Both moves used real windows kept off screen. The destination must set its first responder explicitly. Bringing
+  the destination to the front and transferring the applet's host and window-scoped bindings belong to Pop Out Pane.
+
 ### M4: Pop Out Pane
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-02; see Decision Log.
 
 - The user's Pop Out Pane moves the focused pane, live, into a window of its own, and a shell running in it keeps
   running
 - No controller can request a Pop Out
 - The new window becomes key with the moved pane focused, and a popped-out member leaves its group
 - A popped-out window whose shell ends closes like any window
+- The moved pane keeps its node ID, and every controller acting from it, its launch grants, its driver's run, its
+  pending questions, and its control mode end
+- Each open form in a moved Questions pane ends with nothing submitted, and the asker hears that it ended. The old
+  window's next form opens a Questions pane of its own
+- A connection that acted from the moved pane is refused on its next call, whatever order the host hears the move's
+  steps in, and a connection made afterwards acts from the pane in the new window, disconnected
+- A zoom on the moved pane ends with the move, whoever made it, and `list-windows` then reports no zoom
+- A presenter whose slide pane pops out ends with one message and posts no error on each later step. One whose notes
+  pane pops out says so once, and the slides keep stepping. One whose own terminal pops out is revoked and ends
+- A file a script sent to the moved pane stays until the pane closes
+- Each running session's root reports its end in the old window and its start in the new one, oldest first
+- A move records no closed-pane entry, so Reopen Closed Pane never restores the moved pane, and the new window carries
+  the applet's closed-tab stamps
+- Popping out a window's only pane moves it and closes the emptied window without closing the pane
+- Pop Out Pane has no default key and is remappable
+- The user pops a rendered Markdown viewer out through the menu and sees its page, scroll position, and keyboard focus
+  intact
+
+**As built:**
+
+- Pop Out Pane is a View menu command with no default key, and the user can remap it. Only the user's command reaches
+  it. A command a script or a driver sends goes to the applet's own command schema, which names none of the window
+  commands. A test sends the ID and the short name of every registered window command through the dispatch that remote
+  callers and drivers share, and each is refused as a command the applet does not have. The wire call table test lists
+  every script call by name, so a call added to reach a window command changes a line a reviewer sees. It pins the set
+  of calls and does not forbid a new one.
+- A moved pane arrives with its node ID, applet, tabs, and running sessions, as "Pop Out Pane after the spike" records.
+  The reasons are in the M4 entries of the Decision Log. The new window's IDs start at the pane's. The controllers
+  acting from the pane are revoked, and its launch grants, its driver's run, its pending requests, and its control mode
+  end. A declared exec driver moves and waits idle for Run.
+- A connection's binding names the pane it was made in, so the host refuses a connection whose session root now runs in
+  another pane or window. The window layer revokes the controllers first, and the host holds without that order. A probe
+  on the host alone showed the reverse order let the old connection act in the new window. A host test pins the reverse
+  order. A test with a real host and real windows pins the order the window layer takes, and shows a new connection
+  acting from the new window.
+- A moved Questions header says its asking pane is no longer in the window, in both directions, and does not say a pane
+  closed.
+- Presenter tests drive the slide pane, the notes pane, and the source terminal each moving out against a fake host. A
+  package test shows that popping out a zoomed pane ends the zoom, whether the user or a controller made it.
+- Each session root reports its end in the old window and its start in the new one, with the same generation, oldest
+  first. A package test pins the order across sessions that start and end out of order.
+- A moved Questions pane keeps its tabs and ends its open forms. The script host follows a moved pane, so a file a
+  script sent to it stays until the pane closes. The run's first pass left the forms open and let the next script
+  request remove the file. Review found both, and the Decision Log records the change.
+- The pane leaves its group. The old window ends zoom when the moved pane was zoomed. The old window records no close,
+  and the new window's close stamps start above the applet's own.
+- The new window shows as key and focuses its moved pane through the applet's focus call. A package test cannot make a
+  window key, so the UI test proves it by typing into the moved shell. The UI tests also prove that the shell keeps its
+  variable and its pane number, that the first window keeps its other pane, and that `exit` closes the new window. They
+  drive a terminal pane, so the rendered Markdown viewer stays the user's check above. M3 proved it only at the view
+  level. M5 holds that check.
+
+### M5: Hands-on checks
+
+**Status:** NOT STARTED
+
+Checks that only a person with the right hardware or a real window can judge. The package fixtures and the focused app
+tests cannot show them.
+
+- A video or audio playing in a pane that Zoom Pane hides keeps playing without a gap the user hears or sees, and the
+  zoom's return leaves it where it was
+- A controller zoom that lands while a real sheet is up on its window applies, and after the user answers the sheet the
+  keyboard is in the zoomed pane
+- On a laptop with one projector attached, the presenter moves its window to the projector and opens the notes window on
+  the laptop
+- On a Mac with a desk monitor as the primary display and a projector, and no built-in display in use, the notes open on
+  the desk monitor
+- With three or more displays, no notes window opens, and the presenter says why
+- With mirrored displays or one display, the notes window does not open, the presenter says why, and the slides work
+- With "Displays have separate Spaces" on, the source window finishes its native full screen on the projector before the
+  notes window opens, and the notes window shows on the other display
+- With "Displays have separate Spaces" off, the source window fills the projector without full screen, and the notes
+  window stays visible
+- Zoom Slide pressed in the notes window zooms the slide in the projector window, and Cmd-` then puts the keyboard in
+  the slide
+- The user pops a rendered Markdown viewer out through the menu and sees its page, scroll position, and keyboard focus
+  intact
 
 ## Decision Log
 
@@ -681,6 +855,120 @@ Amended 2026-11-20; see Decision Log.
   cannot tell builds apart at 0. The text now says the kinds are named by kind alone, and that an older program is
   refused by name at its first changed message. "Pane zoom" said the kind is "named by kind alone and at edition 0". It
   now says named by kind alone, as "Names and version skew" does.
+- 2026-12-01 (run best guess): M1. Zoom commands reply with an `:outcome` string, so the presenter can distinguish
+  `already-zoomed` from `not-a-member` without parsing an error message. A zoom reply and the window list use the same
+  `:zoom` record with the pane identity and an origin of `user`, `this-run`, or `another-controller`.
+- 2026-12-01 (run best guess): M1. The non-key-window focus contract is verified with a window fixture in M1. Move the
+  projector-and-notes Zoom Slide check to M2, where the notes window and the Zoom Slide command are introduced.
+- 2026-12-01 (run best guess): M2. Presentation calls answer with named `:outcome` strings, following M1. Zoom Slide
+  uses Z, a free plain key in the viewer. Refused placement leaves the existing single-window presentation usable.
+- 2026-12-01 (run best guess): M4. Settled "Pop Out Pane after the spike", since the spike in M3 recorded its result.
+  The decision said before: "defer how a moved pane keeps its bindings, what undo means after a move, and how close
+  stamps work across windows until the spike reports." Its `**Revisit:**` line is removed, and the original question is
+  kept above the new decision. The run settled these items.
+  - Bindings. The node ID stays. ADR-02's P4 holds, and the old window retires the ID per P3. No ADR change is needed,
+    and the reading that node IDs are scoped to a window is an ADR candidate, recorded below. Every authority that names
+    the old window and pane ends and none is re-keyed: the controllers acting from the pane are revoked, which covers a
+    grant whose source window is the old one, and its launch grants, its driver's run, its pending requests, and its
+    control mode end. The pane arrives disconnected, as a reopened pane does. A session root is the one binding
+    re-keyed. A running shell would otherwise have no root for a script to bind to, and a root grants nothing by itself.
+  - Groups. The popped pane leaves its group by leaving the old tree, and the new window's tree holds no group. The
+    group keeps its other members.
+  - Undo. A move is not a close. The old window records no closed-pane entry, so Reopen Closed Pane never restores the
+    pane.
+  - Close stamps. The new window carries the applet's own closed-tab stamps, and issues its next stamp above them.
+  - Exec declaration. A declared driver moves with the pane and waits idle for Run, as it does when a closed pane
+    reopens. Its run ends with the old window's authority. The proposal and the plan did not name this. It is a best
+    guess.
+  - The only pane of a window moves, and the emptied window closes. The moved applet is not closed with it.
+  - Pop Out Pane has no default key, and the user may remap it, per ADR-04.
+- 2026-12-01 (run best guess): M4. Amended M4. It listed four checks. It gained eight more for the settled items above:
+  the pane's node ID and the authority that ends, the forms that end, the files a script sent, the roots' order, no
+  close record and the carried stamps, the only pane of a window, the missing default key, and the user's check of a
+  popped-out Markdown viewer. Its As built block records what review found.
+- 2026-12-02 (run best guess): M4. Amended "Pop Out Pane after the spike" after review. The text said before that a
+  session root is the one binding re-keyed, and it listed no form, held file, or root order. The run's first pass left a
+  moved Questions pane's open forms open and re-keyed only the session roots. Review found two faults. The old window
+  could no longer end those forms when their requester ended. The script host also removed a file the moved pane still
+  showed, since it keys held files by window and pane. The text now carries these items.
+  - Session order. The roots go to the new window oldest first, by start and then by process. The host keeps its roots
+    oldest first, and a grant binds to the newest, so the pane's newest session stays the one a grant binds to. The
+    controllers are revoked before the roots report, since the host finds a controller by the root it acts from.
+  - Forms. A form is a pending wait, so a move ends it as a pane close does, per ADR-11. The asker hears that the form
+    ended, and the form's tab stays. The old window drops the asker, so its next form opens a Questions pane of its
+    own. The other reading was to leave the forms open. The old window could not end them when their requester ended,
+    and the new window holds no asker for them.
+  - Held content. A file a script sent to the pane follows the pane to its new window. The script host removes a file
+    only when its pane closes, so without this the next request would have removed a file the pane still shows.
+- 2026-12-02: ADR candidate (cuts across the system): node IDs are scoped to a window. Declined: applies ADR-02 P3 and
+  P4 and ADR-14's Consequences. Per-window allocators predate this change.
+- 2026-12-02: ADR candidate (cuts across the system): a move of a pane carries no authority with it. Declined: applies
+  ADR-14 P2, which gives a run no pane or window by a later user move, P7's current targets, and P11's check at the
+  effect boundary. The entry first cited P3 and P10 too. P3 covers the user's widening of a run's targets. P10 covers
+  the reuse of an approval. Neither applies to a move.
+- 2026-12-02: ADR candidate (cuts across the system): the user's remap decides a command's key, so Pop Out Pane ships
+  with none. Declined: applies ADR-04.
+- 2026-12-02 (run best guess): M4. Amended "Pop Out Pane after the spike" and M4 with what happens to a zoom and to a
+  presenter when a pane pops out. The decision named neither, and the plan left both to the run. A moved Questions
+  header said the asking pane "closed", which was wrong since the pane only moved. The header said before "Each header
+  says the asking pane is gone". It now says the pane that asked is no longer in the window, in both directions.
+  - Zoom. A zoom on the moved pane ends with the move, whoever made it, since no other pane is left in the window to
+    hide. The behavior was right already. A package test now pins it for a user's zoom and a controller's zoom, and
+    `list-windows` then reports none.
+  - Slide pane. A presenter whose slide pane moves ends with one message. The presenter posted an error on every later
+    step, since the pane's old identity names nothing and each send failed as not found.
+  - Notes pane. A presenter whose notes pane moves posts one notice and keeps stepping. It dropped the notes with no
+    word before. The notice keeps the loss from being silent.
+  - Source terminal. The run is revoked, as built, and the presenter ends. No change.
+- 2026-12-02 (run best guess): M4. A binding names the pane it was made in. The decision said the controllers are
+  revoked before the roots report, and a test against a fake host showed it. A probe against the real host showed that
+  the reverse order let the old connection act in the new window, since the root and its generation hold again once the
+  new window records the root. The host now refuses a connection whose root is not recorded for the pane it bound in,
+  so no order of a move's steps lets the old connection act there. The window layer keeps its order. The revoke gives
+  the clean refusal, and the binding check is the net under it. M4 gained a check for it.
+- 2026-12-02 (run best guess): M4. Amended the claim in M4's As built that no script call, driver request, or controller
+  command names a window command. It said a test sends the name through the dispatch that remote callers and drivers
+  share, under the fixture's applet type and under another. That test sent four spellings of one name, and the second
+  type failed on its own mismatch, so it proved little. The claim now rests on what pins it: every registered window
+  command sent through that dispatch, and the wire call table test that lists each script call by name.
+- 2026-12-02 (run best guess): M2. Amended M2's check on `uniterm/list-windows`. It said "The opened window's record
+  carries its reference, its title, and the opened mark, with no `:pane` or `:control`". The record gave a disconnected
+  caller the opened window's title and zoom, though M1's rule is that such a caller sees only its binding. The record
+  now follows the same rule as the source window's. A disconnected caller gets no title and no zoom for either window.
+- 2026-12-02 (run best guess): ADR-14 P15 is read as a bound on targets for controller zoom and window placement. A
+  controller's zoom reaches one authorized member in the caller's window. A window holds one zoom, and the user ends it
+  with Zoom Pane, a split, a close, or a focus move. Placement reaches only the source window. P15 names a bound on
+  targets as one way to bound a power, so neither needs a rate or time budget. The ADR review in M1 raised the
+  repeatability of controller zoom, and the run paused on it. The user directed the run to continue. That direction is
+  the history of this entry. The reading is the run's own, and the user has not confirmed it.
+- 2026-12-02 (run best guess): M2. Amended "Speaker notes" and M2 with the form of a note in slide text. The text said
+  before that a tagged note becomes an empty comment, and the viewer omits that block token while laying out a slide.
+  The viewer then dropped every empty comment, an author's own included. In the document view an author's empty comment
+  splits two lists. In the slide it did not, so the two views disagreed. A note is now the fixed comment
+  `<!--um-notes-->`, and the slide layout drops only that. The other reading kept the empty comment and made the author
+  avoid writing one. That makes a valid deck render differently by view, and the author has no way to know.
+- 2026-12-02 (run best guess): M2. Amended "A second window" and M2 with a fit check. The text named none, and the
+  window opened at a fixed size whatever the layout held. A layout that needs more than that size opened a window whose
+  panes were squeezed below the minimum every layout keeps. The window layer now checks the layout against the pane area
+  the window opens with, before the window registers, and refuses with the reply a layout into an existing window gets.
+  The run keeps its one window. The other reading sized the window to the layout. That adds a window-size decision the
+  proposal does not make, and a layout could ask for a window larger than the display.
+- 2026-12-02 (run best guess): M2. A debug build reads `UNITERM_PRESENTER_DISPLAYS=one` and runs on one synthetic
+  display. The two presenter app tests ran against the host's real displays. With a second display attached, the
+  presenter moved the window and entered full screen, and the tests then depended on where it landed. The variable
+  follows `UNITERM_TEST_APPLETS`, which a debug build also reads. It is not a user-facing setting, and a release build
+  ignores it. The other reading changed the example under test to skip placement. That tests a different script.
+- 2026-12-02 (run best guess): M5. Added M5 for the checks that only a person with the right hardware or a real window
+  can judge. M1, M2, and M4 each left some in their As built blocks or as checks, and the proposal listed them nowhere
+  a reader could track. M1, M2, and M4 stay DONE with their checks as written, and M5 records the person's run. The
+  other reading reopens the three milestones as IN PROGRESS until the person has run them. That blocks work the code
+  and the package tests already settle on a check no run can do, and the queue decides whether M5 is scheduled.
+- 2026-12-02 (run best guess): M1. A run that disconnected its own pane still owns the group, so it can end a zoom on a
+  member it owns. M1 says a disconnected caller gets no zoom report and that a run that owns the zoomed pane can end
+  any zoom on it. It does not say whether a disconnect takes the ownership away. A disconnect only ends the pane's
+  control mode. The group's owner is released when the owner's authority ends, as with Revoke or the connection closing.
+  The other reading refuses the unzoom after a disconnect. That leaves the audience a hidden pane that only the user's
+  Zoom Pane can end, with no rule in the proposal that asks for it.
 
 ## References
 

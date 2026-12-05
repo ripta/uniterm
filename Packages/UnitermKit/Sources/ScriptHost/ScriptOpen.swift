@@ -135,8 +135,7 @@ extension ScriptHost {
   /// The terminal session the connection acts in, while its binding and the ancestry behind it
   /// still hold. Nil means the command is outside any session the app knows.
   private func openSession(of connection: ScriptConnection) -> OpenSessionGrant? {
-    guard let binding = connection.binding, connection.validateBinding(registry: sessionRoots)
-    else { return nil }
+    guard let binding = connection.binding, bindingHolds(connection) else { return nil }
 
     let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
 

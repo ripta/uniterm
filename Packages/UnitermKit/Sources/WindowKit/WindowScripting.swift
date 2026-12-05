@@ -52,6 +52,11 @@ public final class WindowScripting: ScriptWindowAPI {
   private let sheetSleeper: FileOpenCommands.SheetSleeper
   private let appIsActive: @MainActor () -> Bool
 
+  private var preparingPresenterWindows: Set<UInt64> = []
+  private var placingPresenterWindows: Set<UInt64> = []
+  var togglePresenterFullScreen: @MainActor (NSWindow, Bool) async throws -> Void =
+    PresenterFullScreen.toggle
+
   /// The connections whose first pane is opening now. The open waits for a sheet to leave, and a
   /// second first open from the same program must not land in another window meanwhile.
   private var firstOpens: Set<UInt64> = []
@@ -201,15 +206,18 @@ public final class WindowScripting: ScriptWindowAPI {
     controller.paneArea.applet(for: pane)?.publishedTabs.all.first?.id
   }
 
-  /// The caller's own window, and nothing about any other. A caller whose pane is disconnected
-  /// learns only its binding: the window, the pane, and the pane's control.
+  /// The caller's source window, followed by any window the live run opened. A disconnected
+  /// caller sees only its binding. Its source record carries only the window, pane, and control,
+  /// and its opened record carries only the window and the opened mark, with no title or zoom.
   public func listWindows(caller: ScriptCaller) throws -> ScriptValue {
     let controller = try window(of: caller)
 
     guard let ownPane = caller.pane else {
       try requireSomeAuthority(caller, in: controller)
 
-      return .array([.record(["window-id": .string(identities.window(controller.scriptWindowID))])])
+      var fields = ["window-id": ScriptValue.string(identities.window(controller.scriptWindowID))]
+      fields["zoom"] = zoomReport(in: controller, for: caller)
+      return .array([.record(fields)])
     }
 
     let access = controller.control(of: ownPane).access
@@ -221,9 +229,244 @@ public final class WindowScripting: ScriptWindowAPI {
     if access == .remoteControlled {
       fields["title"] = .string(Self.reported(controller.window?.title ?? ""))
       fields["key"] = .bool(controller.window?.isKeyWindow == true)
+      fields["zoom"] = zoomReport(in: controller, for: caller)
     }
 
-    return .array([.record(fields)])
+    var records: [ScriptValue] = [.record(fields)]
+
+    if let record = windows.presenterWindows[caller.connection],
+      let opened = windows.controller(forScriptWindow: record.opened)
+    {
+      var openedFields: [String: ScriptValue] = [
+        "window-id": .string(identities.window(record.opened)),
+        "opened": .bool(true),
+      ]
+
+      if access == .remoteControlled {
+        openedFields["title"] = .string(Self.reported(opened.window?.title ?? ""))
+        openedFields["zoom"] = zoomReport(in: opened, for: caller)
+      }
+
+      records.append(.record(openedFields))
+    }
+
+    return .array(records)
+  }
+
+  public func openWindow(
+    layout: String, caller: ScriptCaller,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    let source = try window(of: caller)
+
+    guard !caller.isExternal else { throw Self.noSuchPlace }
+
+    guard windows.presenterWindows[caller.connection] == nil,
+      preparingPresenterWindows.insert(caller.connection).inserted
+    else { throw ScriptCallError.refused("This run can open one window.") }
+
+    defer { preparingPresenterWindows.remove(caller.connection) }
+
+    let initial = windows.presenterDisplays()
+
+    guard initial.audience != nil else { return .record(initial.reply) }
+
+    let request = try LayoutRequest.parse(
+      layout, window: source.scriptWindowID, declarations: source.appletTypes,
+      identities: identities)
+    let owner = owner(of: caller)
+    let tree: PaneTree
+
+    do {
+      tree = try PaneTree(opening: request.plan, for: owner)
+    } catch {
+      throw ScriptCallError.badArgument(String(describing: error))
+    }
+
+    for directory in request.panes.compactMap(\.directory) {
+      guard await Self.exists(directory, by: directoryExists) else {
+        throw ScriptCallError.badArgument("the directory \(directory) does not exist")
+      }
+    }
+
+    try stillAllowed()
+    guard try window(of: caller) === source else { throw Self.noSuchPlace }
+
+    if request.needsBrowserNavigation, !powers().contains(.browserNavigation) {
+      throw ScriptCallError.refused(LayoutRequest.navigationRefusal)
+    }
+
+    let settled = windows.presenterDisplays()
+
+    guard settled.audience != nil, let primary = settled.primary else {
+      return .record(settled.reply)
+    }
+
+    guard let factory = windows.programPanes?.makeApplet else { throw Self.noWindowToOpenIn }
+
+    var applets: [NodeID: any Applet] = [:]
+
+    do {
+      for (id, pane) in zip(tree.paneIDs, request.panes) {
+        let applet = try factory(pane.choice, pane.directory)
+        applets[id] = applet
+
+        guard
+          AppletTypeDeclaration.supportedControl(
+            forType: applet.typeID, in: source.appletTypes
+          ).contains(pane.combination), pane.exec == nil || applet is any AppletCommandHandling
+        else {
+          throw ScriptCallError.refused(
+            "a \(pane.kind) pane does not support \(pane.combination) control")
+        }
+      }
+
+      let prepared = PreparedWindowPanes(
+        tree: tree, applets: applets, requests: request.panes, owner: owner)
+      let controller = try windows.open(
+        presenter: prepared, on: primary, source: source.scriptWindowID)
+
+      var reply = settled.reply
+      reply["window-id"] = .string(identities.window(controller.scriptWindowID))
+      reply["panes"] = .array(
+        controller.paneIDs.map { ids(controller, pane: $0, tab: firstTab(of: $0, in: controller)) })
+      return .record(reply)
+    } catch {
+      for applet in applets.values { applet.close() }
+
+      if case PaneLayoutError.noRoom = error { throw MainWindowController.layoutFailure(error) }
+
+      throw error
+    }
+  }
+
+  public func placeWindow(
+    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    let source = try window(of: caller)
+    let id = source.scriptWindowID
+
+    guard !caller.isExternal, let window = source.window else { throw Self.noSuchPlace }
+
+    guard placingPresenterWindows.insert(id).inserted else {
+      throw ScriptCallError.busy("The source window is already moving.")
+    }
+
+    defer { placingPresenterWindows.remove(id) }
+
+    var displays = windows.presenterDisplays()
+
+    guard let target = displays.audience else { return .record(displays.reply) }
+
+    try stillAllowed()
+
+    if window.styleMask.contains(.fullScreen) {
+      if window.screen?.frame == target, displays.outcome == .fullScreen {
+        return .record(displays.reply)
+      }
+
+      do {
+        try await togglePresenterFullScreen(window, false)
+      } catch {
+        let reason = (error as? ScriptCallError)?.text ?? error.localizedDescription
+        throw ScriptCallError.failed(
+          "The window may have left full screen before placement stopped. \(reason)")
+      }
+
+      do {
+        try stillAllowed()
+
+        guard try self.window(of: caller) === source else { throw Self.noSuchPlace }
+      } catch let error as ScriptCallError {
+        throw ScriptCallError(
+          error.kind, "The window left full screen before placement stopped. \(error.text)")
+      }
+
+      displays = windows.presenterDisplays()
+    }
+
+    guard let audience = displays.audience else { return .record(displays.reply) }
+
+    if displays.outcome == .fullScreen {
+      let width = min(window.frame.width, audience.width)
+      let height = min(window.frame.height, audience.height)
+      window.setFrame(
+        NSRect(
+          x: audience.midX - width / 2, y: audience.midY - height / 2, width: width, height: height),
+        display: true)
+      do {
+        try await togglePresenterFullScreen(window, true)
+      } catch {
+        let reason = (error as? ScriptCallError)?.text ?? error.localizedDescription
+        throw ScriptCallError.failed(
+          "The source window moved, but full screen did not finish. \(reason)")
+      }
+    } else {
+      window.setFrame(audience, display: true)
+    }
+
+    return .record(displays.reply)
+  }
+
+  /// What a caller may know of a window's zoom: the zoomed pane's identity, and who made the zoom.
+  ///
+  /// The origin is `user` for a zoom with no owner, `this-run` when the caller's own connection
+  /// made it, and `another-controller` otherwise. It never names the other controller, so a run
+  /// learns only whether the zoom is its own. Both `list-windows` and the zoom calls report through
+  /// here, so they cannot disagree. A window that is not zoomed has no report.
+  private func zoomReport(in controller: MainWindowController, for caller: ScriptCaller)
+    -> ScriptValue?
+  {
+    guard let zoom = controller.paneArea.zoom else { return nil }
+
+    let origin: String
+    if let owner = zoom.owner {
+      origin = owner == self.owner(of: caller) ? "this-run" : "another-controller"
+    } else {
+      origin = "user"
+    }
+
+    var fields = idFields(controller, pane: zoom.pane)
+    fields["origin"] = .string(origin)
+    return .record(fields)
+  }
+
+  public func setPaneZoom(
+    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller
+  ) throws -> ScriptValue {
+    _ = try window(of: caller)
+
+    guard case .place(let identity) = target,
+      case .pane(let window, let pane)? = identities.place(of: identity),
+      let controller = reachableWindow(window, for: caller),
+      window != caller.window || pane != caller.pane,
+      controller.control(of: pane).access == .remoteControlled,
+      owns(pane, caller, in: controller)
+    else {
+      return .record(["outcome": .string("not-a-member")])
+    }
+
+    if zoom {
+      if let report = zoomReport(in: controller, for: caller) {
+        return .record(["outcome": .string("already-zoomed"), "zoom": report])
+      }
+
+      controller.paneArea.beginZoom(
+        pane, owner: owner(of: caller),
+        keyboard: controller.window?.isKeyWindow == true
+          && controller.window?.attachedSheet == nil && !controller.isPaletteVisible)
+      return .record([
+        "outcome": .string("zoomed"), "zoom": zoomReport(in: controller, for: caller) ?? .null,
+      ])
+    }
+
+    guard controller.paneArea.zoom?.pane == pane else {
+      return .record(["outcome": .string("not-zoomed")])
+    }
+
+    controller.paneArea.endZoom()
+    return .record(["outcome": .string("unzoomed")])
   }
 
   public func listPanes(
@@ -233,8 +476,8 @@ public final class WindowScripting: ScriptWindowAPI {
   {
     if caller.window == nil { throw ScriptCallError.openAPaneFirst }
 
-    guard case .window(let id)? = identities.place(of: window), id == caller.window,
-      let controller = windows.controller(forScriptWindow: id)
+    guard case .window(let id)? = identities.place(of: window),
+      let controller = reachableWindow(id, for: caller)
     else { return .null }
 
     try requireSomeAuthority(caller, in: controller)
@@ -303,9 +546,13 @@ public final class WindowScripting: ScriptWindowAPI {
   /// panes it may address.
   private func finder(for caller: ScriptCaller, in controller: MainWindowController) -> PlaceFinder
   {
-    PlaceFinder(
-      grant: Self.grant(of: caller), owner: owner(of: caller), sourcePane: caller.pane,
-      sourceTab: captureCaller(for: caller).sourceTab, drivesAllTabsOfSourcePane: false,
+    let source = caller.window == controller.scriptWindowID
+
+    return PlaceFinder(
+      grant: Self.grant(of: caller), owner: owner(of: caller),
+      sourcePane: source ? caller.pane : nil,
+      sourceTab: source ? captureCaller(for: caller).sourceTab : nil,
+      drivesAllTabsOfSourcePane: false,
       mayAddress: { [self] in isAuthorized($0, for: caller, in: controller) })
   }
 
@@ -974,11 +1221,10 @@ public final class WindowScripting: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
-    let controller = try window(of: caller)
+    let (controller, anchor, _, _) = try resolve(target, for: caller, needing: .pane)
     let request = try LayoutRequest.parse(
       layout, window: controller.scriptWindowID, declarations: controller.appletTypes,
       identities: identities)
-    let (_, anchor, _, _) = try resolve(target, for: caller, needing: .pane)
 
     let panes = try await controller.requestLayout(
       request, anchor: anchor, owner: GroupOwner(connection: caller.connection),
@@ -994,7 +1240,8 @@ public final class WindowScripting: ScriptWindowAPI {
         guard now === controller, nowAnchor == anchor else { throw Self.noSuchPlace }
 
         try controller.checkPlacedPanes(of: request) { pane in
-          pane == caller.pane || owns(pane, caller, in: controller)
+          (controller.scriptWindowID == caller.window && pane == caller.pane)
+            || owns(pane, caller, in: controller)
         }
       },
       directoryExists: directoryExists)
@@ -1160,7 +1407,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .capture:
       return .paneCapture
 
-    case .requestLayout(_, let layout):
+    case .requestLayout(_, let layout), .openWindow(let layout):
       guard let controller = try? window(of: caller),
         let request = try? LayoutRequest.parse(
           layout, window: controller.scriptWindowID, declarations: controller.appletTypes,
@@ -1290,9 +1537,22 @@ public final class WindowScripting: ScriptWindowAPI {
     }
   }
 
+  /// An opened window belongs only to the still-bound connection that opened it.
+  private func reachableWindow(_ id: UInt64, for caller: ScriptCaller) -> MainWindowController? {
+    guard let source = try? window(of: caller) else { return nil }
+
+    if id == source.scriptWindowID { return source }
+
+    guard let opened = windows.presenterWindows[caller.connection],
+      opened.source == source.scriptWindowID, id == opened.opened
+    else { return nil }
+
+    return windows.controller(forScriptWindow: id)
+  }
+
   /// True when the caller's own pane is remote-controlled. An external program has no own pane.
   private func sourceEnabled(_ caller: ScriptCaller, in controller: MainWindowController) -> Bool {
-    guard let pane = caller.pane else { return false }
+    guard caller.window == controller.scriptWindowID, let pane = caller.pane else { return false }
 
     return controller.control(of: pane).access == .remoteControlled
   }
@@ -1311,7 +1571,8 @@ public final class WindowScripting: ScriptWindowAPI {
     _ pane: NodeID, for caller: ScriptCaller, in controller: MainWindowController
   ) -> Bool {
     controller.connectionMayAddress(
-      pane, from: caller.pane, as: GroupOwner(connection: caller.connection))
+      pane, from: caller.window == controller.scriptWindowID ? caller.pane : nil,
+      as: GroupOwner(connection: caller.connection))
   }
 
   /// A caller whose pane is disconnected keeps the groups it already owns. With none, it may do
@@ -1371,7 +1632,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
       switch place {
       case .window(let window):
-        guard window == caller.window else { throw Self.noSuchPlace }
+        guard reachableWindow(window, for: caller) != nil else { throw Self.noSuchPlace }
 
         let wanted = need == .pane ? "a pane" : "a tab"
 
@@ -1379,12 +1640,12 @@ public final class WindowScripting: ScriptWindowAPI {
           "The identity names a window, and this call takes \(wanted).")
 
       case .pane(let window, let pane):
-        guard window == caller.window else { throw Self.noSuchPlace }
+        guard let controller = reachableWindow(window, for: caller) else { throw Self.noSuchPlace }
 
         return try reach(pane, tab: nil, in: controller, for: caller, needing: need)
 
       case .tab(let window, let pane, let tab):
-        guard window == caller.window else { throw Self.noSuchPlace }
+        guard let controller = reachableWindow(window, for: caller) else { throw Self.noSuchPlace }
 
         let reached = try reach(pane, tab: tab, in: controller, for: caller, needing: need)
 
@@ -1406,7 +1667,9 @@ public final class WindowScripting: ScriptWindowAPI {
     guard isAuthorized(pane, for: caller, in: controller) else {
       try requireSomeAuthority(caller, in: controller)
 
-      if controller.contains(pane: pane), pane == caller.pane || owns(pane, caller, in: controller)
+      if controller.contains(pane: pane),
+        (caller.window == controller.scriptWindowID && pane == caller.pane)
+          || owns(pane, caller, in: controller)
       {
         throw ScriptCallError.refused(
           "The pane is disconnected. The user must enable remote control on it.")

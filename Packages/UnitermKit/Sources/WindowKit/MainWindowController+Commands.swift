@@ -98,6 +98,32 @@ extension MainWindowController {
     }
   }
 
+  var canTogglePaneZoom: Bool {
+    paneArea.zoom != nil || paneArea.paneCount > 1
+  }
+
+  func togglePaneZoom() {
+    guard canTogglePaneZoom else { return }
+
+    if paneArea.zoom != nil {
+      paneArea.endZoom()
+    } else {
+      paneArea.beginZoom(paneArea.focusedPane)
+    }
+  }
+
+  func restoreZoomKeyboardFocus() {
+    guard paneArea.needsZoomKeyboardFocus, let zoom = paneArea.zoom, window?.isKeyWindow == true,
+      window?.attachedSheet == nil, !isPaletteVisible
+    else { return }
+
+    paneArea.focus(zoom.pane)
+  }
+
+  public func windowDidEndSheet(_ notification: Notification) {
+    restoreZoomKeyboardFocus()
+  }
+
   func toggleHistory() {
     setHistoryVisible(!historyVisible)
   }

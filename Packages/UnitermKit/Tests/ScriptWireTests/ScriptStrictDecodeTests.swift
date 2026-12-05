@@ -15,6 +15,10 @@ final class ScriptStrictDecodeTests: XCTestCase {
     return (type, Data(frame.dropFirst(FrameHeader.size).prefix(length)))
   }
 
+  /// A call tag far above every live one. A new call takes the next tag in line, so this one stays
+  /// unknown, and a test that expects its refusal does not go stale when a call is added.
+  private static let unknownCallTag: UInt16 = 999
+
   private func text(_ error: any Error, file: StaticString = #filePath, line: UInt = #line)
     -> String
   {
@@ -212,19 +216,19 @@ final class ScriptStrictDecodeTests: XCTestCase {
   func testAnUnknownCallTagIsRefusedByName() {
     var unknown = ByteWriter()
     unknown.put(UInt32(1))
-    unknown.put(UInt16(999))
+    unknown.put(Self.unknownCallTag)
 
     XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: unknown.bytes)) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 999"), said)
+      XCTAssertTrue(said.contains("tag \(Self.unknownCallTag)"), said)
       self.assertAdvises(said)
     }
   }
 
   /// Catches a read of command events that reads as another call, takes a reused tag, or is read
   /// loosely. The read has its own call tag, 19. A build that predates it refuses that tag by name
-  /// and says to update uniterm, which the next unused tag stands in for here. A cursor flag other
+  /// and says to update uniterm, which a tag no call takes stands in for here. A cursor flag other
   /// than 0 or 1, a cursor under a flag of 0, a wait past the bound, and bytes after the fields are
   /// each refused before any effect.
   func testTheCommandEventReadHasItsOwnTagAndIsReadStrictly() throws {
@@ -268,14 +272,14 @@ final class ScriptStrictDecodeTests: XCTestCase {
           var unused = ByteWriter()
 
           unused.put(UInt32(1))
-          unused.put(UInt16(20))
+          unused.put(Self.unknownCallTag)
 
           return unused.bytes
         }())
     ) {
       let said = self.text($0)
 
-      XCTAssertTrue(said.contains("tag 20"), said)
+      XCTAssertTrue(said.contains("tag \(Self.unknownCallTag)"), said)
       self.assertAdvises(said)
     }
   }

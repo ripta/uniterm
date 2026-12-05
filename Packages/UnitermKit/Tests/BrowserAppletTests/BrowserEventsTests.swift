@@ -643,8 +643,13 @@ final class BrowserEventsTests: XCTestCase {
 
   /// Catches a page that makes a thousand iframes pushing a reply past the reply cap, or holding
   /// the main thread. Every reply stays inside one script reply's body, the count of dropped events
-  /// is reported, and the longest gap between main-thread turns stays small. The page's own work
-  /// runs in its content process, so the gap measures what uniterm does with the reports.
+  /// is reported, and the main thread is never held. The page's own work runs in its content
+  /// process, so the main thread's own time measures what uniterm does with the reports.
+  ///
+  /// A turn held for a second fails in two ways: the main thread ran for a second in it, or it was
+  /// blocked on a wait for a second. A thread that was ready to run and not scheduled fails
+  /// neither, since that time measures the runner. CI's runners have held a ready main thread for
+  /// three seconds while it ran for a third of one.
   func testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread() async throws {
     let harness = try await make()
     defer { harness.stop() }
@@ -654,25 +659,25 @@ final class BrowserEventsTests: XCTestCase {
     await harness.host.until("the page loads") { opened.pageTitle == "A" && !opened.isLoading }
 
     let start = cursor(try fields(send(harness, "next-events", on: reference)))
-    var longestGap = Duration.zero
-    var longestGapRan = Duration.zero
-    var longestGapSpan = ContinuousClock.now...ContinuousClock.now
+    let bound = Duration.seconds(1)
+    var longestRan = Duration.zero
+    var longGaps: [(span: ClosedRange<ContinuousClock.Instant>, ran: Duration)] = []
     var last = ContinuousClock.now
     var lastRan = Self.mainThreadRan()
     let ticking = Flag()
     let sampler = ThreadStateSampler(thread: pthread_mach_thread_np(pthread_self()))
 
-    // CI has seen gaps of seconds on loaded runners. The main thread's own CPU time over the
-    // longest gap tells a thread that was busy, near the whole gap, from one that was not running.
+    // Each turn's gap records the main thread's own CPU time in it. A gap as long as the bound is
+    // kept, so the sampler can say how much of it the thread spent waiting.
     let ticker = Task { @MainActor in
       while ticking.on {
         let now = ContinuousClock.now
         let ran = Self.mainThreadRan()
 
-        if now - last > longestGap {
-          longestGap = now - last
-          longestGapRan = ran - lastRan
-          longestGapSpan = last...now
+        longestRan = max(longestRan, ran - lastRan)
+
+        if now - last >= bound {
+          longGaps.append((last...now, ran - lastRan))
         }
 
         last = now
@@ -724,15 +729,24 @@ final class BrowserEventsTests: XCTestCase {
     await ticker.value
     sampler.stop()
 
-    let states = sampler.states(in: longestGapSpan)
-
     XCTAssertLessThanOrEqual(largest, 63 * 1024, "a reply passed the script reply cap")
     XCTAssertGreaterThan(dropped, 0, "a full buffer drops its oldest and counts them")
-    XCTAssertLessThan(
-      longestGap, .seconds(1),
-      "the main thread was held for \(longestGap), and ran for \(longestGapRan) of it. "
-        + "Of \(states.runnable + states.waiting) samples in the gap, \(states.runnable) found it "
-        + "runnable and \(states.waiting) found it waiting")
+    XCTAssertLessThan(longestRan, bound, "the main thread ran for \(longestRan) in one turn")
+
+    for gap in longGaps {
+      let held = gap.span.upperBound - gap.span.lowerBound
+      let states = sampler.states(in: gap.span)
+      let samples = states.runnable + states.waiting
+
+      // With no sample in the gap, nothing shows the thread was ready, so the whole gap counts.
+      let waited = samples == 0 ? held : held * (Double(states.waiting) / Double(samples))
+
+      XCTAssertLessThan(
+        waited, bound,
+        "the main thread was held for \(held), ran for \(gap.ran) of it, and waited for about "
+          + "\(waited). Of \(samples) samples in the gap, \(states.runnable) found it runnable and "
+          + "\(states.waiting) found it waiting")
+    }
   }
 
   /// The CPU time the calling thread has used.

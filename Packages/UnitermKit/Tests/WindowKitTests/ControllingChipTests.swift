@@ -89,7 +89,8 @@ final class ControllingChipTests: XCTestCase {
         host?.removeSessionRoot(
           ProcessIdentity(pid: pid, started: started), window: window, pane: pane)
       },
-      onWindowClosed: { [weak host] window in host?.windowClosed(window) })
+      onWindowClosed: { [weak host] window in host?.windowClosed(window) },
+      onPaneMoved: { _, _, _ in })
 
     let (controller, reference) = try fixture.openWindow()
     let pane = controller.focusedPane

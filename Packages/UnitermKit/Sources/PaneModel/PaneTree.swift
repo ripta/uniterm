@@ -336,6 +336,12 @@ public struct PaneTree: Sendable, Equatable {
     return (try? copy.insert(at: placement, in: size)) != nil
   }
 
+  /// True when every pane keeps its minimum at `size`, and the whole tree fits. A tree built with no
+  /// size to check, such as a new window's, asks this once it knows the room it has.
+  public func fits(in size: CGSize) -> Bool {
+    fits(root, in: size)
+  }
+
   /// True when every pane of `candidate` keeps its minimum at `size`, and the whole tree fits.
   private func fits(_ candidate: Node, in size: CGSize) -> Bool {
     let ideal = layout(in: size, clamped: false, of: candidate)
@@ -596,6 +602,29 @@ public struct PaneTree: Sendable, Equatable {
     root = candidate
     self.allocator = allocator
     return PaneLayoutOutcome(group: groupID, created: created)
+  }
+
+  /// Builds an unanchored tree exclusively from fresh panes owned by one connection.
+  ///
+  /// The tree has no room to check yet. The window it opens in asks `fits(in:)` once it has one.
+  public init(opening plan: PaneLayoutPlan, for owner: GroupOwner) throws {
+    guard plan.isWellFormed, plan.existingPanes.isEmpty, !plan.slots.isEmpty,
+      plan.slots == Array(0..<plan.slots.count), owner.kind == .connection
+    else {
+      throw PaneLayoutError.refused("a new window's layout must hold only new panes")
+    }
+
+    var allocator = NodeIDAllocator()
+    var created: [NodeID] = []
+    let group = allocator.next()
+    let built = plan.built(allocator: &allocator, created: &created)
+
+    root = Node.group(
+      Group(id: group, owner: owner, source: nil, members: Set(created), content: built)
+    )
+    .normalizedRoot()
+    self.allocator = allocator
+    metrics = .standard
   }
 
   // MARK: Distance

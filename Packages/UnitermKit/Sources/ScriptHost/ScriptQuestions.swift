@@ -353,7 +353,7 @@ extension ScriptHost {
     else { return false }
 
     if let binding = connection.binding {
-      guard connection.validateBinding(registry: sessionRoots) else { return false }
+      guard bindingHolds(connection) else { return false }
 
       let peer = ProcessIdentity(pid: connection.peer.pid, started: connection.peerStartTime)
 

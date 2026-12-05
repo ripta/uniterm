@@ -117,11 +117,6 @@ final class MapAsideLoadTests: XCTestCase {
     for _ in 0..<times { await Task.yield() }
   }
 
-  /// Waits, in bounded turns, until the host has been asked `count` questions.
-  private func settle(until pane: Pane, asked count: Int) async {
-    for _ in 0..<200 where pane.host.confirmations.count < count { await Task.yield() }
-  }
-
   private func warnings(_ pane: Pane, mentioning name: String) -> [String] {
     pane.host.sent.filter { $0.level == .warning && $0.text.contains(name) }.map(\.text)
   }
@@ -237,8 +232,12 @@ final class MapAsideLoadTests: XCTestCase {
     await pane.applet.editing?.value
     pane.host.holdsQuestions = true
 
+    // Each question comes after its file's read, so no count of turns is enough on a loaded
+    // machine. The host signals each question as it is asked.
+    var questions = pane.host.questions.stream.makeAsyncIterator()
+
     let earlier = pane.applet.replaceSource(withDropped: first)
-    await settle(until: pane, asked: 1)
+    await questions.next()
     XCTAssertEqual(pane.host.confirmations.count, 1, "the first choice never asked")
 
     let later = pane.applet.replaceSource(withDropped: second)
@@ -252,7 +251,7 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertEqual(try MapViewerDescription.decode(pane.applet.describe()).path, pane.good.path)
 
     await hold.open()
-    await settle(until: pane, asked: 2)
+    await questions.next()
 
     pane.host.pendingAnswer?.resume(returning: true)
     pane.host.pendingAnswer = nil

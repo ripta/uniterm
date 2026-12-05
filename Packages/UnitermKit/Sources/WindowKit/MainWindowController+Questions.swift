@@ -118,6 +118,14 @@ extension MainWindowController {
     questionsPane()?.applet.askingPaneDidClose(label: Self.paneLabel(pane))
   }
 
+  /// A pane moved into another window. The header of each form it asked says the pane is no longer
+  /// here, and never says it closed or names a pane number that the pane's new window may reuse.
+  func askerPaneMoved(_ pane: NodeID) {
+    guard askers.values.contains(pane) else { return }
+
+    questionsPane()?.applet.askingPaneDidLeave(label: Self.paneLabel(pane))
+  }
+
   /// The refusal for a layout that the window's Questions pane blocks, or nil when the planner's
   /// error has another cause. A Questions pane that opened beside a pane of the group joins the
   /// group's content and not its members, so the group holds a pane its owner does not own. The

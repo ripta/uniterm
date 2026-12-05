@@ -35,6 +35,165 @@ final class PaneTreeUITests: UnitermUITestCase {
     }
   }
 
+  /// Catches a Zoom Pane key that ignores the user's remapped menu key, a zoom that leaves the
+  /// other pane on screen, and an unzoom that leaves the panes at other frames. Zoom uses the
+  /// remapped menu key and restores the original pane frames.
+  func testZoomPaneRemapHidesAndRestoresTheOtherPane() {
+    let app = launchApp(arguments: [
+      "-NSUserKeyEquivalents", #"{"Zoom Pane"="@~^j";}"#,
+    ])
+    let window = app.windows["main-window"]
+    _ = waitForTerminal(in: app)
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(waitForPaneCount(2, in: window))
+
+    let first = window.groups["pane-1"]
+    let second = window.groups["pane-2"]
+    let initialWidth = second.frame.width
+    let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+    let remapped: XCUIElement.KeyModifierFlags = [.command, .option, .control]
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(zoomMark.appears(timeout: 5))
+    XCTAssertTrue(waitUntilGone(first))
+    XCTAssertGreaterThan(second.frame.width, initialWidth)
+
+    app.typeKey("j", modifierFlags: remapped)
+    XCTAssertTrue(waitUntilGone(zoomMark))
+    XCTAssertTrue(first.appears(timeout: 5))
+    XCTAssertEqual(second.frame.width, initialWidth, accuracy: 1)
+  }
+
+  /// Catches a controller zoom that leaves the keyboard in a pane it hid, when the zoom lands as
+  /// the user answers the script's review. A script opens two terminals, so the second holds the
+  /// keyboard, then zooms the first. The review panel is usually the key window at that moment, so
+  /// the main window gives the zoomed pane the keyboard when it becomes key again. The first fills
+  /// the window, the others are hidden, and a line typed afterwards runs in the first.
+  func testAControllerZoomThatLandsDuringTheReviewGivesTheZoomedPaneTheKeyboard() throws {
+    let app = launchApp()
+    let window = app.windows["main-window"]
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Zoom Probe"}
+        {:kind :pane-control}
+        {:kind :pane-zoom})
+
+      (import uniterm)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :terminal :control :remote-controlled}
+                      {:open :terminal :control :remote-controlled}]}))
+
+      (def [_ zoomed _] (layout :panes))
+
+      (print (get (uniterm/zoom-pane (zoomed :pane-id)) :outcome))
+      """, named: "zoom-probe", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errors)
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      "zoomed", errors)
+
+    try expectKeyboardInTheZoomedPane(in: app, after: errors)
+  }
+
+  /// Catches a controller zoom that leaves the keyboard in a pane it hid, when the main window is
+  /// key. A script opens a terminal and a text viewer and declares a key. The user clicks the
+  /// viewer, so it holds the keyboard, and presses the key. The script zooms the terminal. The
+  /// viewer is hidden, and a line typed afterwards runs in the terminal.
+  func testAControllerZoomInTheKeyWindowTakesTheKeyboardFromTheViewer() throws {
+    let app = launchApp()
+    let window = app.windows["main-window"]
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Zoom Probe"}
+        {:kind :pane-control}
+        {:kind :pane-zoom}
+        {:kind :controller-commands
+         :commands [{:name :zoom :title "Zoom Terminal" :keys [:ctrl-opt-y]}]})
+
+      (import uniterm)
+
+      (def reader (uniterm/command-events))
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :terminal :control :remote-controlled}
+                      {:open :text-viewer :control :remote-controlled}]}))
+
+      (def [_ terminal viewer] (layout :panes))
+
+      (uniterm/send-command
+        (viewer :pane-id) :text-viewer [0 0] :show-markdown {:text "# Probe\\n\\nBody.\\n"})
+
+      (defn zoom [event]
+        (print (get (uniterm/zoom-pane (terminal :pane-id)) :outcome))
+        (flush))
+
+      (uniterm/each-command reader {:zoom zoom} :zoom)
+      """, named: "zoom-key", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the page never showed. \(errors)")
+    XCTAssertTrue(waitForPaneCount(3, in: window), "the layout opened another number of panes")
+
+    window.descendants(matching: .any)["text-viewer"]
+      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    app.typeKey("y", modifierFlags: [.control, .option])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errors)
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      "zoomed", errors)
+
+    try expectKeyboardInTheZoomedPane(in: app, after: errors)
+  }
+
+  /// Expects the zoom mark, a window that shows one pane that has the focus mark, and a typed line
+  /// that runs in that pane's shell.
+  private func expectKeyboardInTheZoomedPane(in app: XCUIApplication, after errors: String) throws {
+    let window = app.windows["main-window"]
+    let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+
+    XCTAssertTrue(zoomMark.appears(timeout: 10), "the zoom never showed. \(errors)")
+    XCTAssertTrue(waitUntilGone(window.groups["pane-1"]), "the source pane stayed on screen")
+    XCTAssertTrue(waitForPaneCount(1, in: window), "a hidden pane stayed on screen")
+
+    let pane = paneGroups(in: window).firstMatch
+
+    XCTAssertTrue(
+      waitForValue("focused", of: pane), "the zoomed pane never took focus. \(focusReport(app))")
+
+    app.typeText("echo \"K:$((6*7)):\"\n")
+    XCTAssertTrue(
+      waitFor(pane.textViews["terminal"], timeout: 40) { $0.contains("K:42:") },
+      "the line typed after the zoom never reached the zoomed pane. \(focusReport(app))")
+  }
+
   /// Catches focus that does not follow the keyboard: the new pane is focused, Cmd-Option-Left
   /// and Cmd-Option-Right move between panes, Cmd-[ and Cmd-] walk the order, and typed text
   /// reaches only the focused pane's shell.

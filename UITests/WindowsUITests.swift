@@ -26,6 +26,120 @@ final class WindowsUITests: UnitermUITestCase {
       (first.value as? String ?? "").contains("W:42:"), "the first window got the text")
   }
 
+  /// Catches a Pop Out that restarts the shell, leaves the pane behind, drops its ID, or sends the
+  /// keyboard to the old window. The second pane moves to a window of its own with its shell, the
+  /// variable that shell set, and its pane number. The new window takes the keyboard, and the first
+  /// window keeps its pane. The shell's `exit` then closes the new window like any window. The test
+  /// attaches a screenshot of the screen with both windows open.
+  ///
+  /// The prompt is short on purpose. The move widens the terminal, and zsh redraws its prompt after
+  /// a resize by moving up the rows the prompt took at the old width. A long prompt that wrapped in
+  /// the half-width pane takes fewer rows after the reflow, so the redraw erases the output above.
+  func testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let one = mainWindow(1, in: app)
+    _ = waitForTerminal(in: app)
+
+    openPane(in: app, keys: "d", modifiers: .command)
+
+    let moving = one.groups["pane-2"]
+    XCTAssertTrue(moving.appears(timeout: 20))
+    XCTAssertTrue(waitFor(moving.textViews["terminal"], timeout: 40) { $0.contains("% ") })
+
+    app.typeText("ut_popout=retained; echo \"before:${ut_popout}:\"\n")
+    XCTAssertTrue(
+      waitFor(moving.textViews["terminal"], timeout: 20) { $0.contains("before:retained:") })
+
+    app.menuBars.menuBarItems["View"].click()
+    app.menuBars.menuItems["Pop Out Pane"].click()
+
+    let two = mainWindow(2, in: app)
+    XCTAssertTrue(two.appears(timeout: 20), "Pop Out Pane opened no window")
+    XCTAssertTrue(two.groups["pane-2"].appears(timeout: 10), "the pane lost its number")
+    XCTAssertTrue(waitForPaneCount(1, in: one), "the first window kept the moved pane")
+    XCTAssertFalse(one.groups["pane-2"].exists)
+
+    let moved = two.textViews["terminal"]
+    let screenKept = waitFor(moved, timeout: 20) { $0.contains("before:retained:") }
+
+    if !screenKept {
+      attachLostScreen(of: moved, in: app)
+    }
+
+    XCTAssertTrue(screenKept, "the moved shell lost its screen")
+
+    app.typeText("echo \"after:${ut_popout}:\"\n")
+    XCTAssertTrue(
+      waitFor(moved, timeout: 20) { $0.contains("after:retained:") },
+      "the moved shell lost its variable, or the keyboard stayed in the first window")
+    XCTAssertFalse(
+      (one.textViews["terminal"].value as? String ?? "").contains("after:"),
+      "the first window got the text")
+
+    let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screen.name = "pop-out-two-windows"
+    screen.lifetime = .keepAlways
+    add(screen)
+
+    app.typeText("exit\n")
+    XCTAssertTrue(waitUntilGone(two), "the new window stayed after its shell ended")
+    XCTAssertTrue(one.exists, "the first window closed with it")
+  }
+
+  /// Records what a moved terminal shows when its screen is missing, with every window's terminals
+  /// and a screenshot. CI has lost the screen once and local runs never have, so the attachments
+  /// show whether the shell restarted, the text scrolled out of view, or the screen was cleared.
+  private func attachLostScreen(of moved: XCUIElement, in app: XCUIApplication) {
+    var lines = ["moved terminal exists: \(moved.exists)"]
+    lines.append("moved terminal value:\n\(moved.value as? String ?? "<no value>")")
+
+    let terminals = app.textViews.matching(identifier: "terminal").allElementsBoundByIndex
+
+    for (index, terminal) in terminals.enumerated() {
+      let value = terminal.value as? String ?? "<no value>"
+      lines.append("terminal \(index) frame \(terminal.frame):\n\(value)")
+    }
+
+    let text = XCTAttachment(string: lines.joined(separator: "\n\n"))
+    text.name = "pop-out-lost-screen.txt"
+    text.lifetime = .keepAlways
+    add(text)
+
+    let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screen.name = "pop-out-lost-screen"
+    screen.lifetime = .keepAlways
+    add(screen)
+  }
+
+  /// Catches a Pop Out of a window's only pane that ends its shell, or leaves the emptied window
+  /// open. The shell keeps its variable in the new window, the old window closes, and the shell's
+  /// `exit` closes the new one.
+  ///
+  /// The package tests prove the move and the close with a fake applet. None can prove that a real
+  /// terminal outlives the close of the window it left, since a fake holds no surface or shell for
+  /// the close to take down. Only the launched app shows that.
+  func testPopOutOfTheOnlyPaneMovesTheShellAndClosesTheEmptiedWindow() {
+    let app = launchApp()
+    let original = waitForTerminal(in: app)
+
+    app.typeText("ut_popout=retained; echo \"before:${ut_popout}:\"\n")
+    XCTAssertTrue(waitFor(original, timeout: 20) { $0.contains("before:retained:") })
+
+    app.menuBars.menuBarItems["View"].click()
+    app.menuBars.menuItems["Pop Out Pane"].click()
+
+    let moved = waitForTerminal(in: app, window: 2)
+    XCTAssertTrue(waitUntilGone(mainWindow(1, in: app)), "the emptied window stayed open")
+
+    app.typeText("echo \"after:${ut_popout}:\"\n")
+    XCTAssertTrue(waitFor(moved, timeout: 20) { $0.contains("after:retained:") })
+
+    app.typeText("exit\n")
+    XCTAssertTrue(waitUntilGone(mainWindow(2, in: app)))
+  }
+
   /// Catches a menu action that lands in the wrong window. With the second window key, Cmd-D
   /// splits it, and the first window keeps its one pane.
   func testPaneActionsGoToTheKeyWindowOnly() {

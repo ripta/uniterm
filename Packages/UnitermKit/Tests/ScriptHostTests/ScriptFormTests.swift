@@ -476,7 +476,9 @@ final class ScriptFormTests: XCTestCase {
   }
 
   /// Catches a wait that reads a result after the caller lost its binding and was granted nothing.
-  /// A wait asked after the form resolved is checked as a deferred one is.
+  /// A wait asked after the form resolved is checked as a deferred one is. The binding names the
+  /// pane it was made in, so the call that asks is refused at the gate, before any wait reads the
+  /// result, and no answer reaches a caller that now acts for another pane.
   func testAnImmediateWaitIsCheckedAgainToo() async throws {
     let peer = try await connect()
     let handle = try await openForm(peer)
@@ -488,8 +490,10 @@ final class ScriptFormTests: XCTestCase {
     host.paneRoots[ScriptHost.PaneKey(window: 1, pane: 2)] = [TestSessionRoot.identity]
 
     let movedPaneWait = try await call(peer, 2, .waitForm(form: handle))
+    let (kind, text) = try XCTUnwrap(failure(movedPaneWait))
 
-    XCTAssertEqual(failure(movedPaneWait)?.0, .ended)
+    XCTAssertEqual(kind, .refused)
+    XCTAssertFalse(text.contains("Ada"))
   }
 
   /// Catches answers delivered to a program that was orphaned while its form waited, such as

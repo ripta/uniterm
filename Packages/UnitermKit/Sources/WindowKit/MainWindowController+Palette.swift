@@ -51,7 +51,8 @@ extension MainWindowController {
 
   /// Hides a floating palette, or deactivates a docked one. A docked palette stays on show with an
   /// empty field. When `restoringFocus` is set, the keyboard returns to the pane that had it
-  /// before the palette showed, or to the window's focused pane when that one is gone.
+  /// before the palette showed, or to the window's focused pane if a zoom hides the original pane
+  /// or it has closed.
   ///
   /// The keyboard moves only when the palette still holds it. A sheet, the applet chooser, or a
   /// window that a command opened may have taken it, and hiding the palette never takes it back.
@@ -74,7 +75,8 @@ extension MainWindowController {
 
     guard restoringFocus, holdsKeyboard, window.attachedSheet == nil else { return }
 
-    let pane = paneArea.applet(for: target) == nil ? paneArea.focusedPane : target
+    let pane =
+      paneArea.zoom?.pane ?? (paneArea.applet(for: target) == nil ? paneArea.focusedPane : target)
     paneArea.focus(pane)
   }
 
@@ -385,7 +387,8 @@ extension MainWindowController {
 
     let recorded =
       controllerAuthority?.recordCommandEvent(
-        connection: owner.id, command: name, pane: pane, input: .palette) ?? false
+        connection: owner.id, command: name, pane: pane,
+        window: placeIdentities.window(scriptWindowID), input: .palette) ?? false
 
     if !recorded { postControllerCommandGone(title) }
   }
@@ -477,6 +480,7 @@ extension MainWindowController {
   }
 
   public func windowDidBecomeKey(_ notification: Notification) {
+    restoreZoomKeyboardFocus()
     onBecomeKey?(self)
     refreshPaletteHotkeyHint()
   }

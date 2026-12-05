@@ -52,6 +52,11 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// The controller acts on the panes its run may address, within the pane rules.
   case paneControl
 
+  /// The controller may zoom its remote-controlled panes.
+  case paneZoom
+  case windowOpen
+  case windowPlacement
+
   /// A Janet sandbox capability, by the name `uniterm run --allow` takes. Only a Janet entry may
   /// declare one.
   case capability(String)
@@ -141,6 +146,9 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   public var name: String {
     switch self {
     case .paneControl: return "pane-control"
+    case .paneZoom: return "pane-zoom"
+    case .windowOpen: return "window-open"
+    case .windowPlacement: return "window-placement"
     case .capability: return "capability"
     case .clipboardRead: return "clipboard-read"
     case .clipboardWrite: return "clipboard-write"
@@ -170,7 +178,8 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// path-read once, with every directory in one scope.
   public var scopeName: String {
     switch self {
-    case .paneControl, .clipboardRead, .clipboardWrite, .pathRead, .browserNavigation,
+    case .paneControl, .paneZoom, .windowOpen, .windowPlacement, .clipboardRead, .clipboardWrite,
+      .pathRead, .browserNavigation,
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
@@ -205,7 +214,8 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
 
   /// Every kind this build knows, with the edition of its current meaning.
   public static let current = ControllerPermissionEditions([
-    "pane-control": 0, "capability": 0, "clipboard-read": 0, "clipboard-write": 0,
+    "pane-control": 0, "pane-zoom": 0, "window-open": 0, "window-placement": 0, "capability": 0,
+    "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
     "browser-network-read": 1, "browser-emulation": 0, "browser-console": 0,
@@ -242,7 +252,8 @@ public enum ControllerPermissionPlacement {
     switch kind {
     case "input-file": return [.file]
     case "input-folder": return [.store]
-    case "controller-commands": return [.file, .store]
+    case "controller-commands", "pane-zoom", "window-open", "window-placement":
+      return [.file, .store]
     default: return [.package, .file, .store]
     }
   }
@@ -259,6 +270,9 @@ public enum ControllerPermissionPlacement {
     case ("input-file", _):
       return "input-file is declared in a script file and never stored. uniterm replaces it with "
         + "the input folder when it reviews the run"
+
+    case ("pane-zoom", .package), ("window-open", .package), ("window-placement", .package):
+      return "a controller package cannot declare \(kind). Only a script file declares it"
 
     case ("controller-commands", _):
       return "a controller package cannot declare commands. Only a script file declares "
@@ -442,6 +456,9 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let browserDebug = ControllerPermission(.browserDebug)
   public static let browserInspectorRaw = ControllerPermission(.browserInspectorRaw)
   public static let askUser = ControllerPermission(.askUser)
+  public static let paneZoom = ControllerPermission(.paneZoom)
+  public static let windowOpen = ControllerPermission(.windowOpen)
+  public static let windowPlacement = ControllerPermission(.windowPlacement)
   public static let inputFile = ControllerPermission(.inputFile)
 
   public static func controllerCommands(_ set: ControllerCommandSet) -> ControllerPermission {
@@ -508,6 +525,9 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   private var sortKey: String {
     switch kind {
     case .paneControl: return "0"
+    case .paneZoom: return "0a"
+    case .windowOpen: return "0b"
+    case .windowPlacement: return "0c"
     case .capability(let name): return "1" + name
     case .clipboardRead: return "2"
     case .clipboardWrite: return "3"

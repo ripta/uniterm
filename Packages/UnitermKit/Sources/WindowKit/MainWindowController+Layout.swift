@@ -3,6 +3,17 @@ import AppletKit
 import PaneModel
 import ScriptHost
 
+/// Fresh applets and their control modes before a presenter window is shown.
+@MainActor
+public struct PreparedWindowPanes {
+  let tree: PaneTree
+  let applets: [NodeID: any Applet]
+  let requests: [LayoutRequest.NewPane]
+  let owner: GroupOwner
+
+  var focus: NodeID { tree.paneIDs[tree.paneIDs.count - 1] }
+}
+
 /// A layout's new applets, built and not yet placed or started, with what the layout asked for.
 /// Whoever stages one either publishes it or discards it, so no staged applet is left open.
 @MainActor
@@ -35,6 +46,15 @@ final class StagedLayout {
 // MARK: Layout requests
 
 extension MainWindowController {
+  /// True when every pane of a window opened with prepared panes keeps its minimum size in the pane
+  /// area the window has. A layout into an existing window must fit, and so must one for a new
+  /// window.
+  func paneAreaHoldsItsPanes() -> Bool {
+    contentController.view.layoutSubtreeIfNeeded()
+
+    return paneArea.tree.fits(in: paneArea.bounds.size)
+  }
+
   /// Runs one layout request from a controller, anchored at a pane of this window. Returns the
   /// pane at each leaf of the layout, in order.
   ///

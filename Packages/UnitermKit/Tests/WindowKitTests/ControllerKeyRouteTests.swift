@@ -13,7 +13,8 @@ import XCTest
 @MainActor
 private final class KeyAuthority: ControllerAuthority {
   var commands: [UInt64: [DeclaredCommand]] = [:]
-  private(set) var recorded: [(command: String, pane: String, input: CommandInput)] = []
+  private(set) var recorded:
+    [(command: String, pane: String, window: String, input: CommandInput)] = []
   private(set) var dropsTold: Set<ControllerKey> = []
 
   func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> { [] }
@@ -29,13 +30,13 @@ private final class KeyAuthority: ControllerAuthority {
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { commands[connection] ?? [] }
 
   func recordCommandEvent(
-    connection: UInt64, command: String, pane: String, input: CommandInput
+    connection: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool {
     guard commands[connection]?.contains(where: { $0.name == command }) == true else {
       return false
     }
 
-    recorded.append((command, pane, input))
+    recorded.append((command, pane, window, input))
 
     return true
   }
@@ -197,6 +198,66 @@ final class ControllerKeyRouteTests: XCTestCase {
     return rig
   }
 
+  /// A second window that a run opened, holding one pane the run owns. Its body holds the keyboard.
+  @MainActor
+  private struct SecondWindow {
+    let controller: MainWindowController
+    let pane: NodeID
+    let body: OptedInBody
+
+    func key(_ characters: String, _ flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+      try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+          windowNumber: controller.window?.windowNumber ?? 0, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0))
+    }
+
+    /// Sends the key as AppKit does: a key equivalent first, then the plain key.
+    func press(_ characters: String, _ flags: NSEvent.ModifierFlags = []) throws {
+      let event = try key(characters, flags)
+
+      guard let window = controller.window else { return }
+
+      if flags.contains(.command) || flags.contains(.control) {
+        if window.performKeyEquivalent(with: event) { return }
+      }
+
+      window.sendEvent(event)
+    }
+  }
+
+  private func openSecondWindow(_ rig: Rig) async throws -> SecondWindow {
+    let primary = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+    rig.fixture.windows.presenterDisplays = {
+      PresenterDisplays(
+        frames: [primary.offsetBy(dx: 1200, dy: 0), primary], mirrored: false,
+        separateSpaces: false)
+    }
+
+    _ = try await rig.fixture.scripting.openWindow(
+      layout: #"{"open":"terminal","control":"remote-controlled"}"#, caller: rig.fixture.caller,
+      powers: { [] }, stillAllowed: {})
+
+    let controller = try XCTUnwrap(rig.fixture.windows.controllers.last)
+
+    XCTAssertFalse(controller === rig.window)
+
+    let pane = try XCTUnwrap(controller.paneIDs.first)
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: pane) as? FakeApplet)
+    let body = OptedInBody(frame: NSRect(x: 0, y: 0, width: 80, height: 80))
+
+    applet.view.addSubview(body)
+    controller.window?.orderFrontRegardless()
+    addTeardownBlock { @MainActor in controller.window?.close() }
+
+    controller.paneArea.focus(pane)
+    XCTAssertEqual(controller.window?.makeFirstResponder(body.content), true)
+
+    return SecondWindow(controller: controller, pane: pane, body: body)
+  }
+
   // MARK: Delivery
 
   /// Catches a plain key, a modified key, and a letter that fail to reach the controller from a
@@ -218,7 +279,40 @@ final class ControllerKeyRouteTests: XCTestCase {
       rig.authority.recorded.map(\.input.text),
       ["right", "space", "left", "j", "ctrl-opt-y"])
     XCTAssertEqual(Set(rig.authority.recorded.map(\.pane)), [identity])
+    XCTAssertEqual(
+      Set(rig.authority.recorded.map(\.window)),
+      [rig.fixture.windowIdentity(rig.window.scriptWindowID)])
     XCTAssertEqual(rig.body.content.received, [], "a key reached the view and the controller")
+  }
+
+  /// Catches a key pressed in a second window that records under the first window's identity, or
+  /// under none. The window layer names the window beside the pane, since a pane's node ID is
+  /// unique only within its window. The fake host keeps what it is told, so a call that drops the
+  /// window shows up as a missing field. The first window's keys still name the first window.
+  func testAKeyInASecondWindowRecordsThatWindowsIdentity() async throws {
+    let rig = try await makeRig()
+    let second = try await openSecondWindow(rig)
+    let identity = second.controller.placeIdentities.pane(
+      second.pane, in: second.controller.scriptWindowID)
+
+    XCTAssertNotEqual(second.controller.scriptWindowID, rig.window.scriptWindowID)
+
+    try second.press("j")
+    try second.press("y", [.control, .option])
+
+    XCTAssertEqual(rig.recordedCommands, ["letter", "chord"])
+    XCTAssertEqual(Set(rig.authority.recorded.map(\.pane)), [identity])
+    XCTAssertEqual(
+      Set(rig.authority.recorded.map(\.window)),
+      [rig.fixture.windowIdentity(second.controller.scriptWindowID)])
+    XCTAssertNotEqual(
+      rig.fixture.windowIdentity(second.controller.scriptWindowID),
+      rig.fixture.windowIdentity(rig.window.scriptWindowID))
+
+    rig.press(try rig.make("j"))
+
+    XCTAssertEqual(
+      rig.authority.recorded.last?.window, rig.fixture.windowIdentity(rig.window.scriptWindowID))
   }
 
   /// Catches a key that records for both of AppKit's two delivery points. A chord offered as a key
