@@ -631,23 +631,36 @@ final class ImageViewerUITests: UnitermUITestCase {
 
     // The first row visible in the table, by the index in its first column. One snapshot reads the
     // whole tree in a single round trip. Querying cells one by one costs about a second each.
+    //
+    // A local full run once found no visible row. `missed` then names the frame the rows were
+    // checked against, the scroll view's frame now, and the first row texts the snapshot held.
+    var missed = ""
+
     func firstVisibleRow() throws -> Int? {
       RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
 
       let root = try table.snapshot()
       var rows: [Int] = []
+      var seen: [String] = []
 
       func visit(_ node: any XCUIElementSnapshot) {
-        if node.elementType == .staticText, visible.intersects(node.frame),
-          let text = node.value as? String, text.hasPrefix("r"), let row = Int(text.dropFirst())
+        if node.elementType == .staticText, let text = node.value as? String, text.hasPrefix("r"),
+          let row = Int(text.dropFirst())
         {
-          rows.append(row)
+          if visible.intersects(node.frame) { rows.append(row) }
+          if seen.count < 5 { seen.append("\(text) at \(node.frame)") }
         }
 
         node.children.forEach(visit)
       }
 
       visit(root)
+
+      if rows.isEmpty {
+        missed =
+          ". Rows were checked against \(visible), the scroll view is now at "
+          + "\(tableScroller.frame), and the snapshot's first rows were \(seen)"
+      }
 
       return rows.min()
     }
@@ -656,11 +669,11 @@ final class ImageViewerUITests: UnitermUITestCase {
     sendWheel(deltaY: -600, at: tableScroller, in: window)
     sendWheel(deltaY: 300, at: tableScroller, in: window)
 
-    let before = try XCTUnwrap(try firstVisibleRow(), "no visible row")
+    let before = try XCTUnwrap(try firstVisibleRow(), "no visible row\(missed)")
 
     sendWheel(deltaY: 100, at: tableScroller, in: window)
 
-    let after = try XCTUnwrap(try firstVisibleRow(), "no visible row after the scroll")
+    let after = try XCTUnwrap(try firstVisibleRow(), "no visible row after the scroll\(missed)")
 
     XCTAssertNotEqual(before, after, "the table did not move for a scroll of +100")
 
