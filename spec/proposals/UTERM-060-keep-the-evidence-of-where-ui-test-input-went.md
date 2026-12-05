@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-25
-**Updated:** 2026-11-27
+**Updated:** 2026-12-04
 
 ## Impacts
 
@@ -801,6 +801,12 @@ Split from M6 on 2026-11-27; see Decision Log.
 - 2026-11-27: No run repeats the shortcut test to find M5's stall. The user chose this after 125 runs with no stall
   across four batches. M5 keeps its checks and stays NOT STARTED. It waits for a stall seen in an ordinary local run
   or in a kept CI log. Whether recording changed the stall's rate stays open until then. M5 had no goal line before.
+- 2026-12-04: `make ci-waiting-evidence` fired on run 46577169731 attempt 1, `app (2)`, a failure of the shortcut test
+  in #151 on 2026-12-01. It was not a Cmd-T stall. Every T event, 4501 to 4504, was confirmed within 96 ms, and uniterm
+  recorded each one. Escape, events 4505 and 4506, has no record. Its confirmations came from another process's
+  notifications, not uniterm's, and the kept log holds no quarantine line for the app's pid. M5's checks are not met. M5 stays NOT STARTED with its checks unchanged, and keeps
+  waiting for a Cmd-T stall. The reading went to the test's entry in `spec/flaky-tests.md`. The script now lists this
+  failure as read and no longer fires on it. (run best guess)
 
 ## References
 

@@ -1031,7 +1031,29 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
 - Seen again: 2026-12-01, once, in CI `app (2)` attempt 1 of #151. That PR changes no shortcut or palette code. The
   test did not run first in its shard. `ShortcutOwnershipUITests` started after `ScriptRunUITests`. It failed at
   `ShortcutOwnershipUITests.swift:132`, the palette still showing after Escape, as in the first sighting. The rerun of
-  the failed jobs passed. The run's kept log was not read for the unconfirmed events.
+  the failed jobs passed.
+- Evidence for the 2026-12-01 sighting, from the kept log of shard 2, read on 2026-12-04. This is not a Cmd-T stall.
+  No event went unconfirmed. The log holds no "confirmed implicitly by confirmation delay timeout" line in the test.
+  The Command down, T down, T up, and Command up were events 4501 to 4504. Each was confirmed by AX Notification
+  within 2 to 96 ms. uniterm, pid 13531, recorded each one, with `source_userdata` 4501 to 4504. The first responder
+  was the terminal surface for the first two and the palette's text view for the last two. The palette appeared, and
+  `window_became_key` for window 444 came at 04:46:17.876.
+- Evidence: Escape was events 4505 and 4506, Key 53 down and up, sent at 04:46:18.197. `testmanagerd` logged each as
+  "confirmed by AX Notification" within about 20 ms. Neither confirmation came from uniterm. Each followed
+  `NSAccessibilityEventProcessedNotification` from `{pid=13552}`, a process `testmanagerd` set up AX for at
+  04:46:18.177, after the Cmd-T. The log names no process or bundle for pid 13552, so its role is unknown. Each
+  notification was followed by "state source ID and source process ID do not match ... ignoring". Every one of the
+  four T confirmations came from `{pid=13531}`, the uniterm process, with its record logged just before. So the
+  Escape confirmations are not proof that uniterm received the key.
+- Evidence: there is no `input-recording` line for either Escape event. The uniterm process, pid 13531, wrote no line
+  after 04:46:17.876, while `testmanagerd` logged 263 lines after the Escape and before the issue mark at
+  04:46:28.521. The log holds no quarantine line for pid 13531, though it holds one for each of three other uniterm
+  pids in the same shard. That run's head holds "Keep the log's quarantine line in the kept UI test log". By the
+  rule above, AppKit never dequeued the Escape. It stays unknown why. The log cannot show whether the quarantine line
+  itself is ever lost.
+- Evidence: the frontmost lines show Finder at the test's start and uniterm activated at 04:46:16.412, with no later
+  activation. The key-window lines show window 431 became key at 04:46:16.721 and window 444 at 04:46:17.876. No
+  `window_resigned_key` followed, so no other app or panel took the keyboard.
 
 ### `DataViewerUITests.testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAFile`
 
