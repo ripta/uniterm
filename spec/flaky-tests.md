@@ -1057,9 +1057,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   this sighting fits it only if a rebuild also resets the cursor to the first row. Not checked.
 - Checked: the CI run's kept log shows both Down presses dequeued by the app, with `HistoryTableView` as first
   responder for each. So the keys reached the table, and the cursor still ended on the first row.
-- Status: unresolved. "Record each table selection change in the input recorder" logs every cursor move with its row.
-  - A move to row 2 and a later move back to row 0 with no key between means something reset the cursor.
-  - No move after the Down presses means the table took the keys and did not move.
+- Cause: every rebuild of the open history's rows cleared the table's selection, and any status change rebuilds them.
+  A rebuild after both Down presses leaves no cursor, which is the 2026-11-29 sighting. A rebuild between the two
+  presses clears the cursor after the first, and the second Down then selects the first row. That is the 2026-12-05
+  sighting, with both keys reaching the table.
+- Checked: `HistoryPanelTests.testAStatusChangeBetweenTwoDownPressesLeavesTheCursorTwoRowsDown` runs Down, a status
+  change, then Down. Without the fix the cursor ends on the newest row, as in CI. Two more tests cover an arrival and
+  a status change that adds no row, and each found no cursor without the fix.
+- Fix: "Keep the history's row cursor on its message across a rebuild". The cursor follows its message by record ID
+  after each rebuild. The bug `20261129-history-cursor-lost-on-a-status-change` is closed by it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
 

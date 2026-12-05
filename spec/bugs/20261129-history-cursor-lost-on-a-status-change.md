@@ -1,7 +1,7 @@
 # An open message history loses its row cursor whenever the status changes
 
-**Status:** open, not confirmed
-**Estimate:** small; one design call, below. The cause is traced, not reproduced on its own.
+**Status:** fixed 2026-12-05
+**Estimate:** small.
 
 ## Observed
 
@@ -30,9 +30,12 @@ little to start a stretch, so M2 is not the cause there.
 
 ## Fix
 
-Restore the selection by record ID after a rebuild. One design call: what the cursor does when its row leaves the
-filter, or leaves the history through retention. The options are to move to the nearest remaining row, to the first
-row, or to no row.
+Fixed by "Keep the history's row cursor on its message across a rebuild". The cursor follows its message by record ID
+after each rebuild, so an arrival that pushes the rows down moves the cursor with its row.
 
-Then the UI test stays as it is. A package test on `HistoryPanelView` can pin it: select a row, trigger a status
-change, and check that the selection survives.
+Confirmed in `HistoryPanelTests`. Without the fix, a status change left no cursor. A status change between two Down
+presses put the cursor on the newest row, which is the CI sighting of 2026-12-05.
+
+The design call stays open for the user. When the cursor's message leaves the list, through the filter or through
+retention, the cursor now shows no row. That is the table's own behavior with no rule for the case. The next Down
+starts from the top. Moving to the nearest remaining row, or to the first row, are the other options.
