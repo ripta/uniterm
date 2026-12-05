@@ -407,6 +407,27 @@ final class PaneFrameView: NSView {
 
   override var mouseDownCanMoveWindow: Bool { false }
 
+  /// True when the window's first responder is this frame or inside it. It is the test
+  /// `PaneAreaView.followResponder` uses to move the focus mark. The mark itself is no guard, since
+  /// it stays on a pane while the message history panel holds the keyboard.
+  var holdsKeyboard: Bool {
+    guard let responder = window?.firstResponder as? NSView else { return false }
+
+    return responder.isDescendant(of: self)
+  }
+
+  /// A press that nothing inside the pane handled lands here, either by hit-testing to the gutter
+  /// or by travelling up the responder chain. It moves the keyboard to the pane, unless the keyboard
+  /// is already inside it, so a click in a focused form or address bar changes nothing.
+  ///
+  /// A Control-click is a menu request and focuses nothing. The press stops here. No ancestor
+  /// handles `mouseDown`, and the frame never starts a window drag.
+  override func mouseDown(with event: NSEvent) {
+    if event.modifierFlags.contains(.control) || holdsKeyboard { return }
+
+    applet.focus()
+  }
+
   /// `frame` is the pane's frame, so the applet's view starts at its size.
   init(paneID: NodeID, applet: any Applet, frame: NSRect = .zero) {
     self.paneID = paneID
