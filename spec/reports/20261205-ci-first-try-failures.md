@@ -15,6 +15,9 @@ make ci-first-try-report SINCE=2026-12-05T19:08:00Z
 `UNTIL` ends the window, and defaults to now. The baseline below came from
 `SINCE=2026-12-01T00:00:00Z UNTIL=2026-12-05T19:08:00Z`. The command reads GitHub, so it needs the sandbox off.
 
+The script keeps each answer under `.build/ci-first-try-report`. When GitHub fails a request, the script stops, and
+a second run resumes from what it kept. The script has no fixture test.
+
 `make ci-waiting-evidence` counts the pull request runs since the baseline's end. It prints FIRED once 50 have
 finished. Every `/work-queue` plan runs that command, so the reminder needs nobody to remember it.
 
