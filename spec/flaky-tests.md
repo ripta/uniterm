@@ -62,6 +62,17 @@ fixed ones.
 
 ## Potential
 
+### `PresentationUITests.testThePresenterExampleStepsADeckAndStopsFromThePalette`, the arrow step
+
+- Seen: 2026-12-05, twice, locally. Once in an experiment that held the first slide's show for 3 s, before the focus
+  mark fix. Once in a scoped `make test-app-select` run after the fix, while another app kept taking the foreground.
+- Evidence: `PresentationUITests.swift:285`, "presenter-slide-2-right-arrow-no-click: the slide did not turn red". In
+  the second run uniterm was frontmost when it failed. Google Chrome took the foreground 3 s later.
+- Checked: the class passed 3 of 3 in the next run on the same tree, with the screen left alone.
+- Suspected cause: not traced. The step sends an arrow key with no click, so a key that lands outside the slide fails
+  it the same way.
+- Status: unresolved.
+
 ### `SlideImageTests.testEveryImageThatCannotBeShownLooksLikeAMissingOne`
 
 - Seen: 2026-12-05, once, in CI `package` of #180, run 47499962075. #180 adds tracing and the presenter example, and
