@@ -84,6 +84,39 @@ extension RemoteRig {
       """) as? Bool ?? false
   }
 
+  /// Counts the page's resize events from now on, in the viewer's world, for a failure report.
+  fileprivate func countResizes() async {
+    _ = await page(
+      """
+      globalThis.umTestResizes = 0;
+      window.addEventListener('resize', function () { globalThis.umTestResizes += 1; });
+      """)
+  }
+
+  /// What the page and the pane measure now, for a failure message. It tells a page that never
+  /// learned the new size from one that learned it with no resize event, and from one that had
+  /// both and never fit.
+  fileprivate func refitReport() async -> String {
+    let measured =
+      await page(
+        """
+        const root = document.documentElement;
+        return [globalThis.umTestResizes ?? -1, window.innerWidth, window.innerHeight,
+                root.clientWidth, root.clientHeight];
+        """) as? [Any] ?? []
+    let values = measured.map { ($0 as? NSNumber)?.doubleValue ?? -1 }
+    let pane = applet.content.markdownView?.bounds.size ?? .zero
+    let fitWidth = await fit()?.width ?? -1
+
+    guard values.count == 5 else {
+      return "The page did not answer. The pane is \(pane.width)x\(pane.height)."
+    }
+
+    return "The page saw \(Int(values[0])) resize events. Its window is \(values[1])x\(values[2]) "
+      + "and its root is \(values[3])x\(values[4]). The pane is \(pane.width)x\(pane.height). "
+      + "The last fit was at width \(fitWidth)."
+  }
+
   func resize(to size: NSSize) {
     window.setContentSize(size)
     window.contentView?.layoutSubtreeIfNeeded()
@@ -148,6 +181,7 @@ final class SlideStyleTests: XCTestCase {
     defer { rig.applet.close() }
 
     await rig.showSlide(titled)
+    await rig.countResizes()
 
     let wideTall = try await rig.needFit().size
 
@@ -279,6 +313,7 @@ final class SlideStyleTests: XCTestCase {
     defer { rig.applet.close() }
 
     await rig.showSlide(titled)
+    await rig.countResizes()
 
     let before = try await rig.needFit()
 
@@ -298,6 +333,7 @@ final class SlideStyleTests: XCTestCase {
     defer { rig.applet.close() }
 
     await rig.showSlide(longSlide(10))
+    await rig.countResizes()
 
     for step in 0..<40 {
       rig.resize(to: NSSize(width: 1280 - CGFloat(step) * 12, height: 720 - CGFloat(step) * 4))
@@ -311,10 +347,11 @@ final class SlideStyleTests: XCTestCase {
       return abs(fit.width - finalWidth) < 2 && fit.size >= fit.floor
     }
 
+    if !settled { XCTFail("no fit ran at the last size. \(await rig.refitReport())") }
+
     let fits = await rig.fitsPane()
     let fit = try await rig.needFit()
 
-    XCTAssertTrue(settled, "no fit ran at the last size")
     XCTAssertTrue(fits || fit.overflow)
   }
 
@@ -665,7 +702,7 @@ final class SlideStyleTests: XCTestCase {
       return true
     }
 
-    XCTAssertTrue(reached, "the page never refit")
+    if !reached { XCTFail("the page never refit. \(await rig.refitReport())") }
 
     if let found { return found }
 
