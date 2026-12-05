@@ -1044,6 +1044,11 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   assertion passed.
 - Suspected cause: any status change while the history is open rebuilds its rows and drops the selection. Filed as
   `20261129-history-cursor-lost-on-a-status-change`.
+- Seen again: 2026-12-05, in CI on the `uterm-025` branch, run 47485825289. It failed at
+  `MessageHistoryUITests.swift:208`, Escape then Focus Message History then two Down presses. The cursor sat on the
+  newest warning row, the first row, where the test expected `pane two note 2`. So the Down presses moved nothing, or
+  a rebuild after them put the cursor back on the first row. The filed bug's rebuild would leave no cursor at all, so
+  this sighting fits it only if a rebuild also resets the cursor to the first row. Not checked.
 - Status: unresolved.
 
 ### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
