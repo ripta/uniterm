@@ -291,7 +291,12 @@ fixed ones.
   `login`. The session reported it before `sleep` showed up in the tree.
 - Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
 - Suspected cause: not traced. The busy signal may come from the shell's fork, before the child is listed under it.
-- Status: unresolved.
+- Cause: the busy flag rises before the shell forks, so the wait could end before `sleep` joined the tree.
+- Checked: with the shell counting to 200,000 before `sleep 1000`, the old wait failed every time with "(2) is not
+  greater than (2)".
+- Fix: "Wait for sleep in the process tree, not for the busy flag" waits until a member of the tree runs `sleep`. It
+  does the same in the two close tests, and drops their 300 ms sleeps.
+- Status: fixed, awaiting clean CI runs.
 
 ### `DataAsideLoadTests.testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading`
 
@@ -300,7 +305,10 @@ fixed ones.
 - Evidence: `DataAsideLoadTests.swift:678`, the session still loading read "idle", not "loading", after the bad send
   failed and before the test released its gate.
 - Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
-- Status: unresolved.
+- Cause: the first table starts loading only once its source resolves off the main actor. Until then the session is
+  idle, so a send that failed first found no table loading. A probe read "idle" right after the source was replaced.
+- Fix: "Wait for the first table to start loading before the failed send".
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInspectorTests.DebuggerTests`, two tests
 
@@ -1118,6 +1126,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Seen again: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no image or data viewer code.
 - Evidence: `ImageViewerUITests.swift:651` failed with "XCTUnwrap failed ... no visible row".
 - Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+- Next sighting: "Describe the table snapshot when the scroll test finds no visible row" makes the failure name the
+  frame the rows were checked against, the scroll view's frame then, and the snapshot's first rows with their frames.
+  Rows outside a stale frame mean the frame was read before the pane settled. No rows at all mean the table had not
+  loaded.
 
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
@@ -1569,7 +1581,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   chrome code.
 - Evidence: `WindowChromeUITests.swift:51`, the window moved 52 points for an 80-point drag, outside the 20-point
   tolerance.
-- Status: unresolved.
+- Status: unresolved. "Say where the window sat when a title bar drag falls short" makes the failure give the frame
+  before and after the drag, the frame a second later, and every screen's frame and visible frame.
+  - A frame that moved on a second later means the read came before the drag settled.
+  - A window stopped at a visible frame's edge means the screen stopped it.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
@@ -1606,7 +1621,8 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the shard. uniterm does not define it, so it is a system window shown in the app's process when the launcher's
   field takes focus. Its owner is not identified: it is not in the text input or Spotlight frameworks a probe could
   load, and a web search found nothing.
-- Status: unresolved.
+- Status: unresolved. "Record the bundle of each window that takes the keyboard" logs the bundle, level, and frame of
+  each window that turns key. The next sighting names the framework that owns `SPRoundedWindow`.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
