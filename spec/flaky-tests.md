@@ -76,7 +76,10 @@ fixed ones.
   focus. The slide pane never became first responder.
 - Tracing: "Read the focused element's label only when one exists", in #182. The next sighting reports the wait's own
   message and who held the keyboard, instead of failing in the report.
-- Status: unresolved.
+- Seen again: 2026-12-05, in the rerun of the same job, attempt 2 of run 47477742559. The same two tests failed the
+  same way, so on CI this fails every time, not now and then. The tracing fix was added to #180 so its next run names
+  the wait that fails.
+- Status: unresolved. Treat it as a CI-only failure of the batch, not a flake.
 
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
