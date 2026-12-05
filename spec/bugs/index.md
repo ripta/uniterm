@@ -95,7 +95,7 @@
 | [20261129-superseded-discard-question-still-shows](20261129-superseded-discard-question-still-shows.md) | A map's superseded discard question still shows before the current one | open, not confirmed |
 | [20261129-unresolved-host-clears-the-address-bar](20261129-unresolved-host-clears-the-address-bar.md) | A typed address whose host does not resolve disappears from the address bar | open |
 | [20261129-controller-commands-have-no-bound-across-calls](20261129-controller-commands-have-no-bound-across-calls.md) | A controller's commands have no bound across calls | proposed |
-| [20261129-damaged-image-data-shows-as-black](20261129-damaged-image-data-shows-as-black.md) | A PNG with damaged pixel data shows as a black image with no warning | open |
+| [20261129-damaged-image-data-shows-as-black](20261129-damaged-image-data-shows-as-black.md) | A PNG with damaged pixel data shows as a black image with no warning | fixed |
 | [20261129-stopped-page-reload-test-fails-in-a-full-class-run](20261129-stopped-page-reload-test-fails-in-a-full-class-run.md) | The stopped-page reload test fails once in a full `BrowserPageUITests` run | open, not confirmed |
 | [20261130-session-allowance-skips-the-large-batch-question](20261130-session-allowance-skips-the-large-batch-question.md) | A session's open allowance skips the large-batch question as if the user had approved the count | open |
 | [20261130-external-declared-run-chrome-shows-unverified-name](20261130-external-declared-run-chrome-shows-unverified-name.md) | Pane chrome names a declared file started outside uniterm by its self-declared name, with no verified ID | fixed |
