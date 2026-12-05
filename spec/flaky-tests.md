@@ -1055,7 +1055,11 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   newest warning row, the first row, where the test expected `pane two note 2`. So the Down presses moved nothing, or
   a rebuild after them put the cursor back on the first row. The filed bug's rebuild would leave no cursor at all, so
   this sighting fits it only if a rebuild also resets the cursor to the first row. Not checked.
-- Status: unresolved.
+- Checked: the CI run's kept log shows both Down presses dequeued by the app, with `HistoryTableView` as first
+  responder for each. So the keys reached the table, and the cursor still ended on the first row.
+- Status: unresolved. "Record each table selection change in the input recorder" logs every cursor move with its row.
+  - A move to row 2 and a later move back to row 0 with no key between means something reset the cursor.
+  - No move after the Down presses means the table took the keys and did not move.
 
 ### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
 

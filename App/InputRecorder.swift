@@ -203,6 +203,23 @@
       center.addObserver(
         self, selector: #selector(windowResignedKey), name: NSWindow.didResignKeyNotification,
         object: nil)
+      center.addObserver(
+        self, selector: #selector(tableSelectionChanged),
+        name: NSTableView.selectionDidChangeNotification, object: nil)
+    }
+
+    /// A table's selection is a keyboard cursor in some panes, such as the message history's rows.
+    /// A cursor that ends somewhere the keys did not move it shows here as a change with no key
+    /// before it.
+    @objc private func tableSelectionChanged(_ notification: Notification) {
+      guard let table = notification.object as? NSTableView else { return }
+
+      let at = Date.now.timeIntervalSinceReferenceDate
+      let kind = String(describing: type(of: table))
+
+      logger.log(
+        "table_selection at=\(at) class=\(kind, privacy: .public) row=\(table.selectedRow) rows=\(table.numberOfRows)"
+      )
     }
 
     @objc private func windowBecameKey(_ notification: Notification) {
