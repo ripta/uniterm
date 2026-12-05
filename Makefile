@@ -43,6 +43,10 @@ SHARD ?=
 SHARDS ?=
 # Space-separated swift test filters, for test-package-select.
 PACKAGE_TESTS ?=
+# Start of the window ci-first-try-report measures, in UTC, such as 2026-12-05T19:08:00Z.
+SINCE ?=
+# End of that window, in UTC. Empty means now.
+UNTIL ?=
 # The compatibility record that test-webkit-smoke writes this build's entry into.
 WEBKIT_RECORD ?= $(abspath Packages/UnitermKit/Sources/BrowserInspector/Resources/webkit-compatibility.json)
 
@@ -311,3 +315,8 @@ ci-result:
 .PHONY: ci-waiting-evidence
 ci-waiting-evidence: ## Report from GitHub whether CI has produced what the waiting checks need
 	bash scripts/ci-waiting-evidence.sh
+
+.PHONY: ci-first-try-report
+ci-first-try-report: ## Report from GitHub how often a pull request's first CI attempt failed and which tests failed, e.g. make ci-first-try-report SINCE=2026-12-05T19:08:00Z
+	@if [[ -z "$(SINCE)" ]]; then echo "Error: SINCE is empty. Set SINCE to the window's start, such as 2026-12-05T19:08:00Z" >&2; exit 1; fi
+	python3 scripts/ci-first-try-report.py --since "$(SINCE)" $(if $(UNTIL),--until "$(UNTIL)")
