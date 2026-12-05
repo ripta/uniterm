@@ -293,26 +293,44 @@ final class MessageHistoryUITests: UnitermUITestCase {
 
   // MARK: Loss strip
 
-  /// Catches a loss strip with the wrong counts, an info flood that evicts another pane's rows, an
-  /// Acknowledge that is enabled with nothing unseen or dimmed with dropped unseen errors, and an
-  /// Acknowledge that does not clear the unseen sentence. The expected counts come from the
-  /// retention rule: 400 rows that are not errors and 100 errors, with the oldest rows of the
-  /// most represented source dropped first.
+  /// Catches a loss strip with the wrong count after an info flood, an info flood that evicts
+  /// another pane's rows, and an Acknowledge that is enabled with nothing unseen. The expected
+  /// count comes from the retention rule: 400 rows that are not errors, with the oldest rows of
+  /// the most represented source dropped first.
   ///
-  /// It keeps the strip after an info flood and after an error flood, in Light, for a person to
-  /// judge. `testTheLossStripCountsWhatRetentionDroppedInDark` does the same in Dark.
+  /// It keeps the strip after the flood, in Light, for a person to judge.
+  /// `testTheLossStripCountsWhatAnInfoFloodDroppedInDark` does the same in Dark. Each appearance
+  /// and each flood is its own launch. Switching the appearance in Settings cost about 13 seconds
+  /// a time.
   ///
-  /// With 500 rows in the history each accessibility query takes about a second, and walking the
-  /// rows one by one takes minutes. So after the floods the counts come from the strip's text, and
-  /// rows are read only through single queries. The test gets the suite's 120-second ceiling. Each appearance is its own launch, since switching it in
-  /// Settings cost about 13 seconds a time.
-  func testTheLossStripCountsWhatRetentionDropped() throws {
-    try checkLossStrip(appearance: "light")
+  /// With 500 rows in the history each accessibility query walks them all. That took about 1.4 s
+  /// a query on an idle Mac and about 5 s on CI, so both floods in one test ran past the
+  /// 120-second ceiling there. After a flood the test reads the strip, its button, and the newest
+  /// row from one snapshot, and rows only through single queries.
+  func testTheLossStripCountsWhatAnInfoFloodDropped() throws {
+    try checkInfoFlood(appearance: "light")
   }
 
-  /// As `testTheLossStripCountsWhatRetentionDropped`, in Dark.
-  func testTheLossStripCountsWhatRetentionDroppedInDark() throws {
-    try checkLossStrip(appearance: "dark")
+  /// As `testTheLossStripCountsWhatAnInfoFloodDropped`, in Dark.
+  func testTheLossStripCountsWhatAnInfoFloodDroppedInDark() throws {
+    try checkInfoFlood(appearance: "dark")
+  }
+
+  /// Catches a loss strip with the wrong counts after an info flood and then an error flood, an
+  /// Acknowledge dimmed with dropped unseen errors, a newest row that is not the last error, and an
+  /// Acknowledge that does not clear the unseen sentence. The expected counts come from the
+  /// retention rule: 400 rows that are not errors and 100 errors.
+  ///
+  /// It keeps the strip after the error flood, in Light, for a person to judge.
+  /// `testTheLossStripCountsWhatAnErrorFloodDroppedInDark` does the same in Dark. The info flood
+  /// runs with the history closed, so it costs no slow queries here.
+  func testTheLossStripCountsWhatAnErrorFloodDropped() throws {
+    try checkErrorFlood(appearance: "light")
+  }
+
+  /// As `testTheLossStripCountsWhatAnErrorFloodDropped`, in Dark.
+  func testTheLossStripCountsWhatAnErrorFloodDroppedInDark() throws {
+    try checkErrorFlood(appearance: "dark")
   }
 
   /// How long one existence query of `element` takes, in seconds, to two decimals.
@@ -323,13 +341,11 @@ final class MessageHistoryUITests: UnitermUITestCase {
     return String(format: "%.2f", Date().timeIntervalSince(started))
   }
 
-  private func checkLossStrip(appearance: String) throws {
-    executionTimeAllowance = 120
-
+  /// Launches with notes from two panes and pane 2 under remote control, with the history closed
+  /// and pane 2 focused. Returns how many rows that are not errors the history held.
+  private func launchWithNotes(appearance: String) throws -> (app: XCUIApplication, others: Int) {
     let app = launchApp(settings: ["appearance": appearance])
     let window = mainWindow(in: app)
-    let loss = window.staticTexts["history-loss"]
-    let acknowledge = window.buttons["history-loss-acknowledge"]
 
     _ = waitForTerminal(in: app)
     try postNotes("pane one note", count: 2, in: app)
@@ -340,32 +356,40 @@ final class MessageHistoryUITests: UnitermUITestCase {
     openHistory(in: app)
 
     let before = shownLines(in: window)
-    let others = before.filter { !$0.hasPrefix("error  ") }.count
     XCTAssertLessThan(before.count, 8, "too many rows to count in view: \(before)")
-    XCTAssertFalse(loss.exists, "a loss strip shows before anything was dropped")
-
-    // CI has seen each element query take about 5 s once the flood is in, which runs the test past
-    // its allowance. Timing the same query before and after the flood says whether the flood's
-    // rows are what slows it.
-    let queryBeforeFlood = timeQuery(loss)
+    XCTAssertFalse(
+      window.staticTexts["history-loss"].exists, "a loss strip shows before anything was dropped")
 
     toggleHistory(in: app)
     clickTerminal(2, in: window)
+
+    return (app, before.filter { !$0.hasPrefix("error  ") }.count)
+  }
+
+  private func checkInfoFlood(appearance: String) throws {
+    executionTimeAllowance = 120
+
+    let (app, others) = try launchWithNotes(appearance: appearance)
+    let window = mainWindow(in: app)
+    let loss = window.staticTexts["history-loss"]
+
+    // CI has seen each element query take about 5 s once the flood is in. Timing the same query
+    // before and after the flood says whether the flood's rows are what slows it.
+    let queryBeforeFlood = timeQuery(loss)
+
     try post(.info, count: 450, in: app)
-    openHistory(in: app)
-    _ = loss.appears(timeout: 5)
+
+    let othersDropped = others + 450 - 400
+    let infoText = "The history dropped \(othersDropped) other messages to stay within its limits."
+    let reading = openFloodedHistory(in: app) { $0.loss == infoText }
+
     print(
       "message-history query: \(queryBeforeFlood) s before the flood, \(timeQuery(loss)) s after")
     settleForScreenshot()
     keepForReview(window, check: Self.lossCheck, name: "\(appearance)-info-flood")
 
-    let othersDropped = others + 450 - 400
-    let infoText = "The history dropped \(othersDropped) other messages to stay within its limits."
-
-    XCTAssertTrue(
-      waitFor(loss, timeout: 5) { $0 == infoText },
-      "the strip reads '\(loss.value as? String ?? "nothing")', expected '\(infoText)'")
-    XCTAssertFalse(acknowledge.isEnabled, "Acknowledge is enabled with nothing unseen")
+    XCTAssertEqual(reading?.loss, infoText, "the strip reads wrong")
+    XCTAssertEqual(reading?.acknowledgeEnabled, false, "Acknowledge is enabled with nothing unseen")
 
     for (pane, note) in [("(pane 1)", "pane one note"), ("(pane 2)", "pane two note")] {
       chooseFilter(endingWith: pane, in: window)
@@ -373,40 +397,104 @@ final class MessageHistoryUITests: UnitermUITestCase {
         rows(containing: note, in: window).count, 2,
         "the info flood dropped a row of \(pane)")
     }
+  }
 
-    chooseFilter(endingWith: "All", in: window)
+  private func checkErrorFlood(appearance: String) throws {
+    executionTimeAllowance = 120
 
-    toggleHistory(in: app)
-    clickTerminal(2, in: window)
+    let (app, others) = try launchWithNotes(appearance: appearance)
+    let window = mainWindow(in: app)
+
+    try post(.info, count: 450, in: app)
+
+    // An error spends its budget turn only once the bar shows it. The info flood's last line holds
+    // the bar until its idle timeout, and errors that arrive meanwhile never find the budget spent,
+    // so no limit notice comes. The bar clears its message area when it goes idle.
+    XCTAssertTrue(
+      waitFor(window.staticTexts["status-message"], timeout: 15) { $0.isEmpty },
+      "the bar never went idle after the info flood")
+
     try post(.error, count: 150, in: app)
-    openHistory(in: app)
-    _ = loss.appears(timeout: 5)
-    settleForScreenshot()
-    keepForReview(window, check: Self.lossCheck, name: "\(appearance)-error-flood")
 
     // The poster's second error finds its error budget spent, so uniterm posts one limit notice. It
     // is an info row from the host, which pushes one more row out of the other pool. The info flood
     // takes too few bar turns to start a stretch of its own, so it adds no notice.
-    let errorOthersDropped = othersDropped + 1
+    let othersDropped = others + 450 - 400 + 1
     let errorText =
-      "The history dropped 50 errors and \(errorOthersDropped) other messages to stay within its "
+      "The history dropped 50 errors and \(othersDropped) other messages to stay within its "
       + "limits."
+    let unseen = errorText + " It held 50 unseen errors."
+    let reading = openFloodedHistory(in: app) { $0.loss == unseen }
 
-    XCTAssertTrue(
-      waitFor(loss, timeout: 5) { $0 == errorText + " It held 50 unseen errors." },
-      "the strip reads '\(loss.value as? String ?? "nothing")'")
-    XCTAssertTrue(acknowledge.isEnabled, "Acknowledge is dimmed with dropped unseen errors")
-    let newest = window.staticTexts.matching(identifier: "history-row").firstMatch.value as? String
+    settleForScreenshot()
+    keepForReview(window, check: Self.lossCheck, name: "\(appearance)-error-flood")
+
+    XCTAssertEqual(reading?.loss, unseen, "the strip reads wrong")
+    XCTAssertEqual(
+      reading?.acknowledgeEnabled, true, "Acknowledge is dimmed with dropped unseen errors")
     XCTAssertNotNil(
-      newest?.range(
+      reading?.newest?.range(
         of: #"^error  \#(Self.poster): test post error 150 of 150$"#, options: .regularExpression),
-      "the newest row reads '\(newest ?? "nothing")', not the last error")
+      "the newest row reads '\(reading?.newest ?? "nothing")', not the last error")
 
-    acknowledge.click()
+    window.buttons["history-loss-acknowledge"].click()
 
+    var after: HistoryReading?
     XCTAssertTrue(
-      waitFor(loss, timeout: 5) { $0 == errorText }, "Acknowledge left the unseen sentence")
-    XCTAssertFalse(acknowledge.isEnabled, "Acknowledge stayed enabled")
+      pollUntil(timeout: 5) {
+        after = readHistory(in: window)
+        return after?.loss == errorText && after?.acknowledgeEnabled == false
+      },
+      "after Acknowledge the strip reads '\(after?.loss ?? "nothing")', and Acknowledge is "
+        + (after?.acknowledgeEnabled == true ? "still enabled" : "dimmed or missing"))
+  }
+
+  /// What a flooded history shows, read from one snapshot of the panel.
+  private struct HistoryReading {
+    var loss: String?
+    var acknowledgeEnabled: Bool?
+    var newest: String?
+  }
+
+  /// Reads the loss strip, its Acknowledge, and the newest row from one snapshot. With 500 rows
+  /// each query walks them all, so one snapshot stands in for a query per element.
+  private func readHistory(in window: XCUIElement) -> HistoryReading? {
+    guard let panel = try? window.groups["status-history"].snapshot() else { return nil }
+
+    var reading = HistoryReading()
+    var queue: [XCUIElementSnapshot] = [panel]
+
+    // Breadth first, so the first row label found is the top row's.
+    while !queue.isEmpty {
+      let node = queue.removeFirst()
+
+      switch node.identifier {
+      case "history-loss": reading.loss = node.value as? String
+      case "history-loss-acknowledge": reading.acknowledgeEnabled = node.isEnabled
+      case "history-row" where reading.newest == nil: reading.newest = node.value as? String
+      default: break
+      }
+
+      queue.append(contentsOf: node.children)
+    }
+
+    return reading
+  }
+
+  /// Opens the closed history and reads it until `done` holds or 5 seconds pass. Returns the last
+  /// reading.
+  private func openFloodedHistory(
+    in app: XCUIApplication, until done: (HistoryReading) -> Bool
+  ) -> HistoryReading? {
+    toggleHistory(in: app)
+
+    var reading: HistoryReading?
+    _ = pollUntil(timeout: 5) {
+      reading = readHistory(in: mainWindow(in: app))
+      return reading.map(done) ?? false
+    }
+
+    return reading
   }
 
   // MARK: Posting
