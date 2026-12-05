@@ -1286,13 +1286,18 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   never got the event, the host could ask the page to refit after its frame changes.
 - Seen again: 2026-12-05, in CI `package` attempt 1 of #174, run 47459965423, on the batch rebased onto main. The same
   three tests failed with the same messages, and no other slide test failed.
-- Fix: "Ask the page to refit a slide when the pane's size changes", added to #174. The pane now asks the page to
-  refit after the web view's size changes, so a fit no longer rests on WebKit sending `resize`. Its new test blocks
-  the page's own `resize` listeners and still sees a fit at the new size. It fails without the change.
-- Tracing: "Report what the page measured when a slide never refits", also in #174. A failure in these three tests now
-  prints the page's resize-event count, its window and root sizes, the pane's size, and the last fit's width, in the
-  `package` job's log. A failure after the fix with the page's size still at the old value means the page never
-  learned the new size. The fix does not cover that case.
+- Tracing: "Report what the page measured when a slide never refits", added to #174. A failure in these tests now
+  prints the page's resize-event count, its window and root sizes, the pane's size, and the last fit's width.
+- Seen again: 2026-12-05, in CI `package` of #174, run 47468997667, with the tracing. The page saw its resize events
+  and refit every time. Each fit ran at the root's size, which was 17 points short of the window in both directions:
+  795x547 in an 812x564 window, 623x343 in 640x360. A legacy scroll bar is 17 points wide.
+- Cause found: the slide root keeps its scroll bars on purpose, so a Mac that shows legacy scroll bars fits the slide
+  17 points short of the pane. CI's runners show legacy scroll bars, at least on some runs. The tests expected the fit
+  at the pane's full size, which only holds with overlay scroll bars. The earlier lead, a stalled WebKit, was wrong.
+- Fix: "Expect a slide's fit inside the page's scroll bars", in #174. Each test measures the page's scroll bar gutter
+  and expects the fit at the pane's size less that gutter. This WebKit ignores custom scroll bar styles, so no local
+  run can show legacy scroll bars without changing the Mac's own setting. The fix pins the behavior, not the bug.
+  "Ask the page to refit a slide when the pane's size changes" guarded the wrong cause and is taken back in #174.
 - Status: fixed, awaiting clean CI runs.
 
 ### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
