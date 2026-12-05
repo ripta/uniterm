@@ -1623,6 +1623,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   Return, which then arrives. uniterm opens no window there. The recorder named the window only by number, so the PR
   "Name the class of each window the input recorder sees turn key" adds its class. A likely suspect is the input source
   indicator macOS shows beside a newly focused text field. That is not checked.
+- Seen again: 2026-12-05, in CI `app (1)` of #172, run 47458505040, in
+  `LayoutUITests.testQuitAndRelaunchRestoreTheSplitLayoutAndTheShellDirectory`, at the same helper line. #172 adds the
+  window's class to the recorder, so this sighting names the window: about 120 ms after Cmd-D, while the Return was
+  being sent, an `SPRoundedWindow` turned key and the Return never reached the app. That class turned key 10 times in
+  the shard. uniterm does not define it, so it is a system window shown in the app's process when the launcher's
+  field takes focus. Its owner is not identified: it is not in the text input or Spotlight frameworks a probe could
+  load, and a web search found nothing.
 - Status: unresolved.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
