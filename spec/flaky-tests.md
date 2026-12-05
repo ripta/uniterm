@@ -116,7 +116,19 @@ fixed ones.
   `dev.uniterm.app` `focus` category. The kept log now collects that category. At the next sighting, read the
   `[dev.uniterm.app:focus]` lines of the failing test in the shard's kept log. They show which responder the slide
   waited on, which one held the keyboard when the slide showed, and whether the page was refused the keyboard.
-- Status: unresolved. It blocks UTERM-025's landing. It fails every CI attempt so far, so it is not a flake.
+- Seen again: 2026-12-05, in CI `app (1)` of #180, run 47499962075, with the focus trace. Both tests failed the same
+  way. In the revoke test, pane 4 asked for the keyboard at 09:01:05.672 while the review panel was key, so the
+  terminal kept it. At 09:01:06.139 the focus mark followed that responder back to pane 1. At 09:01:08.257 the Markdown
+  page took the keyboard, with the window key. No line shows the mark following it to pane 4.
+- Cause: the focus mark followed the first responder only from `NSWindow.didUpdateNotification`, which the window
+  posts after an event. The slide takes the keyboard when its page loads, with no event after it, so the mark stayed
+  on the terminal while keys went to the slide. The test waits for the slide pane's mark. Locally a later event moved
+  the mark, which hid the bug. "Nothing has keyboard focus" in the report means only that no element inside the web
+  view reported focus.
+- Fix: "Move the focus mark with the keyboard when no event follows". The mark also follows each change of the
+  window's first responder, observed by key-value observing. `FocusMarkTests` moves the responder with no event, and
+  failed before the fix with the mark left on pane 1.
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`
 
