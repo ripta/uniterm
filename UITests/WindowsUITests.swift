@@ -56,9 +56,13 @@ final class WindowsUITests: UnitermUITestCase {
     XCTAssertFalse(one.groups["pane-2"].exists)
 
     let moved = two.textViews["terminal"]
-    XCTAssertTrue(
-      waitFor(moved, timeout: 20) { $0.contains("before:retained:") },
-      "the moved shell lost its screen")
+    let screenKept = waitFor(moved, timeout: 20) { $0.contains("before:retained:") }
+
+    if !screenKept {
+      attachLostScreen(of: moved, in: app)
+    }
+
+    XCTAssertTrue(screenKept, "the moved shell lost its screen")
 
     app.typeText("echo \"after:${ut_popout}:\"\n")
     XCTAssertTrue(
@@ -76,6 +80,31 @@ final class WindowsUITests: UnitermUITestCase {
     app.typeText("exit\n")
     XCTAssertTrue(waitUntilGone(two), "the new window stayed after its shell ended")
     XCTAssertTrue(one.exists, "the first window closed with it")
+  }
+
+  /// Records what a moved terminal shows when its screen is missing, with every window's terminals
+  /// and a screenshot. CI has lost the screen once and local runs never have, so the attachments
+  /// show whether the shell restarted, the text scrolled out of view, or the screen was cleared.
+  private func attachLostScreen(of moved: XCUIElement, in app: XCUIApplication) {
+    var lines = ["moved terminal exists: \(moved.exists)"]
+    lines.append("moved terminal value:\n\(moved.value as? String ?? "<no value>")")
+
+    let terminals = app.textViews.matching(identifier: "terminal").allElementsBoundByIndex
+
+    for (index, terminal) in terminals.enumerated() {
+      let value = terminal.value as? String ?? "<no value>"
+      lines.append("terminal \(index) frame \(terminal.frame):\n\(value)")
+    }
+
+    let text = XCTAttachment(string: lines.joined(separator: "\n\n"))
+    text.name = "pop-out-lost-screen.txt"
+    text.lifetime = .keepAlways
+    add(text)
+
+    let screen = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    screen.name = "pop-out-lost-screen"
+    screen.lifetime = .keepAlways
+    add(screen)
   }
 
   /// Catches a Pop Out of a window's only pane that ends its shell, or leaves the emptied window

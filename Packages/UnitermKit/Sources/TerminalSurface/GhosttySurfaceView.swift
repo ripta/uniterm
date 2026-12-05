@@ -744,9 +744,26 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
   private func pushSize() {
     guard let surface, frame.width > 0, frame.height > 0 else { return }
 
+    let before = gridSize
     let scaled = convertToBacking(frame.size)
     ghostty_surface_set_size(surface, UInt32(scaled.width), UInt32(scaled.height))
+
+    let after = gridSize
+
+    if after != before {
+      let width = frame.width
+      let height = frame.height
+      let window = window?.identifier?.rawValue ?? "none"
+
+      Self.sizeLog.log(
+        "grid \(before.columns)x\(before.rows) -> \(after.columns)x\(after.rows), frame \(width)x\(height), window \(window)"
+      )
+    }
   }
+
+  /// A grid that shrinks to a few rows pushes the screen into scrollback, out of the viewport that
+  /// `accessibilityValue` reads. The log names each grid change, so a lost screen can be traced.
+  private static let sizeLog = Logger(subsystem: "dev.uniterm.app", category: "terminal-size")
 
   // MARK: Mouse
 

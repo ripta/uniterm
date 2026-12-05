@@ -62,6 +62,21 @@ fixed ones.
 
 ## Potential
 
+### `WindowsUITests.testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn`
+
+- Seen: 2026-12-05, once, in CI `app (2)` of #185, run 47514724128, the first CI run of the test. #185 adds Pop Out.
+- Evidence: `WindowsUITests.swift:59`, "the moved shell lost its screen". The moved pane's terminal never showed
+  `before:retained:` in 20 s, though the same terminal showed it before the move. The new window became key at 960 by
+  640, and pane 2 took the keyboard. The test stops at its first failure, so whether the shell survived is not known.
+- Checked: it passed 3 of 3 locally on the same tree. The local size trace shows the moved terminal going from 58x34
+  to 119x34, with no row loss on the way. The only-pane Pop Out test passed in the same CI job.
+- Tracing: "Trace the terminal grid size and record a moved terminal's lost screen". The app logs each grid change
+  under `terminal-size` in the kept log. On failure, the test attaches `pop-out-lost-screen.txt`, which holds every
+  terminal's text, and a screenshot. A row count that drops near the move points at a resize that scrolled the screen
+  out of the viewport. A fresh prompt with no earlier output points at a restarted shell. An empty value points at the
+  read.
+- Status: unresolved.
+
 ### `PresentationUITests.testThePresenterExampleStepsADeckAndStopsFromThePalette`, the arrow step
 
 - Seen: 2026-12-05, twice, locally. Once in an experiment that held the first slide's show for 3 s, before the focus
