@@ -1057,9 +1057,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   this sighting fits it only if a rebuild also resets the cursor to the first row. Not checked.
 - Checked: the CI run's kept log shows both Down presses dequeued by the app, with `HistoryTableView` as first
   responder for each. So the keys reached the table, and the cursor still ended on the first row.
-- Status: unresolved. "Record each table selection change in the input recorder" logs every cursor move with its row.
-  - A move to row 2 and a later move back to row 0 with no key between means something reset the cursor.
-  - No move after the Down presses means the table took the keys and did not move.
+- Cause: every rebuild of the open history's rows cleared the table's selection, and any status change rebuilds them.
+  A rebuild after both Down presses leaves no cursor, which is the 2026-11-29 sighting. A rebuild between the two
+  presses clears the cursor after the first, and the second Down then selects the first row. That is the 2026-12-05
+  sighting, with both keys reaching the table.
+- Checked: `HistoryPanelTests.testAStatusChangeBetweenTwoDownPressesLeavesTheCursorTwoRowsDown` runs Down, a status
+  change, then Down. Without the fix the cursor ends on the newest row, as in CI. Two more tests cover an arrival and
+  a status change that adds no row, and each found no cursor without the fix.
+- Fix: "Keep the history's row cursor on its message across a rebuild". The cursor follows its message by record ID
+  after each rebuild. The bug `20261129-history-cursor-lost-on-a-status-change` is closed by it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
 
@@ -1105,7 +1112,7 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Fix: "Read only the script's finished reply lines in the image pane test" takes only lines that end in a newline.
 - Status: fixed, awaiting clean CI runs.
 
-### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
+### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`, now split by flood
 
 - Seen: 2026-11-29, twice in local scoped runs during the UTERM-047 work-queue run. The first, "the shell never
   finished posting", came while another build ran on the machine. The second, "the shell never finished its notes"
@@ -1123,10 +1130,26 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: 2026-12-05, locally, on an idle machine. One existence query took 0.04 s before the 450-post flood and 1.1 to
   1.4 s after it, in both appearances. So the flood's rows alone make each query about 30 times slower. A runner about
   4 times slower than this machine reaches CI's 5 s.
-- Status: unresolved. The cost follows the rows XCUITest walks, not a stall. "Time the history's queries around the
-  loss strip's flood" prints both timings on every run, so CI's log now gives the runner's figures too. A fix makes the
-  flood cheaper to query, such as fewer rows in view, or proves the 5 s is something else. That is a design call on the
-  test, not made here.
+- Seen again: 2026-12-05, in CI `app (1)` of #180, run 47485825289. Both appearances ran past the 2-minute
+  allowance, with element queries taking about 4.5 s each from 17 s into the test.
+- Checked: 2026-12-05, locally. Walking the window's accessibility tree inside the app took 3 ms with 500 rows and
+  built no extra row views. So the cost is XCUITest's snapshot of the rows, not the app. Queries made while a pane
+  filter narrows the list ran in 0.05 s. The old test made about 24 queries across all 500 rows after its two floods.
+  At CI's 4.5 s each, that alone is past the allowance.
+- Cause: one test held both floods and read each element with its own query, so its cost scaled with the runner's
+  snapshot speed times about 24.
+- Fix: "Split the loss strip test by flood and read the flooded history in one snapshot". Each flood runs in its own
+  launch, as `testTheLossStripCountsWhatAnInfoFloodDropped` and `testTheLossStripCountsWhatAnErrorFloodDropped`, each
+  with a Dark twin. After a flood, the strip's text, Acknowledge's state, and the newest row come from one snapshot of
+  the panel. Every assertion stayed. Locally each test now takes 29 to 33 s, against 56 s for the old one, and about
+  14 s of an error test comes after its flood.
+- The split exposed a race. The old test's info-flood checks took long enough for the bar to go idle before the
+  errors came. Posted at once, the errors arrive while the bar still shows the info flood's last line. An error spends
+  its budget turn only once shown, so no error finds the budget spent, and the limit notice the count expects never
+  comes. The light test failed this way once, reading 54 others dropped where 55 were expected. The test now waits for
+  the bar's message area to clear before it posts the errors. The wait took about 6 s.
+- Status: fixed, awaiting clean CI runs. Each info-flood test prints the query timings from "Time the history's
+  queries around the loss strip's flood".
 
 ### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
 
