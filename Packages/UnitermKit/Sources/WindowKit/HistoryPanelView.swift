@@ -251,6 +251,11 @@ final class HistoryPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
   var lossText: String { lossLabel.stringValue }
 
+  /// The line under the row cursor, or nil when no row is selected. Tests read it.
+  var cursorLine: String? {
+    lines.indices.contains(table.selectedRow) ? lines[table.selectedRow] : nil
+  }
+
   // MARK: Setup
 
   private func configureFilter() {
@@ -309,10 +314,19 @@ final class HistoryPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate
       case .pane(let id): messages.filter { $0.source.paneID == id }
       }
 
+    let cursor = shown.indices.contains(table.selectedRow) ? shown[table.selectedRow].id : nil
+
     shown = Array(matching.reversed())
     lines = shown.map(StatusBarContent.historyLine)
 
     table.reloadData()
+
+    // The reload clears the selection, and an arrival shifts every row down. The cursor follows
+    // its message. A message that left the list takes the cursor with it.
+    if let cursor, let row = shown.firstIndex(where: { $0.id == cursor }) {
+      table.selectRowIndexes([row], byExtendingSelection: false)
+    }
+
     layoutSubtreeIfNeeded()
     reportExposure()
   }

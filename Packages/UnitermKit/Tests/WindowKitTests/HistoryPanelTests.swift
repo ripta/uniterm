@@ -372,6 +372,84 @@ final class HistoryPanelTests: XCTestCase {
     XCTAssertFalse(panel.isKeyboardEngaged)
   }
 
+  /// Catches a row cursor that jumps to another message when a new one arrives. The list is newest
+  /// first, so each arrival pushes every row down one place, and the cursor must move with its row.
+  func testTheCursorStaysOnItsMessageWhenAnotherArrives() throws {
+    let fixture = try makeFixture()
+
+    for text in ["a", "b", "c"] {
+      fixture.center.post(level: .info, text: text)
+    }
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    try press(.down, times: 2, in: fixture)
+    XCTAssertEqual(panel.cursorLine, "info  uniterm: a")
+
+    fixture.center.post(level: .warning, text: "d")
+
+    XCTAssertEqual(panel.lines.first, "warning  uniterm: d")
+    XCTAssertEqual(panel.cursorLine, "info  uniterm: a", "the cursor left its message")
+  }
+
+  /// Catches a row cursor lost to a status change that adds no row, such as the bar's idle
+  /// timeout clearing the message line.
+  func testTheCursorSurvivesAStatusChangeThatAddsNoRow() throws {
+    let fixture = try makeFixture()
+
+    for text in ["a", "b", "c"] {
+      fixture.center.post(level: .info, text: text)
+    }
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    try press(.down, times: 2, in: fixture)
+    let lines = panel.lines
+
+    fixture.scheduler.fireLast()
+
+    XCTAssertEqual(panel.lines, lines)
+    XCTAssertEqual(panel.cursorLine, "info  uniterm: a", "the cursor left its message")
+  }
+
+  /// Catches the cursor that CI saw land back on the newest row. A status change between two
+  /// Down presses cleared the cursor, and the second Down then started over from the top.
+  func testAStatusChangeBetweenTwoDownPressesLeavesTheCursorTwoRowsDown() throws {
+    let fixture = try makeFixture()
+
+    for text in ["a", "b", "c"] {
+      fixture.center.post(level: .info, text: text)
+    }
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    try press(.down, times: 1, in: fixture)
+    fixture.scheduler.fireLast()
+    try press(.down, times: 1, in: fixture)
+
+    XCTAssertEqual(panel.cursorLine, "info  uniterm: a", "the cursor started over")
+  }
+
+  private enum Arrow: UInt16 {
+    case down = 125
+  }
+
+  /// Sends an arrow key to the window's first responder, the way the keyboard does.
+  private func press(_ arrow: Arrow, times: Int, in fixture: WindowFixture) throws {
+    let window = try XCTUnwrap(fixture.controller.window)
+    let characters = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+
+    for _ in 0..<times {
+      let event = try XCTUnwrap(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [.numericPad, .function], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: characters,
+          charactersIgnoringModifiers: characters, isARepeat: false, keyCode: arrow.rawValue))
+
+      window.firstResponder?.keyDown(with: event)
+    }
+  }
+
   /// Catches a key loop that leaves the panel out: the table, the filter, and the loss control
   /// when it shows.
   func testTabReachesTheFilterAndTheLossControl() throws {
