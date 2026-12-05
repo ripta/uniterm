@@ -1079,6 +1079,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     completion signal.
   - Frames that still overlap mean the bar settled with the message area across the slots, which is a layout bug.
 
+### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
+
+- Seen: 2026-12-05, once, in CI on main, run 47476422624. It failed at `ImageViewerUITests.swift:1271` with the reply
+  "step 6 done " where "step 6 done - -" was expected. Every other step matched.
+- Cause: the test took the first line starting with the step's number, finished or not. The script writes each reply
+  in parts, and the test read the file between them.
+- Checked: with the script made to pause between the two halves of each reply, the old test failed every reply after
+  the first in the same way. The pause stays in the test.
+- Fix: "Read only the script's finished reply lines in the image pane test" takes only lines that end in a newline.
+- Status: fixed, awaiting clean CI runs.
+
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
 
 - Seen: 2026-11-29, twice in local scoped runs during the UTERM-047 work-queue run. The first, "the shell never

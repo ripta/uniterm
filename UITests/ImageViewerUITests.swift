@@ -1187,7 +1187,12 @@ final class ImageViewerUITests: UnitermUITestCase {
 
         (defn field [key] (let [value (get reply key)] (if (nil? value) "-" value)))
 
-        (print "step " number " " (field :state) " " (field :index) " " (field :count))
+        # A reply line reaches the file in parts. The pause holds the first part alone in the file
+        # for a moment, so the test proves it reads only finished lines.
+        (prin "step " number " " (field :state) " ")
+        (flush)
+        (os/sleep 0.2)
+        (print (field :index) " " (field :count))
         (flush)
         (os/sleep 3))
 
@@ -1223,7 +1228,11 @@ final class ImageViewerUITests: UnitermUITestCase {
     func replyLine(_ number: Int) -> String? {
       let text = (try? String(contentsOfFile: output, encoding: .utf8)) ?? ""
 
-      return text.split(separator: "\n").first { $0.hasPrefix("step \(number) ") }.map(String.init)
+      // Only the lines before the last newline are finished. The script may still be writing the
+      // rest, and CI once read a reply cut off before its index and count.
+      let finished = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+
+      return finished.first { $0.hasPrefix("step \(number) ") }.map(String.init)
     }
 
     var replies: [String] = []
