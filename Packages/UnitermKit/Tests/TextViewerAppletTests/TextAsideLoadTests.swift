@@ -388,6 +388,26 @@ final class TextAsideLoadTests: XCTestCase {
     let drop = applet.replaceSource(withDropped: second)
     let standby = try await standbyRendering(applet)
 
+    // CI once saw the old page never report itself rendered after the reload. What the shown page
+    // reported from here on names where it stopped. The pane's own callbacks still run.
+    var reports: [String] = []
+    let rendered = view.onRendered
+    let failed = view.onFailed
+    let terminated = view.onTerminated
+
+    view.onRendered = { [weak view] in
+      reports.append("rendered \(view?.generation ?? -1)")
+      rendered?()
+    }
+    view.onFailed = { reason in
+      reports.append("failed: \(reason)")
+      failed?(reason)
+    }
+    view.onTerminated = {
+      reports.append("content process ended")
+      terminated?()
+    }
+
     applet.reload()
     applet.fileChanged(FileSignature.of(path: first.path))
 
@@ -403,7 +423,10 @@ final class TextAsideLoadTests: XCTestCase {
 
     let reloaded = await Harness.eventually { applet.content.markdownView?.isRendered == true }
 
-    XCTAssertTrue(reloaded)
+    XCTAssertTrue(
+      reloaded,
+      "the page at generation \(view.generation) reported \(reports), and the pane shows "
+        + "\(applet.content.markdownView === view ? "it" : "another page")")
 
     let text = await pageText(applet.content.markdownView)
 

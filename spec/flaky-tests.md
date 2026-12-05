@@ -164,7 +164,13 @@ fixed ones.
   jobs were cancelled before they started.
 - Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
   after that. It passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Status: unresolved. "Name what the reloading page reported when it never renders" makes the next failure list
+  every render, failure, and content process end the shown page reported after the reload, with its generation.
+  - No report at all means WebKit never finished either reload's load.
+  - A render listed at a lower generation than the page's final one means the second reload reset the page after the
+    first one rendered, and the second reload's render never came. The view drops a render from an older load before
+    reporting it, so such a render cannot show up here.
+  - A content process end means WebKit lost the page.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
