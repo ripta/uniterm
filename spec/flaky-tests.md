@@ -64,18 +64,19 @@ fixed ones.
 
 ### `WindowsUITests.testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn`
 
-- Seen: 2026-12-05, once, in CI `app (2)` of #185, run 47514724128, the first CI run of the test. #185 adds Pop Out.
-- Evidence: `WindowsUITests.swift:59`, "the moved shell lost its screen". The moved pane's terminal never showed
-  `before:retained:` in 20 s, though the same terminal showed it before the move. The new window became key at 960 by
-  640, and pane 2 took the keyboard. The test stops at its first failure, so whether the shell survived is not known.
-- Checked: it passed 3 of 3 locally on the same tree. The local size trace shows the moved terminal going from 58x34
-  to 119x34, with no row loss on the way. The only-pane Pop Out test passed in the same CI job.
-- Tracing: "Trace the terminal grid size and record a moved terminal's lost screen". The app logs each grid change
-  under `terminal-size` in the kept log. On failure, the test attaches `pop-out-lost-screen.txt`, which holds every
-  terminal's text, and a screenshot. A row count that drops near the move points at a resize that scrolled the screen
-  out of the viewport. A fresh prompt with no earlier output points at a restarted shell. An empty value points at the
-  read.
-- Status: unresolved.
+- Seen: 2026-12-05, twice, in CI `app (2)` of #185, runs 47514724128 and 47517552639, the first two CI runs of the
+  test. #185 adds Pop Out.
+- Evidence: `WindowsUITests.swift`, "the moved shell lost its screen". The second run attached the moved terminal's
+  text and a screenshot. The shell had survived, and its command line still showed, but the `before:retained:` output
+  line under it was gone.
+- Cause found: CI's zsh prompt is the runner's long `user@host ~ %`, so the command wrapped over several rows in the
+  half-width pane. The move widens the terminal, and the reflow puts the command on fewer rows. zsh redraws its prompt
+  after a resize by moving up the rows the prompt took at the old width and clearing below, which erased the output.
+  The local prompt is a short `% `, so nothing wrapped. With CI's prompt in the test's `.zshrc`, it failed locally the
+  same way.
+- Fix: "Give the pop-out test a short prompt so the resize redraw keeps its output". The test writes the fixture
+  `.zshrc` with `PROMPT='%% '`, as other UI tests that read shell output do.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
 
 ### `PresentationUITests.testThePresenterExampleStepsADeckAndStopsFromThePalette`, the arrow step
 

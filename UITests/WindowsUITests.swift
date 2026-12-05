@@ -31,7 +31,13 @@ final class WindowsUITests: UnitermUITestCase {
   /// variable that shell set, and its pane number. The new window takes the keyboard, and the first
   /// window keeps its pane. The shell's `exit` then closes the new window like any window. The test
   /// attaches a screenshot of the screen with both windows open.
-  func testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn() {
+  ///
+  /// The prompt is short on purpose. The move widens the terminal, and zsh redraws its prompt after
+  /// a resize by moving up the rows the prompt took at the old width. A long prompt that wrapped in
+  /// the half-width pane takes fewer rows after the reflow, so the redraw erases the output above.
+  func testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
     let app = launchApp()
     let one = mainWindow(1, in: app)
     _ = waitForTerminal(in: app)
