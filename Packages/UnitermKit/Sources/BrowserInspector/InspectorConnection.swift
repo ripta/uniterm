@@ -392,6 +392,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     if !inspectorIsVisible(inspector) {
       try? inspector.close()
 
+      if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
+
       restoreDeveloperExtras()
     }
 

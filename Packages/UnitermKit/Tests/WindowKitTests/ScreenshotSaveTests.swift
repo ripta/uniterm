@@ -25,7 +25,7 @@ final class ScreenshotSaveTests: XCTestCase {
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
     service = ScreenshotService(
-      pasteboard: NSPasteboard.withUniqueName(),
+      pasteboard: NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)")),
       savePicker: { [unowned self] request, _ in
         asked.append(request)
         return await answer(request)
@@ -242,7 +242,7 @@ final class ScreenshotSaveTests: XCTestCase {
     }
 
     let png = try XCTUnwrap(PNGEncoding.encode(CapturedImage(image: image, scale: 2)))
-    let pasteboard = NSPasteboard.withUniqueName()
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     defer { pasteboard.releaseGlobally() }
 
     let large = ScreenshotService(pasteboard: pasteboard)

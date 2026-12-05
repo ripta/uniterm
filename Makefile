@@ -224,9 +224,13 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-janet-vendor check-test-defaults check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, the vendored Janet, test defaults domains, log store tests, UI test wheels, external versions, and that the sandbox is off
+check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh
+
+.PHONY: check-test-pasteboards
+check-test-pasteboards: ## Fail when Swift code makes a pasteboard whose name can repeat across processes
+	scripts/check-test-pasteboards.sh
 
 .PHONY: check-test-defaults
 check-test-defaults: ## Fail when a test opens a named defaults domain without TestDefaults, which leaks a plist

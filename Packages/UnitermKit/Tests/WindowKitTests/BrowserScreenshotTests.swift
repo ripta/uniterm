@@ -20,7 +20,7 @@ final class BrowserScreenshotTests: XCTestCase {
   private var controller: MainWindowController { fixture.controller }
 
   override func setUp() async throws {
-    pasteboard = NSPasteboard.withUniqueName()
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     service = ScreenshotService(pasteboard: pasteboard, savePicker: { _, _ in nil })
     service.schedule = wake.schedule
 
