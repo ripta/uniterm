@@ -87,8 +87,7 @@ pays for itself, so this project goes further than logging it.
   out of the run.
 - When plan mode refuses the command, ask the user to run `! make ci-waiting-evidence`.
 - No run repeats a test or reruns a CI job to make a row's trigger fire.
-- The clean count the command prints is an estimate. It cannot judge a job with no log, and it lists those. FIRED on
-  that line means the recount by the closing rule in `spec/flaky-tests.md` is due.
+- The command lists the jobs whose logs GitHub would not serve. It cannot judge those, so read them by hand.
 - When a waiting row finishes, remove its check from `scripts/ci-waiting-evidence.sh`.
 
 ## Git

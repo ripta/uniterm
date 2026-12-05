@@ -1706,6 +1706,6 @@ Fixed by: "Scroll the short launcher either way the machine's wheel goes", "Sett
   jobs, and the saved job record gives its test step no length. So those five are not judged here, and each counts as
   breaking in the figure that follows. The streak counted back from 2026-12-05T01:36:23Z is 11 attempts under that
   reading. The count was met before any of them, so they do not change it.
-- Status: fixed. 33 consecutive clean CI attempts since "Send every UI test wheel through one settled call" met the
-  count, which the lowest window rate of 2 failures in 22 attempts sets. A wheel failure after this moves the entry
-  back to Potential with the sighting.
+- Fix: the wheels go through one settled call. 33 consecutive clean CI attempts since "Send every UI test wheel
+  through one settled call" met the count, which the lowest window rate of 2 failures in 22 attempts sets. A wheel
+  failure after this moves the entry back to Potential with the sighting.

@@ -13,7 +13,7 @@ the start. The state file keeps the SHA.
 | Row | Milestone | Run status | Note |
 | --- | --- | --- | --- |
 | UTERM-060 M5 | M5 The recorder sees a Cmd-T stall | HELD | The fired run was not a Cmd-T stall. M5 stays NOT STARTED and keeps waiting |
-| UTERM-045 M4 | M4 The wheel change holds in CI | QUEUED | Recount by the closing rule |
+| UTERM-045 M4 | M4 The wheel change holds in CI | DONE | 33 consecutive clean CI attempts met the count; UTERM-045 implemented |
 
 Rows are serial, since both touch `spec/flaky-tests.md` and `scripts/ci-waiting-evidence.sh`. No pins. No parallel
 rows.
