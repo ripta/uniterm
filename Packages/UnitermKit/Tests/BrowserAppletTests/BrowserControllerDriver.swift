@@ -151,9 +151,12 @@ final class ControllerDriver {
 
   /// Reads a handle until it finishes, then every chunk of it. It polls through the applet's own
   /// reads and yields between them, and never sleeps.
+  ///
+  /// When the wait runs out, `stalled` describes the state that explains it, and the failure
+  /// carries that description with the handle's last reply.
   func outcome(
     of handle: String, on tab: String, kind: AppletCallerKind = .script, seconds: Double = 15,
-    file: StaticString = #filePath, line: UInt = #line
+    stalled: (@MainActor () -> String)? = nil, file: StaticString = #filePath, line: UInt = #line
   ) async throws -> Outcome {
     var first: (fields: [String: JSONValue], data: Data?) = ([:], nil)
 
@@ -165,6 +168,11 @@ final class ControllerDriver {
       first = reply
 
       return reply.fields["pending"] == nil
+    }
+
+    if first.fields["pending"] != nil, let stalled {
+      XCTFail(
+        "the handle \(handle) still answered \(first.fields). \(stalled())", file: file, line: line)
     }
 
     if let error = first.fields["error"] { return .error(error) }

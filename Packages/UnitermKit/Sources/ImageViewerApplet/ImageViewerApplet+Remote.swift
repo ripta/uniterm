@@ -269,9 +269,11 @@ extension ImageViewerApplet: AppletCommandHandling {
   /// changed, or when the payload a driver would get changed. It runs on every state change of the
   /// pane, so it does nothing while no command waits and no driver is attached.
   ///
-  /// A driver holds no scope, so its payload says only that the image is outside it. A growing
-  /// listing changes nothing in that payload, so it sends no event. A driver that attaches gets the
-  /// current state once, through the outlet's attach hook.
+  /// The payload is built with the access the driver holds now. A driver with no read grant is told
+  /// only that the image is outside its scope. One whose grant covers the image is told its path,
+  /// index, and count. A growing listing changes nothing in a payload that hides them, so it sends
+  /// no event. A driver that attaches gets the current state once, through the outlet's attach
+  /// hook.
   func observeRemote() {
     guard !closed, !remote.running.isEmpty || events.isConnected else { return }
 
@@ -308,8 +310,8 @@ extension ImageViewerApplet: AppletCommandHandling {
       return
     }
 
-    let payload = JSONValue.object(
-      report.fields(mayShow: { ReadAccess.none.mayShow(source: $0) }))
+    let access = events.access
+    let payload = JSONValue.object(report.fields(mayShow: { access.mayShow(source: $0) }))
     let emission = ShownEmission(name: report.name, payload: payload)
 
     guard emission != lastEmitted else { return }
@@ -417,7 +419,7 @@ extension ImageViewerApplet {
       AppletMessageSchema(
         name: "shown",
         summary:
-          "An image settled on screen, or the folder listing's count or partial flag changed. A driver that holds no read scope receives only outside-scope as true, since the path, the index, and the count say what the folder holds.",
+          "An image settled on screen, or the folder listing's count or partial flag changed. A driver whose read scope does not hold the image receives only outside-scope as true, since the path, the index, and the count say what the folder holds. That includes a driver that holds no read scope.",
         arguments: AppletObjectSchema([
           "outside-scope": .init(.boolean),
           "path": .init(.string(maxBytes: 4096), required: false),

@@ -41,6 +41,7 @@ import AppletKit
       case PathsFixture.typeID: return PathsFixture()
       case PoweredFixture.typeID: return PoweredFixture()
       case MarkedFixture.typeID: return MarkedFixture()
+      case CaptureFixture.typeID: return CaptureFixture()
       default: return nil
       }
     }

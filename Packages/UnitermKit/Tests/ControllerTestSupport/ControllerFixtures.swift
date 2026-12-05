@@ -173,6 +173,9 @@ public struct ControllerPackageBuilder {
   /// Each permission as its JSON object text, such as `{"kind": "pane-control"}`.
   public var permissions: [String] = [#"{"kind": "pane-control"}"#]
 
+  /// Extra top-level descriptor fields, each as `"key": value` text, such as `"role": "driver"`.
+  public var extraFields: [String] = []
+
   /// Files written to the folder but left out of the descriptor.
   public var unlisted: [String: Data] = [:]
 
@@ -185,6 +188,8 @@ public struct ControllerPackageBuilder {
       "    \"\(path)\": \"sha256:\(Data(SHA256.hash(data: files[path]!)).map { String(format: "%02x", $0) }.joined())\""
     }
 
+    let extra = extraFields.map { ",\n  " + $0 }.joined()
+
     return Data(
       """
       {
@@ -195,7 +200,7 @@ public struct ControllerPackageBuilder {
         "files": {
       \(listed.joined(separator: ",\n"))
         },
-        "permissions": [\(permissions.joined(separator: ", "))]
+        "permissions": [\(permissions.joined(separator: ", "))]\(extra)
       }
 
       """.utf8)

@@ -85,6 +85,10 @@ final class RemoteRig {
   /// False once the caller's authority over the pane has ended, as when its run is revoked.
   var live = true
 
+  /// The kind of program that sends the commands, and the grant it acts under.
+  var callerKind: AppletCallerKind = .script
+  var identity: AppletCaller?
+
   init(
     applet: TextViewerApplet = Harness.applet(), size: NSSize = NSSize(width: 800, height: 500)
   ) {
@@ -122,7 +126,11 @@ final class RemoteRig {
         self?.live == false ? AppletCommandError(.refused, "the grant ended") : nil
       },
       reads: CommandReads(access: { [weak self] in self?.access ?? .none }),
-      caller: { [weak self] in CommandCaller(identity: nil, inputFolder: self?.inputFolder) },
+      caller: { [weak self] in
+        CommandCaller(
+          identity: self?.identity, kind: self?.callerKind ?? .script,
+          inputFolder: self?.inputFolder)
+      },
       reply: { result in
         box.result = result
         box.onReply?()
@@ -942,6 +950,53 @@ final class TextViewerRemoteTests: XCTestCase {
     let again = await rig.waited(inside)
 
     XCTAssertEqual(again, ["state": .string("done")], "the old handle is hidden from this caller")
+
+    rig.applet.close()
+  }
+
+  /// Catches a driver that is redacted differently from a controller that holds the same scope.
+  /// The viewer reads the access it is given and never the kind of caller, so a driver built with
+  /// the scope's access hears what a controller hears: the count for a file the scope holds, and
+  /// only that it is done for one it does not.
+  func testADriverWithTheScopeSeesWhatAControllerWithTheScopeSees() async throws {
+    let scratch = try Scratch(self)
+    let file = try scratch.write("notes.md", Data("alpha beta alpha gamma alpha\n".utf8))
+    let rig = RemoteRig(applet: Harness.applet(startDirectory: scratch.url.path))
+
+    try rig.applet.replaceSource(with: file, startDirectory: scratch.url.path)
+
+    let opened = await Harness.eventually { rig.applet.content.markdownView?.isRendered == true }
+
+    XCTAssertTrue(opened)
+
+    let scope = try ReadScope(directories: [scratch.url.path])
+    let held = ReadAccess(scope: scope, resolvedDirectories: scope.resolvedDirectories())
+    let elsewhere = try anotherScope(scratch)
+
+    var answers: [AppletCallerKind: [[String: JSONValue]?]] = [:]
+
+    for (kind, caller) in [
+      (AppletCallerKind.script, "controller 9"), (AppletCallerKind.driver, "driver p:1"),
+    ] {
+      rig.callerKind = kind
+      rig.identity = AppletCaller(grant: caller)
+
+      for access in [held, elsewhere, .none] {
+        rig.access = access
+
+        let handle = try await rig.requireHandle(
+          rig.send("find", .object(["query": .string("alpha")])))
+
+        answers[kind, default: []].append(await rig.waited(handle))
+      }
+    }
+
+    XCTAssertEqual(answers[.driver]?.count, 3)
+    XCTAssertEqual(
+      answers[.driver]?[0]?["count"], .number(3), "a driver whose scope holds the file")
+    XCTAssertEqual(answers[.driver]?[1], ["state": .string("done")])
+    XCTAssertEqual(answers[.driver]?[2], ["state": .string("done")])
+    XCTAssertEqual(answers[.driver], answers[.script])
 
     rig.applet.close()
   }

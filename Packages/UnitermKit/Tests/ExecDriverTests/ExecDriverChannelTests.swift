@@ -6,6 +6,7 @@ import ExecTestSupport
 import Foundation
 import ProcessInspection
 import ProcessTestSupport
+import SourceAccess
 import StatusKit
 import XCTest
 
@@ -48,6 +49,8 @@ final class ExecDriverChannelTests: XCTestCase {
     _ rest: [String] = [],
     directory: String? = nil, keys: [String] = [], values: [String: String] = [:],
     killGrace: DispatchTimeInterval = .seconds(2), host: ExecDriverChannel.HostHandler? = nil,
+    reads: ExecDriverChannel.PathOpener? = nil,
+    currentReads: @escaping @MainActor () -> CommandReads = { .none },
     hosting other: (any AppletCommandHandling)? = nil
   ) throws -> ExecDriverChannel {
     let declaration = try ExecDeclaration(
@@ -61,7 +64,8 @@ final class ExecDriverChannelTests: XCTestCase {
       launch: launch, environment: environment, applet: other ?? applet,
       paneIdentity: Self.paneIdentity, dispatcher: dispatcher, authority: { nil },
       producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
-      killGrace: killGrace, host: host, onEnd: { [weak self] end in self?.ended.append(end) })
+      killGrace: killGrace, host: host, reads: reads, currentReads: currentReads,
+      onEnd: { [weak self] end in self?.ended.append(end) })
 
     channels.append(channel)
     try channel.start()
@@ -1061,5 +1065,170 @@ final class ExecDriverChannelTests: XCTestCase {
 
     XCTAssertFalse(
       channel.pushInvocation(command: "rerun", pane: Self.paneIdentity, input: .palette))
+  }
+
+  // MARK: Read requests
+
+  private static func readRequest(_ directories: String) -> String {
+    #"request:{"type":"request-read","directories":\#(directories)}"#
+  }
+
+  /// Catches a request that reaches the host unresolved, or whose reply loses the resolved
+  /// directories. A relative directory goes under the folder the driver started in before the host
+  /// sees it, and the driver reads back what the host granted. The reply waits for the host.
+  func testAReadRequestReachesTheHostResolvedAndTheDriverReadsTheGrant() async throws {
+    var asked: [ReadScope] = []
+    var answer: ControlDispatcher.Reply?
+
+    _ = try start(
+      "declare", [Self.readRequest(#"["./trip","/Elsewhere/photos"]"#)], directory: scratch.path,
+      host: { request, reply in
+        guard case .requestRead(let scope) = request else { return }
+
+        asked.append(scope)
+        answer = reply
+      })
+
+    await waitUntil("the host is asked") { !asked.isEmpty }
+
+    XCTAssertEqual(
+      asked.first?.directories, ["/Elsewhere/photos", scratch.path + "/trip"].sorted())
+    XCTAssertFalse(
+      historyTexts.contains { $0.hasPrefix("read directories") }, "the reply came before the answer"
+    )
+
+    let granted = try XCTUnwrap(asked.first).directories
+
+    answer?(.success(.object(["directories": .array(granted.map { .string($0) })])))
+
+    await waitUntil("the driver reads the grant") {
+      historyTexts.contains("read directories: " + granted.joined(separator: ","))
+    }
+  }
+
+  /// Catches a list that breaks a rule and ends the run, or reaches the host. The driver gets
+  /// `bad-argument` with the reason, the host is never asked, and the same run may send a list that
+  /// keeps the rules. A `..` is refused by the read scope with its own reason.
+  func testABadReadListIsAnsweredBadArgumentAndTheNextRequestStillReachesTheHost() async throws {
+    var asked: [ReadScope] = []
+
+    let channel = try start(
+      "declare",
+      [
+        Self.readRequest("[]"), Self.readRequest(#"["../up"]"#), Self.readRequest(#"["/a","/a"]"#),
+        Self.readRequest(#"["/a"]"#),
+      ],
+      host: { request, _ in
+        if case .requestRead(let scope) = request { asked.append(scope) }
+      })
+
+    await waitUntil("the host is asked about the last list") { !asked.isEmpty }
+
+    XCTAssertEqual(asked.map(\.directories), [["/a"]])
+    XCTAssertEqual(
+      historyTexts.filter { $0 == "got error bad-argument" }.count, 3, "\(historyTexts)")
+    XCTAssertEqual(channel.phase, .connected)
+  }
+
+  private func pathsFixtureDriver(
+    _ rest: [String], reads: ExecDriverChannel.PathOpener?
+  ) throws -> PathsFixture {
+    let paths = PathsFixture()
+
+    _ = try start(
+      "declare", type: PathsFixture.typeID, rest, directory: scratch.path, reads: reads,
+      hosting: paths)
+
+    return paths
+  }
+
+  /// Catches a path command to the driver's own pane that skips the opener, or one that opens a
+  /// relative path nobody resolved. The opener sees the path resolved against the folder the driver
+  /// started in, with each argument's name. The applet reads what the opener opened and never sees the path. A command that names no
+  /// path never asks the opener.
+  func testAnOwnPaneCommandThatNamesAPathGoesThroughTheOpener() async throws {
+    try Data("inside".utf8).write(to: scratch.appendingPathComponent("a.txt"))
+
+    let scope = try ReadScope(directories: [scratch.resolvingSymlinksInPath().path])
+    var seen: [[String]] = []
+
+    let paths = try pathsFixtureDriver(
+      [
+        #"command:{"name":"seen","arguments":{}}"#,
+        #"command:{"name":"read-file","arguments":{"path":"./a.txt"}}"#,
+      ],
+      reads: { named in
+        seen.append(named.map { "\($0.name)=\($0.path)" })
+
+        var opened: [String: Result<OpenedPath, ScopedOpenError>] = [:]
+
+        for (name, path) in named {
+          opened[name] = ScopedOpen.open(path: path, in: scope)
+        }
+
+        return CommandReads(opened: opened, access: { ReadAccess(scope: scope) })
+      })
+
+    await waitUntil("the driver hears the read") { historyTexts.contains("clipboard text: inside") }
+
+    XCTAssertEqual(seen, [["path=" + scratch.path + "/a.txt"]])
+    XCTAssertEqual(paths.lastArguments, ["path": .null])
+  }
+
+  /// Catches a driver with no opener that reads a path anyway. The command is refused with the
+  /// one answer every unreadable path gets.
+  func testAnOwnPaneCommandThatNamesAPathIsRefusedWithNoOpener() async throws {
+    try Data("inside".utf8).write(to: scratch.appendingPathComponent("a.txt"))
+
+    let paths = try pathsFixtureDriver(
+      [#"command:{"name":"read-file","arguments":{"path":"/a.txt"}}"#], reads: nil)
+
+    await waitUntil("the driver is refused") { historyTexts.contains("got error refused") }
+
+    XCTAssertEqual(paths.lastArguments, [:])
+    XCTAssertTrue(
+      historyTexts.contains("error message: uniterm cannot read that path for you"),
+      "\(historyTexts)")
+  }
+
+  /// Catches a command with no path, and an event, that are built with the empty access though the
+  /// window holds a grant for the driver. The channel asks the window's closure each time. A
+  /// command that names no path carries the access it gives, and so does the sink the applet builds
+  /// its events with. A channel that is no longer connected tells nothing.
+  func testACommandWithNoPathAndTheEventSinkCarryTheAccessTheWindowGives() async throws {
+    let scope = try ReadScope(directories: [scratch.resolvingSymlinksInPath().path])
+    let held = ReadAccess(scope: scope)
+    let paths = PathsFixture()
+
+    let channel = try start(
+      "declare", type: PathsFixture.typeID, [#"command:{"name":"seen","arguments":{}}"#],
+      directory: scratch.path,
+      currentReads: { CommandReads(access: { held }) }, hosting: paths)
+
+    await waitUntil("the command is delivered") { paths.accesses.count == 1 }
+
+    XCTAssertEqual(paths.lastAccess, held)
+    XCTAssertEqual(channel.readAccess, held)
+    XCTAssertEqual(paths.events.access, held)
+
+    channel.close()
+
+    XCTAssertEqual(channel.readAccess, .none, "an ended channel told the scope")
+  }
+
+  /// Catches a revocation the driver is never told of. The frame names the end and why, and the
+  /// channel goes on.
+  func testEndingTheReadTellsTheDriverAndTheChannelGoesOn() async throws {
+    let channel = try start("script", [])
+
+    await waitUntil("the channel connects") { channel.isConnected }
+
+    channel.endRead(because: .revoked)
+
+    await waitUntil("the driver hears the end") {
+      historyTexts.contains("read state: ended revoked")
+    }
+
+    XCTAssertTrue(channel.isConnected)
   }
 }

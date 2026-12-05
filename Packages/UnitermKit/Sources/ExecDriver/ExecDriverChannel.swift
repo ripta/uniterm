@@ -3,6 +3,7 @@ import ControllerPackage
 import Darwin
 import Foundation
 import ProcessInspection
+import SourceAccess
 import StatusKit
 
 /// One running exec driver attached to one applet.
@@ -102,7 +103,31 @@ public final class ExecDriverChannel: AppletEventSink {
     /// reply waits for the user's answer. It is an empty object when the user allows them, and an
     /// error when the user denies them, the request ends, or the window refuses the declaration.
     case declareCommands([DeclaredCommand])
+
+    /// The directories the driver asks to have read for it, already read against the bounds and
+    /// resolved against the folder the driver started in. The reply waits for the user's answer.
+    /// It lists the granted directories when the user allows the request, and is an error when the
+    /// user denies it, the request ends, or the window refuses it.
+    case requestRead(ReadScope)
+
+    /// A capture of a pane, by its identity, and of a tab the identity names when the capture shows
+    /// one. The reply is held until the PNG is ready. It carries a handle, or an error with a
+    /// reason.
+    case capture(pane: String, of: ExecCaptureTarget, tab: String?)
+
+    /// A read of one chunk of a kept capture. The reply is `{"data": ..., "offset": ...}`. The
+    /// channel holds the read until its reply has room in the outbound queue.
+    case readResult(handle: String, offset: Int)
+
+    /// Frees a kept capture. The reply is an empty object.
+    case discard(handle: String)
   }
+
+  /// Opens the paths a driver's command names, inside the driver's read grant, and says what the
+  /// driver may read when the command is delivered. The paths are absolute. The channel resolved a
+  /// relative one against the folder the driver started in.
+  public typealias PathOpener =
+    @MainActor (_ paths: [(name: String, path: String)]) async -> CommandReads
 
   /// Answers a host request with one reply. A window that offers none refuses every request.
   public typealias HostHandler = @MainActor (HostRequest, @escaping ControlDispatcher.Reply) -> Void
@@ -123,6 +148,15 @@ public final class ExecDriverChannel: AppletEventSink {
   private var driverSchemaVersion: AppletSchemaVersion?
 
   private let launch: ExecLaunch
+
+  /// The verified copy of a package's entry, which is run in place of a bare executable.
+  private let entry: String?
+
+  /// Runs once the transport has ended: the child exited and its output reached its end. A channel
+  /// that ended earlier, by close or by failure, still waits for this, since the child's group may
+  /// be shutting down. The notify closure holds it, so a channel that is released first still
+  /// reports it.
+  private let transportEnded: (@MainActor () -> Void)?
   private let environment: ExecEnvironment
   private weak var applet: (any AppletCommandHandling)?
   private let schema: AppletCommandSchema
@@ -133,6 +167,8 @@ public final class ExecDriverChannel: AppletEventSink {
   private let onEnd: @MainActor (End) -> Void
   private let killGrace: DispatchTimeInterval
   private let host: HostHandler?
+  private let openPaths: PathOpener?
+  private let currentReads: @MainActor () -> CommandReads
   private let paneIdentity: String
   private let places: Places
 
@@ -151,17 +187,34 @@ public final class ExecDriverChannel: AppletEventSink {
   ///
   /// `producer` makes the channel's status producer. It runs once the child has its process ID, so
   /// the name it issues can carry the PID.
+  ///
+  /// `reads` opens the paths a command to the driver's own pane names. Without it, such a command
+  /// is refused, as it is for a driver that holds no read grant.
+  ///
+  /// `currentReads` gives what a command with no path carries, and what the driver's events are
+  /// built with: the access the driver holds, and the grant it stands on. Without it the driver
+  /// holds nothing.
+  ///
+  /// `entry` is a verified package's entry, which uniterm spawns with the launch's arguments after
+  /// it. `transportEnded` runs when the driver's process and its output are both done, however
+  /// the channel itself ended.
   public init(
-    launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
+    launch: ExecLaunch, entry: String? = nil, transportEnded: (@MainActor () -> Void)? = nil,
+    environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
     authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
+    reads: PathOpener? = nil, currentReads: @escaping @MainActor () -> CommandReads = { .none },
     onEnd: @escaping @MainActor (End) -> Void
   ) {
+    openPaths = reads
+    self.currentReads = currentReads
     self.paneIdentity = paneIdentity
     self.places = places
     self.launch = launch
+    self.entry = entry
+    self.transportEnded = transportEnded
     self.environment = environment
     self.applet = applet
     schema = applet.commandSchema
@@ -230,14 +283,20 @@ public final class ExecDriverChannel: AppletEventSink {
     }
 
     let transport: ExecTransport
+    let arguments = entry.map { [$0] + launch.arguments } ?? launch.arguments
+    let ended = transportEnded
 
     do {
       transport = try ExecTransport.spawn(
-        arguments: launch.arguments, directory: launch.directory,
+        arguments: arguments, directory: launch.directory,
         environment: environment.environment(adding: launch.environment), killGrace: killGrace
       ) { [weak self] event in
         DispatchQueue.main.async {
-          MainActor.assumeIsolated { self?.handle(event) }
+          MainActor.assumeIsolated {
+            if case .exited = event { ended?() }
+
+            self?.handle(event)
+          }
         }
       }
     } catch {
@@ -305,6 +364,10 @@ public final class ExecDriverChannel: AppletEventSink {
     transport?.send(ExecWire.frame(.event(name: name, data: .object(sent))))
   }
 
+  /// The access the driver holds now, which the applet builds each event with. A channel that is
+  /// not connected tells nothing, so a late event carries the empty access too.
+  public var readAccess: ReadAccess { isConnected ? currentReads().access() : .none }
+
   public func outletClosed() {
     end(.closed)
   }
@@ -324,6 +387,12 @@ public final class ExecDriverChannel: AppletEventSink {
       ExecWire.frame(.invocation(command: command, pane: pane, input: input)), kind: .invocation)
   }
 
+  /// Tells the user something about the driver, under the driver's own status source, which labels
+  /// it with the driver and counts it against the driver's own budget.
+  public func post(warning text: String) {
+    producer?.post(level: .warning, text: text)
+  }
+
   /// Ends the driver's commands while its run goes on, and tells the driver.
   ///
   /// Invocation frames still queued are dropped. Every other queued frame keeps its place. A frame
@@ -333,6 +402,13 @@ public final class ExecDriverChannel: AppletEventSink {
 
     transport.dropQueuedInvocations()
     transport.send(ExecWire.frame(.commandsEnded(reason)))
+  }
+
+  /// Tells the driver its read grant ended, and that a path it names is refused from now on.
+  public func endRead(because reason: ExecReadEnd) {
+    guard isConnected, let transport else { return }
+
+    transport.send(ExecWire.frame(.readEnded(reason)))
   }
 
   // MARK: Transport
@@ -410,7 +486,9 @@ public final class ExecDriverChannel: AppletEventSink {
       end(.failed("it sent a second hello"))
 
     case (.greeting, .command), (.greeting, .find), (.greeting, .layout),
-      (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands):
+      (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands),
+      (.greeting, .requestRead), (.greeting, .capture), (.greeting, .readResult),
+      (.greeting, .discard):
       end(.failed("it sent a command before its hello"))
 
     case (
@@ -463,6 +541,38 @@ public final class ExecDriverChannel: AppletEventSink {
       } catch {
         answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
       }
+
+    case (.connected, .requestRead(let id, let list)):
+      do {
+        let directories = try ExecWire.readDirectories(list).map { launch.resolving($0) }
+
+        ask(.requestRead(try ReadScope(directories: directories)), id: id)
+      } catch let error as ReadScopeError {
+        answer(id: id, with: .failure(AppletCommandError(.badArgument, error.description)))
+      } catch {
+        answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
+      }
+
+    case (.connected, .capture(let id, let pane, let of, let tab)):
+      ask(.capture(pane: pane, of: of, tab: tab), id: id)
+
+    case (.connected, .readResult(let id, let handle, let offset)):
+      // The reply's frame is tagged, so a revocation can replace it while it waits to be written.
+      holdIfRead(named: "read-result", id: id) { [self] in
+        guard let host else {
+          return answer(
+            id: id,
+            with: .failure(
+              AppletCommandError(.refused, "this pane's driver may act only on its pane")))
+        }
+
+        host(.readResult(handle: handle, offset: offset)) { [weak self] in
+          self?.answer(id: id, with: $0, kind: .captureRead(id: id))
+        }
+      }
+
+    case (.connected, .discard(let id, let handle)):
+      ask(.discard(handle: handle), id: id)
 
     case (_, .refusal(let text)):
       end(.refused("The driver refused uniterm: \(StatusText.bounded(text, maximumBytes: 256))"))
@@ -553,10 +663,34 @@ public final class ExecDriverChannel: AppletEventSink {
       return answer(id: id, with: .failure(AppletCommandError(.badArgument, refusal)))
     }
 
-    let submission = AppletCommandSubmission(
-      appletType: schema.appletType, schemaVersion: schemaVersion, name: name,
-      arguments: arguments)
+    // A relative path means a place under the folder the driver started in. It resolves before the
+    // arguments are checked, since a path argument must be absolute.
+    let submission = dispatcher.transformingPaths(
+      of: AppletCommandSubmission(
+        appletType: schema.appletType, schemaVersion: schemaVersion, name: name,
+        arguments: arguments),
+      for: applet, { launch.resolving($0) })
 
+    let paths = dispatcher.pathArguments(of: submission, for: applet)
+
+    guard !paths.isEmpty, let openPaths else {
+      return submitOwn(submission, to: applet, id: id, tab: tab, reads: currentReads())
+    }
+
+    // The walk reads the disk off the main thread, so the command is submitted when it returns.
+    Task { @MainActor [weak self, weak applet] in
+      let reads = await openPaths(paths)
+
+      guard let self, let applet, isConnected else { return }
+
+      submitOwn(submission, to: applet, id: id, tab: tab, reads: reads)
+    }
+  }
+
+  private func submitOwn(
+    _ submission: AppletCommandSubmission, to applet: any AppletCommandHandling, id: JSONValue,
+    tab: AppletTabID?, reads: CommandReads
+  ) {
     dispatcher.submit(
       submission, to: applet,
       authority: { [weak self] in
@@ -566,6 +700,7 @@ public final class ExecDriverChannel: AppletEventSink {
 
         return authority()
       },
+      reads: reads,
       caller: { [paneIdentity] in
         CommandCaller(identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver)
       },
@@ -657,22 +792,37 @@ public final class ExecDriverChannel: AppletEventSink {
     for read in held { answer(id: read.id, with: .failure(error)) }
   }
 
+  private static func errorFrame(id: JSONValue, _ error: AppletCommandError) -> Data {
+    ExecWire.frame(
+      .error(
+        id: id, code: error.code.rawValue, message: error.message, reason: error.reason))
+  }
+
+  /// Replaces every capture read reply that is queued and not yet written with an error reply for
+  /// its request, in the same place. The window calls it when the user revokes the driver, with the
+  /// error each of those requests gets. A reply being written is neither cut short nor sent twice.
+  public func replaceQueuedCaptureReads(with error: AppletCommandError) {
+    transport?.replaceQueuedCaptureReads { Self.errorFrame(id: $0, error) }
+  }
+
   private static func key(of id: JSONValue) -> String {
     (try? String(decoding: JSONEncoder().encode(id), as: UTF8.self)) ?? ""
   }
 
-  private func answer(id: JSONValue, with result: Result<JSONValue, AppletCommandError>) {
+  private func answer(
+    id: JSONValue, with result: Result<JSONValue, AppletCommandError>,
+    kind: ExecOutboundKind = .ordinary
+  ) {
     runningReads.remove(Self.key(of: id))
 
     guard isConnected else { return }
 
     switch result {
     case .success(let value):
-      transport?.send(ExecWire.frame(.reply(id: id, result: value)))
+      transport?.send(ExecWire.frame(.reply(id: id, result: value)), kind: kind)
 
     case .failure(let error):
-      transport?.send(
-        ExecWire.frame(.error(id: id, code: error.code.rawValue, message: error.message)))
+      transport?.send(Self.errorFrame(id: id, error))
     }
 
     if !heldReads.isEmpty { releaseHeldReads() }

@@ -44,4 +44,47 @@ final class LaunchApprovalTextTests: XCTestCase {
     XCTAssertEqual(LaunchApprovalText.escaped("a\u{200D}b"), #"a\u{200D}b"#)
     XCTAssertEqual(LaunchApprovalText.escaped("plain é"), "plain é")
   }
+
+  /// Catches a package prompt whose name, ID, or power list can fake a line, drop what was not
+  /// verified, or hide the arguments the driver gets. The package's own words come from a file its
+  /// author wrote, so a newline or an override in them shows as an escape and never as a line.
+  func testThePackagePromptShowsEveryInputAndTheLimitsOfTheCheck() throws {
+    let declaration = try ExecDeclaration(
+      package: "/synthetic/driver", arguments: ["x\nDirectory: /fake", ""], directory: "/synthetic",
+      environmentKeys: ["TOKEN"])
+    let launch = try ExecLaunch(
+      declaration: declaration, environment: ["TOKEN": "v"], home: "/h")
+    let review = DriverPackageReview(
+      name: "Evil\nPane: fake", id: "dev.example.driver", version: "ab12",
+      keyFingerprint: "cd34", source: "/synthetic/driver", entry: "bin/entry",
+      powers: ["Read the clipboard", "Read files in\n/fake"], startFolder: "/synthetic")
+
+    let text = LaunchApprovalText.request(launch, pane: "uniterm: Slides", review: review)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+    XCTAssertEqual(lines.filter { $0.hasPrefix("Pane:") }, ["Pane: uniterm: Slides"])
+    XCTAssertEqual(lines.filter { $0.hasPrefix("Directory:") }, ["Directory: /synthetic"])
+    XCTAssertTrue(lines.contains("Signed by the key cd34"), text)
+    XCTAssertTrue(lines.contains("  arg[1] (empty)"), text)
+    XCTAssertTrue(lines.contains("  TOKEN=v"), text)
+    XCTAssertTrue(lines.contains("Not verified: the system libraries the entry loads"), text)
+    XCTAssertTrue(lines.contains { $0.hasPrefix("Read scope: /synthetic") }, text)
+    XCTAssertTrue(lines.contains("  Read the clipboard"), text)
+    XCTAssertFalse(text.contains("Evil\n"), text)
+
+    let unsigned = DriverPackageReview(
+      name: "Plain", id: "dev.example.plain", version: "ab12", keyFingerprint: nil,
+      source: "/synthetic/driver", entry: "bin/entry", powers: [], startFolder: nil)
+    let plain = LaunchApprovalText.request(
+      try ExecLaunch(
+        declaration: try ExecDeclaration(
+          package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+        environment: [:], home: "/h"),
+      pane: "p", review: unsigned)
+
+    XCTAssertTrue(plain.contains("Unsigned"), plain)
+    XCTAssertTrue(plain.contains("Declared powers: none"), plain)
+    XCTAssertTrue(plain.contains("Arguments after the entry: none"), plain)
+    XCTAssertFalse(plain.contains("Read scope"), plain)
+  }
 }

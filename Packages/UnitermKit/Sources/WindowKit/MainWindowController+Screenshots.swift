@@ -71,7 +71,7 @@ extension MainWindowController {
       statusCenter.post(
         level: .warning, text: "No screenshot of \u{201C}\(name)\u{201D}: \(failure.message)")
 
-    case .png(let data, let isClamped):
+    case .png(let data, let isClamped, _):
       switch action {
       case .copy:
         service.deliverCopy(data, sequence: sequence) { [weak self] in

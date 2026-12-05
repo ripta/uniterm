@@ -62,6 +62,52 @@ fixed ones.
 
 ## Potential
 
+### `NetworkControlTests.testARegexRuleAndARemovedRule`
+
+- Seen: 2026-12-05, once, in CI `package` of #188, run 47536122223. #188 changes no inspector code.
+- Evidence: `NetworkControlTests.swift:371` and `372`. The fetch after `removeRule` never settled, and a third
+  interception arrived, so the removed rule still held that request.
+- Cause found: `removeRule` returns at once and sends the removal through the control's queue. No notice marks when it
+  lands, and the test fetched right away. On a slow runner the fetch reached WebKit first. The scripting guide makes
+  no promise about when a removal applies, so the product keeps its contract.
+- Fix: "Wait for a removed intercept rule to land before the fetch it should not hold". The control's queue runs one
+  operation at a time, each after the one before it answered. The test adds a rule that matches nothing after the
+  removal and waits for its `ruleReady`. The race could not be forced locally, so the test pins the fix.
+- Open for the user: a program that removes a rule has no event that says the removal applied. The guide could name
+  that gap, or the control could post a notice for it.
+- Status: fixed in #188. It moves to Fixed once its clean CI runs count.
+
+### `ExecPaneUITests.testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG`
+
+- Seen: 2026-12-05, once, in CI `app (0)` of #188, run 47536122223, the test's first CI run. #188 adds the capture.
+- Evidence: `ExecPaneUITests.swift:598`, "a full-page image should be taller than the window: Optional(546)". The kept
+  history shows the capture answered on its first try, with no `no-content` retry, as a 493 by 546 PNG of 6090 bytes
+  at scale 1.
+- Cause found: the capture runs when the user allows it. The test allowed the page's navigation and then the capture
+  less than two seconds later, while `tall.html` still loaded. The tab then showed a blank document one viewport tall,
+  which counts as content, so the driver had no reason to retry. Locally the page loads first.
+- Fix: "Allow the driver's capture only once the tall page shows". The test waits for the page's text before it
+  allows the capture. A local run could not reproduce the race, since the fixture server cannot delay a page, so the
+  test pins the fix, not the bug.
+- Status: fixed in #188. It moves to Fixed once its clean CI runs count.
+
+### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
+
+- Seen: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which
+  carries the test's commands, but no browser code. The class passed 14 of 14 locally on the same tree.
+- Evidence: `BrowserNetworkTests.swift:433`, "timed out waiting until the handle h1 finishes". Handles count from h1,
+  so the first of the two body reads stayed pending for the whole 15 s wait. The test then sent the third read while
+  the first two still held the budget, which was refused as busy. An `InvalidTransition { phase: idle targetPhase:
+  failed(deinit) }` error followed at teardown. A local probe that cut the wait to zero shows the same error whenever
+  the test ends with transfers still running, so it is a side effect, not a cause.
+- Suspected cause: not traced. The same CI day saw a starved runner hold the main thread for 3 s in the iframe flood
+  test, and each body read takes chunk round trips through the inspector.
+- Tracing: "Name each body transfer's state when a stalled read's wait runs out". The failure now prints the handle's
+  last reply, whether each tab's transfer was still running, and when the earlier bodies finished.
+  - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
+  - A transfer done while its handle stays pending points at a lost completion in the applet.
+- Status: unresolved.
+
 ### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
 
 - Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the
@@ -253,6 +299,15 @@ fixed ones.
   rerun proves nothing.
 - Suspected cause: `spec/bugs/20261201-debugger-pause-at-connect-shows-inspector.md` describes a pause that races the
   bridge's hook. That may be the same race. It is not confirmed.
+- Seen again: 2026-12-03, once, in a local full `make test-package` during the `/work-queue` run that built UTERM-065,
+  UTERM-066 M1, and UTERM-055 M1. `git diff` over the browser inspector, the browser applet, and their tests is empty
+  for that run.
+- Evidence: `testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` failed in 1.66 s with
+  `InvalidTransition { phase: idle targetPhase: failed(deinit) }`. The string appears nowhere in this repo, so it likely
+  comes from WebKit or a dependency at teardown.
+- Checked: it passed alone, and all 211 `BrowserInspectorTests` passed together. With the `DebuggerTests` filter it
+  failed in 2 of 3 runs, with the same message, after `testABreakpointPausesTheFrame...` ran in the class.
+- Reproducing it with the class filter meets the confirmed bar in the rule. Its cause still needs a fix.
 - Status: unresolved.
 
 ### `TerminalPaletteSyncTests.testAppearanceSettingDrivesTheEngine`
@@ -1044,6 +1099,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   to move without reaching an end. The test launches the app twice, so it gets the suite's 120-second ceiling, as
   `MessageHistoryUITests` does. The local failures above are a separate symptom, and this fix does not address them.
 
+- Seen again: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no image or data viewer code.
+- Evidence: `ImageViewerUITests.swift:651` failed with "XCTUnwrap failed ... no visible row".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
 - Seen: 2026-11-28, once, in a full local `make test` run of 280 UI tests on `agent/petunia`, at "Finish the UTERM-023
@@ -1317,6 +1376,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   `FileOpenUITests.swift:264`, "the rmdir never ran", and the runner restarted after the test timed out. No uniterm
   crash report appeared.
 - Checked: the change under test touches no menu and no shell input. Both passed alone on the same tree.
+- Seen again: 2026-12-04, the Open With test, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no file-open or menu code.
+- Evidence: `FileOpenUITests.swift:615` failed with "clearing the pick did not route the file to the map".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
 - Status: unresolved.
 
 ### `ProcessReaperTests.testTheReaperLogsThePidPathAndFailuresButNotAGoneHelper`
@@ -1451,6 +1513,23 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
   keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
   the app. A window from a system framework names that framework, which says what showed it.
+
+### `BrowserPageUITests.testReturnOnAFocusedLinkToAnotherAppIsRefusedWithANotice`
+
+- Seen: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no browser or status bar code.
+- Evidence: `BrowserPageUITests.swift:199` failed with "the status bar never showed the refusal". uniterm was
+  frontmost, and no element had keyboard focus.
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing. The kept log
+  for the full run is `.build/DerivedData-test/ui-test-kept-log.txt.gz`, and it was not read.
+- Status: unresolved.
+
+### `CommandPaletteUITests.testATabThatClosesWhileThePaletteShowsKeepsItsRowUntilTheQueryChanges`
+
+- Seen: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no palette or tab code.
+- Evidence: `CommandPaletteUITests.swift:394` failed with "the closed tab's row left the open palette".
+- Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing. The entry for
+  `testATabThatClosesWhileThePaletteShowsDisappearsFromTheList` covers a sibling test of the same feature.
+- Status: unresolved.
 
 ## Fixed
 

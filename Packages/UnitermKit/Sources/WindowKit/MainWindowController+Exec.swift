@@ -22,6 +22,9 @@ final class ExecAttachment {
     case idle(String)
 
     case waitingForValues
+
+    /// A package is being copied and verified, off the main thread.
+    case verifying
     case waitingForApproval
 
     case running(ExecDriverChannel)
@@ -53,11 +56,55 @@ final class ExecAttachment {
   /// The browser powers the user allowed for this run. A new run starts with none.
   var browserGrants: Set<ControllerPermission> = []
 
+  /// True once the user allowed this run to capture panes. A new run starts without it.
+  var capturePower = false
+
   /// What the run's one declaration of commands has come to. A new run starts with none.
   var commandsState: DriverCommandsState = .none
 
+  /// What the run's one request to have paths read has come to. A new run starts with none.
+  var readState: DriverReadState = .none {
+    didSet {
+      if case .granted = oldValue, readState != oldValue { readGeneration &+= 1 }
+    }
+  }
+
+  /// Counts the read grants this attachment has held and lost, so a grant's end changes the
+  /// name that `readGrantToken` gives.
+  private(set) var readGeneration: UInt64 = 0
+
+  /// The path walks this run has running. A new run starts with its own.
+  var walks = DriverWalks()
+
+  /// The launch the running driver was approved for, which relative paths resolve against.
+  var launch: ExecLaunch?
+
   /// The keys whose loss to another owner the user was told of in this run, so each is told once.
   var droppedKeys: Set<ControllerKey> = []
+
+  /// The verified copy of the declaration's package that waits for the user's answer or for its
+  /// values. It is released when the launch ends before a run starts.
+  var pendingPackage: ExecPackageRun?
+
+  /// The verified copy the current or the last run was made from. Its identity is what the pane
+  /// shows. Its folder is removed once the run's transport ends, and not before.
+  var packageRun: ExecPackageRun?
+
+  /// Drops every per-run driver power and the questions that waited for one. A new run starts
+  /// from this, and a run's end or a revoke returns to it.
+  func resetPowers() {
+    clipboardGrants = []
+    browserGrants = []
+    capturePower = false
+    commandsState = .none
+    readState = .none
+  }
+
+  /// True while the run holds any power that makes it a controller of its own pane.
+  var holdsPower: Bool {
+    !clipboardGrants.isEmpty || !browserGrants.isEmpty || capturePower || grantedCommands != nil
+      || readGrant != nil
+  }
 
   /// The pane the attachment drives.
   let pane: NodeID?
@@ -68,12 +115,21 @@ final class ExecAttachment {
     state = .idle(note)
   }
 
-  var program: String { (declaration.executable as NSString).lastPathComponent }
+  /// What the pane and the panel call the driver. A verified package gives its own name and ID,
+  /// never the folder its copy sits in or the entry's file name. The name is the author's own text,
+  /// so it is escaped as the launch prompt escapes it.
+  var program: String {
+    if let identity = verifiedIdentity {
+      return "\(LaunchApprovalText.escaped(identity.name)) (\(identity.id))"
+    }
+
+    return declaration.programName
+  }
 
   var isBusy: Bool {
     switch state {
     case .idle, .ended: return false
-    case .waitingForValues, .waitingForApproval, .running: return true
+    case .waitingForValues, .verifying, .waitingForApproval, .running: return true
     }
   }
 
@@ -102,6 +158,7 @@ extension MainWindowController {
     else { throw ExecPaneError.unsupported(applet.typeID) }
 
     execAttachments[pane]?.channel?.close()
+    execAttachments[pane]?.discardPendingPackage()
 
     let note =
       restored
@@ -128,6 +185,14 @@ extension MainWindowController {
       return
     }
 
+    if attachment.declaration.package != nil, attachment.pendingPackage?.isReleased != false {
+      attachment.pendingPackage = nil
+
+      return verifyDriverPackage(for: attachment, in: pane) { [weak self] in
+        self?.runExecDriver(pane)
+      }
+    }
+
     let missing = attachment.declaration.environmentKeys.filter { attachment.values[$0] == nil }
 
     guard missing.isEmpty else {
@@ -144,6 +209,7 @@ extension MainWindowController {
         else { return }
 
         guard let values else {
+          attachment.discardPendingPackage()
           attachment.state = .idle("Not running. Choose Run to start it.")
           refreshExecStatus(of: pane)
           return
@@ -160,13 +226,21 @@ extension MainWindowController {
     let launch: ExecLaunch
 
     do {
-      launch = try ExecLaunch(
-        declaration: attachment.declaration, environment: attachment.values,
-        home: execEnvironment?.home ?? NSHomeDirectory())
+      launch = try makeLaunch(of: attachment)
     } catch {
+      attachment.discardPendingPackage()
       attachment.state = .ended("The driver cannot run: \(error).")
       refreshExecStatus(of: pane)
       return
+    }
+
+    if let pending = attachment.pendingPackage {
+      return askToLaunchPackage(launch, pending, for: attachment, in: pane) {
+        [weak self, weak attachment] in
+        guard let self, let attachment else { return }
+
+        start(launch, for: attachment, in: pane)
+      }
     }
 
     let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
@@ -236,7 +310,8 @@ extension MainWindowController {
   ) async -> ExecLaunch? {
     let directory = launch.directory
 
-    guard
+    guard launch.declaration.package == nil,
+      let program = launch.declaration.executable,
       let folder = await Task.detached(operation: { HostLaunchScope.resolved(directory) }).value,
       let declaration = try? ExecDeclaration(
         arguments: launch.arguments, directory: folder,
@@ -244,7 +319,7 @@ extension MainWindowController {
       let resolved = try? ExecLaunch(
         declaration: declaration, environment: launch.environment, home: folder),
       await authority.coversLaunch(
-        connection: connection, executable: declaration.executable, directory: folder,
+        connection: connection, executable: program, directory: folder,
         environmentKeys: declaration.environmentKeys)
     else { return nil }
 
@@ -253,25 +328,73 @@ extension MainWindowController {
 
   /// Starts exactly the launch that was approved. The applet learns of the driver before the
   /// driver can reach it, so its clipboard policy tightens first.
+  ///
+  /// This is private to the file that decides a launch, so nothing a script reaches can start a
+  /// driver. A package's entry is checked once more here, since the copy sat on disk while the user
+  /// answered.
   private func start(_ launch: ExecLaunch, for attachment: ExecAttachment, in pane: NodeID) {
+    guard let pending = attachment.pendingPackage, attachment.declaration.package != nil else {
+      return begin(launch, for: attachment, in: pane)
+    }
+
+    attachment.state = .verifying
+    refreshExecStatus(of: pane)
+
+    Task { @MainActor [weak self, weak attachment] in
+      let unchanged = await Task.detached { pending.package.entryIsUnchanged() }.value
+
+      guard let self, let attachment, execAttachments[pane] === attachment,
+        case .verifying = attachment.state, attachment.pendingPackage === pending
+      else {
+        pending.release()
+
+        return
+      }
+
+      guard unchanged else {
+        attachment.discardPendingPackage()
+        attachment.state = .ended(
+          "The driver's entry changed after you were asked, so it did not run. Choose Run to "
+            + "verify the package again.")
+        refreshExecStatus(of: pane)
+        return
+      }
+
+      begin(launch, for: attachment, in: pane)
+    }
+  }
+
+  private func begin(_ launch: ExecLaunch, for attachment: ExecAttachment, in pane: NodeID) {
     guard let applet = paneArea.applet(for: pane) as? any AppletCommandHandling,
       let environment = execEnvironment
     else {
+      attachment.discardPendingPackage()
       attachment.state = .ended("The driver cannot run in this pane.")
+      refreshExecStatus(of: pane)
+      return
+    }
+
+    if attachment.declaration.package != nil, attachment.pendingPackage?.isReleased != false {
+      attachment.discardPendingPackage()
+      attachment.state = .ended("The driver cannot run: its package was not verified.")
       refreshExecStatus(of: pane)
       return
     }
 
     attachment.run += 1
 
+    attachment.packageRun = attachment.pendingPackage
+    attachment.pendingPackage = nil
+
     let run = attachment.run
     let owner = GroupOwner(driver: nextDriverOwner())
+    let packageRun = attachment.packageRun
 
     attachment.owner = owner
     attachment.revoked = false
-    attachment.clipboardGrants = []
-    attachment.browserGrants = []
-    attachment.commandsState = .none
+    attachment.resetPowers()
+    attachment.walks = DriverWalks()
+    attachment.launch = launch
     attachment.droppedKeys = []
     pushControl(paneControls.set(driver: .exec, for: pane), to: pane)
 
@@ -312,7 +435,8 @@ extension MainWindowController {
     let center = statusCenter
 
     let channel = ExecDriverChannel(
-      launch: launch, environment: environment, applet: applet,
+      launch: launch, entry: packageRun?.package.entryPath,
+      transportEnded: { packageRun?.release() }, environment: environment, applet: applet,
       paneIdentity: placeIdentities.pane(pane, in: scriptWindowID), places: places,
       dispatcher: dispatcher,
       authority: {
@@ -342,6 +466,15 @@ extension MainWindowController {
           return driverDeclared(
             commands, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
 
+        case .requestRead(let scope):
+          return driverRequestedRead(
+            scope, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
+
+        case .capture, .readResult, .discard:
+          return driverAskedCapture(
+            request, attachment: attachment, run: run, pane: pane, owner: owner, drives: drives,
+            reply: reply)
+
         case .layout, .command:
           break
         }
@@ -352,6 +485,12 @@ extension MainWindowController {
 
         driverAsked(request, from: pane, as: owner, beyond: beyond, reply: reply)
       },
+      reads: { [weak self, weak attachment] paths in
+        guard let self, let attachment else { return .none }
+
+        return await driverOpenedPaths(paths, attachment: attachment)
+      },
+      currentReads: { [weak attachment] in Self.driverReads(of: attachment) },
       onEnd: { [weak self, weak attachment] end in
         guard let self, let attachment else { return }
 
@@ -370,10 +509,15 @@ extension MainWindowController {
     do {
       try channel.start()
     } catch {
+      packageRun?.release()
       attachment.state = .ended("The driver did not start: \(error).")
       attachment.owner = nil
       pushControl(paneControls.set(driver: .none, for: pane), to: pane)
       statusCenter.post(level: .warning, text: "The driver did not start: \(error).")
+    }
+
+    if case .ended = channel.phase, channel.pid == nil {
+      packageRun?.release()
     }
 
     refreshExecStatus(of: pane)
@@ -397,7 +541,7 @@ extension MainWindowController {
   /// A run's groups lose their owner when the run ends, however it ends. Its clipboard questions
   /// and the clipboard powers it was allowed go with it.
   private func releaseDriverOwner(of attachment: ExecAttachment) {
-    endDriverClipboard(of: attachment)
+    endDriverPowers(of: attachment)
 
     guard let owner = attachment.owner else { return }
 
@@ -405,13 +549,14 @@ extension MainWindowController {
     ownerEnded(owner)
   }
 
-  /// Ends a driver run's questions and powers: the clipboard and browser grants, and the commands
-  /// it declared. A revoke does this too. A declaration that waits is answered as ended, since the
+  /// Ends a driver run's questions and powers: the clipboard, browser, capture, commands, and read
+  /// powers. A revoke does this too. A declaration that waits is answered as ended, since the
   /// run's questions end with it.
-  func endDriverClipboard(of attachment: ExecAttachment) {
-    attachment.clipboardGrants = []
-    attachment.browserGrants = []
-    attachment.commandsState = .none
+  func endDriverPowers(of attachment: ExecAttachment) {
+    attachment.resetPowers()
+
+    // A reply built under the read grant fails with it, whichever path ended the grant.
+    dispatcher.revalidatePending()
 
     guard let pane = attachment.pane else { return }
 
@@ -424,6 +569,7 @@ extension MainWindowController {
   /// close shuts the child down.
   func execPaneClosed(_ pane: NodeID) {
     if let attachment = execAttachments.removeValue(forKey: pane) {
+      attachment.discardPendingPackage()
       releaseDriverOwner(of: attachment)
     }
 
@@ -468,6 +614,12 @@ extension MainWindowController {
 
       let power = ControllerPermission.browserNavigation
 
+      if parsed.needsBrowserNavigation,
+        let refusal = execAttachments[pane]?.undeclaredRefusal(of: power)
+      {
+        return reply(.failure(refusal))
+      }
+
       guard parsed.needsBrowserNavigation, let attachment = execAttachments[pane],
         !attachment.browserGrants.contains(power)
       else {
@@ -502,7 +654,13 @@ extension MainWindowController {
     case .declareCommands:
       reply(.failure(AppletCommandError(.failed, "a declaration is answered elsewhere")))
 
-    case .command(let target, let tabIdentity, let submission):
+    case .requestRead:
+      reply(.failure(AppletCommandError(.failed, "a read request is answered elsewhere")))
+
+    case .capture, .readResult, .discard:
+      reply(.failure(AppletCommandError(.failed, "a capture is answered elsewhere")))
+
+    case .command(let target, let tabIdentity, let sent):
       guard case .pane(scriptWindowID, let member)? = placeIdentities.place(of: target) else {
         return reply(.failure(AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
       }
@@ -532,6 +690,13 @@ extension MainWindowController {
       guard authority() == nil, let applet = paneArea.applet(for: member) else {
         return reply(
           .failure(authority() ?? AppletCommandError(.notFound, ExecDriverChannel.noSuchPlace)))
+      }
+
+      // A relative path means a place under the folder the driver started in. It resolves before
+      // the arguments are checked, since a path argument must be absolute.
+      let launch = execAttachments[pane]?.launch
+      let submission = dispatcher.transformingPaths(of: sent, for: applet) {
+        launch?.resolving($0) ?? $0
       }
 
       let finder = driverFinder(from: pane, as: owner)
@@ -564,34 +729,52 @@ extension MainWindowController {
         [weak self, weak applet] once in
         guard let self, let applet else { return reply(.failure(Self.gone)) }
 
-        dispatcher.submit(
-          submission, to: applet,
-          authority: { [weak self, weak applet] in
-            if let refusal = authority() { return refusal }
+        let send: @MainActor (CommandReads) -> Void = { [weak self, weak applet] reads in
+          guard let self, let applet else { return reply(.failure(Self.gone)) }
 
-            guard let self, let applet, paneArea.applet(for: member) === applet,
-              control(of: member).generation == generation
-            else {
-              return AppletCommandError(
-                .refused, "the pane's control changed after the command was sent")
-            }
+          dispatcher.submit(
+            submission, to: applet,
+            authority: { [weak self, weak applet] in
+              if let refusal = authority() { return refusal }
 
-            return nil
-          },
-          caller: { [weak self] in
-            let held = self?.execAttachments[pane]?.browserGrants ?? []
+              guard let self, let applet, paneArea.applet(for: member) === applet,
+                control(of: member).generation == generation
+              else {
+                return AppletCommandError(
+                  .refused, "the pane's control changed after the command was sent")
+              }
 
-            return CommandCaller(
-              identity: grant,
-              permissions: WindowScripting.appletPermissions(held.union(once)),
-              standing: WindowScripting.appletPermissions(held), kind: .driver)
-          },
-          tab: named,
-          reply: { [weak self] result in
-            guard let self else { return reply(result) }
+              return nil
+            },
+            reads: reads,
+            caller: { [weak self] in
+              let held = self?.execAttachments[pane]?.browserGrants ?? []
 
-            reply(result.map { referencingPlaces(in: $0, pane: member) })
-          })
+              return CommandCaller(
+                identity: grant,
+                permissions: WindowScripting.appletPermissions(held.union(once)),
+                standing: WindowScripting.appletPermissions(held), kind: .driver)
+            },
+            tab: named,
+            reply: { [weak self] result in
+              guard let self else { return reply(result) }
+
+              reply(result.map { referencingPlaces(in: $0, pane: member) })
+            })
+        }
+
+        let paths = dispatcher.pathArguments(of: submission, for: applet)
+
+        guard !paths.isEmpty, let attachment = execAttachments[pane] else {
+          return send(Self.driverReads(of: execAttachments[pane]))
+        }
+
+        // The walk reads the disk off the main thread, so the command is submitted when it returns.
+        Task { @MainActor [weak self, weak attachment] in
+          guard let self, let attachment else { return reply(.failure(Self.gone)) }
+
+          send(await driverOpenedPaths(paths, attachment: attachment))
+        }
       }
 
       guard
@@ -601,6 +784,8 @@ extension MainWindowController {
       else { return submit([]) }
 
       let power = WindowScripting.controllerPermission(for: needed)
+
+      if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
 
       guard !attachment.browserGrants.contains(power) else { return submit([]) }
 
@@ -687,6 +872,8 @@ extension MainWindowController {
   ) {
     let power: ControllerPermission = request == .clipboardRead ? .clipboardRead : .clipboardWrite
 
+    if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
+
     let allowed: @MainActor (Bool) -> Bool = { [weak attachment] once in
       guard let attachment else { return false }
 
@@ -730,7 +917,8 @@ extension MainWindowController {
         clipboard.writeText(text)
         reply(.success(.object([:])))
 
-      case .layout, .command, .find, .declareCommands:
+      case .layout, .command, .find, .declareCommands, .requestRead, .capture, .readResult,
+        .discard:
         reply(.failure(AppletCommandError(.failed, "not a clipboard request")))
       }
     }
@@ -755,16 +943,29 @@ extension MainWindowController {
       grant: { $0.clipboardGrants.insert(power) }, proceed: access, reply: reply)
   }
 
+  /// The reasons a power's refusals carry, for a power whose callers act on them. Nil sends none.
+  struct AskReasons {
+    var denied: String?
+    var withdrawn: String?
+  }
+
   /// Asks the user about one power a driver wants, in the Pending Requests panel. Allow once lets
   /// `proceed` run for this request alone. Allow for This Run keeps the power through `grant`,
   /// and `proceed` then runs. Any other answer fails the request.
-  private func askDriver(
+  ///
+  /// A verified driver is never asked about a power its package did not declare. The check sits
+  /// here, so every power that asks goes through it, including one added later, such as a pane
+  /// capture. The callers check first where they have work to skip.
+  func askDriver(
     power: ControllerPermission, detail: String, attachment: ExecAttachment, run: UInt64,
     pane: NodeID, drives: @escaping @MainActor () -> Bool,
     grant: @escaping @MainActor (ExecAttachment) -> Void,
     proceed: @escaping @MainActor (_ once: Bool) -> Void,
+    reasons: AskReasons = AskReasons(),
     reply: @escaping ControlDispatcher.Reply
   ) {
+    if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
+
     let detail =
       detail + " Allow for This Run lets this run do it again without asking, until it ends."
 
@@ -777,12 +978,15 @@ extension MainWindowController {
     ) { [weak attachment] answer in
       switch answer {
       case .deny:
-        reply(.failure(AppletCommandError(.refused, "You denied this request.")))
+        reply(
+          .failure(AppletCommandError(.refused, "You denied this request.", reason: reasons.denied))
+        )
 
       case .withdrawn:
         reply(
           .failure(
-            AppletCommandError(.refused, "The request ended before you answered it.")))
+            AppletCommandError(
+              .refused, "The request ended before you answered it.", reason: reasons.withdrawn)))
 
       case .allowOnce:
         proceed(true)
@@ -804,7 +1008,8 @@ extension MainWindowController {
           AppletCommandError(
             .refused,
             "You denied this earlier. To be asked again, choose Ask Again in Window > Pending "
-              + "Requests.")))
+              + "Requests.",
+            reason: reasons.denied)))
 
     case .busy:
       reply(.failure(AppletCommandError(.busy, "Too many of this driver's requests wait.")))
@@ -826,7 +1031,8 @@ extension MainWindowController {
 
       return sourceRefusal(pane, doing: "command other panes")
 
-    case .clipboardRead, .clipboardWrite, .find, .declareCommands:
+    case .clipboardRead, .clipboardWrite, .find, .declareCommands, .requestRead, .capture,
+      .readResult, .discard:
       return nil
     }
   }
@@ -853,7 +1059,8 @@ extension MainWindowController {
   ) {
     do {
       let results = try find(
-        PlaceQuery(query), for: driverFinder(from: pane, as: owner), access: .none)
+        PlaceQuery(query), for: driverFinder(from: pane, as: owner),
+        access: execAttachments[pane]?.readAccess ?? .none)
 
       reply(.success(.object(["results": .array(results.map(\.json))])))
     } catch {
@@ -906,6 +1113,9 @@ extension MainWindowController {
 
     case .waitingForValues:
       return PaneExecStatus(text: "Driver \(program) needs its environment values.", action: nil)
+
+    case .verifying:
+      return PaneExecStatus(text: "Driver \(program) is being verified.", action: nil)
 
     case .waitingForApproval:
       return PaneExecStatus(

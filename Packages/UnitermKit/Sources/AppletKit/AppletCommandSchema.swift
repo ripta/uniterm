@@ -275,9 +275,14 @@ public struct AppletCommandError: Error, Sendable, Equatable {
   public let code: Code
   public let message: String
 
-  public init(_ code: Code, _ message: String) {
+  /// A finer name for why, for a caller that acts on more than the code. Only a few failures carry
+  /// one, such as a capture's. The exec wire sends it beside the code.
+  public let reason: String?
+
+  public init(_ code: Code, _ message: String, reason: String? = nil) {
     self.code = code
     self.message = message
+    self.reason = reason
   }
 }
 
@@ -431,6 +436,24 @@ extension AppletValueSchema {
     }
   }
 
+  /// `value` with every path-typed value passed through `transform`. A value that does not fit the
+  /// schema stays as it is, for `validate` to refuse.
+  func transformingPaths(in value: JSONValue, _ transform: (String) -> String) -> JSONValue {
+    switch (self, value) {
+    case (.path, .string(let text)):
+      return .string(transform(text))
+
+    case (.array(let element, _), .array(let values)):
+      return .array(values.map { element.transformingPaths(in: $0, transform) })
+
+    case (.object(let schema), .object(let fields)):
+      return .object(schema.transformingPaths(in: fields, transform))
+
+    default:
+      return value
+    }
+  }
+
   /// `value` with every path-typed value replaced by null. The applet never sees a raw path.
   func strippingPaths(from value: JSONValue) -> JSONValue {
     switch (self, value) {
@@ -496,6 +519,20 @@ extension AppletObjectSchema {
       field.schema.collectPaths(
         in: fieldValue, at: name.isEmpty ? key : "\(name).\(key)", into: &found)
     }
+  }
+
+  func transformingPaths(
+    in value: [String: JSONValue], _ transform: (String) -> String
+  ) -> [String: JSONValue] {
+    var result = value
+
+    for (key, field) in fields {
+      guard let fieldValue = value[key] else { continue }
+
+      result[key] = field.schema.transformingPaths(in: fieldValue, transform)
+    }
+
+    return result
   }
 
   func strippingPaths(from value: [String: JSONValue]) -> [String: JSONValue] {

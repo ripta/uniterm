@@ -112,7 +112,8 @@ Pane level:
 - From the window: window number, node ID, whether the pane is focused, the access mode, the driver kind, the control
   generation, the owning group and its owner, and every controller `controllers(of:)` reports, each with its run's
   identity when it has one (`MainWindowController+Control.swift`, about lines 50-78). A plain script with no run and
-  a driver have no verified identity
+  a driver started from a bare executable have no verified identity. A driver started from a package has the
+  package's. Amended 2026-12-03; see Decision Log
 - From the applet contract: type ID, title, status segments, `isRunningSomething`, `runningLabels`, `unsavedWork`,
   `currentDirectory`, and `closedTabStamps`
 - The description: type, version, the payload, the undo-only part, and the verbatim bytes of a pane that could not be
@@ -450,8 +451,11 @@ None.
   windows
 - It shows every pane-level and tab-level field in "What the panel shows", with the selected tab expanded
 - The description's payload, undo-only part, and verbatim bytes each show raw
-- Each controller the pane lists says what kind it is. A run shows its verified identity. A plain script or a driver is
-  never labeled verified, and a descriptor's display name is shown as the controller's claim
+- Each controller the pane lists says what kind it is. A run shows its verified identity. A plain script or a driver
+  with no package is never labeled verified, and a descriptor's display name is shown as the controller's claim.
+  Amended 2026-12-03; see Decision Log
+- A driver started from a package shows the package's ID, version, and signing key as a run does, from the verified
+  copy and never from the folder the copy sits in. A driver with a bare executable shows none
 - A title, segment, tab, or control change shows in the panel on the same turn
 - A description change with no announced event shows within about one second while the panel is visible
 - A target whose directory sits on a mount that does not answer leaves the main thread free, and the panel shows what
@@ -608,6 +612,11 @@ None.
   which holds only for the command's own messages.
 - 2026-11-27: From UTERM-063. Amended "Skew". It said "A field added later is a new ScriptWire version, per ADR-13 P1."
   ScriptWire is at 0, so a field added later lands in place after UTERM-063 M2, with no new version.
+- 2026-12-03: From UTERM-066 M1, which gives a driver started from a package a verified identity. Amended "What the
+  panel shows" and M2. The pane-level bullet said before: "A plain script with no run and a driver have no verified
+  identity". The M2 bullet said before: "A plain script or a driver is never labeled verified". The change follows
+  UTERM-066, which the user accepted, and its Impacts say a verified driver is labeled with its identity. Added an M2
+  check for the package's identity.
 
 ## References
 

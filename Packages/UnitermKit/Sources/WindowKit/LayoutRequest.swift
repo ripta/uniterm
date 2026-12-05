@@ -15,7 +15,8 @@ import ScriptWire
 /// which named a pane by number, is refused by name. `{"open": "fixture-notes"}` is a new pane,
 /// with `"control"` of `"disconnected"` or `"remote-controlled"`, an absolute `"directory"`, an
 /// `"exec"` declaration of `"argv"`, `"directory"`, and `"environment-keys"`, and for a browser a
-/// `"url"` as options.
+/// `"url"` as options. An exec declaration may name a `"package"` folder by its absolute path. Its
+/// `"argv"` then holds only the arguments after the package's entry, and may be left out.
 /// Any node may take a positive `"weight"`, which is relative to its siblings and defaults to 1.
 /// A key outside these is refused, so a misspelled option never goes unnoticed.
 ///
@@ -315,10 +316,24 @@ struct LayoutRequest: Equatable {
         throw .badArgument("\(path)'s exec is not an object")
       }
 
-      try only(fields, ["argv", "directory", "environment-keys"], at: "\(path)'s exec")
+      try only(fields, ["argv", "directory", "environment-keys", "package"], at: "\(path)'s exec")
 
-      guard case .array(let argv)? = fields["argv"] else {
-        throw .badArgument("\(path)'s exec has no argv")
+      var package: String?
+
+      if let value = fields["package"] {
+        guard case .string(let text) = value else {
+          throw .badArgument("\(path)'s exec package must be a string")
+        }
+
+        package = text
+      }
+
+      let argv: [JSONValue]
+
+      switch fields["argv"] {
+      case .array(let list)?: argv = list
+      case nil where package != nil: argv = []
+      default: throw .badArgument("\(path)'s exec has no argv")
       }
 
       let arguments = argv.compactMap { if case .string(let text) = $0 { text } else { nil } }
@@ -350,6 +365,11 @@ struct LayoutRequest: Equatable {
       }
 
       do {
+        if let package {
+          return try ExecDeclaration(
+            package: package, arguments: arguments, directory: directory, environmentKeys: keys)
+        }
+
         return try ExecDeclaration(
           arguments: arguments, directory: directory, environmentKeys: keys)
       } catch {

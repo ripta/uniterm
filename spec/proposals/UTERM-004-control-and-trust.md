@@ -379,8 +379,9 @@ Rank by shortest edge distance from the source pane in the current normalized pa
 transparent. Break ties by reading order, then stable pane ID. This is tree distance, not physical screen distance.
 Explicit references remain available when the caller needs a fixed target. A script names a nearest target as
 `{:nearest kind}` wherever a pane reference goes, and the caller's own pane counts as a candidate. Amended 2026-11-10;
-see Decision Log. Superseded in part by UTERM-018; see Decision Log. Superseded in part by UTERM-064; see Decision
-Log.
+see Decision Log.
+Superseded in part by UTERM-018; see Decision Log.
+Superseded in part by UTERM-064; see Decision Log.
 
 Resolve and revalidate at dispatch. No match returns a structured not-found error. It never falls back to an
 unauthorized pane or creates one implicitly. Creating a pane or layout is a separate explicit request.
@@ -1690,9 +1691,10 @@ Superseded in part by UTERM-036; see Decision Log.
 - 2026-11-26: Superseded in part by UTERM-067. The policy file keeps every entry it can read when it meets one it
   cannot, keeps that entry unchanged, and grants nothing from it. A file is no longer moved aside or left untouched
   whole over one entry. Old-format files are set aside once, and the file has no count limit.
-- 2026-11-27: Correction of fact. "Verified artifact and run binding" said "On that command, dyld removes every
-  `DYLD_` variable before any of its code runs, with no message, so neither the command nor the native entry it execs
-  sees one." That holds only while System Integrity Protection is on. On GitHub's macOS runners, which have SIP off,
+- 2026-11-27: Correction of fact. "Verified artifact and run binding" said "unsigned executable memory, which
+  `--allow ffi-jit` needs. On that command, dyld removes every `DYLD_` variable before any of its code runs, with no
+  message, so neither the command nor the native entry it execs sees one. The app refuses" a bundle command built
+  otherwise. That holds only while System Integrity Protection is on. On GitHub's macOS runners, which have SIP off,
   GuardMalloc loaded into the hardened command. The sentence now names the condition. UTERM-023 decides what the
   command does with SIP off.
 - 2026-11-28: Correction of fact. The 2026-11-11 entry on the command's environment keys said "On the bundle's command,

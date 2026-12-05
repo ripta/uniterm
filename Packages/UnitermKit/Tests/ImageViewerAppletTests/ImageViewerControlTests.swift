@@ -14,12 +14,21 @@ import XCTest
 private final class EventRecorder: AppletEventSink {
   private(set) var events: [(name: String, data: JSONValue)] = []
 
+  /// What the receiver may be told, which a test changes as a grant comes and goes.
+  var readAccess: ReadAccess = .none
+
   func deliver(event name: String, data: JSONValue) { events.append((name, data)) }
 
   func outletClosed() {}
 }
 
 extension JSONValue {
+  fileprivate var objectFields: [String: JSONValue] {
+    if case .object(let fields) = self { return fields }
+
+    return [:]
+  }
+
   fileprivate var doubleValue: Double? {
     if case .number(let number) = self { return number }
 
@@ -27,6 +36,14 @@ extension JSONValue {
   }
 
   fileprivate var intValue: Int? { doubleValue.map { Int($0) } }
+}
+
+/// A read grant's name, which a test changes to end the grant.
+@MainActor
+private final class GrantToken {
+  var value: UInt64?
+
+  init(_ value: UInt64?) { self.value = value }
 }
 
 /// One command sent through shared dispatch. The reply lands in `result`, at once or later.
@@ -109,7 +126,8 @@ final class ImageViewerControlTests: XCTestCase {
 
   private func send(
     _ name: String, _ arguments: [String: JSONValue] = [:], to applet: ImageViewerApplet,
-    scope given: ReadScope?? = nil, version: AppletSchemaVersion = AppletSchemaVersion(0, 0)
+    scope given: ReadScope?? = nil, version: AppletSchemaVersion = AppletSchemaVersion(0, 0),
+    grant: @escaping @MainActor () -> UInt64? = { nil }
   ) -> Call {
     let call = Call()
     let granted = given ?? scope
@@ -125,7 +143,8 @@ final class ImageViewerControlTests: XCTestCase {
 
     dispatcher.submit(
       submission, to: applet, authority: { nil },
-      reads: CommandReads(opened: opened, access: { ReadAccess(scope: granted) }),
+      reads: CommandReads(
+        opened: opened, access: { ReadAccess(scope: granted) }, grant: grant),
       reply: { call.result = $0 })
 
     let bodies = turns
@@ -504,9 +523,9 @@ final class ImageViewerControlTests: XCTestCase {
 
   // MARK: Events
 
-  /// Catches an exec driver learning a path, an index, or a count. The pane holds no scope for a
-  /// driver, so every `shown` says only that the image is outside the scope, and each event fits
-  /// the schema.
+  /// Catches an exec driver learning a path, an index, or a count it holds no scope for. With no
+  /// access, every `shown` says only that the image is outside the scope, and each event fits the
+  /// schema.
   func testADriversShownEventsCarryOnlyTheOutsideScopeFlag() async throws {
     let (applet, _) = pane()
     let recorder = EventRecorder()
@@ -529,6 +548,93 @@ final class ImageViewerControlTests: XCTestCase {
 
       XCTAssertNoThrow(try declared.arguments.validate(fields, at: "the event"))
     }
+  }
+
+  /// Catches an event built with the wrong access: a driver whose scope holds the image hearing
+  /// nothing about it, one whose scope does not hold it hearing more than the flag, and a grant
+  /// that ended still telling the path. The access is the one the driver holds when the event is
+  /// built, and every payload fits the schema.
+  func testAShownEventCarriesTheAccessTheDriverHoldsWhenItIsBuilt() async throws {
+    let (applet, _) = pane()
+    let recorder = EventRecorder()
+    let declared = try XCTUnwrap(applet.commandSchema.event(named: "shown"))
+
+    XCTAssertTrue(applet.events.connect(recorder))
+    XCTAssertEqual(applet.events.access, .none)
+
+    recorder.readAccess = ReadAccess(scope: scope)
+    XCTAssertEqual(applet.events.access, recorder.readAccess)
+
+    _ = try await run("show", ["path": .string(path("b.png"))], to: applet)
+    await listed(applet)
+
+    let counted = await Harness.eventually {
+      recorder.events.last?.data.objectFields["partial"] == .bool(false)
+    }
+
+    XCTAssertTrue(counted, "the listing's last count never reached the driver")
+
+    let held = try XCTUnwrap(recorder.events.last)
+
+    guard case .object(let fields) = held.data else { return XCTFail("not an object") }
+
+    XCTAssertEqual(fields["outside-scope"], .bool(false))
+    XCTAssertEqual(fields["path"], .string(path("b.png")))
+    XCTAssertEqual(fields["index"], .number(1))
+    XCTAssertEqual(fields["count"], .number(4))
+    XCTAssertNoThrow(try declared.arguments.validate(fields, at: "the event"))
+
+    recorder.readAccess = ReadAccess(scope: try ReadScope(directories: [outside.path]))
+
+    _ = try await run("next", to: applet)
+
+    XCTAssertEqual(recorder.events.last?.data, .object(["outside-scope": .bool(true)]))
+
+    recorder.readAccess = .none
+
+    _ = try await run("next", to: applet)
+
+    XCTAssertEqual(recorder.events.last?.data, .object(["outside-scope": .bool(true)]))
+    XCTAssertEqual(applet.events.access, .none)
+
+    applet.events.disconnect(recorder)
+
+    XCTAssertEqual(applet.events.access, .none, "an outlet with no sink tells nothing")
+  }
+
+  /// Catches a wait that answers after the grant it was built under ended, in the applet that holds
+  /// the longest waits. The show stays pending on a slow decode, the wait joins it under a grant,
+  /// and the grant ends. The wait fails as the grant ended, and the pane keeps showing its image.
+  ///
+  /// Cost: the show must still be decoding when the grant ends, which a real helper spinning on
+  /// the file gives.
+  func testAWaitBuiltUnderAGrantFailsWhenTheGrantEnds() async throws {
+    try ImageFixtures.fault("spin").write(to: folder.appendingPathComponent("slow.png"))
+
+    let (applet, _) = panes.make(settings: Harness.settings(timeBound: .seconds(30)))
+    let token = GrantToken(3)
+
+    _ = try await run("show", ["path": .string(path("a.png"))], to: applet)
+
+    let started = send("show", ["path": .string(path("slow.png"))], to: applet)
+    let handle = try XCTUnwrap(started.handle)
+    let waiting = send(
+      "wait", ["handle": .number(Double(handle)), "timeout-ms": .number(20_000)], to: applet,
+      grant: { token.value })
+
+    XCTAssertNil(waiting.result, "the wait answered before the image decoded")
+    XCTAssertEqual(dispatcher.pendingCount, 1)
+
+    dispatcher.revalidatePending()
+
+    XCTAssertNil(waiting.result, "a grant that stands failed the wait")
+
+    token.value = nil
+    dispatcher.revalidatePending()
+
+    XCTAssertEqual(waiting.result, .failure(ControlDispatcher.grantEnded))
+    XCTAssertEqual(dispatcher.pendingCount, 0)
+    XCTAssertEqual(applet.shot?.name, "a.png")
   }
 
   /// Catches a driver flooded with identical events. Its payload never carries the count, so a

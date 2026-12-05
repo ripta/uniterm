@@ -633,6 +633,15 @@ public final class WindowSet {
     menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
   }
 
+  /// The private folder that holds the verified copy of each driver package a pane runs. It is the
+  /// folder the controllers' snapshots use, so one launch of the app clears both. Every window
+  /// gets it as it opens.
+  public var driverRunsRoot: URL? {
+    didSet {
+      for controller in controllers { controller.driverRunsRoot = driverRunsRoot }
+    }
+  }
+
   /// Which connections act for which pane. Every window gets it as it opens.
   public weak var controllerAuthority: (any ControllerAuthority)? {
     didSet {
@@ -673,6 +682,7 @@ public final class WindowSet {
     controller.raiseWindow = { [weak self] in self?.bringForward($0) }
     controller.controllerAuthority = controllerAuthority
     controller.launchAuthority = launchAuthority
+    controller.driverRunsRoot = driverRunsRoot
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
     controller.routedOpener = routedOpener

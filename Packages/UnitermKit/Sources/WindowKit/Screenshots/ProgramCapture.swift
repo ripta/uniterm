@@ -127,9 +127,13 @@ final class ProgramCaptureHandles {
     try? store.discard(handle, by: slot.owner)
   }
 
-  /// Frees every slot of a pane, as its close does.
-  func release(pane: NodeID) {
-    for (handle, slot) in held where slot.pane == pane { release(handle) }
+  /// Frees every slot of a pane, as its close does, except the slots `keeping` holds. Those are a
+  /// driver's own captures of its anchor, which a change of the anchor's control does not end.
+  /// Every other grant's slots on the pane are freed.
+  func release(pane: NodeID, keeping: AppletCaller? = nil) {
+    for (handle, slot) in held where slot.pane == pane && slot.owner != keeping {
+      release(handle)
+    }
   }
 
   /// Frees every slot a grant holds, as a revocation or a run end does.
@@ -139,6 +143,13 @@ final class ProgramCaptureHandles {
   }
 
   func isHeld(_ handle: String) -> Bool { held[handle] != nil }
+}
+
+/// Where the notice of a program's failed capture goes. A script's goes under its own status source.
+/// A driver's goes through the driver's own producer, which labels it with the driver.
+enum ProgramCaptureNotices {
+  case script(ScriptSourceRequest)
+  case driver(@MainActor (String) -> Void)
 }
 
 extension MainWindowController {
@@ -154,7 +165,7 @@ extension MainWindowController {
   /// runs before the capture starts and again as it lands, and a failure it returns frees the handle.
   func captureForProgram(
     pane: NodeID, tab: AppletTabID?, target: CaptureTarget, caller: CaptureCaller,
-    requester: GroupOwner, source: ScriptSourceRequest, kind: AppletCallerKind = .script,
+    requester: GroupOwner, source: ProgramCaptureNotices, kind: AppletCallerKind = .script,
     stillAllowed: @escaping @MainActor () -> ProgramCaptureFailure?,
     completion: @escaping @MainActor (Result<ProgramCaptureResult, ProgramCaptureFailure>) -> Void
   ) {
@@ -204,7 +215,7 @@ extension MainWindowController {
 
         finishProgramCapture(
           outcome, handle: handle, pane: pane, name: name, requester: requester, source: source,
-          scale: scale, stillAllowed: stillAllowed, completion: completion)
+          stillAllowed: stillAllowed, completion: completion)
       })
 
     if started == .busy {
@@ -220,7 +231,7 @@ extension MainWindowController {
 
   private func finishProgramCapture(
     _ outcome: ScreenshotOutcome, handle: String, pane: NodeID, name: String,
-    requester: GroupOwner, source: ScriptSourceRequest, scale: CGFloat,
+    requester: GroupOwner, source: ProgramCaptureNotices,
     stillAllowed: @MainActor () -> ProgramCaptureFailure?,
     completion: @MainActor (Result<ProgramCaptureResult, ProgramCaptureFailure>) -> Void
   ) {
@@ -245,7 +256,7 @@ extension MainWindowController {
 
       completion(.failure(ProgramCaptureFailure(failure)))
 
-    case .png(let data, let isClamped):
+    case .png(let data, let isClamped, let recorded):
       if let refusal = stillAllowed() {
         programCaptures.release(handle)
         completion(.failure(refusal))
@@ -270,7 +281,7 @@ extension MainWindowController {
       completion(
         .success(
           ProgramCaptureResult(
-            handle: handle, size: data.count, clamped: isClamped, scale: Double(scale))))
+            handle: handle, size: data.count, clamped: isClamped, scale: Double(recorded))))
     }
   }
 
@@ -283,17 +294,22 @@ extension MainWindowController {
   /// never budgeted, so a controller failing captures in many panes would otherwise raise many.
   private func postProgramCaptureFailure(
     _ failure: CaptureFailure, name: String, pane: NodeID, requester: GroupOwner,
-    source: ScriptSourceRequest
+    source: ProgramCaptureNotices
   ) {
     guard
       programCaptureNotices.insert(ProgramCaptureNoticeKey(pane: pane, owner: requester)).inserted
     else { return }
 
-    programStatusProducer(for: source).post(
-      level: .warning,
-      text:
-        "No screenshot of \u{201C}\(name)\u{201D} for \(controllerName(requester)): \(failure.message)"
-    )
+    let text =
+      "No screenshot of \u{201C}\(name)\u{201D} for \(controllerName(requester)): \(failure.message)"
+
+    switch source {
+    case .script(let request):
+      programStatusProducer(for: request).post(level: .warning, text: text)
+
+    case .driver(let post):
+      post(text)
+    }
   }
 
   /// The producer of the program's status source, in the window that holds the program's own pane
@@ -325,9 +341,10 @@ extension MainWindowController {
   }
 
   /// A pane closed or changed control: its pending program captures fail and its kept images go.
-  func programCapturesEnded(pane: NodeID) {
-    commands.screenshots.endPrograms(window: ObjectIdentifier(self), pane: pane)
-    programCaptures.release(pane: pane)
+  /// The captures of `keeping` stay, which is a driver's own capture of the pane it drives.
+  func programCapturesEnded(pane: NodeID, keeping: AppletCaller? = nil) {
+    commands.screenshots.endPrograms(window: ObjectIdentifier(self), pane: pane, keeping: keeping)
+    programCaptures.release(pane: pane, keeping: keeping)
     refreshCapturePending(of: pane)
   }
 }

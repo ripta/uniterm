@@ -90,10 +90,13 @@ let package = Package(
     // An applet's exec driver: the JSON-lines wire, the bounded pipes, and the child process. It
     // reads and writes on threads of its own and hops to the main thread with bounded batches. A
     // driver's declared commands are read with ControllerPackage's rules, so a driver and a Janet
-    // controller are held to the same bounds and the same key spellings.
+    // controller are held to the same bounds and the same key spellings. A driver's read request
+    // takes SourceAccess's read scope bounds the same way.
     .target(
       name: "ExecDriver",
-      dependencies: ["AppletKit", "ControllerPackage", "ProcessInspection", "StatusKit"]),
+      dependencies: [
+        "AppletKit", "ControllerPackage", "ProcessInspection", "SourceAccess", "StatusKit",
+      ]),
     .target(
       name: "WindowKit",
       dependencies: [
@@ -341,6 +344,10 @@ let package = Package(
     .executableTarget(
       name: "ControllerNativeFixture", dependencies: ["ScriptWire"],
       path: "Tests/ControllerNativeFixture"),
+    // A native entry for the exec driver tests. It runs the program its first argument names, with
+    // the rest as that program's arguments, so a verified package's entry can start a scripted
+    // driver. It links nothing beyond the system library, which the load check admits.
+    .executableTarget(name: "ExecNativeFixture", path: "Tests/ExecNativeFixture"),
     .testTarget(
       name: "ControllerPackageTests",
       dependencies: [
@@ -471,8 +478,9 @@ let package = Package(
     .testTarget(
       name: "ExecDriverTests",
       dependencies: [
-        "ExecDriver", "AppletKit", "AppletFixtures", "ControllerPackage", "StatusKit",
-        "TableTestSupport", "ExecTestSupport", "ProcessInspection", "ProcessTestSupport",
+        "ExecDriver", "AppletKit", "AppletFixtures", "ControllerPackage", "SourceAccess",
+        "StatusKit", "TableTestSupport", "ExecTestSupport", "ProcessInspection",
+        "ProcessTestSupport",
       ]),
     .testTarget(name: "LayoutKitTests", dependencies: ["LayoutKit", "AppletKit", "PaneModel"]),
     .testTarget(
@@ -497,7 +505,7 @@ let package = Package(
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "BrowserApplet", "BrowserModel", "BrowserTestSupport", "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
-        "AppletTestSupport",
+        "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture",
       ]),
   ],
   swiftLanguageModes: [.v6],

@@ -218,6 +218,27 @@ final class ControllerPolicyTests: XCTestCase {
     XCTAssertEqual(document.kept.count, 1)
   }
 
+  /// Catches a driver's command declaration reaching the store, which would crash the writer. A
+  /// policy drops it from its scopes and its external scopes when it is built, and a hand-written
+  /// entry naming it stays unread, so the file still reads and nothing is granted.
+  func testNoPolicyHoldsADriverCommandDeclarationAndAnEntryNamingOneStaysUnread() throws {
+    let policy = ControllerPolicy(
+      selector: .version(controllerID: "dev.uniterm.fixture.policy", version: Self.version),
+      name: "Fixture", scopes: [.paneControl, ControllerPermission(.driverCommands)],
+      approved: "2026-11-11T10:00:00Z", externalScopes: [ControllerPermission(.driverCommands)])
+
+    XCTAssertEqual(policy.scopes, [.paneControl])
+    XCTAssertEqual(policy.externalScopes, [])
+
+    let good = String(decoding: ControllerPolicyFile.encode([policy]), as: UTF8.self)
+    let text = good.replacingOccurrences(
+      of: "\"kind\": \"pane-control\"", with: "\"kind\": \"driver-commands\"")
+    let document = try ControllerPolicyFile.read(Data(text.utf8))
+
+    XCTAssertEqual(document.policies, [])
+    XCTAssertEqual(document.kept.count, 1)
+  }
+
   // MARK: The store
 
   /// Catches a policy file or folder another user can read, or a write that leaves a temp file.

@@ -54,6 +54,7 @@ final class ExecStrictDecodeTests: XCTestCase {
       ("clipboard-read", #"{"type":"clipboard-read","id":1,"tab":1}"#),
       ("clipboard-write", #"{"type":"clipboard-write","id":1,"text":"t","tab":1}"#),
       ("declare-commands", #"{"type":"declare-commands","id":1,"commands":[],"tab":1}"#),
+      ("request-read", #"{"type":"request-read","id":1,"directories":[],"tab":1}"#),
       ("error", #"{"type":"error","message":"m","tab":1}"#),
     ]
 

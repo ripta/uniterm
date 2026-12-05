@@ -194,6 +194,35 @@ final class PermissionRequestsTests: XCTestCase {
     XCTAssertTrue(requests.denials.isEmpty)
   }
 
+  /// Catches two run-only powers of one run that share a denial. A driver the user denied the
+  /// commands cannot be refused its read request for it, and the reverse, since each question is
+  /// its own. Each is asked once, and each denial holds until the run ends.
+  func testARunsReadAndCommandPowersAreDeniedApart() {
+    let requests = PermissionRequests()
+    let read = PermissionRequests.Key(
+      requester: .driver(window: 1, pane: 2, run: 1), power: "path-read")
+
+    _ = requests.ask(
+      runKey(1), subject: "synthetic", title: "Declare commands", detail: "rerun",
+      sessionTitle: "Allow for This Run", offering: .runOnly
+    ) { _ in }
+
+    requests.decide(requests.rows[0].id, .deny)
+
+    XCTAssertTrue(requests.isDenied(runKey(1)))
+    XCTAssertFalse(requests.isDenied(read))
+    XCTAssertEqual(
+      requests.ask(
+        read, subject: "synthetic", title: "Read files and folders", detail: "/a",
+        sessionTitle: "Allow for This Run", offering: .runOnly
+      ) { _ in }, .waiting)
+
+    requests.decide(requests.rows[0].id, .deny)
+
+    XCTAssertTrue(requests.isDenied(read))
+    XCTAssertFalse(requests.denials.contains { $0.canAskAgain })
+  }
+
   private func key(_ index: Int) -> PermissionRequests.Key {
     PermissionRequests.Key(requester: .connection(UInt64(index)), power: "clipboard-read")
   }

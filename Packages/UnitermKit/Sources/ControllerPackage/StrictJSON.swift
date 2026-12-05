@@ -388,6 +388,14 @@ extension StrictJSON {
     return number
   }
 
+  public func boolean(_ what: String) throws -> Bool {
+    guard case .boolean(let value) = self else {
+      throw ControllerPackageError.malformed("\(what) must be true or false")
+    }
+
+    return value
+  }
+
   public func array(_ what: String) throws -> [StrictJSON] {
     guard case .array(let elements) = self else {
       throw ControllerPackageError.malformed("\(what) must be an array")

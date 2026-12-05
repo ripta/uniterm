@@ -364,6 +364,12 @@ final class NetworkControlTests: XCTestCase {
 
     try control.removeRule(number)
 
+    // A removal posts no notice when it lands, and a fetch made sooner can still be held, as CI
+    // saw. The control sends one operation at a time, each after the one before it answered, so a
+    // rule added after the removal is ready only once the removal has landed. This one matches
+    // nothing the test fetches.
+    _ = try await arm(control, heard, rule(server, "/never"))
+
     try await fetch("/x", as: "three", in: fixture.webView)
 
     let third = await settled("three", in: fixture.webView)

@@ -20,12 +20,16 @@ public final class ExecLaunchAuthority {
     public let pane: NodeID
   }
 
-  /// One launch waiting for the user. It binds the exact inputs it shows.
+  /// One launch waiting for the user. It binds the exact inputs it shows. A launch of a verified
+  /// package carries the review of what uniterm verified and what the package declares, so the
+  /// user answers both in one prompt. Such a request is answered once and never grants anything
+  /// beyond its launch.
   public struct Request: Identifiable, Equatable, Sendable {
     public let id: UInt64
     public let target: Target
     public let paneTitle: String
     public let launch: ExecLaunch
+    public let review: DriverPackageReview?
   }
 
   /// What the user allowed for a pane's driver, apart from its arguments and values. A launch is
@@ -40,7 +44,9 @@ public final class ExecLaunchAuthority {
     public let environmentKeys: Set<String>
 
     public func covers(_ launch: ExecLaunch, in target: Target) -> Bool {
-      target == self.target && launch.declaration.executable == executable
+      guard let program = launch.declaration.executable else { return false }
+
+      return target == self.target && program == executable
         && launch.directory == directory
         && Set(launch.declaration.environmentKeys).isSubset(of: environmentKeys)
     }
@@ -91,7 +97,7 @@ public final class ExecLaunchAuthority {
   @discardableResult
   public func request(
     _ launch: ExecLaunch, in target: Target, paneTitle: String,
-    answer: @escaping @MainActor (Decision) -> Void
+    review: DriverPackageReview? = nil, answer: @escaping @MainActor (Decision) -> Void
   ) -> UInt64? {
     withdraw(target: target)
 
@@ -99,7 +105,9 @@ public final class ExecLaunchAuthority {
 
     lastID += 1
 
-    requests.append(Request(id: lastID, target: target, paneTitle: paneTitle, launch: launch))
+    requests.append(
+      Request(
+        id: lastID, target: target, paneTitle: paneTitle, launch: launch, review: review))
     answers[lastID] = answer
     changed()
 
@@ -110,17 +118,21 @@ public final class ExecLaunchAuthority {
   public func decide(_ id: UInt64, _ decision: Decision) {
     guard let index = requests.firstIndex(where: { $0.id == id }) else { return }
 
+    // A package launch offers Allow Once and Deny only. A grant for it would let later launches
+    // of the pane skip the one prompt that shows their arguments.
+    if decision == .allowInPane, requests[index].review != nil { return }
+
     let request = requests.remove(at: index)
     let answer = answers.removeValue(forKey: id)
 
-    if decision == .allowInPane {
+    if decision == .allowInPane, let executable = request.launch.declaration.executable {
       lastID += 1
 
       grants.removeAll { $0.target == request.target }
       grants.append(
         Grant(
           id: lastID, target: request.target, paneTitle: request.paneTitle,
-          executable: request.launch.declaration.executable, directory: request.launch.directory,
+          executable: executable, directory: request.launch.directory,
           environmentKeys: Set(request.launch.declaration.environmentKeys)))
     }
 
@@ -167,5 +179,46 @@ public final class ExecLaunchAuthority {
     {
       paneClosed(target)
     }
+  }
+}
+
+/// What a user reads before a verified driver package starts: who uniterm verified, what it
+/// verified, and the powers the package declares. It is built from the verified descriptor, never
+/// from the pane's declaration, so the text names what the copy holds.
+public struct DriverPackageReview: Equatable, Sendable {
+  public let name: String
+  public let id: String
+
+  /// The version digest as lowercase hex.
+  public let version: String
+
+  /// The signing key's fingerprint, or nil for an unsigned package.
+  public let keyFingerprint: String?
+
+  /// The folder uniterm read the package from, with every link resolved.
+  public let source: String
+
+  /// The entry's path inside the package.
+  public let entry: String
+
+  /// What each declared power lets the driver ask for, in the order the review lists them.
+  public let powers: [String]
+
+  /// The folder the driver starts in, resolved once, when the package declares it as its read
+  /// scope. The driver's working directory is this same path.
+  public let startFolder: String?
+
+  public init(
+    name: String, id: String, version: String, keyFingerprint: String?, source: String,
+    entry: String, powers: [String], startFolder: String?
+  ) {
+    self.name = name
+    self.id = id
+    self.version = version
+    self.keyFingerprint = keyFingerprint
+    self.source = source
+    self.entry = entry
+    self.powers = powers
+    self.startFolder = startFolder
   }
 }

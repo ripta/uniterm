@@ -42,9 +42,11 @@ final class ImageViewerRemote {
     let reply: PendingReply
     let cancelTimer: @MainActor () -> Void
 
-    /// What the caller may see. It is the access the caller held when it began to wait. A run's
-    /// power can grow while it waits and can never shrink short of ending the run, which fails
-    /// the wait, so the held access is never wider than the caller's own.
+    /// What the caller may see. It is the access the caller held when it began to wait. A
+    /// controller's power can grow while it waits and can never shrink short of ending its run,
+    /// which fails the wait. A driver's read grant can end while its run goes on, so the
+    /// dispatcher fails a wait built under it when the grant ends. Either way the held access is
+    /// never wider than the caller's own.
     let access: ReadAccess
   }
 

@@ -94,6 +94,21 @@ struct PaneControlMark: Equatable {
     static let kindWord = "Controller"
   }
 
+  /// The directories a driver in the pane may have read for it, while its read grant stands.
+  struct ReadTaking: Equatable {
+    /// The most directories the badge lists. The rest are counted.
+    static let maximumDirectories = 8
+
+    var controller: String
+    var directories: [String]
+
+    /// How many more directories the grant holds than the list shows.
+    var more: Int
+  }
+
+  /// Set while a driver in the pane holds a read grant.
+  var reads: ReadTaking?
+
   /// Set only on the pane where the controller's keys are live: the keyboard is in the content of
   /// a body that opts in.
   var keys: KeyTaking?
@@ -119,6 +134,13 @@ struct PaneControlMark: Equatable {
       }
 
       if keys.more > 0 { lines.append("and \(keys.more) more") }
+    }
+
+    if let reads {
+      lines.append("Files read for \(reads.controller)")
+      lines += reads.directories
+
+      if reads.more > 0 { lines.append("and \(reads.more) more") }
     }
 
     return lines
@@ -875,6 +897,28 @@ final class PaneFrameView: NSView {
         let item = NSMenuItem(title: "and \(keys.more) more", action: nil, keyEquivalent: "")
         item.isEnabled = false
         item.setAccessibilityIdentifier("pane-control-keys-more")
+        menu.addItem(item)
+      }
+    }
+
+    if let reads = mark?.reads {
+      let header = NSMenuItem(
+        title: "Files read for \(reads.controller)", action: nil, keyEquivalent: "")
+      header.isEnabled = false
+      header.setAccessibilityIdentifier("pane-control-reads-header")
+      menu.addItem(header)
+
+      for (index, directory) in reads.directories.enumerated() {
+        let item = NSMenuItem(title: directory, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.setAccessibilityIdentifier("pane-control-read-\(index)")
+        menu.addItem(item)
+      }
+
+      if reads.more > 0 {
+        let item = NSMenuItem(title: "and \(reads.more) more", action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        item.setAccessibilityIdentifier("pane-control-reads-more")
         menu.addItem(item)
       }
     }

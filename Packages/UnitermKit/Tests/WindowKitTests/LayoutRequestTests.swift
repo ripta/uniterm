@@ -1,4 +1,5 @@
 import AppKit
+import AppletFixtures
 import AppletKit
 import BrowserApplet
 import LayoutKit
@@ -628,9 +629,66 @@ final class FakeControllerAuthority: ControllerAuthority {
   /// The launches each connection's run may start without asking, as (executable, directory).
   var launches: [UInt64: Set<String>] = [:]
 
+  /// Covers every launch it is asked about, so a test shows a launch that never reaches it.
+  var coversAll = false
+
+  /// How many launches the window asked it about.
+  private(set) var asked = 0
+
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
   ) async -> Bool {
-    launches[connection]?.contains(executable + " in " + directory) == true
+    asked += 1
+
+    if coversAll { return true }
+
+    return launches[connection]?.contains(executable + " in " + directory) == true
+  }
+}
+
+/// The package a layout's exec declaration names. These prove only what the request reads. The
+/// window's tests prove what a pane does with the declaration, which is nothing until Run.
+@MainActor
+final class LayoutPackageParseTests: XCTestCase {
+  private func parse(_ exec: String) throws -> LayoutRequest {
+    try LayoutRequest.parse(
+      #"{"open":"fixture-notes","exec":\#(exec)}"#, window: 1,
+      declarations: AppletFixtures.declarations,
+      identities: PlaceIdentities())
+  }
+
+  /// Catches a package field that is dropped, read as an executable, or that needs an argv. The
+  /// arguments after the entry may be left out, and keys and the directory ride along.
+  func testAPackageDeclarationIsReadWithOrWithoutArguments() throws {
+    let bare = try XCTUnwrap(
+      try parse(#"{"package":"/work/driver"}"#).panes.first?.exec)
+
+    XCTAssertEqual(bare.package, "/work/driver")
+    XCTAssertEqual(bare.arguments, [])
+    XCTAssertNil(bare.executable)
+
+    let full = try XCTUnwrap(
+      try parse(
+        #"{"package":"/work/driver","argv":["--flag"],"directory":"/work","environment-keys":["TOKEN"]}"#
+      ).panes.first?.exec)
+
+    XCTAssertEqual(full.package, "/work/driver")
+    XCTAssertEqual(full.arguments, ["--flag"])
+    XCTAssertEqual(full.directory, "/work")
+    XCTAssertEqual(full.environmentKeys, ["TOKEN"])
+  }
+
+  /// Catches a package that is not an absolute path, a non-text package, a loader key, and an exec
+  /// with neither an argv nor a package. Each is a bad argument that makes no pane.
+  func testABadPackageDeclarationIsABadArgument() {
+    for exec in [
+      #"{"package":"relative"}"#, #"{"package":7}"#, #"{"package":""}"#,
+      #"{"package":"/work/d","environment-keys":["DYLD_INSERT_LIBRARIES"]}"#,
+      #"{"directory":"/work"}"#, #"{"package":"/work/d","unknown":1}"#,
+    ] {
+      XCTAssertThrowsError(try parse(exec), exec) { error in
+        XCTAssertEqual((error as? ScriptCallError)?.kind, .badArgument, exec)
+      }
+    }
   }
 }

@@ -430,7 +430,23 @@ final class BrowserNetworkTests: XCTestCase {
     XCTAssertTrue(
       third?.message.contains("Discard results") == true, "\(String(describing: third))")
 
-    for index in 0..<2 { _ = try await driver.outcome(of: handles[index], on: tabs[index].0) }
+    // CI has seen the second body still pending after the wait. The failure says whether each
+    // tab's transfer was still running and when the first body finished, which tells a slow read
+    // from a lost completion.
+    let started = ContinuousClock.now
+    let reading = tabs.prefix(2).map(\.1)
+    var finished: [Duration] = []
+
+    for index in 0..<2 {
+      let earlier = finished
+
+      _ = try await driver.outcome(of: handles[index], on: tabs[index].0) {
+        let transfers = reading.map { $0.bodyTransfer == nil ? "done" : "running" }
+        return "Transfers: \(transfers). Earlier bodies finished after \(earlier)."
+      }
+
+      finished.append(ContinuousClock.now - started)
+    }
 
     XCTAssertLessThanOrEqual(harness.applet.results.retainedBytes(of: driver.grant), limit)
 

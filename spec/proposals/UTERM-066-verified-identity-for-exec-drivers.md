@@ -171,11 +171,12 @@ the interpreter's own search path and run unverified under the driver's remember
 
 ### A package may declare its starting folder as a read scope
 
-Decision: a driver package may declare its read scope as the folder it starts in, and every folder inside it. A run
-resolves that folder once, with every link resolved, and uses the same resolved path as its working directory and as
-its scope. A remembered approval stores the resolved absolute folder, as any read scope does. A later run whose
-starting folder that approval covers needs no prompt. A run started in a new folder asks once, in the start review, as
-a broader scope, and approving it adds that folder to the approval. The launch approval never grants the scope.
+Decision: a driver package may declare its read scope as the folder it starts in, and every folder inside it, with
+`"read-start-folder": true` in its descriptor. A run resolves that folder once, with every link resolved, and uses the
+same resolved path as its working directory and as its scope. A remembered approval stores the resolved absolute folder,
+as any read scope does. A later run whose starting folder that approval covers needs no prompt. A run started in a new
+folder asks once, in the start review, as a broader scope, and approving it adds that folder to the approval. The launch
+approval never grants the scope. Amended 2026-12-03; see Decision Log.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-11-26
 
@@ -290,7 +291,8 @@ the envelope bump costs nothing, and ADR-06 keeps a newer file aside in an older
 
 Decision: a verified driver's launch asks as today, through UTERM-004's launch approval. A `host-launch` grant never
 covers it, per "Where a package declaration can come from". Remembered approvals cover the driver's powers, never its
-launch.
+launch. The prompt offers Allow Once and Deny, with no Allow in This Pane, so every Run asks. Amended 2026-12-03; see
+Decision Log.
 
 **Decided by:** new-proposal (autonomous), 2026-11-26
 
@@ -302,10 +304,12 @@ per-run powers this proposal covers.
 ### A run is bound to its channel and snapshot
 
 Decision: the app spawns the snapshot's entry itself, and binds the run to the channel it created and the snapshot it
-made, until the driver exits. Every use of a remembered power checks that binding. Code the driver starts, such as an
-interpreter's own re-launch or a child process, inherits the channel, and is outside what uniterm verified, as "Trust
-covers what uniterm verified, and says so" states. A package declaration that names a `DYLD_` key is refused, so no
-library is injected at spawn. Amended 2026-11-26; see Decision Log.
+made, until the driver's transport ends. The transport ends when the driver's process has exited and its output has
+reached its end, so a child that still holds the driver's output keeps the snapshot. Every use of a remembered power
+checks that binding. Code the driver starts, such as an interpreter's own re-launch or a child process, inherits the
+channel, and is outside what uniterm verified, as "Trust covers what uniterm verified, and says so" states. A package
+declaration that names a `DYLD_` key is refused, so no library is injected at spawn. Amended 2026-12-03; see Decision
+Log.
 
 **Decided by:** new-proposal (autonomous), 2026-11-26
 
@@ -384,8 +388,8 @@ None.
 - **A remote party behind a trusted driver** — likelihood: low, impact: medium. "Trust this version" of a packaged
   ssh-like driver remembers powers for whatever host its argv names. The approval binds the local code, not the remote
   party. Mitigation: "The launch is never remembered", and a `host-launch` grant never covers a package. Every new
-  declaration's launch shows its arguments to the user. An Allow in This Pane grant relaunches the same pane's
-  declaration, which cannot change under the grant.
+  declaration's launch shows its arguments to the user. A package launch offers no Allow in This Pane, so every Run
+  shows them again. Amended 2026-12-03; see Decision Log.
 - **A same-user process edits the snapshot** — likelihood: low, impact: medium. UTERM-004 notes that read-only files
   are not immutable against a malicious process of the same user. Accepted: the same holds for controllers today.
 - **The design depends on proposals still in flight** — likelihood: medium, impact: medium. UTERM-028, UTERM-055, and
@@ -405,7 +409,7 @@ None.
 
 ### M1: Package declarations and a verified spawn
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A declaration that names a package snapshots it, verifies the copy, and spawns the snapshot's entry
 - A package whose descriptor, digests, signature, or load commands fail is refused, and nothing runs
@@ -416,9 +420,11 @@ None.
 - A controller's `host-launch` grant never covers a package's launch, on the controller-owned Run path too
 - The run's binding and its snapshot last until the transport ends, not only until the spawned process exits, so a
   child that still holds the channel keeps its packaged files
-- The launch approval and the review of declared powers come in one prompt, or launch first and review second
+- The launch approval and the review of declared powers come in one prompt, which offers Allow Once and Deny only.
+  Allow Once covers the launch, and each declared power still asks when the driver uses it. Amended 2026-12-03; see
+  Decision Log
 - The package is snapshotted and verified before the launch prompt shows, and the prompt names the verified identity
-  and every power the package already holds through a remembered approval
+  and every power the package declares. Amended 2026-12-03; see Decision Log
 - A moved package fails to launch, and the pane names the absolute path it looked at
 - The layout is written at envelope version 4, and an older build keeps a version 4 file aside
 - A declaration with a bare executable launches as today, with no verified identity
@@ -435,13 +441,29 @@ None.
   directory and its scope are the same resolved path. The start review shows that concrete folder
 - The user reviews a driver package's declared powers when it starts
 - A verified driver's request for a power its package did not declare is denied, with no prompt
-- uniterm never reads a packaged script or the interpreter to find what it imports or loads. A test shows a script
-  importing an unpackaged module runs with no warning or bundling from uniterm
 - Replacing the package's files after launch does not change what runs
-- Snapshotting runs off the main thread, and the snapshot stays until the driver exits and is removed after
+- Snapshotting runs off the main thread, and the snapshot stays until the transport ends and is removed after.
+  Amended 2026-12-03; see Decision Log
 - A saved layout keeps a package declaration, and a restored pane runs nothing until the user presses Run
-- The pane shows a verified driver's identity from its package, not the snapshot's folder name, and UTERM-048's
-  inspector labels it verified
+- The pane shows a verified driver's identity from its package, not the snapshot's folder name. UTERM-048's inspector
+  labels it verified, which that proposal's M2 checks. Amended 2026-12-03; see Decision Log
+
+**As built:**
+
+- Run reads the package once off the main thread, copies and verifies it, and admits the entry's code signature, all
+  before the prompt. The prompt is one prompt with Allow Once and Deny. A package launch is never covered by a
+  controller's `host-launch` grant, on the controller-owned Run path too. Allow Once covers the launch only. See the
+  Decision Log, 2026-12-03.
+- The entry's signature and code hash are checked again after Allow Once and before the spawn. A changed entry is
+  refused and the copy is removed.
+- The copy lasts until the driver's transport ends. Every path that ends a launch early removes it. A launch whose channel ends with no transport, such as a closed applet outlet, releases it in `begin`.
+- A verified driver's request for an undeclared clipboard, browser, command, or read power is refused with no prompt. A
+  read request is compared by real paths. See the Decision Log.
+- The layout is at envelope version 4. The "older build keeps a version 4 file aside" check rests on the layout
+  store's existing newer-version test. It pins the mechanism and not an older build, since none runs here.
+- M1 builds native entries only, so the no-inspection check moved to M3. See the Decision Log.
+- The start folder is declared in the descriptor and resolved once. A missing folder fails before the prompt.
+- Nothing tests the app's own wiring of the private run folder. The window tests set it directly.
 
 ### M2: Remembered approvals for a verified driver
 
@@ -457,6 +479,8 @@ None.
 - Under "Trust this identity", a newer signed version that declares an added or broader power asks for the difference
   only, per ADR-14 P10
 - A driver with no verified identity is never offered a remembered approval
+- The start prompt names every power the package already holds through a remembered approval, beside the powers it
+  declares. Amended 2026-12-03; see Decision Log
 - A driver approval never covers a controller run of a package with the same ID and key, and a controller approval
   never covers a driver run
 - A controller package and a driver package that share an ID and a key show two entries, grouped as one program, and
@@ -503,6 +527,8 @@ None.
 - An old build refuses a package with an interpreter entry by name
 - A changed script asks again under "Trust this version"
 - The review text names what stays unverified: imports, the interpreter's install, and its startup files
+- uniterm never reads a packaged script or the interpreter to find what it imports or loads. A test shows a script
+  importing an unpackaged module runs with no warning or bundling from uniterm. Amended 2026-12-03; see Decision Log
 
 ## Decision Log
 
@@ -671,6 +697,28 @@ None.
   Once UTERM-067 lands, the store moves to a format above 2." (run best guess)
 - 2026-11-27: Amended the in-flight risk for UTERM-067's built policy file. It said before: "ADR-18 is proposed, and
   UTERM-067 is accepted and not built." The policy file is now built, so only ADR-18 is still proposed. (run best
+  guess)
+- 2026-12-03: M1 best guess: the launch prompt and the declared powers' review are one prompt with Allow Once and Deny.
+  The check said before: "come in one prompt, or launch first and review second". A package launch offers no Allow in
+  This Pane, since "The launch is never remembered" and a pane grant would skip the one prompt that shows the
+  arguments. Amended "The launch is never remembered" and the pane-grant risk to say so. (run best guess)
+- 2026-12-03: M1 best guess: Allow Once covers the launch only. Each declared power still asks when the driver uses it,
+  and remembered approvals wait for M2. The check said before: "the prompt names the verified identity and every power
+  the package already holds through a remembered approval". It now names the powers the package declares, and the
+  remembered half moved to an M2 check, since M1 builds no remembered approval. (run best guess)
+- 2026-12-03: M1 best guess: the run's binding and snapshot last until the transport's `.exited` event. The decision
+  said before: "until the driver exits". A child that holds the driver's output still reads its packaged files until
+  then, which the M1 check already required. Amended "A run is bound to its channel and snapshot". (run best guess)
+- 2026-12-03: M1 best guess: a driver package declares its starting-folder scope with `"read-start-folder": true`. The
+  declared read scope that gates a verified driver's request is the `path-read` folders plus the resolved start folder.
+  `driver-commands` is a kind with no scope, since the commands are declared and reviewed when the driver sends them.
+  The decision named no spelling before. Amended "A package may declare its starting folder as a read scope". (run best
+  guess)
+- 2026-12-03: M1 best guess: the "uniterm never reads a packaged script" check moved to M3. M1 builds native entries
+  only, since the load check refuses a non-Mach-O entry, so a script driver, and a script importing an unpackaged
+  module, does not exist until M3. (run best guess)
+- 2026-12-03: M1 best guess: the UTERM-048 half of the identity check moved to UTERM-048 M2, which builds the inspector.
+  M1 shows the identity in the pane strip and the panel. UTERM-048 gained the amended bullet and an M2 check. (run best
   guess)
 
 ## References

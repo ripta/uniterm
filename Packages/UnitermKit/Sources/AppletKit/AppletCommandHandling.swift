@@ -229,8 +229,17 @@ extension AppletCommandHandling {
 public protocol AppletEventSink: AnyObject {
   func deliver(event name: String, data: JSONValue)
 
+  /// What the sink's receiver may be told about a user's file right now. An applet reads it as it
+  /// builds an event, so a payload never says more than the receiver may see. A sink with no
+  /// scope to hold gets the empty access.
+  var readAccess: ReadAccess { get }
+
   /// The applet closed its outlet. The sink ends what it attached.
   func outletClosed()
+}
+
+extension AppletEventSink {
+  public var readAccess: ReadAccess { .none }
 }
 
 /// The one place an applet emits events. With no sink connected, an event goes nowhere and nothing
@@ -251,6 +260,9 @@ public final class AppletEventOutlet {
   public init() {}
 
   public var isConnected: Bool { sink != nil }
+
+  /// What the connected sink's receiver may be told, or nothing while no sink is connected.
+  public var access: ReadAccess { sink?.readAccess ?? .none }
 
   public func emit(_ name: String, _ data: JSONValue = .object([:])) {
     sink?.deliver(event: name, data: data)

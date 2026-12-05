@@ -194,4 +194,117 @@ final class ExecResultHoldTests: XCTestCase {
     XCTAssertFalse(report.hasSuffix("busy 0"), report)
     XCTAssertTrue(ended.isEmpty, "\(ended)")
   }
+
+  /// A host that answers a capture read with one full chunk and sends every member command to the
+  /// result fixture. It stands for the window, so a test drives the channel's own routing without
+  /// a capture to take.
+  private func windowHost() -> ExecDriverChannel.HostHandler {
+    { [weak self] request, reply in
+      guard let self else { return reply(.failure(AppletCommandError(.refused, "gone"))) }
+
+      switch request {
+      case .readResult(_, let offset):
+        let chunk = Data(repeating: 7, count: ResultLimits.live.driverChunkBytes)
+
+        reply(
+          .success(
+            .object([
+              "data": .string(chunk.base64EncodedString()), "offset": .number(Double(offset)),
+            ])))
+
+      case .command(_, _, let submission):
+        dispatcher.submit(
+          submission, to: applet, authority: { nil },
+          caller: { CommandCaller(identity: AppletCaller(grant: "member"), kind: .driver) },
+          reply: reply)
+
+      default:
+        reply(.failure(AppletCommandError(.refused, "no")))
+      }
+    }
+  }
+
+  private func mixed(
+    captures: Int, commands: Int, gate: String = ""
+  ) throws -> ExecDriverChannel {
+    let chunk = ResultLimits.live.driverChunkBytes
+
+    return try start(
+      "mixed-reads", ["\(8 * chunk)", "\(chunk)", "\(captures)", "\(commands)", gate, "p:member"],
+      host: windowHost())
+  }
+
+  /// Catches a capture read that skips the hold, so a driver that sends reads before it reads its
+  /// stdin is ended or refused. Eight reads of a capture handle go through the channel. Each waits
+  /// for room, and every one is answered, with none refused.
+  func testACaptureReadIsHeldForRoomAndAnswered() async throws {
+    let channel = try mixed(captures: 8, commands: 0)
+
+    await waitUntil("the channel holds capture reads") { channel.heldReadCount > 0 }
+    await waitUntil("the driver counts its answers") {
+      historyTexts.contains { $0.hasPrefix("mixed answered") }
+    }
+
+    XCTAssertTrue(historyTexts.contains("mixed answered 8 errors 0"), "\(historyTexts)")
+    XCTAssertTrue(ended.isEmpty, "\(ended)")
+  }
+
+  /// Catches a hold that counts capture reads and browser reads apart. Each kind sends fewer reads
+  /// than the held count, together they pass it. The reads past the count, and only those, are
+  /// refused with `busy`, and the driver stays connected.
+  func testCaptureReadsAndBrowserReadsShareOneHeldCount() async throws {
+    let each = ExecProtocol.maxHeldReads / 2 + 5
+
+    _ = try mixed(captures: each, commands: each)
+
+    await waitUntil("the driver counts its answers") {
+      historyTexts.contains { $0.hasPrefix("mixed answered") }
+    }
+
+    let line = try XCTUnwrap(historyTexts.first { $0.hasPrefix("mixed answered") })
+    let counts = line.split(separator: " ").compactMap { Int($0) }
+    let refused = try XCTUnwrap(counts.last)
+
+    XCTAssertEqual(counts.first, 2 * each - refused, line)
+    XCTAssertGreaterThan(refused, 0, "no read was past the shared count: \(line)")
+    XCTAssertLessThanOrEqual(refused, 2 * each - ExecProtocol.maxHeldReads, line)
+    XCTAssertTrue(ended.isEmpty, "\(ended)")
+  }
+
+  /// Catches a revoke that leaves a queued chunk reply to be written. A capture's chunk replies sit
+  /// in the outbound queue while the driver reads nothing. The revoke replaces each, in place, with
+  /// an `ended` error, and answers the held reads with the same. The driver reads ordered answers,
+  /// and only the frame already being written is a chunk. Dropping the reply's tag leaves the
+  /// queued chunks to be written and fails this.
+  func testARevokeReplacesQueuedCaptureReplyChunksWithEndedErrors() async throws {
+    let gate = NSTemporaryDirectory() + "gate-\(UUID().uuidString)"
+    let channel = try mixed(captures: 12, commands: 0, gate: gate)
+
+    await waitUntil("the driver has sent its reads") {
+      historyTexts.contains("reads sent") && channel.heldReadCount > 0
+    }
+
+    let revoked = AppletCommandError(.refused, "revoked", reason: "ended")
+
+    channel.failHeldReads(revoked)
+    channel.replaceQueuedCaptureReads(with: revoked)
+
+    XCTAssertTrue(FileManager.default.createFile(atPath: gate, contents: Data()))
+
+    defer { try? FileManager.default.removeItem(atPath: gate) }
+
+    await waitUntil("the driver counts its answers") {
+      historyTexts.contains { $0.hasPrefix("mixed answered") }
+    }
+
+    let answers = historyTexts.filter { $0.hasPrefix("answer ") }
+    let ids = answers.compactMap { Int($0.split(separator: " ")[1].dropLast()) }
+
+    XCTAssertEqual(answers.count, 12, "\(answers)")
+    XCTAssertEqual(ids, ids.sorted(), "the answers came out of order: \(answers)")
+    XCTAssertLessThanOrEqual(
+      answers.filter { $0.hasSuffix(": ok") }.count, 1, "a queued chunk was written: \(answers)")
+    XCTAssertGreaterThanOrEqual(answers.filter { $0.hasSuffix("error ended") }.count, 10)
+    XCTAssertTrue(ended.isEmpty, "\(ended)")
+  }
 }

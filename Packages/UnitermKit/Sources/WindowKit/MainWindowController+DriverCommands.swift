@@ -90,6 +90,10 @@ extension MainWindowController {
     _ commands: [DeclaredCommand], attachment: ExecAttachment, run: UInt64, pane: NodeID,
     drives: @escaping @MainActor () -> Bool, reply: @escaping ControlDispatcher.Reply
   ) {
+    if let refusal = attachment.undeclaredRefusal(of: ControllerPermission(.driverCommands)) {
+      return reply(.failure(refusal))
+    }
+
     if let refusal = commandsRefusal(of: attachment) { return reply(.failure(refusal)) }
 
     attachment.commandsState = .pending

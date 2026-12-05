@@ -144,6 +144,55 @@ first `layout`.
 - A layout body names an open pane by `{"pane-id": "..."}`. The driver's own pane is the one its hello named, and a layout
   that does not place it is refused by name.
 
+### Driver packages
+
+A pane may name a driver package instead of a bare executable. A package is a folder with a `controller.json`, the same
+file a controller package has, and the same signature file beside it. The descriptor says `"role": "driver"`. A
+package with no role is a controller. A pane refuses a controller package by name, and `uniterm run` refuses a driver
+package by name.
+
+- A driver package's entry is `{"kind": "native", "path": "..."}`. A Janet entry is a controller's, so a driver
+  package never has one.
+- A layout names the package as `"exec": {"package": "/abs/folder", "argv": [...]}`. The `argv` holds the arguments
+  after the entry, and may be left out. A relative package path is refused. The declaration is inert. Nothing is read
+  or run until the user chooses Run.
+- On Run, uniterm reads the folder once, off the main thread, and copies it into a private run folder. It checks every
+  file against the descriptor's digests, checks the descriptor's signature when one is present, checks that the native
+  entry loads only the system's libraries and the package's own files, and checks the entry's code signature. A failure
+  names the absolute path uniterm looked at. Nothing asks and nothing runs. A package that has moved fails the same
+  way.
+- What runs is the copy's entry. Changing the package's own files after the launch changes nothing about the run. The
+  copy lasts until the driver's process and its output both end, and uniterm removes it then.
+- The launch asks once, in one prompt. It names the package's name, ID, version, signing key or the lack of one, the
+  folder it was read from, the arguments after the entry, the directory, and each environment value. It lists the powers
+  the package declares. It says what was verified, and that the system libraries the entry loads are not. The prompt
+  offers Allow Once and Deny. There is no Allow in This Pane, and a controller's host-launch grant never covers a
+  package. Each Run verifies and asks again.
+- The pane's strip and the panel name the driver by the package's own name and ID, never by the copy's folder.
+
+The descriptor of a driver package takes these fields beyond a controller's.
+
+- `"role": "driver"` sets the role. `"controller"` is the default.
+- `"environment"` lists the names of the variables the package reads, at most 64. A declaration may supply only names
+  the package lists. A name that starts with `DYLD_` is refused. The values are asked for at Run, as for a bare
+  executable, and a layout never holds one.
+- `"skip"` lists folder names to leave out at any depth, at most 64. The signer, the reader, and the copy all skip
+  them, with everything inside. A skipped folder counts nothing toward the entry bound. Only a real folder is
+  skipped. A link or a file with a skipped name is refused as anywhere else. A listed file may not lie inside one.
+- `"read-start-folder": true` declares the folder the driver starts in as its read scope. uniterm resolves that folder
+  once, and uses the resolved path as the working directory, as the folder the prompt shows, and as the scope. A folder
+  that is missing or is not a folder fails before the prompt.
+- `"permissions"` takes only the powers a driver holds: `clipboard-read`, `clipboard-write`, `path-read` with its
+  directories, `pane-capture`, `driver-commands`, and the browser kinds. A driver acts for its own pane, so
+  `pane-control`, `host-launch`, and the window kinds are refused. `driver-commands` takes no scope. The commands are
+  reviewed when the driver declares them.
+
+A declared power is a limit and not a grant. The driver still asks at the time of use, and the user still answers. A
+verified driver that asks for a clipboard, browser, capture, command, or read power its package did not declare is
+refused with an `error` frame that names the missing declaration. No prompt shows. A path request must lie inside the
+declared directories and the start folder. The launch prompt grants none of these powers, and Allow Once covers the
+launch only.
+
 ### Driver commands
 
 A driver declares commands the way a Janet controller does. The user runs one from the command palette, or from a key.
@@ -186,6 +235,134 @@ sent. A driver that never declares a command gets no command frame.
   still waiting leaves the panel, and its error says the request ended. Invocations the app has queued and not yet
   written are dropped. The replies and events queued beside them stay, in order, and a frame being written is
   finished. When the run ends, the app closes the channel and writes nothing more.
+
+### Driver read access
+
+A driver asks for a read scope while it runs. The user allows it for that run. The driver can then name paths inside the
+scope in its commands, and uniterm opens them as it does for a controller that holds `path-read`. The exec protocol
+version is still 0, and the app's hello is the same one it always sent. A driver that never asks reads no path.
+
+- The driver sends `{"type":"request-read","id":2,"directories":["/Users/me/Pictures","./trip"]}` after the hello. The
+  `id` is required. A list holds 1 to 32 directories, each a string of at most 1024 bytes. A key other than `id` and
+  `directories` is refused by name, as in every frame.
+- A relative directory, in the request or in a later command, means a place under the folder the driver started in. That
+  is the directory its declaration names, or the user's home when it names none. A driver started in `~/Pictures` that
+  names `./trip` means `~/Pictures/trip`. The app resolves it before it checks the scope, and a reply reports the
+  resolved path. A `..` is refused, as it is in an absolute path.
+- The reply waits for the user. The panel offers Allow for This Run and Deny, with no Allow Once. It lists the
+  directories and any protected place they lie in, name, or leave out. On Allow, the reply is
+  `{"type":"reply","id":2,"result":{"directories":["/Users/me/Pictures","/Users/me/Pictures/trip"]}}`, with the resolved
+  directories. Nothing reads before that reply, and the app writes it before any path command can read.
+- The grant governs what uniterm opens and reports for the driver. It does not limit what the driver process itself can
+  read, and the panel says so.
+- A refusal is an `error` frame, with a `code` and a `message`. `refused` says the user denied it, the request ended
+  before the user answered, the user revoked the driver, the run already asked, or the package did not declare the
+  directories. `bad-argument` says the list breaks a rule above. `busy` says the driver has too many requests waiting in
+  the panel. A refusal for `bad-argument`, `busy`, or an undeclared directory uses up nothing, so the driver may send a
+  fixed or narrower request again. A second request while the first waits is refused at once. Any other request reaches
+  the panel once in a run, and a driver that needs another directory needs a new run. A denial holds until the run ends,
+  and the panel offers no Ask Again.
+- The grant lasts for the run. The launch approval and a controller's host-launch grant never give it, a saved layout
+  holds no scope, and nothing is remembered, so the next run asks again.
+- A command that names a path before the grant stands is refused as having no grant. A path outside the scope is refused
+  with one error, whether it is missing, unsupported, or denied. A driver has at most 4 path walks running at once, and
+  the rest are refused the same way.
+- A revocation pushes `{"type":"read","state":"ended","reason":"revoked"}` to a driver that held the grant. Reads still
+  queued fail. A path command sent afterwards is refused as having its grant ended. The driver keeps its own channel. A
+  request still waiting leaves the panel, and a request after a revoke is refused. The pane's control badge names the
+  scope's directories while the grant stands, and offers Revoke.
+- Every reply and event sent to the driver is built with the access the grant gives it, so each applet redacts for a
+  driver as it does for a controller that holds the same scope. A driver with no grant, a pending request, a denial,
+  or an ended grant gets the empty access, which is what it got before the request existed. A `shown` event from the
+  image viewer carries the image's path, index, and count while the scope holds the image, and only `outside-scope`
+  otherwise. The access is the one the driver holds when the reply or event is built.
+- A reply still pending when the grant ends fails with a `refused` error that says the grant ended. A `wait` on the
+  driver's own image pane that started under the grant is such a reply. The failure reports no effect undone, since a
+  wait changes nothing. The driver keeps its channel, and a later event or reply carries the empty access. A command
+  sent before the grant and delivered after it is built with the access at delivery.
+
+### Driver captures
+
+A driver captures a pane or one of its tabs as a PNG, and reads the image back in chunks. The user allows the power for
+the run. The exec protocol version is still 0, and the app's hello is the same one it always sent. A driver that sends
+no capture frame runs as before. A uniterm built before these frames refuses a `capture` by name, and takes no other
+action.
+
+- `{"type":"capture","id":3,"pane":"p:...","of":"content","tab":"t:..."}` captures. `pane` is the identity the hello
+  and a find return, and it is required. The driver's own pane is the one its hello named, and the other targets are
+  remote-controlled members of groups the run owns. `of` is `content`, `pane`, or `full-page`. A `content` or
+  `full-page` capture names a tab in `tab`, the string a find returns. A `pane` capture names the pane and no tab.
+  A frame with no `pane` is refused by name and ends the driver, as a `command` with no `pane-id` is. A `pane` capture
+  that names a tab, and a `content` or `full-page` capture that names none, are answered with `bad-argument`. A
+  capture never selects a tab.
+- The reply is held until the PNG is ready, and matches the request by `id`, like any reply. It is
+  `{"handle":"h1","size":1234,"clamped":false,"scale":2}`. `handle` is a string. `size` is the PNG's bytes. `scale` is
+  the image's pixels per point after any clamp, which is the density the PNG records. `clamped` says the image holds
+  less than the target, so `clamped` with `scale` tells a cropped image from a scaled one. The time bound starts when
+  the capture starts, not when the user is asked. A driver cannot cancel its own pending capture. The user's cancel
+  and the time bound end it. A second capture of a pane that has one pending is refused with `busy`.
+- `{"type":"read-result","id":4,"handle":"h1","offset":0}` reads a chunk. `offset` counts raw bytes. The reply is
+  `{"data":"...","offset":0}`. `data` is the chunk's bytes as base64, and `offset` echoes the read, since replies
+  arrive in any order. A chunk holds at most 512 KiB of raw bytes, which fits a 1 MiB frame after base64. It may hold
+  fewer. A driver advances by the length of the bytes it decoded, and has read the image when the offset plus that
+  length reaches `size`. A read does not free the handle, so a chunk may be read again.
+- `{"type":"discard","id":5,"handle":"h1"}` frees a handle, and answers `{}`. A driver discards a handle it no longer
+  needs. The run's end, a revoke, and the target pane's close free the rest.
+- A handle belongs to the run's attachment. A read or a discard of another driver's handle, of one that is unknown,
+  and of one already freed, answers the same `not-found`. A handle freed by the target pane's close answers that way
+  too. A tab holds 16 handles, and a run keeps at most 32 MiB of results together with the browser's.
+- The panel row for a capture offers Allow Once and Allow for This Run, names the pane and what the capture shows, and
+  says a capture reads whatever the pane shows. The power covers the driver's own pane and the remote-controlled members
+  of its groups alike. Allow Once covers one capture, and its handle reads after the capture finishes. A capture of a
+  pane that shows a file the driver's read scope does not hold is refused with `outside-read-scope`. A verified
+  package that did not declare `pane-capture` is refused with `refused`, and the user is never asked.
+- A revoke ends the power and fails every pending capture, including one of the driver's own pane. It also ends every
+  handle. The driver keeps its own applet commands and events. A capture of the driver's own pane after a revoke is
+  refused. The run's end and the pane's close end the same things. A capture of the driver's own pane does not fail when
+  the user changes the pane's mode. A capture of a member does fail when the member loses remote control, leaves the
+  run's groups, or changes owner.
+
+The error object of any reply may carry a `reason` beside `code` and `message`. A reason appears only for the reasons
+in the table below. A refusal for a bad argument, a missing place or pane, `busy`, an undeclared power, or a failed
+`read-result` carries a `code` and a `message` alone. Each reason rides one fixed `code`:
+
+| Reason | Code |
+| --- | --- |
+| `unselected-tab` | `refused` |
+| `pane-hidden` | `refused` |
+| `window-minimized` | `refused` |
+| `no-content` | `failed` |
+| `too-large` | `failed` |
+| `render-failed` | `failed` |
+| `unsupported-content` | `refused` |
+| `timed-out` | `failed` |
+| `cancelled` | `failed` |
+| `page-blocked` | `failed` |
+| `tiles-unavailable` | `failed` |
+| `outside-tab-scope` | `refused` |
+| `unknown-tab` | `not-found` |
+| `outside-read-scope` | `refused` |
+| `ended` | `refused` |
+| `denied` | `refused` |
+
+- A driver acts on the `code`. A newer uniterm may send a reason this table does not have, since the capture reasons
+  only grow. A driver that does not know one treats it as its code does. A `no-content` on a tab that is still loading
+  is retryable, so a driver may send the capture again after a short wait. Every error on a `capture` frame means nothing
+  was captured.
+- `ended` says the run's authority ended while the capture or a read waited: the user revoked the driver, the run or
+  the pane ended, or the target left the run's groups. `denied` says the user answered Deny, or denied the power
+  earlier in the run. The driver's next capture is refused the same way until the user chooses Ask Again in Window >
+  Pending Requests. A refusal for a verified package's undeclared power, a full-page capture of a pane that is not a
+  browser (`unsupported-content`), and a tab the pane does not have (`unknown-tab`) never reach the user.
+- A read of a held result runs when the app's outbound queue has room, so a driver that sends every read of an image
+  before it reads its stdin gets every chunk and is not ended. The same hold covers a browser's `read-result` commands,
+  and the two share one count. The app promises a floor on the reads it holds, never an exact count, and never
+  publishes the room it waits for. A read past the count is refused with `busy`. A `busy` on a `read-result` leaves the
+  handle readable, so the same read is safe to send again once the driver has read its replies.
+- A revoke drops the chunk replies the app queued and has not yet written, and writes an `error` for each one's `id` in
+  its place, with the reason `ended`. A reply the writer already took is written whole, once. A `read-result` error after
+  a revoke therefore means the chunks the driver already has are partial. Other queued replies and events keep their
+  place.
 
 ## The Functions
 

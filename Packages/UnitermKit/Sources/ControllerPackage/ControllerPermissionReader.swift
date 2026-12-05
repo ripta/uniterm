@@ -10,17 +10,19 @@ public enum ControllerPermissionReader {
   public enum Subject: Sendable {
     case controller
     case file
+    case driver
 
     var place: PermissionPlace {
       switch self {
       case .controller: return .package
       case .file: return .file
+      case .driver: return .driver
       }
     }
 
     func unknownKind(_ kind: String) -> String {
       switch self {
-      case .controller:
+      case .controller, .driver:
         return "the permission kind \"\(kind)\" is not one this uniterm knows"
 
       case .file:
@@ -31,7 +33,7 @@ public enum ControllerPermissionReader {
     /// A permission names its kind alone. The running uniterm decides what the kind means.
     func namedVersion(_ kind: String) -> String {
       switch self {
-      case .controller:
+      case .controller, .driver:
         return "the \(kind) permission names a version. A permission names its kind alone, since "
           + "it means what the running uniterm says. Remove \"version\""
 
@@ -43,7 +45,7 @@ public enum ControllerPermissionReader {
 
     func refusedNativeCode(_ name: String) -> String {
       switch self {
-      case .controller:
+      case .controller, .driver:
         return "a controller cannot declare \(name), since it loads native code from outside the "
           + "package"
 
@@ -171,6 +173,9 @@ public enum ControllerPermissionReader {
       case "input-folder":
         throw ControllerPackageError.malformed(
           "input-folder is not a kind a declaration may name")
+
+      case "driver-commands":
+        permissionValue = .driverCommands
 
       case "controller-commands":
         guard let commands = fields["commands"] else {

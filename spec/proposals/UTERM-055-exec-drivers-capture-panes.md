@@ -1,8 +1,8 @@
 # UTERM-055: Exec Drivers Capture Panes
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-29
+**Updated:** 2026-12-03
 
 ## Dependencies
 
@@ -125,9 +125,10 @@ driver's group owner as the caller. (autonomous)
 - A capture of the anchor needs the power too. Nothing about a capture is free because the pane is the driver's own.
 - Revoke and run end end the power everywhere, the anchor included, and fail every pending capture. The driver keeps
   its own applet commands and events after a revoke, as UTERM-028 settles.
-- A driver's caller holds no file read scope. A driver's capture follows whatever UTERM-054 settles for the read-scope
-  bug, which covers the image viewer and the map viewer's file layer. If that resolution refuses a capture outside the
-  caller's read scope, a driver's capture of a pane showing a user-opened file is refused.
+- A driver's caller holds the read scope the user allowed this run, and none until then. A driver's capture follows
+  what UTERM-054 settles for the read-scope bug, which covers the image viewer and the map viewer's file layer. A
+  capture of a pane showing a user-opened file the run's scope does not hold is refused. Amended 2026-12-03; see
+  Decision Log.
 - The power's panel text says a capture reads whatever the pane shows.
 - The power's bound under ADR-14 P15 is its targets, the run, and UTERM-054's per-result and per-run caps, one pending
   capture per pane, and time bound.
@@ -189,15 +190,16 @@ need these fields settled:
 
 Candidates: mirror the ScriptWire capture calls' fields one for one, so both transports name the same things, or give
 the exec frames their own field set in the style of UTERM-028's command frames.
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-03; see Decision Log.
 
 Decision: the exec frames are settled here as concrete JSON, in the style of UTERM-028's command frames. Their chunk
 keys are the exec spelling of every byte chunk, so UTERM-019's browser read-result uses them on the exec wire too.
 (autonomous, addition)
 
-- Capture: `{"type":"capture","id":n,"pane":p,"of":"content","tab":t}`. `pane` is a node ID, and leaving it out
-  names the anchor. `of` is `"content"`, `"pane"`, or `"full-page"`. `tab` is the string tab reference the applet's
-  own commands answer, and leaving it out names the selected tab.
+- Capture: `{"type":"capture","id":n,"pane":p,"of":"content","tab":t}`. `pane` is the pane identity string the exec
+  hello and finds return, and it is required. A frame that leaves it out is refused by name, as a command with no pane
+  is. `of` is `"content"`, `"pane"`, or `"full-page"`. `tab` is the string tab reference the applet's own commands
+  answer. A content or full-page capture names a tab, and a pane capture names none.
 - The held reply's result: `{"handle":h,"size":n,"clamped":false,"scale":2}`. `handle` is a string. `size` is the
   PNG's byte count. `scale` is the delivered image's pixels per point after any clamp, which is the density the PNG
   records. So `clamped` with `scale` tells a cropped image from a scaled one.
@@ -208,9 +210,9 @@ keys are the exec spelling of every byte chunk, so UTERM-019's browser read-resu
   not an exact size. The app may return fewer bytes before the end, so a driver advances by the decoded length, and a
   read is complete when the offset plus its length reaches `size`.
 - Discard: `{"type":"discard","id":n,"handle":h}`. Its result is an empty object.
-- The error object gains an optional `reason` key beside `code` and `message`, carrying UTERM-054's
-  reason kind. Each reason rides one fixed `code` from the existing set. A driver that does not know a reason still
-  acts on its code, so it can tell `busy` from a refusal.
+- The error object gains an optional `reason` key beside `code` and `message`, carrying UTERM-054's reason kind, or one
+  of the exec wire's own `ended` and `denied`. Each reason rides one fixed `code` from the existing set. A driver that
+  does not know a reason still acts on its code, so it can tell `busy` from a refusal.
 - UTERM-019's browser read-result reaches a driver as a member command. Its exec result carries a chunk
   under the same `data` and `offset` keys. That binds a key UTERM-019 leaves unnamed, before UTERM-019 M3 first ships
   exec base64.
@@ -309,7 +311,7 @@ None.
 
 ### M1: Exec capture frames
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 builds the read-scope rule for
 [20261122-capture-bypasses-image-viewer-read-scope](../bugs/20261122-capture-bypasses-image-viewer-read-scope.md).
@@ -354,9 +356,10 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
 - After a clamp, `scale` equals the density the PNG records
 - A capture that finishes after its run ended frees its slot and sends nothing
 - The frames match "The frames' fields" exactly, and every reply the app writes fits the 1 MiB frame cap
-- `tab` takes the string tab reference the applet's commands answer, and a capture of `"of":"pane"` that names an
-  unselected tab is refused, never selected
-- A `pane` set to the anchor's node ID captures the anchor, as leaving it out does
+- `tab` takes the string tab reference the applet's commands answer, and a capture of `"of":"pane"` that names any tab
+  is refused by name, never selected. Amended 2026-12-03; see Decision Log.
+- A `pane` set to the anchor's identity captures the anchor, and a capture frame that leaves `pane` out is refused by
+  name and ends the driver. Amended 2026-12-03; see Decision Log.
 - The exec wire's documentation lists the fixed `code` each reason rides on, and a test pins the pairs
 - A handle is scoped to the run's attachment. Reading or discarding another driver's handle, an unknown handle, or one
   already freed is refused alike, and the documentation says a handle freed by pane close answers the same way
@@ -378,6 +381,37 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
   `busy` leaves the handle readable, and that a read-result error after Revoke means chunks already received are partial
 - UTERM-054's time bound starts when the capture starts, not when the power is asked for, and a denied or withdrawn
   ask fails the held reply with a structured reason
+
+**As built:**
+
+- The three frames, the `reason` key on the exec error object, and the held reply shipped as "The frames' fields"
+  settles them, with the amendments in the Decision Log entry dated 2026-12-03. The exec protocol version stays 0.
+- The driver's capture goes through the shared program capture path. Its notices post under the driver's own status
+  source, so they name the driver by executable and process ID.
+- The capture power is held on the attachment and counted in the badge and the badge menu. Revoke, run end, and pane
+  close clear it. A pending capture checks the run, the owner, the power, and the pane again when the image lands. A
+  member also checks its group and its control generation. The anchor skips the generation check, and the change that
+  issues a new generation for every control change no longer ends a capture the anchor's own driver holds. A test
+  fails without that exemption.
+- Revoke replaces the queued chunk replies in place with error replies carrying the reason `ended`. The queue's
+  retained byte count follows each replacement. A chunk reply the writer already took is written whole.
+- ADR-08's main-thread budget: a chunk reply is built on the main thread, and its cost is bounded by the 512 KiB ceiling
+  per read, with at most the held count of reads built one after another. ADR-08 sets no number. Building the 1 MiB
+  frame for a full chunk took about 50 ms in one debug-build run, which includes making the chunk. That run is a loose
+  guard in a test against a quadratic encoder, not a budget. Nothing moved off the main thread.
+- A capture's failure reasons reach the exec error object through one mapping with no default case, so a new capture
+  reason cannot ship without a code. The pairs are in the exec wire's documentation, and a test compares the table with
+  the code.
+- Test cost: the capture read path has no burst test of its own. The exec result-hold tests own the held count and
+  `busy` at the real writer. Three channel-level tests in the same class prove that capture reads take the same hold: a
+  burst of capture reads is held and answered, capture reads and browser reads share one held count, and a revoke
+  replaces queued chunk replies with `ended` errors, in order. The shared-count test moves about 60 MB through a pipe.
+- A real browser pane stands behind one UI test: a driver's layout opens a browser on a tall page from a loopback
+  server, the driver captures its full page, and the PNG reads back taller than the window with the density its own
+  pHYs chunk records. That capture does not clamp. A package test proves a clamped capture's `scale` equals the recorded
+  density, through a fixture that clamps and whose image density differs from the window's. The reply takes the scale
+  from the finished image, not from the request.
+- Decisions made as best guesses are in the Decision Log entries dated 2026-12-03.
 
 ## Decision Log
 
@@ -462,6 +496,24 @@ Waits for UTERM-063 M2, for UTERM-028 M1, and for UTERM-054 M2, M3, and M5. M5 b
 - 2026-11-29: Amended M1 for UTERM-054 M5. UTERM-054's check "A pane source's capture follows the exec driver's own
   checks" cannot be tested through ScriptWire, which has no pane source, so it moved here as a new check. It repeats
   checks this milestone already holds and adds no behavior. (autonomous, work-queue best guess)
+- 2026-12-03: (run best guess) Amended "The frames' fields" and M1's `pane`, `tab`, and read-scope text, which no
+  longer matched the code the milestone found. `pane` was a node ID that leaving out named the anchor. It is now the pane
+  identity string the hello and finds return, and it is required, since UTERM-028's frames name panes by identity and
+  UTERM-064 M1 removed the omitted `pane`. A capture frame with no `pane` ends the driver by name, as a command with no
+  pane does. The key stays `pane`, since UTERM-028's invocation frame uses `pane` for an identity and the hello spells
+  its own `pane-id`. `tab` no longer names the selected tab when left out. A content or full-page capture that names
+  none is refused with `bad-argument`, and a pane capture that names one is refused the same way. That follows the
+  2026-11-28 entry. The read-scope bullet said a driver's caller holds no read scope. UTERM-065 gave a driver one, so the
+  capture's caller now carries the access the run holds. A capture of a pane that shows a file outside it is refused
+  with `outside-read-scope`.
+- 2026-12-03: (run best guess) The error `reason` set gained two reasons of the exec wire's own, beyond UTERM-054's
+  capture reasons. `ended` says the run's authority ended while a capture or a read waited: a revoke, the run's end, the
+  pane's close, or a target that lost the control the capture needed, or a request withdrawn from the panel. `denied`
+  says the user answered Deny, or had denied the power earlier in the run. Both ride the code `refused`. A tab identity
+  that does not name a tab of the target pane answers `not-found` with the reason `unknown-tab`, which UTERM-054
+  already names. A verified driver's capture of a power its package did not declare is refused with `refused` and no
+  prompt, through the same check the other powers use. The `denied` reason carries no `addition` tag. The settled deny
+  path already ends a capture with a refusal. The reason only names what the driver is told.
 
 ## References
 

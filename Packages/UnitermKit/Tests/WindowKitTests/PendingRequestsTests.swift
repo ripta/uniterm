@@ -4,6 +4,7 @@ import FileRouting
 import Preferences
 import ScriptHost
 import ScriptWire
+import SourceAccess
 import StatusKit
 import XCTest
 
@@ -218,6 +219,37 @@ final class PendingRequestsTests: XCTestCase {
 
     XCTAssertEqual(try shownButtons(panel), [])
     XCTAssertTrue(detail.contains("until this run ends"), detail)
+  }
+
+  /// Catches a read request's row that offers Allow Once, or that shows the driver's own words with
+  /// no note that the grant leaves the driver's own reading alone. The row shows the run answer and
+  /// Deny, and its detail carries the directory and the note.
+  func testAReadRequestRowOffersTheRunAnswerAndDenyAndSaysWhatTheGrantGoverns() throws {
+    let (panel, table) = try makePanel()
+    let key = PermissionRequests.Key(
+      requester: .driver(window: 1, pane: 1, run: 1), power: DriverReadText.power)
+    let scope = try ReadScope(directories: ["/Volumes/photos"])
+
+    _ = windows.permissionRequests.ask(
+      key, subject: "perl (driver 1, PID 42)", pid: 42, title: DriverReadText.title,
+      detail: DriverReadText.detail(driver: "perl (driver 1, PID 42)", scope: scope, resolved: [:]),
+      sessionTitle: "Allow for This Run", offering: .runOnly, answer: { _ in })
+
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow for This Run", "Deny"])
+
+    let detail = try detailText(panel)
+
+    XCTAssertTrue(detail.contains("/Volumes/photos"), detail)
+    XCTAssertTrue(detail.contains("does not limit what the driver itself can read"), detail)
+
+    let row = try XCTUnwrap(windows.permissionRequests.rows.first)
+
+    windows.permissionRequests.decide(row.id, .deny)
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), [])
   }
 }
 
