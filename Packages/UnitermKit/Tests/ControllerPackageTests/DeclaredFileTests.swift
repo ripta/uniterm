@@ -49,7 +49,7 @@ final class DeclaredFileTests: XCTestCase {
   func testScreenPowersCanBeDeclaredInAFileAndNotInAPackage() throws {
     let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
 
-    for permission in [ControllerPermission.paneZoom, .windowOpen, .windowPlacement] {
+    for permission in [ControllerPermission.paneZoom, .windowOpen, .windowPlacement, .menuBar] {
       let kind = permission.kindName
       let declaration = try parse(#"{"kind":"\#(kind)"}"#)
       XCTAssertEqual(try declaration.requested(inputFolder: nil), [permission])
@@ -61,6 +61,25 @@ final class DeclaredFileTests: XCTestCase {
         XCTAssertTrue("\(error)".contains("a controller package cannot declare \(kind)"))
       }
     }
+  }
+
+  /// Catches a menu bar declaration that needs pane control, or one that a package or a driver may
+  /// hold. A script file declares it alone, and the refusal for any other program says that kind of
+  /// program cannot use the menu bar yet.
+  func testMenuBarNeedsNoPaneControlAndNoPackageOrDriverMayDeclareIt() throws {
+    let declaration = try parse(#"{"kind":"menu-bar"}"#)
+
+    XCTAssertEqual(try declaration.requested(inputFolder: nil), [.menuBar])
+    XCTAssertEqual(ControllerPermissionPlacement.places(of: "menu-bar"), [.file, .store])
+
+    for place in [PermissionPlace.package, .driver, .driverStore] {
+      XCTAssertTrue(
+        ControllerPermissionPlacement.refusal(of: "menu-bar", in: place)?
+          .contains("cannot use the menu bar yet") == true,
+        "\(place)")
+    }
+
+    XCTAssertThrowsError(try parse(#"{"kind":"menu-bar","commands":[]}"#))
   }
 
   // MARK: The input file

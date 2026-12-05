@@ -122,6 +122,9 @@ public enum ControllerPermissionReader {
       case "window-placement":
         permissionValue = .windowPlacement
 
+      case "menu-bar":
+        permissionValue = .menuBar
+
       case "clipboard-read":
         permissionValue = .clipboardRead
 

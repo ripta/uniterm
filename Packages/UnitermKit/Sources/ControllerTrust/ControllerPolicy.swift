@@ -371,6 +371,9 @@ extension ControllerPermission {
     case .windowPlacement:
       text = "Move your window, which holds your own panes, to another display"
 
+    case .menuBar:
+      text = "Show an icon and a drop-down in the menu bar, over every app"
+
     case .capability(let name):
       text = "Janet capability \(name)"
 

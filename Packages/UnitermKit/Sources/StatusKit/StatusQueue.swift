@@ -641,32 +641,32 @@ public struct StatusQueue: Sendable {
 /// A bucket of bar turns for one source and one kind of post. It refills one turn every `refill`
 /// seconds, up to `turns`. It keeps one number, the time at which it would be full, so a refill is
 /// exact and a whole bucket has nothing to remember.
-struct TurnBucket: Sendable, Equatable {
-  let turns: Int
-  let refill: TimeInterval
+public struct TurnBucket: Sendable, Equatable {
+  public let turns: Int
+  public let refill: TimeInterval
 
   /// When the bucket is full again. A time in the past means it is already full.
-  var fullAt: TimeInterval = -.infinity
+  public var fullAt: TimeInterval = -.infinity
 
-  init(turns: Int, refill: TimeInterval) {
+  public init(turns: Int, refill: TimeInterval) {
     self.turns = turns
     self.refill = refill
   }
 
   /// The first time a turn is available.
-  var eligibleAt: TimeInterval { fullAt - Double(turns - 1) * refill }
+  public var eligibleAt: TimeInterval { fullAt - Double(turns - 1) * refill }
 
-  func canSpend(at now: TimeInterval) -> Bool { now >= eligibleAt - 1e-9 }
+  public func canSpend(at now: TimeInterval) -> Bool { now >= eligibleAt - 1e-9 }
 
   /// True once every turn has come back. A full bucket holds nothing to remember.
-  func isFull(at now: TimeInterval) -> Bool { now >= fullAt - 1e-9 }
+  public func isFull(at now: TimeInterval) -> Bool { now >= fullAt - 1e-9 }
 
-  mutating func spend(at now: TimeInterval) {
+  public mutating func spend(at now: TimeInterval) {
     fullAt = max(fullAt, now) + refill
   }
 
   /// Takes back the last spend. A bucket that comes out full stays full.
-  mutating func refund() {
+  public mutating func refund() {
     fullAt -= refill
   }
 }

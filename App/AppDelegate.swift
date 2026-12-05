@@ -290,6 +290,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controllers: controllerSettings, clipboard: clipboard,
         permissionRequests: windows.permissionRequests, settings: settings)
 
+      host.installMenuBar(presenter: StatusItemMenuBar(route: menuBarTintRoute))
+      host.onMenuBarIconHidden = { [weak windows] controller in
+        windows?.post(
+          .hiddenMenuBarIcon, level: .warning,
+          text: "macOS hid the menu bar icon of \(controller). Make room in the menu bar, or "
+            + "revoke the controller from Controllers & Permissions.")
+      }
+
       host.start()
       scriptHost = host
 
@@ -319,6 +327,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       logger.error("scripting did not start: \(String(describing: error), privacy: .public)")
       windows.post(level: .warning, text: "Scripts cannot connect to uniterm: \(error)")
     }
+  }
+
+  /// How a tinted menu bar icon is drawn. A debug build lets a UI test pick the route, so one test
+  /// can capture both on the real menu bar.
+  private var menuBarTintRoute: StatusItemMenuBar.TintRoute {
+    #if DEBUG
+      if let name = debugEnvironment["UNITERM_TEST_MENU_BAR_TINT"],
+        let route = StatusItemMenuBar.TintRoute(rawValue: name)
+      {
+        return route
+      }
+    #endif
+
+    return .standard
   }
 
   /// UI tests set `UNITERM_TEST_APPLETS` to 1 to register the hosted slide, notes, and chart

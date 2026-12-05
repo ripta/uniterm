@@ -145,7 +145,7 @@ final class ProgramCallSweepTests: XCTestCase {
 
     case .postStatus, .listWindows, .listPanes, .send, .readClipboard, .writeClipboard,
       .waitForm, .discardForm, .find, .capture, .readCapture, .discardCapture,
-      .readCommandEvents:
+      .readCommandEvents, .setMenuBarIcon, .removeMenuBarIcon:
       return nil
     }
   }

@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-30
-**Updated:** 2026-11-30
+**Updated:** 2026-12-05
 
 ## Dependencies
 
@@ -374,17 +374,16 @@ Original question: no tint, a fixed set of named colors, or any color. The origi
 
 Decision: a fixed set of named colors, such as `:red`, `:orange`, `:yellow`, and `:green`. Each maps to the matching
 dynamic system color. An untinted icon stays a template. The icon's accessibility value names the tint. Amended
-2026-11-30; see Decision Log. (autonomous)
+2026-12-05; see Decision Log. (autonomous)
 
-- M1's first check picks how a tint is drawn, on the real screen. When the status button's `contentTintColor` tints a
-  template symbol there, a tinted icon stays a template, which macOS keeps adapting to the bar. Otherwise a tinted icon
-  is the symbol drawn in its color through a palette symbol configuration, as a non-template image, and uniterm
-  redraws it when the menu bar's appearance changes.
+- A tinted icon is the symbol drawn in its color through a palette symbol configuration, as a non-template image.
+  uniterm redraws it when the menu bar's appearance changes. M1's check on the real screen picked this route. The
+  status button's `contentTintColor` on a template symbol drew no color in the menu bar, and a palette-configured
+  non-template symbol drew its color there.
 - A probe on macOS 26.7.3 rendered a status item's button offscreen. With a template `hammer` symbol,
-  `contentTintColor` set to `systemRed` drew the same pixels as no tint, none of them red. A plain button with the same
-  tint drew red, so the render shows tint where the button applies it. A palette configuration in `systemRed`, as a
-  non-template image, drew red in the status item. The probe did not capture the screen, so the menu bar's own
-  compositing is unconfirmed, and the palette route is the likely one.
+  `contentTintColor` set to `systemRed` drew the same pixels as no tint, none of them red. A palette configuration in
+  `systemRed`, as a non-template image, drew red in the status item. M1's capture of the real menu bar on a light bar
+  agrees: the template route added no red pixels, and the palette route added 228.
 
 Rationale: the Summary promises that a controller "may tint" its icon, and the build watcher's failure is the
 motivating case. A closed set of dynamic system colors follows light and dark menu bars and limits copies of another
@@ -606,10 +605,11 @@ None.
 - **macOS hides the icon with no notice** — likelihood: medium, impact: medium. A crowded menu bar, a notched display,
   or the user's "Allow in the Menu Bar" setting in macOS 26 hides the item. Apple says an app cannot read that setting.
   A menu-only controller has no member pane, so its rows are not in the palette either. A hidden icon then leaves Stop
-  or Rerun reachable nowhere. Mitigation: M1 first checks whether uniterm can tell that its icon is hidden in any of
-  the three cases. Apple's forum answer says an app cannot read the "Allow in the Menu Bar" setting. Where uniterm can
-  tell, it posts a status line naming the controller whose icon macOS hid. Where it cannot, the user still revokes the
-  run from Controllers & Permissions, and a controller that also opens panes can declare its commands for the palette.
+  or Rerun reachable nowhere. Mitigation: M1 checked the crowded bar on the real screen. macOS places the icon's window
+  off every screen, and uniterm posts a status line naming the controller whose icon macOS hid. M3 checks the notched
+  display and the "Allow in the Menu Bar" setting, which need the user's own display and settings. Apple's forum answer
+  says an app cannot read that setting. Where uniterm cannot tell, the user still revokes the run from Controllers &
+  Permissions, and a controller that also opens panes can declare its commands for the palette.
 - **The design rests on accepted proposals that are not built** — likelihood: medium, impact: medium. UTERM-024,
   UTERM-026, UTERM-028, UTERM-032, UTERM-043, and UTERM-075 may change as they are built. Mitigation: each is a
   dependency or an impact here. A change to its event shape, liveness, suspension state, or source key updates this
@@ -619,11 +619,11 @@ None.
   with a Decision Log entry there, so whoever builds UTERM-024 first builds them.
 - **A tinted icon reads poorly on one menu bar appearance** — likelihood: medium, impact: low. On the palette route, a
   tinted icon is a non-template image, so macOS does not adapt it, and a color can lose contrast on a light or dark bar. Mitigation:
-  each name maps to a dynamic system color that uniterm redraws on an appearance change, and M1 checks both bars and
-  the open-menu state.
+  each name maps to a dynamic system color that uniterm redraws on an appearance change. M1 captured the light bar,
+  M3 captures the dark bar and the wallpapers, and M2 captures the open-menu state.
 - **macOS shows the setting under an unexpected name** — likelihood: low, impact: low. Forum reports say the menu bar
   list can name a helper bundle instead of the app. The item is created by the app process, not the script helper, so
-  it should list as uniterm. M1 checks this.
+  it should list as uniterm. M3 checks this.
 - **ADR fit** — likelihood: low, impact: high. This is the first controller-owned surface outside every window and
   pane. Its fit rests on reading ADR-14 P8's list of powers as not exhaustive. Mitigation: UTERM-024's commands and
   UTERM-022's `ask-user` are powers P8 does not name, and neither amended ADR-14. "Lifetime follows the run's
@@ -636,15 +636,17 @@ None.
 
 ### M1: The icon
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- A check on the real screen records whether uniterm can tell that its icon is hidden: by a crowded menu bar, by a
-  notched display, and by the "Allow in the Menu Bar" setting. The result is in the As built block. In each case it
-  can tell, hiding the icon posts a status line naming the controller whose icon macOS hid
+Amended 2026-12-05; see Decision Log.
+
+- A check on the real screen records whether uniterm can tell that a crowded menu bar hid its icon. The result is in
+  the As built block. Where it can tell, hiding the icon posts a status line naming the controller whose icon macOS
+  hid. The notched display and the "Allow in the Menu Bar" setting are M3's
 - Before any tint code, a check on the real screen records whether `contentTintColor` tints a template symbol in a
-  status item, and whether a palette-configured non-template symbol shows its color there. It covers light and dark
-  menu bars, and light and dark wallpapers through the translucent bar. The result, and the mechanism it picks per
-  "Tint", is in the As built block
+  status item, and whether a palette-configured non-template symbol shows its color there. It covers the menu bar's
+  appearance at the time of the run. The result, and the mechanism it picks per "Tint", is in the As built block. The
+  other appearance, and light and dark wallpapers through the translucent bar, are M3's
 - A controller that holds `:menu-bar` shows its icon in the menu bar, with no pane control. A declared run without the
   kind, and a caller with no declared run, are refused before any effect, and the error says to declare `:menu-bar`
 - A `controller.json` or a direct client's declaration that names `:menu-bar` is refused, and the error says that kind
@@ -660,10 +662,9 @@ None.
 - A restored layout shows no icon
 - The icon's tooltip and accessibility label name the controller by its kind and verified ID, as the menu's header
   does, for a windowless declared run too
-- An untinted icon is a template and follows light and dark menu bars. A tinted icon shows its named color on both
-  bars and while the menu is open, and redraws when the menu bar's appearance changes. The icon's accessibility value
-  names its tint
-- macOS's menu bar settings list the item under uniterm's name
+- An untinted icon is a template and follows the menu bar's color. A tinted icon shows its named color, and redraws
+  when the menu bar's appearance changes. The icon's accessibility value names its tint. The icon on a dark menu bar
+  is M3's, and the icon while the menu is open is M2's, since M1 has no menu
 - A run with no window shows its icon. Its icon leaves at once when the window it later opens closes
 - Putting up the icon and each change spend one turn from the source's bucket. A burst past the budget shows only its
   newest state, at the next refill, and every call in it succeeds. Two runs from one source that both go over budget
@@ -676,9 +677,32 @@ None.
 - An older helper and a newer app refuse each other's changed messages by name, before any effect
 - A build without `:menu-bar` keeps a stored approval of it unread, and every other approval keeps working
 
+**As built:**
+
+- The tint check on the real menu bar picked the palette route. On a light menu bar, a template symbol with
+  `contentTintColor` set to red added no red pixels, and a palette-configured non-template symbol added 228. The test
+  attaches a capture of each. It runs on whichever appearance the system has, so it never changes the user's settings.
+- uniterm can tell that a crowded menu bar hid its icon. macOS places the icon's window off every screen, and posts no
+  notification that the icon's window observers see. uniterm checks each live icon every 2 seconds, and on the window
+  notifications it gets. The status line is bounded as program lines are, one per interval with a folded count.
+- The notched display, the "Allow in the Menu Bar" setting, the settings list's name for the item, the dark menu bar,
+  and the wallpapers through the translucent bar need the user's display and settings. They moved to M3. See Decision
+  Log.
+- The open-menu check moved to M2, since M1 has no menu. The icon has a tooltip, an accessibility label, and a tint
+  value, and nothing else to click.
+- `:menu-bar` holds no rows in M1. A declaration that gives it `:commands` is refused as one that takes none, and M2
+  reads them.
+- The caps are 3 icons for a source and 10 for the app. The bucket is the program budgets' size, 6 turns refilling one
+  every 10 seconds. A call that sets the state the icon already holds spends nothing. The reply is `{:outcome shown}` or
+  `{:outcome held}`, and a removal answers `removed` or `none`.
+- A source window's close removes the icon of a run in it at once, without waiting for its connection to close.
+- The tints are `:red`, `:orange`, `:yellow`, `:green`, `:blue`, and `:purple`.
+
 ### M2: The menu
 
 **Status:** NOT STARTED
+
+Amended 2026-12-05; see Decision Log.
 
 - Choosing a row records a UTERM-024 event with the `:menu-bar` input, and the controller's read returns it
 - The menu names the controller in text uniterm draws, and the controller cannot style or remove it
@@ -727,7 +751,37 @@ None.
   and the script's whole part, title and status lines included, steps aside. The line names `fg` only for a run with a
   terminal
 - A held state that applies while the run is stopped keeps the dim
+- A tinted icon shows its named color while the drop-down is open, on the menu bar's appearance at the time of the
+  run, and a capture of the real menu bar shows it
 - A pending read fails as ended on run end, revocation, or a lost binding
+
+### M3: Real-screen checks left to the user
+
+**Status:** NOT STARTED
+
+Amended 2026-12-05; see Decision Log.
+
+These checks need the user's own display and System Settings. No test can run them, and no test changes the system's
+appearance or settings. Each result goes in the As built block. Steps 1 to 3 use the committed example
+`examples/menu-bar/menu-bar-icon.janet`. Run it from a uniterm tab at the root of the repository with `uniterm run
+examples/menu-bar/menu-bar-icon.janet`. The first run asks in Window > Pending Requests, so choose Allow for This Run.
+A red hammer shows in the menu bar until Control-C ends the script.
+
+- On a display with a notch, the user runs the example after filling the menu bar with other status items until the
+  hammer would sit under the notch. The user looks for the hammer, and for a status line that reads "macOS hid the menu
+  bar icon of Menu Bar Icon Example". The As built block records whether the hammer was hidden under the notch, and
+  whether the line appeared. The user can also run `make test-app-select
+  UI_TESTS='MenuBarUITests/testAnIconMacOSHidesPostsAStatusLineNamingTheController'` on that display and read its
+  capture
+- With the example's icon up, the user turns off uniterm's switch under "Allow in the Menu Bar" in System Settings >
+  Menu Bar. The user looks for the hammer to leave, and for the same status line. The As built block records whether
+  the line appeared. It records that uniterm cannot read the switch, if none did
+- With the example's icon up, the user opens System Settings > Menu Bar and finds the item in its list. The As built
+  block records the name the list shows for it, and whether that name is uniterm's
+- With macOS set to the appearance the M1 run did not have, the user runs `make test-app-select
+  UI_TESTS='MenuBarUITests/testOnlyAPaletteSymbolShowsItsTintOnTheRealMenuBar'` and reads its captures. The As built
+  block records the pixel counts it prints and whether the palette symbol's color reads clearly on that bar. The user
+  repeats it with a light wallpaper and a dark wallpaper under the translucent bar
 
 ## Decision Log
 
@@ -876,6 +930,23 @@ None.
 - 2026-11-30: The chrome-name bug is fixed. The user chose that a declared file started outside uniterm reads
   "<name>, external declared file <id> (PID n)". Removed it from Dependencies, and removed the risk that its decision
   could reopen "How the menu names its controller". The header bullet there now quotes the format.
+
+- 2026-12-05 (work-queue run, best guess): "Tint" amended. M1's check on the real menu bar picked the palette route. A
+  template symbol with `contentTintColor` added no red pixels. A palette-configured non-template symbol added 228. The
+  text had said the check would pick the route, and called the palette route "likely".
+- 2026-12-05 (work-queue run, best guess): M3 split from M1, and a check moved to M2. A check only the user can perform
+  never holds a milestone. The notched display, the "Allow in the Menu Bar" setting, and the settings list's name for
+  the item need the user's hardware and settings. M3 depends on M1 alone, since its checks need only M1's icon, and it
+  names a committed example script to run. The dark menu bar and the wallpapers need a change of the system's
+  appearance. A test that changed it was refused by the run's permission check, and a test has no business changing a
+  user's settings. M1's text had said the tint check "covers light and dark menu bars, and light and dark wallpapers",
+  and the hidden-icon check covered all three cases. Both now cover what a test could capture. The "while the menu is
+  open" check moved to M2, since M1 has no menu. The Risks that named M1 for these checks name M3 or M2.
+- 2026-12-05 (work-queue run, best guess): uniterm tells a hidden icon by its window lying off every screen, checked
+  every 2 seconds. The Risks entry had asked whether uniterm can tell at all.
+- 2026-12-05 (work-queue run, best guess): constants. A source holds 3 icons and the app 10. The bucket is the program
+  budgets' size. A call that sets the state the icon already holds spends nothing. The tints are six. A hidden-icon line
+  is a program line kind of its own, bounded like the others.
 
 ## References
 

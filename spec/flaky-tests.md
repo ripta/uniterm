@@ -737,6 +737,14 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   `testAnUnsafeReviewOffersThreeChoicesAndNoTrust` failed at `ControllerConsentUITests.swift:147`, clicking the Window
   menu's "Pending Requests…" item, with "Invalid parameter not satisfying: point.x != INFINITY". The menu never
   opened. The other 288 tests passed, and the class passed 11 of 11 alone right after, on the final tree.
+- Seen again: 2026-12-05, twice, locally, in the selection `MenuBarUITests ControllerRunUITests
+  ControllerConsentUITests` during the UTERM-076 M1 work-queue run. Each run failed in a different shared step before
+  any menu bar assertion. The first failed `testAPlainScriptsQuestionNamesItsRun` at the terminal click, with "no
+  longer valid after interruption handling". The second failed `testAPaneCallQuestionShowsTheRunsPID` ("the window
+  never showed the review"), plus two `MenuBarUITests` tests in the same review helpers: a `point.x != INFINITY`
+  assertion in `answerFirstReview`, and "the review's row cannot take a click". Each class passed alone, and the same
+  three-class selection passed whole on the next run. Another session was landing PRs on the same machine at the
+  time. Whether it held the screen is not known.
 - Status: unresolved. The sightings name several different failures. For the 2026-12-01 crash, "Wait for each
   Window menu item before clicking it" makes the consent tests wait until the item can take a click. A menu that
   opens late then passes. A menu that never opens now fails with "the Window menu never showed", not with XCUITest's

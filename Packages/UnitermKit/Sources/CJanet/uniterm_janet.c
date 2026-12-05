@@ -337,7 +337,9 @@ enum {
     CALL_ZOOM_PANE = 20,
     CALL_UNZOOM_PANE = 21,
     CALL_OPEN_WINDOW = 22,
-    CALL_PLACE_WINDOW = 23
+    CALL_PLACE_WINDOW = 23,
+    CALL_SET_MENU_BAR_ICON = 24,
+    CALL_REMOVE_MENU_BAR_ICON = 25
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1547,6 +1549,57 @@ static Janet cfun_place_window(int32_t argc, Janet *argv) {
     return invoke_call(request, 1);
 }
 
+/*
+ * The icon is a struct of :symbol, an SF Symbol name, and an optional :tint, a keyword. The app
+ * checks that the symbol exists and that the tint is one of its named colors.
+ */
+static Janet cfun_set_menu_bar_icon(int32_t argc, Janet *argv) {
+    janet_fixarity(argc, 1);
+
+    if (!janet_checktypes(argv[0], JANET_TFLAG_STRUCT | JANET_TFLAG_TABLE)) {
+        janet_panic("the icon must be a struct such as {:symbol \"hammer\" :tint :red}");
+    }
+
+    Janet symbol = janet_get(argv[0], janet_ckeywordv("symbol"));
+    Janet tint = janet_get(argv[0], janet_ckeywordv("tint"));
+
+    if (!janet_checktype(symbol, JANET_STRING)) janet_panic("the :symbol must be a string");
+
+    JanetString symbol_text = janet_unwrap_string(symbol);
+
+    check_text(symbol_text, "the :symbol", UNITERM_JANET_MAX_MENU_BAR_SYMBOL_BYTES, 0);
+
+    JanetBuffer *request = janet_buffer(64);
+
+    put_u16(request, CALL_SET_MENU_BAR_ICON);
+    put_text(request, symbol_text);
+
+    if (janet_checktype(tint, JANET_NIL)) {
+        put_u8(request, 0);
+    } else if (janet_checktype(tint, JANET_KEYWORD)) {
+        JanetString tint_text = janet_unwrap_keyword(tint);
+
+        check_text(tint_text, "the :tint", UNITERM_JANET_MAX_MENU_BAR_SYMBOL_BYTES, 1);
+        put_u8(request, 1);
+        put_text(request, tint_text);
+    } else {
+        janet_panic("the :tint must be a keyword such as :red");
+    }
+
+    return invoke_call(request, 1);
+}
+
+static Janet cfun_remove_menu_bar_icon(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+
+    JanetBuffer *request = janet_buffer(8);
+
+    put_u16(request, CALL_REMOVE_MENU_BAR_ICON);
+
+    return invoke_call(request, 1);
+}
+
 static Janet cfun_read_clipboard(int32_t argc, Janet *argv) {
     (void)argv;
     janet_fixarity(argc, 0);
@@ -2243,6 +2296,20 @@ static const JanetReg uniterm_cfuns[] = {
      "the outcome, the window stays where it is. A failure raises a struct of :kind and "
      ":message, and says when the window moved before it failed. The kind is :rate-limited when "
      "the script is out of opening turns."},
+    {"set-menu-bar-icon", cfun_set_menu_bar_icon,
+     "(uniterm/set-menu-bar-icon {:symbol name :tint color})\n\nPuts the script's icon in the "
+     "macOS menu bar, or changes it, and returns {:outcome outcome}. The :symbol is an SF Symbol "
+     "name. The :tint is :red, :orange, :yellow, :green, :blue, or :purple, and an omitted :tint "
+     "means none. An untinted icon follows the menu bar's own color. The outcome is shown when "
+     "the icon changed at once, or held when the script is out of turns and the change waits for "
+     "the next refill, which then applies the newest state. A symbol the running macOS lacks, a "
+     "tint that is not named, and a script past its icon caps are refused, and the icon stays as "
+     "it was. The script needs the :menu-bar permission. The icon leaves when the run ends or "
+     "loses its grant."},
+    {"remove-menu-bar-icon", cfun_remove_menu_bar_icon,
+     "(uniterm/remove-menu-bar-icon)\n\nTakes the script's menu bar icon down at once, and "
+     "cancels a change that was waiting for a turn. It returns {:outcome outcome}, removed or "
+     "none."},
     {"request-layout", cfun_request_layout,
      "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
      "from a pane the script may control, and returns {:window-id id :panes [...]} with one "

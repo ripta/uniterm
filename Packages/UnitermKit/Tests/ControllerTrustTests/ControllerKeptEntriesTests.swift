@@ -177,6 +177,57 @@ final class ControllerKeptEntriesTests: XCTestCase {
     XCTAssertEqual(read.policies.first { $0.name == "Future" }?.scopes, wrote.scopes)
   }
 
+  /// Catches a build from before the menu bar kind that reads a stored menu-bar approval as its own,
+  /// grants from it, or rewrites it on a save. The older build counts the entry unreadable, grants
+  /// nothing, and writes it back byte for byte, so the newer build still reads it.
+  func testABuildWithoutMenuBarKeepsAStoredMenuBarApprovalUnreadAndIntact() throws {
+    let current = ControllerPermissionEditions.current
+    var table: [String: Int] = [:]
+
+    for kind in current.kinds where kind != "menu-bar" { table[kind] = current.edition(of: kind) }
+
+    let before = ControllerPermissionEditions(table)
+    let older = ControllerTrustStore(directory: folder, editions: before)
+    let newer = ControllerTrustStore(directory: folder)
+    let wrote = ControllerPolicy(
+      selector: .version(controllerID: "dev.uniterm.fixture.bar", version: Self.digest),
+      name: "Menu Bar", scopes: [.menuBar], approved: "2026-11-11T10:00:00Z")
+
+    try newer.update { _ in [wrote] }
+
+    XCTAssertEqual(newer.read().policies, [wrote])
+
+    let spelled = try String(contentsOf: older.fileURL, encoding: .utf8)
+    let odd = spelled.replacingOccurrences(
+      of: "\"name\": \"Menu Bar\"", with: "\"name\" :\"Menu\\u0020Bar\"")
+
+    XCTAssertNotEqual(spelled, odd)
+
+    try Data(odd.utf8).write(to: older.fileURL)
+
+    let state = older.read()
+
+    XCTAssertEqual(state.policies, [], "an older build granted from a menu-bar approval")
+    XCTAssertEqual(state.unreadable, 1)
+    XCTAssertTrue(state.writable)
+
+    let other = Self.goodPolicy("dev.uniterm.fixture.other")
+
+    try older.update { $0 + [other] }
+
+    let after = try ControllerPolicyFile.read(Data(contentsOf: older.fileURL), editions: before)
+
+    XCTAssertEqual(after.kept.count, 1)
+    XCTAssertTrue(
+      String(decoding: after.kept[0].bytes, as: UTF8.self).contains("\"name\" :\"Menu\\u0020Bar\""))
+
+    let read = newer.read()
+
+    XCTAssertEqual(Set(read.policies.map(\.name)), ["Menu Bar", "Fixture"])
+    XCTAssertEqual(read.unreadable, 0)
+    XCTAssertEqual(read.policies.first { $0.name == "Menu Bar" }?.scopes, [.menuBar])
+  }
+
   /// Catches two builds that save the same file and lose each other's entries. Each keeps what the
   /// other wrote, whichever saves first, and neither is moved aside.
   func testTwoBuildsSavingTheSameFileKeepEachOthersEntries() throws {

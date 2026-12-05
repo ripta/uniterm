@@ -115,6 +115,10 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   case windowOpen
   case windowPlacement
 
+  /// The controller puts an icon and a drop-down in the menu bar, outside every window. The kind
+  /// is the whole scope, so the rows and symbols a version shows never widen an approval.
+  case menuBar
+
   /// A Janet sandbox capability, by the name `uniterm run --allow` takes. Only a Janet entry may
   /// declare one.
   case capability(String)
@@ -211,6 +215,7 @@ public enum ControllerPermissionKind: Hashable, Sendable {
     case .paneZoom: return "pane-zoom"
     case .windowOpen: return "window-open"
     case .windowPlacement: return "window-placement"
+    case .menuBar: return "menu-bar"
     case .capability: return "capability"
     case .clipboardRead: return "clipboard-read"
     case .clipboardWrite: return "clipboard-write"
@@ -241,8 +246,8 @@ public enum ControllerPermissionKind: Hashable, Sendable {
   /// path-read once, with every directory in one scope.
   public var scopeName: String {
     switch self {
-    case .paneControl, .paneZoom, .windowOpen, .windowPlacement, .clipboardRead, .clipboardWrite,
-      .pathRead, .browserNavigation,
+    case .paneControl, .paneZoom, .windowOpen, .windowPlacement, .menuBar, .clipboardRead,
+      .clipboardWrite, .pathRead, .browserNavigation,
       .browserRead, .browserScript, .browserInput, .browserCookies, .paneCapture,
       .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,
@@ -277,7 +282,8 @@ public struct ControllerPermissionEditions: Hashable, Sendable {
 
   /// Every kind this build knows, with the edition of its current meaning.
   public static let current = ControllerPermissionEditions([
-    "pane-control": 0, "pane-zoom": 0, "window-open": 0, "window-placement": 0, "capability": 0,
+    "pane-control": 0, "pane-zoom": 0, "window-open": 0, "window-placement": 0, "menu-bar": 0,
+    "capability": 0,
     "clipboard-read": 0, "clipboard-write": 0,
     "host-launch": 0, "path-read": 0, "browser-navigation": 1, "browser-read": 1,
     "browser-script": 1, "browser-input": 2, "browser-cookies": 1, "pane-capture": 2,
@@ -336,7 +342,7 @@ public enum ControllerPermissionPlacement {
     case "input-file": return [.file]
     case "input-folder": return [.store]
     case "driver-commands": return [.driver, .driverStore]
-    case "controller-commands", "pane-zoom", "window-open", "window-placement":
+    case "controller-commands", "pane-zoom", "window-open", "window-placement", "menu-bar":
       places = [.file, .store]
     default: places = [.package, .file, .store]
     }
@@ -361,6 +367,13 @@ public enum ControllerPermissionPlacement {
 
     case ("pane-zoom", .package), ("window-open", .package), ("window-placement", .package):
       return "a controller package cannot declare \(kind). Only a script file declares it"
+
+    case ("menu-bar", .package):
+      return "a controller package cannot declare menu-bar. That kind of program cannot use the "
+        + "menu bar yet. Only a script file declares it"
+
+    case ("menu-bar", .driver), ("menu-bar", .driverStore):
+      return "a driver cannot declare menu-bar. That kind of program cannot use the menu bar yet"
 
     case ("driver-commands", .store):
       return "only a driver approval holds driver-commands"
@@ -561,6 +574,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   public static let paneZoom = ControllerPermission(.paneZoom)
   public static let windowOpen = ControllerPermission(.windowOpen)
   public static let windowPlacement = ControllerPermission(.windowPlacement)
+  public static let menuBar = ControllerPermission(.menuBar)
   public static let inputFile = ControllerPermission(.inputFile)
 
   public static func controllerCommands(_ set: ControllerCommandSet) -> ControllerPermission {
@@ -632,6 +646,7 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
     case .paneZoom: return "0a"
     case .windowOpen: return "0b"
     case .windowPlacement: return "0c"
+    case .menuBar: return "0d"
     case .capability(let name): return "1" + name
     case .clipboardRead: return "2"
     case .clipboardWrite: return "3"

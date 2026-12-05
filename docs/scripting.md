@@ -101,6 +101,33 @@ second record follows. It is `{:window-id :opened true}`, with `:title` and `:zo
 present only while a pane of that window is zoomed. It is `{:window-id :pane-id :origin}`, and the origin is `user`,
 `this-run`, or `another-controller`.
 
+## The Menu Bar Icon
+
+A script file that declares `{:kind :menu-bar}` can put an icon in the macOS menu bar, beside the clock. It needs no pane
+control. A program that talks to the socket directly, and a controller package, cannot use the menu bar yet.
+
+```janet
+(declare-permissions {:id "dev.example.watcher" :name "Build Watcher"}
+  {:kind :menu-bar})
+
+(uniterm/set-menu-bar-icon {:symbol "hammer.fill" :tint :red})
+(uniterm/remove-menu-bar-icon)
+```
+
+- `set-menu-bar-icon` puts the icon up, or changes it in place. The `:symbol` is an SF Symbol name. The `:tint` is
+  `:red`, `:orange`, `:yellow`, `:green`, `:blue`, or `:purple`. An omitted `:tint` means none, and an untinted icon
+  follows the menu bar's own color. A symbol the running macOS lacks, and a tint that is not named, are refused.
+- The icon's tooltip and accessibility label name the script by its kind and verified ID. A script that was started
+  outside uniterm is named as external. The accessibility value names the tint.
+- The icon leaves at once when the run ends, the user revokes it, or its source window closes. A restored layout never
+  brings it back.
+- A source holds at most 3 icons, and uniterm holds at most 10. A call past either is refused, and the error names the
+  limit. A held put-up counts from the call.
+- Putting an icon up and each change spend one turn from the source's own bucket of 6 turns, which refills one every 10
+  seconds. A change past the budget succeeds and waits. The icon then shows its newest state at the next refill.
+  `remove-menu-bar-icon` spends nothing and cancels a waiting put-up.
+- When macOS hides the icon, such as in a crowded menu bar, uniterm posts a status line that names the script.
+
 ## Zoom and Windows
 
 A program that holds `:pane-zoom` can zoom a pane it controls. A program that holds `:window-open` can open one window.
@@ -516,6 +543,8 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `unzoom-pane`        | A pane identity                       | The outcome                                      |
 | `open-window`        | A layout                              | The outcome, and the new window with its panes   |
 | `place-window`       | Nothing                               | The outcome                                      |
+| `set-menu-bar-icon`  | A struct of `:symbol`, and `:tint`    | The outcome: `shown` or `held`                   |
+| `remove-menu-bar-icon` | Nothing                             | The outcome: `removed` or `none`                 |
 | `find-tabs`          | An optional query                     | Tab results                                      |
 | `find-panes`         | An optional query                     | Pane results                                     |
 | `open-pane`          | A kind, and a pane identity or `:own-window` | The new pane and its first tab           |

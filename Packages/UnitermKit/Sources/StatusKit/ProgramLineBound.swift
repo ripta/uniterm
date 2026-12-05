@@ -5,11 +5,13 @@ import Foundation
 public enum ProgramLineKind: Sendable, Hashable, CaseIterable {
   case pendingRequest
   case refusal
+  case hiddenMenuBarIcon
 
   fileprivate var noun: (one: String, many: String) {
     switch self {
     case .pendingRequest: return ("request", "requests")
     case .refusal: return ("refusal", "refusals")
+    case .hiddenMenuBarIcon: return ("hidden icon", "hidden icons")
     }
   }
 }

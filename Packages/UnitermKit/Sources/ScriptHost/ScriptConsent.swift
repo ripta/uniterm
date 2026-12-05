@@ -825,6 +825,7 @@ extension ScriptHost {
     case .paneZoom: return .paneZoom
     case .windowOpen: return .windowOpen
     case .windowPlacement: return .windowPlacement
+    case .menuBar: return .menuBar
     case .askUser: return .askUser
     case .controllerCommands: return nil
     }
@@ -851,9 +852,18 @@ extension ScriptHost {
 
     let power = Self.power(for: call)
 
-    let fileOnly = power == .paneZoom || power == .windowOpen || power == .windowPlacement
+    let fileOnly =
+      power == .paneZoom || power == .windowOpen || power == .windowPlacement || power == .menuBar
 
     guard let run = controllerRuns[connection.id] else {
+      if power == .menuBar {
+        return .refused(
+          .failure(
+            .refused,
+            "Only an approved script file that declares :menu-bar can use the menu bar. Declare "
+              + "{:kind :menu-bar} in its (declare-permissions ...) form."))
+      }
+
       if fileOnly, let power {
         return .refused(
           .failure(.refused, "Only an approved script file can use \(power.kindName)."))
@@ -879,6 +889,14 @@ extension ScriptHost {
       run.scopes.contains(power)
     else {
       let isFile = run.identity.artifact == .file && !run.isDirectClient
+
+      if power == .menuBar, !isFile {
+        return .refused(
+          .failure(
+            .refused,
+            "This \(run.isDirectClient ? "program" : "controller") cannot use the menu bar yet. "
+              + "Only a script file can."))
+      }
       let subject = run.isDirectClient ? "program" : isFile ? "script" : "controller"
       let place =
         run.isDirectClient
@@ -981,6 +999,7 @@ extension ScriptHost {
     case .paneZoom: return "hide other panes"
     case .windowOpen: return "open a window"
     case .windowPlacement: return "move the source window"
+    case .menuBar: return "show a menu bar icon"
     case .askUser: return "ask you questions"
     case .clipboardRead: return "read the clipboard"
     default: return "replace the clipboard"
