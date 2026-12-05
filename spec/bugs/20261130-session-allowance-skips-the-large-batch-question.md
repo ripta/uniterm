@@ -56,3 +56,13 @@ Decisions that are not trivial:
 1. Whether a standing allowance covers any batch size. Either answer is coherent. Reword the doc, or ask about a large
    batch.
 2. If it asks, whether the Launch Services standing grant behaves the same way. The two grants are separate features.
+
+## Decided 2026-12-04
+
+The user chose both:
+
+1. A standing allowance covers opening without a question, not a large batch. A request admitted by a session's
+   allowance gets the default open options, so the router asks about a large batch as it does for the user's own open.
+   A per-command approval keeps `approvedProgram`, since it names the paths and the count.
+2. A Launch Services sender's standing grant follows the same rule. Both standing grants map to the default options at
+   the point where a program anchor becomes open options.

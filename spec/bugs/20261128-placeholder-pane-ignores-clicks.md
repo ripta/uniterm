@@ -75,3 +75,15 @@ also changed to the pane's center for one run, then restored.
 
 Files the fix would touch: `Packages/UnitermKit/Sources/WindowKit/PaneFrameView.swift`,
 `Packages/UnitermKit/Sources/AppletKit/PlaceholderApplet.swift`, `UITests/PlaceholderPaneReviewUITests.swift`.
+
+## Decided 2026-12-04
+
+The user chose to restore UTERM-001's contract for every applet. A press inside any pane that no view inside it
+handles moves the keyboard to that pane. That covers the gutter, a placeholder's heading and blank space, a form's blank
+area, browser chrome, and a host strip.
+
+- The guard is the one `followResponder` uses. The frame acts only when the window's first responder is not inside it,
+  so a press inside a focused form or address bar changes nothing.
+- A Control-click stays a menu request and does not focus the pane.
+- The unchecked question above still needs checking during the fix: whether non-selectable labels pass a press up the
+  chain.

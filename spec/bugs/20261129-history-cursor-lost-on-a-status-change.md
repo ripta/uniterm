@@ -53,3 +53,9 @@ Restore only while `isKeyboardEngaged`. Otherwise a reading panel would grow a c
 Tests the change reaches: `HistoryPanelTests` in the package. UI class: `MessageHistoryUITests`.
 
 Not trivial: where the cursor goes when its row leaves the filter or the retained history. Options are the nearest remaining row, the newest row, or no row. No row strands the keyboard in a table with no cursor, which is this bug. The other two are equally correct and both observable, so this needs the user.
+
+## Decided 2026-12-04
+
+The user chose the nearest remaining row. When the cursor's row leaves the filter or the retained history, the cursor
+moves to the row next to where the old one sat. A rebuild restores the cursor by record ID, and only while the keyboard
+is engaged.
