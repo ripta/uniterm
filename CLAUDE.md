@@ -95,3 +95,12 @@ pays for itself, so this project goes further than logging it.
 - You may commit without asking first.
 - Keep each commit to one logical change.
 - Pushing still needs approval.
+
+## Landing Branches
+
+- Land batches as serial PRs, each opened against `main` after the one before it merges. Do not stack PRs.
+- A fix to a lower PR in a stack forces a rebase of every PR above it. Each rebase reruns full CI, which takes six
+  macOS jobs against GitHub's cap of five at once.
+- Stacking pays off only when batches pass on the first try. Here, failures and reruns took 37% of CI's macOS minutes
+  in one measured landing run, and most batches needed a fix. See `spec/reports/20261205-ci-package-job-speed.md`.
+- Revisit this once first tries pass reliably.
