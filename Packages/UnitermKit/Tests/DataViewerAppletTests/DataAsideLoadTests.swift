@@ -667,6 +667,11 @@ final class DataAsideLoadTests: XCTestCase {
 
     let loading = applet.session
 
+    // The first load starts only once its source resolves off the main actor. Until then the
+    // session is idle, and a send that fails first would find no table loading.
+    let started = await eventually { loading.phase == .loading }
+    XCTAssertTrue(started, "the first table starts loading")
+
     let load = try applet.replaceSource(withSent: sent, startDirectory: scratch.url.path)
 
     do {
