@@ -37,7 +37,7 @@ UI_TESTS ?=
 # Expected test count for test-app-select. When set, the target fails if the bundle's started-test
 # count differs. When empty, only zero tests fail.
 EXPECTED_TESTS ?=
-# 0-based shard index for test-app-shard. Valid range: 0 to SHARDS-1.
+# 0-based shard index for test-app-shard, from 0 to SHARDS-1, and for test-package-shard, 0 or 1.
 SHARD ?=
 # Total number of shards for test-app-shard. Must be at least 1.
 SHARDS ?=
@@ -110,6 +110,26 @@ test-package: ghostty ## Run the package tests with swift test, each test under 
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests --skip BrowserInspectorSmokeTests
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests
+
+# CI runs the package tests as two jobs on two runners, split by test target. Half 0 runs the
+# targets this pattern names. Half 1 skips the same pattern, so it runs every other target,
+# including any target added later. The split weighs the targets by a serial CI run's test times:
+# the four targets here took about 630 s, and the rest about 650 s. Half 1 also runs the log store
+# tests in a process of their own, the same way test-package does.
+package_shard_0_targets := ^(BrowserAppletTests|BrowserInspectorTests|ExecDriverTests|TerminalSurfaceTests)\.
+
+.PHONY: test-package-shard
+test-package-shard: ghostty ## Run one half of the package tests, e.g. make test-package-shard SHARD=0. Together the two halves run what test-package runs
+	if [[ "$(SHARD)" != 0 && "$(SHARD)" != 1 ]]; then echo "Error: SHARD must be 0 or 1" >&2; exit 1; fi; \
+	if [[ "$(SHARD)" == 0 ]]; then \
+		cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter '$(package_shard_0_targets)' --skip LogStoreTests --skip BrowserInspectorSmokeTests; \
+	else \
+		cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip '$(package_shard_0_targets)' --skip LogStoreTests --skip BrowserInspectorSmokeTests && \
+		../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+			swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests; \
+	fi
 
 # An empty list fails instead of falling back to the whole suite, so a partial run never passes for
 # a full one.
@@ -291,7 +311,12 @@ web-assets: ## Fetch the pinned Markdown parser and sanitizer, verify them, and 
 ci: ci-package ci-app ghostty-offline-check ## Run every CI job. Includes the 4-minute offline Ghostty rebuild
 
 .PHONY: ci-package
-ci-package: fmt-check lint check test-ci test-package test-helper-sandbox swiftpm-offline-check ## Run CI's package job: checks, package tests, helper sandbox tests, and the SwiftPM offline check
+ci-package: ci-package-checks test-package ## Run what CI's two package jobs run: checks, package tests, helper sandbox tests, and the SwiftPM offline check
+
+# The checks besides the package tests. CI runs them in half 0 of the package jobs, whose tests take
+# less time.
+.PHONY: ci-package-checks
+ci-package-checks: fmt-check lint check test-ci test-helper-sandbox swiftpm-offline-check ## Run the package jobs' checks besides the package tests
 
 .PHONY: ci-app
 ci-app: test-app ## Run the UI tests locally. CI runs test-app-shard for each of three shards instead

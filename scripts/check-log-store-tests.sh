@@ -6,7 +6,8 @@
 # package run hosts many web views, and WebKit's own logging puts the test process over that limit.
 # A log-store read in that process then sees nothing. So every test that reads `OSLogStore` lives in
 # a file named `*LogStoreTests.swift`, or in LogTestSupport. `make test-package` skips those classes
-# in its main run and runs them in a second `swift test` of their own.
+# in its main run and runs them in a second `swift test` of their own. `make test-package-shard`
+# skips them in each half's main run, and runs them in a `swift test` of their own in one half.
 #
 # Usage: scripts/check-log-store-tests.sh [root]
 # The optional root lets a test point the check at a scratch copy of the tree.
@@ -36,15 +37,23 @@ while IFS= read -r match; do
   fail "$file:$line reads the log store. Move the test into a *LogStoreTests.swift file."
 done < <(grep -rn "OSLogStore" "$ROOT/Packages/UnitermKit/Tests" --include='*.swift' 2>/dev/null || true)
 
-recipe="$(awk '/^test-package:/ { on = 1; next } on && /^[^\t]/ { exit } on { print }' "$ROOT/Makefile")"
+for target in test-package test-package-shard; do
+  recipe="$(awk -v target="$target" '$0 ~ "^" target ":" { on = 1; next } on && /^[^\t]/ { exit } on { print }' "$ROOT/Makefile")"
+  runs="$(grep -- "swift test" <<<"$recipe" || true)"
 
-if ! grep -q -- "--skip LogStoreTests" <<<"$recipe"; then
-  fail "the test-package recipe does not skip LogStoreTests in its main run."
-fi
+  if [ -z "$runs" ]; then
+    fail "the $target recipe runs no swift test."
+    continue
+  fi
 
-if ! grep -q -- "--filter LogStoreTests" <<<"$recipe"; then
-  fail "the test-package recipe does not run LogStoreTests in a run of their own."
-fi
+  if grep -v -- "--filter LogStoreTests" <<<"$runs" | grep -v -q -- "--skip LogStoreTests"; then
+    fail "the $target recipe has a main run that does not skip LogStoreTests."
+  fi
+
+  if [ "$(grep -c -- "--filter LogStoreTests" <<<"$runs")" != 1 ]; then
+    fail "the $target recipe does not run LogStoreTests in exactly one run of their own."
+  fi
+done
 
 if [ "$status" = "0" ]; then
   echo "Log store tests run in a test process of their own."
