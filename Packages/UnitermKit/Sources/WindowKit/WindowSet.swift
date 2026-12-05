@@ -847,14 +847,10 @@ public final class WindowSet {
   ) throws(AppletCommandError) -> Bool {
     guard let source else { throw AppletCommandError(.failed, ProgramBudgetKind.noSourceText) }
 
-    switch programBudgets.take(kind, for: source.key, move: move) {
+    switch gate(kind, for: source, move) {
     case .moved: return true
     case .notMoved: return false
-
-    case .refused(let first):
-      if first { postLimitLine(for: source, kind: kind) }
-
-      throw AppletCommandError(.rateLimited, kind.refusalText)
+    case .refused: throw AppletCommandError(.rateLimited, kind.refusalText)
     }
   }
 
@@ -875,13 +871,30 @@ public final class WindowSet {
     _ kind: ProgramBudgetKind, for source: ProgramBudgetSource,
     _ move: () throws(Failure) -> Result?
   ) throws -> Result? {
-    try refuseIfSpent(kind, for: source)
+    var result: Result?
 
-    guard let result = try move() else { return nil }
+    let outcome = try gate(kind, for: source) { () throws(Failure) -> Bool in
+      result = try move()
 
-    programBudgets.spend(kind, for: source.key)
+      return result != nil
+    }
+
+    if case .refused = outcome { throw ScriptCallError(.rateLimited, kind.refusalText) }
 
     return result
+  }
+
+  /// The one path every gated move takes. The budget owns the check, the move, and the spend. The
+  /// first refusal of a stretch tells the user here, so each caller keeps only its own error type.
+  private func gate<Failure: Error>(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource,
+    _ move: () throws(Failure) -> Bool
+  ) throws(Failure) -> ProgramBudgets.Outcome {
+    let outcome = try programBudgets.take(kind, for: source.key, move: move)
+
+    if outcome == .refused(first: true) { postLimitLine(for: source, kind: kind) }
+
+    return outcome
   }
 
   /// Spends a turn now for an effect that lands later. The turn travels with the queued request as

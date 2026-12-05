@@ -82,7 +82,7 @@ public struct CommandCaller: Sendable, Equatable {
   public let inputFolder: AppletInputFolder?
 
   /// Whose budget the command spends, as the host established it. Nil for a command that is not a
-  /// program's, which spends none.
+  /// program's. Such a command never reaches the gate.
   public let budget: ProgramBudgetSource?
 
   /// With no `standing`, every power the caller holds stands.

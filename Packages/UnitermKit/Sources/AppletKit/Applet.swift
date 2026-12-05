@@ -114,7 +114,8 @@ public protocol AppletHost: AnyObject {
   /// Makes a move that takes something from the user for a program, under the budget of its kind.
   /// The host checks the source's budget, runs `move`, and spends a turn only when `move` returns
   /// true, in one turn of the main actor. A source with no turns left is refused with
-  /// `rate-limited`, and `move` never runs. A nil source is not a program, so nothing is spent.
+  /// `rate-limited`, and `move` never runs. A nil source is not a program's command, so the host fails it
+  /// as an internal error and `move` never runs.
   /// The protocol has no default, so an applet cannot reach the keyboard unbudgeted by omission.
   func applet(
     _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,

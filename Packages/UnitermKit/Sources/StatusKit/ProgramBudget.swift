@@ -196,11 +196,13 @@ public final class ProgramBudgets {
 
   /// Checks the budget, makes the move, and spends only when it happened, in one call with no
   /// suspension point. The main actor runs the whole of it, so nothing spends between the check
-  /// and the spend.
-  public func take(_ kind: ProgramBudgetKind, for key: String, move: () -> Bool) -> Outcome {
+  /// and the spend. A move that throws costs nothing, and a refused move never runs.
+  public func take<Failure: Error>(
+    _ kind: ProgramBudgetKind, for key: String, move: () throws(Failure) -> Bool
+  ) throws(Failure) -> Outcome {
     guard canSpend(kind, for: key) else { return .refused(first: noteRefusal(kind, for: key)) }
 
-    guard move() else { return .notMoved }
+    guard try move() else { return .notMoved }
 
     spend(kind, for: key)
 

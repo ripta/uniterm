@@ -22,13 +22,15 @@
   bound, and a Launch Services sender stays keyed on the sending app. UTERM-018 M3 and M5 are amended in place.
 - [UTERM-039](UTERM-039-controller-browser-tabs-are-not-capped.md): "ADR Deviations" and "Defer a rate bound
   on a controller's opens". The kind for opening a tab is the per-controller rate that decision's revisit hook asks
-  for, so its ADR-14 P15 deviation closes here too.
+  for. Its ADR-14 P15 deviation closes when the user rules on the Pending override under that decision.
 - [UTERM-049](UTERM-049-save-and-open-browser-tab-sets.md) M3, and UTERM-018 M3 to M5: each adds a path where a
   program opens or focuses something, which joins a kind here.
 
 ## ADR Deviations
 
-None. This proposal closes the ADR-14 P15 deviations that UTERM-019 and UTERM-039 record.
+None. This proposal closes the ADR-14 P15 deviation that UTERM-019 records. UTERM-039's deviation is the user's
+decision. It closes when the user rules on the Pending override under it, and this proposal's Opening kind is the rate
+that decision asks for.
 
 ## Summary
 
@@ -449,8 +451,8 @@ source ends. A terminal session's budgets end with the session's generation, and
 its connection. A controller's budget never ends with a run.
 
 - The gate is `WindowSet.takeTurn`, reached by an applet through a new `AppletHost` requirement with no default. The
-  command carries its source on `CommandCaller` and `ValidatedAppletCommand`. A caller with no source spends nothing,
-  and every production caller of a program's command sets one. `ScriptHost.budgetSource` builds it from the status
+  command carries its source on `CommandCaller` and `ValidatedAppletCommand`. Every production caller of a program's
+  command sets one. `ScriptHost.budgetSource` builds it from the status
   source, except that a controller run outside a terminal is keyed by its identity. UTERM-076 reads this key.
 - The browser's input commands declare `takes: .keyboard` in their schema. A tab that already holds the keyboard never
   reaches the gate. Argument, ownership, selection, and window checks all run before the gate, so they spend nothing.
@@ -555,7 +557,9 @@ The gate grew three primitives on `WindowSet`: a check that spends nothing, a sp
 unspent, and a payment that spends at admission and hands back a proof only the gate can make. Applets still reach the
 gate through `takeTurn`. The window layer reaches it through the other three, since its moves throw
 `ScriptCallError`. Every window-layer call now takes a non-optional budget source, so a call that forgets one is a
-compile error. See Decision Log, 2026-12-05.
+compile error. `takeTurn` and the spend share one path: `ProgramBudgets.take` owns the check, the move, and the
+spend, and `WindowSet` posts the first refusal's line. Each keeps only its own error type at the edge. See Decision
+Log, 2026-12-05.
 
 - Opening: `open-pane`, `open-tab`, `open-window`, `place-window`, `request-layout`, an exec driver's layout, the
   browser's `open`, `uniterm open` under a session's allowance, and a Launch Services open from an app the user

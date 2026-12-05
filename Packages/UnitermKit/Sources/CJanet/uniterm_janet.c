@@ -2191,19 +2191,23 @@ static const JanetReg uniterm_cfuns[] = {
      "beside its own newest pane. The axis is :row or :column. The control is :disconnected, the "
      "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
      "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
-     "first tab. A failure raises a struct of :kind and :message, and nothing changes."},
+     "first tab. A failure raises a struct of :kind and :message, and nothing changes. The kind is "
+     ":rate-limited when the script is out of opening turns."},
     {"zoom-pane", cfun_zoom_pane,
      "(uniterm/zoom-pane pane)\n\nZooms a remote-controlled member of this run. "
      "Returns :outcome as zoomed, already-zoomed, or not-a-member. The zoomed and "
-     "already-zoomed results include a :zoom record with the pane identity and origin."},
+     "already-zoomed results include a :zoom record with the pane identity and origin. A failure "
+     "raises :rate-limited when the script is out of tab selection turns."},
     {"unzoom-pane", cfun_unzoom_pane,
      "(uniterm/unzoom-pane pane)\n\nEnds a zoom on a remote-controlled member of this run. "
-     "Returns :outcome as unzoomed, not-zoomed, or not-a-member."},
+     "Returns :outcome as unzoomed, not-zoomed, or not-a-member. A failure raises :rate-limited "
+     "when the script is out of tab selection turns."},
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
      "returns {:window-id id :pane-id id :tab-id id}. The pane is a pane identity. The directory "
      "is an absolute path, and defaults to the one the pane reports. A failure raises a struct of "
-     ":kind and :message, and nothing changes."},
+     ":kind and :message, and nothing changes. The kind is :rate-limited when the script is out "
+     "of opening turns."},
     {"send", cfun_send,
      "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "
@@ -2221,7 +2225,7 @@ static const JanetReg uniterm_cfuns[] = {
      "keyword or a string, and the arguments a struct or a table. A failure raises a struct of "
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
      ":failed, or :reply-lost when the command ran and its reply could not reach the script. "
-     "A command that takes the keyboard past its budget fails as :rate-limited, and nothing runs. "
+     "A command past its budget fails as :rate-limited, and nothing runs. "
      "The budget refills over time, so the script may try again later. A "
      "place that is not open and a place the script may not reach fail the same way."},
     {"open-window", cfun_open_window,
@@ -2231,13 +2235,14 @@ static const JanetReg uniterm_cfuns[] = {
      "shared-spaces. With mirrored-displays, one-display, or no-audience-display as the outcome, "
      "nothing opens and the reply holds only :outcome. A run opens one window, and a second call "
      "is refused even after the user closes the first. A failure raises a struct of :kind and "
-     ":message."},
+     ":message, where :kind is :rate-limited when the script is out of opening turns."},
     {"place-window", cfun_place_window,
      "(uniterm/place-window)\n\nMoves the script's own window to the audience display, and "
      "returns {:outcome outcome}. The outcome is full-screen, when the window also enters full "
      "screen, or shared-spaces. With mirrored-displays, one-display, or no-audience-display as "
      "the outcome, the window stays where it is. A failure raises a struct of :kind and "
-     ":message, and says when the window moved before it failed."},
+     ":message, and says when the window moved before it failed. The kind is :rate-limited when "
+     "the script is out of opening turns."},
     {"request-layout", cfun_request_layout,
      "(uniterm/request-layout pane-id layout)\n\nLays out the script's own subtree, starting "
      "from a pane the script may control, and returns {:window-id id :panes [...]} with one "
@@ -2249,7 +2254,7 @@ static const JanetReg uniterm_cfuns[] = {
      "the script owns. A later one from the same pane places every pane of that group once. A "
      "driver a layout declares runs only once the user chooses Run. A failure raises a struct of "
      ":kind and :message, and nothing changes. The kind is :busy while another layout from the "
-     "script is still being prepared."},
+     "script is still being prepared, or :rate-limited when the script is out of opening turns."},
     {"read-clipboard", cfun_read_clipboard,
      "(uniterm/read-clipboard)\n\nReturns the clipboard's plain text, or nil when it holds none. "
      "Reading is a permission of its own, apart from writing and from pane control. The user "
@@ -2320,7 +2325,8 @@ static const JanetReg uniterm_cfuns[] = {
      "{:form handle :outcome :dismissed}. The form's handle is discarded however the call ends. "
      "A failure raises a struct of :kind and :message, where :kind is :bad-argument for a form "
      "uniterm refuses, :busy while this program or this window holds as many forms as it may, "
-     ":refused, :ended when the form ended before the user answered it, or :failed. Ctrl-C stops "
+     ":refused, :rate-limited when the script is out of question turns, :ended when the form ended "
+     "before the user answered it, or :failed. Ctrl-C stops "
      "the script and closes the form."},
     {NULL, NULL, NULL}};
 
@@ -2344,7 +2350,8 @@ static const char helper_source[] =
     "\n"
     "(defn ask-confirm\n"
     "  \"(uniterm/ask-confirm prompt)\\n\\nAsks a yes or no question. Returns true for Yes, false for "
-    "No, and nil when the user closed the form.\""
+    "No, and nil when the user closed the form. A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt]\n"
     "  (def result (ask {:items [{:block :paragraph :text prompt}]\n"
@@ -2357,7 +2364,8 @@ static const char helper_source[] =
     "(defn ask-text\n"
     "  \"(uniterm/ask-text prompt &named default pattern)\\n\\nAsks for one line of text. The "
     "pattern is an ECMA-262 regular expression that the text must match. Returns the text, or nil "
-    "when the user cancelled or closed the form.\""
+    "when the user cancelled or closed the form. A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt &named default pattern]\n"
     "  (question prompt :string\n"
@@ -2367,7 +2375,8 @@ static const char helper_source[] =
     "  \"(uniterm/ask-choose prompt choices &named multiple other)\\n\\nAsks for one of the "
     "choices, or with :multiple some of them, as an array. With :other the user may type a choice "
     "of their own, which only one choice allows. Returns nil when the user cancelled or closed the "
-    "form.\""
+    "form. A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt choices &named multiple other]\n"
     "  (when (and multiple other)\n"
@@ -2377,7 +2386,9 @@ static const char helper_source[] =
     "\n"
     "(defn ask-number\n"
     "  \"(uniterm/ask-number prompt &named integer min max)\\n\\nAsks for a number, a whole one "
-    "with :integer. Returns the number, or nil when the user cancelled or closed the form.\""
+    "with :integer. Returns the number, or nil when the user cancelled or closed the form."
+    " A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt &named integer min max]\n"
     "  (question prompt (if integer :integer :number)\n"
@@ -2387,7 +2398,8 @@ static const char helper_source[] =
     "\n"
     "(defn ask-color\n"
     "  \"(uniterm/ask-color prompt)\\n\\nAsks for a color. Returns it as #rrggbbaa, or nil when the "
-    "user cancelled or closed the form.\""
+    "user cancelled or closed the form. A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt]\n"
     "  (question prompt :color {}))\n"
@@ -2395,7 +2407,9 @@ static const char helper_source[] =
     "(defn ask-file\n"
     "  \"(uniterm/ask-file prompt &named mode types)\\n\\nAsks for a path. The mode is :open, the "
     "default, :directory, or :save, and the types are UTIs such as \\\"public.json\\\". Returns the "
-    "path, or nil when the user cancelled or closed the form.\""
+    "path, or nil when the user cancelled or closed the form."
+    " A failure raises as ask does, "
+    "including :rate-limited when the script is out of question turns.\""
     "\n"
     "  [prompt &named mode types]\n"
     "  (question prompt :file {:mode mode :types types}))\n"
