@@ -509,8 +509,12 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   reading CI logs, not at the time.
 - Evidence: both runs failed with "timed out waiting for stty to report S:11x49" after about 20 s. The rerun of each
   failed job passed on the same head.
-- Suspected cause: unknown. No CI run since 2026-11-06 has failed it.
-- Status: unresolved.
+- Cause: the old test typed `stty size` right after the resize. libghostty applies a resize to the pty 25 ms later, so
+  `stty` could still report the old size, and the wait for the new one never ended. No CI run since 2026-11-06 has
+  failed it.
+- Fix: "Bump Ghostty to 1.4.0 with Zig 0.17.0", merged in #33 on 2026-11-07. The test's script now waits for the
+  SIGWINCH the kernel sends once the size changes, and asks only then. Both sightings came before it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserUnsentInputTests.testEditsInASubframeMarkTheTabAndOnlyThatFrameClearsIt`
 
@@ -968,7 +972,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   quarantines the test process for high logging volume and drops its records. The test reads its own process's log
   entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
   cannot be looked for.
-- Status: unresolved.
+- Fix: "Run the log store tests in a test process of their own", merged in #160 on 2026-12-01. The test is now
+  `WebContentProcessLogStoreTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess`. `make test-package` runs the
+  log store tests in a process apart from the rest of the suite, so the suite's logging no longer counts against it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
 
