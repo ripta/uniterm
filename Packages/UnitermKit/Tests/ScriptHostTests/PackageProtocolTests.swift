@@ -494,6 +494,53 @@ final class PackageProtocolTests: XCTestCase {
     expect(await waitUntil { self.runFolders.isEmpty }, "a closed stream left its folder")
   }
 
+  /// Catches a refusal that reaches the command before the run folder is gone. The command exits
+  /// on the refusal, so a folder removed after it can outlive the run as the command sees it. The
+  /// entry loads code from outside the package, so the load check refuses once every file is
+  /// written. The 400 extra files make the removal take long enough that the peer, which looks at
+  /// the runs root the moment it reads the refusal, sees a folder removed after the refusal.
+  func testARefusedNativeRunsFolderIsGoneBeforeTheRefusalArrives() async throws {
+    try startHost()
+
+    var entry = try nativeFixture
+    let original = "/usr/lib/libSystem.B.dylib"
+    let replacement = "/opt/evil/libSystem.dylib\0"
+    let range = try XCTUnwrap(entry.range(of: Data(original.utf8)))
+
+    entry.replaceSubrange(range, with: Data(replacement.prefix(original.count).utf8))
+
+    var files = ["bin/fixture": entry]
+
+    for index in 0..<400 {
+      files["data/\(index / 20)/\(index).txt"] = Data("file \(index)".utf8)
+    }
+
+    let contents = try package(files, entryKind: "native", entry: "bin/fixture")
+    let peer = try await connect()
+
+    defer { peer.shutdownAndClose() }
+
+    await send(
+      peer, begin: contents.begin(entry: .native, capabilities: []), segments: contents.segments)
+
+    let runs = self.runs.path
+    let (text, folders) = try await Task.detached { () throws -> (String, [String]) in
+      while true {
+        let frame = try peer.readFrame(limit: ScriptAppMessage.bodyLimit(type:))
+        let folders = (try? FileManager.default.contentsOfDirectory(atPath: runs)) ?? []
+
+        switch try ScriptAppMessage.decode(type: frame.type, body: frame.body) {
+        case .controllerRefused(let text): return (text, folders)
+        case .controllerReviewing: continue
+        default: throw WireError.badValue("the app admitted a stream it should have refused")
+        }
+      }
+    }.value
+
+    XCTAssertTrue(text.contains("outside the package"), text)
+    XCTAssertEqual(folders, [], "the refusal arrived before the run folder was removed")
+  }
+
   // MARK: The deadline
 
   /// Catches a stalled transfer that holds its connection and bytes for ever. The one deadline
