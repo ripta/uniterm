@@ -51,6 +51,23 @@ final class LinkGestureTests: XCTestCase {
     XCTAssertFalse(gesture.consume(at: start))
   }
 
+  /// Catches a verdict that hides why a click was refused. A spent note and a late one both refuse,
+  /// and the verdict tells them apart with the note's age.
+  func testTheVerdictNamesAMissingNoteAndALateOne() {
+    var gesture = LinkGesture()
+
+    XCTAssertEqual(gesture.take(at: start), .noNote)
+
+    gesture.noteMouseUp(at: start)
+
+    XCTAssertEqual(gesture.take(at: start.addingTimeInterval(0.25)), .onTime(0.25))
+    XCTAssertEqual(gesture.take(at: start.addingTimeInterval(0.5)), .noNote)
+
+    gesture.noteMouseUp(at: start)
+
+    XCTAssertEqual(gesture.take(at: start.addingTimeInterval(1.5)), .late(1.5))
+  }
+
   /// Catches an older mouse-up winning over a newer one.
   func testTheLatestMouseUpReplacesTheEarlierOne() {
     var gesture = LinkGesture()

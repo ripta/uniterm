@@ -13,6 +13,25 @@ public struct LinkGesture: Sendable, Equatable {
   /// a second is slack for a busy machine, and short enough that a page cannot wait it out.
   public static let bound: TimeInterval = 1
 
+  /// What a decision found. A decision with no note and one whose note was too old both count as
+  /// a page's own, but they point at different causes when a user's click is refused: a note
+  /// another decision spent, or a decision that came late.
+  public enum Verdict: Equatable, Sendable {
+    case noNote
+
+    /// The note's age in seconds, within the bound.
+    case onTime(TimeInterval)
+
+    /// The note's age in seconds, past the bound or from the future.
+    case late(TimeInterval)
+
+    public var counts: Bool {
+      if case .onTime = self { return true }
+
+      return false
+    }
+  }
+
   private var lastMouseUp: Date?
 
   public init() {}
@@ -25,12 +44,17 @@ public struct LinkGesture: Sendable, Equatable {
   /// next decision needs a click of its own. A note from the future, as when the clock stepped
   /// back, never counts.
   public mutating func consume(at now: Date) -> Bool {
+    take(at: now).counts
+  }
+
+  /// Spends the note as `consume` does, and says what the decision found.
+  public mutating func take(at now: Date) -> Verdict {
     defer { lastMouseUp = nil }
 
-    guard let lastMouseUp else { return false }
+    guard let lastMouseUp else { return .noNote }
 
     let age = now.timeIntervalSince(lastMouseUp)
 
-    return age >= 0 && age <= Self.bound
+    return age >= 0 && age <= Self.bound ? .onTime(age) : .late(age)
   }
 }

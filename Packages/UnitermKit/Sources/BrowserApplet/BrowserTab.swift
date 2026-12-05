@@ -283,6 +283,10 @@ final class BrowserTab: NSObject {
   /// The note that the user asked for a window: a real click on a link, or a choice from the
   /// context menu. The next request for a window takes it, once, within the same bound.
   private var windowGesture = LinkGesture()
+
+  /// The last few link decisions, each with the file it named and what it found of a mouse-up. A
+  /// click refused as a page's own reads here as a spent note or a late decision.
+  private(set) var linkDecisions: [String] = []
   private let clock: @Sendable () -> Date
 
   /// The history WebKit handed back when a closed tab reopened. It applies at the first load.
@@ -1380,9 +1384,13 @@ extension BrowserTab: WKNavigationDelegate {
     // makes a link the user's. Every link decision takes the note, whatever it loads, so a click
     // on one link cannot be spent on another. A link in a subframe is never the user's, since the
     // page chose that frame.
-    let followedByUser =
-      navigationAction.navigationType == .linkActivated && gesture.consume(at: clock())
-      && navigationAction.sourceFrame.isMainFrame
+    let verdict =
+      navigationAction.navigationType == .linkActivated ? gesture.take(at: clock()) : nil
+    let followedByUser = verdict?.counts == true && navigationAction.sourceFrame.isMainFrame
+
+    if let verdict {
+      linkDecisions = Array((linkDecisions + ["\(url.lastPathComponent) \(verdict)"]).suffix(8))
+    }
 
     if followedByUser {
       loadOrigin = .user
