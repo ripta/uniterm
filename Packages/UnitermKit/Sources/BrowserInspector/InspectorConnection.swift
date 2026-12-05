@@ -87,6 +87,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// failed cleanup, so a failure on CI names its cause.
   private(set) var lastCleanupFailure: String?
 
+  /// What the inspector looked like the last time a connect refused because it was already
+  /// visible, or nil when none did. A test prints it beside a failed connect, so a window that
+  /// WebKit showed on its own can be told from the user's.
+  private(set) var lastVisibleRefusal: String?
+
   public private(set) var ingressStats = InspectorIngressStats()
   public let events: AsyncStream<InspectorEvent>
 
@@ -222,6 +227,8 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   public func connect() async throws -> InspectorProof {
     guard let inspected else { throw InspectorError.notInspectedView }
 
+    lastVisibleRefusal = nil
+
     if let previous = session?.cleanup { await previous.value }
 
     try await letPreviousCloseFinish(of: inspected)
@@ -235,7 +242,28 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     developerExtrasBaseline = developerExtrasBaseline ?? previousExtras
 
-    if try inspector.isVisible() { throw InspectorError.userInspectorOpen }
+    if try inspector.isVisible() {
+      let before = state
+
+      state = .connecting
+
+      let closedAgain: Bool
+
+      do {
+        closedAgain = try await closeReopenedFrontend(of: inspector, inspected: inspected)
+      } catch {
+        state = before
+
+        throw error
+      }
+
+      if !closedAgain {
+        state = before
+        lastVisibleRefusal = visibleSnapshot(of: inspector, inspected: inspected)
+
+        throw InspectorError.userInspectorOpen
+      }
+    }
 
     session = nil
     lastCleanup = nil
@@ -368,13 +396,61 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private func letPreviousCloseFinish(of inspected: WKWebView) async throws {
     guard let closed = Self.lastClosed.object(forKey: inspected) else { return }
 
-    let settle = timeouts.closeSettle.components
-    let seconds = Double(settle.seconds) + Double(settle.attoseconds) / 1e18
-    let remaining = seconds - Date().timeIntervalSince(closed as Date)
+    let remaining = timeouts.closeSettle.seconds - Date().timeIntervalSince(closed as Date)
 
     guard remaining > 0 else { return }
 
     try await clock.sleep(for: .seconds(remaining))
+  }
+
+  /// Closes a frontend that WebKit showed again after this host closed it.
+  ///
+  /// WebKit reloads a view's reused frontend after a close. A window can appear when that reload
+  /// finishes. The host cannot tell that window from one the user opened, so it goes by time. A
+  /// window seen within two settles of this host's own close counts as the host's.
+  ///
+  /// Returns true when the inspector is closed afterwards. Returns false when the host did not
+  /// close this view's inspector lately, or when a window is still visible after the second
+  /// close. In both cases the window is not the host's to close.
+  private func closeReopenedFrontend(
+    of inspector: PrivateInspector, inspected: WKWebView
+  ) async throws -> Bool {
+    guard let closed = Self.lastClosed.object(forKey: inspected) else { return false }
+
+    guard Date().timeIntervalSince(closed as Date) < 2 * timeouts.closeSettle.seconds else {
+      return false
+    }
+
+    try inspector.close()
+
+    Self.lastClosed.setObject(Date() as NSDate, forKey: inspected)
+
+    try await letPreviousCloseFinish(of: inspected)
+
+    return !(try inspector.isVisible())
+  }
+
+  /// The state of a visible inspector at the moment a connect refused it. The time since this
+  /// view's last close tells a window that WebKit showed late from one the user opened.
+  private func visibleSnapshot(of inspector: PrivateInspector, inspected: WKWebView) -> String {
+    let frontend = (try? inspector.frontendView()) ?? nil
+    let connected = (try? inspector.isConnected()).map(String.init) ?? "unknown"
+    let sinceClose =
+      Self.lastClosed.object(forKey: inspected)
+      .map { String(format: "%.3f s", Date().timeIntervalSince($0 as Date)) } ?? "never closed"
+
+    var parts = ["connected \(connected)", "closed \(sinceClose) ago", "state \(state)"]
+
+    if let frontend {
+      parts.append("frontend is the last one: \(frontend === lastFrontend)")
+      parts.append("frontend loading: \(frontend.isLoading)")
+      parts.append("frontend url: \(frontend.url?.scheme ?? "none")")
+      parts.append("frontend window visible: \(frontend.window?.isVisible ?? false)")
+    } else {
+      parts.append("no frontend view")
+    }
+
+    return parts.joined(separator: ", ")
   }
 
   /// Closes the frontend a failed connect opened and ends with the reason it failed. When the user
@@ -1387,5 +1463,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       continuation?.resume(returning: value)
       continuation = nil
     }
+  }
+}
+
+extension Duration {
+  fileprivate var seconds: Double {
+    Double(components.seconds) + Double(components.attoseconds) / 1e18
   }
 }

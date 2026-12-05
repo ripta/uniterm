@@ -362,7 +362,51 @@ fixed ones.
 - Checked: it passed alone, and all 211 `BrowserInspectorTests` passed together. With the `DebuggerTests` filter it
   failed in 2 of 3 runs, with the same message, after `testABreakpointPausesTheFrame...` ran in the class.
 - Reproducing it with the class filter meets the confirmed bar in the rule. Its cause still needs a fix.
-- Status: unresolved.
+- Status: `testAPagesOwnDebuggerStatementNeverPausesItWhileAControllerDebugs` was traced to a pause that lands before
+  the bridge, and fixed by "Hold a pause that lands before the bridge, and keep the hidden inspector's window down". The
+  `worker pauses` failures have another cause, not found. Unresolved.
+
+### `BrowserInspectorTests.InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure`
+
+- Seen: 2026-12-05, twice, in local full `make test-package` runs during the `/work-queue` run that built remembered
+  approvals for verified exec drivers and verified script drivers. Neither change touches the browser inspector. Each
+  time it passed alone afterwards. The failures took 0.39 s and 0.40 s, and the log line is `<unknown>:0`.
+- Source of `InvalidTransition`: the string is not in this repo or its build. The macOS dyld shared cache holds it. The
+  error the host actually threw was `InspectorError.userInspectorOpen`. A probe at the exit of the second `connect()`
+  showed it. XCTest prints something else for it, and this run did not find why.
+- Reproduced: `make test-package-select PACKAGE_TESTS=BrowserInspectorTests` failed this test in 3 of 7 runs. With
+  `InspectorConnectionTests InspectorContractTests` it failed in 1 of 8. The test alone passed. Polling the inspector
+  for 1.5 s after the first failure hid it, so the second connect's own wait is what meets the race.
+- Evidence: a trace added to the refusal showed, at the second connect, `connected true, closed 0.251 s ago, state idle,
+  frontend is the last one: false, frontend loading: false, frontend url: inspector-resource, frontend window visible:
+  true`. The inspector had closed, then came back with a loaded frontend and a visible window within the 250 ms settle.
+  That is WebKit showing the reused frontend again when its reload finishes. The first connect fails with its load
+  limit at zero, so the frontend is still loading when the host closes it.
+- Cause: a product race. A connect that follows a close of the same view's inspector by about the settle found the
+  window shown again, and refused it as the user's. A real failed connect, such as a frontend load that timed out,
+  would hit the same refusal and flash a window at the user.
+- Tried first: calling `stopLoading()` on a still-loading frontend before the host's close in the failed-connect path.
+  It did not help. The failure came back in 2 of 5 full `BrowserInspectorTests` runs with the same snapshot. The
+  private inspector API has no call that stops WebKit's reload after a close. So the cause fix was not possible, and
+  the host cannot tell its own reshown window from the user's.
+- Fix: a connect that finds the inspector visible within two settles (0.5 s) of this host's own close closes it once
+  more and waits out the settle again. A window still visible after that is the user's, and so is any window that
+  appears later. The 0.5 s bound rests on one observation, a window at 0.25 s. A user who opens their own inspector
+  within 0.5 s of this host's close has it closed once.
+- Fix, second part: the connect now claims `.connecting` before it waits to close the window, and restores the old state
+  when it refuses. Otherwise a second `connect()` on the same connection could run in the wait, and both would reach
+  the frontend. The refusal keeps a snapshot in `lastVisibleRefusal`, and the test prints it when the later connect
+  fails.
+- Tests: three tests in `InspectorContractTests` pin the branch without WebKit's own reload. They show the inspector
+  100 ms after a failed connect, since WebKit ignores a show that comes sooner. One shows that the window is closed and
+  the connect goes on. One shows that a window past the bound stays and refuses the connect. One shows that a second
+  connect during the wait finds the connection busy. Disabling the bound failed the first, and removing the claim
+  failed the third. WebKit's own late reshow cannot be forced, so the flaky test itself pins that part.
+- Checked after the fix: `make test-package-select PACKAGE_TESTS=BrowserInspectorTests` passed this test in 5 of 5
+  runs, and in 6 of 6 runs of the first version of the fix. It had failed in 3 of 7 before. A full `make test-package`
+  passed. A pass proves little at these counts, so the status stays open until CI agrees.
+- Status: fixed, awaiting clean CI runs. If it fails again, the printed snapshot says whether the window was the host's
+  reused frontend or not.
 
 ### `TerminalPaletteSyncTests.testAppearanceSettingDrivesTheEngine`
 
