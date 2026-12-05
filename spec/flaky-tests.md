@@ -62,6 +62,18 @@ fixed ones.
 
 ## Potential
 
+### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
+
+- Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the
+  120 s limit, and the runner aborted it.
+- Cause found: the test waited for each file question with 200 `Task.yield()` turns, not a signal. A question comes
+  after its file's read, and on a loaded runner the read took longer than the turns. No question was pending, nothing
+  answered it, and the test then awaited a load that waited on that question forever. With the bound cut to one turn,
+  the test fails and hangs locally the same way.
+- Fix: "Wait for the map test's questions on the host's signal, not a count of turns". The test awaits the recording
+  host's `questions` stream, as the terminal tests do.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
+
 ### `WindowsUITests.testPopOutPaneMovesTheLiveShellToAWindowOfItsOwn`
 
 - Seen: 2026-12-05, twice, in CI `app (2)` of #185, runs 47514724128 and 47517552639, the first two CI runs of the
