@@ -70,6 +70,9 @@ public enum ControllerFixtures {
   /// A format 0 descriptor that holds the two browser kinds.
   public static let formatZeroBrowser = "format-zero-browser"
 
+  /// A driver descriptor whose entry is an interpreter's script, with a vendored library.
+  public static let driverInterpreter = "driver-interpreter"
+
   /// Descriptors every reader refuses, with a fragment of the reason each one gives.
   public static let rejected: [(name: String, reason: String)] = [
     ("duplicate-key", "appears twice"),
@@ -96,6 +99,10 @@ public enum ControllerFixtures {
     ("file-and-folder", "is a file, so lib/x.janet cannot be inside it"),
     ("reserved-name", "is reserved"),
     ("byte-order-mark", "a value must be a string"),
+    ("interpreter-command-path", "one bare name"),
+    ("interpreter-controller", "an interpreter entry is a driver's"),
+    ("entry-kind-unknown", "entry kind \"bytecode\" is not janet, native, or interpreter"),
+    ("skip-case-duplicate", "differ by more than case"),
   ]
 
   /// A fresh copy of a fixture package in a temporary folder, which a test may change.
@@ -135,7 +142,7 @@ extension ControllerFixtures {
   {
     let manifest = try PackageManifest.check(
       descriptor: contents.descriptorBytes, signature: contents.signatureBytes,
-      counts: contents.counts, entry: contents.descriptor.entryKind == .native ? .native : .janet,
+      counts: contents.counts, entry: contents.descriptor.entryKind == .janet ? .janet : .native,
       capabilities: [])
     let writer = try SnapshotWriter(
       manifest: manifest, descriptorBytes: contents.descriptorBytes, in: runs)
@@ -165,6 +172,10 @@ public struct ControllerPackageBuilder {
   public var name = "Built Fixture"
   public var entryKind = "janet"
   public var entry = "main.janet"
+
+  /// Extra members of the entry object, as `, "key": value` text, such as an interpreter's command.
+  public var entryFields = ""
+
   public var files: [String: Data] = [:]
 
   /// The descriptor format.
@@ -196,7 +207,7 @@ public struct ControllerPackageBuilder {
         "format": \(format),
         "id": "\(id)",
         "name": "\(name)",
-        "entry": {"kind": "\(entryKind)", "path": "\(entry)"},
+        "entry": {"kind": "\(entryKind)", "path": "\(entry)"\(entryFields)},
         "files": {
       \(listed.joined(separator: ",\n"))
         },

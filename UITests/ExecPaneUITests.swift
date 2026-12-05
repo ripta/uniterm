@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 
 /// Drives an exec pane in the real app, with the hosted fixtures a debug build registers behind
@@ -170,6 +171,117 @@ final class ExecPaneUITests: UnitermUITestCase {
       found,
       "the driver's stderr never reached the history as info. The rows were: "
         + values.joined(separator: " | "))
+  }
+
+  /// A script driver package in a temporary folder: the perl fixture as its script, run by the
+  /// interpreter command `perl`. The descriptor's digest is computed here, apart from the app.
+  private func makeScriptPackage() throws -> URL {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-ui-script-\(UUID().uuidString.prefix(8))", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    let script = try Data(contentsOf: URL(fileURLWithPath: Self.driverScript))
+    let digest = SHA256.hash(data: script).map { String(format: "%02x", $0) }.joined()
+
+    try script.write(to: folder.appendingPathComponent("driver.pl"))
+    try Data(
+      """
+      {"format": 0, "id": "dev.uniterm.ui.script", "name": "UI Script Driver", "role": "driver",
+       "entry": {"kind": "interpreter", "path": "driver.pl", "command": "perl",
+                 "suggested-path": "/usr/bin/perl"},
+       "files": {"driver.pl": "sha256:\(digest)"}, "permissions": []}
+      """.utf8
+    ).write(to: folder.appendingPathComponent("controller.json"))
+
+    return folder
+  }
+
+  /// Catches a first launch of a script driver that runs with no interpreter chosen, a field that
+  /// does not show the descriptor's suggestion, buttons that answer with a path that is not
+  /// absolute, and a launch that never reaches the driver once a path is typed. The prompt names
+  /// what stays unverified.
+  ///
+  /// Attaches `script-driver-prompt`.
+  func testTheFirstLaunchOfAScriptDriverAsksForTheInterpreterWithTheSuggestionFilledIn() throws {
+    let package = try makeScriptPackage()
+    let layout: [String: Any] = [
+      "version": 4,
+      "windows": [
+        [
+          "frame": ["x": 120, "y": 120, "width": 1000, "height": 640], "highWaterMark": 1,
+          "tree": [
+            "kind": "pane", "id": 1,
+            "control": [
+              "access": "disconnected", "driver": "exec",
+              "exec": [
+                "package": package.path,
+                "argv": ["script", "fixture-slides", "0", Self.command],
+                "environmentKeys": [String](),
+              ],
+            ],
+            "applet": [
+              "type": "fixture-slides", "version": 1,
+              "payload": ["titles": [String](), "index": -1],
+            ],
+          ],
+        ]
+      ],
+    ]
+
+    try plantLayout(
+      String(decoding: try JSONSerialization.data(withJSONObject: layout), as: UTF8.self))
+
+    let app = launchWithFixtures()
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+    let title = window.staticTexts["fixture-slides-title"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+    act("click Run", app) { run.click() }
+
+    let status = window.staticTexts["pane-exec-status-1"]
+    XCTAssertTrue(
+      waitFor(status, timeout: 20) { $0.contains("waits for approval") },
+      "the run did not wait for approval")
+
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 10), "the launch never reached the panel")
+    act("select the launch", app) { row.click() }
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) { $0.contains("Runs: the interpreter you choose below") },
+      "the prompt did not ask for an interpreter")
+    XCTAssertTrue(
+      (detail.value as? String)?.contains("Not verified: the interpreter and its install") == true)
+
+    let path = panel.textFields["pending-requests-interpreter-path"]
+    let allow = panel.buttons["pending-requests-allow-once"]
+
+    XCTAssertTrue(path.appears(timeout: 5), "the panel shows no interpreter field")
+    XCTAssertEqual(path.value as? String, "/usr/bin/perl", "the suggestion was not filled in")
+    XCTAssertTrue(allow.isEnabled)
+
+    keepScreenshot(of: panel, named: "script-driver-prompt")
+
+    act("click the field", app) { path.click() }
+    act("select the text", app) { path.typeKey("a", modifierFlags: .command) }
+    act("type a relative path", app) { path.typeText("perl") }
+
+    XCTAssertFalse(allow.isEnabled, "Allow Once was live for a path that is not absolute")
+
+    act("select the text again", app) { path.typeKey("a", modifierFlags: .command) }
+    act("type the path", app) { path.typeText("/usr/bin/perl") }
+
+    XCTAssertTrue(allow.isEnabled)
+
+    act("click Allow Once", app) { allow.click() }
+    act("close the panel", app) { panel.buttons[XCUIIdentifierCloseWindow].click() }
+
+    XCTAssertTrue(waitFor(title, timeout: 20) { $0 == "Intro" }, "the script never drove the pane")
   }
 
   /// Catches a stalled driver that takes the window's shortcuts: while the driver neither reads

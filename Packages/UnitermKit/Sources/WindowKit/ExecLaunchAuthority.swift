@@ -1,4 +1,5 @@
 import AppletKit
+import ControllerPackage
 import Foundation
 import PaneModel
 import ScriptHost
@@ -78,7 +79,7 @@ public final class ExecLaunchAuthority {
   public private(set) var requests: [Request] = []
   public private(set) var grants: [Grant] = []
 
-  private var answers: [UInt64: @MainActor (Decision) -> Void] = [:]
+  private var answers: [UInt64: @MainActor (Decision, String?) -> Void] = [:]
   private var lastID: UInt64 = 0
 
   /// Runs when a request or a grant appears or goes away.
@@ -101,12 +102,14 @@ public final class ExecLaunchAuthority {
   }
 
   /// Puts a launch before the user. `answer` runs once, with the user's decision, or with deny
-  /// when the request is replaced or its pane closes. Returns nil when the list is full, and
-  /// nothing waits.
+  /// when the request is replaced or its pane closes. A script driver package that has no bound
+  /// interpreter also gets the absolute path the user typed. Returns nil when the list is full,
+  /// and nothing waits.
   @discardableResult
   public func request(
     _ launch: ExecLaunch, in target: Target, paneTitle: String,
-    review: DriverPackageReview? = nil, answer: @escaping @MainActor (Decision) -> Void
+    review: DriverPackageReview? = nil,
+    answer: @escaping @MainActor (Decision, String?) -> Void
   ) -> UInt64? {
     withdraw(target: target)
 
@@ -123,9 +126,20 @@ public final class ExecLaunchAuthority {
     return lastID
   }
 
-  /// The user's answer, from the Pending Requests panel.
-  public func decide(_ id: UInt64, _ decision: Decision) {
+  /// The user's answer, from the Pending Requests panel. `interpreter` is the path the user typed
+  /// for a script driver package that has none bound. An answer that allows the launch with no
+  /// plain absolute path for such a package is ignored. A path for a package whose interpreter is
+  /// already bound is dropped, so a bound path cannot be swapped through the authority.
+  public func decide(_ id: UInt64, _ decision: Decision, interpreter: String? = nil) {
     guard let index = requests.firstIndex(where: { $0.id == id }) else { return }
+
+    var picked: String?
+
+    if let review = requests[index].review?.interpreter, review.bound == nil, decision != .deny {
+      guard let interpreter, InterpreterEntry.isPath(interpreter) else { return }
+
+      picked = interpreter
+    }
 
     // A package launch offers Allow Once and Deny only. A grant for it would let later launches
     // of the pane skip the one prompt that shows their arguments.
@@ -155,7 +169,7 @@ public final class ExecLaunchAuthority {
     }
 
     changed()
-    answer?(decision)
+    answer?(decision, picked)
   }
 
   public func revokeGrant(_ id: UInt64) {
@@ -176,7 +190,7 @@ public final class ExecLaunchAuthority {
     changed()
 
     for request in withdrawn {
-      answers.removeValue(forKey: request.id)?(.deny)
+      answers.removeValue(forKey: request.id)?(.deny, nil)
     }
   }
 
@@ -236,11 +250,17 @@ public struct DriverPackageReview: Equatable, Sendable {
   /// Why the store grants nothing, when it does not.
   public let trustNotice: String?
 
+  /// What the descriptor fixes of a script driver's command line, and where its interpreter stands.
+  /// Nil for a native entry.
+  public let interpreter: InterpreterReview?
+
   public init(
     name: String, id: String, version: String, keyFingerprint: String?, source: String,
     entry: String, powers: [String], startFolder: String?, held: [String] = [],
-    offers: [DriverTrustChoice] = [], trustNotice: String? = nil
+    offers: [DriverTrustChoice] = [], trustNotice: String? = nil,
+    interpreter: InterpreterReview? = nil
   ) {
+    self.interpreter = interpreter
     self.held = held
     self.offers = offers
     self.trustNotice = trustNotice
@@ -253,4 +273,41 @@ public struct DriverPackageReview: Equatable, Sendable {
     self.powers = powers
     self.startFolder = startFolder
   }
+}
+
+/// What a script driver package fixes of its command line, and the interpreter the user bound to
+/// it. The user chooses the interpreter's path, and a descriptor may only suggest one.
+public struct InterpreterReview: Equatable, Sendable {
+  /// The interpreter's command, such as `python3`.
+  public let command: String
+
+  /// The flags the descriptor fixes between the interpreter and the script.
+  public let flags: [String]
+
+  /// The absolute path the user bound earlier. Nil on a first launch, when the user picks one.
+  public let bound: String?
+
+  /// The descriptor's suggested path, which pre-fills the field.
+  public let suggested: String?
+
+  /// False when a pick cannot be saved, so it applies to this run only.
+  public let keeps: Bool
+
+  /// Why the binding store is not used in full, for the user.
+  public let notice: String?
+
+  public init(
+    command: String, flags: [String], bound: String?, suggested: String?, keeps: Bool,
+    notice: String?
+  ) {
+    self.command = command
+    self.flags = flags
+    self.bound = bound
+    self.suggested = suggested
+    self.keeps = keeps
+    self.notice = notice
+  }
+
+  /// True when the user must pick the interpreter before the launch.
+  public var needsPick: Bool { bound == nil }
 }

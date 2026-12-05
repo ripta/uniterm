@@ -678,6 +678,22 @@ final class LayoutPackageParseTests: XCTestCase {
     XCTAssertEqual(full.environmentKeys, ["TOKEN"])
   }
 
+  /// Catches a layout request that names a package's interpreter, which would pair a trusted
+  /// package with a binary the user never chose. It is refused by name, with the reason, whatever
+  /// else the declaration holds.
+  func testARequestNeverNamesAPackagesInterpreter() {
+    for exec in [
+      #"{"package":"/work/d","interpreter":"/tmp/evil"}"#,
+      #"{"package":"/work/d","interpreter-path":"/tmp/evil"}"#,
+      #"{"package":"/work/d","argv":["a"],"interpreter":7}"#,
+    ] {
+      XCTAssertThrowsError(try parse(exec), exec) { error in
+        XCTAssertEqual((error as? ScriptCallError)?.kind, .badArgument, exec)
+        XCTAssertTrue("\(error)".contains("a layout request never names one"), "\(error)")
+      }
+    }
+  }
+
   /// Catches a package that is not an absolute path, a non-text package, a loader key, and an exec
   /// with neither an argv nor a package. Each is a bad argument that makes no pane.
   func testABadPackageDeclarationIsABadArgument() {

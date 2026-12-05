@@ -18,11 +18,15 @@ public struct ControllerSettings: Sendable {
   /// remembered and only Allow once and Allow for this run are offered.
   let trust: ControllerTrustStore?
 
+  /// The interpreter a user bound to each script driver package, in a file beside the policy file.
+  let interpreterBindings: InterpreterBindingStore?
+
   /// `trustDirectory` is the folder of the private policy file, or nil to remember nothing.
   public init(runsRoot: URL, helper: any ControllerHelperIdentity, trustDirectory: URL? = nil) {
     self.runsRoot = runsRoot
     self.helper = helper
     trust = trustDirectory.map { ControllerTrustStore(directory: $0) }
+    interpreterBindings = trustDirectory.map { InterpreterBindingStore(directory: $0) }
   }
 
   /// The policy folder under the user's Application Support, which layout files never share.

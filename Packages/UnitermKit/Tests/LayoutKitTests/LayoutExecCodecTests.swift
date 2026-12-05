@@ -164,4 +164,22 @@ final class LayoutExecCodecTests: XCTestCase {
       XCTAssertEqual(saved.driver, .none, control)
     }
   }
+
+  /// Catches a saved layout that carries an interpreter path for a package, which a hand edit or a
+  /// program could use to run a trusted package under its own binary. The declaration reads as
+  /// damaged, so the pane keeps no driver and nothing runs.
+  func testADeclarationThatNamesAnInterpreterReadsAsNoDeclaration() throws {
+    for member in [#""interpreter":"/tmp/evil""#, #""interpreter-path":"/tmp/evil""#] {
+      let control =
+        #"{"access":"disconnected","driver":"exec","exec":{"package":"/p","argv":[],\#(member)}}"#
+
+      guard
+        case .pane(_, _, let saved) = try LayoutCodec.decode(file(control: control)).windows[0]
+          .tree
+      else { return XCTFail("expected a pane") }
+
+      XCTAssertNil(saved.exec, control)
+      XCTAssertEqual(saved.driver, .none, control)
+    }
+  }
 }

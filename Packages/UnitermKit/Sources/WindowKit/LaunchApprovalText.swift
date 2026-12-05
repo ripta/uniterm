@@ -45,15 +45,24 @@ enum LaunchApprovalText {
       review.keyFingerprint.map { "Signed by the key \($0)" }
         ?? "Unsigned: nothing but its own files vouches for it",
       "Read from: \(escaped(review.source))",
-      "Runs: a verified copy of \(escaped(review.entry))",
-      "Verified: the package's files, and the entry's code signature",
-      "Not verified: the system libraries the entry loads",
     ]
 
-    if launch.arguments.isEmpty {
-      lines.append("Arguments after the entry: none")
+    let after = review.interpreter == nil ? "entry" : "script"
+
+    if let interpreter = review.interpreter {
+      lines += interpreterLines(interpreter, script: review.entry)
     } else {
-      lines.append("Arguments after the entry:")
+      lines += [
+        "Runs: a verified copy of \(escaped(review.entry))",
+        "Verified: the package's files, and the entry's code signature",
+        "Not verified: the system libraries the entry loads",
+      ]
+    }
+
+    if launch.arguments.isEmpty {
+      lines.append("Arguments after the \(after): none")
+    } else {
+      lines.append("Arguments after the \(after):")
 
       for (index, argument) in launch.arguments.enumerated() {
         lines.append("  arg[\(index)] \(argument.isEmpty ? "(empty)" : escaped(argument))")
@@ -115,6 +124,43 @@ enum LaunchApprovalText {
     lines.append("Pane: \(escaped(pane))")
 
     return lines.joined(separator: "\n")
+  }
+
+  /// What a script driver runs, what uniterm verified of it, and what it did not. The interpreter
+  /// is the user's choice, and nothing of it is verified.
+  private static func interpreterLines(_ interpreter: InterpreterReview, script: String)
+    -> [String]
+  {
+    let flags = interpreter.flags.map { " " + escaped($0) }.joined()
+    let command = escaped(interpreter.command)
+    var lines: [String]
+
+    if let bound = interpreter.bound {
+      lines = [
+        "Runs: \(escaped(bound))\(flags) a verified copy of \(escaped(script))",
+        "Interpreter: \(command) at \(escaped(bound)), your choice. Change it in Controllers & "
+          + "Permissions",
+      ]
+    } else {
+      lines = [
+        "Runs: the interpreter you choose below\(flags) a verified copy of \(escaped(script))",
+        "Interpreter: choose the absolute path of \(command) in the field below. "
+          + (interpreter.suggested.map { "The package suggests \(escaped($0)). " } ?? "")
+          + (interpreter.keeps
+            ? "uniterm remembers your choice for this package, and shows it on every launch."
+            : "uniterm cannot save the choice, so it applies to this run only and is not kept."),
+      ]
+    }
+
+    if let notice = interpreter.notice { lines.append("Interpreter bindings: \(escaped(notice))") }
+
+    lines += [
+      "Verified: the package's files, and the command line its descriptor fixes",
+      "Not verified: the interpreter and its install, its startup files, the modules the script "
+        + "imports from outside the package, and settings such as HOME that change where it looks",
+    ]
+
+    return lines
   }
 
   static func grant(_ grant: ExecLaunchAuthority.Grant, pane: String) -> String {

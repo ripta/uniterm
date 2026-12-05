@@ -524,7 +524,7 @@ None.
 
 ### M3: Verified script drivers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A driver whose entry is an interpreter runs the snapshot copy of its packaged script
 - The interpreter's command, its flags, and the script come from the descriptor. A declaration can add arguments only
@@ -555,6 +555,43 @@ None.
 - The review text names what stays unverified: imports, the interpreter's install, and its startup files
 - uniterm never reads a packaged script or the interpreter to find what it imports or loads. A test shows a script
   importing an unpackaged module runs with no warning or bundling from uniterm. Amended 2026-12-03; see Decision Log
+
+**As built:**
+
+- A descriptor's entry kind `interpreter` is a driver's. It names `command`, an optional `suggested-path`, and optional
+  `flags`, and the packaged `path` is the script. A controller with an interpreter entry is refused, and native and
+  Janet entries refuse the three new members by name. The entry's kind is read first, so a kind this build does not
+  know is refused by its own name, which is the new parser's order and says nothing of an older build. An older build
+  read an entry as `kind` and `path` only, so it refuses an interpreter package through strict parsing by naming the
+  unknown field `command`. M1's driver package was refused the same way, by the unknown field `role`. A test runs the
+  strict reader with that member set and pins the message. No older build runs here.
+- The verifier admits a code signature for a native entry only. An interpreter entry gets no signature check and no
+  load check, and uniterm opens neither the script nor the interpreter beyond copying the listed files. Before the
+  spawn the whole copy is read again against its digests. The argv is the bound interpreter, the descriptor's flags,
+  the copy's script, then the declaration's arguments.
+- The interpreter binding lives in `interpreters.json`, beside `policy.json`, under a lock of its own. It is keyed by
+  ID, command, and signing key. A pick replaces its own key only. An entry this build cannot read is kept byte for
+  byte. A file it cannot tell entries apart in, a different format, a file over 1 MiB, or one that is not a regular
+  file is never written or moved aside. The prompt then says a pick applies to this run only. A save that fails after
+  the prompt said it would be kept starts nothing and says why.
+- The launch row shows an editable path field only for a package with no bound interpreter. It is filled with the
+  suggestion, and Allow Once and the trust choices stay off until the text is an absolute path. The authority ignores
+  an allow with no usable path, and drops a path for a package that is already bound.
+- The review text says what is verified and what is not, in the words of the check. The interpreter's path is checked
+  before the spawn only for being a regular file the user can execute, and the pane says where to change it.
+- Controllers & Permissions lists each binding with its command and key. Change Interpreter and Remove Binding act on
+  one key. The binding file's notice and kept-entry count show beside the policy file's.
+- Skip names, and the listed paths checked against them, compare through the always-folding comparison at parse. The
+  walk compares as the volume holding each folder compares. The signer, the reader, and the copy therefore skip the
+  same folders. Empty, `/`, `.`, and `..` were refused since M1.
+- A layout request that names `interpreter` or `interpreter-path` is refused by name. A saved declaration that holds
+  either reads as damaged.
+- Tests run the script driver through a re-executing launcher, a locally built copy of it, a pyenv-style shim, and the
+  system perl. A `python3 -m venv` interpreter and a Homebrew Python run when present, with a vendored library and a
+  skipped `__pycache__`. Each keeps a remembered approval across the re-launch. A test shows an unpackaged import
+  runs with no warning. It cannot show uniterm never reads a script, which is the absence of code, so the review of
+  the verifier's diff holds that.
+- The UI test shows the first-launch prompt with the suggestion filled in. Controllers & Permissions has no UI test.
 
 ## Decision Log
 
@@ -759,6 +796,25 @@ None.
 - 2026-12-05: M2 best guess: Controllers & Permissions groups entries by ID and key. The sort key puts the entries of
   one program next to each other, each name carries its role, and the detail names the other role's entry and says
   Revoke removes this one only. A version entry has no key and groups with nothing. (run best guess)
+- 2026-12-05: M3 best guess: the descriptor spells the interpreter entry as `{"kind": "interpreter", "path": "...",
+  "command": "...", "suggested-path": "...", "flags": [...]}`. The decisions named no spelling. A command is one bare
+  name of at most 64 letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit. At most 32 flags. (run
+  best guess)
+- 2026-12-05: M3 best guess: a binding save that fails after the prompt said it would be kept starts nothing, as a
+  failed trust save does. The check said only that a pick made while the store cannot be read applies to one run. (run
+  best guess)
+- 2026-12-05: M3 best guess: a layout request that names an interpreter is refused by name, and a saved layout that
+  holds one reads as a damaged declaration. The check said only that it is refused. (run best guess)
+- 2026-12-05: M3 best guess: skip names compare through the always-folding comparison at parse, not through the
+  volume's own comparison, since a descriptor has no volume. A name that a case-insensitive volume would equate with a
+  listed folder is refused on every volume. The walk compares as each volume does. (run best guess)
+- 2026-12-05: M3 best guess: an older build refuses an interpreter package by naming the unknown entry field
+  `command`, through strict parsing. That meets "refuses by name" the way M1's check did, where an older build named
+  the unknown field `role`. The kind is not named, since an older build checked members before the kind. A test pins
+  the message with the older member set, since no older build runs here. (run best guess)
+- 2026-12-05: M3 best guess: before the spawn uniterm checks that the bound path is a regular file the user can
+  execute, and reads nothing else of the interpreter. A missing interpreter ends the launch with the path and where to
+  change it, and the copy is released. (run best guess)
 
 ## References
 

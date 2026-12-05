@@ -24,6 +24,11 @@ public struct ExecDeclaration: Sendable, Hashable {
   public let directory: String?
   public let environmentKeys: [String]
 
+  /// Member names that would put an interpreter path in a declaration. A package's interpreter is
+  /// the user's own choice at launch, so a declaration, a layout file, and a program's layout
+  /// request never carry one, and a reader refuses a declaration that names one.
+  public static let interpreterFieldNames = ["interpreter", "interpreter-path"]
+
   public static let maxArguments = 256
   public static let maxArgumentBytes = 4096
   public static let maxEnvironmentKeys = 64

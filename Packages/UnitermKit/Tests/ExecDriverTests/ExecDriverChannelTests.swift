@@ -97,6 +97,34 @@ final class ExecDriverChannelTests: XCTestCase {
 
   private var historyTexts: [String] { center.history.map(\.text) }
 
+  /// Catches a fixed command line that is dropped, reordered, or run after the declaration's
+  /// arguments. A verified script driver starts as the command line the descriptor fixes: the
+  /// interpreter, its flags, and the script, and then only the declaration's arguments. The driver
+  /// says hello only if perl was given its flag and its script before the mode.
+  func testAFixedCommandComesBeforeTheDeclarationsArguments() async throws {
+    let declaration = try ExecDeclaration(
+      package: "/synthetic/package",
+      arguments: Array(ExecTestDriver.arguments("drain", type: SlidesFixture.typeID).dropFirst(2)),
+      directory: nil, environmentKeys: [])
+    let environment = try XCTUnwrap(ExecEnvironment.current())
+    let launch = try ExecLaunch(
+      declaration: declaration, environment: [:], home: environment.home)
+
+    XCTAssertEqual(launch.arguments.first, "drain")
+
+    let channel = ExecDriverChannel(
+      launch: launch, command: [ExecTestDriver.perl, "-w", ExecTestDriver.script],
+      environment: environment, applet: applet, paneIdentity: Self.paneIdentity,
+      dispatcher: dispatcher, authority: { nil },
+      producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
+      onEnd: { [weak self] end in self?.ended.append(end) })
+
+    channels.append(channel)
+    try channel.start()
+
+    await waitUntil("the driver says hello") { channel.isConnected }
+  }
+
   /// Catches a driver whose commands never reach the applet, events that never reach the driver,
   /// or a reply that never comes back. The driver answers the user's Next with a show-slide.
   func testTheDriversStdoutDrivesTheAppletAndItsStdinGetsEvents() async throws {

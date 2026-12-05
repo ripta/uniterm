@@ -316,6 +316,12 @@ struct LayoutRequest: Equatable {
         throw .badArgument("\(path)'s exec is not an object")
       }
 
+      if let named = ExecDeclaration.interpreterFieldNames.first(where: { fields[$0] != nil }) {
+        throw .badArgument(
+          "\(path)'s exec names \(named). A package's interpreter is the user's choice at launch, "
+            + "and a layout request never names one")
+      }
+
       try only(fields, ["argv", "directory", "environment-keys", "package"], at: "\(path)'s exec")
 
       var package: String?

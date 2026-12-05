@@ -116,7 +116,8 @@ public struct PackageManifest: Sendable {
   }
 
   /// The same for a package a pane starts as an exec driver. A controller package is refused by
-  /// name, and so is a package whose entry is not native.
+  /// name. A driver's entry is native or an interpreter's, which the descriptor read already
+  /// enforces.
   public static func checkDriver(descriptor: Data, signature: Data?, counts: Data) throws
     -> PackageManifest
   {

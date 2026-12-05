@@ -16,6 +16,7 @@ import SourceAccess
 public final class ControllersWindowController: NSWindowController {
   enum Row: Equatable {
     case policy(ControllerPolicy)
+    case binding(InterpreterBinding)
     case run(ControllerRun)
   }
 
@@ -26,6 +27,8 @@ public final class ControllersWindowController: NSWindowController {
   private let unreadable = NSTextField(wrappingLabelWithString: "")
   private let revokeButton = NSButton(title: "Revoke", target: nil, action: nil)
   private var observer: ChangeObservers.Token?
+  private var bindingObserver: ChangeObservers.Token?
+  private let changeButton = NSButton(title: "Change Interpreter\u{2026}", target: nil, action: nil)
   private var reading: Task<Void, Never>?
 
   /// A notice a read carried that a later refresh overtook. The store shows a notice once, so the
@@ -61,6 +64,7 @@ public final class ControllersWindowController: NSWindowController {
 
     buildContent()
     observer = scriptHost.changes.add { [weak self] in self?.refresh() }
+    bindingObserver = scriptHost.interpreterBindings.changes.add { [weak self] in self?.refresh() }
     refresh()
   }
 
@@ -87,7 +91,8 @@ public final class ControllersWindowController: NSWindowController {
 
     let heading = NSTextField(
       labelWithString:
-        "Remembered controller and script file approvals, and the runs live now:")
+        "Remembered controller and script file approvals, interpreter bindings, and the runs live now:"
+    )
 
     heading.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
@@ -125,6 +130,11 @@ public final class ControllersWindowController: NSWindowController {
     revokeButton.action = #selector(revokePressed)
     revokeButton.setAccessibilityIdentifier("controllers-revoke")
 
+    changeButton.target = self
+    changeButton.action = #selector(changePressed)
+    changeButton.setAccessibilityIdentifier("controllers-change-interpreter")
+    changeButton.isEnabled = false
+
     let detailScroll = NSScrollView()
     let preferredDetailHeight = detailScroll.heightAnchor.constraint(equalToConstant: 120)
 
@@ -135,7 +145,8 @@ public final class ControllersWindowController: NSWindowController {
     detailScroll.drawsBackground = false
     detail.translatesAutoresizingMaskIntoConstraints = false
 
-    for view in [heading, scrollView, unreadable, detailScroll, notice, revokeButton] {
+    for view in [heading, scrollView, unreadable, detailScroll, notice, changeButton, revokeButton]
+    {
       view.translatesAutoresizingMaskIntoConstraints = false
       contentView.addSubview(view)
     }
@@ -166,7 +177,10 @@ public final class ControllersWindowController: NSWindowController {
       preferredDetailHeight,
 
       notice.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-      notice.trailingAnchor.constraint(equalTo: revokeButton.leadingAnchor, constant: -12),
+      notice.trailingAnchor.constraint(equalTo: changeButton.leadingAnchor, constant: -12),
+
+      changeButton.trailingAnchor.constraint(equalTo: revokeButton.leadingAnchor, constant: -8),
+      changeButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
       notice.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
 
       revokeButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
@@ -181,6 +195,7 @@ public final class ControllersWindowController: NSWindowController {
     reading = Task { @MainActor [weak self] in
       guard let self else { return }
 
+      let bindings = await scriptHost.interpreterBindings.all()
       let state = await scriptHost.rememberedTrust()
 
       guard !Task.isCancelled else {
@@ -189,11 +204,14 @@ public final class ControllersWindowController: NSWindowController {
         return
       }
 
-      let text = [overtakenNotice, state.notice].compactMap { $0 }.joined(separator: " ")
+      let text = [overtakenNotice, state.notice, bindings.notice].compactMap { $0 }.joined(
+        separator: " ")
 
       overtakenNotice = nil
       show(
-        policies: state.policies, notice: text.isEmpty ? nil : text, unreadable: state.unreadable)
+        policies: state.policies, bindings: bindings.bindings,
+        notice: text.isEmpty ? nil : text, unreadable: state.unreadable,
+        unreadableBindings: bindings.unreadable)
     }
   }
 
@@ -205,7 +223,10 @@ public final class ControllersWindowController: NSWindowController {
   /// The selection follows the row the user chose, a policy by its selector and a run by its
   /// connection, since rows come and go and a run's row changes as its powers do. When that row
   /// is gone, nothing is selected, so Revoke never acts on a row the user did not choose.
-  private func show(policies: [ControllerPolicy], notice text: String?, unreadable count: Int) {
+  private func show(
+    policies: [ControllerPolicy], bindings: [InterpreterBinding], notice text: String?,
+    unreadable count: Int, unreadableBindings: Int
+  ) {
     let selected =
       rows.indices.contains(tableView.selectedRow) ? identity(at: tableView.selectedRow) : nil
 
@@ -213,10 +234,14 @@ public final class ControllersWindowController: NSWindowController {
       policies.sorted {
         Self.order($0).lexicographicallyPrecedes(Self.order($1))
       }
-      .map(Row.policy) + scriptHost.allControllerRuns().map(Row.run)
+      .map(Row.policy)
+      + bindings.sorted { Self.order($0).lexicographicallyPrecedes(Self.order($1)) }.map(
+        Row.binding) + scriptHost.allControllerRuns().map(Row.run)
     notice.stringValue = text ?? ""
-    unreadable.stringValue = Self.unreadableText(count)
-    unreadable.isHidden = count == 0
+    unreadable.stringValue = [
+      Self.unreadableText(count), Self.unreadableBindingsText(unreadableBindings),
+    ].filter { !$0.isEmpty }.joined(separator: " ")
+    unreadable.isHidden = unreadable.stringValue.isEmpty
     tableView.reloadData()
 
     if let selected, let index = index(of: selected) {
@@ -239,6 +264,7 @@ public final class ControllersWindowController: NSWindowController {
 
       switch row {
       case .policy(let policy): permissions = policy.scopes
+      case .binding: permissions = []
       case .run(let run): permissions = run.scopes
       }
 
@@ -269,6 +295,7 @@ public final class ControllersWindowController: NSWindowController {
     let shown = rows.contains { row in
       switch row {
       case .policy(let policy): return policy.scopes.contains { $0.isInputFolder }
+      case .binding: return false
       case .run(let run): return run.scopes.contains { $0.isInputFolder }
       }
     }
@@ -291,6 +318,7 @@ public final class ControllersWindowController: NSWindowController {
   /// for one selector are two rows and the selection never moves from one to the other.
   private enum RowIdentity: Equatable {
     case policy(ControllerPolicy, occurrence: Int)
+    case binding(InterpreterBindingKey)
     case run(UInt64)
   }
 
@@ -299,6 +327,7 @@ public final class ControllersWindowController: NSWindowController {
     case .policy(let policy):
       return .policy(policy, occurrence: rows[..<index].filter { $0 == rows[index] }.count)
 
+    case .binding(let binding): return .binding(binding.key)
     case .run(let run): return .run(run.connection)
     }
   }
@@ -311,9 +340,19 @@ public final class ControllersWindowController: NSWindowController {
         return false
       }
 
+    case .binding(let key):
+      return rows.firstIndex {
+        if case .binding(let binding) = $0 { return binding.key == key }
+        return false
+      }
+
     case .policy(let policy, let occurrence):
       return rows.indices.filter { rows[$0] == .policy(policy) }.dropFirst(occurrence).first
     }
+  }
+
+  private static func order(_ binding: InterpreterBinding) -> [String] {
+    [binding.key.packageID, binding.key.command, binding.key.keyFingerprint ?? "", binding.path]
   }
 
   /// The order of the policy rows. Every field takes part, so two approvals for one selector keep
@@ -372,6 +411,16 @@ public final class ControllersWindowController: NSWindowController {
       + "\(count == 1 ? "it" : "them") as written."
   }
 
+  /// The line under the approvals when this build cannot read some interpreter bindings.
+  static func unreadableBindingsText(_ count: Int) -> String {
+    guard count > 0 else { return "" }
+
+    let subject = count == 1 ? "1 interpreter binding" : "\(count) interpreter bindings"
+
+    return "This uniterm cannot read \(subject), so it does not apply here. The file keeps "
+      + "\(count == 1 ? "it" : "them") as written."
+  }
+
   private var selectedRow: Row? {
     let index = tableView.selectedRow
 
@@ -380,6 +429,15 @@ public final class ControllersWindowController: NSWindowController {
 
   private func updateDetail() {
     revokeButton.isEnabled = selectedRow != nil
+
+    if case .binding = selectedRow {
+      changeButton.isEnabled = true
+      revokeButton.title = "Remove Binding"
+    } else {
+      changeButton.isEnabled = false
+      revokeButton.title = "Revoke"
+    }
+
     detail.stringValue =
       selectedRow.map { row in
         var sharing = 1
@@ -401,6 +459,13 @@ public final class ControllersWindowController: NSWindowController {
           row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations,
           siblings: siblings)
       } ?? ""
+  }
+
+  /// A binding's key as the table shows it: the command, and the signing key or none.
+  static func bindingKeyText(_ key: InterpreterBindingKey) -> String {
+    let signer = key.keyFingerprint.map { "key \($0.prefix(16))\u{2026}" } ?? "unsigned"
+
+    return "Command \(LaunchApprovalText.escaped(key.command)), \(signer)"
   }
 
   static func selectorText(_ selector: ControllerSelector) -> String {
@@ -498,6 +563,18 @@ public final class ControllersWindowController: NSWindowController {
         })
         .joined(separator: "\n")
 
+    case .binding(let binding):
+      return [
+        "The interpreter you chose for the driver package \(binding.key.packageID)",
+        "Command: \(LaunchApprovalText.escaped(binding.key.command))",
+        binding.key.keyFingerprint.map { "Signing key: \($0)" } ?? "Unsigned package",
+        "Interpreter: \(LaunchApprovalText.escaped(binding.path))",
+        "It runs only a verified copy of this package's script. Every launch shows this path. It "
+          + "grants no power and survives a new version and a revoked approval.",
+        "Change Interpreter edits this binding alone. Remove Binding asks for a path again at the "
+          + "next launch. Neither touches another package's binding, even one with the same ID.",
+      ].joined(separator: "\n")
+
     case .run(let run):
       let key = run.identity.keyFingerprint.map { "Key fingerprint: \($0)" } ?? "Unsigned"
 
@@ -525,6 +602,59 @@ public final class ControllersWindowController: NSWindowController {
     }
   }
 
+  private func present(_ text: String, title: String) {
+    guard let window else { return }
+
+    let alert = NSAlert()
+
+    alert.alertStyle = .warning
+    alert.messageText = title
+    alert.informativeText = text
+    alert.addButton(withTitle: "OK")
+    alert.beginSheetModal(for: window) { _ in }
+  }
+
+  /// Sets the one binding's path. Every other binding stays as it was. The path must be plain and
+  /// absolute. Returns why it could not, for the user.
+  @discardableResult
+  func changeBinding(_ binding: InterpreterBinding, to path: String) async -> String? {
+    let failure = await scriptHost.interpreterBindings.bind(binding.key, to: path)
+
+    refresh()
+    await settle()
+
+    return failure
+  }
+
+  @objc private func changePressed() {
+    guard case .binding(let binding) = selectedRow, let window else { return }
+
+    let field = NSTextField(string: binding.path)
+
+    field.frame = NSRect(x: 0, y: 0, width: 360, height: 22)
+    field.setAccessibilityIdentifier("controllers-interpreter-path")
+
+    let alert = NSAlert()
+
+    alert.messageText = "Interpreter for \(binding.key.packageID)"
+    alert.informativeText =
+      "The absolute path of \(binding.key.command). It applies to this package alone."
+    alert.accessoryView = field
+    alert.addButton(withTitle: "Change")
+    alert.addButton(withTitle: "Cancel")
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn else { return }
+
+      let path = field.stringValue
+
+      Task { @MainActor [weak self] in
+        if let failure = await self?.changeBinding(binding, to: path) {
+          self?.present(failure, title: "The interpreter was not changed")
+        }
+      }
+    }
+  }
+
   @objc private func revokePressed() {
     guard let row = selectedRow else { return }
 
@@ -547,6 +677,11 @@ public final class ControllersWindowController: NSWindowController {
         alert.informativeText = failure
         alert.addButton(withTitle: "OK")
         alert.beginSheetModal(for: window) { _ in }
+      }
+
+    case .binding(let binding):
+      if let failure = await scriptHost.interpreterBindings.remove(binding.key) {
+        present(failure, title: "The interpreter binding was not removed")
       }
 
     case .run(let run):
@@ -574,6 +709,10 @@ extension ControllersWindowController: NSTableViewDataSource, NSTableViewDelegat
     case (.policy(let policy), "selector"): return Self.selectorText(policy.selector)
     case (.policy(let policy), "scopes"):
       return policy.scopes.sorted().map(\.kindName).joined(separator: ", ")
+    case (.binding(let binding), "controller"):
+      return "\(binding.key.packageID) (interpreter)"
+    case (.binding(let binding), "selector"): return Self.bindingKeyText(binding.key)
+    case (.binding(let binding), "scopes"): return LaunchApprovalText.escaped(binding.path)
     case (.run(let run), "controller"):
       return "\(LaunchApprovalText.escaped(run.name)) (\(run.identity.controllerID))"
     case (.run(let run), "selector"): return "Live run, PID \(run.pid): \(run.approval.displayText)"

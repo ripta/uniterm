@@ -105,6 +105,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   var driverTrustToken: ChangeObservers.Token?
 
+  /// The interpreter the user bound to each script driver package. Without it, a pick applies to
+  /// one run.
+  weak var interpreterBindings: InterpreterBindings?
+
   /// The set of windows this one belongs to. A go-to reaches the other windows through it, and
   /// numbers them in the Window menu's order. A window outside a set sees only itself.
   weak var windowSet: WindowSet?

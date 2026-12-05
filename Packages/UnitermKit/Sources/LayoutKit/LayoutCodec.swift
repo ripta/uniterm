@@ -442,6 +442,10 @@ public enum LayoutCodec {
       let keys = try? (members["environmentKeys"]?.elements() ?? []).map({ $0.text })
     else { return nil }
 
+    guard !ExecDeclaration.interpreterFieldNames.contains(where: { members[$0] != nil }) else {
+      return nil
+    }
+
     let arguments = argv.compactMap { $0 }
     let names = keys.compactMap { $0 }
 

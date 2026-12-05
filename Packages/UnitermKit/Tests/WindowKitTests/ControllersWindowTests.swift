@@ -709,4 +709,67 @@ final class ControllersWindowTests: XCTestCase {
     XCTAssertTrue(window.rows.contains(.policy(controller)), "the controller entry stays")
     XCTAssertFalse(window.rows.contains(.policy(driver)))
   }
+
+  /// Catches a binding row that hides its command or signing key, a change that touches another
+  /// binding of the same ID, a removal that takes a neighbor, and a bad path that is saved. Each
+  /// binding is listed with its own command and key. Changing or removing one leaves the others
+  /// with the same ID as they were.
+  func testEachInterpreterBindingShowsItsKeyAndChangesAlone() async throws {
+    let store = try XCTUnwrap(host.controllerSettings?.interpreterBindings)
+    let id = "dev.example.script"
+    let fingerprint = String(repeating: "ab", count: 32)
+    let unsigned = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: nil),
+      path: "/usr/bin/python3")
+    let signed = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: fingerprint),
+      path: "/opt/homebrew/bin/python3")
+    let node = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "node", keyFingerprint: nil),
+      path: "/usr/local/bin/node")
+
+    for binding in [unsigned, signed, node] { try store.bind(binding) }
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads the bindings") { await window.settle() }
+
+    let listed = window.rows.compactMap { row -> InterpreterBinding? in
+      if case .binding(let binding) = row { return binding }
+
+      return nil
+    }
+
+    XCTAssertEqual(Set(listed), [unsigned, signed, node])
+    XCTAssertEqual(
+      ControllersWindowController.bindingKeyText(signed.key),
+      "Command python3, key \(fingerprint.prefix(16))\u{2026}")
+    XCTAssertEqual(
+      ControllersWindowController.bindingKeyText(unsigned.key), "Command python3, unsigned")
+
+    let detail = ControllersWindowController.describe(.binding(signed))
+
+    XCTAssertTrue(detail.contains("Signing key: \(fingerprint)"), detail)
+    XCTAssertTrue(detail.contains("/opt/homebrew/bin/python3"), detail)
+
+    let refused = await window.changeBinding(signed, to: "python3")
+
+    XCTAssertNotNil(refused, "a relative path was saved")
+
+    let failure = await window.changeBinding(signed, to: "/new/python3")
+
+    XCTAssertNil(failure)
+    XCTAssertEqual(
+      Set(
+        store.read().bindings.map { "\($0.key.command)|\($0.key.keyFingerprint ?? "-")|\($0.path)" }
+      ),
+      [
+        "python3|-|/usr/bin/python3", "python3|\(fingerprint)|/new/python3",
+        "node|-|/usr/local/bin/node",
+      ])
+
+    try await bounded("the removal is done") { await window.revoke(.binding(unsigned)) }
+
+    XCTAssertEqual(Set(store.read().bindings.map(\.path)), ["/new/python3", "/usr/local/bin/node"])
+  }
 }

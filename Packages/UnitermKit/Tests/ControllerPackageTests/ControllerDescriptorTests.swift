@@ -436,6 +436,13 @@ final class ControllerDescriptorTests: XCTestCase {
 
     XCTAssertEqual(all.permissions.count, 5)
     XCTAssertEqual(browser.permissions, [.paneControl, .browserNavigation, .browserRead])
+
+    let script = try ControllerDescriptor.parse(
+      try ControllerFixtures.descriptor(ControllerFixtures.driverInterpreter))
+
+    XCTAssertEqual(script.entryKind, .interpreter)
+    XCTAssertEqual(script.interpreter?.flags, ["-B"])
+    XCTAssertEqual(script.skipFolders, ["__pycache__"])
   }
 
   // MARK: Driver packages
@@ -446,10 +453,10 @@ final class ControllerDescriptorTests: XCTestCase {
   private func driverDescriptor(
     extra: String = #", "role": "driver""#, permissions: String = "",
     files: String = #""bin/entry": "sha256:\#(digest)""#, entry: String = "bin/entry",
-    kind: String = "native"
+    kind: String = "native", entryExtra: String = ""
   ) -> Data {
     Data(
-      #"{"format": 0, "id": "dev.uniterm.fixture.driver", "name": "Driver", "entry": {"kind": "\#(kind)", "path": "\#(entry)"}, "files": {\#(files)}, "permissions": [\#(permissions)]\#(extra)}"#
+      #"{"format": 0, "id": "dev.uniterm.fixture.driver", "name": "Driver", "entry": {"kind": "\#(kind)", "path": "\#(entry)"\#(entryExtra)}, "files": {\#(files)}, "permissions": [\#(permissions)]\#(extra)}"#
         .utf8)
   }
 
@@ -561,6 +568,148 @@ final class ControllerDescriptorTests: XCTestCase {
 
     for path in [".hidden", "a/.b", "-a", "a/-b", "", "a//b", "../a"] {
       XCTAssertThrowsError(try ControllerDescriptor.checkPath(path), path)
+    }
+  }
+
+  // MARK: Interpreter entries
+
+  private func interpreterDescriptor(
+    entryExtra: String = #", "command": "python3""#, extra: String = #", "role": "driver""#,
+    kind: String = "interpreter"
+  ) -> Data {
+    driverDescriptor(
+      extra: extra, files: #""main.py": "sha256:\#(Self.digest)""#, entry: "main.py", kind: kind,
+      entryExtra: entryExtra)
+  }
+
+  /// Catches an interpreter entry that drops its command, its suggestion, or its flags, which the
+  /// launch then could not show the user or run.
+  func testAnInterpreterEntryCarriesItsCommandSuggestionAndFlags() throws {
+    let descriptor = try ControllerDescriptor.parse(
+      interpreterDescriptor(
+        entryExtra: #", "command": "python3", "suggested-path": "/opt/x/python3", "flags": ["-B"]"#
+      ))
+
+    XCTAssertEqual(descriptor.entryKind, .interpreter)
+    XCTAssertEqual(descriptor.entryPath, "main.py")
+    XCTAssertEqual(
+      descriptor.interpreter,
+      InterpreterEntry(
+        command: "python3", suggestedPath: "/opt/x/python3", flags: ["-B"]))
+
+    let bare = try ControllerDescriptor.parse(interpreterDescriptor())
+
+    XCTAssertEqual(
+      bare.interpreter, InterpreterEntry(command: "python3", suggestedPath: nil, flags: []))
+    XCTAssertNil(try ControllerDescriptor.parse(driverDescriptor()).interpreter)
+  }
+
+  /// Catches a command that could name a path, an option, or a hidden file, which would let a
+  /// descriptor pick the interpreter the user is meant to bind. Also catches a suggestion that is
+  /// not a plain absolute path.
+  func testAnInterpreterCommandIsOneBareNameAndTheSuggestionIsPlainAndAbsolute() throws {
+    for command in ["/usr/bin/python3", "../python3", "-c", ".python", "py thon", "", "a/b"] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          interpreterDescriptor(entryExtra: #", "command": "\#(command)""#)), command)
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        interpreterDescriptor(entryExtra: #", "command": "\#(String(repeating: "a", count: 65))""#))
+    )
+
+    for path in ["python3", "/usr/../bin/python3", "/", "/usr//bin"] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          interpreterDescriptor(
+            entryExtra: #", "command": "python3", "suggested-path": "\#(path)""#)), path)
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(interpreterDescriptor(entryExtra: "")))
+  }
+
+  /// Catches flags that are not a short list of plain strings.
+  func testInterpreterFlagsAreBounded() throws {
+    let many = (0...InterpreterEntry.maxFlags).map { "\"-f\($0)\"" }.joined(separator: ",")
+
+    for flags in [many, #""-a\u0000b""#, #"1"#] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          interpreterDescriptor(entryExtra: #", "command": "python3", "flags": [\#(flags)]"#)),
+        flags)
+    }
+  }
+
+  /// Catches an interpreter entry on a controller, which would let `uniterm run` start a script
+  /// with an interpreter it never bound, and the interpreter-only fields on the other kinds.
+  func testOnlyADriverTakesAnInterpreterEntryAndOtherKindsRefuseItsFields() throws {
+    XCTAssertThrowsError(try ControllerDescriptor.parse(interpreterDescriptor(extra: ""))) {
+      XCTAssertTrue("\($0)".contains("an interpreter entry is a driver's"), "\($0)")
+    }
+
+    for field in [#", "command": "python3""#, #", "flags": ["-B"]"#, #", "suggested-path": "/x""#] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(driverDescriptor(entryExtra: field)), field
+      ) { XCTAssertTrue("\($0)".contains("unknown field"), "\($0)") }
+    }
+
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(interpreterDescriptor(entryExtra: #", "flags": []"#)))
+  }
+
+  /// Catches an entry kind this build does not know being refused for a field that comes with it
+  /// instead of by its own name. It proves the new parser's order only.
+  func testAnUnknownEntryKindIsRefusedByItsOwnNameBeforeItsFields() throws {
+    XCTAssertThrowsError(
+      try ControllerDescriptor.parse(
+        interpreterDescriptor(entryExtra: #", "command": "x", "novelty": 1"#, kind: "bytecode"))
+    ) { error in
+      XCTAssertTrue("\(error)".contains(#"entry kind "bytecode""#), "\(error)")
+    }
+  }
+
+  /// Catches an interpreter entry that a build without the kind would read. That build reads an
+  /// entry with the members `kind` and `path` only, so it refuses the package by naming the unknown
+  /// field `command`, which is how M1's role field was refused. It runs the strict reader with that
+  /// member set, since no older build runs here.
+  func testABuildWithoutTheInterpreterKindRefusesTheEntryByNamingTheCommandField() throws {
+    let document = try StrictJSONReader.parse(
+      interpreterDescriptor(entryExtra: #", "command": "python3""#), maxBytes: 64 * 1024)
+    let fields = try document.members(
+      of: "the descriptor", required: ["format", "id", "name", "entry", "files", "permissions"],
+      optional: ["role", "environment", "skip", "read-start-folder"])
+
+    XCTAssertThrowsError(
+      try fields["entry"]!.members(of: "entry", required: ["kind", "path"])
+    ) { error in
+      XCTAssertTrue("\(error)".contains(#"unknown field "command""#), "\(error)")
+    }
+  }
+
+  /// Catches skip names compared by raw bytes. APFS tells names apart by neither case nor Unicode
+  /// form, so two spellings of one name are one name. A listed file under a differently spelled
+  /// skipped folder is a file the walk would skip.
+  func testSkipNamesCompareAsTheVolumeDoes() throws {
+    let composed = "caf\u{E9}"
+    let decomposed = "cafe\u{301}"
+
+    for names in [#"["Vendor", "vendor"]"#, #"["\#(composed)", "\#(decomposed)"]"#] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          driverDescriptor(extra: #", "role": "driver", "skip": \#(names)"#)), names)
+    }
+
+    for (skip, listed) in [("vendor", "Vendor/x"), ("VENDOR", "a/vendor/x")] {
+      XCTAssertThrowsError(
+        try ControllerDescriptor.parse(
+          driverDescriptor(
+            extra: #", "role": "driver", "skip": ["\#(skip)"]"#,
+            files: #""bin/entry": "sha256:\#(Self.digest)", "\#(listed)": "sha256:\#(Self.digest)""#
+          )),
+        listed
+      ) { XCTAssertTrue("\($0)".contains("which the descriptor skips"), "\($0)") }
     }
   }
 }

@@ -76,6 +76,11 @@ public final class PendingRequestsWindowController: NSWindowController {
   private let replaceOlderCheckbox = NSButton(
     checkboxWithTitle: "Replace the older versions listed above", target: nil, action: nil)
   private var replaceOlderReview: UInt64?
+
+  /// Where the user types a script driver's interpreter, on the launch row of a package with none
+  /// bound. The text belongs to one request, so a refresh that rebuilds the rows keeps it.
+  private let interpreterField = NSTextField(string: "")
+  private var interpreterDraft: (request: UInt64, text: String)?
   private let sessionButton = NSButton(title: "Allow for This Run", target: nil, action: nil)
   private let askAgainButton = NSButton(title: "Ask Again", target: nil, action: nil)
   private var rows: [Row] = []
@@ -200,7 +205,14 @@ public final class PendingRequestsWindowController: NSWindowController {
     buttons.heightAnchor.constraint(greaterThanOrEqualToConstant: denyButton.fittingSize.height)
       .isActive = true
 
-    let footer = NSStackView(views: [replaceOlderCheckbox, buttons])
+    interpreterField.placeholderString = "Absolute path of the interpreter"
+    interpreterField.setAccessibilityIdentifier("pending-requests-interpreter-path")
+    interpreterField.setAccessibilityLabel("Interpreter path")
+    interpreterField.delegate = self
+    interpreterField.translatesAutoresizingMaskIntoConstraints = false
+    interpreterField.widthAnchor.constraint(greaterThanOrEqualToConstant: 360).isActive = true
+
+    let footer = NSStackView(views: [replaceOlderCheckbox, interpreterField, buttons])
 
     footer.orientation = .vertical
     footer.alignment = .leading
@@ -295,6 +307,8 @@ public final class PendingRequestsWindowController: NSWindowController {
 
     replaceOlderCheckbox.isHidden = true
 
+    var asksForInterpreter = false
+
     allowOnceButton.title = "Allow Once"
     sessionButton.title = "Allow for This Run"
     denyButton.title = "Deny"
@@ -313,6 +327,24 @@ public final class PendingRequestsWindowController: NSWindowController {
           [allowOnceButton]
           + (review.offers.contains(.version) ? [trustVersionButton] : [])
           + (review.offers.contains(.identity) ? [trustIdentityButton] : []) + [denyButton]
+
+        if let interpreter = review.interpreter, interpreter.needsPick {
+          if interpreterDraft?.request != request.id {
+            interpreterDraft = (request.id, interpreter.suggested ?? "")
+          }
+
+          if interpreterField.stringValue != interpreterDraft?.text {
+            interpreterField.stringValue = interpreterDraft?.text ?? ""
+          }
+
+          asksForInterpreter = true
+
+          let usable = InterpreterEntry.isPath(interpreterField.stringValue)
+
+          for button in [allowOnceButton, trustVersionButton, trustIdentityButton] {
+            button.isEnabled = usable
+          }
+        }
       } else {
         shown = [allowOnceButton, allowInPaneButton, denyButton]
       }
@@ -364,6 +396,12 @@ public final class PendingRequestsWindowController: NSWindowController {
 
     for button in shown {
       button.isHidden = false
+    }
+
+    // A field that keeps the keyboard focus loses it when it is hidden and shown again, so a
+    // keystroke that refreshes the buttons must not touch it.
+    if interpreterField.isHidden == asksForInterpreter {
+      interpreterField.isHidden = !asksForInterpreter
     }
 
     if let row {
@@ -420,9 +458,19 @@ public final class PendingRequestsWindowController: NSWindowController {
     return "\(controller.window?.title ?? "Window"): \(applet.title)"
   }
 
+  /// The path the user typed for the selected launch, when it asks for one.
+  private func typedInterpreter(for request: ExecLaunchAuthority.Request) -> String? {
+    guard request.review?.interpreter?.needsPick == true,
+      interpreterDraft?.request == request.id
+    else { return nil }
+
+    return interpreterDraft?.text
+  }
+
   @objc private func allowOncePressed() {
     switch selectedRow {
-    case .launch(let request): launches.decide(request.id, .allowOnce)
+    case .launch(let request):
+      launches.decide(request.id, .allowOnce, interpreter: typedInterpreter(for: request))
     case .question(let question): permissions.decide(question.id, .allowOnce)
     case .review(let review): answer(review, .allowOnce)
     case .undeclaredReview(let review): answer(review, .askEachUse)
@@ -447,7 +495,8 @@ public final class PendingRequestsWindowController: NSWindowController {
 
   @objc private func trustVersionPressed() {
     if case .launch(let request) = selectedRow {
-      return launches.decide(request.id, .trustVersion)
+      return launches.decide(
+        request.id, .trustVersion, interpreter: typedInterpreter(for: request))
     }
 
     guard case .review(let review) = selectedRow,
@@ -461,7 +510,8 @@ public final class PendingRequestsWindowController: NSWindowController {
 
   @objc private func trustIdentityPressed() {
     if case .launch(let request) = selectedRow {
-      return launches.decide(request.id, .trustIdentity)
+      return launches.decide(
+        request.id, .trustIdentity, interpreter: typedInterpreter(for: request))
     }
 
     guard case .review(let review) = selectedRow,
@@ -579,6 +629,17 @@ public final class PendingRequestsWindowController: NSWindowController {
     case .launchGrant(let grant): launches.revokeGrant(grant.id)
     default: break
     }
+  }
+}
+
+extension PendingRequestsWindowController: NSTextFieldDelegate {
+  public func controlTextDidChange(_ notification: Notification) {
+    guard (notification.object as? NSTextField) === interpreterField,
+      case .launch(let request) = selectedRow
+    else { return }
+
+    interpreterDraft = (request.id, interpreterField.stringValue)
+    updateButtons()
   }
 }
 

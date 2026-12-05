@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import ControllerPackage
 import ControllerTrust
+import Darwin
 import ExecDriver
 import Foundation
 import PaneModel
@@ -37,6 +38,7 @@ final class ExecPackageRun: @unchecked Sendable {
 
   private let lock = NSLock()
   private var released = false
+  private var interpreter: String?
 
   /// Where each folder the package lists leads, once resolved off the main thread. A remembered
   /// approval names these real places, since a request is compared by where its folders lead.
@@ -49,6 +51,58 @@ final class ExecPackageRun: @unchecked Sendable {
 
   deinit {
     release()
+  }
+
+  /// The interpreter path the launch prompt showed, as the user typed or bound it. The spawn uses
+  /// exactly this path, never one read from the store again, and never a resolved one: a virtual
+  /// environment's interpreter is a link that finds its own settings by where it sits.
+  var interpreterPath: String? {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+
+      return interpreter
+    }
+    set {
+      lock.lock()
+      interpreter = newValue
+      lock.unlock()
+    }
+  }
+
+  /// The argv the app spawns before the declaration's arguments.
+  var command: [String]? {
+    package.command(interpreter: interpreterPath)
+  }
+
+  /// Why the bound interpreter cannot run, or nil. It reads the disk, so it is not for the main
+  /// thread. The path is checked as the user gave it: it must lead to a regular file that this user
+  /// can execute. uniterm looks at nothing else of it.
+  func interpreterProblem() -> String? {
+    guard package.descriptor.interpreter != nil else { return nil }
+
+    guard let path = interpreterPath else {
+      return "The driver cannot run: no interpreter was chosen for it."
+    }
+
+    var info = stat()
+
+    guard stat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, access(path, X_OK) == 0
+    else {
+      return "The interpreter \(path) is not there or cannot run. Change it in Controllers & "
+        + "Permissions. Nothing ran."
+    }
+
+    return nil
+  }
+
+  /// What picks this package's interpreter binding, or nil for a native entry.
+  var bindingKey: InterpreterBindingKey? {
+    guard let entry = package.descriptor.interpreter else { return nil }
+
+    return InterpreterBindingKey(
+      packageID: package.descriptor.id, command: entry.command,
+      keyFingerprint: package.controller.signature?.keyFingerprint)
   }
 
   var isReleased: Bool {
@@ -346,6 +400,7 @@ extension MainWindowController {
       let declared = run.declaredPowers
       let lookup =
         await self?.driverTrust?.lookUp(declared: declared, for: run.trustIdentity) ?? .none
+      let interpreter = await self?.interpreterReview(for: run)
 
       guard let self, let attachment, execAttachments[pane] === attachment,
         case .waitingForApproval = attachment.state, attachment.pendingPackage === run
@@ -364,12 +419,12 @@ extension MainWindowController {
         keyFingerprint: identity.keyFingerprint, source: run.package.source,
         entry: descriptor.entryPath, powers: declared.sorted().map(\.displayText),
         startFolder: run.startFolder, held: lookup.held.sorted().map(\.displayText),
-        offers: lookup.offers, trustNotice: lookup.notice)
+        offers: lookup.offers, trustNotice: lookup.notice, interpreter: interpreter)
 
       let requested = launchAuthority.request(
         launch, in: target, paneTitle: paneArea.applet(for: pane)?.title ?? "Pane",
         review: review
-      ) { [weak self, weak attachment] decision in
+      ) { [weak self, weak attachment] decision, picked in
         guard let self, let attachment, execAttachments[pane] === attachment,
           case .waitingForApproval = attachment.state
         else {
@@ -380,14 +435,21 @@ extension MainWindowController {
           return
         }
 
+        run.interpreterPath = picked ?? interpreter?.bound
+
         switch decision {
         case .allowOnce, .allowInPane:
-          begin()
+          keep(pick: picked, review: interpreter, run: run, attachment: attachment, in: pane) {
+            begin()
+          }
 
         case .trustVersion, .trustIdentity:
-          remember(
-            decision == .trustVersion ? .version : .identity, run: run, attachment: attachment,
-            in: pane, begin: begin)
+          keep(pick: picked, review: interpreter, run: run, attachment: attachment, in: pane) {
+            [weak self] in
+            self?.remember(
+              decision == .trustVersion ? .version : .identity, run: run, attachment: attachment,
+              in: pane, begin: begin)
+          }
 
         case .deny:
           attachment.discardPendingPackage()
@@ -402,6 +464,65 @@ extension MainWindowController {
           "Too many launches wait for approval. Answer some, then try again.")
         refreshExecStatus(of: pane)
       }
+    }
+  }
+
+  /// What the launch prompt shows of a script driver's interpreter: the command line the
+  /// descriptor fixes, and the path the user bound, if any. Nil for a native entry.
+  private func interpreterReview(for run: ExecPackageRun) async -> InterpreterReview? {
+    guard let entry = run.package.descriptor.interpreter, let key = run.bindingKey else {
+      return nil
+    }
+
+    let lookup =
+      await interpreterBindings?.lookUp(key)
+      ?? InterpreterBindingLookup(
+        bound: nil, keeps: false, notice: "This window keeps no interpreter bindings.")
+
+    return InterpreterReview(
+      command: entry.command, flags: entry.flags, bound: lookup.bound,
+      suggested: entry.suggestedPath, keeps: lookup.keeps, notice: lookup.notice)
+  }
+
+  /// Saves the interpreter the user picked, when the store can keep it, then goes on. A store that
+  /// cannot keep it was named in the prompt, and the pick applies to this run. A save that fails
+  /// after the prompt said it would be kept starts nothing and says why. A binding grants no
+  /// power, so a failed save never leaves a half-made approval.
+  private func keep(
+    pick: String?, review: InterpreterReview?, run: ExecPackageRun, attachment: ExecAttachment,
+    in pane: NodeID, then proceed: @escaping @MainActor () -> Void
+  ) {
+    guard let pick, review?.keeps == true, let key = run.bindingKey else { return proceed() }
+
+    Task { @MainActor [weak self, weak attachment] in
+      let failure: String?
+
+      if let bindings = self?.interpreterBindings {
+        failure = await bindings.bind(key, to: pick)
+      } else {
+        failure = "uniterm cannot save the interpreter now."
+      }
+
+      guard let self, let attachment, execAttachments[pane] === attachment,
+        case .waitingForApproval = attachment.state, attachment.pendingPackage === run
+      else {
+        if let attachment, attachment.pendingPackage === run {
+          attachment.discardPendingPackage()
+        } else {
+          run.release()
+        }
+
+        return
+      }
+
+      if let failure {
+        attachment.discardPendingPackage()
+        attachment.state = .idle("Not started. \(failure) Choose Run to ask again.")
+        refreshExecStatus(of: pane)
+        return
+      }
+
+      proceed()
     }
   }
 

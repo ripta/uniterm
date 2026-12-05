@@ -14,21 +14,43 @@ public struct VerifiedDriverPackage: Sendable {
 
   public var descriptor: ControllerDescriptor { controller.descriptor }
 
-  /// The hash of the entry's code directory, as it was when the entry was admitted.
-  let entryHash: Data
+  /// The hash of a native entry's code directory, as it was when the entry was admitted. An
+  /// interpreter entry has none, since its script carries no code signature.
+  let entryHash: Data?
 
-  /// The entry's path inside the snapshot, which is what the app spawns.
+  /// The entry's path inside the snapshot. For a native entry the app spawns it. For an
+  /// interpreter entry it is the script, which the interpreter runs.
   public var entryPath: String { snapshot.entryURL.path }
 
-  /// True when the entry in the copy still has a valid signature and the code directory hash it
-  /// had when it was admitted. It reads the whole entry, so it is not for the main thread.
-  public func entryIsUnchanged() -> Bool {
-    CodeIdentity.ofFile(at: snapshot.entryURL)?.codeDirectoryHash == entryHash
+  /// The argv the app spawns, before the declaration's arguments. A native entry is the copy's
+  /// entry. An interpreter entry is the interpreter the user bound, the flags the descriptor fixes,
+  /// and the copy's script. Nil when an interpreter entry has no bound path.
+  public func command(interpreter: String?) -> [String]? {
+    guard let entry = descriptor.interpreter else { return [entryPath] }
+
+    guard let interpreter else { return nil }
+
+    return [interpreter] + entry.flags + [entryPath]
+  }
+
+  /// True when the copy is still what was verified. A native entry keeps a valid signature and the
+  /// code directory hash it had when it was admitted. An interpreter entry's copy still holds every
+  /// listed file, each with its listed digest, since the interpreter loads any of them. It reads
+  /// whole files, so it is not for the main thread.
+  public func copyIsUnchanged() -> Bool {
+    guard descriptor.entryKind == .native else {
+      return
+        (try? ControllerSnapshot.load(
+          at: snapshot.directory.path, version: descriptor.versionDigest)) != nil
+    }
+
+    return CodeIdentity.ofFile(at: snapshot.entryURL)?.codeDirectoryHash == entryHash
   }
 }
 
 /// Reads a package for an exec driver, the way the app reads a package it receives for a
-/// controller: copy it, check the copy, and admit the native entry's code signature. A package that
+/// controller: copy it, check the copy, and admit a native entry's code signature. An interpreter
+/// entry has no signature to admit, and the interpreter is never inspected. A package that
 /// fails any step leaves no run folder behind.
 public enum DriverPackageVerifier {
   /// Reads the package at `path` into a snapshot under `runsRoot`. It reads the disk and hashes
@@ -66,6 +88,11 @@ public enum DriverPackageVerifier {
       writer.abort()
 
       throw error
+    }
+
+    guard manifest.controller.descriptor.entryKind == .native else {
+      return VerifiedDriverPackage(
+        controller: manifest.controller, snapshot: snapshot, source: source, entryHash: nil)
     }
 
     guard let identity = CodeIdentity.ofFile(at: snapshot.entryURL) else {

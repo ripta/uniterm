@@ -290,7 +290,7 @@ extension MainWindowController {
     let target = ExecLaunchAuthority.Target(window: scriptWindowID, pane: pane)
     let requested = launchAuthority.request(
       launch, in: target, paneTitle: paneArea.applet(for: pane)?.title ?? "Pane"
-    ) { [weak self, weak attachment] decision in
+    ) { [weak self, weak attachment] decision, _ in
       guard let self, let attachment, execAttachments[pane] === attachment,
         case .waitingForApproval = attachment.state
       else { return }
@@ -354,7 +354,8 @@ extension MainWindowController {
     refreshExecStatus(of: pane)
 
     Task { @MainActor [weak self, weak attachment] in
-      let unchanged = await Task.detached { pending.package.entryIsUnchanged() }.value
+      let unchanged = await Task.detached { pending.package.copyIsUnchanged() }.value
+      let interpreterFailure = await Task.detached { pending.interpreterProblem() }.value
 
       guard let self, let attachment, execAttachments[pane] === attachment,
         case .verifying = attachment.state, attachment.pendingPackage === pending
@@ -369,6 +370,13 @@ extension MainWindowController {
         attachment.state = .ended(
           "The driver's entry changed after you were asked, so it did not run. Choose Run to "
             + "verify the package again.")
+        refreshExecStatus(of: pane)
+        return
+      }
+
+      if let interpreterFailure {
+        attachment.discardPendingPackage()
+        attachment.state = .ended(interpreterFailure)
         refreshExecStatus(of: pane)
         return
       }
@@ -390,6 +398,13 @@ extension MainWindowController {
     if attachment.declaration.package != nil, attachment.pendingPackage?.isReleased != false {
       attachment.discardPendingPackage()
       attachment.state = .ended("The driver cannot run: its package was not verified.")
+      refreshExecStatus(of: pane)
+      return
+    }
+
+    if attachment.declaration.package != nil, attachment.pendingPackage?.command == nil {
+      attachment.discardPendingPackage()
+      attachment.state = .ended("The driver cannot run: no interpreter was chosen for it.")
       refreshExecStatus(of: pane)
       return
     }
@@ -448,7 +463,7 @@ extension MainWindowController {
     let center = statusCenter
 
     let channel = ExecDriverChannel(
-      launch: launch, entry: packageRun?.package.entryPath,
+      launch: launch, command: packageRun.flatMap { $0.command },
       transportEnded: { packageRun?.release() }, environment: environment, applet: applet,
       paneIdentity: placeIdentities.pane(pane, in: scriptWindowID), places: places,
       dispatcher: dispatcher,

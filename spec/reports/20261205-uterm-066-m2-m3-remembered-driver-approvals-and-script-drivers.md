@@ -9,7 +9,7 @@ The user approved the work-queue plan on 2026-12-05. The run is `next 3`, which 
 | Row | Milestone | Status |
 | --- | --- | --- |
 | UTERM-066 M2-M3 | M2 Remembered approvals for a verified driver | DONE |
-| UTERM-066 M2-M3 | M3 Verified script drivers | QUEUED |
+| UTERM-066 M2-M3 | M3 Verified script drivers | DONE |
 | UTERM-066 M2-M3 | Row review | QUEUED |
 | UTERM-075 M1-M2 | M1 The budget, with input | QUEUED |
 | UTERM-075 M1-M2 | M2 Opening, selecting, and forms | QUEUED |
@@ -20,6 +20,17 @@ The user approved the work-queue plan on 2026-12-05. The run is `next 3`, which 
 | Run | Final review and full suites | QUEUED |
 
 The run started on branch `agent/petunia`, at the commit "8< --- snip ---". Specs and code live in the same repository, so each specs edit rides its milestone's commit.
+
+### Rebase onto upstream main
+
+The user asked mid-run to rebase the branch whenever safe. The rebase ran after the commit "Remember a verified driver's approvals by version or identity", with a clean tree and no agent running. The run's base commits moved to the rebased "8< --- snip ---" before that commit.
+
+- 93 of the branch's commits had not landed upstream, and were replayed.
+- Git's recorded resolutions settled three conflicts. Each was checked by hand: two in `PaneAreaView.swift` keep upstream's code beside the branch change, and one in `spec/bugs/index.md` keeps upstream's "fixed" row.
+- The history-cursor bug was fixed upstream by a different change. The branch's own fix, "Keep the message history's row cursor across a rebuild", was dropped, along with its triage and design-call text for that bug. The other five bugs in "Record the design calls for six bugs, and mark the controller bound bug proposed" kept their edits.
+- "Confirm the message history cursor bug and name its open decision" and the branch's "Log the presenter's slide pane missing the keyboard on CI" were dropped as already upstream.
+- "Log the inspector handoff cleanup failure on CI" kept only its TextAside sighting. Its inspector entry duplicated upstream's.
+- The rebase brings in upstream's "Record the adapter digest and WebKit record for the cleanup tracing", which fixes the stale-digest package failure.
 
 The run is serial, in the main checkout. The rows share `MainWindowController+Exec.swift`, `ScriptProtocol.swift`, `uniterm_janet.c`, `ControllerDescriptor.swift`, and `docs/scripting.md`.
 
@@ -116,7 +127,62 @@ The Makefile has no `test-cost` target. The full package suite ran about 13 minu
 
 ## M3: Verified script drivers
 
-Queued.
+Commit: "Run a verified script driver under the interpreter the user binds".
+
+The implementer started from a lookahead plan written while M2 was in review. It checked the plan against M2's commit before writing.
+
+### What was built
+
+- A driver package's entry may be an interpreter entry: a bare `command`, an optional `suggested-path`, and `flags`. The descriptor fixes the whole command line: the user's interpreter, the flags, the verified copy of the script, then the declaration's arguments.
+- The first launch asks for the interpreter's absolute path, pre-filled with the suggestion. The pick is kept in `interpreters.json` beside `policy.json`, keyed by package ID, command, and signing key. That store keeps what it cannot read, and is never written over when unreadable. A pick made then applies to that run only, and the prompt says so.
+- Controllers & Permissions shows each binding's command and key, and changes one binding alone.
+- A layout request or a saved declaration that names an interpreter path is refused. The launch decision drops a path for a package that is already bound.
+- Before the spawn, the copy is checked against its digests again, and the bound path must be an executable regular file.
+- Skip names compare as APFS compares names, in the signer, the reader, and the copy.
+- The review names what stays unverified: the interpreter and its install, its startup files, imports from outside the package, and settings such as `HOME`.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean, after the last edit |
+| full `make test-package`, round 1 | 5307 tests, 0 failures, before the last pending-requests edit |
+| full `make test-package`, round 2, first run | 5308 tests, 1 failure: a Controllers window race the change widened. Fixed |
+| full `make test-package`, round 2, second run | 5308 tests, 1 failure: the inspector flake, not this change |
+| `make test-package-select` InspectorContractTests and ControllersWindowTests | 31 tests pass |
+| `make test-app-select` ExecPaneUITests, PendingRequestsUITests, ControllerConsentUITests, in order | 20 tests, 0 failures |
+| `proposals.py check` | only the row-finish findings, done after the row review |
+
+No full `make test-package` finished with exit 0 on the final tree. The second run stopped after the inspector flake, so the two LogStoreTests after it did not run. Scope: the approved list, with nothing widened.
+
+ExecScriptDriverTests covers:
+
+- the system perl, a re-executing C launcher, a locally built copy of it, and a pyenv-style shim, each keeping a remembered approval across the re-launch
+- a venv Python and the machine's Homebrew Python, with a vendored `__init__.py` and `_internal.py`, a skipped `__pycache__`, and an unpackaged import that runs with no warning
+
+### Best guesses (in the proposal's Decision Log)
+
+1. The interpreter entry is spelled `command`, `suggested-path`, and `flags`. A command is one bare name of at most 64 characters, with at most 32 flags.
+2. A binding save that fails after the prompt said it would be kept starts nothing, and says why.
+3. A layout request that names `interpreter` or `interpreter-path` is refused by name. A saved declaration that names one reads as damaged.
+4. Skip names fold at parse, which refuses a superset of what any volume equates. The walk compares per volume.
+5. An older build refuses an interpreter package by naming the unknown field `command`, as it refused M1's driver package by naming `role`. That meets "refuses ... by name" through strict parsing. A test runs the old member set and checks the message.
+6. The bound path must be an executable regular file before the spawn.
+
+### Review findings
+
+- The old-build check argued from the new parser's order: CONFIRMED, fixed. The coordinator ruled the field-named refusal meets the check, as in M1 (best guess 5). The Decision Log, the As built, and a new test now state the real old-build message.
+- Comment lines past 100 columns: fixed.
+- adr-impact: no conflict. ADR-14 C2's conditions are each met. The docs overstated the hook-key refusal, which applies only to unlisted keys. Fixed. adr-impact also noted that C2 does not mention a descriptor's suggested path. The proposal's user decision of 2026-11-26 allows the suggestion, and the user still picks the path. No change.
+- The Controllers window race: the change made the refresh read bindings after the policy file, which widened the race that `testARefreshThatOvertakesTheReadWithTheReapprovalNoticeStillShowsIt` guards. The refresh now reads bindings first. The test passed in the next full run. Timing races are not proven gone by a pass.
+
+### Unowned failures
+
+- `InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure` failed with `InvalidTransition` in round 2's second full run. This is its second local sighting today. See "Flake follow-up" below.
+
+### ADR candidates
+
+None. The binding store's keep-unreadable rule is ADR-18. A separate store for bindings is a local, reversible choice.
 
 ## Row review
 
