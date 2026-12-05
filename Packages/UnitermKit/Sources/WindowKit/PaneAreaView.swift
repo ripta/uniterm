@@ -44,6 +44,7 @@ final class PaneAreaView: NSView {
   private var dividerViews: [DividerKey: DividerView] = [:]
   private var palette: ThemePalette = .latte
   private var updateObserver: NSObjectProtocol?
+  private var responderObservation: NSKeyValueObservation?
 
   override var isFlipped: Bool { true }
 
@@ -87,6 +88,8 @@ final class PaneAreaView: NSView {
     if let updateObserver {
       NotificationCenter.default.removeObserver(updateObserver)
     }
+
+    responderObservation?.invalidate()
   }
 
   // MARK: Queries
@@ -331,6 +334,9 @@ final class PaneAreaView: NSView {
 
   /// A click inside a pane's applet moves the first responder without asking this view. The
   /// window reports every event it handles, so the focus mark follows the responder from there.
+  ///
+  /// An applet can also take the keyboard later on its own, as a slide does once its page loads.
+  /// No event follows that move, so the mark also follows each change of the window's responder.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
 
@@ -339,11 +345,18 @@ final class PaneAreaView: NSView {
       self.updateObserver = nil
     }
 
+    responderObservation?.invalidate()
+    responderObservation = nil
+
     guard let window else { return }
 
     updateObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didUpdateNotification, object: window, queue: .main
     ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.followResponder() }
+    }
+
+    responderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.followResponder() }
     }
   }
