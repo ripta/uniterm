@@ -320,10 +320,43 @@ public final class ControllersWindowController: NSWindowController {
   /// their places from one refresh to the next.
   private static func order(_ policy: ControllerPolicy) -> [String] {
     [
-      policy.selector.controllerID, policy.approved, policy.selector.kindName,
+      policy.selector.controllerID, programKey(policy), policy.approved, policy.selector.kindName,
       policy.selector.value, policy.selector.artifact.rawValue, policy.name,
       policy.versionOf ?? "", policy.scopes.sorted().map(\.kindName).joined(separator: ","),
     ]
+  }
+
+  /// What makes two entries one program shown in two roles: a key together with an ID. A version
+  /// entry names no key, so it groups with nothing but itself.
+  static func programKey(_ policy: ControllerPolicy) -> String {
+    switch policy.selector {
+    case .identity(_, let key), .driverIdentity(_, let key), .fileIdentity(_, let key): return key
+    case .version, .driverVersion, .fileVersion: return ""
+    }
+  }
+
+  /// The entries of other roles that share the policy's ID and key, so the window can say that
+  /// revoking one leaves the others.
+  static func siblings(of policy: ControllerPolicy, in rows: [Row]) -> [ControllerPolicy] {
+    let key = programKey(policy)
+
+    guard !key.isEmpty else { return [] }
+
+    return rows.compactMap { row in
+      guard case .policy(let other) = row, other.selector.artifact != policy.selector.artifact,
+        other.selector.controllerID == policy.selector.controllerID, programKey(other) == key
+      else { return nil }
+
+      return other
+    }
+  }
+
+  static func roleName(_ artifact: ControllerArtifact) -> String {
+    switch artifact {
+    case .package: return "controller"
+    case .driver: return "driver"
+    case .file: return "script file"
+    }
   }
 
   /// The line under the approvals when this build cannot read some. It says what the count means
@@ -360,8 +393,13 @@ public final class ControllersWindowController: NSWindowController {
             }.count
         }
 
+        var siblings: [ControllerPolicy] = []
+
+        if case .policy(let policy) = row { siblings = Self.siblings(of: policy, in: rows) }
+
         return Self.describe(
-          row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations)
+          row, resolved: resolvedReads, sharing: sharing, protected: protectedLocations,
+          siblings: siblings)
       } ?? ""
   }
 
@@ -371,23 +409,32 @@ public final class ControllersWindowController: NSWindowController {
     case .identity(_, let fingerprint): return "Key \(fingerprint.prefix(16))\u{2026}"
     case .fileVersion(let version): return "File version \(version.prefix(16))\u{2026}"
     case .fileIdentity(_, let fingerprint): return "File key \(fingerprint.prefix(16))\u{2026}"
+    case .driverVersion(_, let version): return "Driver version \(version.prefix(16))\u{2026}"
+    case .driverIdentity(_, let fingerprint):
+      return "Driver key \(fingerprint.prefix(16))\u{2026}"
     }
   }
 
   /// A policy's name with what it names: a controller's ID, a signed file's ID, or "script file"
   /// for an unsigned file, which has no ID.
-  static func subjectText(_ policy: ControllerPolicy) -> String {
+  /// A driver entry always names its role. Another entry names it when a sibling of another role
+  /// shares its ID and key, so the two read as one program in two roles.
+  static func subjectText(_ policy: ControllerPolicy, sibling: Bool = false) -> String {
     let id =
       policy.selector.controllerID.isEmpty ? "script file" : policy.selector.controllerID
 
-    return "\(LaunchApprovalText.escaped(policy.name)) (\(id))"
+    let role =
+      policy.selector.artifact == .driver || sibling
+      ? ", \(roleName(policy.selector.artifact))" : ""
+
+    return "\(LaunchApprovalText.escaped(policy.name)) (\(id)\(role))"
   }
 
   /// `sharing` is how many approvals the window lists for the row's selector. Revoke removes them
   /// all, and the detail says so.
   static func describe(
     _ row: Row, resolved: [String: String] = [:], sharing: Int = 1,
-    protected: ProtectedLocations = .current
+    protected: ProtectedLocations = .current, siblings: [ControllerPolicy] = []
   ) -> String {
     switch row {
     case .policy(let policy):
@@ -408,6 +455,14 @@ public final class ControllersWindowController: NSWindowController {
         selector =
           "Trusted identity of a script file: \(id), every version this key signs\n"
           + "Key fingerprint: \(fingerprint)"
+
+      case .driverVersion(let id, let version):
+        selector = "Trusted version of the driver \(id)\nVersion: \(version)"
+
+      case .driverIdentity(let id, let fingerprint):
+        selector =
+          "Trusted identity of the driver \(id), every version this key signs\n"
+          + "Key fingerprint: \(fingerprint)"
       }
 
       var lines = [selector, "Approved: \(policy.approved)"]
@@ -425,6 +480,12 @@ public final class ControllersWindowController: NSWindowController {
       if sharing > 1 {
         lines.append(
           "\(sharing) approvals in the list name this selector. Revoke removes all \(sharing).")
+      }
+
+      for sibling in siblings {
+        lines.append(
+          "The same program also has a \(roleName(sibling.selector.artifact)) approval with this "
+            + "key. It is a separate entry. Revoke removes this one only.")
       }
 
       lines.append("Powers:")
@@ -509,7 +570,7 @@ extension ControllersWindowController: NSTableViewDataSource, NSTableViewDelegat
 
     switch (rows[row], tableColumn?.identifier.rawValue) {
     case (.policy(let policy), "controller"):
-      return Self.subjectText(policy)
+      return Self.subjectText(policy, sibling: !Self.siblings(of: policy, in: rows).isEmpty)
     case (.policy(let policy), "selector"): return Self.selectorText(policy.selector)
     case (.policy(let policy), "scopes"):
       return policy.scopes.sorted().map(\.kindName).joined(separator: ", ")

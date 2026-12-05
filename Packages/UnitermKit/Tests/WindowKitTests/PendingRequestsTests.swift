@@ -1,6 +1,8 @@
 import AppKit
+import AppletKit
 import DefaultsTestSupport
 import FileRouting
+import PaneModel
 import Preferences
 import ScriptHost
 import ScriptWire
@@ -193,6 +195,57 @@ final class PendingRequestsTests: XCTestCase {
     table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
 
     XCTAssertEqual(try shownButtons(panel), ["Ask Again"])
+  }
+
+  /// Catches a package launch row that offers a trust choice the review does not hold, and one
+  /// that hides a choice it does. Allow Once and Deny always show. Trust This Version and Trust
+  /// This Identity show as the review offers them, and each answers the launch with its choice.
+  func testAPackageLaunchRowShowsOnlyTheTrustChoicesItsReviewOffers() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+    let target = ExecLaunchAuthority.Target(window: 1, pane: NodeID(rawValue: 1))
+    var answers: [ExecLaunchAuthority.Decision] = []
+
+    func review(_ offers: [DriverTrustChoice]) -> DriverPackageReview {
+      DriverPackageReview(
+        name: "Synthetic", id: "dev.example.driver", version: "ab12", keyFingerprint: "cd34",
+        source: "/synthetic/driver", entry: "bin/entry", powers: [], startFolder: nil,
+        offers: offers)
+    }
+
+    let (panel, table) = try makePanel()
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([.version, .identity])
+    ) { answers.append($0) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(
+      try shownButtons(panel), ["Allow Once", "Trust This Version", "Trust This Identity", "Deny"])
+
+    let content = try XCTUnwrap(panel.window?.contentView)
+    let identity = try XCTUnwrap(
+      content.descendants(of: NSButton.self).first { $0.title == "Trust This Identity" })
+
+    identity.performClick(nil)
+
+    XCTAssertEqual(answers, [.trustIdentity])
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([.version])
+    ) { answers.append($0) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow Once", "Trust This Version", "Deny"])
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([])
+    ) { answers.append($0) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow Once", "Deny"])
   }
 
   /// Catches a declaration's row that offers Allow Once, which one declaration is not, or a denial

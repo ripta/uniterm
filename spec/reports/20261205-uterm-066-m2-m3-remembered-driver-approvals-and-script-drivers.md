@@ -1,0 +1,123 @@
+# UTERM-066 M2-M3 remembered driver approvals and script drivers
+
+<!-- session-report owner: work-queue coordinator, 2026-12-05 -->
+
+The user approved the work-queue plan on 2026-12-05. The run is `next 3`, which takes three rows: UTERM-066 M2-M3, UTERM-075 M1-M2, and UTERM-076 M1-M2. Every dependency is met, or met inside the run. UTERM-076 waits on UTERM-075 M1. No row waits on a deploy, and the run has no pins.
+
+## Run state
+
+| Row | Milestone | Status |
+| --- | --- | --- |
+| UTERM-066 M2-M3 | M2 Remembered approvals for a verified driver | DONE |
+| UTERM-066 M2-M3 | M3 Verified script drivers | QUEUED |
+| UTERM-066 M2-M3 | Row review | QUEUED |
+| UTERM-075 M1-M2 | M1 The budget, with input | QUEUED |
+| UTERM-075 M1-M2 | M2 Opening, selecting, and forms | QUEUED |
+| UTERM-075 M1-M2 | Row review | QUEUED |
+| UTERM-076 M1-M2 | M1 The icon | QUEUED |
+| UTERM-076 M1-M2 | M2 The menu | QUEUED |
+| UTERM-076 M1-M2 | Row review | QUEUED |
+| Run | Final review and full suites | QUEUED |
+
+The run started on branch `agent/petunia`, at the commit "8< --- snip ---". Specs and code live in the same repository, so each specs edit rides its milestone's commit.
+
+The run is serial, in the main checkout. The rows share `MainWindowController+Exec.swift`, `ScriptProtocol.swift`, `uniterm_janet.c`, `ControllerDescriptor.swift`, and `docs/scripting.md`.
+
+Later row reports:
+
+- `20261205-uterm-075-m1-m2-budget-for-keyboard-and-screen.md`
+- `20261205-uterm-076-m1-m2-menu-bar-icon-and-menu.md`
+
+The planner ran `make ci-waiting-evidence`. UTERM-060 M5 and UTERM-060 M7 are WAITING. Neither is in this run. `next` skipped UTERM-029 M1-M3, because UTERM-026 has unfinished milestones with no queue row.
+
+## Check scope for the run
+
+There is no suite map. The project's `CLAUDE.md` "Test Scope" is the stated rule. Each milestone runs:
+
+- `make fmt-check` and `make lint`
+- the full `make test-package`, since every milestone reaches the trust store, a wire format, or the policy file
+- `make test-app-select` on the UI classes it adds, changes, or reaches
+
+The full `make test-app` runs at the UTERM-075 row review, since the focus gate is app-wide code. It runs again after the final review, with `make fuzz`.
+
+## Plan best guesses
+
+These are from the approved plan. Each names the document it rests on.
+
+1. UTERM-075 keys a controller outside a terminal by its controller ID, or its file hash when it is unsigned, not by its connection as the status code does today. It rests on "A budget per source".
+2. UTERM-075's limit line bypasses the app-wide refusal fold, so a second source's first refusal is never hidden. It rests on M1's fold bullet.
+3. UTERM-075 keys a driver's own-pane commands by the run's owner ID, not by the pane. It rests on "One focus gate".
+4. UTERM-039 M1 is not started, so its 17-tab test does not exist. UTERM-075 M2 amends UTERM-039's M1 check in place. The current 17-open browser test advances the budget clock.
+5. UTERM-075 M2's amendment of UTERM-062's rate bound rests on the user's own answer of 2026-11-29.
+6. A browser `open` spends one Opening turn and no Keyboard turn, though it moves the keyboard twice.
+7. UTERM-076 dims from the stop state UTERM-043 M1 observes, since UTERM-043 M2's palette rule is not built.
+8. UTERM-076 M1's checks that need the user's hardware or settings split by amendment into a new milestone: the notched display, the "Allow in the Menu Bar" setting, and the System Settings list name.
+9. UTERM-076's tint route follows a screen capture of the real menu bar.
+10. UTERM-066 M2 adds a seam from WindowKit to the trust store, makes `driver-commands` storable for driver entries, and groups Controllers & Permissions entries by ID and key.
+11. UTERM-066 M3 proves its interpreter variants with fixtures. A real Homebrew Python runs too when one is present.
+
+## M2: Remembered approvals for a verified driver
+
+Commit: "Remember a verified driver's approvals by version or identity".
+
+### What was built
+
+- Driver entries are their own artifact kind in `policy.json`, with version and identity selectors that match only driver runs. A driver entry may store `driver-commands` and a read scope with no 32-folder cap.
+- A `DriverTrust` object beside the script host holds a live copy of the driver entries. The launch review offers Trust This Version and Trust This Identity, and names powers already held. The launch itself stays Allow Once or Deny.
+- Clipboard, browser, commands, capture, and read check the live policy and the run's binding at the effect. A revoke takes effect at once and fails queued capture reads.
+- Controllers & Permissions sorts a controller entry and a driver entry of one ID and key together. Each name carries its role, and the detail names the sibling.
+- A package's listed read folders now resolve to real paths before the prompt, so a remembered scope stores what requests are compared against.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean |
+| `proposals.py check`, `freeze` | no findings |
+| full `make test-package`, round 1 | 5263 tests, 1 failure, not this change (see below) |
+| full `make test-package`, round 2 | 5271 tests, 2 failures, neither from this change |
+| `make test-app-select` PendingRequestsUITests, ControllerConsentUITests, ExecPaneUITests, round 1 | 19 tests, 3 failures, each passed alone |
+| same, round 2, original order | 19 of 19 pass |
+
+Scope: the approved list, with nothing widened. The project names no reach globs. Its "Test Scope" rule already sets the scope, so the reach check could not change it and was not run.
+
+### Unowned failures
+
+- `PrivateCapabilityTests.testTheCommittedDigestMatchesTheModulesSources` fails at the run's base. The branch commit "Name why an inspector cleanup failed" changed BrowserInspector without moving the digest. Upstream main carries the fix, "Record the adapter digest and WebKit record for the cleanup tracing". The rebase the user asked for brings it in.
+- `InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure` failed once with `InvalidTransition` in round 2's full suite. It passed in round 1 and alone. `spec/flaky-tests.md` already logs this family. The cause is not established.
+- Round 1's UI run failed `ControllerConsentUITests.testAPathReadingFilesReviewShowsItsDirectoriesForReading`, `ControllerConsentUITests.testControllersAndPermissionsShowsAndRevokesTheApproval`, and `PendingRequestsUITests.testADenialReachesTheProgramAndClearsTheIndicator`. All three passed alone and in the original order in round 2. The reviewer found no path from this diff to them. The last two already have entries in `spec/flaky-tests.md`. The cause stays unexplained.
+
+### Best guesses (in the proposal's Decision Log)
+
+1. The window reaches the store through a concrete `DriverTrust`, not a protocol. If wrong, a protocol seam replaces it without changing behavior.
+2. Held powers and "difference only" are computed from the union of every matching entry. Trust This Version does not replace older version entries.
+3. A trust choice saves every declared power, with the read scope widened by the resolved start folder.
+4. Grouping is by sort order, role names, and a sibling note. Revoke removes only the selected entry.
+5. Revoking a remembered capture also frees the run's capture handles, as the badge's revoke does.
+
+### Review findings
+
+- Effect sites proven only for clipboard: fixed, with tests for commands, read, capture, browser, and revoke at each.
+- Stale use only partly tested: fixed, with a real clipboard write after revoke, a released snapshot, and a closed channel.
+- Grouping not asserted: fixed. Rows are asserted adjacent, and names carry roles.
+- As built pointer and grouping wording: fixed.
+- Any trust change ended an Allow Once capture: CONFIRMED by a test that failed first, and fixed.
+- Browser checks use the current run: not confirmed. An earlier run's request is refused first by its owner check. No change.
+- Snapshot leak when a launch ends during the lookup: CONFIRMED by a test that failed first, and fixed.
+- adr-impact, ADR-14 P11 across processes: traced. Drivers match controllers: another process's write is read at the next launch or consent, and an in-process revoke ends use at once. No change.
+
+### ADR candidates
+
+adr-impact named the cross-process revoke semantics as a possible ADR candidate. It is not recorded. The trace shows drivers follow the same rule as controllers, so this milestone made no new decision. Driver entries as a new artifact kind fall under ADR-18's consequences and need none.
+
+### Test cost
+
+The Makefile has no `test-cost` target. The full package suite ran about 13 minutes, as in earlier runs.
+
+## M3: Verified script drivers
+
+Queued.
+
+## Row review
+
+Queued.

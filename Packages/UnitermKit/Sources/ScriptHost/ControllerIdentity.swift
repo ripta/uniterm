@@ -340,8 +340,10 @@ public enum ControllerApproval: Sendable, Equatable {
     case .nothingRequested: return "No powers requested"
     case .once: return "Allowed once"
     case .session: return "Allowed for this run"
-    case .remembered(.version), .remembered(.fileVersion): return "Trusted version"
-    case .remembered(.identity), .remembered(.fileIdentity): return "Trusted identity"
+    case .remembered(.version), .remembered(.fileVersion), .remembered(.driverVersion):
+      return "Trusted version"
+    case .remembered(.identity), .remembered(.fileIdentity), .remembered(.driverIdentity):
+      return "Trusted identity"
     }
   }
 }

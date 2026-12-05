@@ -79,7 +79,31 @@ enum LaunchApprovalText {
         "Declared powers. The driver may ask for these, and each use asks you. It is refused "
           + "anything else with no prompt:")
 
-      for power in review.powers { lines.append("  \(escaped(power))") }
+      for power in review.powers {
+        lines.append("  \(escaped(power))\(review.held.contains(power) ? " [remembered]" : "")")
+      }
+    }
+
+    if !review.held.isEmpty {
+      lines.append(
+        "Remembered: an earlier approval of this package already holds these powers, so a use of "
+          + "one asks nothing. Revoke it in Controllers & Permissions:")
+
+      for power in review.held { lines.append("  \(escaped(power))") }
+    }
+
+    if let notice = review.trustNotice { lines.append("Trust: \(escaped(notice))") }
+
+    if review.offers.contains(.version) {
+      var text =
+        "Trust This Version remembers the declared powers for these exact verified files."
+
+      if review.offers.contains(.identity) {
+        text +=
+          " Trust This Identity remembers them for this key and ID, across its signed versions."
+      }
+
+      lines.append(text + " Neither remembers the launch: each Run asks.")
     }
 
     if let folder = review.startFolder {

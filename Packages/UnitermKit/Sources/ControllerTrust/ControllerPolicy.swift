@@ -3,8 +3,9 @@ import Foundation
 import SourceAccess
 
 /// What a remembered approval names: one exact verified version of a controller, or a signing
-/// key together with a controller ID, across every version that key signs. A script file has
-/// selectors of its own, which never match a package, and a package's never match a file.
+/// key together with a controller ID, across every version that key signs. A script file and a
+/// driver package have selectors of their own. A selector matches only runs of its own kind, so
+/// an approval of one never covers another, whatever ID and key they share.
 public enum ControllerSelector: Hashable, Sendable {
   /// The descriptor's SHA-256 as lowercase hex. It covers the packaged code too.
   case version(controllerID: String, version: String)
@@ -19,11 +20,19 @@ public enum ControllerSelector: Hashable, Sendable {
   /// The SHA-256 of the signing public key as lowercase hex, with the ID the file declares.
   case fileIdentity(fileID: String, keyFingerprint: String)
 
+  /// The descriptor's SHA-256 of a driver package, as lowercase hex.
+  case driverVersion(driverID: String, version: String)
+
+  /// The SHA-256 of a driver package's signing public key as lowercase hex, with its ID.
+  case driverIdentity(driverID: String, keyFingerprint: String)
+
   /// A package's ID, or a signed file's declared ID. An unsigned file has none, so a file version
   /// names the empty string.
   public var controllerID: String {
     switch self {
-    case .version(let id, _), .identity(let id, _), .fileIdentity(let id, _): return id
+    case .version(let id, _), .identity(let id, _), .fileIdentity(let id, _),
+      .driverVersion(let id, _), .driverIdentity(let id, _):
+      return id
     case .fileVersion: return ""
     }
   }
@@ -32,6 +41,7 @@ public enum ControllerSelector: Hashable, Sendable {
     switch self {
     case .version, .identity: return .package
     case .fileVersion, .fileIdentity: return .file
+    case .driverVersion, .driverIdentity: return .driver
     }
   }
 
@@ -42,10 +52,11 @@ public enum ControllerSelector: Hashable, Sendable {
     guard identity.artifact == artifact else { return false }
 
     switch self {
-    case .version(let id, let version):
+    case .version(let id, let version), .driverVersion(let id, let version):
       return identity.controllerID == id && identity.version == version
 
-    case .identity(let id, let fingerprint), .fileIdentity(let id, let fingerprint):
+    case .identity(let id, let fingerprint), .fileIdentity(let id, let fingerprint),
+      .driverIdentity(let id, let fingerprint):
       return identity.controllerID == id && identity.keyFingerprint == fingerprint
 
     case .fileVersion(let version):
@@ -56,16 +67,19 @@ public enum ControllerSelector: Hashable, Sendable {
   /// The selector's kind as the policy file spells it.
   public var kindName: String {
     switch self {
-    case .version, .fileVersion: return "version"
-    case .identity, .fileIdentity: return "identity"
+    case .version, .fileVersion, .driverVersion: return "version"
+    case .identity, .fileIdentity, .driverIdentity: return "identity"
     }
   }
 
   /// The version digest or the key fingerprint.
   public var value: String {
     switch self {
-    case .version(_, let version), .fileVersion(let version): return version
-    case .identity(_, let fingerprint), .fileIdentity(_, let fingerprint): return fingerprint
+    case .version(_, let version), .fileVersion(let version), .driverVersion(_, let version):
+      return version
+    case .identity(_, let fingerprint), .fileIdentity(_, let fingerprint),
+      .driverIdentity(_, let fingerprint):
+      return fingerprint
     }
   }
 }
@@ -103,11 +117,14 @@ public struct ControllerPolicy: Hashable, Sendable {
     selector: ControllerSelector, name: String, scopes: Set<ControllerPermission>,
     approved: String, versionOf: String? = nil, externalScopes: Set<ControllerPermission> = []
   ) {
-    // The input-file mark and a driver's command declaration are a declaration's, and never a
-    // request or a stored power.
-    // A command's name and title are data. An approval keeps the keys alone.
-    let scopes = Set(scopes.filter { !$0.isDeclarationOnly }.map(\.approvedForm))
-    let externalScopes = Set(externalScopes.filter { !$0.isDeclarationOnly }.map(\.approvedForm))
+    // The input-file mark is a declaration's, and never a request or a stored power. Only a
+    // driver's approval keeps the command declaration. A command's name and title are data. An
+    // approval keeps the keys alone.
+    let artifact = selector.artifact
+    let scopes = Set(
+      scopes.filter { !$0.isDeclarationOnly(in: artifact) }.map(\.approvedForm))
+    let externalScopes = Set(
+      externalScopes.filter { !$0.isDeclarationOnly(in: artifact) }.map(\.approvedForm))
 
     self.selector = selector
     self.name = name

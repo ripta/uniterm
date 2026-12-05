@@ -189,10 +189,18 @@ extension MainWindowController {
 
       startDriverCapture(
         target, tab: tab, member: member, applet: applet, once: once, attachment: attachment,
-        pane: pane, owner: owner, drives: drives, reply: reply)
+        run: run, pane: pane, owner: owner, drives: drives, reply: reply)
     }
 
-    if attachment.capturePower { return start(false) }
+    if attachment.capturePower {
+      return start(false)
+    }
+
+    if isRemembered(.paneCapture, attachment: attachment, run: run) {
+      attachment.captureRemembered = true
+
+      return start(false)
+    }
 
     askDriver(
       power: .paneCapture,
@@ -213,7 +221,7 @@ extension MainWindowController {
   /// left the run's groups, meanwhile.
   private func startDriverCapture(
     _ target: CaptureTarget, tab: AppletTabID?, member: NodeID, applet: any PaneCapturing,
-    once: Bool, attachment: ExecAttachment, pane: NodeID, owner: GroupOwner,
+    once: Bool, attachment: ExecAttachment, run: UInt64, pane: NodeID, owner: GroupOwner,
     drives: @escaping @MainActor () -> Bool, reply: @escaping ControlDispatcher.Reply
   ) {
     let isAnchor = member == pane
@@ -233,7 +241,10 @@ extension MainWindowController {
         return ProgramCaptureFailure(.ended, "you revoked this driver")
       }
 
-      guard once || attachment.capturePower else {
+      guard
+        once || attachment.capturePower
+          || isRemembered(.paneCapture, attachment: attachment, run: run)
+      else {
         return ProgramCaptureFailure(.ended, "the capture permission ended")
       }
 

@@ -1,6 +1,7 @@
 import AppletKit
 import Foundation
 import PaneModel
+import ScriptHost
 
 /// Who may start which exec driver in which pane. It is execution authority, a power of its own:
 /// pane control, ownership, and a helper's runtime capabilities never imply it.
@@ -60,6 +61,14 @@ public final class ExecLaunchAuthority {
     case allowInPane
 
     case deny
+
+    /// This launch once, and the declared powers remembered for this exact verified version. Only a
+    /// verified driver package's request offers it. The launch itself is never remembered.
+    case trustVersion
+
+    /// This launch once, and the declared powers remembered for the package's signing key and ID.
+    /// Only a signed driver package's request offers it.
+    case trustIdentity
   }
 
   /// The most requests that wait at once. A pane holds at most one, so a repeated Run replaces its
@@ -121,6 +130,15 @@ public final class ExecLaunchAuthority {
     // A package launch offers Allow Once and Deny only. A grant for it would let later launches
     // of the pane skip the one prompt that shows their arguments.
     if decision == .allowInPane, requests[index].review != nil { return }
+
+    switch decision {
+    case .trustVersion where requests[index].review?.offers.contains(.version) != true,
+      .trustIdentity where requests[index].review?.offers.contains(.identity) != true:
+      return
+
+    default:
+      break
+    }
 
     let request = requests.remove(at: index)
     let answer = answers.removeValue(forKey: id)
@@ -208,10 +226,24 @@ public struct DriverPackageReview: Equatable, Sendable {
   /// scope. The driver's working directory is this same path.
   public let startFolder: String?
 
+  /// The declared powers a remembered approval already covers, in the order the review lists them.
+  /// A use of one asks nothing.
+  public let held: [String]
+
+  /// The remembered choices the prompt offers. Empty for a package with nothing left to approve.
+  public let offers: [DriverTrustChoice]
+
+  /// Why the store grants nothing, when it does not.
+  public let trustNotice: String?
+
   public init(
     name: String, id: String, version: String, keyFingerprint: String?, source: String,
-    entry: String, powers: [String], startFolder: String?
+    entry: String, powers: [String], startFolder: String?, held: [String] = [],
+    offers: [DriverTrustChoice] = [], trustNotice: String? = nil
   ) {
+    self.held = held
+    self.offers = offers
+    self.trustNotice = trustNotice
     self.name = name
     self.id = id
     self.version = version

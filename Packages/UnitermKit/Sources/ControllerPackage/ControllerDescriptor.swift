@@ -257,6 +257,10 @@ public enum PermissionPlace: Sendable {
 
   /// A driver package's `controller.json`.
   case driver
+
+  /// The trust store, in an entry that names a driver package. It holds the powers a driver
+  /// declares, and the command declaration that a controller entry never holds.
+  case driverStore
 }
 
 /// One rule says where each permission meaning may appear, and every reader of permissions asks it.
@@ -281,13 +285,13 @@ public enum ControllerPermissionPlacement {
     switch kind {
     case "input-file": return [.file]
     case "input-folder": return [.store]
-    case "driver-commands": return [.driver]
+    case "driver-commands": return [.driver, .driverStore]
     case "controller-commands", "pane-zoom", "window-open", "window-placement":
       places = [.file, .store]
     default: places = [.package, .file, .store]
     }
 
-    if driverKinds.contains(kind) { places.insert(.driver) }
+    if driverKinds.contains(kind) { places.formUnion([.driver, .driverStore]) }
 
     return places
   }
@@ -308,6 +312,9 @@ public enum ControllerPermissionPlacement {
     case ("pane-zoom", .package), ("window-open", .package), ("window-placement", .package):
       return "a controller package cannot declare \(kind). Only a script file declares it"
 
+    case ("driver-commands", .store):
+      return "only a driver approval holds driver-commands"
+
     case ("driver-commands", _):
       return "only a driver package declares driver-commands"
 
@@ -318,6 +325,10 @@ public enum ControllerPermissionPlacement {
     case (_, .driver):
       return "a driver package cannot declare \(kind). A driver acts for its own pane, and "
         + "declares clipboard, browser, capture, read, and command powers only"
+
+    case (_, .driverStore):
+      return "a driver approval cannot hold \(kind). A driver acts for its own pane, and holds "
+        + "clipboard, browser, capture, read, and command powers only"
 
     default:
       return "\(kind) is not a kind a declaration may name. uniterm sets it from the input file's "
@@ -533,11 +544,11 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   /// The kind's name, as the descriptor spells it.
   public var kindName: String { kind.name }
 
-  /// True for a permission a declaration makes and no request or store holds. The input-file mark
-  /// is one. A driver's command declaration is the other, since a driver's approval is not stored
-  /// yet. Stored driver approvals will keep `driver-commands` out of this list.
-  public var isDeclarationOnly: Bool {
-    kind == .inputFile || kind == .driverCommands
+  /// True for a permission a declaration makes and no request or store holds, in an approval of
+  /// `artifact`. The input-file mark is one. A driver's command declaration is the other, for every
+  /// approval but a driver's, which remembers it.
+  public func isDeclarationOnly(in artifact: ControllerArtifact) -> Bool {
+    kind == .inputFile || (kind == .driverCommands && artifact != .driver)
   }
 
   /// True for the folder of a run's input file.

@@ -59,6 +59,16 @@ final class ExecAttachment {
   /// True once the user allowed this run to capture panes. A new run starts without it.
   var capturePower = false
 
+  /// True while the run's granted commands stand on a remembered approval, which a revoke ends.
+  var commandsRemembered = false
+
+  /// True once a capture ran on a remembered approval. Only then does a revoke of the approval end
+  /// the run's capture work, since a capture the user allowed once outlives a change elsewhere.
+  var captureRemembered = false
+
+  /// True while the run's read grant stands on a remembered approval, which a revoke ends.
+  var readRemembered = false
+
   /// What the run's one declaration of commands has come to. A new run starts with none.
   var commandsState: DriverCommandsState = .none
 
@@ -98,6 +108,9 @@ final class ExecAttachment {
     capturePower = false
     commandsState = .none
     readState = .none
+    commandsRemembered = false
+    captureRemembered = false
+    readRemembered = false
   }
 
   /// True while the run holds any power that makes it a controller of its own pane.
@@ -286,7 +299,7 @@ extension MainWindowController {
       case .allowOnce, .allowInPane:
         start(launch, for: attachment, in: pane)
 
-      case .deny:
+      case .deny, .trustVersion, .trustIdentity:
         attachment.state = .idle("Not allowed. Choose Run to ask again.")
         refreshExecStatus(of: pane)
       }
@@ -621,7 +634,8 @@ extension MainWindowController {
       }
 
       guard parsed.needsBrowserNavigation, let attachment = execAttachments[pane],
-        !attachment.browserGrants.contains(power)
+        !attachment.browserGrants.contains(power),
+        !isRemembered(power, attachment: attachment, run: attachment.run)
       else {
         return driverLayout(
           parsed, from: pane, as: owner, beyond: beyond, once: false, reply: reply)
@@ -721,6 +735,7 @@ extension MainWindowController {
       }
 
       let named = tab
+      let sentRun = execAttachments[pane]?.run
 
       let generation = control(of: member).generation
       let grant = AppletCaller(grant: owner.description)
@@ -748,7 +763,11 @@ extension MainWindowController {
             },
             reads: reads,
             caller: { [weak self] in
-              let held = self?.execAttachments[pane]?.browserGrants ?? []
+              var held = self?.execAttachments[pane]?.browserGrants ?? []
+
+              if let self, let attachment = execAttachments[pane], let sentRun {
+                held.formUnion(rememberedBrowserPowers(of: attachment, run: sentRun))
+              }
 
               return CommandCaller(
                 identity: grant,
@@ -787,9 +806,11 @@ extension MainWindowController {
 
       if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
 
-      guard !attachment.browserGrants.contains(power) else { return submit([]) }
-
       let run = attachment.run
+
+      guard !attachment.browserGrants.contains(power),
+        !isRemembered(power, attachment: attachment, run: run)
+      else { return submit([]) }
 
       askDriver(
         power: power,
@@ -828,7 +849,10 @@ extension MainWindowController {
             }
 
             if parsed.needsBrowserNavigation, !once,
-              execAttachments[pane]?.browserGrants.contains(.browserNavigation) != true
+              execAttachments[pane]?.browserGrants.contains(.browserNavigation) != true,
+              !(execAttachments[pane].map {
+                isRemembered(.browserNavigation, attachment: $0, run: $0.run)
+              } ?? false)
             {
               throw ScriptCallError.refused(LayoutRequest.navigationRefusal)
             }
@@ -874,11 +898,12 @@ extension MainWindowController {
 
     if let refusal = attachment.undeclaredRefusal(of: power) { return reply(.failure(refusal)) }
 
-    let allowed: @MainActor (Bool) -> Bool = { [weak attachment] once in
-      guard let attachment else { return false }
+    let allowed: @MainActor (Bool) -> Bool = { [weak self, weak attachment] once in
+      guard let self, let attachment else { return false }
 
       return drives() && !attachment.revoked
-        && (once || attachment.clipboardGrants.contains(power))
+        && (once || attachment.clipboardGrants.contains(power)
+          || isRemembered(power, attachment: attachment, run: run))
     }
 
     let ended = AppletCommandError(.refused, "The permission for this request has ended.")
@@ -930,7 +955,11 @@ extension MainWindowController {
             .refused, "You revoked this driver. It needs a new run to use the clipboard.")))
     }
 
-    if attachment.clipboardGrants.contains(power) { return access(false) }
+    if attachment.clipboardGrants.contains(power)
+      || isRemembered(power, attachment: attachment, run: run)
+    {
+      return access(false)
+    }
 
     var detail = "The driver \(attachment.program) asks to \(power.displayText.lowercased())."
 

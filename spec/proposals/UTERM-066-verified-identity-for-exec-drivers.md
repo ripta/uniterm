@@ -467,7 +467,7 @@ None.
 
 ### M2: Remembered approvals for a verified driver
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The start review of declared powers offers "Trust this version" and "Trust this identity" for a verified driver's
   clipboard, browser, command, capture, and read-scope powers
@@ -495,6 +495,32 @@ None.
   Decision Log
 - Revoking a remembered approval removes it from the store, ends a live run's use of it, and stops its queued work
 - Each use of a remembered power is checked at the effect, against the live policy
+
+**As built:**
+
+- A driver entry is an artifact kind of its own in `policy.json`, with a version selector and an identity selector. A
+  driver entry stores `driver-commands`, which a controller entry refuses. A driver entry refuses a controller's powers.
+  A read scope stores with no folder cap, so an approval of more than 32 folders reads back and the file is not moved
+  aside.
+- The window reaches the store through `DriverTrust`, wired beside the controller authority. It reads the store when a
+  launch is prepared and keeps the driver entries as the live policy. A trust choice and a revoke update that policy at
+  once. A change another uniterm process makes is read at the next launch.
+- The start prompt offers Trust This Version, and Trust This Identity when the package is signed, only while some
+  declared power is not yet held. It names the held powers as remembered. Allow Once and Deny stay, and the launch is
+  never remembered. A trust choice saves every declared power, with the read scope widened by the resolved start folder.
+- Every use of a remembered power checks the live policy and the run's binding at the effect: the clipboard, the
+  browser powers, capture, commands, and read. A stale run number, a released snapshot, a revoked run, or an ended
+  channel holds nothing.
+- A revoke from Controllers & Permissions removes the entry. It ends a live run's remembered commands and read grant,
+  and revalidates queued work. A run that captured on the approval also loses its held and queued capture reads and its
+  capture handles. A capture the user allowed once is left alone by a change to the policy.
+- A remembered read scope names the real places the package's listed folders lead to, resolved off the main thread
+  before the prompt, so a request that is compared by real paths is covered.
+- Controllers & Permissions shows the role in each name. Its detail names another role's entry that shares the ID and
+  key, and says Revoke removes this one only. A version entry names no key, so it groups with nothing.
+- A newer signed version that declares more is compared with the union of the entries that match it, so the prompt
+  names what is held and asks for the rest.
+- No UI test was added. The prompt, the panel buttons, and the grouped detail are proven by window tests.
 
 ### M3: Verified script drivers
 
@@ -720,6 +746,19 @@ None.
 - 2026-12-03: M1 best guess: the UTERM-048 half of the identity check moved to UTERM-048 M2, which builds the inspector.
   M1 shows the identity in the pane strip and the panel. UTERM-048 gained the amended bullet and an M2 check. (run best
   guess)
+- 2026-12-05: M2 best guess: the window reaches the trust store through a `DriverTrust` object wired beside the
+  controller authority, not a protocol. It keeps the driver entries live in memory, so each use checks the policy as it
+  stands and a revoke ends the use before anything else runs. The plan said "a seam from WindowKit to the trust store
+  beside `ControllerAuthority`". (run best guess)
+- 2026-12-05: M2 best guess: a remembered approval is the union of every entry that matches the run, version and
+  identity together, not the nearest entry. The difference a newer version asks for is what that union leaves
+  uncovered. Trust This Version does not replace an older version entry. (run best guess)
+- 2026-12-05: M2 best guess: a trust choice saves every declared power, with the read scope widened by the resolved
+  start folder, so the next run in that folder asks nothing. `driver-commands` stores for a driver entry only, so
+  "Each approval names its artifact kind" holds for the new kind. (run best guess)
+- 2026-12-05: M2 best guess: Controllers & Permissions groups entries by ID and key. The sort key puts the entries of
+  one program next to each other, each name carries its role, and the detail names the other role's entry and says
+  Revoke removes this one only. A version entry has no key and groups with nothing. (run best guess)
 
 ## References
 

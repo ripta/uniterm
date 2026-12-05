@@ -308,9 +308,14 @@ public final class PendingRequestsWindowController: NSWindowController {
 
     switch row {
     case .launch(let request):
-      shown =
-        request.review == nil
-        ? [allowOnceButton, allowInPaneButton, denyButton] : [allowOnceButton, denyButton]
+      if let review = request.review {
+        shown =
+          [allowOnceButton]
+          + (review.offers.contains(.version) ? [trustVersionButton] : [])
+          + (review.offers.contains(.identity) ? [trustIdentityButton] : []) + [denyButton]
+      } else {
+        shown = [allowOnceButton, allowInPaneButton, denyButton]
+      }
 
     case .launchGrant:
       shown = [revokeButton]
@@ -441,6 +446,10 @@ public final class PendingRequestsWindowController: NSWindowController {
   }
 
   @objc private func trustVersionPressed() {
+    if case .launch(let request) = selectedRow {
+      return launches.decide(request.id, .trustVersion)
+    }
+
     guard case .review(let review) = selectedRow,
       ControllerReviewText.offered(for: review).contains(.trustVersion)
     else { return }
@@ -451,6 +460,10 @@ public final class PendingRequestsWindowController: NSWindowController {
   }
 
   @objc private func trustIdentityPressed() {
+    if case .launch(let request) = selectedRow {
+      return launches.decide(request.id, .trustIdentity)
+    }
+
     guard case .review(let review) = selectedRow,
       ControllerReviewText.offered(for: review).contains(.trustIdentity)
     else { return }

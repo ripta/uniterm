@@ -651,4 +651,62 @@ final class ControllersWindowTests: XCTestCase {
 
     XCTAssertGreaterThanOrEqual(list, 100, "the list was squeezed to \(list) points")
   }
+
+  /// Catches a driver entry and a controller entry of one program shown as one, or a revoke that
+  /// removes both. The two are grouped by ID and key, the detail names the other role and says
+  /// Revoke removes this one only, and a version entry groups with nothing.
+  func testADriverAndAControllerEntryOfOneProgramAreGroupedAndRevokedApart() async throws {
+    let store = try XCTUnwrap(host.controllerSettings?.trust)
+    let key = try XCTUnwrap(Self.identity.keyFingerprint)
+    let controller = ControllerPolicy(
+      selector: .identity(controllerID: Self.identity.controllerID, keyFingerprint: key),
+      name: "Synthetic", scopes: [.paneControl], approved: "2026-12-05T10:00:00Z")
+    let driver = ControllerPolicy(
+      selector: .driverIdentity(driverID: Self.identity.controllerID, keyFingerprint: key),
+      name: "Synthetic", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z")
+    let version = ControllerPolicy(
+      selector: .driverVersion(driverID: Self.identity.controllerID, version: "ab"),
+      name: "Synthetic", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z")
+
+    try store.update { _ in [controller, driver, version] }
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads the policies") { await window.settle() }
+
+    let rows = window.rows
+    let order = rows.compactMap { row -> ControllerSelector? in
+      if case .policy(let policy) = row { return policy.selector }
+
+      return nil
+    }
+    let driverAt = try XCTUnwrap(order.firstIndex(of: driver.selector))
+    let controllerAt = try XCTUnwrap(order.firstIndex(of: controller.selector))
+
+    XCTAssertEqual(abs(driverAt - controllerAt), 1, "the two roles of one program sit together")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(controller, sibling: true),
+      "Synthetic (dev.uniterm.fixture.window, controller)")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(driver),
+      "Synthetic (dev.uniterm.fixture.window, driver)")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(controller),
+      "Synthetic (dev.uniterm.fixture.window)", "an entry with no sibling names no role")
+    XCTAssertEqual(
+      ControllersWindowController.siblings(of: driver, in: rows), [controller])
+    XCTAssertEqual(
+      ControllersWindowController.siblings(of: controller, in: rows), [driver])
+    XCTAssertEqual(ControllersWindowController.siblings(of: version, in: rows), [])
+
+    let detail = ControllersWindowController.describe(.policy(driver), siblings: [controller])
+
+    XCTAssertTrue(detail.contains("Revoke removes this one only"), detail)
+    XCTAssertTrue(detail.contains("controller approval"), detail)
+
+    try await bounded("the revoke is done") { await window.revoke(.policy(driver)) }
+
+    XCTAssertTrue(window.rows.contains(.policy(controller)), "the controller entry stays")
+    XCTAssertFalse(window.rows.contains(.policy(driver)))
+  }
 }

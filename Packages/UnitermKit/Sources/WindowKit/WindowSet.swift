@@ -649,11 +649,19 @@ public final class WindowSet {
     }
   }
 
+  /// The remembered approvals of verified driver packages. Every window gets it as it opens.
+  public weak var driverTrust: DriverTrust? {
+    didSet {
+      for controller in controllers { controller.driverTrust = driverTrust }
+    }
+  }
+
   /// Makes the scripting host this set's authority on controllers, and wires its reports. A
   /// controller's end takes its groups away in every window, and any change to who acts for a
   /// pane refreshes every pane's badge.
   public func wireControllers(to host: ScriptHost) {
     controllerAuthority = host
+    driverTrust = host.driverTrust
     host.onControllerEnded = { [weak self] id in self?.controllerEnded(id) }
     host.onControllersChanged = { [weak self] in self?.refreshControlMarks() }
   }
@@ -681,6 +689,7 @@ public final class WindowSet {
     }
     controller.raiseWindow = { [weak self] in self?.bringForward($0) }
     controller.controllerAuthority = controllerAuthority
+    controller.driverTrust = driverTrust
     controller.launchAuthority = launchAuthority
     controller.driverRunsRoot = driverRunsRoot
     controller.permissionRequests = permissionRequests

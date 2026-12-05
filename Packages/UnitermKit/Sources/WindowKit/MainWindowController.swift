@@ -98,6 +98,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// window. Without one, no connection acts for any pane.
   weak var controllerAuthority: (any ControllerAuthority)?
 
+  /// The remembered approvals of verified driver packages. Without it, no driver keeps one.
+  weak var driverTrust: DriverTrust? {
+    didSet { observeDriverTrust() }
+  }
+
+  var driverTrustToken: ChangeObservers.Token?
+
   /// The set of windows this one belongs to. A go-to reaches the other windows through it, and
   /// numbers them in the Window menu's order. A window outside a set sees only itself.
   weak var windowSet: WindowSet?
