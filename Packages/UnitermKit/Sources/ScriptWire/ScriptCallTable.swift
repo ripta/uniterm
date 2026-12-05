@@ -92,9 +92,10 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   public var takes: ScriptCallTakes {
     switch self {
     case .sendCommand: return .byCommand
-    case .openPane, .openTab, .requestLayout, .openWindow: return .opening
+    case .openPane, .openTab, .requestLayout, .openWindow, .placeWindow: return .opening
+    case .zoomPane, .unzoomPane: return .selection
     case .openForm: return .asking
-    case .postStatus, .listWindows, .zoomPane, .unzoomPane, .placeWindow, .listPanes, .send,
+    case .postStatus, .listWindows, .listPanes, .send,
       .readClipboard, .writeClipboard, .waitForm, .discardForm, .find, .capture, .readCapture,
       .discardCapture, .readCommandEvents:
       return .nothing
@@ -146,8 +147,11 @@ public enum ScriptCallTakes: Sendable, Equatable {
   /// The applet's command schema says, command by command, which kind the command spends.
   case byCommand
 
-  /// It adds a tab, a pane, a layout, or a window.
+  /// It adds a tab, a pane, a layout, or a window, or moves the program's own window.
   case opening
+
+  /// It changes which panes the window shows.
+  case selection
 
   /// It asks the user something.
   case asking

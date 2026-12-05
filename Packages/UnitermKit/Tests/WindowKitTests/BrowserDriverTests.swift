@@ -6,6 +6,7 @@ import ExecDriver
 import ExecTestSupport
 import PaneModel
 import ScriptHost
+import StatusKit
 import XCTest
 
 @testable import WindowKit
@@ -134,6 +135,15 @@ final class BrowserDriverTests: XCTestCase {
 
     XCTAssertEqual(lines.count, 1)
     XCTAssertTrue(lines[0].hasPrefix("Driver "), lines[0])
+
+    try await waitOrFail("the driver reads the refusal") {
+      controller.statusCenter.history.contains { $0.text == "got error rate-limited" }
+    }
+
+    XCTAssertTrue(
+      controller.statusCenter.history.contains {
+        $0.text == "error message: \(ProgramBudgetKind.keyboard.refusalText)"
+      }, "the driver's error reads differently from the script's")
   }
 
   /// Catches a driver whose own pane is outside its budget. Commands to its own pane and to another
@@ -189,6 +199,45 @@ final class BrowserDriverTests: XCTestCase {
     }
 
     XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0, "\(key) outlived its run")
+  }
+
+  /// Catches a driver layout that spends nothing, or spends a turn for each pane, and a driver budget
+  /// that outlives its run. A layout of one new pane spends one Opening turn under the run's key.
+  /// Every kind the run held, full or not, goes when the run ends.
+  func testADriversLayoutSpendsOneOpeningTurnUnderItsRunAndEveryKindEndsWithTheRun() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+
+    controller.enableRemoteControl(pane)
+    try startDriver(fixture, controller, pane, [layoutWithPowered])
+
+    try await waitOrFail("the layout publishes") { controller.paneIDs.count == 2 }
+
+    let owner = try XCTUnwrap(controller.execAttachments[pane]?.owner)
+    let key = MainWindowController.driverBudgetKey(of: owner)
+    let budgets = fixture.windows.programBudgets
+
+    for _ in 0..<4 { budgets.spend(.opening, for: key) }
+
+    XCTAssertTrue(budgets.canSpend(.opening, for: key), "the layout spent more than one turn")
+
+    budgets.spend(.opening, for: key)
+
+    XCTAssertFalse(budgets.canSpend(.opening, for: key), "the layout spent no turn")
+
+    budgets.spend(.keyboard, for: key)
+    budgets.spend(.selection, for: key)
+    budgets.spend(.questions, for: key)
+
+    controller.execAttachments[pane]?.channel?.close()
+
+    try await waitOrFail("the run ends") {
+      if case .ended? = controller.execAttachments[pane]?.state { return true }
+      return false
+    }
+
+    XCTAssertEqual(budgets.sourceCount, 0, "a driver's budget outlived its run")
   }
 
   /// Catches a denied browser power that lets the command through, and a driver granted a power

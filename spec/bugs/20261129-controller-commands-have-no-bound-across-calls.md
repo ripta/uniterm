@@ -1,14 +1,15 @@
 # A controller's commands have no bound across calls
 
-**Status:** proposed
+**Status:** fixed 2026-12-05
 **Estimate:** large, and already designed. UTERM-075 (accepted, scheduled as M1 and M2 in `spec/proposals/queue.md`)
 covers this bug. It settles the direction, the four kinds, the sizes, and the refusal. The work adds a new wire failure
 kind, a host gate in `WindowSet`, and changes across several proposals. Fixing it here would bypass that plan.
 Traced in code, not seen on screen.
 
 **Proposal:** [UTERM-075](../proposals/UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md).
-M2 closes this bug file. Triage on 2026-12-04 confirmed no budget code exists: no `rate-limited` kind appears in any
-Swift source. The status is `proposed` until UTERM-075 lands.
+UTERM-075 M1 and M2 built the budget: a host gate in `WindowSet`, four kinds, and the `rate-limited` refusal on every
+wire. Every command that moves the keyboard, changes the selection, opens something, or asks passes the gate. Fixed
+when M2 landed, which closes this file.
 
 ## Observed
 

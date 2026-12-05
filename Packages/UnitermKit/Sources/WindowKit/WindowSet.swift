@@ -858,6 +858,58 @@ public final class WindowSet {
     }
   }
 
+  /// Refuses a program that has no turn of the kind, and spends nothing. A command that stages work
+  /// before it takes effect asks first, so a program past its budget builds nothing.
+  public func refuseIfSpent(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource
+  ) throws(ScriptCallError) {
+    guard programBudgets.canSpend(kind, for: source.key) else {
+      throw refusal(of: kind, for: source)
+    }
+  }
+
+  /// Checks the budget, makes the move, and spends only when it produced a result, in one turn of
+  /// the main actor. A move that throws or answers nil costs nothing. The check, the move, and the
+  /// spend share the turn, so no other command spends between them.
+  public func spend<Result, Failure: Error>(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource,
+    _ move: () throws(Failure) -> Result?
+  ) throws -> Result? {
+    try refuseIfSpent(kind, for: source)
+
+    guard let result = try move() else { return nil }
+
+    programBudgets.spend(kind, for: source.key)
+
+    return result
+  }
+
+  /// Spends a turn now for an effect that lands later. The turn travels with the queued request as
+  /// proof of payment, so the later step neither checks nor spends again. Only the gate makes one.
+  public func payTurn(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource
+  ) throws(ScriptCallError) -> PaidTurn {
+    try refuseIfSpent(kind, for: source)
+
+    programBudgets.spend(kind, for: source.key)
+
+    return PaidTurn(kind: kind, source: source)
+  }
+
+  /// Gives back the turn of a payment whose effect never happened. Only a caller that holds the
+  /// proof can ask, so a turn is given back once for each time it was paid.
+  func refund(_ paid: PaidTurn) {
+    programBudgets.refund(paid.kind, for: paid.source.key)
+  }
+
+  private func refusal(
+    of kind: ProgramBudgetKind, for source: ProgramBudgetSource
+  ) -> ScriptCallError {
+    if programBudgets.noteRefusal(kind, for: source.key) { postLimitLine(for: source, kind: kind) }
+
+    return ScriptCallError(.rateLimited, kind.refusalText)
+  }
+
   /// Tells the user a program ran out of a kind of turn, from uniterm and not from the program. It
   /// shows in the window where the program acts, or in the active window when it has none. It goes
   /// around the app's fold of repeated refusals, so each source's first one is named.
@@ -929,5 +981,17 @@ private final class SuspendedMenuActions: NSObject {
     guard actions.indices.contains(item.tag) else { return }
 
     actions[item.tag]()
+  }
+}
+
+/// A turn spent at admission for an effect that lands later, such as `uniterm open`'s drain. Only
+/// `WindowSet` makes one, so a request that carries it was checked and charged.
+public struct PaidTurn: Sendable, Equatable {
+  public let kind: ProgramBudgetKind
+  public let source: ProgramBudgetSource
+
+  fileprivate init(kind: ProgramBudgetKind, source: ProgramBudgetSource) {
+    self.kind = kind
+    self.source = source
   }
 }

@@ -42,6 +42,7 @@ enum ScriptAskCommand {
       75  uniterm holds as many forms as it may from this program. Try again.
       77  uniterm refused to ask, such as when this program was denied a pane.
       78  this is not the command inside the uniterm app.
+      80  this program asked too often. Its budget refills over time, so try again later.
      130  Ctrl-C.
 
     Nothing is printed on standard output unless the exit status is 0. Every status but 0, 1, and

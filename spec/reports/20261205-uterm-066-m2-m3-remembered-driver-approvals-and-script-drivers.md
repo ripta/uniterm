@@ -229,3 +229,14 @@ The implementer's UI run timed out enabling automation mode, so the coordinator 
 ### Unowned failures
 
 - `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` failed once in round 1's full suite, in 38.7 s. It timed out waiting for handles h1 and h3 to finish, and a `.busy` was missing. It passed alone and in round 2's full suite. It has no entry in `spec/flaky-tests.md`. See "Flake follow-up 2".
+
+## Flake follow-up 2
+
+The coordinator took `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` after UTERM-075 M1 committed, serially, since the test is timing-sensitive.
+
+- Commit: "Name where a stalled body transfer stopped in the four-tabs budget test".
+- The test's "run budget" is the result store's byte budget, not the new keyboard budget.
+- It did not reproduce: 8 class runs and the full `BrowserAppletTests` filter all passed. The cause is unknown, so tracing went in. Each tab records when its running body transfer began, and its last 16 transfer outcomes. A handle that does not finish prints both, so the next sighting names where the transfer stalled.
+- `spec/flaky-tests.md` has the entry, status unresolved.
+- Stage tracing inside the inspector was tried and reverted, since any edit there moves the adapter digest. With that edit in place, `make test-webkit-smoke` recorded `browser/debugger` as failing. The coordinator reran the smoke test on the clean tree: every result matched the committed record, and `browser/debugger` passed. Only measured numbers moved, so the record was left unchanged.
+- During that reverted edit, `NetworkControlTests.testARegexRuleAndARemovedRule` failed once and then passed in the final full run. The edit sat in the body path, so it may have caused that failure. It is not logged as a flake.

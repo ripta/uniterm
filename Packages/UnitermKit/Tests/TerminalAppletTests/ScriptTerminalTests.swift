@@ -5,6 +5,7 @@ import PaneModel
 import Preferences
 import ScriptHost
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import TerminalApplet
@@ -20,6 +21,9 @@ import XCTest
 final class ScriptTerminalTests: XCTestCase {
   private let testDefaults = TestDefaults(prefix: "uniterm-script-terminal")
   private var windows: WindowSet?
+
+  private static let budget = ProgramBudgetSource(
+    key: "terminal-test", name: "test program", window: nil, pane: nil)
 
   override func tearDown() async throws {
     for controller in windows?.controllers ?? [] {
@@ -97,7 +101,7 @@ final class ScriptTerminalTests: XCTestCase {
     let (scripting, pane, applet) = try scripting(engine: engine)
 
     let reply = try await scripting.openTab(
-      pane: target(pane), directory: "/synthetic/tab", caller: caller)
+      pane: target(pane), directory: "/synthetic/tab", caller: caller, budget: Self.budget)
 
     XCTAssertEqual(
       engine.sessions.map { $0.launch.workingDirectory }, [NSHomeDirectory(), "/synthetic/tab"])
@@ -121,11 +125,44 @@ final class ScriptTerminalTests: XCTestCase {
 
     XCTAssertEqual(applet.currentDirectory, "/synthetic/reported")
 
-    _ = try await scripting.openTab(pane: target(pane), directory: nil, caller: caller)
+    _ = try await scripting.openTab(
+      pane: target(pane), directory: nil, caller: caller, budget: Self.budget)
 
     XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")
     XCTAssertNotEqual(
       engine.sessions.last?.launch.workingDirectory, FileManager.default.currentDirectoryPath)
+  }
+
+  /// Catches an open-tab that takes the selection and the keyboard with no turn. One tab spends one
+  /// Opening turn, which five more spends and a refusal prove. With none left the call is refused
+  /// as `rate-limited` and the terminal keeps its tabs and its selected tab.
+  func testATabOpenSpendsOneOpeningTurnAndIsRefusedWithNoneLeft() async throws {
+    let engine = FakeEngine()
+    let (scripting, pane, applet) = try scripting(engine: engine)
+    let budgets = try XCTUnwrap(windows).programBudgets
+
+    _ = try await scripting.openTab(
+      pane: target(pane), directory: nil, caller: caller, budget: Self.budget)
+
+    XCTAssertEqual(applet.tabCount, 2)
+
+    for _ in 0..<5 { budgets.spend(.opening, for: Self.budget.key) }
+
+    XCTAssertFalse(budgets.canSpend(.opening, for: Self.budget.key))
+    XCTAssertTrue(budgets.canSpend(.keyboard, for: Self.budget.key))
+
+    let selected = applet.publishedTabs.selected
+
+    do {
+      _ = try await scripting.openTab(
+        pane: target(pane), directory: nil, caller: caller, budget: Self.budget)
+      XCTFail("a tab opened with no turn")
+    } catch let error as ScriptCallError {
+      XCTAssertEqual(error.kind, .rateLimited)
+    }
+
+    XCTAssertEqual(applet.tabCount, 2)
+    XCTAssertEqual(applet.publishedTabs.selected, selected)
   }
 
   /// Catches a terminal that runs one program being given a second shell. Program mode never opens
@@ -146,7 +183,8 @@ final class ScriptTerminalTests: XCTestCase {
     XCTAssertEqual(applet.tabCount, 1)
 
     do {
-      _ = try await scripting.openTab(pane: target(programPane), directory: nil, caller: caller)
+      _ = try await scripting.openTab(
+        pane: target(programPane), directory: nil, caller: caller, budget: Self.budget)
       XCTFail("a program terminal opened a tab")
     } catch let error as ScriptCallError {
       XCTAssertEqual(error.kind, .refused)
@@ -186,7 +224,7 @@ final class ScriptTerminalTests: XCTestCase {
 
     _ = try await scripting.openPane(
       kind: "terminal", beside: target(pane), axis: nil, directory: nil, access: .disconnected,
-      caller: caller)
+      caller: caller, budget: Self.budget)
 
     XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")
   }

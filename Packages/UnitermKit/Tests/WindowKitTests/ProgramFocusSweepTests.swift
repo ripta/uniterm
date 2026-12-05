@@ -12,8 +12,9 @@ import XCTest
 
 @testable import WindowKit
 
-/// Every command of the viewers, swept from each applet's own schema, in a real window. The
-/// browser's sweep lives with its harness.
+/// Every command of the viewers, swept from each applet's own schema, in a real window. A command
+/// that declares no budget kind leaves the keyboard, the pane set, and the tabs and their selection
+/// as they were. The browser's sweep lives with its harness.
 @MainActor
 final class ProgramFocusSweepTests: XCTestCase {
   private final class Elsewhere: NSView {
@@ -69,6 +70,8 @@ final class ProgramFocusSweepTests: XCTestCase {
       guard case .object = command.example else { continue }
 
       let body = try json(command.example)
+      let treeBefore = controller.paneArea.tree
+      let tabsBefore = controller.paneArea.applet(for: pane)?.publishedTabs
       let result = await outcome {
         try await fixture.command(
           controller, pane, command.name, body, type: schema.appletType,
@@ -85,6 +88,24 @@ final class ProgramFocusSweepTests: XCTestCase {
         XCTAssertTrue(
           window.firstResponder === elsewhere,
           "\(schema.appletType) \(command.name) moved the keyboard and declares no budget kind",
+          file: file, line: line)
+      }
+      if command.takes == nil {
+        XCTAssertEqual(
+          controller.paneArea.tree, treeBefore,
+          "\(schema.appletType) \(command.name) changed the pane set and declares no budget kind",
+          file: file, line: line)
+
+        let tabsAfter = controller.paneArea.applet(for: pane)?.publishedTabs
+
+        XCTAssertEqual(
+          tabsAfter?.selected, tabsBefore?.selected,
+          "\(schema.appletType) \(command.name) changed the selection and declares no budget kind",
+          file: file, line: line)
+        XCTAssertEqual(
+          tabsAfter.map { [$0.first] + $0.rest }?.map(\.id),
+          tabsBefore.map { [$0.first] + $0.rest }?.map(\.id),
+          "\(schema.appletType) \(command.name) changed the tab set and declares no budget kind",
           file: file, line: line)
       }
 

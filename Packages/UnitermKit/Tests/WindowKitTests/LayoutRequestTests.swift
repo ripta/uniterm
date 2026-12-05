@@ -6,6 +6,7 @@ import LayoutKit
 import PaneModel
 import ScriptHost
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import WindowKit
@@ -34,13 +35,15 @@ final class LayoutRequestTests: XCTestCase {
 
   private func layOut(
     _ fixture: ScriptingFixture, _ layout: String, from anchor: NodeID? = nil,
-    as who: ScriptCaller? = nil, stillAllowed: @escaping @MainActor () throws -> Void = {}
+    as who: ScriptCaller? = nil, budget: ProgramBudgetSource = .testing,
+    stillAllowed: @escaping @MainActor () throws -> Void = {}
   ) async throws -> [NodeID] {
     let caller = who ?? fixture.caller
     let target = ScriptPaneReference(
       window: caller.window!, pane: (anchor ?? caller.pane!).rawValue)
     let reply = try await fixture.scripting.requestLayout(
-      anchor: fixture.target(target), layout: layout, caller: caller, stillAllowed: stillAllowed)
+      anchor: fixture.target(target), layout: layout, caller: caller, budget: budget,
+      stillAllowed: stillAllowed)
 
     guard case .record(let fields) = reply, case .array(let panes)? = fields["panes"] else {
       throw ScriptCallError.failed("no panes in \(reply)")
@@ -368,6 +371,126 @@ final class LayoutRequestTests: XCTestCase {
         XCTAssertEqual(controller.paneIDs, [spare], ending)
       }
     }
+  }
+
+  // MARK: Opening budget
+
+  private func drain(_ fixture: ScriptingFixture, _ source: ProgramBudgetSource, turns: Int) {
+    for _ in 0..<turns { fixture.windows.programBudgets.spend(.opening, for: source.key) }
+  }
+
+  private let program = ProgramBudgetSource(
+    key: "session:1:1:1", name: "Terminal session in Pane 1", window: nil, pane: nil)
+
+  /// Catches a layout that builds applets before it learns the program has no opening turn. A
+  /// layout past its budget is refused as `rate-limited` before staging builds any applet, and the
+  /// window is as it was.
+  func testALayoutPastItsOpeningBudgetIsRefusedBeforeStagingBuildsAnything() async throws {
+    let fixture = makeFixture()
+    let (controller, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+    let before = controller.paneArea.tree
+    let made = fixture.made.count
+
+    drain(fixture, program, turns: 6)
+
+    await expectError(.rateLimited, ProgramBudgetKind.opening.refusalText) {
+      try await self.layOut(fixture, self.presentation(fixture, source), budget: self.program)
+    }
+
+    XCTAssertEqual(fixture.made.count, made, "the refused layout built an applet")
+    XCTAssertEqual(controller.paneArea.tree, before)
+  }
+
+  /// Catches a layout that spends a turn for each pane it makes, which would refuse a layout of 16
+  /// panes forever. One layout of two new panes spends exactly one turn, which five more spends
+  /// and a refusal prove.
+  func testALayoutSpendsOneOpeningTurnHoweverManyPanesItMakes() async throws {
+    let fixture = makeFixture()
+    let (_, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+
+    let panes = try await layOut(
+      fixture, presentation(fixture, source), budget: program)
+
+    XCTAssertEqual(panes.count, 3)
+
+    drain(fixture, program, turns: 5)
+
+    XCTAssertFalse(fixture.windows.programBudgets.canSpend(.opening, for: program.key))
+    XCTAssertTrue(fixture.windows.programBudgets.canSpend(.questions, for: program.key))
+  }
+
+  /// Catches a turn spent for a layout that never published. A layout refused while it waits spends
+  /// nothing, whether its authority ended or its source closed. Every turn is whole afterwards.
+  func testALayoutRefusedWhileStagedSpendsNothing() async throws {
+    let gate = DirectoryGate()
+    let fixture = makeFixture(directoryExists: gate.check)
+    let (_, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+    let layout =
+      #"{"split":"row","children":[\#(fixture.leaf(source)),"#
+      + #"{"open":"terminal","directory":"/synthetic"}]}"#
+
+    var revoked = false
+
+    let call = Task { @MainActor in
+      try await self.layOut(
+        fixture, layout, budget: self.program,
+        stillAllowed: {
+          if revoked { throw ScriptCallError.refused("You revoked this program's control.") }
+        })
+    }
+
+    guard await gate.waitForCheck() else { return XCTFail("the layout never reached its check") }
+
+    revoked = true
+    gate.open()
+
+    do {
+      _ = try await call.value
+      XCTFail("a revoked layout published")
+    } catch is ScriptCallError {
+    }
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0, "a refused layout spent a turn")
+  }
+
+  /// Catches a check that runs only once. The budget has a turn when the layout starts and none
+  /// when it publishes, so the layout is refused in the publish turn, discards what it staged, and
+  /// spends nothing more.
+  func testALayoutWhoseBudgetRunsOutWhileStagedPublishesNothing() async throws {
+    let gate = DirectoryGate()
+    let fixture = makeFixture(directoryExists: gate.check)
+    let (controller, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+    let before = controller.paneArea.tree
+    let made = fixture.made.count
+    let layout =
+      #"{"split":"row","children":[\#(fixture.leaf(source)),"#
+      + #"{"open":"terminal","directory":"/synthetic"}]}"#
+
+    let call = Task { @MainActor in
+      try await self.layOut(fixture, layout, budget: self.program)
+    }
+
+    guard await gate.waitForCheck() else { return XCTFail("the layout never reached its check") }
+
+    XCTAssertGreaterThan(fixture.made.count, made, "the layout staged nothing")
+
+    drain(fixture, program, turns: 6)
+    gate.open()
+
+    do {
+      _ = try await call.value
+      XCTFail("a layout published with no turn")
+    } catch let error as ScriptCallError {
+      XCTAssertEqual(error.kind, .rateLimited)
+    }
+
+    XCTAssertTrue(
+      fixture.made.dropFirst(made).allSatisfy(\.closed), "a refused layout left an applet open")
+    XCTAssertEqual(controller.paneArea.tree, before)
   }
 
   /// Catches a later layout that replaces a member's applet, or that sweeps up a pane the user

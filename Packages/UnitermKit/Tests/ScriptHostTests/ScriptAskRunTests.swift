@@ -5,6 +5,7 @@ import Foundation
 import QuestionForm
 import ScriptTestSupport
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import ScriptHost
@@ -375,6 +376,42 @@ final class ScriptAskRunTests: XCTestCase {
     XCTAssertEqual(result.status, 75, result.standardError)
     XCTAssertEqual(result.standardOutput, "")
     XCTAssertFalse(result.standardError.isEmpty)
+  }
+
+  /// Catches a budget refusal that exits as another outcome. A program past its Questions turns
+  /// gets the wire's `rate-limited` kind, which exits 80, a status no other outcome uses. `busy`
+  /// keeps 75, so a script can tell a full pane from a budget that refills.
+  func testARateLimitedRefusalExitsEighty() async throws {
+    windows.formRefusal = ScriptCallError(.rateLimited, ProgramBudgetKind.questions.refusalText)
+
+    let asking = try start(kind: "text", ["Name?"])
+    let result = try await finish(asking)
+
+    XCTAssertEqual(result.status, 80, result.standardError)
+    XCTAssertEqual(result.standardOutput, "")
+    XCTAssertTrue(
+      result.standardError.contains(ProgramBudgetKind.questions.refusalText),
+      result.standardError)
+  }
+
+  /// Catches a credit that does not carry from one `uniterm ask` command to the next in a terminal
+  /// session, and one that carries too far. The second command, in the same session, rides the
+  /// user's submission of the first. The third follows the second's cancel, so it pays.
+  func testTheCreditCarriesFromOneAskCommandToTheNextInASession() async throws {
+    var payments: [String] = []
+
+    for index in 0..<3 {
+      let asking = try start(kind: "text", ["Name?"])
+
+      try await answer(
+        index == 1 ? .cancelled(action: "cancel") : submitted(["answer": .text("x")]))
+      _ = try await finish(asking)
+
+      payments.append(
+        windows.askedForms[index].payment == .credit(FormCreditToken()) ? "credit" : "turn")
+    }
+
+    XCTAssertEqual(payments, ["turn", "credit", "turn"])
   }
 
   /// Catches a refusal that exits as unreachable or as an answer. The app reached and said no, so

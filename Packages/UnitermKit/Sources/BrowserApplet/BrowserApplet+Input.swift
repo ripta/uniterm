@@ -186,11 +186,7 @@ extension BrowserApplet {
   private func focus(_ target: InputTarget, for command: ValidatedAppletCommand)
     throws(AppletCommandError)
   {
-    let held = target.window.firstResponder
-
-    if held === target.view { return }
-
-    if let held = held as? NSView, held.isDescendant(of: target.view) { return }
+    if holdsKeyboard(target.view, in: target.window) { return }
 
     let moved = try host?.applet(self, take: .keyboard, for: command.budget) {
       target.window.makeFirstResponder(target.view)
@@ -200,6 +196,15 @@ extension BrowserApplet {
       throw AppletCommandError(
         .failed, "the tab could not take keyboard focus, so nothing was sent")
     }
+  }
+
+  /// True when the window's first responder is the view or a view inside it.
+  func holdsKeyboard(_ view: NSView, in window: NSWindow) -> Bool {
+    guard let held = window.firstResponder else { return false }
+
+    if held === view { return true }
+
+    return (held as? NSView)?.isDescendant(of: view) ?? false
   }
 
   private func deliver(_ events: [NSEvent], to view: BrowserWebView) {

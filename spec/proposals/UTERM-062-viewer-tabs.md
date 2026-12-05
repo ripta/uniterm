@@ -26,8 +26,9 @@
   rationale is gone, and a batch would give one tab and new panes where a drop of the same files gives tabs. Its M3
   checks pin the batch rule, the replaced-document Reopen entry, the map's "Discard and Open", and the refusal of a
   second replace while a question is up. These need amending before M3 is built, or 062 makes them dead code. Its M3
-  also gains the rate bound on routed opens that add a tab, keyed on the source pane for `uniterm open` and on the
-  sending app for a Launch Services sender. Its M5's program file opens gain the same bound, keyed on the run.
+  also gains UTERM-075's opening kind on routed opens that add a tab, keyed on the terminal session for `uniterm open`
+  and on the sending app for a Launch Services sender. Its M5's program file opens spend the same kind, keyed by
+  source. Amended 2026-12-05; see Decision Log.
 - UTERM-015 — "How a file type maps to an applet" and the drop rules: a viewer pane takes several dropped files. Its
   rule that a caller learns nothing about a user's file outside its read scope must hold per tab. See "Read scope
   applies to each tab".
@@ -417,9 +418,10 @@ None. Every question is settled.
   version 0 under UTERM-063, which makes no compatibility promise, and the only such programs are the user's own. The user chose this at
   the review gate.
 - **Program-opened text and map tabs have no memory bound** — likelihood: low, impact: medium.
-  A loaded tab stays loaded, and each keeps its own web view or map view. A run at the rate bound accumulates them, and
-  ADR-07 asks the design to say what bounds that. Accepted: the rate bound limits how fast a run adds them, revoking
-  the run ends its reach, and the user closes tabs as with any tabs they keep. Per-view cost is not measured. (autonomous)
+  A loaded tab stays loaded, and each keeps its own web view or map view. A source at the opening budget accumulates
+  them, and ADR-07 asks the design to say what bounds that. Accepted: UTERM-075's opening kind limits how fast a source
+  adds them, covering the viewer `open`, revoking the run ends its reach, and the user closes tabs as with any tabs
+  they keep. Per-view cost is not measured. (autonomous) Amended 2026-12-05; see Decision Log.
 - **UTERM-006 M5 is built on one source per image pane** — likelihood: medium, impact: low.
   Mitigation: amend UTERM-006 M5's driver reads to name a tab when this proposal is accepted, before M5 is scheduled.
 - **The payload change strands a newer layout on an older build** — likelihood: medium, impact: low.
@@ -458,9 +460,9 @@ Amended 2026-11-27; see Decision Log.
   a viewer's events carry their tab's identity
 - UTERM-064's find query and pane listing see viewer tabs and their owners
 - A tab brought back by Reopen Closed Tab is the user's, whoever owned it before
-- The rate bound on `open` keys on the run's grant, and an `open` past it is refused as busy. A driver's bound in its
-  own pane keys on its run, so a revoked driver whose commands still run keeps its bound. The user's own opens are
-  never limited
+- The viewer `open` spends UTERM-075's opening kind, keyed by source, and an `open` past it is refused as
+  `rate-limited`. A driver's open in its own pane keys on its run, so a revoked driver whose commands still run keeps
+  its bound. The user's own opens are never limited. Amended 2026-12-05; see Decision Log.
 - Sent files are kept per tab, and a file is released when its tab closes, so a second send never deletes a file an
   open tab reads. A tab's earlier sent file stays on disk while the tab can still go back to it, and closing the tab
   removes every sent file it held, by UTERM-070's rule
@@ -697,6 +699,16 @@ Amended 2026-11-27; see Decision Log.
     a program's replace into a named tab: `send` in all four, `show-markdown` in M3, and `show` in M4.
   - M2's budget for each file replaces UTERM-070's paired leases.
   - Added the UTERM-070 Impacts line.
+- 2026-12-05: Amended for UTERM-075, whose decision "The opening budget replaces UTERM-062's rate bound on tab opens"
+  the user made on 2026-11-29. It changes the rate bound the user kept at this proposal's review gate on 2026-11-26.
+  Three places changed.
+  - The Impacts entry for UTERM-018 said M3 and M5's opens gain "the rate bound on routed opens that add a tab, keyed on
+    the source pane for `uniterm open`". They now gain UTERM-075's opening kind, keyed on the terminal session.
+  - The risk "Program-opened text and map tabs have no memory bound" said a run at the rate bound accumulates tabs and
+    the rate bound limits how fast. It now rests on the opening kind, which covers the viewer `open`.
+  - M1's check said the rate bound on `open` keys on the run's grant and refuses as busy. The viewer `open` now spends
+    the opening kind keyed by source, and past it is refused as `rate-limited`. UTERM-075 M2 builds it. M1 is not
+    started. (user decision, UTERM-075)
 
 ## References
 

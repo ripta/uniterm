@@ -440,10 +440,32 @@ There are four kinds of budget, named by what a command takes from the user. Spe
 Each kind holds 6 turns and refills one turn every 10 seconds. The four bursts sum to 24, and the steady rates sum to 24
 takings a minute. A budget is kept in memory only. A relaunch starts every budget full.
 
-- This build spends the `keyboard` kind. The browser's `click`, `scroll`, `press-key`, and `type-text` spend one turn
-  when they move the keyboard to the tab. Input to a tab that already holds the keyboard spends nothing.
+Each command spends one turn of the kind of its main effect, however much that effect makes. A command that spends
+nothing is never refused.
+
+| Kind        | Commands that spend it                                                                                         |
+| ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `keyboard`  | The browser's `click`, `scroll`, `press-key`, and `type-text`, when they move the keyboard to the tab. The browser's `navigate`, when the load moves the keyboard to a page that did not hold it |
+| `selection` | The browser's `select`, when it shows another tab. `zoom-pane` and `unzoom-pane`, when they change which panes the window shows |
+| `opening`   | The browser's `open`, `open-pane`, `open-tab`, `request-layout`, `open-window`, and `place-window`, when it moves the window. An exec driver's layout. `uniterm open`, under a terminal session's allowance to open files. A Launch Services open from an app the user allowed for its session |
+| `questions` | `open-form`, the `ask-*` functions, and `uniterm ask`                                                              |
+
+- Input or `navigate` to a tab that already holds the keyboard spends nothing. So does `select` of the tab already
+  shown, a `zoom-pane` of a pane already zoomed, and a `place-window` that finds the window where it belongs.
+- A browser `open` spends one `opening` turn and no `keyboard` turn, although it moves the keyboard to the address
+  field.
 - A command spends a turn only once its move has happened. A command refused before any effect, such as for a bad
   argument, a tab the program does not own, a tab that is not selected, or a focus move AppKit refuses, spends nothing.
+  A layout is checked before it is staged, and spends in the turn that publishes it, so a layout refused while it waits
+  spends nothing.
+- The first ask after the user submitted the requester's last form spends nothing. An ask after a cancel, a dismissal,
+  an end the program caused, or a discard of a form still open spends a `questions` turn. One submission covers one ask.
+  In a terminal session, the credit carries from one `uniterm ask` command to the next.
+- One command spends one turn, however many tabs, panes, or windows it makes. `uniterm open` takes at most 256 paths and
+  a layout at most 16 panes, which bound the size of one command. To open many paths, name them in one command:
+  `uniterm open a b c` spends one `opening` turn.
+- An open the user allowed by answering a question spends nothing. Neither does an open from Finder or another of
+  Apple's openers, and neither does an open that the session's or the sender's own guards refuse.
 - A command past its budget is refused at once, and nothing runs. It is never held until the budget refills.
 
 The refusal reads the same everywhere. It is `rate-limited` on the wire, as a failure kind and as the exec wire's error
@@ -465,6 +487,22 @@ when the kind's budget is whole again. The line names the program and the kind, 
 
 > deploy is out of keyboard turns. Its budget refills over time, one turn every 10 seconds. Revoke it from the pane's
 > control badge to stop it.
+
+A terminal session's allowance to open files has no program to revoke, so its line names the session's pane:
+
+> Terminal session in Pane 3 is out of opening turns. Its budget refills over time, one turn every 10 seconds. Stopping
+> the loop or ending the session in that pane ends the opens.
+
+An app that opens files through Launch Services has no pane and no badge, so its line says how to end its allowance. It
+is keyed by the sending app, and its budget ends with the app:
+
+> Launcher is out of opening turns. Its budget refills over time, one turn every 10 seconds. Quitting Launcher ends its
+> allowance to open files.
+
+`uniterm open` past its budget is refused in its reply, and nothing is queued. It prints the app's text, which ends with
+the form that opens many paths for one turn, and exits 80. `uniterm ask` exits 80 for the same refusal. No other
+outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that holds as many forms as it may. An older
+`uniterm open` treats the new answer as a failure and never as success.
 
 `open-pane` and `open-tab` raise a struct of `:kind` and `:message` on every failure, as `send-command` does.
 

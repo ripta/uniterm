@@ -46,6 +46,14 @@ struct FormSlot {
   var isOpen: Bool { outcome == nil }
 }
 
+/// What a submitted form leaves its requester: the next ask is free. A terminal session's credit
+/// carries from one `uniterm ask` command to the next, so it outlives the connection. Any other
+/// requester's credit ends with its connection.
+struct FormCredit: Equatable {
+  let connection: UInt64
+  let survivesConnection: Bool
+}
+
 /// The result slots of every connection's forms.
 ///
 /// A connection holds at most `perConnection` slots. The number matches the cap of the text
@@ -186,21 +194,25 @@ extension ScriptHost {
     }
 
     let (requester, kind) = formRequester(for: connection, caller: caller)
+    let payment = takePayment(of: requester, for: connection, caller: caller)
 
     if caller.isExternal, caller.window == nil {
       return openFirstForm(
-        spec, handle: handle, requester: requester, kind: kind, caller: caller, on: connection,
-        windows: windows, reply: reply)
+        spec, handle: handle, requester: requester, kind: kind, caller: caller, payment: payment,
+        on: connection, windows: windows, reply: reply)
     }
 
     let placed: ScriptValue
 
     do {
-      placed = try windows.openForm(spec, requester: requester, caller: caller) {
-        [weak self] outcome in
+      placed = try windows.openForm(
+        spec, requester: requester, caller: caller, payment: payment.payment
+      ) { [weak self] outcome in
         self?.formResolved(handle, outcome)
       }
     } catch {
+      restore(payment, for: requester)
+
       return reply(Self.failure(error))
     }
 
@@ -218,8 +230,8 @@ extension ScriptHost {
   /// authority is read again before anything opens, and again once the form is placed.
   private func openFirstForm(
     _ spec: FormSpec, handle: UInt64, requester: FormRequester, kind: FormRequesterKind,
-    caller: ScriptCaller, on connection: ScriptConnection, windows: any ScriptWindowAPI,
-    reply: @escaping (ScriptResult) -> Void
+    caller: ScriptCaller, payment: TakenPayment, on connection: ScriptConnection,
+    windows: any ScriptWindowAPI, reply: @escaping (ScriptResult) -> Void
   ) {
     forms.insert(
       FormSlot(
@@ -233,12 +245,13 @@ extension ScriptHost {
 
       do {
         shown = try await windows.openFirstForm(
-          spec, requester: requester, caller: caller,
+          spec, requester: requester, caller: caller, payment: payment.payment,
           stillAllowed: { try self.requireAuthority(connection) },
           windowOpened: { self.externalOpened(connection.id, in: $0) },
           resolved: { [weak self] outcome in self?.formResolved(handle, outcome) })
       } catch {
         forms.remove(handle)
+        restore(payment, for: requester)
 
         return reply(Self.failure(error))
       }
@@ -257,6 +270,30 @@ extension ScriptHost {
 
       reply(Self.result(of: Self.formAnswer(handle: handle, placed: shown)))
     }
+  }
+
+  /// What an ask pays, and the credit it took to pay it.
+  struct TakenPayment {
+    let payment: FormPayment
+    let credit: FormCredit?
+  }
+
+  /// Takes the requester's credit when it has one, so a second ask cannot ride the same
+  /// submission, and otherwise spends a question turn of the requester's budget. The credit goes
+  /// back if the form does not open.
+  private func takePayment(
+    of requester: FormRequester, for connection: ScriptConnection, caller: ScriptCaller
+  ) -> TakenPayment {
+    if let credit = formCredits.removeValue(forKey: requester.key) {
+      return TakenPayment(payment: .credit(FormCreditToken()), credit: credit)
+    }
+
+    return TakenPayment(
+      payment: .turn(budgetSource(for: connection, caller: caller)), credit: nil)
+  }
+
+  private func restore(_ payment: TakenPayment, for requester: FormRequester) {
+    if let credit = payment.credit { formCredits[requester.key] = credit }
   }
 
   /// What `open-form` answers: the handle the program waits on, and the pane and tab the form
@@ -296,6 +333,10 @@ extension ScriptHost {
 
     forms.remove(handle)
 
+    // The helpers discard a form after reading its answer, so a discard of a form the user already
+    // submitted keeps the credit that submission gave. A discard of a form still open gives none.
+    if slot.isOpen { formCredits[slot.requester.key] = nil }
+
     if let id = slot.waiting {
       connection.reply(id: id, result: .failure(.ended, Self.formEndedText))
     }
@@ -316,6 +357,13 @@ extension ScriptHost {
     forms.update(handle) {
       $0.outcome = outcome
       $0.waiting = nil
+    }
+
+    if case .submitted = outcome {
+      formCredits[slot.requester.key] = FormCredit(
+        connection: slot.connection, survivesConnection: !slot.kind.closesTabWithConnection)
+    } else {
+      formCredits[slot.requester.key] = nil
     }
 
     guard let id = slot.waiting, let connection = listener.findConnection(slot.connection) else {
@@ -379,6 +427,10 @@ extension ScriptHost {
   /// every handle is freed. A requester that is a run or a connection loses its tab. A terminal
   /// session keeps a tab that shows an outcome, and shows the ended form in one that was open.
   func endForms(of connection: UInt64) {
+    formCredits = formCredits.filter {
+      $0.value.connection != connection || $0.value.survivesConnection
+    }
+
     let held = forms.slots(of: connection)
 
     guard !held.isEmpty else { return }
@@ -401,6 +453,8 @@ extension ScriptHost {
   /// A terminal session ended. Its requester's tab goes, a resolved one included.
   func endForms(ofSession root: ProcessIdentity, generation: UInt64?, window: UInt64) {
     guard let generation else { return }
+
+    formCredits[Self.sessionKey(root, generation: generation)] = nil
 
     windows?.endForms(requester: Self.sessionKey(root, generation: generation), window: window)
   }
@@ -551,7 +605,7 @@ extension ScriptHost {
 
     return ProgramBudgetSource(
       key: status.key, name: status.name, window: status.window, pane: status.pane,
-      isOpenAllowance: isOpenAllowance)
+      style: isOpenAllowance ? .openAllowance : .controlBadge)
   }
 
   /// Who a connection's form names as its asker, from what the transport established. A script

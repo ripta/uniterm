@@ -66,7 +66,8 @@ final class ScriptStrictDecodeTests: XCTestCase {
     .ping(4), .stop,
     .controllerAdmitted(snapshot: "/synthetic/s", version: Data(repeating: 1, count: 32)),
     .controllerRefused("synthetic"), .controllerReviewing("synthetic"),
-    .fileRunAdmitted, .undeclaredAdmitted, .openDone, .questionOnlyAdmitted,
+    .fileRunAdmitted, .undeclaredAdmitted, .openDone, .openRateLimited("synthetic"),
+    .questionOnlyAdmitted,
   ]
 
   /// Catches a decoder that ignores a byte after a message's last field, which a program that

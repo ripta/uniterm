@@ -58,10 +58,12 @@ final class ScriptCallTableTests: XCTestCase {
     }
 
     XCTAssertEqual(names(.byCommand), ["send-command"])
-    XCTAssertEqual(names(.opening), ["open-pane", "open-tab", "open-window", "request-layout"])
+    XCTAssertEqual(
+      names(.opening), ["open-pane", "open-tab", "open-window", "place-window", "request-layout"])
+    XCTAssertEqual(names(.selection), ["unzoom-pane", "zoom-pane"])
     XCTAssertEqual(names(.asking), ["open-form"])
     XCTAssertEqual(
-      names(.nothing).count + 1 + 4 + 1, ScriptCallKind.allCases.count,
+      names(.nothing).count + 1 + 5 + 2 + 1, ScriptCallKind.allCases.count,
       "every call is in exactly one group")
   }
 

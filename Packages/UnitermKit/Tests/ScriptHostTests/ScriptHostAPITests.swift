@@ -422,9 +422,12 @@ final class ScriptHostAPITests: XCTestCase {
   }
 
   /// Catches a refusal for a spent budget that the script cannot tell from a plain failure. The app
-  /// answers `rate-limited`, and `send-command`, `open-pane`, and `open-tab` each raise it as the
-  /// keyword `:rate-limited`, so a script matches the kind and waits for the budget to refill.
+  /// answers `rate-limited`. `send-command`, `open-pane`, `open-tab`, `request-layout`, and `ask`
+  /// each raise it as the keyword `:rate-limited`, so a script matches the kind and waits for the
+  /// budget to refill.
   func testARateLimitedAnswerReachesTheScriptAsItsKind() async throws {
+    windows.formRefusal = ScriptCallError(.rateLimited, ProgramBudgetKind.questions.refusalText)
+
     try await run("rate-limited")
   }
 

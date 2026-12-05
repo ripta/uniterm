@@ -32,9 +32,15 @@ public enum ScriptHelperMain {
     /// `uniterm ask`: the form ended before the user answered it.
     public static let formEnded: Int32 = 4
 
-    /// `uniterm ask`: uniterm holds as many forms from this program as it may, or the program's
-    /// budget is spent. Both are temporary, so the caller may try again later.
+    /// `uniterm ask`: uniterm holds as many forms from this program as it may. The caller may try
+    /// again once one ends.
     public static let busy: Int32 = 75
+
+    /// `uniterm open` and `uniterm ask`: the program's budget is spent. It refills over time, so
+    /// the caller may try again later. No other outcome uses this status, so a script that waits
+    /// for a refill never mistakes it for a full pane. Sysexits names nothing for it, and the
+    /// number follows the memory limit's.
+    public static let rateLimited: Int32 = 80
 
     /// The app was reached and refused the run: strict mode, a rejected review, a denial, or a
     /// power the file did not declare. A caller that retries on `unavailable` must not retry this.

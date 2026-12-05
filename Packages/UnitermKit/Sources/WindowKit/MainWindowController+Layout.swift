@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import PaneModel
 import ScriptHost
+import StatusKit
 
 /// Fresh applets and their control modes before a presenter window is shown.
 @MainActor
@@ -65,12 +66,20 @@ extension MainWindowController {
   ///
   /// An owner has at most one layout in preparation. A second one is refused as busy before
   /// anything is built.
+  ///
+  /// The layout spends one opening turn of `budget`, however many panes it makes. A source with no
+  /// turn is refused before staging builds any applet. The turn is spent in the turn that
+  /// publishes, so a layout refused while it waits spends nothing.
   func requestLayout(
-    _ request: LayoutRequest, anchor: NodeID, owner: GroupOwner,
+    _ request: LayoutRequest, anchor: NodeID, owner: GroupOwner, budget: ProgramBudgetSource,
     authorize: @MainActor () throws -> Void,
     directoryExists: @escaping @Sendable (String) -> Bool
   ) async throws -> [NodeID] {
     try authorize()
+
+    guard let windowSet else { throw ScriptCallError.refused("uniterm is closing this window") }
+
+    try windowSet.refuseIfSpent(.opening, for: budget)
 
     guard layoutsInPreparation.insert(owner).inserted else {
       throw ScriptCallError.busy(
@@ -91,7 +100,11 @@ extension MainWindowController {
 
       try authorize()
 
-      return try publish(staged)
+      guard let panes = try windowSet.spend(.opening, for: budget, { try publish(staged) }) else {
+        throw ScriptCallError.failed("the layout did not publish")
+      }
+
+      return panes
     } catch {
       staged.discard()
       throw error

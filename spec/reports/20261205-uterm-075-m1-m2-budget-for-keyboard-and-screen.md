@@ -64,7 +64,69 @@ Thirteen browser commands, such as `watch-console` and `set-timezone`, answer `u
 
 ## M2: Opening, selecting, and forms
 
-Queued.
+Commit: "Bound how often a program opens, selects, or asks".
+
+The first implementer hung for about an hour on a permission prompt for a scratchpad build script. A nudge got no answer, so the coordinator stopped it. A fresh implementer continued from its partial work in the tree, with no ad-hoc scripts.
+
+### What was built
+
+- Opening: browser `open`, `open-pane`, `open-tab`, `open-window`, `request-layout`, driver layouts, and `uniterm open` under a session's allowance. `place-window` also spends Opening, only when the window moves.
+- Selection: browser `select`, and `zoom-pane` and `unzoom-pane` when they change what the window shows.
+- Keyboard: `navigate`, only when the load takes the keyboard.
+- Questions: forms and the `ask-*` helpers. The first ask after the user submitted the requester's last form is free.
+- A layout is checked before staging builds anything, then checked and spent in its publish turn.
+- `uniterm open` under the allowance spends at admission. Past the budget it answers with a new `openRateLimited` message, tag 16 at version 0, and queues nothing. The paid turn rides the queued request, so the drain never checks or spends again.
+- Launch Services senders with a standing grant pay at admission, keyed by sender. Finder and Apple's openers are never counted.
+- Sweeps: every `ScriptCallKind`, the browser with no ungated commands, and the viewers. With every budget spent, nothing changes on screen.
+- `ask-all.janet` runs through the real gate, and spends 3 Questions turns.
+- docs/scripting.md names each kind, the refusal, the credit, the exit status, and the 256-path and 16-pane limits.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean, after the last edit |
+| full `make test-package`, first run | 18 failures this change caused, fixed |
+| full `make test-package` | 5390 tests, pass |
+| `make test-app-select` ScriptOpenUITests, QuestionsWireUITests, PaneControlUITests, ExecPaneUITests, BrowserRemoteUITests | 20 tests, 0 failures, before and after the review fixes |
+| `proposals.py freeze` | no hunks |
+
+The last full package run came before one edit, which removed an initializer. The UI run built the final source.
+
+### Bug found and fixed
+
+The first implementer's partial code cleared the submit credit on every form discard. The `ask-*` helpers discard each form after reading it, so no credit survived. `ProgramBudgetFormTests` caught it when `ask-all.janet` was refused at its seventh form. Now only a discard of a form that is still open clears the credit. The fix rides this milestone's commit.
+
+### Best guesses (in the proposal's Decision Log)
+
+1. `place-window` spends Opening, only when the window moves. Its turn is paid before the first full-screen transition. It comes back when that transition fails with the window unmoved.
+2. `zoom-pane` and `unzoom-pane` spend Selection when they change what the window shows. Both rest on "Four kinds": "A path added later takes the kind of its effect".
+3. A Launch Services sender's limit line says that quitting the app ends its allowance.
+4. `rate-limited` exits 80 for both `uniterm open` and `uniterm ask`, a status nothing else uses. `busy` keeps 75. A test pins that no two statuses collide.
+5. A refused ask gives back its credit.
+6. The submit credit is a token only the script host can make.
+
+### Deviations and open items
+
+- UTERM-039's "Defer a rate bound on a controller's opens" is the user's decision of 2026-11-21. The run left it, its P15 deviation, and its revisit hook as written. It added a **Pending override** recommending they close, since M2 built the rate. This waits on the user.
+- UTERM-062 had no Design Decisions text on the rate bound. Its Impacts, risk, and M1 check now name the Opening kind. Each carries an Amended marker that cites the user's answer of 2026-11-29 in UTERM-075.
+- UTERM-049 M3 gained a `save-tabs` Questions check and a tab-file open check, tagged as an addition.
+- A Launch Services batch that the router later asks about has already spent its turn.
+
+### Review findings
+
+- The exit status was not the check's "own exit status": fixed with 80.
+- `place-window` could lose a turn when its first transition failed: CONFIRMED by a test that failed first, and fixed with a refund.
+- Missing Amended markers, and an inconsistent UTERM-062 sentence: fixed.
+- The form credit was a public case any caller could pass: fixed with a token.
+- Comment reflows: fixed.
+- The reviewer asked whether the `place-window` and zoom budgets need an `addition` tag: dismissed. The proposal's own rule puts a later path under the kind of its effect.
+- "Keyed by the sending app": traced. UTERM-018 keys a sender's grant by process ID and version, the same identity the budget uses.
+- adr-impact: no conflicts. UTERM-019's P15 deviation closes in part. UTERM-039's closes in behavior, and on paper only once the user rules.
+
+### Budget audit
+
+The UI tests run on the real clock. The most any one test spends from one source is 3 Opening turns, 1 Selection, and 2 Questions, all within 6. Two package tests spent past 6, and now advance the clock or use one source per requester.
 
 ## Row review
 

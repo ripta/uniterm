@@ -84,6 +84,9 @@ unbounded, and it is deferred, not rejected. Amended 2026-11-21; see Decision Lo
 
 **Revisit:** when a controller is seen opening tabs in a loop, or when the browser gains unloading of background tabs;
 file a follow-up proposal for a per-controller rate on opens.
+**Pending override:** close this deferral. UTERM-075 M2 built the per-controller rate on opens that the revisit hook
+asks for: its opening kind bounds how often a controller opens tabs, keyed by source, with a named refusal. Remove the
+hook, and mark the ADR-14 P15 deviation closed. Recommended by UTERM-075 M2's implementer (autonomous).
 
 ## Design Decisions (Open)
 
@@ -115,7 +118,9 @@ None.
 - `open` is never refused for the number of tabs the caller holds
 - `controllerTabLimit` and its refusal are gone
 - `testAGrantMayHoldOnlyAFixedNumberOfTabs` (`BrowserRemoteTests.swift:218-244`) is replaced by a test that opens at
-  least 17 tabs from one grant, using a literal count. The last open succeeds and adds a tab
+  least 17 tabs from one grant, using a literal count. The last open succeeds and adds a tab. Each open spends an
+  opening turn under UTERM-075, so the test advances the budget's clock before each open, or runs within the Opening
+  budget. Amended 2026-12-05; see Decision Log.
 - The type's doc comment in `BrowserApplet+Remote.swift` no longer lists a tab cap among the checks before the user's
   action
 - Another grant's opens, tab ownership, and the permission check are unchanged
@@ -153,6 +158,15 @@ is needed.
   opens, with a revisit hook. The runaway-controller risk said "A rate limit or a pane-wide cap would apply to the
   user's New Tab too, and is out of scope." A rate on one controller's opens would not apply to the user's New Tab.
 - 2026-11-22: Scheduled as UTERM-039 M1 in queue.md.
+- 2026-12-05: M1's 17-tab check amended for UTERM-075. It said the test opens at least 17 tabs from one grant. Every
+  open now spends an opening turn of the grant's source budget, and a burst holds 6. The test advances the budget's
+  clock before each open, or runs within the Opening budget. M1 is not started. (autonomous)
+- 2026-12-05: UTERM-075's opening kind is the per-controller rate on opens that "Defer a rate bound on a controller's
+  opens" and its revisit hook ask for, so the deferral and the ADR-14 P15 deviation are met in code. That decision is
+  the user's of 2026-11-21, so its text, the deviation entry, the risk text, and the hook stay as written until the
+  user answers. The question for the user: remove the hook and mark the deviation closed, or keep them. UTERM-075 M2
+  names this closing, and records the open question. A **Pending override:** line under the decision recommends closing
+  it. (autonomous, override pending)
 
 ## References
 

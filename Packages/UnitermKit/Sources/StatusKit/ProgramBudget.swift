@@ -67,18 +67,32 @@ public struct ProgramBudgetSource: Sendable, Equatable {
 
   public let pane: UInt64?
 
-  /// True when the budget is a terminal session's allowance to open files, which has no program to
-  /// revoke. The line then names the session's pane, where the user stops the loop.
-  public let isOpenAllowance: Bool
+  /// Where the user ends the program's spending, which decides what the limit line says.
+  public let style: LimitLineStyle
 
   public init(
-    key: String, name: String, window: UInt64?, pane: UInt64?, isOpenAllowance: Bool = false
+    key: String, name: String, window: UInt64?, pane: UInt64?,
+    style: LimitLineStyle = .controlBadge
   ) {
     self.key = key
     self.name = name
     self.window = window
     self.pane = pane
-    self.isOpenAllowance = isOpenAllowance
+    self.style = style
+  }
+
+  /// Where the user stops a source that spends its budget.
+  public enum LimitLineStyle: Sendable, Equatable {
+    /// A program the user can revoke from the control badge of its pane.
+    case controlBadge
+
+    /// A terminal session's allowance to open files, which has no program to revoke. The line names
+    /// the session's pane, where the user stops the loop.
+    case openAllowance
+
+    /// An app that opens files through Launch Services, which has no pane and no badge. The user
+    /// ends its allowance by quitting it.
+    case sendingApp
   }
 
   /// The one line that says a program reached its limit. It comes from uniterm, never from the
@@ -86,13 +100,18 @@ public struct ProgramBudgetSource: Sendable, Equatable {
   public func limitLine(for kind: ProgramBudgetKind) -> String {
     let refill = "Its budget refills over time, one turn every \(Int(kind.size.refill)) seconds."
 
-    if isOpenAllowance {
-      return "\(name) is out of \(kind.turnsName) turns. \(refill) Stopping the loop or ending the "
-        + "session in that pane ends the opens."
-    }
+    let head = "\(name) is out of \(kind.turnsName) turns. \(refill)"
 
-    return "\(name) is out of \(kind.turnsName) turns. \(refill) Revoke it from the pane's "
-      + "control badge to stop it."
+    switch style {
+    case .openAllowance:
+      return "\(head) Stopping the loop or ending the session in that pane ends the opens."
+
+    case .sendingApp:
+      return "\(head) Quitting \(name) ends its allowance to open files."
+
+    case .controlBadge:
+      return "\(head) Revoke it from the pane's control badge to stop it."
+    }
   }
 }
 
@@ -147,6 +166,19 @@ public final class ProgramBudgets {
     bucket.spend(at: now)
     entry.buckets[kind] = bucket
     entries[key] = entry
+  }
+
+  /// Gives back one turn that was spent for a move that never happened.
+  public func refund(_ kind: ProgramBudgetKind, for key: String) {
+    prune()
+
+    guard var entry = entries[key], var bucket = entry.buckets[kind] else { return }
+
+    bucket.refund()
+    entry.buckets[kind] = bucket
+    entries[key] = entry
+
+    prune()
   }
 
   /// What one gated move came to.

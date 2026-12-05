@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import DefaultsTestSupport
 import Preferences
+import ScriptHost
 import StatusKit
 import XCTest
 
@@ -146,5 +147,99 @@ final class ProgramBudgetWindowTests: XCTestCase {
 
     XCTAssertEqual(windows.programBudgets.sourceCount, 0)
     XCTAssertTrue(try windows.takeTurn(.keyboard, for: program) { true })
+  }
+
+  // MARK: Check, spend, and pay
+
+  /// Catches a check that spends, and a refusal that posts on every call. The check alone refuses a
+  /// source with no turn, posts one line for the stretch, and never takes a turn from one that has
+  /// some.
+  func testTheCheckAloneNeverSpendsAndPostsOneLinePerStretch() throws {
+    let controller = try windows.open()
+    let program = source("session:5:5:5", window: controller.scriptWindowID)
+
+    for _ in 0..<20 { try windows.refuseIfSpent(.opening, for: program) }
+
+    XCTAssertEqual(windows.programBudgets.sourceCount, 0, "a check spent a turn")
+
+    try spendAll(program, kind: .opening)
+
+    for _ in 0..<3 {
+      XCTAssertThrowsError(try windows.refuseIfSpent(.opening, for: program)) {
+        XCTAssertEqual(($0 as? ScriptCallError)?.kind, .rateLimited)
+        XCTAssertEqual(($0 as? ScriptCallError)?.text, ProgramBudgetKind.opening.refusalText)
+      }
+    }
+
+    XCTAssertEqual(history(controller), [program.limitLine(for: .opening)])
+  }
+
+  /// Catches a spend that charges for a move that threw or made nothing, and one that runs the move
+  /// with no turn. The move's own error passes through and costs nothing. A move that made nothing
+  /// costs nothing. A move that made something costs one turn.
+  func testTheThrowingSpendChargesOnlyForAMoveThatMadeSomething() throws {
+    _ = try windows.open()
+
+    let program = source("session:6:6:6")
+
+    struct Boom: Error {}
+
+    XCTAssertThrowsError(
+      try windows.spend(.opening, for: program) { () throws -> Int? in throw Boom() }
+    ) { XCTAssertTrue($0 is Boom) }
+
+    XCTAssertNil(try windows.spend(.opening, for: program) { () throws -> Int? in nil })
+    XCTAssertEqual(windows.programBudgets.sourceCount, 0)
+
+    XCTAssertEqual(try windows.spend(.opening, for: program) { () throws -> Int? in 7 }, 7)
+
+    for _ in 0..<5 { windows.programBudgets.spend(.opening, for: program.key) }
+
+    var ran = false
+
+    XCTAssertThrowsError(
+      try windows.spend(.opening, for: program) { () throws -> Int? in
+        ran = true
+        return 1
+      })
+    XCTAssertFalse(ran, "a move ran with no turn left")
+  }
+
+  /// Catches a payment that spends twice or not at all. Paying takes exactly one turn and answers
+  /// the proof that the later step carries. With no turn it refuses and posts.
+  func testPayingATurnSpendsOnceAndRefusesWithNoneLeft() throws {
+    _ = try windows.open()
+
+    let program = source("session:7:7:7")
+    let paid = try windows.payTurn(.opening, for: program)
+
+    XCTAssertEqual(paid.kind, .opening)
+    XCTAssertEqual(paid.source, program)
+
+    for _ in 0..<4 { _ = try windows.payTurn(.opening, for: program) }
+
+    _ = try windows.payTurn(.opening, for: program)
+
+    XCTAssertThrowsError(try windows.payTurn(.opening, for: program)) {
+      XCTAssertEqual(($0 as? ScriptCallError)?.kind, .rateLimited)
+    }
+  }
+
+  /// Catches a budget kept per window, which would give a source fresh turns in each window it
+  /// acts in. The same source in two windows spends from one budget of each kind.
+  func testASourceActingInTwoWindowsSpendsOneBudgetForEachKind() throws {
+    let first = try windows.open()
+    let second = try windows.open()
+    let inFirst = source("session:8:8:8", window: first.scriptWindowID)
+    let inSecond = source("session:8:8:8", window: second.scriptWindowID)
+
+    for _ in 0..<3 { _ = try windows.payTurn(.opening, for: inFirst) }
+    for _ in 0..<3 { _ = try windows.payTurn(.opening, for: inSecond) }
+
+    XCTAssertThrowsError(try windows.payTurn(.opening, for: inFirst))
+    XCTAssertThrowsError(try windows.payTurn(.opening, for: inSecond))
+
+    XCTAssertNoThrow(try windows.payTurn(.questions, for: inFirst), "another kind is whole")
+    XCTAssertNoThrow(try windows.payTurn(.selection, for: inSecond), "another kind is whole")
   }
 }

@@ -1072,8 +1072,8 @@ public enum ScriptHelperMessage: Equatable, Sendable {
   case undeclaredBegin(UndeclaredBegin)
 
   /// Declares the connection a `uniterm open` command, in place of `begin`. The app answers with
-  /// `openDone` or `controllerRefused`, and may first say the request waits for the user. The
-  /// connection makes no call.
+  /// `openDone`, `openRateLimited`, or `controllerRefused`, and may first say the request waits for
+  /// the user. The connection makes no call.
   case openBegin(OpenBegin)
 
   /// Declares the connection a question-only session, in place of `begin`. The command runs no
@@ -1538,6 +1538,11 @@ public enum ScriptAppMessage: Equatable, Sendable {
   /// did not allow gets `controllerRefused` instead.
   case openDone
 
+  /// The app took no part of a `uniterm open` request, because the session's allowance to open
+  /// files has no opening turn left. Nothing was queued. The text says that the budget refills over
+  /// time, and names the form that opens many paths in one command.
+  case openRateLimited(String)
+
   /// The app authenticated the command and admitted its question-only session. The command may
   /// make form calls now.
   case questionOnlyAdmitted
@@ -1556,6 +1561,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case .fileRunAdmitted: return 14
     case .undeclaredAdmitted: return 11
     case .openDone: return 12
+    case .openRateLimited: return 16
     case .questionOnlyAdmitted: return 13
     }
   }
@@ -1596,7 +1602,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
 
       body.put(raw: version.prefix(ScriptProtocol.versionDigestBytes))
 
-    case .controllerRefused(let text), .controllerReviewing(let text):
+    case .controllerRefused(let text), .controllerReviewing(let text), .openRateLimited(let text):
       body.put(string: text, limit: ScriptProtocol.maxFailureBytes)
 
     case .history(let lines, let final):
@@ -1642,6 +1648,7 @@ public enum ScriptAppMessage: Equatable, Sendable {
     case 14: return "file run admitted"
     case 11: return "undeclared admitted"
     case 12: return "open done"
+    case 16: return "open rate-limited"
     case 13: return "question-only admitted"
     default: return "tag \(type)"
     }
@@ -1747,6 +1754,12 @@ public enum ScriptAppMessage: Equatable, Sendable {
       try reader.finished()
 
       return .controllerReviewing(text)
+
+    case 16:
+      let text = try reader.string(limit: ScriptProtocol.maxFailureBytes)
+      try reader.finished()
+
+      return .openRateLimited(text)
 
     case 14:
       try reader.finished()

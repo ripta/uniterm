@@ -11,7 +11,14 @@ import XCTest
 private final class CapturingOpener: ScriptFileOpening {
   private(set) var paths: [[String]] = []
 
-  func open(_ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval) {
+  /// What the window layer answers to a standing allowance that has no turn left.
+  var spent: ScriptCallError?
+
+  func open(
+    _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
+  ) throws(ScriptCallError) {
+    if case .standingAllowance = approval, let spent { throw spent }
+
     self.paths.append(paths)
   }
   func label(of caller: ScriptCaller) -> String? { "zsh" }
@@ -23,6 +30,7 @@ private final class CapturingOpener: ScriptFileOpening {
 /// `CommandHelperSandboxTests` runs, or how the window layer places a pane.
 @MainActor
 final class ScriptOpenRunTests: XCTestCase {
+
   private var directory: URL!
   private var host: ScriptHost!
   private var opener: CapturingOpener!
@@ -126,6 +134,26 @@ final class ScriptOpenRunTests: XCTestCase {
     XCTAssertTrue(result.standardError.contains("working directory"), result.standardError)
     XCTAssertTrue(host.permissionRequests.rows.isEmpty)
     XCTAssertTrue(opener.paths.isEmpty)
+  }
+
+  /// Catches a budget refusal that exits as a success or as a plain failure. A session out of
+  /// Opening turns gets exit status 80, a status of its own, with the app's text
+  /// that names the form that opens many paths in one command. Nothing reaches the app.
+  func testAnOpenWithNoTurnLeftExitsEightyNamingTheOneCommandForm() async throws {
+    answer(.allowForSession)
+
+    let first = try await run(["/abs/one"])
+
+    XCTAssertEqual(first.status, 0, first.standardError)
+
+    opener.spent = ScriptCallError(.rateLimited, ProgramBudgetKind.opening.refusalText)
+
+    let refused = try await run(["/abs/two"])
+
+    XCTAssertEqual(refused.status, 80, refused.standardError)
+    XCTAssertEqual(refused.standardOutput, "")
+    XCTAssertTrue(refused.standardError.contains("uniterm open a b c"), refused.standardError)
+    XCTAssertEqual(opener.paths, [["/abs/one"]])
   }
 
   /// Catches a denial that exits as a success, and one that leaks anything about a file. The user's

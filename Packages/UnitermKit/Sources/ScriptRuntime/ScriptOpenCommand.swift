@@ -20,6 +20,9 @@ enum ScriptOpenCommand {
     shows you the paths and asks before it opens anything, unless you allowed this terminal
     session earlier.
 
+    The command exits 80 when this terminal session has opened too often. Its budget refills over
+    time, so try again later, or name every path in one command.
+
     The command exits 0 once uniterm took the request. That says nothing about any file, since a
     missing file, a type no applet opens, and a file that opened all look the same here. uniterm
     reports what it could not open in its own status bar.
@@ -195,6 +198,8 @@ enum ScriptOpenCommand {
       try ScriptSession.open(path: address.path, begin: OpenBegin(paths: paths))
 
       return ScriptHelperMain.Exit.ok
+    } catch ScriptSessionError.failed(.rateLimited, let text) {
+      return ScriptHelperMain.fail(text, status: ScriptHelperMain.Exit.rateLimited)
     } catch WireError.closed {
       return ScriptHelperMain.fail(
         "uniterm closed the connection before it answered",

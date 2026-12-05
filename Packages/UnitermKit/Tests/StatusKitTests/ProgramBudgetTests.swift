@@ -172,12 +172,20 @@ final class ProgramBudgetTests: XCTestCase {
         + "Revoke it from the pane's control badge to stop it.")
 
     let allowance = ProgramBudgetSource(
-      key: "k", name: "Terminal session in Pane 3", window: 1, pane: 3, isOpenAllowance: true)
+      key: "k", name: "Terminal session in Pane 3", window: 1, pane: 3, style: .openAllowance)
 
     XCTAssertEqual(
       allowance.limitLine(for: .opening),
       "Terminal session in Pane 3 is out of opening turns. Its budget refills over time, one turn "
         + "every 10 seconds. Stopping the loop or ending the session in that pane ends the opens.")
+
+    let sender = ProgramBudgetSource(
+      key: "k", name: "Launcher", window: nil, pane: nil, style: .sendingApp)
+
+    XCTAssertEqual(
+      sender.limitLine(for: .opening),
+      "Launcher is out of opening turns. Its budget refills over time, one turn every 10 seconds. "
+        + "Quitting Launcher ends its allowance to open files.")
   }
 
   /// Catches a refusal that reads differently on the wire than in the docs. Each kind names what it

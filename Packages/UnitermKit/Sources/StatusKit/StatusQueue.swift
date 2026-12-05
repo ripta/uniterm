@@ -664,4 +664,9 @@ struct TurnBucket: Sendable, Equatable {
   mutating func spend(at now: TimeInterval) {
     fullAt = max(fullAt, now) + refill
   }
+
+  /// Takes back the last spend. A bucket that comes out full stays full.
+  mutating func refund() {
+    fullAt -= refill
+  }
 }

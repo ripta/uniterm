@@ -5,6 +5,7 @@ import QuestionForm
 import QuestionsApplet
 import ScriptHost
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import WindowKit
@@ -38,8 +39,11 @@ final class QuestionsPlacementTests: XCTestCase {
     let who = caller ?? fixture.caller
     let spec = try FormSpecReader.decode(Data(Self.spec.utf8))
 
+    let source = ProgramBudgetSource(key: key, name: "Requester \(key)", window: nil, pane: nil)
+
     _ = try fixture.scripting.openForm(
-      spec, requester: FormRequester(key: key, name: "Requester \(key)"), caller: who
+      spec, requester: FormRequester(key: key, name: "Requester \(key)"), caller: who,
+      payment: .turn(source)
     ) { heard.outcomes.append($0) }
 
     return heard

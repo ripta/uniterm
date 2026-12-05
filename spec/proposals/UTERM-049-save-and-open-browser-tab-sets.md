@@ -547,6 +547,11 @@ Starts after UTERM-018 M5, which builds the script file open.
 - A program without pane control over the target pane, or whose target pane is outside its targets, is refused with
   an error that names what is missing, and no panel shows
 - A second `save-tabs` while a panel is up in that window is refused
+- `save-tabs` spends one turn of UTERM-075's questions kind through the gate, once the panel shows. A `save-tabs` past
+  the budget is refused as `rate-limited`, and no panel shows. A refusal before the panel spends nothing. Amended
+  2026-12-05; see Decision Log.
+- A script or controller's tab-file open spends UTERM-075's opening kind, as UTERM-018 M5's script file open does.
+  Amended 2026-12-05; see Decision Log.
 - A script or controller with path-read, pane control, and browser navigation opens a tab file through UTERM-018's
   script file open, into a new browser pane beside its source pane, with the same tabs, load, and sheet as the user's
   open. The pane joins the run's owned group
@@ -679,6 +684,9 @@ Starts after UTERM-018 M5, which builds the script file open.
   unsupported schema version or an unknown command". They now say the browser schema stays at 0.0, a changed meaning
   takes a new command name, and an unknown command is refused by name. The tab-set file's own version is not an
   external version and is unchanged.
+- 2026-12-05: Amended for UTERM-075, whose M2 checks that each path where a program opens or asks joins a kind. M3 gained
+  two checks. `save-tabs` shows a panel that asks the user, so it spends the questions kind, and the tab-file open spends
+  the opening kind through UTERM-018 M5's script open. M3 is not started. (autonomous, addition)
 
 ## References
 

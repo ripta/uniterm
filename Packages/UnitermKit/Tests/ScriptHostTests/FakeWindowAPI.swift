@@ -74,6 +74,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     var spec: FormSpec
     var requester: FormRequester
     var caller: ScriptCaller
+    var payment: FormPayment
   }
 
   /// Every form the host opened, oldest first.
@@ -93,7 +94,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   var formRefusal: ScriptCallError?
 
   func openForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws -> ScriptValue {
     if let formRefusal { throw formRefusal }
@@ -106,7 +107,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
     guard openForms.count < formCap else { throw ScriptCallError.busy("the pane is full") }
 
-    askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
+    askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller, payment: payment))
     openForms[requester.key] = resolved
 
     return Self.placed(window: 7, pane: 30, tab: 31)
@@ -143,7 +144,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func openFirstForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) async throws -> ScriptValue {
@@ -169,7 +170,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     guard let firstFormWindow else { throw ScriptCallError.refused("no window") }
 
     firstForms += 1
-    askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller))
+    askedForms.append(AskedForm(spec: spec, requester: requester, caller: caller, payment: payment))
     openForms[requester.key] = resolved
     windowOpened(firstFormWindow)
 
@@ -218,7 +219,10 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   /// The outcomes the screen calls answer with. They name what the call asked for, so a test sees
   /// the call reach the layer, and they say nothing about what a real window would do.
-  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue {
+  func setPaneZoom(
+    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller, budget: ProgramBudgetSource
+  ) throws -> ScriptValue {
+    budgets.append(budget)
     try requireWindow(caller)
     calls.append(zoom ? .zoomPane(pane: target) : .unzoomPane(pane: target))
     callers.append(caller)
@@ -228,10 +232,11 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func openWindow(
     layout: String, caller: ScriptCaller,
-    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
+    budgets.append(budget)
     calls.append(.openWindow(layout: layout))
     callers.append(caller)
     heldPowers.append(powers())
@@ -240,9 +245,11 @@ final class FakeWindowAPI: ScriptWindowAPI {
   }
 
   func placeWindow(
-    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+    caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
+    budgets.append(budget)
     calls.append(.placeWindow)
     callers.append(caller)
 
@@ -354,9 +361,10 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func openPane(
     kind: String, beside target: ScriptTarget, axis: ScriptAxis?, directory: String?,
-    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
-    windowOpened: @MainActor (UInt64) -> Void
+    access: ScriptPaneAccess, caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
+    budgets.append(budget)
     calls.append(
       .openPane(kind: kind, beside: target, axis: axis, directory: directory, access: access))
     callers.append(caller)
@@ -377,9 +385,10 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func openTab(
     pane target: ScriptTarget, directory: String?, caller: ScriptCaller,
-    stillAllowed: @MainActor () throws -> Void
+    budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
+    budgets.append(budget)
     calls.append(.openTab(pane: target, directory: directory))
     callers.append(caller)
 
@@ -579,10 +588,11 @@ final class FakeWindowAPI: ScriptWindowAPI {
 
   func requestLayout(
     anchor: ScriptTarget, layout: String, caller: ScriptCaller,
-    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
+    budgets.append(budget)
     heldPowers.append(powers())
     calls.append(.requestLayout(pane: anchor, layout: layout))
     callers.append(caller)

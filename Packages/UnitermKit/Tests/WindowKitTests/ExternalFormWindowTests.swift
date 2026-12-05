@@ -7,8 +7,10 @@ import QuestionForm
 import QuestionsApplet
 import ScriptHost
 import ScriptWire
+import StatusKit
 import XCTest
 
+@testable import ScriptHost
 @testable import WindowKit
 
 /// The first form of an external program that has no pane, against real windows with fake applets.
@@ -163,5 +165,61 @@ final class ExternalFormWindowTests: XCTestCase {
 
     XCTAssertEqual(user.paneIDs.count, 2)
     XCTAssertEqual(user.questionsApplet?.openFormCount, 2)
+  }
+
+  // MARK: Questions budget
+
+  private let asking = ProgramBudgetSource(
+    key: "run:5", name: "uniterm ask", window: nil, pane: nil)
+
+  private func openFirstForm(payment: FormPayment) async throws -> UInt64? {
+    var opened: UInt64?
+
+    _ = try await scripting.openFirstForm(
+      Self.spec, requester: requester, caller: caller(), payment: payment, stillAllowed: {},
+      windowOpened: { opened = $0 }, resolved: { _ in })
+
+    return opened
+  }
+
+  /// Catches a form that takes a window and no turn, or one that takes a turn for the window and
+  /// another for the form. A first form with no room opens a window of its own and spends one
+  /// Questions turn, which five more spends and a refusal prove. Opening is not touched.
+  func testAFormThatNeedsANewWindowSpendsOneQuestionsTurn() async throws {
+    let opened = try await openFirstForm(payment: .turn(asking))
+
+    XCTAssertNotNil(opened)
+    XCTAssertEqual(windows.controllers.count, 1)
+
+    for _ in 0..<5 { windows.programBudgets.spend(.questions, for: asking.key) }
+
+    XCTAssertFalse(windows.programBudgets.canSpend(.questions, for: asking.key))
+    XCTAssertTrue(windows.programBudgets.canSpend(.opening, for: asking.key))
+  }
+
+  /// Catches a form that opens when the program has no Questions turn. The ask is refused as
+  /// `rate-limited` and no window opens.
+  func testAFormPastItsQuestionsBudgetOpensNoWindow() async throws {
+    for _ in 0..<6 { windows.programBudgets.spend(.questions, for: asking.key) }
+
+    do {
+      _ = try await openFirstForm(payment: .turn(asking))
+      XCTFail("a form opened with no turn")
+    } catch let error as ScriptCallError {
+      XCTAssertEqual(error.kind, .rateLimited)
+      XCTAssertEqual(error.text, ProgramBudgetKind.questions.refusalText)
+    }
+
+    XCTAssertEqual(windows.controllers.count, 0)
+  }
+
+  /// Catches a credited ask that spends. The ask the user's last submission covers opens with no
+  /// turn, even when the program has none left.
+  func testACreditedFormSpendsNothingEvenWithNoTurnLeft() async throws {
+    for _ in 0..<6 { windows.programBudgets.spend(.questions, for: asking.key) }
+
+    let opened = try await openFirstForm(payment: .credit(FormCreditToken()))
+
+    XCTAssertNotNil(opened)
   }
 }

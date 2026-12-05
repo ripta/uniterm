@@ -276,7 +276,8 @@ final class ExternalSourceTests: XCTestCase {
 
   /// Catches a loop of runs that refills a budget. A controller run outside a terminal spends the
   /// budget of its controller, so two runs of one controller share a key, and a run's restart never
-  /// refills it. Another controller has its own.
+  /// refills it. Another controller has its own. An effect that needs no grant, such as the pane the run opens,
+  /// spends the same budget.
   func testRunsOfOneControllerOutsideATerminalSpendOneBudget() async throws {
     let command = ScriptCall.sendCommand(
       pane: .place("t:1"), appletType: "fixture-slides",
@@ -302,6 +303,9 @@ final class ExternalSourceTests: XCTestCase {
 
     XCTAssertEqual(keys[0], keys[1])
     XCTAssertEqual(keys[0], "controller:package:dev.example.outside")
+    XCTAssertEqual(
+      Set(windows.budgets.map(\.key)), ["controller:package:dev.example.outside"],
+      "the pane the run opened spent from another budget than its commands")
   }
 
   /// Catches a key that merges two controllers, or splits one. A signed package or file is keyed by

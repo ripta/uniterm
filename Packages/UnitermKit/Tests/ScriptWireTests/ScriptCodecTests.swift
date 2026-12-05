@@ -182,6 +182,7 @@ final class ScriptCodecTests: XCTestCase {
       .fileRunAdmitted,
       .undeclaredAdmitted,
       .openDone,
+      .openRateLimited("synthetic rate limit"),
       .questionOnlyAdmitted,
       .reply(id: 47, result: .failure(.ended, "the form ended")),
     ]

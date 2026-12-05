@@ -57,6 +57,21 @@ public struct ScriptCallError: Error, Equatable, Sendable {
   }
 }
 
+/// What a form's ask costs the requester. The first ask after the user submitted the requester's
+/// last form is covered by that submission and spends nothing. Every other ask spends a question
+/// turn of the requester's budget.
+///
+/// Only the host mints a credit, as only the gate mints a paid turn, so a caller of the window API
+/// cannot skip the budget.
+public enum FormPayment: Sendable, Equatable {
+  case turn(ProgramBudgetSource)
+  case credit(FormCreditToken)
+}
+
+/// The proof that the user's submission covers an ask. It has no public initializer, so only the host
+/// makes one.
+public struct FormCreditToken: Sendable, Equatable {}
+
 /// Where a program's authority starts. Every program has one source, and the host derives it from
 /// the connection, never from anything the script sends.
 public enum ScriptSource: Sendable, Equatable {
@@ -157,16 +172,23 @@ public protocol ScriptWindowAPI: AnyObject {
   func openWindow(
     layout: String, caller: ScriptCaller,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
   /// Moves the caller's own window to the audience display, and answers with the display outcome.
+  /// A call that moves the window spends an opening turn of `budget`. A call that finds the window
+  /// already there moves nothing and spends nothing.
   func placeWindow(
-    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+    caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
-  /// Changes zoom on a remote-controlled group member.
-  func setPaneZoom(_ zoom: Bool, target: ScriptTarget, caller: ScriptCaller) throws -> ScriptValue
+  /// Changes zoom on a remote-controlled group member. A call that changes the zoom spends a
+  /// selection turn of `budget`, since it changes what the window shows.
+  func setPaneZoom(
+    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller, budget: ProgramBudgetSource
+  ) throws -> ScriptValue
 
   /// The panes of the caller's window, or of the window its run opened, that the caller may
   /// address, or nil for any other window. The window is an identity. A pane whose source is a
@@ -195,14 +217,14 @@ public protocol ScriptWindowAPI: AnyObject {
   /// there, so a window that closes right after the call cannot be missed.
   func openPane(
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
-    access: ScriptPaneAccess, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
-    windowOpened: @MainActor (UInt64) -> Void
+    access: ScriptPaneAccess, caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue
 
   /// Opens a tab in a pane whose applet has tabs. The directory is where the tab starts, or nil
   /// for the one the pane reports. `stillAllowed` runs as it does for `openPane`.
   func openTab(
-    pane: ScriptTarget, directory: String?, caller: ScriptCaller,
+    pane: ScriptTarget, directory: String?, caller: ScriptCaller, budget: ProgramBudgetSource,
     stillAllowed: @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
@@ -274,7 +296,7 @@ public protocol ScriptWindowAPI: AnyObject {
   /// publishes nothing.
   func requestLayout(
     anchor: ScriptTarget, layout: String, caller: ScriptCaller,
-    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
@@ -286,7 +308,7 @@ public protocol ScriptWindowAPI: AnyObject {
   /// A requester that has an open form, and a pane that holds as many forms as it may, throw
   /// `busy`. Nothing changes then. The answer names the pane and tab the form fills.
   func openForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws -> ScriptValue
 
@@ -298,7 +320,7 @@ public protocol ScriptWindowAPI: AnyObject {
   /// nothing. `windowOpened` runs with the window before this returns. A program that has a window
   /// opens its forms with `openForm`, which lands them there.
   func openFirstForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) async throws -> ScriptValue

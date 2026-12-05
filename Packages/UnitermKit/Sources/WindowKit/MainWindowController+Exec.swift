@@ -577,6 +577,7 @@ extension MainWindowController {
     guard let owner = attachment.owner else { return }
 
     attachment.owner = nil
+    windowSet?.programBudgets.end(source: Self.driverBudgetKey(of: owner))
     ownerEnded(owner)
   }
 
@@ -862,7 +863,7 @@ extension MainWindowController {
 
       do {
         let panes = try await requestLayout(
-          parsed, anchor: pane, owner: owner,
+          parsed, anchor: pane, owner: owner, budget: driverBudget(owner: owner, pane: pane),
           authorize: { [self] in
             if let refusal = beyond() ?? sourceRefusal(pane, doing: "lay out other panes") {
               throw refusal
