@@ -656,9 +656,11 @@ final class BrowserEventsTests: XCTestCase {
     let start = cursor(try fields(send(harness, "next-events", on: reference)))
     var longestGap = Duration.zero
     var longestGapRan = Duration.zero
+    var longestGapSpan = ContinuousClock.now...ContinuousClock.now
     var last = ContinuousClock.now
     var lastRan = Self.mainThreadRan()
     let ticking = Flag()
+    let sampler = ThreadStateSampler(thread: pthread_mach_thread_np(pthread_self()))
 
     // CI has seen gaps of seconds on loaded runners. The main thread's own CPU time over the
     // longest gap tells a thread that was busy, near the whole gap, from one that was not running.
@@ -670,6 +672,7 @@ final class BrowserEventsTests: XCTestCase {
         if now - last > longestGap {
           longestGap = now - last
           longestGapRan = ran - lastRan
+          longestGapSpan = last...now
         }
 
         last = now
@@ -719,12 +722,17 @@ final class BrowserEventsTests: XCTestCase {
 
     ticking.on = false
     await ticker.value
+    sampler.stop()
+
+    let states = sampler.states(in: longestGapSpan)
 
     XCTAssertLessThanOrEqual(largest, 63 * 1024, "a reply passed the script reply cap")
     XCTAssertGreaterThan(dropped, 0, "a full buffer drops its oldest and counts them")
     XCTAssertLessThan(
       longestGap, .seconds(1),
-      "the main thread was held for \(longestGap), and ran for \(longestGapRan) of it")
+      "the main thread was held for \(longestGap), and ran for \(longestGapRan) of it. "
+        + "Of \(states.runnable + states.waiting) samples in the gap, \(states.runnable) found it "
+        + "runnable and \(states.waiting) found it waiting")
   }
 
   /// The CPU time the calling thread has used.
@@ -747,4 +755,64 @@ extension JSONValue {
 @MainActor
 private final class Flag {
   var on = true
+}
+
+/// Samples one thread's scheduler state from a thread of its own, every 5 ms until stopped.
+///
+/// A gap in which the main thread ran little has two readings. A runnable thread was descheduled,
+/// which a loaded runner explains. A waiting thread was blocked on a wait, which is a hang. The
+/// samples across the gap tell the two apart.
+private final class ThreadStateSampler: @unchecked Sendable {
+  private struct Sample {
+    var at: ContinuousClock.Instant
+    var waiting: Bool
+  }
+
+  private let lock = NSLock()
+  private var samples: [Sample] = []
+  private var sampling = true
+
+  init(thread: thread_act_t) {
+    Thread.detachNewThread { [self] in
+      while lock.withLock({ sampling }) {
+        if let waiting = Self.isWaiting(thread) {
+          let sample = Sample(at: .now, waiting: waiting)
+          lock.withLock { samples.append(sample) }
+        }
+
+        usleep(5_000)
+      }
+    }
+  }
+
+  func stop() {
+    lock.withLock { sampling = false }
+  }
+
+  /// The count of samples in `span` that found the thread runnable, and the count that found it
+  /// waiting.
+  func states(in span: ClosedRange<ContinuousClock.Instant>) -> (runnable: Int, waiting: Int) {
+    let inside = lock.withLock { samples.filter { span.contains($0.at) } }
+    let waiting = inside.filter(\.waiting).count
+
+    return (inside.count - waiting, waiting)
+  }
+
+  /// True when the thread is blocked on a wait, false when it is running or ready to run, and nil
+  /// when the kernel did not answer.
+  private static func isWaiting(_ thread: thread_act_t) -> Bool? {
+    var info = thread_basic_info()
+    var count = mach_msg_type_number_t(
+      MemoryLayout<thread_basic_info_data_t>.size / MemoryLayout<natural_t>.size)
+
+    let result = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+      }
+    }
+
+    guard result == KERN_SUCCESS else { return nil }
+
+    return info.run_state == TH_STATE_WAITING
+  }
 }
