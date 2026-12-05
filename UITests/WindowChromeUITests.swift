@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Drives the launched app. Each test proves a contract that unit tests cannot reach, because the
@@ -47,8 +48,23 @@ final class WindowChromeUITests: UnitermUITestCase {
     start.press(forDuration: 0.2, thenDragTo: end)
 
     let after = window.frame
-    XCTAssertEqual(after.origin.x - before.origin.x, 120, accuracy: 20)
-    XCTAssertEqual(after.origin.y - before.origin.y, 80, accuracy: 20)
+    let moved = CGVector(dx: after.origin.x - before.origin.x, dy: after.origin.y - before.origin.y)
+
+    // CI once saw the window move short of the drag. A read a second later says whether the
+    // window was still moving, and the screens say whether an edge stopped it.
+    var report = ""
+
+    if abs(moved.dx - 120) > 20 || abs(moved.dy - 80) > 20 {
+      Thread.sleep(forTimeInterval: 1)
+
+      let screens = NSScreen.screens.map { "\($0.frame) visible \($0.visibleFrame)" }
+      report =
+        "The window went from \(before) to \(after), and a second later sat at "
+        + "\(window.frame). The screens were \(screens)"
+    }
+
+    XCTAssertEqual(moved.dx, 120, accuracy: 20, report)
+    XCTAssertEqual(moved.dy, 80, accuracy: 20, report)
     XCTAssertEqual(after.size.width, before.size.width, accuracy: 1)
   }
 
