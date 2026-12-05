@@ -218,10 +218,14 @@
 
       let at = Date.now.timeIntervalSinceReferenceDate
       let kind = String(describing: type(of: window))
+      let owner = Bundle(for: type(of: window)).bundlePath
+      let frame = NSStringFromRect(window.frame)
 
       // The class names a window uniterm did not make, such as one the text input system shows.
+      // The class alone did not say which framework that was, so the owning bundle, the level,
+      // and the frame go with it.
       logger.log(
-        "\(change, privacy: .public) at=\(at) window=\(window.windowNumber) class=\(kind, privacy: .public)"
+        "\(change, privacy: .public) at=\(at) window=\(window.windowNumber) class=\(kind, privacy: .public) bundle=\(owner, privacy: .public) level=\(window.level.rawValue) frame=\(frame, privacy: .public)"
       )
     }
   }

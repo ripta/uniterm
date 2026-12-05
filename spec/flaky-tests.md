@@ -745,7 +745,9 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   closes the palette only through its field's `cancelOperation`, and the palette sets that field as first responder
   before Cmd-T returns. This matches the stalled single events in the `CommandPaletteUITests`, `StatusBarUITests`, and
   `WindowsUITests` entries. Not confirmed: why the events went unconfirmed. The CI run kept no `testmanagerd` log.
-- Status: unresolved.
+- Status: unresolved. Since "Name the class of each window the input recorder sees turn key", the kept log names the class
+  of the window that took the keyboard. "Record the bundle of each window that takes the keyboard" adds the bundle of each window that takes or gives up the keyboard. uniterm's own windows name the app. A window
+  from a system framework names that framework, which says what showed it.
 - Next sighting: the kept log shows which of the stalled key's numbered events timed out. The frontmost lines and the
   key-window lines show whether another app or a panel held the keyboard. For each timed-out event, the app's records
   show whether uniterm dequeued it, and which first responder held the keyboard then. UTERM-060 M5 reads this entry's
@@ -801,7 +803,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   went unconfirmed. uniterm was frontmost, activated at the test's start. The shard's kept log was not read, so it is
   not known whether uniterm took the event.
 - Suspected cause: the lost-key pattern of the entries above.
-- Status: unresolved.
+- Status: unresolved. Like the `ShortcutOwnershipUITests` entry, the Escape went out just as a text field took
+  focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
+  keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
+  the app. A window from a system framework names that framework, which says what showed it.
 
 ### `BrowserPageUITests.testTheDownloadSegmentShowsTheNamePercentAndCountLight`
 
@@ -1200,7 +1205,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher", the same helper failure as the
   `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` entry. The run's kept log was
   not read. It passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Status: unresolved. Like the `ShortcutOwnershipUITests` entry, the key went out just as the launcher's field took
+  focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
+  keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
+  the app. A window from a system framework names that framework, which says what showed it.
 
 ## Fixed
 
