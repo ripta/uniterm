@@ -142,9 +142,19 @@ final class ControllerConsentUITests: UnitermUITestCase {
     }
   }
 
-  private func openPendingRequests(in app: XCUIApplication) -> XCUIElement {
+  /// Opens the Window menu and clicks one of its items once the item can take a click. A click
+  /// sent before the menu has opened has no point to land on, and XCUITest raises on it.
+  private func clickWindowMenuItem(_ title: String, in app: XCUIApplication) {
     app.menuBars.menuBarItems["Window"].click()
-    app.menuBars.menuItems["Pending Requests\u{2026}"].click()
+
+    let item = app.menuBars.menuItems[title]
+
+    XCTAssertTrue(waitUntilHittable(item), "the Window menu never showed \(title)")
+    item.click()
+  }
+
+  private func openPendingRequests(in app: XCUIApplication) -> XCUIElement {
+    clickWindowMenuItem("Pending Requests\u{2026}", in: app)
 
     let panel = app.windows["pending-requests-window"]
 
@@ -154,8 +164,7 @@ final class ControllerConsentUITests: UnitermUITestCase {
   }
 
   private func openControllers(in app: XCUIApplication) -> XCUIElement {
-    app.menuBars.menuBarItems["Window"].click()
-    app.menuBars.menuItems["Controllers & Permissions\u{2026}"].click()
+    clickWindowMenuItem("Controllers & Permissions\u{2026}", in: app)
 
     let window = app.windows["controllers-window"]
 

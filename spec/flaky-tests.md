@@ -350,7 +350,10 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   `testAnUnsafeReviewOffersThreeChoicesAndNoTrust` failed at `ControllerConsentUITests.swift:147`, clicking the Window
   menu's "Pending Requests…" item, with "Invalid parameter not satisfying: point.x != INFINITY". The menu never
   opened. The other 288 tests passed, and the class passed 11 of 11 alone right after, on the final tree.
-- Status: unresolved.
+- Status: unresolved. The sightings name several different failures. For the 2026-12-01 crash, "Wait for each
+  Window menu item before clicking it" makes the consent tests wait until the item can take a click. A menu that
+  opens late then passes. A menu that never opens now fails with "the Window menu never showed", not with XCUITest's
+  crash. The others need their kept logs read under the stalled-event fields in the Rule section.
 
 ### `PendingRequestsUITests.testADenialReachesTheProgramAndClearsTheIndicator`
 
