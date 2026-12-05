@@ -197,10 +197,9 @@ final class MapCaptureTests: XCTestCase {
           accent: .red)
       ], defaultAccent: .blue)
 
-    let annotation = try XCTUnwrap(map.annotations.compactMap { $0 as? MapPinAnnotation }.first)
-    let built = await waitFor { map.view(for: annotation)?.window != nil }
-    try XCTSkipUnless(built, "MapKit built no marker view in the test window")
+    try await waitForShownMarkers(applet, count: 1)
 
+    let annotation = try XCTUnwrap(map.annotations.compactMap { $0 as? MapPinAnnotation }.first)
     let marker = try XCTUnwrap(map.view(for: annotation) as? MapMarkerView)
 
     for (target, owner) in [(CaptureTarget.tab, map as NSView), (.pane, applet.content as NSView)] {
