@@ -370,10 +370,16 @@ final class PaneAreaView: NSView {
   /// Runs after each event the window handles, once the focus mark has followed the responder.
   var onResponderUpdate: (() -> Void)?
 
+  /// The mark follows the responder only while the window is key. A window that is not key takes
+  /// no keys, and AppKit may hand its responder to any view that accepts it, as it does when a
+  /// restored window first shows. The window gives the marked pane the keyboard when it becomes
+  /// key, so following that responder would move the keyboard away from the pane the user had.
   private func followResponder() {
     defer { onResponderUpdate?() }
 
-    guard let responder = window?.firstResponder as? NSView else { return }
+    guard window?.isKeyWindow == true,
+      let responder = window?.firstResponder as? NSView
+    else { return }
 
     for (id, view) in paneViews where responder.isDescendant(of: view) {
       if id != focusedPane {
