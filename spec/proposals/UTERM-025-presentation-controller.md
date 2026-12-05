@@ -1,8 +1,8 @@
 # UTERM-025: Presentation Controller
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -117,16 +117,17 @@ followed by `---`, and with `---` inside a fenced code block. And how a slide re
 file.
 
 Decision, splitting: a line that is exactly `---`, with no indent and optional trailing spaces, ends a slide when the
-line before it is blank or it is the deck's first line, and it lies outside a fenced code block and outside an HTML
-block that runs past blank lines. (autonomous)
+line before it is blank, is another separator, or does not exist because the `---` is the deck's first line, and it lies
+outside a fenced code block and outside an HTML block that runs past blank lines. (autonomous) Amended 2026-12-01; see
+Decision Log.
 
 - A `---` directly under a line of text stays a setext heading, as CommonMark reads it.
 - Fences are tracked by their opening character and length, as CommonMark closes them.
 - The HTML blocks that run past a blank line are `<pre>`, `<script>`, `<style>`, and `<textarea>` blocks, comments,
   processing instructions, declarations, and CDATA. A `---` inside one never splits it. Every other HTML block ends at
   the blank line the rule requires.
-- A slide that holds only whitespace is dropped. A deck that starts with `---`, or holds two separators in a row, gets
-  no blank slide.
+- A slide that holds only whitespace and reference definitions is dropped, and its definitions still apply to every
+  slide. A deck that starts with `---`, or holds two separators in a row, gets no blank slide.
 - Front matter is not special. A deck that starts with a YAML block shows it as text.
 
 Rationale: every split the rule makes is a thematic break where markdown-it, the viewer's renderer, would draw one. So
@@ -141,14 +142,14 @@ break between slides when the deck is opened as a document. Converged in 1 pass.
 Decision, images: a slide's relative image paths resolve against the deck file's canonical folder. The presenter sends
 every slide with `(uniterm/input-folder)` as its base folder. A link or image reference definition anywhere in the deck
 applies to every slide. With each slide, the presenter sends the deck's definitions whose labels the slide may name.
-(autonomous)
+(autonomous) Amended 2026-12-01; see Decision Log.
 
 - A definition is a line indented at most three spaces, `[label]: destination`, with an optional title on the same
   line. It lies outside a fence and an HTML block, and does not continue a paragraph. A slide's own definition of the
   same label wins, since CommonMark takes the first and the slide's text comes first.
 - A slide may name a label when the label's lowercased, whitespace-collapsed form appears inside brackets in the
-  slide. A label with non-ASCII characters is always sent. The filter errs toward sending: an extra definition renders
-  nothing, and a missing one breaks an image.
+  slide. A label with non-ASCII characters or a backslash is always sent. The filter errs toward sending: an extra
+  definition renders nothing, and a missing one breaks an image.
 - Images load only from inside the deck's folder. A path with `..` that leaves it, an absolute path, a protected
   location inside it, and a remote image show alt text, under UTERM-030 "Slide images". The same deck opened as a
   document follows the viewer's volume rule, which is wider.
@@ -187,10 +188,10 @@ Original question: where the slide pane sits beside the starting terminal, and i
 
 Decision: the presenter's first layout request splits the starting terminal's slot in a row, with the terminal on the
 left and the slide pane on the right at two thirds. When that layout is refused for room, the presenter asks once more
-at equal weight. Amended 2026-11-20; see Decision Log.
+at equal weight. Amended 2026-12-01; see Decision Log.
 
 ```janet
-{:split :row :children [{:pane me} {:open :text-viewer :control :remote-controlled :weight 2}]}
+{:split :row :children [{:pane-id (me :pane-id)} {:open :text-viewer :control :remote-controlled :weight 2}]}
 ```
 
 - A layout is refused, not shrunk, when a pane would fall under its 200-point minimum width. At two thirds, the
@@ -259,7 +260,7 @@ it again once the slide shows. (autonomous)
   terminal input, since a terminal refuses every applet command.
 
 Rationale: the step keeps every accepted contract. UTERM-004 leaves enabling a disconnected pane to the user, and
-ADR-09 says remembered permission does not override a disconnected pane. Disconnecting after the layout bounds the
+ADR-14 P12 says remembered permission does not override a disconnected pane. Disconnecting after the layout bounds the
 exposure to the seconds the layout takes, and leaves the terminal as it was. A layout that may place a disconnected
 source would reverse UTERM-004's rule that a disconnected source cannot be rearranged, and a remembered approval would
 then split it with no user action. Enabling the source for the run from the approval sheet would change the sheet and
@@ -318,15 +319,15 @@ None.
 
 ### M1: Present a Markdown deck
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-20; see Decision Log.
+Amended 2026-12-01; see Decision Log.
 
 - Starting the presenter on a Markdown deck opens a slide pane beside the starting terminal, in the slide style
 - The arrow keys, Page Up and Page Down, Space, and the palette step the deck as soon as the first slide shows, with no
   click. After the user works in another pane, they step it again once the user clicks the slide pane or moves focus
   into it
-- A deck that is empty, or holds only separators and whitespace, opens no pane and says so
+- A deck that is empty, or holds only separators, definitions, and whitespace, opens no pane and says so
 - Two separators in a row make no blank slide, a `---` inside `<pre>`, `<script>`, or `<style>` never splits, and a
   deck that starts with YAML shows it as text
 - A slide's images load from the deck's folder
@@ -379,6 +380,41 @@ Amended 2026-11-20; see Decision Log.
   the cause
 - A UI test runs the repo's example file on a synthetic deck in the real app and captures each step on screen
 - `uniterm lint` passes on the example file
+
+**As built:**
+
+- The example, a sample deck, and the deck's image are in `examples/presenter/`. The docs point at it from the "A
+  Sample Controller" section of `docs/scripting.md`.
+- The deck rules, start checks, layout flow, and command loop are proved by running the real example file in the real
+  Janet shim against a host that answers each call from a script. The UI test runs the real app on a copy of the file's
+  bytes, and attaches a capture of every step. It shows the first key stepping with no click, a definition at the foot of
+  the deck reaching its slide's image, each step key, a step past the end, stepping after the terminal is disconnected,
+  and Stop Presentation from the palette leaving the last slide.
+- Host behavior the checks rely on is proved where it lives. The canonical folder of a symlinked deck is proved by the
+  input file tests. The ended read after Revoke, a closed source window, and an ended source session are proved by the
+  command event tests, in particular `testRevokingTheRunEndsItsCommandsAndItsWaitingRead`,
+  `testClosingTheSourceWindowEndsTheCommandsAndFailsTheWaitingRead`, and
+  `testTheSourceSessionEndingFailsAPendingReadWithoutItsTimeout`. Alt text after the run ends is proved by the slide
+  image tests, in particular `testAReloadShowsImagesOnlyWhileTheGrantHolds`. Stepping after a disconnect is proved by
+  the pane control tests. A UI test ends the presenter with Revoke All Controllers from the palette, with the terminal
+  disconnected and the slide pane closed. `testSIGTERMEndsACommandRunAndLeavesNoCommandOrReadBehind` in the declared file run tests starts a declared file
+  that declares commands and waits in an untimed read. It sends SIGTERM to the real command, and proves the host drops
+  the run, its commands, and the waiting read. The test's window layer is a fake, so the pane keeping its last slide is
+  proved by the slide image tests and the presenter UI test.
+- A slide that holds only reference definitions is dropped, and its definitions still reach the slides that name
+  them. A deck made only of such slides is refused as empty.
+- A definition that "does not continue a paragraph" is judged from the previous line alone. A line after plain text is
+  never a definition, and a line after a blank line, a heading, a closed fence, another definition, or a separator can be.
+  A definition split over several lines is not read, so its image shows alt text.
+- The start check also refuses DEL, since it is a control character the helper's JSON writer passes through unescaped.
+- The helper cuts a script's error message at 1023 bytes, so a failed start ends with a short summary. The full list of
+  problems prints to the terminal, and the status bar gets the first 1500 bytes of it.
+- The command prints its own usage when no deck is named, before the script runs. The `# Usage:` line in the example's
+  header names the remote-control step, and so does the error for a disconnected terminal.
+- A failed read of commands waits half a second before the next read, and five in a row end the run. The package
+  test replaces the wait with a hook, so nothing sleeps. See the Decision Log.
+- Amended in place: the layout sketch's retired `:pane` key, the rule for a separator that follows a separator, labels
+  with a backslash, and the drop of a slide of definitions. See the Decision Log entries of 2026-12-01.
 
 ## Decision Log
 
@@ -504,8 +540,34 @@ Amended 2026-11-20; see Decision Log.
 - 2026-11-27: Brought in line with UTERM-063 at the user's direction. "Version skew" said an older example works "since
   a Janet name and a schema version never change meaning". Schemas stay at 0.0 and do not bump, so it now says a Janet
   name never changes meaning and a changed meaning takes a new name.
+- 2026-12-01 (run best guess): Amended "Layout". Its sketch wrote the starting terminal as `{:pane me}`. A layout names an
+  open pane by `{:pane-id ...}`, and `{:pane ...}` is retired and refused by name, per `docs/scripting.md`. The sketch
+  now reads `{:pane-id (me :pane-id)}`. The weight, the side, and the retry are unchanged, and the marker moved from
+  2026-11-20 to this entry.
+- 2026-12-01 (run best guess): Amended "Deck format rules", splitting. It said a `---` splits "when the line before it is
+  blank or it is the deck's first line". Under that text a second `---` right after a separator never splits, so the
+  "two separators in a row" case it promises no blank slide for could not arise. It now also splits after another
+  separator. A `---` under a line of text, such as a heading or a paragraph, is unchanged. This is the same rule
+  markdown-it applies, where a thematic break may follow a thematic break.
+- 2026-12-01 (run best guess): Amended "Deck format rules", images. It said only a label with non-ASCII characters is
+  always sent. A label with a backslash, such as `[a\]b]`, cannot be matched by its folded text inside brackets either,
+  so it is sent too. The filter still errs toward sending.
+- 2026-12-01 (run best guess): Amended "Deck format rules" and M1. A slide that holds only reference definitions is
+  dropped, and its definitions still reach the slides that name them. The text said only a slide of whitespace is
+  dropped, so a deck that keeps its definitions in a slide of their own, as the rationale says documents often do, showed
+  a blank slide that a step could land on. The empty-deck check and its M1 bullet now read "separators, definitions, and
+  whitespace".
+- 2026-12-01 (run best guess): A failed read of commands waits half a second before the next read, and five in a row
+  end the run. Without a wait, a burst of instant failures ended a talk in milliseconds and posted five errors. Five
+  failures now span about two seconds. The cap stays, so a persistent failure never spins. The wait goes through a hook
+  that a test replaces, so no test sleeps.
+- 2026-12-01 (run best guess): Repointed the live citations of ADR-09 in "How the starting terminal joins the layout"
+  and References to ADR-14. ADR-14 supersedes ADR-09, and its P12 carries the rule that remembered permission does not
+  override a user's disconnected pane. The 2026-11-20 entry keeps its original wording.
+- 2026-12-01 (run best guess): Added the SIGTERM test the M1 check calls for, and removed the "covered by inference" note
+  from As built. The presenter example now declares `:id "dev.example.presenter"` with a comment on what an id enables.
 
 ## References
 
 - ADR-03: restored state never runs a program
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope

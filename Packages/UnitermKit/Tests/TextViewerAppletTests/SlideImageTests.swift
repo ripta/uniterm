@@ -75,6 +75,10 @@ private struct Shown: Equatable {
   var width: Double
   var boxWidth: Double
   var boxHeight: Double
+
+  /// The image's layout as the page saw it: whether it finished, its alt text, and the style that
+  /// sizes its box. A failed alt-text check prints it, so a box of another size names its cause.
+  var layout = ""
 }
 
 /// A slide's images through `show-markdown`, reached the way a controller reaches them: dispatch
@@ -169,8 +173,16 @@ final class SlideImageTests: XCTestCase {
       return images.map(function (image) {
         const box = image.getBoundingClientRect();
 
+        const style = getComputedStyle(image);
+
         return { source: image.hasAttribute('src'), width: image.naturalWidth,
-                 boxWidth: box.width, boxHeight: box.height };
+                 boxWidth: box.width, boxHeight: box.height,
+                 layout: ['complete=' + image.complete, 'alt=' + image.alt,
+                          'display=' + style.display, 'font=' + style.fontSize + ' ' + style.fontFamily,
+                          'line=' + style.lineHeight, 'border=' + style.borderWidth,
+                          'padding=' + style.padding, 'size=' + style.width + 'x' + style.height,
+                          'slide=' + document.documentElement.className + ' ' +
+                            document.documentElement.getAttribute('style')].join(', ') };
       });
       """
 
@@ -185,7 +197,8 @@ final class SlideImageTests: XCTestCase {
         hasSource: row["source"] as? Bool ?? true,
         width: (row["width"] as? NSNumber)?.doubleValue ?? -1,
         boxWidth: (row["boxWidth"] as? NSNumber)?.doubleValue ?? -1,
-        boxHeight: (row["boxHeight"] as? NSNumber)?.doubleValue ?? -1)
+        boxHeight: (row["boxHeight"] as? NSNumber)?.doubleValue ?? -1,
+        layout: row["layout"] as? String ?? "")
     }
   }
 
@@ -239,10 +252,12 @@ final class SlideImageTests: XCTestCase {
   ) {
     XCTAssertFalse(shown.hasSource, message, file: file, line: line)
     XCTAssertEqual(shown.width, 0, message, file: file, line: line)
+    let layouts = "\(message)\nshown: \(shown.layout)\nmissing: \(missing.layout)"
+
     XCTAssertEqual(
-      shown.boxWidth, missing.boxWidth, accuracy: 0.01, message, file: file, line: line)
+      shown.boxWidth, missing.boxWidth, accuracy: 0.01, layouts, file: file, line: line)
     XCTAssertEqual(
-      shown.boxHeight, missing.boxHeight, accuracy: 0.01, message, file: file, line: line)
+      shown.boxHeight, missing.boxHeight, accuracy: 0.01, layouts, file: file, line: line)
   }
 
   // MARK: Loading

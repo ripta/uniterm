@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import PDFKit
 import Theme
 
@@ -367,7 +368,14 @@ final class TextViewerView: NSView {
     if focusWanted {
       focusWanted = false
 
-      if let waited = focusWaitsOn, window?.firstResponder === waited { focusBody() }
+      let takes = focusWaitsOn.map { window?.firstResponder === $0 } ?? false
+
+      FocusTrace.log(
+        "a text viewer's document shows with focus wanted. It waited on "
+          + "\(FocusTrace.describe(focusWaitsOn)), so it \(takes ? "takes" : "leaves") the "
+          + "keyboard. " + FocusTrace.describe(window: window))
+
+      if takes { focusBody() }
     }
   }
 
@@ -453,6 +461,10 @@ final class TextViewerView: NSView {
     case .message:
       focusWanted = true
       focusWaitsOn = window?.firstResponder
+
+      FocusTrace.log(
+        "a text viewer with no document wants the keyboard. It waits on the responder now. "
+          + FocusTrace.describe(window: window))
     }
   }
 

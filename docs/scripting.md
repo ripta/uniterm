@@ -307,6 +307,19 @@ holds its own cursor, so two readers never take each other's events.
   missing ones.
 - `base-folder` is one more optional argument at schema 0.0. A viewer that does not know it refuses it by name.
 
+## A Sample Controller
+
+`examples/presenter/presenter.janet` is a presenter for a Markdown deck. It is a declared script file that uses the
+input file, pane control, and commands, and it shows each slide in a text viewer beside its terminal. The app does not
+bundle it. Run it with `uniterm run examples/presenter/presenter.janet examples/presenter/deck.md`.
+
+- Enable remote control on the terminal first, with File, Enable Remote Control. The presenter opens its slide pane from
+  that terminal. Once the first slide shows, the terminal may be disconnected again.
+- The slide pane takes focus. Right, Down, Page Down, and Space step forward. Left, Up, and Page Up step back. The
+  palette has Next Slide, Previous Slide, and Stop Presentation.
+- A line of exactly `---` after a blank line ends a slide. The file's header explains the rest of the deck format.
+- Images load only from inside the deck's folder.
+
 ## Captures
 
 `capture` takes an image of a tab or a pane as a PNG. It needs the `pane-capture` permission and pane control.

@@ -1,0 +1,1078 @@
+import CJanet
+import ControllerPackage
+import Darwin
+import Foundation
+import ScriptWire
+import TextViewerModel
+import XCTest
+
+@testable import ScriptRuntime
+
+/// The presenter example, run as the real file in the real Janet shim against a host that answers
+/// each call from a script. A synthetic deck goes in as the input file, and the calls the host saw
+/// come out: the layouts it was asked for, each slide it was sent, and each status message.
+///
+/// These cases prove the deck rules, the start checks, the layout and refusal flow, and the
+/// command loop. They cannot prove what the app does with a layout or a slide, which the package
+/// tests of those parts and `PresentationUITests` prove.
+final class PresenterExampleTests: XCTestCase {
+  // MARK: The rig
+
+  private enum Reply {
+    case value(ScriptValue)
+    case failure(ScriptFailureKind, String)
+    case interrupted
+  }
+
+  private final class Rig {
+    var calls: [ScriptCall] = []
+    var statuses: [(level: ScriptStatusLevel, text: String)] = []
+
+    /// The mode each `list-windows` call reports. The last one repeats.
+    var modes = ["remote-controlled"]
+    var modeCalls = 0
+
+    /// The answer to each layout request. The last one repeats.
+    var layouts: [Reply] = [PresenterExampleTests.placed]
+    var layoutCalls = 0
+
+    /// The answer to each `show-markdown`. The last one repeats.
+    var sends: [Reply] = [.value(.record(["handle": .integer(1)]))]
+    var sendCalls = 0
+
+    /// The answer to each read of command events after the first. A read past the end fails as
+    /// ended, as a run that ends does.
+    var reads: [Reply] = []
+    var readCalls = 0
+
+    var timeouts: [UInt32] = []
+
+    func next(_ replies: [Reply], _ index: Int) -> Reply {
+      replies[min(index, replies.count - 1)]
+    }
+  }
+
+  private static let placed: Reply = .value(
+    .record([
+      "window-id": .string("w:1"),
+      "panes": .array([
+        .record(["window-id": .string("w:1"), "pane-id": .string("p:1"), "tab-id": .string("t:1")]),
+        .record(["window-id": .string("w:1"), "pane-id": .string("p:2"), "tab-id": .string("t:2")]),
+      ]),
+    ]))
+
+  private static func events(_ names: [String], input: String = "palette") -> Reply {
+    .value(
+      .record([
+        "events": .array(
+          names.map {
+            .record(["name": .string($0), "pane": .string("p:2"), "input": .string(input)])
+          }),
+        "cursor": .integer(UInt64(names.count)), "dropped": .integer(0),
+        "commands": .array(
+          ["next-slide", "previous-slide", "stop-presentation"].map { .string($0) }),
+      ]))
+  }
+
+  private static func quiet() -> Reply {
+    .value(
+      .record([
+        "events": .array([]), "cursor": .integer(0), "dropped": .integer(0),
+        "commands": .array(
+          ["next-slide", "previous-slide", "stop-presentation"].map { .string($0) }),
+      ]))
+  }
+
+  private static let callback:
+    @convention(c) (
+      UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int,
+      UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?, UnsafeMutablePointer<Int>?,
+      UnsafeMutablePointer<CChar>?, Int
+    ) -> Int32 = { userdata, request, length, reply, replyLength, error, capacity in
+      guard let userdata, let request, let reply, let replyLength else { return 1 }
+
+      let rig = Unmanaged<Rig>.fromOpaque(userdata).takeUnretainedValue()
+      var reader = ByteReader(Data(UnsafeBufferPointer(start: request, count: length)))
+
+      guard let call = try? ScriptCall.decode(from: &reader) else { return 1 }
+
+      rig.calls.append(call)
+
+      let answer: Reply
+
+      switch call {
+      case .listWindows:
+        let mode = rig.modes[min(rig.modeCalls, rig.modes.count - 1)]
+
+        rig.modeCalls += 1
+        answer = .value(
+          .array([
+            .record([
+              "window-id": .string("w:1"), "pane-id": .string("p:1"), "control": .string(mode),
+            ])
+          ]))
+
+      case .requestLayout:
+        answer = rig.next(rig.layouts, rig.layoutCalls)
+        rig.layoutCalls += 1
+
+      case .sendCommand:
+        answer = rig.next(rig.sends, rig.sendCalls)
+        rig.sendCalls += 1
+
+      case .readCommandEvents(let cursor, let timeout):
+        if cursor == nil {
+          answer = PresenterExampleTests.quiet()
+        } else {
+          rig.timeouts.append(timeout)
+
+          answer =
+            rig.readCalls < rig.reads.count
+            ? rig.reads[rig.readCalls] : .failure(.ended, "the run ended")
+          rig.readCalls += 1
+        }
+
+      default:
+        answer = .value(.null)
+      }
+
+      switch answer {
+      case .interrupted:
+        return Int32(UNITERM_JANET_CALL_INTERRUPTED)
+
+      case .failure(let kind, let text):
+        if let error, capacity > 0 { _ = strlcpy(error, text, capacity) }
+
+        return Int32(UNITERM_JANET_APP_FAILURE_BASE) + Int32(kind.rawValue)
+
+      case .value(let value):
+        guard let bytes = try? value.encoded(), let memory = malloc(bytes.count) else { return 1 }
+
+        bytes.copyBytes(to: memory.assumingMemoryBound(to: UInt8.self), count: bytes.count)
+        reply.pointee = memory.assumingMemoryBound(to: UInt8.self)
+        replyLength.pointee = bytes.count
+
+        return 0
+      }
+    }
+
+  private static let statusCallback:
+    @convention(c) (
+      UnsafeMutableRawPointer?, Int32, UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<CChar>?,
+      Int
+    ) -> Int32 = { userdata, level, text, length, _, _ in
+      guard let userdata, let text else { return 1 }
+
+      let rig = Unmanaged<Rig>.fromOpaque(userdata).takeUnretainedValue()
+      let body = String(decoding: UnsafeBufferPointer(start: text, count: length), as: UTF8.self)
+
+      rig.statuses.append((ScriptStatusLevel(rawValue: UInt8(level)) ?? .info, body))
+
+      return 0
+    }
+
+  private struct Outcome {
+    let status: uniterm_script_status
+    let failure: String
+    let out: String
+    let err: String
+  }
+
+  private static let folder = "/Users/synthetic/talk"
+
+  private static var exampleURL: URL {
+    URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("examples/presenter")
+  }
+
+  private static func example() throws -> Data {
+    try Data(contentsOf: exampleURL.appendingPathComponent("presenter.janet"))
+  }
+
+  private func capture(_ body: () -> Void) -> (out: String, err: String) {
+    let outPath = NSTemporaryDirectory() + "presenter-out-\(UUID().uuidString)"
+    let errPath = NSTemporaryDirectory() + "presenter-err-\(UUID().uuidString)"
+
+    defer {
+      try? FileManager.default.removeItem(atPath: outPath)
+      try? FileManager.default.removeItem(atPath: errPath)
+    }
+
+    fflush(stdout)
+    fflush(stderr)
+
+    let savedOut = dup(1)
+    let savedErr = dup(2)
+    let outFile = open(outPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+    let errFile = open(errPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+
+    dup2(outFile, 1)
+    dup2(errFile, 2)
+
+    body()
+
+    fflush(stdout)
+    fflush(stderr)
+    dup2(savedOut, 1)
+    dup2(savedErr, 2)
+
+    for descriptor in [savedOut, savedErr, outFile, errFile] { close(descriptor) }
+
+    return (
+      (try? String(contentsOfFile: outPath, encoding: .utf8)) ?? "",
+      (try? String(contentsOfFile: errPath, encoding: .utf8)) ?? ""
+    )
+  }
+
+  @discardableResult
+  private func run(
+    deck: String, folder: String = PresenterExampleTests.folder, rig: Rig,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws -> Outcome {
+    let hook =
+      "(import uniterm)\n(setdyn :presenter-pause (fn [s] (print \"paused \" s) (flush)))\n"
+    let text = try XCTUnwrap(String(data: try Self.example(), encoding: .utf8))
+      .replacingOccurrences(of: "(import uniterm)\n", with: hook)
+    let source = Array(text.utf8)
+    var failure = uniterm_script_failure()
+    var status = UNITERM_SCRIPT_OK
+
+    let captured = capture {
+      withExtendedLifetime(rig) {
+        var host = uniterm_host(
+          userdata: Unmanaged.passUnretained(rig).toOpaque(), post_status: Self.statusCallback,
+          call: Self.callback)
+        let bytes = Array(deck.utf8)
+
+        status = source.withUnsafeBufferPointer { code in
+          bytes.withUnsafeBufferPointer { text in
+            folder.withCString { path in
+              var input = uniterm_input(
+                text: text.baseAddress, text_length: text.count, folder: path)
+
+              return uniterm_janet_run_declared(
+                &host, "presenter.janet", code.baseAddress, code.count,
+                uniterm_janet_default_sandbox, nil, 0, &input, &failure)
+            }
+          }
+        }
+      }
+    }
+
+    let message = withUnsafeBytes(of: failure.message) {
+      String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    return Outcome(status: status, failure: message, out: captured.out, err: captured.err)
+  }
+
+  /// The text of every `show-markdown` the host saw, with its other arguments.
+  private func shown(_ rig: Rig) -> [(text: String, style: String?, folder: String?, bytes: Int)] {
+    rig.calls.compactMap { call in
+      guard case .sendCommand(_, _, _, let command, let arguments) = call,
+        command == "show-markdown",
+        let object = try? JSONSerialization.jsonObject(with: Data(arguments.utf8))
+          as? [String: Any]
+      else { return nil }
+
+      return (
+        object["text"] as? String ?? "", object["style"] as? String,
+        object["base-folder"] as? String, arguments.utf8.count
+      )
+    }
+  }
+
+  private func layouts(_ rig: Rig) -> [[String: Any]] {
+    rig.calls.compactMap { call in
+      guard case .requestLayout(_, let layout) = call else { return nil }
+
+      return (try? JSONSerialization.jsonObject(with: Data(layout.utf8))) as? [String: Any]
+    }
+  }
+
+  /// The slides of a deck, in order. The run steps forward through the whole deck and stops.
+  private func slides(
+    of deck: String, file: StaticString = #filePath, line: UInt = #line
+  ) throws -> [String] {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.events(
+        Array(repeating: "next-slide", count: 400) + ["stop-presentation"], input: "right")
+    ]
+
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(
+      outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err, file: file, line: line)
+
+    return shown(rig).map(\.text)
+  }
+
+  private func assertSlides(
+    _ deck: String, _ expected: [String], file: StaticString = #filePath, line: UInt = #line
+  ) throws {
+    XCTAssertEqual(try slides(of: deck, file: file, line: line), expected, file: file, line: line)
+  }
+
+  /// A deck refused at start. Nothing opened, and the details printed.
+  private func refusal(
+    _ deck: String, file: StaticString = #filePath, line: UInt = #line
+  ) throws -> (outcome: Outcome, rig: Rig) {
+    let rig = Rig()
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR, file: file, line: line)
+    XCTAssertTrue(layouts(rig).isEmpty, "a pane was asked for", file: file, line: line)
+    XCTAssertTrue(shown(rig).isEmpty, file: file, line: line)
+
+    return (outcome, rig)
+  }
+
+  // MARK: The file itself
+
+  /// Catches an example that the lint reports on, a declaration the app would not read, or a
+  /// command or key that drifts from the ones the presenter documents. The lint is the command
+  /// users run, `uniterm lint`.
+  func testTheExampleLintsCleanAndDeclaresTheDocumentedCommands() throws {
+    let url = Self.exampleURL.appendingPathComponent("presenter.janet")
+    let data = try Self.example()
+
+    XCTAssertEqual(ScriptLintCommand.run(arguments: [url.path]), 0)
+
+    guard case .report(let findings, _) = ScriptLint.lint(data) else {
+      return XCTFail("the lint could not read the example")
+    }
+
+    XCTAssertEqual(findings.map(\.message), [])
+
+    guard case .declared(let json) = DeclaredScript.read(data) else {
+      return XCTFail("the example declares nothing")
+    }
+
+    let declared = try FileDeclaration.parse(json)
+
+    XCTAssertTrue(declared.takesInputFile)
+
+    let set = try XCTUnwrap(declared.permissions.compactMap(\.commandSet).first)
+
+    XCTAssertEqual(set.commands.map(\.name), ["next-slide", "previous-slide", "stop-presentation"])
+    XCTAssertEqual(
+      set.commands.map(\.title), ["Next Slide", "Previous Slide", "Stop Presentation"])
+    XCTAssertEqual(
+      set.commands[0].keys.map(\.spelling), ["right", "down", "page-down", "space"])
+    XCTAssertEqual(set.commands[1].keys.map(\.spelling), ["left", "up", "page-up"])
+    XCTAssertEqual(set.commands[2].keys, [], "Stop Presentation binds a key")
+  }
+
+  /// Catches the sample deck rotting against the presenter's own rules. It must start, every slide
+  /// must fit, and its image definition at the foot must reach the slide that names it.
+  func testTheSampleDeckStartsAndItsImageDefinitionReachesItsSlide() throws {
+    let deck = try String(
+      contentsOf: Self.exampleURL.appendingPathComponent("deck.md"), encoding: .utf8)
+    let all = try slides(of: deck)
+
+    XCTAssertEqual(all.count, 6)
+    XCTAssertTrue(all[1].contains("Setext Heading\n---"), "the underline split a slide")
+    XCTAssertTrue(all[2].contains("a line of three dashes inside a fence"))
+    XCTAssertTrue(all[2].contains("neither does one inside a pre block"))
+
+    let images = try XCTUnwrap(all.first { $0.contains("![A strip of color][chart]") })
+
+    XCTAssertTrue(
+      images.hasSuffix("\n\n[chart]: chart.png \"A strip of color\""), "the definition was lost")
+    XCTAssertEqual(all.filter { $0.contains("[chart]: chart.png") }.count, 2)
+
+    XCTAssertTrue(
+      FileManager.default.fileExists(
+        atPath: Self.exampleURL.appendingPathComponent("chart.png").path))
+  }
+
+  // MARK: Splitting
+
+  /// Catches a separator that is not read as one, and the blank slides a deck can make. A deck that
+  /// starts with a separator opens on its first slide, two separators in a row make no blank slide,
+  /// a slide of whitespace is dropped, and a trailing separator makes none.
+  func testSeparatorsSplitAndNeverMakeABlankSlide() throws {
+    try assertSlides("# One\n\n---\n\n# Two\n", ["# One", "# Two"])
+    try assertSlides("---\n\n# One\n\n---\n\n# Two", ["# One", "# Two"])
+    try assertSlides("---\n# One\n", ["# One"])
+    try assertSlides("# One\n\n---\n---\n\n# Two", ["# One", "# Two"])
+    try assertSlides("# One\n\n---\n   \n\t\n---\n\n# Two", ["# One", "# Two"])
+    try assertSlides("# One\n\n---\n", ["# One"])
+    try assertSlides("# One\n\n---   \n\n# Two\n\n---\t\n\n# Three", ["# One", "# Two", "# Three"])
+  }
+
+  /// Catches a line that only looks like a separator splitting a slide. An indent, a longer rule,
+  /// text after the dashes, and an underline directly under text are all content.
+  func testOnlyAnExactSeparatorLineSplits() throws {
+    for line in [" ---", "----", "--- x", "***", "___", "- - -", "-- -", "--"] {
+      let deck = "# One\n\n\(line)\n\n# Two"
+
+      try assertSlides(deck, [deck])
+    }
+
+    try assertSlides("Title\n---\n\nBody", ["Title\n---\n\nBody"])
+    try assertSlides("Title\n---\nBody\n\n---\n\nNext", ["Title\n---\nBody", "Next"])
+  }
+
+  /// Catches a deck that starts with YAML losing it. Front matter is not special, so the first
+  /// `---` is a separator and the closing one sits under text and stays in the slide.
+  func testAYamlBlockAtTheStartShowsAsText() throws {
+    try assertSlides(
+      "---\ntitle: Talk\n---\n\n# One\n\n---\n\n# Two",
+      ["title: Talk\n---\n\n# One", "# Two"])
+  }
+
+  /// Catches a separator that splits inside a fence. A fence is tracked by its character and
+  /// length, so a shorter or different closing line does not close it.
+  func testASeparatorInsideAFenceNeverSplits() throws {
+    let backticks = "# One\n\n```\nA\n\n---\n\nB\n```\n\n---\n\n# Two"
+
+    try assertSlides(backticks, ["# One\n\n```\nA\n\n---\n\nB\n```", "# Two"])
+
+    let tildes = "~~~sh\nA\n\n---\n\nB\n~~~\n\n---\n\n# Two"
+
+    try assertSlides(tildes, ["~~~sh\nA\n\n---\n\nB\n~~~", "# Two"])
+
+    let longer = "````\nA\n\n```\n\n---\n\nB\n````\n\n---\n\n# Two"
+
+    try assertSlides(longer, ["````\nA\n\n```\n\n---\n\nB\n````", "# Two"])
+
+    let mixed = "```\nA\n\n~~~\n\n---\n\nB\n```\n\n---\n\n# Two"
+
+    try assertSlides(mixed, ["```\nA\n\n~~~\n\n---\n\nB\n```", "# Two"])
+
+    let indented = "   ```\nA\n\n---\n\nB\n   ```\n\n---\n\n# Two"
+
+    try assertSlides(indented, ["   ```\nA\n\n---\n\nB\n   ```", "# Two"])
+
+    let tabbed = "    ```\n\n---\n\n# Two"
+
+    try assertSlides(tabbed, ["    ```", "# Two"])
+  }
+
+  /// Catches a separator that splits inside an HTML block that runs past blank lines, and an HTML
+  /// comment that is closed on its own line stopping the rule for the rest of the deck.
+  func testASeparatorInsideAnHtmlBlockThatRunsPastBlankLinesNeverSplits() throws {
+    for tag in ["pre", "script", "style", "textarea", "PRE"] {
+      let deck = "<\(tag)>\nA\n\n---\n\nB\n</\(tag)>\n\n---\n\n# Two"
+
+      try assertSlides(deck, ["<\(tag)>\nA\n\n---\n\nB\n</\(tag)>", "# Two"])
+    }
+
+    let comment = "# One\n\n<!--\nnote\n\n---\n\nmore\n-->\n\n---\n\n# Two"
+
+    try assertSlides(comment, ["# One\n\n<!--\nnote\n\n---\n\nmore\n-->", "# Two"])
+
+    try assertSlides("<!-- note -->\n\n---\n\n# Two", ["<!-- note -->", "# Two"])
+    try assertSlides("<pre>x</pre>\n\n---\n\n# Two", ["<pre>x</pre>", "# Two"])
+    try assertSlides("<div>\nA\n\n---\n\nB\n</div>", ["<div>\nA", "B\n</div>"])
+    try assertSlides("<?php\nx\n\n---\n\n?>\n\n---\n\n# Two", ["<?php\nx\n\n---\n\n?>", "# Two"])
+    try assertSlides(
+      "<![CDATA[\nx\n\n---\n\n]]>\n\n---\n\n# Two", ["<![CDATA[\nx\n\n---\n\n]]>", "# Two"])
+    try assertSlides("<!DOCTYPE html>\n\n---\n\n# Two", ["<!DOCTYPE html>", "# Two"])
+  }
+
+  /// Catches a deck written with Windows or old Mac line endings that does not split, and a
+  /// control character check that trips on the CR.
+  func testLineEndingsOfEveryKindSplit() throws {
+    try assertSlides("# One\r\n\r\n---\r\n\r\n# Two\r\n", ["# One", "# Two"])
+    try assertSlides("# One\r\r---\r\r# Two\r", ["# One", "# Two"])
+  }
+
+  /// Catches a fence left open being sent as a split slide, or a warning that is not posted. The
+  /// rest of the deck is one slide, as the document view shows it.
+  func testAFenceLeftOpenRunsToTheEndAndWarns() throws {
+    let rig = Rig()
+    let deck = "# One\n\n---\n\n```\ncode\n\n---\n\nmore\n"
+
+    rig.reads = [Self.events(["next-slide", "next-slide"])]
+
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure)
+    XCTAssertEqual(shown(rig).map(\.text), ["# One", "```\ncode\n\n---\n\nmore"])
+    XCTAssertTrue(outcome.err.contains("warning: the code fence opened at line 5 is never closed"))
+    XCTAssertTrue(
+      rig.statuses.contains { $0.level == .warning && $0.text.contains("never closed") },
+      "\(rig.statuses)")
+  }
+
+  // MARK: Definitions
+
+  /// Catches an image by reference whose definition sits at the foot of the deck. The slide that
+  /// names the label gets the definition after a blank line, and a label no slide names is not
+  /// sent.
+  func testADefinitionAtTheEndOfTheDeckReachesTheSlideThatNamesIt() throws {
+    let deck = """
+      # One
+
+      ![alt][logo]
+
+      ---
+
+      # Two
+
+      No images.
+
+      [logo]: logo.png "Logo"
+      [unused]: unused.png
+      """
+
+    try assertSlides(
+      deck,
+      [
+        "# One\n\n![alt][logo]\n\n[logo]: logo.png \"Logo\"",
+        "# Two\n\nNo images.\n\n[logo]: logo.png \"Logo\"\n[unused]: unused.png",
+      ])
+  }
+
+  /// Catches a slide's own definition losing to the deck's. CommonMark takes the first, so the
+  /// slide's own text comes first. A slide that defines a label gets no copy of another, and a
+  /// slide that does not gets the first one in the deck.
+  func testASlidesOwnDefinitionOfALabelWins() throws {
+    let deck = """
+      ![a][logo]
+
+      [logo]: first.png
+
+      ---
+
+      ![b][logo]
+
+      [logo]: own.png
+
+      ---
+
+      ![c][logo]
+      """
+
+    try assertSlides(
+      deck,
+      [
+        "![a][logo]\n\n[logo]: first.png",
+        "![b][logo]\n\n[logo]: own.png",
+        "![c][logo]\n\n[logo]: first.png",
+      ])
+  }
+
+  /// Catches a label match that depends on case, spacing, or the bracket form. A shortcut, a
+  /// collapsed, and a full reference all name the label, in any case and spacing.
+  func testALabelIsMatchedByItsFoldedForm() throws {
+    let deck =
+      "![a][ Logo   Mark ]\n\n![Logo Mark]\n\n![b][]\n\n---\n\n# Two\n\n[logo mark]: a.png\n[b]: b.png\n[c]: c.png"
+
+    try assertSlides(
+      deck,
+      [
+        "![a][ Logo   Mark ]\n\n![Logo Mark]\n\n![b][]\n\n[logo mark]: a.png\n[b]: b.png",
+        "# Two\n\n[logo mark]: a.png\n[b]: b.png\n[c]: c.png",
+      ])
+  }
+
+  /// Catches a label that the filter cannot judge being left out. A label with a non-ASCII
+  /// character or a backslash is sent to every slide.
+  func testALabelWithNonAsciiCharactersOrABackslashIsAlwaysSent() throws {
+    let deck =
+      "# One\n\n---\n\n# Two\n\n---\n\n# Three\n\n[Café]: a.png\n[a\\]b]: b.png\n[plain]: c.png"
+
+    try assertSlides(
+      deck,
+      [
+        "# One\n\n[Café]: a.png\n[a\\]b]: b.png",
+        "# Two\n\n[Café]: a.png\n[a\\]b]: b.png",
+        "# Three\n\n[Café]: a.png\n[a\\]b]: b.png\n[plain]: c.png",
+      ])
+  }
+
+  /// Catches text that only looks like a definition being sent as one. A definition inside a fence
+  /// or an HTML block, a line that continues a paragraph, an indented line, and a line with trailing
+  /// words are not definitions, so the second slide names five labels and is sent none.
+  func testOnlyARealDefinitionIsCollected() throws {
+    let first = """
+      Some text
+      [para]: b.png
+
+      ```
+      [fenced]: a.png
+      ```
+
+          [indented]: c.png
+
+      [words]: d.png extra words
+
+      <!--
+      [comment]: e.png
+      -->
+      """
+
+    let second = "![a][fenced] ![b][para] ![c][indented] ![d][words] ![e][comment]"
+
+    try assertSlides("\(first)\n\n---\n\n\(second)", [first, second])
+  }
+
+  /// Catches definitions sent after a block that is still open. A slide that ends inside a fence or
+  /// an HTML block gets none, since a blank line would not end the block.
+  func testASlideThatLeavesABlockOpenIsSentWithoutDefinitions() throws {
+    let fence = "[a]: a.png\n\n---\n\n![x][a]\n\n```\nopen"
+    let html = "[a]: a.png\n\n---\n\n![x][a]\n\n<!--\nopen"
+
+    for (deck, last) in [(fence, "![x][a]\n\n```\nopen"), (html, "![x][a]\n\n<!--\nopen")] {
+      try assertSlides(deck, [last])
+    }
+  }
+
+  /// Catches a slide of nothing but definitions showing as a blank slide. A deck may keep its
+  /// definitions in a slide of their own, at the end or between slides. That slide is dropped, no
+  /// step lands on it, and the definitions still reach the slides that name them.
+  func testASlideOfOnlyDefinitionsIsDroppedAndItsDefinitionsStillApply() throws {
+    let ending = "# One\n\n![a][logo]\n\n---\n\n# Two\n\n---\n\n[logo]: logo.png\n[other]: o.png\n"
+
+    try assertSlides(ending, ["# One\n\n![a][logo]\n\n[logo]: logo.png", "# Two"])
+
+    let middle = "# One\n\n---\n\n[logo]: logo.png\n\n---\n\n![a][logo]"
+
+    try assertSlides(middle, ["# One", "![a][logo]\n\n[logo]: logo.png"])
+
+    let (outcome, _) = try refusal("[a]: a.png\n\n---\n\n[b]: b.png")
+
+    XCTAssertTrue(outcome.err.contains("the deck is empty"), outcome.err)
+  }
+
+  /// Catches a deck with a definition for every slide being pushed over the cap, and an image that
+  /// loses its definition on the way. Each slide carries only the one it names.
+  func testADeckWithManyDefinitionsAtItsEndStartsAndEverySlideKeepsItsOwn() throws {
+    var deck = ""
+
+    for number in 0..<150 { deck += "# Slide \(number)\n\n![image][img-\(number)]\n\n---\n\n" }
+
+    deck += "# End\n\n"
+
+    for number in 0..<150 { deck += "[img-\(number)]: images/image-\(number).png\n" }
+
+    let all = try slides(of: deck)
+
+    XCTAssertEqual(all.count, 151)
+
+    for number in 0..<min(150, all.count) {
+      XCTAssertEqual(
+        all[number],
+        "# Slide \(number)\n\n![image][img-\(number)]\n\n[img-\(number)]: images/image-\(number).png"
+      )
+    }
+  }
+
+  // MARK: Size and content
+
+  /// Catches the cap drifting from the text viewer's own. A slide of exactly the viewer's inline
+  /// limit starts, and a slide one byte over is refused before any pane opens.
+  func testASlideAtTheViewersLimitStartsAndOneByteOverIsRefused() throws {
+    let cap = TextViewerLimits.maxInlineMarkdownBytes
+    let atCap = String(repeating: "a", count: cap)
+    let rig = Rig()
+
+    rig.reads = []
+
+    let outcome = try run(deck: atCap, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.bytes).count, 1)
+
+    let over = try refusal(atCap + "a")
+
+    XCTAssertTrue(over.outcome.err.contains("slide 1 (lines 1 to 1) is \(cap + 1) bytes"))
+  }
+
+  /// Catches the worst case for the helper's JSON limit. A slide at the cap of bytes that each cost
+  /// two, with a long folder, must still be sent, and the arguments must stay under the helper's
+  /// limit.
+  func testASlideOfQuotesAtTheLimitStillFitsTheHelpersJsonLimit() throws {
+    let cap = TextViewerLimits.maxInlineMarkdownBytes
+    let rig = Rig()
+    let folder = "/" + String(repeating: "b", count: 1000)
+
+    let outcome = try run(
+      deck: String(repeating: "\"", count: cap), folder: folder, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let sent = try XCTUnwrap(shown(rig).first)
+
+    XCTAssertEqual(sent.text.utf8.count, cap)
+    XCTAssertLessThanOrEqual(sent.bytes, ScriptProtocol.maxCommandArgumentBytes)
+    XCTAssertEqual(sent.folder, folder)
+  }
+
+  /// Catches an oversized deck that lists one slide, or one without its numbers. Every slide over
+  /// the cap is listed with its line range, its own size, and its definitions' bytes, and a
+  /// definition can push a slide over.
+  func testEveryOversizedSlideIsListedWithItsRangeAndSizes() throws {
+    let cap = TextViewerLimits.maxInlineMarkdownBytes
+    let big = String(repeating: "x", count: cap + 10)
+    let nearly = String(repeating: "y", count: cap - 20) + "\n\n![i][img]"
+    let deck =
+      "# Small\n\n---\n\n\(big)\n\n---\n\n\(nearly)\n\n---\n\n\(big)\n\n---\n\n[img]: "
+      + String(repeating: "d", count: 60) + ".png"
+
+    let (outcome, _) = try refusal(deck)
+
+    XCTAssertTrue(outcome.err.contains("slide 2 (lines 5 to 5) is \(cap + 10) bytes"), outcome.err)
+    XCTAssertTrue(outcome.err.contains("slide 3 (lines 9 to 11) is "), outcome.err)
+    XCTAssertTrue(outcome.err.contains("and its definitions add 73 bytes"), outcome.err)
+    XCTAssertTrue(outcome.err.contains("slide 4 (lines 15 to 15)"), outcome.err)
+    XCTAssertFalse(outcome.err.contains("slide 1 "), outcome.err)
+  }
+
+  /// Catches an oversized deck that does not point at the open fence behind it. The fence takes
+  /// the rest of the deck into one slide, so the error names it as the likely cause.
+  func testAnOversizedSlideBehindAnOpenFenceNamesTheFence() throws {
+    let cap = TextViewerLimits.maxInlineMarkdownBytes
+    let line = String(repeating: "z", count: 100)
+    let body = (0..<(cap / 100 + 5)).map { _ in line }.joined(separator: "\n\n---\n\n")
+    let (outcome, _) = try refusal("# One\n\n---\n\n```\n\(body)")
+
+    XCTAssertTrue(
+      outcome.err.contains("the code fence opened at line 5 is never closed"), outcome.err)
+    XCTAssertTrue(outcome.err.contains("likely cause"), outcome.err)
+  }
+
+  /// Catches a control character reaching the helper, where it can cost six bytes and break the
+  /// size guarantee. Each is refused with its line, and the message shows it, never sends it.
+  func testAControlCharacterIsRefusedAndShownVisibly() throws {
+    for (character, shownAs) in [("\u{1B}", "\\x1b"), ("\u{0}", "\\x00"), ("\u{7F}", "\\x7f")] {
+      let (outcome, rig) = try refusal("# One\n\nbad \(character) here\n")
+
+      XCTAssertTrue(
+        outcome.err.contains("line 3 holds the control character \(shownAs)"), outcome.err)
+      XCTAssertFalse(outcome.err.contains(character), "the control character reached the terminal")
+      XCTAssertTrue(rig.statuses.allSatisfy { !$0.text.contains(character) })
+      XCTAssertTrue(rig.statuses.contains { $0.level == .error && $0.text.contains(shownAs) })
+    }
+
+    try assertSlides("# One\n\n\ttabbed\r\nline\n", ["# One\n\n\ttabbed\nline"])
+  }
+
+  /// Catches an empty deck opening a pane. A deck with nothing but separators and whitespace is
+  /// refused with a message that says so.
+  func testAnEmptyDeckOpensNothingAndSaysSo() throws {
+    for deck in ["", "\n\n  \n", "---\n---\n  \n---\n"] {
+      let (outcome, _) = try refusal(deck)
+
+      XCTAssertTrue(
+        outcome.err.contains(
+          "the deck is empty, or holds only separators, definitions, and whitespace"),
+        "\(deck.debugDescription): \(outcome.err)")
+    }
+  }
+
+  // MARK: Layout
+
+  /// Catches a first layout that is not a row with the terminal on the left and the slide pane on
+  /// the right at two thirds, that sends the slide without the slide style and the input folder,
+  /// or that makes its reader after the layout. The first slide is shown and the start message
+  /// says how to end.
+  func testTheSlidePaneOpensBesideTheTerminalAtTwoThirdsAndShowsTheFirstSlide() throws {
+    let rig = Rig()
+    let outcome = try run(deck: "# One\n\n---\n\n# Two", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let layout = try XCTUnwrap(layouts(rig).first)
+    let children = try XCTUnwrap(layout["children"] as? [[String: Any]])
+
+    XCTAssertEqual(layouts(rig).count, 1)
+    XCTAssertEqual(layout["split"] as? String, "row")
+    XCTAssertEqual(children[0]["pane-id"] as? String, "p:1")
+    XCTAssertEqual(children[1]["open"] as? String, "text-viewer")
+    XCTAssertEqual(children[1]["control"] as? String, "remote-controlled")
+    XCTAssertEqual(children[1]["weight"] as? Int, 2)
+
+    let first = try XCTUnwrap(shown(rig).first)
+
+    XCTAssertEqual(first.text, "# One")
+    XCTAssertEqual(first.style, "slide")
+    XCTAssertEqual(first.folder, Self.folder)
+
+    let order = rig.calls.compactMap { call -> String? in
+      switch call {
+      case .listWindows: return "windows"
+      case .readCommandEvents(nil, _): return "reader"
+      case .requestLayout: return "layout"
+      case .sendCommand: return "send"
+      default: return nil
+      }
+    }
+
+    XCTAssertEqual(Array(order.prefix(4)), ["windows", "reader", "layout", "send"])
+
+    XCTAssertTrue(outcome.out.contains("Presenting 2 slides"), outcome.out)
+    XCTAssertTrue(outcome.out.contains("Stop Presentation"), outcome.out)
+    XCTAssertTrue(outcome.out.contains("Ctrl-C"), outcome.out)
+    XCTAssertTrue(outcome.out.contains("disconnect this terminal"), outcome.out)
+
+    guard
+      case .sendCommand(let pane, let applet, let schema, _, _) = rig.calls.first(where: {
+        if case .sendCommand = $0 { return true } else { return false }
+      })!
+    else { return }
+
+    XCTAssertEqual(pane, .place("p:2"))
+    XCTAssertEqual(applet, "text-viewer")
+    XCTAssertEqual(schema, ScriptSchemaVersion(major: 0, minor: 0))
+  }
+
+  /// Catches a refusal at two thirds that does not retry once at equal weight, or a retry that
+  /// does not read the terminal's mode again first.
+  func testALayoutRefusedAtTwoThirdsIsAskedAgainAtEqualWeight() throws {
+    let rig = Rig()
+
+    rig.layouts = [.failure(.refused, "the pane would be too narrow"), Self.placed]
+
+    let outcome = try run(deck: "# One", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+
+    let weights = layouts(rig).map {
+      (($0["children"] as? [[String: Any]])?[1]["weight"] as? Int) ?? 0
+    }
+
+    XCTAssertEqual(weights, [2, 1])
+    XCTAssertEqual(rig.modeCalls, 2, "the mode was not read again after the refusal")
+    XCTAssertEqual(shown(rig).count, 1)
+  }
+
+  /// Catches a presenter that opens a pane when neither weight fits, or one that reports only
+  /// "too narrow". The message says to widen the terminal's pane or close a stale slide pane, and
+  /// carries the host's reason for each try. The mode is read after each refusal.
+  func testWhenNeitherWeightFitsNoPaneOpensAndTheMessageCarriesTheHostsReasons() throws {
+    let rig = Rig()
+
+    rig.layouts = [
+      .failure(.refused, "the pane is disconnected, or a sheet is open"),
+      .failure(.refused, "the pane would be 90 points wide"),
+    ]
+
+    let outcome = try run(deck: "# One", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.err.contains("Widen this terminal's pane, or close a stale slide pane"))
+    XCTAssertTrue(
+      outcome.err.contains("at two thirds: refused: the pane is disconnected, or a sheet is open"),
+      outcome.err)
+    XCTAssertTrue(
+      outcome.err.contains("at equal weight: refused: the pane would be 90 points wide"),
+      outcome.err)
+    XCTAssertEqual(layouts(rig).count, 2)
+    XCTAssertEqual(rig.modeCalls, 3)
+    XCTAssertTrue(shown(rig).isEmpty)
+    XCTAssertEqual(rig.readCalls, 0)
+  }
+
+  /// Catches a terminal that starts disconnected getting a pane, and an error without the enable
+  /// step or the deck's own errors. One error names the step and lists the deck's problems.
+  func testADisconnectedTerminalEndsWithTheEnableStepAndListsTheDeckErrors() throws {
+    let rig = Rig()
+
+    rig.modes = ["disconnected"]
+
+    let outcome = try run(deck: "\u{1B} bad", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.failure.contains("not remote-controlled"), outcome.failure)
+    XCTAssertTrue(outcome.failure.contains("File, Enable Remote Control"), outcome.failure)
+    XCTAssertTrue(outcome.err.contains("holds the control character \\x1b"), outcome.err)
+    XCTAssertTrue(layouts(rig).isEmpty)
+    XCTAssertTrue(shown(rig).isEmpty)
+  }
+
+  /// Catches a disconnect between the check and the layout, or between the two layouts, being
+  /// reported as a layout that does not fit. The presenter tells it apart by reading the mode, and
+  /// the refusal's own text is not consulted.
+  func testADisconnectAfterTheCheckEndsWithTheEnableStepWhateverTheRefusalSays() throws {
+    for refusals in [1, 2] {
+      let rig = Rig()
+
+      rig.modes =
+        refusals == 1
+        ? ["remote-controlled", "disconnected"]
+        : ["remote-controlled", "remote-controlled", "disconnected"]
+      rig.layouts = [.failure(.refused, "the pane would be too narrow")]
+
+      let outcome = try run(deck: "# One", rig: rig)
+
+      XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+      XCTAssertTrue(outcome.failure.contains("not remote-controlled"), outcome.failure)
+      XCTAssertFalse(outcome.err.contains("Widen"), outcome.err)
+      XCTAssertEqual(layouts(rig).count, refusals)
+      XCTAssertTrue(shown(rig).isEmpty)
+    }
+  }
+
+  // MARK: The command loop
+
+  /// Catches a step that does not move one slide, a step past either end that moves or does not
+  /// say so, and a read that waits longer than a second. The slide stays and the status bar says
+  /// which end it is.
+  func testSteppingMovesOneSlideAndTheEndsStayPutWithAMessage() throws {
+    let rig = Rig()
+
+    rig.reads = [
+      Self.events([
+        "previous-slide", "next-slide", "next-slide", "next-slide", "previous-slide",
+        "stop-presentation",
+      ])
+    ]
+
+    let deck = "# One\n\n---\n\n# Two\n\n---\n\n# Three"
+    let outcome = try run(deck: deck, rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# One", "# Two", "# Three", "# Two"])
+
+    let infos = rig.statuses.filter { $0.level == .info }.map(\.text)
+
+    XCTAssertEqual(infos, ["This is the first slide.", "This is the last slide."])
+    XCTAssertTrue(rig.timeouts.allSatisfy { $0 <= 1000 }, "\(rig.timeouts)")
+    XCTAssertFalse(rig.timeouts.isEmpty)
+  }
+
+  /// Catches Stop Presentation ending the run with an error, and a read that fails as ended
+  /// doing the same. Both end it quietly, and the presenter reads nothing after.
+  func testStopAndAnEndedReadBothEndTheRunWithoutAnError() throws {
+    let stopping = Rig()
+
+    stopping.reads = [Self.events(["stop-presentation"]), Self.quiet()]
+
+    var outcome = try run(deck: "# One\n\n---\n\n# Two", rig: stopping)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(stopping.readCalls, 1)
+    XCTAssertTrue(outcome.out.contains("The presentation ended"), outcome.out)
+
+    let ended = Rig()
+
+    ended.reads = [Self.quiet(), .failure(.ended, "the run was revoked")]
+    outcome = try run(deck: "# One", rig: ended)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(ended.readCalls, 2)
+    XCTAssertTrue(ended.statuses.isEmpty, "\(ended.statuses)")
+  }
+
+  /// Catches a send that fails mid-talk ending the talk or moving the slide. The failure is posted
+  /// to the status bar, the next step tries the same slide, and the presenter goes on.
+  func testASendThatFailsMidTalkKeepsTheSlideAndPostsTheError() throws {
+    let rig = Rig()
+    let ok: Reply = .value(.record(["handle": .integer(1)]))
+
+    rig.sends = [ok, .failure(.refused, "the viewer is busy"), ok]
+    rig.reads = [Self.events(["next-slide", "next-slide", "next-slide", "stop-presentation"])]
+
+    let outcome = try run(deck: "# One\n\n---\n\n# Two\n\n---\n\n# Three", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertEqual(shown(rig).map(\.text), ["# One", "# Two", "# Two", "# Three"])
+
+    let errors = rig.statuses.filter { $0.level == .error }
+
+    XCTAssertEqual(errors.count, 1)
+    XCTAssertTrue(errors[0].text.contains("Slide 2 did not show: refused: the viewer is busy"))
+  }
+
+  /// Catches a first slide that fails to send being swallowed. The run ends with an error that
+  /// names the cause, and no command is read.
+  func testAFirstSlideThatFailsToSendEndsTheRunNamingTheCause() throws {
+    let rig = Rig()
+
+    rig.sends = [.failure(.badArgument, "style: not one of slide")]
+
+    let outcome = try run(deck: "# One", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.failure.contains("the first slide did not show"), outcome.failure)
+    XCTAssertTrue(outcome.err.contains("style: not one of slide"), outcome.err)
+    XCTAssertEqual(rig.readCalls, 0)
+  }
+
+  /// Catches an interrupt that the loop swallows as an error to post, and a dropped event that
+  /// ends the talk. A held key drops events, and the talk goes on.
+  func testAnInterruptEndsTheRunAndADropIsPostedAndSurvived() throws {
+    let interrupted = Rig()
+
+    interrupted.reads = [.interrupted]
+
+    var outcome = try run(deck: "# One", rig: interrupted)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(interrupted.statuses.isEmpty, "\(interrupted.statuses)")
+
+    let dropping = Rig()
+
+    dropping.reads = [
+      .value(
+        .record([
+          "events": .array([]), "cursor": .integer(300), "dropped": .integer(40),
+          "commands": .array([.string("next-slide")]),
+        ])),
+      Self.events(["stop-presentation"]),
+    ]
+    outcome = try run(deck: "# One", rig: dropping)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_OK, outcome.failure + outcome.err)
+    XCTAssertTrue(
+      dropping.statuses.contains { $0.level == .warning && $0.text.contains("dropped") })
+  }
+
+  /// Catches failed reads that end the talk in milliseconds. Each failure that does not end the run
+  /// waits half a second through the pause hook, which the test replaces, so five failures span
+  /// two seconds of waits and no test sleeps. The fifth ends the run with no wait after it.
+  func testEachFailedReadWaitsBeforeTheNextOne() throws {
+    let rig = Rig()
+
+    rig.reads = Array(repeating: .failure(.failed, "the app is busy"), count: 9)
+
+    let outcome = try run(deck: "# One", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertEqual(rig.readCalls, 5)
+    XCTAssertEqual(
+      outcome.out.components(separatedBy: "\n").filter { $0.hasPrefix("paused ") },
+      Array(repeating: "paused 0.5", count: 4))
+
+    let quiet = Rig()
+
+    quiet.reads = [Self.events(["stop-presentation"])]
+
+    XCTAssertFalse(try run(deck: "# One", rig: quiet).out.contains("paused"))
+  }
+
+  /// Catches a read that fails over and over keeping the presenter alive forever. It posts each
+  /// failure and ends after five in a row, and a good read in between resets the count.
+  func testRepeatedReadFailuresEndTheRunAfterFive() throws {
+    let rig = Rig()
+
+    rig.reads = Array(repeating: .failure(.failed, "the app is busy"), count: 9)
+
+    let outcome = try run(deck: "# One", rig: rig)
+
+    XCTAssertEqual(outcome.status, UNITERM_SCRIPT_RUNTIME_ERROR)
+    XCTAssertTrue(outcome.failure.contains("repeated failures"), outcome.failure)
+    XCTAssertEqual(rig.readCalls, 5)
+    XCTAssertEqual(rig.statuses.filter { $0.level == .error }.count, 5)
+
+    let recovering = Rig()
+    let bad: Reply = .failure(.failed, "the app is busy")
+
+    recovering.reads = [
+      bad, bad, bad, bad, Self.events(["next-slide"]), bad, bad, bad, bad,
+      Self.events(["stop-presentation"]),
+    ]
+
+    let again = try run(deck: "# One", rig: recovering)
+
+    XCTAssertEqual(again.status, UNITERM_SCRIPT_OK, again.failure)
+  }
+}

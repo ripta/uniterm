@@ -44,6 +44,7 @@ final class PaneAreaView: NSView {
   private var dividerViews: [DividerKey: DividerView] = [:]
   private var palette: ThemePalette = .latte
   private var updateObserver: NSObjectProtocol?
+  private var responderObservation: NSKeyValueObservation?
 
   override var isFlipped: Bool { true }
 
@@ -87,6 +88,8 @@ final class PaneAreaView: NSView {
     if let updateObserver {
       NotificationCenter.default.removeObserver(updateObserver)
     }
+
+    responderObservation?.invalidate()
   }
 
   // MARK: Queries
@@ -292,9 +295,16 @@ final class PaneAreaView: NSView {
 
     setFocusedPane(pane)
 
-    if keyboard {
-      paneViews[pane]?.applet.focus()
-    }
+    guard keyboard else { return }
+
+    let before = FocusTrace.describe(window: window)
+
+    paneViews[pane]?.applet.focus()
+
+    let after = FocusTrace.describe(window: window)
+
+    FocusTrace.log(
+      "pane \(pane.rawValue) asked for the keyboard. Before: \(before). After: \(after)")
   }
 
   func pane(after pane: NodeID) -> NodeID? {
@@ -324,6 +334,9 @@ final class PaneAreaView: NSView {
 
   /// A click inside a pane's applet moves the first responder without asking this view. The
   /// window reports every event it handles, so the focus mark follows the responder from there.
+  ///
+  /// An applet can also take the keyboard later on its own, as a slide does once its page loads.
+  /// No event follows that move, so the mark also follows each change of the window's responder.
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
 
@@ -332,11 +345,18 @@ final class PaneAreaView: NSView {
       self.updateObserver = nil
     }
 
+    responderObservation?.invalidate()
+    responderObservation = nil
+
     guard let window else { return }
 
     updateObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didUpdateNotification, object: window, queue: .main
     ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.followResponder() }
+    }
+
+    responderObservation = window.observe(\.firstResponder) { [weak self] _, _ in
       MainActor.assumeIsolated { self?.followResponder() }
     }
   }
@@ -350,13 +370,28 @@ final class PaneAreaView: NSView {
   /// Runs after each event the window handles, once the focus mark has followed the responder.
   var onResponderUpdate: (() -> Void)?
 
+  /// The mark follows the responder only while the window is key. A window that is not key takes
+  /// no keys, and AppKit may hand its responder to any view that accepts it, as it does when a
+  /// restored window first shows. The window gives the marked pane the keyboard when it becomes
+  /// key, so following that responder would move the keyboard away from the pane the user had.
   private func followResponder() {
     defer { onResponderUpdate?() }
 
-    guard let responder = window?.firstResponder as? NSView else { return }
+    guard window?.isKeyWindow == true,
+      let responder = window?.firstResponder as? NSView
+    else { return }
 
     for (id, view) in paneViews where responder.isDescendant(of: view) {
-      if id != focusedPane { setFocusedPane(id) }
+      if id != focusedPane {
+        let state = FocusTrace.describe(window: window)
+
+        FocusTrace.log(
+          "the focus mark follows the responder to pane \(id.rawValue) from pane "
+            + "\(focusedPane.rawValue). \(state)")
+
+        setFocusedPane(id)
+      }
+
       return
     }
   }

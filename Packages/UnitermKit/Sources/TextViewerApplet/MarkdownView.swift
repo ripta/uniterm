@@ -293,7 +293,11 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   }
 
   func focusPage() {
-    window?.makeFirstResponder(webView)
+    let taken = window?.makeFirstResponder(webView) ?? false
+
+    FocusTrace.log(
+      "a Markdown page \(taken ? "took" : "was refused") the keyboard. "
+        + FocusTrace.describe(window: window))
   }
 
   /// The page takes no typed text, since the sanitizer passes no element that does. A page that is

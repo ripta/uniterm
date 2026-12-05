@@ -62,6 +62,90 @@ fixed ones.
 
 ## Potential
 
+### `PresentationUITests.testThePresenterExampleStepsADeckAndStopsFromThePalette`, the arrow step
+
+- Seen: 2026-12-05, twice, locally. Once in an experiment that held the first slide's show for 3 s, before the focus
+  mark fix. Once in a scoped `make test-app-select` run after the fix, while another app kept taking the foreground.
+- Evidence: `PresentationUITests.swift:285`, "presenter-slide-2-right-arrow-no-click: the slide did not turn red". In
+  the second run uniterm was frontmost when it failed. Google Chrome took the foreground 3 s later.
+- Checked: the class passed 3 of 3 in the next run on the same tree, with the screen left alone.
+- Suspected cause: not traced. The step sends an arrow key with no click, so a key that lands outside the slide fails
+  it the same way.
+- Status: unresolved.
+
+### `SlideImageTests.testEveryImageThatCannotBeShownLooksLikeAMissingOne`
+
+- Seen: 2026-12-05, once, in CI `package` of #180, run 47499962075. #180 adds tracing and the presenter example, and
+  no change to how a slide shows an image.
+- Evidence: `SlideImageTests.swift:294`, `../escape/secret.png` and `bad.png` showed a 52 by 47 box where the missing
+  image showed 55 by 50. The other unshowable images matched. Both had no `src` when measured, since that check passed.
+  The test took 0.46 s.
+- Checked: it passed 16 of 16 in its class locally. Two causes were ruled out locally:
+  - Removing `src` in the viewer's error handler updates the box at once. A box measured inside the error event, right
+    after the handler, matched a refused image.
+  - A failed image's `complete` did not turn true before its `error` event fired, so the test's wait does not skip it.
+- Tracing: "Print each image's layout when a slide's alt-text box differs". The failure prints both images' `complete`,
+  alt text, display, font, line height, border, padding, CSS size, and the slide's class and style. A different font
+  size points at the slide's fit. A different border or display points at the broken-image rendering.
+- Status: unresolved.
+
+### `PresentationUITests` slide pane never takes the keyboard
+
+- Seen: 2026-12-05, in CI `app (1)` attempt 1 of #180, run 47477742559, which lands UTERM-025's presenter example.
+  `testThePresenterExampleStepsADeckAndStopsFromThePalette` and
+  `testRevokeAllControllersEndsAPresenterWhoseSlidePaneIsClosed` both failed, neither first in its shard.
+- Evidence: each failed at `UnitermUITestCase.swift:628`, inside `focusReport`, with "Failed to get matching snapshot".
+  The report read the label of a focused element that did not exist. That failure hid the wait the report served.
+  The timing fits "the slide pane never took the keyboard": the Pending Requests panel closed at about 7.4 s, and the
+  test failed at about 31.7 s, past that wait's 20 s.
+- Evidence: in the palette test, the kept log shows the review panel's window resign key and the main window become key
+  again at 04:42:45.966. No other window took the key after that. So the window was key, and nothing in it had keyboard
+  focus. The slide pane never became first responder.
+- Tracing: "Read the focused element's label only when one exists", in #182. The next sighting reports the wait's own
+  message and who held the keyboard, instead of failing in the report.
+- Seen again: 2026-12-05, in the rerun of the same job, attempt 2 of run 47477742559. The same two tests failed the
+  same way, so on CI this fails every time, not now and then. The tracing fix was added to #180 so its next run names
+  the wait that fails.
+- Seen again: 2026-12-05, on #180's head with the tracing fix. Both tests failed at `PresentationUITests.swift:249`:
+  "the slide pane never took the keyboard. The app is in the foreground. The frontmost app is uniterm. In the app,
+  nothing has keyboard focus." So the wait that fails is the slide pane's focus, and no other app took the keyboard.
+- Lead, unproven: the layout publishes the new pane and calls the pane area's `focus`, which marks the pane focused
+  and asks its applet to take the keyboard. On CI, the review panel had just closed, and the main window became key
+  again after it. A focus that ran before the window was key again would leave nothing focused. That timing is not
+  checked.
+- Seen again: 2026-12-05, in `app (1)` of #180, run 47485825289. The same two tests failed the same way. The kept
+  log shows the order: the review's Allow click at 06:14:23.7, WebKit's web content process born at 24.495, the
+  panel resigning key at 24.516, and the main window key again at 24.519. So the layout focused the slide pane while
+  the panel was key, and the slide could only show after the main window was key again. No input event reached the
+  app after that, so the kept log names no first responder.
+- Checked, lead refuted locally: both tests pass locally, alone and with the rest of the class. A temporary build
+  held the first slide's show for 3 s, which forced CI's order: focus while the panel was key, the main window key
+  again, then the show. The slide still took the keyboard. The terminal held it the whole time, so the text viewer's
+  deferred focus found the responder it waited on. Becoming key moved no responder.
+- Tracing: "Log each step that moves the keyboard between panes". Each focus request, each move of the focus mark,
+  and the text viewer's deferred focus decision log the window's key state and first responder, in the
+  `dev.uniterm.app` `focus` category. The kept log now collects that category. At the next sighting, read the
+  `[dev.uniterm.app:focus]` lines of the failing test in the shard's kept log. They show which responder the slide
+  waited on, which one held the keyboard when the slide showed, and whether the page was refused the keyboard.
+- Seen again: 2026-12-05, in CI `app (1)` of #180, run 47499962075, with the focus trace. Both tests failed the same
+  way. In the revoke test, pane 4 asked for the keyboard at 09:01:05.672 while the review panel was key, so the
+  terminal kept it. At 09:01:06.139 the focus mark followed that responder back to pane 1. At 09:01:08.257 the Markdown
+  page took the keyboard, with the window key. No line shows the mark following it to pane 4.
+- Cause: the focus mark followed the first responder only from `NSWindow.didUpdateNotification`, which the window
+  posts after an event. The slide takes the keyboard when its page loads, with no event after it, so the mark stayed
+  on the terminal while keys went to the slide. The test waits for the slide pane's mark. Locally a later event moved
+  the mark, which hid the bug. "Nothing has keyboard focus" in the report means only that no element inside the web
+  view reported focus.
+- Fix: "Move the focus mark with the keyboard when no event follows". The mark also follows each change of the
+  window's first responder, observed by key-value observing.
+- Regression and fix: on its first CI run the observer followed a responder AppKit picked on its own while a restored
+  window was not yet key. The window then gave that pane the keyboard instead of the restored one.
+  `PlaceholderPaneReviewUITests` lost its expected failure, and `ImageViewerUITests.testClosingAnAnimatingViewerNeverAsks`
+  never saw the viewer's status. "Follow the focus mark only in a key window" guards both ways the mark follows.
+  `FocusMarkTests` pins that guard in a window that is not key. The presenter tests prove the key-window case in the
+  app, since a test window never becomes key.
+- Status: fixed, awaiting clean CI runs.
+
 ### `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`
 
 - Seen: 2026-12-05, once, in CI `package` attempt 1 of #182, run 47480789131. #182 changes only a UI test helper,

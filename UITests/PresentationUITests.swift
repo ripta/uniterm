@@ -141,6 +141,253 @@ final class PresentationUITests: UnitermUITestCase {
     keepScreenshot(of: window, named: "presentation")
   }
 
+  // MARK: The presenter example
+
+  /// The repo's example file, which the app does not bundle.
+  private var presenterExample: String {
+    get throws {
+      let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .deletingLastPathComponent()
+
+      return try String(
+        contentsOf: root.appendingPathComponent("examples/presenter/presenter.janet"),
+        encoding: .utf8)
+    }
+  }
+
+  private func makeDeckFolder() throws -> URL {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-presenter-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    return folder
+  }
+
+  private func isRed(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+    red > 200 && green < 70 && blue < 70
+  }
+
+  private func isBlue(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+    blue > 200 && red < 70 && green < 70
+  }
+
+  private func errorText(_ run: ScriptRun) -> String {
+    (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+  }
+
+  /// Starts the presenter example on a synthetic deck of three slides, answers its review, and
+  /// waits until the slide pane shows the first slide and holds the keyboard. The deck's
+  /// definitions sit in a slide of their own at the end, so the example must drop that slide.
+  private func startPresenter(in app: XCUIApplication) throws -> (run: ScriptRun, page: XCUIElement)
+  {
+    let folder = try makeDeckFolder()
+
+    try solidPNG(width: 400, height: 200, red: 255, green: 0, blue: 0)
+      .write(to: folder.appendingPathComponent("red.png"))
+    try solidPNG(width: 400, height: 200, red: 0, green: 0, blue: 255)
+      .write(to: folder.appendingPathComponent("blue.png"))
+
+    let deck = folder.appendingPathComponent("deck.md")
+
+    try Data(
+      """
+      # Synthetic Talk
+
+      Step with the keys.
+
+      ---
+
+      ## Red
+
+      ![red][red]
+
+      ---
+
+      ## Blue
+
+      ![blue][blue]
+
+      ```text
+      ---
+      ```
+
+      ---
+
+      [red]: red.png
+      [blue]: blue.png
+      """.utf8
+    ).write(to: deck)
+
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      try presenterExample, named: "presenter", arguments: [deck.path], in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let started = waitForFile(run.output)
+
+    XCTAssertTrue(
+      started?.contains("Presenting 3 slides") == true,
+      "\(started ?? "no output"). \(errorText(run))")
+    XCTAssertTrue(started?.contains("Stop Presentation") == true)
+
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the slide never showed. \(errorText(run))")
+
+    let slidePane = window.groups.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'pane-' AND identifier != 'pane-1'")
+    ).firstMatch
+
+    XCTAssertTrue(
+      waitFor(slidePane, timeout: 20) { $0 == "focused" },
+      "the slide pane never took the keyboard. \(focusReport(app))")
+
+    return (run, page)
+  }
+
+  /// Steps a deck with every key, and ends it from the palette, in the real app.
+  ///
+  /// It runs the repo's example on a deck of three slides, plus a slide of definitions that must
+  /// not show. The first key steps with no click, once the slide pane holds the keyboard.
+  ///
+  /// A slide's image loads from a definition at the foot of the deck. It keeps loading through each
+  /// step key and after the terminal is disconnected. A step past the end says so. Stop
+  /// Presentation in the palette ends the run, and the pane keeps the last slide.
+  ///
+  /// Attaches `presenter-slide-1` and one capture for each step after it.
+  func testThePresenterExampleStepsADeckAndStopsFromThePalette() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app)
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+    func showsBlue() -> Bool { share(of: window, matching: isBlue).pixels > 0.01 }
+
+    func step(_ key: XCUIKeyboardKey, toward color: String, named name: String) {
+      app.typeKey(key, modifierFlags: [])
+
+      let arrived = pollUntil(timeout: 20) {
+        color == "red" ? showsRed() && !showsBlue() : showsBlue() && !showsRed()
+      }
+
+      keepElementScreenshot(window, named: name)
+
+      XCTAssertTrue(arrived, "\(name): the slide did not turn \(color). \(errorText(run))")
+    }
+
+    XCTAssertFalse(showsRed() || showsBlue(), "the first slide shows an image")
+    keepElementScreenshot(window, named: "presenter-slide-1")
+
+    step(.rightArrow, toward: "red", named: "presenter-slide-2-right-arrow-no-click")
+    disconnectTerminal(in: app)
+
+    window.descendants(matching: .any)["text-viewer"]
+      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+    step(.space, toward: "blue", named: "presenter-slide-3-space-after-disconnect")
+
+    app.typeKey(.rightArrow, modifierFlags: [])
+
+    let message = window.staticTexts["status-message"]
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("This is the last slide") },
+      "a step past the end said nothing")
+    XCTAssertTrue(showsBlue() && !showsRed(), "a step past the end moved the slide")
+    keepElementScreenshot(window, named: "presenter-past-the-end")
+
+    step(.pageUp, toward: "red", named: "presenter-slide-2-page-up")
+    step(.pageDown, toward: "blue", named: "presenter-slide-3-page-down")
+    step(.upArrow, toward: "red", named: "presenter-slide-2-up-arrow")
+    step(.downArrow, toward: "blue", named: "presenter-slide-3-down-arrow")
+    step(.leftArrow, toward: "red", named: "presenter-slide-2-left-arrow")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Stop Presentation")
+    keepElementScreenshot(window, named: "presenter-palette-stop")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    XCTAssertTrue(showsRed(), "the pane lost the last slide when the presenter ended")
+    keepElementScreenshot(window, named: "presenter-after-stop")
+  }
+
+  /// Ends the presenter with Revoke All Controllers, with nothing left to step.
+  ///
+  /// The terminal is disconnected and the slide pane is closed. The terminal holds the keyboard,
+  /// and Revoke All Controllers from the palette ends the presenter without an error.
+  ///
+  /// Attaches `presenter-revoke-palette` and `presenter-after-revoke`.
+  func testRevokeAllControllersEndsAPresenterWhoseSlidePaneIsClosed() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app)
+
+    disconnectTerminal(in: app)
+
+    window.descendants(matching: .any)["text-viewer"]
+      .coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    app.typeKey("w", modifierFlags: .command)
+
+    XCTAssertTrue(
+      window.descendants(matching: .any)["text-viewer"].disappears(timeout: 10),
+      "the slide pane stayed open")
+
+    let terminal = window.textViews["terminal"]
+
+    terminal.click()
+
+    XCTAssertTrue(
+      waitFor(window.groups["pane-1"], timeout: 10) { $0 == "focused" },
+      "the terminal never took the keyboard. \(focusReport(app))")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Revoke All Controllers")
+    keepElementScreenshot(window, named: "presenter-revoke-palette")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+    keepElementScreenshot(window, named: "presenter-after-revoke")
+  }
+
+  /// Disconnects the first pane from its badge menu, as a user does once the slide shows.
+  private func disconnectTerminal(in app: XCUIApplication) {
+    let window = mainWindow(in: app)
+
+    window.buttons["pane-control-1"].click()
+
+    let disconnect = app.menuItems["pane-control-disconnect"]
+
+    XCTAssertTrue(disconnect.appears(timeout: 5), "the badge showed no menu")
+    disconnect.click()
+
+    let badge = window.buttons["pane-control-1"]
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { !badge.exists || badge.value as? String != "remote-controlled" },
+      "the terminal stayed remote-controlled")
+  }
+
   /// Keeps a screenshot of uniterm's own element, never of the screen.
   private func keepScreenshot(of element: XCUIElement, named name: String) {
     let attachment = XCTAttachment(screenshot: element.screenshot())

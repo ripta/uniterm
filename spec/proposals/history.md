@@ -65,3 +65,4 @@
 | UTERM-057 M1 | UTERM-034 M1 | Reuses the chunk messages UTERM-034 M1 builds. Its ScriptWire change lands in place at version 0, after UTERM-063 M2 |
 | UTERM-024 M1-M2 | UTERM-032 | New permission kinds follow UTERM-032's rule on where a kind may appear |
 | UTERM-030 M1-M2 | UTERM-032, UTERM-024 | Slide images load from UTERM-032's granted folder. The Markdown page opts in to UTERM-024's controller keys |
+| UTERM-025 M1 | UTERM-024, UTERM-030, UTERM-032 | The presenter needs UTERM-024's commands and keys, UTERM-030's slides, and UTERM-032's deck argument |

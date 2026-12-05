@@ -30,6 +30,7 @@ echo "Collecting testmanagerd log from the run..."
 # record can be told apart from an event that never arrived.
 predicate="process == 'testmanagerd' OR subsystem == 'dev.uniterm.uitests'"
 predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'input-recording')"
+predicate+=" OR (process == 'uniterm' AND subsystem == 'dev.uniterm.app' AND category == 'focus')"
 predicate+=" OR (process == 'uniterm' AND eventMessage CONTAINS 'QUARANTINED DUE TO HIGH LOGGING VOLUME')"
 
 # Decide whether to compress the output.

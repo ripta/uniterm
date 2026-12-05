@@ -1319,60 +1319,6 @@ final class TextViewerUITests: UnitermUITestCase {
     """
   }
 
-  /// A solid image of one color, as PNG data.
-  private func solidPNG(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) -> Data {
-    let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
-      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
-      bytesPerRow: 0, bitsPerPixel: 0)!
-
-    for y in 0..<height {
-      for x in 0..<width {
-        rep.setColor(
-          NSColor(
-            deviceRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255,
-            alpha: 1), atX: x, y: y)
-      }
-    }
-
-    return rep.representation(using: .png, properties: [:])!
-  }
-
-  /// The share of `element`'s pixels that `matches`, and the rows they span as a share of the
-  /// element's height.
-  private func share(
-    of element: XCUIElement, matching matches: (UInt8, UInt8, UInt8) -> Bool
-  ) -> (pixels: Double, rows: Double) {
-    guard
-      let image = element.screenshot().image.cgImage(
-        forProposedRect: nil, context: nil, hints: nil),
-      let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data)
-    else { return (0, 0) }
-
-    let bytesPerPixel = image.bitsPerPixel / 8
-    var count = 0
-    var first = image.height
-    var last = -1
-
-    for y in 0..<image.height {
-      for x in 0..<image.width {
-        let at = y * image.bytesPerRow + x * bytesPerPixel
-
-        if matches(bytes[at], bytes[at + 1], bytes[at + 2]) {
-          count += 1
-          first = min(first, y)
-          last = max(last, y)
-        }
-      }
-    }
-
-    let total = Double(image.width * image.height)
-
-    return (
-      Double(count) / total, last < first ? 0 : Double(last - first + 1) / Double(image.height)
-    )
-  }
-
   private func isRed(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
     red > 200 && green < 70 && blue < 70
   }

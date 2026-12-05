@@ -817,6 +817,48 @@ final class DeclaredFileRunTests: XCTestCase {
     XCTAssertEqual(started.output.text, "")
   }
 
+  /// Catches a presenter killed by SIGTERM that leaves its commands, its keys, or its waiting read
+  /// in the host. The file declares commands and waits in an untimed read, as the example presenter
+  /// does between commands. The real command gets SIGTERM, and the host must drop the run, its
+  /// commands, and the read. This cannot prove that the slide pane keeps its last slide, since the
+  /// window layer here is a fake. The slide image tests and the presenter UI test cover the pane.
+  func testSIGTERMEndsACommandRunAndLeavesNoCommandOrReadBehind() async throws {
+    let file = try declared(
+      """
+      (import uniterm)
+      (def reader (uniterm/command-events))
+      (print "ready")
+      (flush)
+      (uniterm/next-command reader)
+      """,
+      permissions: commands(#"{:name :next :title "Next" :keys [:right]}"#))
+    let started = try start(file)
+
+    defer { started.process.signal(SIGKILL) }
+
+    expect(await waitUntil { started.output.text.contains("ready") }, started.errors.text)
+
+    let connection = try XCTUnwrap(host.allControllerRuns().first?.connection)
+
+    expect(await waitUntil { self.host.commandReads[connection]?.count == 1 }, "no read waited")
+    XCTAssertEqual(host.controllerCommands(of: connection).map(\.name), ["next"])
+
+    started.process.signal(SIGTERM)
+
+    expect(await waitUntil { !started.process.isRunning }, "the helper outlived SIGTERM")
+    expect(
+      await waitUntil {
+        self.host.commandRuns[connection] == nil && self.host.commandReads.isEmpty
+      },
+      "the host kept the run's commands or its waiting read")
+    XCTAssertEqual(host.controllerCommands(of: connection), [])
+    XCTAssertTrue(host.commandRuns.isEmpty)
+    XCTAssertNil(host.commandReads[connection])
+    XCTAssertFalse(
+      host.recordCommandEvent(
+        connection: connection, command: "next", pane: "p:1", input: .palette))
+  }
+
   /// Catches an identity approval of a package that covers a signed file with the same ID and key.
   /// The approval is written as the controller store writes it, and the file is still reviewed.
   func testAPackageIdentityApprovalDoesNotCoverASignedFile() async throws {
