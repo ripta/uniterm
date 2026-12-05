@@ -257,6 +257,22 @@ fixed ones.
   "releasing request N threw ...", or the bridge's own answer to `dispose`.
 - Status: unresolved.
 
+### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
+  no package test runs.
+- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
+  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
+  8.4 s. Locally it takes 1.7 s.
+- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
+  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
+  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
+  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
+- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
+  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
+  "releasing request N threw ...", or the bridge's own answer to `dispose`.
+- Status: unresolved.
+
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
@@ -437,6 +453,11 @@ fixed ones.
   jobs were cancelled before they started.
 - Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
   after that. It passed on the rerun of the failed jobs.
+- Seen again: 2026-12-05, in CI `package` attempt 1 of #182, run 47480789131, at `TextAsideLoadTests.swift:410`, in
+  0.47 s. #182 changes only a UI-test helper. The same job also failed
+  `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`.
+  Line 410 is the page text check, after the render wait. A failure there in 0.47 s means the wait passed at once on
+  the first render, and the reload then reset the page before its text was read. That fits the cause below.
 - Checked: 2026-12-04, locally. A passing run recorded no report, and the page stayed at generation 1. The wait passed
   at once on the first render's state, before the reload reached the page. So most runs never checked the reload. CI's
   failure fits a run where the reload reset the page first. Waiting for the reload's own render, the page showed
