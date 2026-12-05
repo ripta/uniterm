@@ -246,14 +246,18 @@ final class BrowserTab: NSObject {
   /// Whether a question about sending a form again is waiting for the user.
   var isAskingToResend: Bool { gate.isAsking }
 
+  /// The address of the load that failed before it committed, until the tab's next load or commit.
+  var failedAddress: URL? { failedLoad?.url }
+
   /// What the tab shows in place of a page it could not load, until the next load or commit.
   var errorPage: LoadErrorPage? { loadState.errorPage }
 
   /// The load the tab began with an assumed HTTPS scheme, until it commits or another load begins.
   private var assumed: AssumedLoad?
 
-  /// The address and scheme choice of the load that failed into `errorPage`, so Reload can try it
-  /// again.
+  /// The address and scheme choice of the last load that failed before it committed. Reload tries it
+  /// again only while `errorPage` shows. A failure that builds no page keeps the address for the
+  /// address bar alone, which shows what the browser tried until the tab's next load.
   private var failedLoad: (url: URL, assumed: AssumedLoad?)?
 
   /// Whether a question about opening another app is waiting. A tab holds at most one.
@@ -1330,6 +1334,11 @@ final class BrowserTab: NSObject {
 
     delegate?.tab(
       self, notice: .warning, text: "Could not load \(address). \(failure.localizedDescription)")
+
+    if isProvisional, let failing {
+      failedLoad = (failing, assumed)
+      delegate?.tabDidChange(self)
+    }
   }
 
   /// The page for a failed HTTPS load. A certificate failure always gets one, and never an action.
@@ -1749,12 +1758,18 @@ extension BrowserTab: WKNavigationDelegate {
       .navigationStarted,
       BrowserEventFields.address((pendingMainURL ?? webView.url)?.absoluteString ?? ""))
 
-    guard let page = errorPage else { return }
+    let hadFailedAddress = failedLoad != nil
+
+    failedLoad = nil
+
+    guard let page = errorPage else {
+      if hadFailedAddress { delegate?.tabDidChange(self) }
+      return
+    }
 
     if case .formNotSent = page { return }
 
     loadState = loadState.withoutError()
-    failedLoad = nil
     delegate?.tabDidChange(self)
   }
 

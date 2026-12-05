@@ -52,20 +52,40 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     app.typeText("abc")
     Thread.sleep(forTimeInterval: 0.5)
 
-    // A click on a placeholder leaves the keyboard in the shell. Drop the wrapper once the bug is
-    // fixed: a strict expected failure fails when its block no longer fails. The base class stops at
-    // the first failure, so the expected one must not end the test.
-    continueAfterFailure = true
-    XCTExpectFailure(
-      "A click on a placeholder pane leaves the keyboard in another pane. See "
-        + "spec/bugs/20261128-placeholder-pane-ignores-clicks.md"
-    ) {
-      XCTAssertFalse(
-        (shellTerminal.value as? String ?? "").contains("abc"),
-        "keys typed into the placeholder reached the shell")
-    }
-    continueAfterFailure = false
+    XCTAssertFalse(
+      (shellTerminal.value as? String ?? "").contains("abc"),
+      "keys typed into the placeholder reached the shell")
+    XCTAssertEqual(left.value as? String, "focused", "a click at the pane's edge left it unfocused")
     keepForReview(window, check: Self.check, name: "light-placeholder-focused")
+
+    let headingText = "This pane could not be restored"
+    let paths: [(name: String, keys: String, click: () -> Void)] = [
+      (
+        "center", "def",
+        { left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click() }
+      ),
+      ("heading", "ghi", { left.staticTexts[headingText].firstMatch.click() }),
+      (
+        "blank space", "jkl",
+        { left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)).click() }
+      ),
+    ]
+
+    for path in paths {
+      shellTerminal.click()
+      XCTAssertEqual(middle.value as? String, "unfocused")
+
+      path.click()
+      app.typeText(path.keys)
+      Thread.sleep(forTimeInterval: 0.5)
+
+      XCTAssertFalse(
+        (shellTerminal.value as? String ?? "").contains(path.keys),
+        "keys typed after a click on the placeholder's \(path.name) reached the shell")
+      XCTAssertEqual(
+        left.value as? String, "focused",
+        "a click on the placeholder's \(path.name) left it unfocused")
+    }
 
     chooseAppearance("Dark", in: app)
     settleForScreenshot()

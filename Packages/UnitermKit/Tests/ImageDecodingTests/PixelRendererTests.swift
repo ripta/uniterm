@@ -351,6 +351,86 @@ final class PixelRendererTests: XCTestCase {
     }
   }
 
+  /// Catches a PNG with a valid header and garbage image data showing as a black rectangle. ImageIO
+  /// draws it as zeros and reports it complete, which is opaque black for RGB and clear for RGBA.
+  /// Both must fail the load as any damaged file does.
+  func testPNGWithGarbageImageDataFailsAsDamaged() throws {
+    for colorType: UInt8 in [2, 6] {
+      for garbage in [
+        Data(repeating: 0xAB, count: 64),
+        Data((0..<500).map { UInt8(truncatingIfNeeded: $0 &* 7) }),
+      ] {
+        let source = try open(
+          ImageFixtures.pngWithImageData(garbage, width: 400, height: 300, colorType: colorType))
+
+        XCTAssertThrowsError(try PixelRenderer.render(source, frame: 0, maxPixel: 0)) {
+          let failure = $0 as? SourceFailure
+
+          XCTAssertEqual(failure?.kind, .unreadable, "color type \(colorType)")
+          XCTAssertEqual(failure?.text, "This PNG image is damaged and cannot be shown.")
+        }
+      }
+    }
+  }
+
+  /// Catches the data check rejecting a real black or clear image. An opaque RGB image and a clear
+  /// RGBA image have the same pixels a damaged file draws as, and they must still open. The
+  /// interlaced one proves the expected size follows the Adam7 passes.
+  func testRealBlackAndTransparentPNGsStillOpen() throws {
+    let cases: [(String, Data)] = [
+      (
+        "encoded black",
+        ImageFixtures.encode(
+          ImageFixtures.bitmap(width: 40, height: 30) { _, _ in (0, 0, 0, 255) }, as: .png)
+      ),
+      (
+        "encoded clear",
+        ImageFixtures.encode(
+          ImageFixtures.bitmap(width: 40, height: 30) { _, _ in (0, 0, 0, 0) }, as: .png)
+      ),
+      (
+        "black RGB",
+        ImageFixtures.pngWithScanlines(
+          Data(repeating: 0, count: 30 * (1 + 40 * 3)), width: 40, height: 30, colorType: 2)
+      ),
+      (
+        "clear RGBA",
+        ImageFixtures.pngWithScanlines(
+          Data(repeating: 0, count: 30 * (1 + 40 * 4)), width: 40, height: 30, colorType: 6)
+      ),
+      (
+        "black RGB, Adam7",
+        ImageFixtures.pngWithScanlines(
+          Data(repeating: 0, count: 52), width: 5, height: 3, colorType: 2, interlaced: true)
+      ),
+    ]
+
+    for (name, data) in cases {
+      XCTAssertNoThrow(try PixelRenderer.render(try open(data), frame: 0, maxPixel: 0), name)
+    }
+  }
+
+  /// Catches a data check that accepts a stream of the wrong length. A valid zlib stream that is
+  /// one byte short of what the header calls for is damaged, whatever ImageIO draws.
+  func testAPNGWhoseDataIsTheWrongLengthFailsAsDamaged() throws {
+    let short = ImageFixtures.pngWithScanlines(
+      Data(repeating: 0, count: 30 * (1 + 40 * 3) - 1), width: 40, height: 30, colorType: 2)
+    let wrongPasses = ImageFixtures.pngWithScanlines(
+      Data(repeating: 0, count: 51), width: 5, height: 3, colorType: 2, interlaced: true)
+
+    for data in [short, wrongPasses] {
+      XCTAssertThrowsError(try PixelRenderer.render(try open(data), frame: 0, maxPixel: 0))
+    }
+  }
+
+  /// Catches a good image paying for the data check. The check runs only on a single blank color,
+  /// so an image with any visible pixel never reads its data and cannot fail it.
+  func testAnImageWithVisiblePixelsRendersWithoutTheDataCheck() throws {
+    let rendered = try PixelRenderer.render(try open(ImageFixtures.png()), frame: 0, maxPixel: 0)
+
+    XCTAssertTrue(rendered.pixels.contains { $0 != 0 })
+  }
+
   /// Catches a load failure that names the format with the word "image" twice, as "This PNG image
   /// image has no usable size". A PNG with only its signature fails on its size, and a truncated PNG
   /// fails on the open or the decode. Each message must read "This PNG image ...".

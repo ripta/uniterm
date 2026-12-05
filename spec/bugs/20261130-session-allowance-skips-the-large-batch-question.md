@@ -1,6 +1,7 @@
 # A session's open allowance skips the large-batch question as if the user had approved the count
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 **Estimate:** small to medium; two non-trivial design decisions (see Triage 2026-12-04)
 
 ## Observed
@@ -66,3 +67,7 @@ The user chose both:
    A per-command approval keeps `approvedProgram`, since it names the paths and the count.
 2. A Launch Services sender's standing grant follows the same rule. Both standing grants map to the default options at
    the point where a program anchor becomes open options.
+
+## Fix
+
+"Ask about a large batch even under a standing open grant". A program's open now carries what admitted it: a question that named the paths and count, or a standing grant that asked nothing. Only the first skips the router's batch question. A terminal session's allowance and a Launch Services sender's session grant both ask about a large batch, and open a small one with no question. `ScriptOpenWindowTests` and `LaunchOpenApprovalTests` pin both grants. The large-batch tests failed before the fix.

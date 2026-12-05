@@ -28,6 +28,17 @@ public func watchProcessEnd(
   return { source.cancel() }
 }
 
+/// What admitted a program's open. Only a question that named every path and the count makes the
+/// router skip its own batch question.
+public enum ProgramOpenApproval: Sendable, Equatable {
+  /// The user answered a question that listed these paths and their count.
+  case namedRequest
+
+  /// A standing grant let the open through with no question, so the user never saw these paths or
+  /// their count.
+  case standingGrant
+}
+
 /// Takes the files that Launch Services hands the app, decides whether the sender may open them,
 /// and routes them to panes.
 ///
@@ -50,11 +61,17 @@ public final class LaunchOpenCoordinator {
   private static let logger = Logger(subsystem: "dev.uniterm.app", category: "open")
 
   private struct Request {
-    let files: [URL]
+    enum Origin {
+      /// The user's own open through Launch Services. It anchors to the most recently key window.
+      case launchServices
 
-    /// Where a program's open anchors, read when the request runs. Nil for a Launch Services open,
-    /// which anchors to the most recently key window. Either way the anchor's window comes forward.
-    let programAnchor: (@MainActor () -> RouteAnchor?)?
+      /// A program's open. The anchor is read when the request runs. Either way the anchor's
+      /// window comes forward.
+      case program(anchor: @MainActor () -> RouteAnchor?, approval: ProgramOpenApproval)
+    }
+
+    let files: [URL]
+    let origin: Origin
   }
 
   private let windows: WindowSet
@@ -109,7 +126,7 @@ public final class LaunchOpenCoordinator {
       ask(urls, from: sender, onceOnly: onceOnly)
 
     case .userAct:
-      queue.append(Request(files: urls, programAnchor: nil))
+      queue.append(Request(files: urls, origin: .launchServices))
       drainIfReady()
     }
   }
@@ -119,9 +136,12 @@ public final class LaunchOpenCoordinator {
   /// that closed while it waited falls back to the most recently key window. It lands as the
   /// user's own open does: the anchor's window comes forward, and the new pane takes focus.
   ///
-  /// The approval named every path and the count. Nothing here has looked at a path.
-  public func receiveProgramOpen(_ urls: [URL], anchor: @escaping @MainActor () -> RouteAnchor?) {
-    queue.append(Request(files: urls, programAnchor: anchor))
+  /// Nothing here has looked at a path. `approval` says what admitted the open. Only a question
+  /// that named every path and the count skips the router's own batch question.
+  public func receiveProgramOpen(
+    _ urls: [URL], approval: ProgramOpenApproval, anchor: @escaping @MainActor () -> RouteAnchor?
+  ) {
+    queue.append(Request(files: urls, origin: .program(anchor: anchor, approval: approval)))
     drainIfReady()
   }
 
@@ -158,7 +178,7 @@ public final class LaunchOpenCoordinator {
     let key = sender.map { SenderKey(pid: $0.pid, pidVersion: $0.pidVersion) }
 
     if !onceOnly, let key, grants.contains(key) {
-      return receiveProgramOpen(urls) { nil }
+      return receiveProgramOpen(urls, approval: .standingGrant) { nil }
     }
 
     let requester: PermissionRequests.Requester
@@ -200,12 +220,12 @@ public final class LaunchOpenCoordinator {
   ) {
     switch answer {
     case .allowOnce:
-      receiveProgramOpen(urls) { nil }
+      receiveProgramOpen(urls, approval: .namedRequest) { nil }
 
     case .allowForSession:
       if let key { grants.insert(key) }
 
-      receiveProgramOpen(urls) { nil }
+      receiveProgramOpen(urls, approval: .namedRequest) { nil }
 
     case .deny:
       refuse(sender: sender, reason: .denied)
@@ -283,7 +303,22 @@ public final class LaunchOpenCoordinator {
 
     guard !files.isEmpty else { return }
 
-    let anchor = request.programAnchor?() ?? windows.launchAnchor()
+    let anchor: RouteAnchor?
+    let options: RoutedOpenOptions
+
+    switch request.origin {
+    case .launchServices:
+      anchor = windows.launchAnchor()
+      options = RoutedOpenOptions()
+
+    case .program(let programAnchor, let approval):
+      anchor = programAnchor() ?? windows.launchAnchor()
+
+      switch approval {
+      case .namedRequest: options = .approvedProgram
+      case .standingGrant: options = RoutedOpenOptions()
+      }
+    }
 
     if let anchor {
       windows.bringForward(anchor.controller)
@@ -291,7 +326,6 @@ public final class LaunchOpenCoordinator {
       NSApp.activate()
     }
 
-    let options: RoutedOpenOptions = request.programAnchor == nil ? .init() : .approvedProgram
     await opener.open(files, from: anchor, options: options)
   }
 }

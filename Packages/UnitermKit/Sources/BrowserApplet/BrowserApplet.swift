@@ -1606,10 +1606,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       to: host)
   }
 
-  /// What the address bar shows for a tab. A tab that has not begun loading shows the address it
-  /// stores.
+  /// What the address bar shows for a tab. A load that failed before it committed shows the address
+  /// it tried, so the user can fix it. A tab that has not begun loading shows the address it stores.
   static func address(of tab: BrowserTab) -> String {
-    let url = tab.currentURL ?? (tab.hasBegunLoading ? nil : storedURL(of: tab))
+    let url =
+      tab.failedAddress ?? tab.currentURL ?? (tab.hasBegunLoading ? nil : storedURL(of: tab))
 
     guard let url, !SecurityIndicator.isBlank(url) else { return "" }
 

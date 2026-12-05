@@ -272,16 +272,7 @@ final class DockedPaletteUITests: UnitermUITestCase {
       "the new pane \(addedFrame) is not inside the lower-right pane's place \(before[2])")
     XCTAssertEqual(left.frame, before[0], "Split Down changed the left pane")
 
-    // Split Down on the lower-right pane moves the upper-right pane by a few points. Drop the wrapper
-    // once the bug is fixed: a strict expected failure fails when its block no longer fails.
-    continueAfterFailure = true
-    XCTExpectFailure(
-      "Splitting a pane moves its untouched neighbor by a few points. See "
-        + "spec/bugs/20261128-split-down-nudges-the-neighbor-pane.md"
-    ) {
-      XCTAssertEqual(upper.frame, before[1], "Split Down changed the upper-right pane")
-    }
-    continueAfterFailure = false
+    XCTAssertEqual(upper.frame, before[1], "Split Down changed the upper-right pane")
 
     // Last, since a press on the results may run what it lands on. The press starts on the card
     // where the divider runs underneath, away from every row when the card has room. Only frames

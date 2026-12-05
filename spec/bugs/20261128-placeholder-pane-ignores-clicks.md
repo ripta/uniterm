@@ -1,6 +1,7 @@
 # A click on a placeholder pane leaves the keyboard in another pane
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 **Estimate:** small; two open design decisions, named by the 2026-12-04 sweep's design check. The 2026-12-04
 triage proposed a `PaneFrameView.mouseDown` that calls the applet's `focus()` when the pane's `isFocused` is false.
 The check disputed it.
@@ -87,3 +88,7 @@ area, browser chrome, and a host strip.
 - A Control-click stays a menu request and does not focus the pane.
 - The unchecked question above still needs checking during the fix: whether non-selectable labels pass a press up the
   chain.
+
+## Fix
+
+"Move the keyboard to a pane on any click inside it that nothing handles". `PaneFrameView` handles `mouseDown`. A press that hits the gutter, or that travels up the responder chain unhandled, focuses the pane's applet. The guard is the one `followResponder` uses, now shared as `holdsKeyboard`: a press while the keyboard is already inside the pane changes nothing. A Control-click focuses nothing. The placeholder's non-selectable labels pass a press up the chain, so `PlaceholderView` needed no change. `PaneFrameViewTests` pins the frame press, the press that takes the keyboard back from the history panel, and the label presses, which all failed before the fix. `PlaceholderPaneReviewUITests/testPlaceholdersBesideAShellForReview` drops its expected failure and clicks the gutter, the center, the heading, and blank space. It passed in a full `make test-app` run, 308 tests with 0 failures.

@@ -307,6 +307,113 @@ final class BrowserAddressTests: XCTestCase {
     XCTAssertEqual(field.textColor, ThemePalette.latte[.text].nsColor)
   }
 
+  // MARK: A failed typed load
+
+  /// Types `address`, then waits until the load failed into a warning and the pane stopped loading.
+  private func submitUnresolved(_ address: String, in harness: BrowserHarness) async {
+    let before = harness.posts.count
+
+    harness.applet.submit(address: address)
+
+    await harness.host.until("the failed load warns") {
+      harness.posts.count > before && !harness.tab.isLoading
+    }
+  }
+
+  /// Catches a typed address that vanishes from the bar when its host does not resolve. `.invalid`
+  /// never resolves, by RFC 6761. The bar holds the address the browser tried, as plain text, for
+  /// a typed URL, a bare host that took the assumed scheme, and a tab that was showing a page. It
+  /// cannot prove the same for a failure that builds an error page.
+  func testAnUnresolvedHostLeavesTheFailingAddressInTheBar() async throws {
+    let harness = try await offerHarness()
+    defer { harness.stop() }
+
+    let field = harness.applet.content.addressField
+
+    await submitUnresolved("http://nosuchhost.invalid/", in: harness)
+
+    XCTAssertEqual(field.stringValue, "http://nosuchhost.invalid/")
+    XCTAssertFalse(harness.applet.content.addressIsInvalid)
+    XCTAssertEqual(field.textColor, ThemePalette.latte[.text].nsColor)
+
+    let bare = try await offerHarness()
+    defer { bare.stop() }
+
+    await submitUnresolved("nosuchhost.invalid", in: bare)
+
+    XCTAssertEqual(bare.applet.content.addressField.stringValue, "https://nosuchhost.invalid/")
+    XCTAssertFalse(bare.applet.content.addressIsInvalid)
+
+    let paged = try await offerHarness()
+    defer { paged.stop() }
+
+    await paged.load("/", expecting: "Offer")
+
+    let pageAddress = paged.server.url("/").absoluteString
+
+    XCTAssertEqual(paged.applet.content.addressField.stringValue, pageAddress)
+
+    await submitUnresolved("http://nosuchhost.invalid/", in: paged)
+
+    XCTAssertEqual(paged.applet.content.addressField.stringValue, "http://nosuchhost.invalid/")
+    XCTAssertFalse(paged.applet.content.addressIsInvalid)
+  }
+
+  /// Catches a failed address that leaves its tab, or sticks after the tab moves on. A switch away
+  /// and back keeps it, Escape while editing returns to it, and the next load replaces it. Back
+  /// is a load too, so it replaces the failed address with the page it reaches.
+  func testTheFailedAddressBelongsToItsTabUntilTheNextLoad() async throws {
+    let harness = try await offerHarness(handler: { _ in .page(titled: "Offer") })
+    defer { harness.stop() }
+
+    let field = harness.applet.content.addressField
+
+    await harness.load("/first", expecting: "Offer")
+    await harness.load("/second", expecting: "Offer")
+
+    let pageAddress = harness.server.url("/second").absoluteString
+
+    XCTAssertEqual(field.stringValue, pageAddress)
+
+    await submitUnresolved("http://nosuchhost.invalid/", in: harness)
+
+    harness.applet.openTab()
+
+    XCTAssertEqual(field.stringValue, "")
+
+    harness.applet.selectTab(at: 0)
+
+    XCTAssertEqual(field.stringValue, "http://nosuchhost.invalid/")
+
+    field.stringValue = "half typed"
+
+    let escape = #selector(NSResponder.cancelOperation(_:))
+
+    XCTAssertTrue(
+      harness.applet.content.control(field, textView: NSTextView(), doCommandBy: escape))
+    XCTAssertEqual(field.stringValue, "http://nosuchhost.invalid/")
+
+    let first = harness.server.url("/first").absoluteString
+
+    harness.applet.goBack()
+    await harness.host.until("the earlier page shows") {
+      !harness.tab.isLoading && harness.tab.currentURL?.absoluteString == first
+    }
+
+    XCTAssertEqual(field.stringValue, first)
+
+    await submitUnresolved("http://nosuchhost.invalid/", in: harness)
+
+    let next = harness.server.url("/next").absoluteString
+
+    harness.applet.submit(address: next)
+    await harness.host.until("the next page shows") {
+      !harness.tab.isLoading && harness.tab.currentURL?.absoluteString == next
+    }
+
+    XCTAssertEqual(field.stringValue, next)
+  }
+
   // MARK: Handoff to other apps
 
   /// Catches a typed `mailto:` that the browser answers itself, or that leaves the bar marked. The

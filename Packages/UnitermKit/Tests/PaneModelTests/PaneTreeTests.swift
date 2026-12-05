@@ -25,6 +25,73 @@ final class PaneTreeTests: XCTestCase {
     return split.children
   }
 
+  /// Dividers are 5 points thick, so a new sibling takes room from every other pane unless the
+  /// weights make up for it.
+  private let thin = PaneMetrics(
+    minimumPaneSize: CGSize(width: 100, height: 50), dividerThickness: 5)
+
+  private let tall = CGSize(width: 1000, height: 605)
+
+  private func frames(_ tree: PaneTree, _ panes: [NodeID], in size: CGSize) -> [CGRect] {
+    let layout = tree.layout(in: size)
+    return panes.map { layout.frames[$0] ?? .null }
+  }
+
+  private func assertFrames(
+    _ actual: [CGRect], _ expected: [CGRect], file: StaticString = #filePath, line: UInt = #line
+  ) {
+    XCTAssertEqual(actual.count, expected.count, file: file, line: line)
+
+    for (got, want) in zip(actual, expected) {
+      XCTAssertEqual(got.minX, want.minX, accuracy: 0.0001, file: file, line: line)
+      XCTAssertEqual(got.minY, want.minY, accuracy: 0.0001, file: file, line: line)
+      XCTAssertEqual(got.width, want.width, accuracy: 0.0001, file: file, line: line)
+      XCTAssertEqual(got.height, want.height, accuracy: 0.0001, file: file, line: line)
+    }
+  }
+
+  /// Catches a split that nudges its neighbor. A column of two in 1000 by 605 leaves 600 after the
+  /// divider, so each pane is 300 high. Splitting the lower pane adds a divider. The upper pane
+  /// must stay 300, and the two new halves share the 295 left after the second divider: 147.5 each.
+  func testSplitDownKeepsTheNeighborsFrame() throws {
+    var tree = PaneTree(metrics: thin)
+    let lower = try tree.split(id(1), axis: .column, in: tall)
+
+    assertFrames(
+      frames(tree, [id(1), lower], in: tall),
+      [
+        CGRect(x: 0, y: 0, width: 1000, height: 300),
+        CGRect(x: 0, y: 305, width: 1000, height: 300),
+      ])
+
+    let created = try tree.split(lower, axis: .column, in: tall)
+
+    assertFrames(
+      frames(tree, [id(1), lower, created], in: tall),
+      [
+        CGRect(x: 0, y: 0, width: 1000, height: 300),
+        CGRect(x: 0, y: 305, width: 1000, height: 147.5),
+        CGRect(x: 0, y: 457.5, width: 1000, height: 147.5),
+      ])
+
+    XCTAssertEqual(children(tree).map(\.weight).reduce(0, +), 1, accuracy: 0.0001)
+  }
+
+  /// Catches a nested split that reads the whole area instead of its own rect. The right column
+  /// is 605 high with a 5 divider, so each of its panes is 300. Splitting the lower one must not
+  /// move the upper one, and the left pane is not touched at all.
+  func testSplitInsideANestedColumnKeepsItsNeighborsFrame() throws {
+    var tree = PaneTree(metrics: thin)
+    let right = try tree.split(id(1), axis: .row, in: tall)
+    let lower = try tree.split(right, axis: .column, in: tall)
+
+    let before = frames(tree, [id(1), right], in: tall)
+
+    try tree.split(lower, axis: .column, in: tall)
+
+    assertFrames(frames(tree, [id(1), right], in: tall), before)
+  }
+
   // MARK: Splitting
 
   /// Catches a split that is not a split: two panes must share the width evenly, with the divider
@@ -44,8 +111,9 @@ final class PaneTreeTests: XCTestCase {
   }
 
   /// Catches a same-axis split that nests a new split inside the old one. Splitting pane 2 along
-  /// the row inserts a sibling, so the root keeps three children: 0.5, 0.25, 0.25. Two dividers
-  /// leave 980, so the widths are 490, 245, and 245.
+  /// the row inserts a sibling, so the root keeps three children. Pane 1 keeps its 495. The new
+  /// divider takes 10 from pane 2's 495, so panes 2 and 3 are 242.5 each. Two dividers leave 980,
+  /// so the weights are 495 / 980 and 242.5 / 980.
   func testSplitAlongTheParentsAxisInsertsASibling() throws {
     var tree = PaneTree(metrics: spaced)
     try tree.split(id(1), axis: .row, in: wide)
@@ -55,12 +123,17 @@ final class PaneTreeTests: XCTestCase {
     guard case .split(let root) = tree.root else { return XCTFail("root is a pane") }
     XCTAssertEqual(root.id, id(3))
     XCTAssertEqual(root.children.map { $0.node.id }, [id(1), id(2), created])
-    XCTAssertEqual(weights(root), [0.5, 0.25, 0.25])
+    XCTAssertEqual(weights(root).reduce(0, +), 1, accuracy: 1e-12)
+    XCTAssertEqual(weights(root)[0], 495.0 / 980, accuracy: 1e-12)
+    XCTAssertEqual(weights(root)[1], 242.5 / 980, accuracy: 1e-12)
 
-    let layout = tree.layout(in: wide)
-    XCTAssertEqual(layout.frames[id(1)]?.width, 490)
-    XCTAssertEqual(layout.frames[id(2)], CGRect(x: 500, y: 0, width: 245, height: 600))
-    XCTAssertEqual(layout.frames[created], CGRect(x: 755, y: 0, width: 245, height: 600))
+    assertFrames(
+      frames(tree, [id(1), id(2), created], in: wide),
+      [
+        CGRect(x: 0, y: 0, width: 495, height: 600),
+        CGRect(x: 505, y: 0, width: 242.5, height: 600),
+        CGRect(x: 757.5, y: 0, width: 242.5, height: 600),
+      ])
   }
 
   /// Catches a cross-axis split that is flattened into the parent. Pane 2 split along the column
@@ -157,6 +230,86 @@ final class PaneTreeTests: XCTestCase {
 
   // MARK: Close
 
+  /// A column of four in 1000 by 605 is 300, 147.5, 71.25, and 71.25 high with 5 dividers.
+  private func columnOfFour() throws -> PaneTree {
+    var tree = PaneTree(metrics: thin)
+    var last = id(1)
+
+    for _ in 0..<3 { last = try tree.split(last, axis: .column, in: tall) }
+
+    return tree
+  }
+
+  /// Catches a close that moves a pane it did not touch. Closing the second pane frees its 147.5
+  /// and one 5 divider, so each neighbor takes 76.25. The first becomes 376.25 high and the third
+  /// 147.5. The fourth keeps its frame and sits where it was.
+  func testClosingAMiddlePaneLeavesTheOtherSiblingsExact() throws {
+    var tree = try columnOfFour()
+    let ids = tree.paneIDs
+    let panes = [ids[0], ids[2], ids[3]]
+    let before = frames(tree, panes, in: tall)
+
+    _ = try tree.close(ids[1], in: tall)
+
+    assertFrames(
+      frames(tree, panes, in: tall),
+      [
+        CGRect(x: 0, y: 0, width: 1000, height: 376.25),
+        CGRect(x: 0, y: 381.25, width: 1000, height: 147.5),
+        before[2],
+      ])
+  }
+
+  /// Catches an end close that spreads its space. Closing the first pane gives its 300 and the
+  /// divider to the second alone, so the second becomes 452.5 high at the top. The rest stay.
+  func testClosingAnEndPaneLeavesTheOtherSiblingsExact() throws {
+    var tree = try columnOfFour()
+    let ids = tree.paneIDs
+    let panes = [ids[2], ids[3]]
+    let before = frames(tree, panes, in: tall)
+
+    _ = try tree.close(ids[0], in: tall)
+
+    assertFrames(
+      frames(tree, [ids[1]] + panes, in: tall),
+      [CGRect(x: 0, y: 0, width: 1000, height: 452.5)] + before)
+  }
+
+  /// Catches a split and a close that do not cancel. Splitting the last pane of a column of three
+  /// and closing the new pane gives all of its space to the one neighbor, which is the pane that
+  /// was split. The starting frames come back.
+  ///
+  /// A pane split in the middle of a column is not covered. Closing its new pane gives half of the
+  /// space to each neighbor, so the old neighbor grows.
+  func testSplitThenCloseOfTheLastPaneGivesTheStartingFramesBack() throws {
+    var tree = PaneTree(metrics: thin)
+    let second = try tree.split(id(1), axis: .column, in: tall)
+    let third = try tree.split(second, axis: .column, in: tall)
+    let panes = [id(1), second, third]
+    let before = frames(tree, panes, in: tall)
+
+    let created = try tree.split(third, axis: .column, in: tall)
+    _ = try tree.close(created, in: tall)
+
+    assertFrames(frames(tree, panes, in: tall), before)
+  }
+
+  /// Catches a close that reads the whole area for a nested split. The right column of 605 holds
+  /// panes 2, 3, and a new one. Closing the new one gives the column back as it was.
+  func testSplitThenCloseInANestedColumnGivesTheStartingFramesBack() throws {
+    var tree = PaneTree(metrics: thin)
+    let right = try tree.split(id(1), axis: .row, in: tall)
+    let lower = try tree.split(right, axis: .column, in: tall)
+    let panes = [id(1), right, lower]
+
+    let before = frames(tree, panes, in: tall)
+
+    let created = try tree.split(lower, axis: .column, in: tall)
+    _ = try tree.close(created, in: tall)
+
+    assertFrames(frames(tree, panes, in: tall), before)
+  }
+
   /// Catches a close that gives all its space to one side. Weights 0.5, 0.25, 0.25: closing the
   /// middle pane gives half of 0.25 to each neighbor, so 0.625 and 0.375.
   func testClosingAMiddlePaneSplitsItsSpaceBetweenBothNeighbors() throws {
@@ -164,7 +317,7 @@ final class PaneTreeTests: XCTestCase {
     try tree.split(id(1), axis: .row, in: wide)
     try tree.split(id(2), axis: .row, in: wide)
 
-    let outcome = try tree.close(id(2))
+    let outcome = try tree.close(id(2), in: wide)
 
     XCTAssertEqual(outcome, .closed(focus: id(1)))
     XCTAssertEqual(children(tree).map { $0.node.id }, [id(1), id(4)])
@@ -180,7 +333,7 @@ final class PaneTreeTests: XCTestCase {
 
     XCTAssertEqual(children(tree).map(\.weight), [0.25, 0.25, 0.5])
 
-    let outcome = try tree.close(id(1))
+    let outcome = try tree.close(id(1), in: wide)
 
     XCTAssertEqual(outcome, .closed(focus: id(4)))
     XCTAssertEqual(children(tree).map(\.weight), [0.5, 0.5])
@@ -192,7 +345,7 @@ final class PaneTreeTests: XCTestCase {
     var tree = PaneTree(metrics: flat)
     try tree.split(id(1), axis: .row, in: wide)
 
-    let outcome = try tree.close(id(2))
+    let outcome = try tree.close(id(2), in: wide)
 
     XCTAssertEqual(outcome, .closed(focus: id(1)))
     XCTAssertEqual(tree.root, .pane(Pane(id: id(1))))
@@ -205,14 +358,14 @@ final class PaneTreeTests: XCTestCase {
   func testClosingTheLastPaneChangesNothingAndSaysSo() throws {
     var tree = PaneTree(metrics: flat)
 
-    XCTAssertEqual(try tree.close(id(1)), .lastPane)
+    XCTAssertEqual(try tree.close(id(1), in: wide), .lastPane)
     XCTAssertEqual(tree.paneIDs, [id(1)])
   }
 
   func testClosingAnUnknownPaneThrows() {
     var tree = PaneTree(metrics: flat)
 
-    XCTAssertThrowsError(try tree.close(id(9))) {
+    XCTAssertThrowsError(try tree.close(id(9), in: wide)) {
       XCTAssertEqual($0 as? PaneTreeError, .unknownPane(id(9)))
     }
   }
@@ -237,7 +390,7 @@ final class PaneTreeTests: XCTestCase {
     XCTAssertEqual(before[id(4)]?.width, 300)
     XCTAssertEqual(before[id(6)]?.width, 300)
 
-    let outcome = try tree.close(id(2))
+    let outcome = try tree.close(id(2), in: wide)
 
     XCTAssertEqual(outcome, .closed(focus: id(4)))
 
@@ -261,13 +414,13 @@ final class PaneTreeTests: XCTestCase {
   ///
   /// Dividers are 10 thick. At 1000 wide, row 3 holds pane 1 and column 5 at 0.5 each. Column 5
   /// holds pane 2 and row 7 at 0.5 each, and row 7 holds panes 4, 6, and 8 at 0.5, 0.25, 0.25.
-  /// Row 3 has one divider, so its panes share 990 and column 5 is 495 wide. Row 7 has two
-  /// dividers, so its panes share 495 - 20 = 475: panes 4, 6, and 8 are 237.5, 118.75, and 118.75
-  /// wide. Closing pane 2 merges row 7 into row 3 at weight 0.5. Row 3 then has four children and
-  /// three dividers, so its panes share 1000 - 30 = 970. Pane 4 is 0.25 * 970 = 242.5 wide, and
-  /// panes 6 and 8 are 0.125 * 970 = 121.25. Pane 1 is 485 wide. The shifts are 5, 2.5, and 2.5.
-  /// The formula c * (m - 1) * (1 - w) * d gives 0.5 * 2 * 0.5 * 10 = 5 and 0.25 * 2 * 0.5 * 10 =
-  /// 2.5. A pane can shift by up to (m - 1) * d, here 20, so a bound of one divider is wrong.
+  /// Row 3 has one divider, so its panes share 990 and column 5 is 495 wide. Splits keep their
+  /// neighbors' lengths, so row 7 is built as pane 4 at 242.5 beside panes 6 and 8 at 116.25
+  /// each, which share 495 - 20 = 475. Closing pane 2 merges row 7 into row 3 at weight 0.5. Row 3
+  /// then has four children and three dividers, so its panes share 1000 - 30 = 970. Pane 4 is
+  /// 0.5 * 970 * 242.5 / 475 = 247.605... wide, and panes 6 and 8 are 0.5 * 970 * 116.25 / 475 =
+  /// 118.697... Pane 1 is 485 wide. A pane can shift by up to (m - 1) * d, here 20, so a bound of
+  /// one divider is wrong.
   func testMergeShiftsPanesByTheDividerArithmetic() throws {
     let size = CGSize(width: 1000, height: 1200)
     var tree = PaneTree(metrics: spaced)
@@ -277,17 +430,17 @@ final class PaneTreeTests: XCTestCase {
     try tree.split(id(6), axis: .row, in: size)
 
     let before = tree.layout(in: size).frames
-    XCTAssertEqual(before[id(4)]?.width ?? 0, 237.5, accuracy: 1e-9)
-    XCTAssertEqual(before[id(6)]?.width ?? 0, 118.75, accuracy: 1e-9)
-    XCTAssertEqual(before[id(8)]?.width ?? 0, 118.75, accuracy: 1e-9)
+    XCTAssertEqual(before[id(4)]?.width ?? 0, 242.5, accuracy: 1e-9)
+    XCTAssertEqual(before[id(6)]?.width ?? 0, 116.25, accuracy: 1e-9)
+    XCTAssertEqual(before[id(8)]?.width ?? 0, 116.25, accuracy: 1e-9)
 
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: size)
 
     let after = tree.layout(in: size).frames
     XCTAssertEqual(after[id(1)]?.width ?? 0, 485, accuracy: 1e-9)
-    XCTAssertEqual(after[id(4)]?.width ?? 0, 242.5, accuracy: 1e-9)
-    XCTAssertEqual(after[id(6)]?.width ?? 0, 121.25, accuracy: 1e-9)
-    XCTAssertEqual(after[id(8)]?.width ?? 0, 121.25, accuracy: 1e-9)
+    XCTAssertEqual(after[id(4)]?.width ?? 0, 485 * 242.5 / 475, accuracy: 1e-9)
+    XCTAssertEqual(after[id(6)]?.width ?? 0, 485 * 116.25 / 475, accuracy: 1e-9)
+    XCTAssertEqual(after[id(8)]?.width ?? 0, 485 * 116.25 / 475, accuracy: 1e-9)
   }
 
   /// Catches a split that fits its own two panes and squeezes the rest out of the window.
@@ -352,8 +505,8 @@ final class PaneTreeTests: XCTestCase {
     try tree.split(id(2), axis: .column, in: size)
     try tree.split(id(4), axis: .row, in: size)
     try tree.split(id(4), axis: .column, in: size)
-    _ = try tree.close(id(2))
-    _ = try tree.close(id(1))
+    _ = try tree.close(id(2), in: wide)
+    _ = try tree.close(id(1), in: wide)
 
     func check(_ node: Node, parent: Axis?) {
       guard case .split(let split) = node else { return }
@@ -442,7 +595,7 @@ final class PaneTreeTests: XCTestCase {
   func testRetiredIDsAreNeverReused() throws {
     var tree = PaneTree(metrics: flat)
     try tree.split(id(1), axis: .row, in: wide)
-    _ = try tree.close(id(2))
+    _ = try tree.close(id(2), in: wide)
 
     XCTAssertEqual(tree.highWaterMark, 3)
 

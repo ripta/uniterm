@@ -126,9 +126,43 @@ enum PixelRenderer {
     let rendered = try draw(
       decoded, width: width, height: height, space: space, orientation: orientation)
 
+    // ImageIO draws a PNG with a valid header and damaged data as black, and reports it complete.
+    // Only a single black or transparent result pays for reading the PNG's data.
+    if !hdrSource, isOneBlankColor(rendered), PNGDataCheck.isPNG(image.mapping.data),
+      !PNGDataCheck.isWhole(image.mapping.data)
+    {
+      throw SourceFailure(
+        kind: .unreadable, text: "This \(image.formatName) image is damaged and cannot be shown.")
+    }
+
     CGImageSourceRemoveCacheAtIndex(image.source, frame)
 
     return rendered
+  }
+
+  /// True when every pixel has zero color and the same alpha as the first, which is a solid black
+  /// or a solid transparent image. Alpha is the last component of a pixel.
+  private static func isOneBlankColor(_ image: RenderedImage) -> Bool {
+    let stride = image.space.format.bytesPerPixel
+    let alphaBytes = stride / 4
+    let colorBytes = stride - alphaBytes
+
+    return image.pixels.withUnsafeBytes { raw in
+      guard raw.count >= stride else { return false }
+
+      for pixel in 0..<(raw.count / stride) {
+        let at = pixel * stride
+
+        for offset in 0..<colorBytes where raw[at + offset] != 0 { return false }
+
+        for offset in 0..<alphaBytes
+        where raw[at + colorBytes + offset] != raw[colorBytes + offset] {
+          return false
+        }
+      }
+
+      return true
+    }
   }
 
   /// The transform that turns a stored image of `width` by `height` into its upright form, with

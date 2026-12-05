@@ -31,15 +31,17 @@ public typealias OpenWithPresenter =
 /// A program's open is the same open as the user's, and the new pane takes focus either way. The
 /// default asks about a large batch itself.
 public struct RoutedOpenOptions: Sendable, Equatable {
-  /// The user already approved this many files, so the batch confirmation is skipped. The count
-  /// the approval named is the count that opens.
+  /// A question that listed these files already asked the user, so the batch confirmation is
+  /// skipped. The count the question named is the count that opens. A standing grant asks nothing,
+  /// so an open it admits keeps the default options and asks about a large batch.
   public var countApproved = false
 
   public init(countApproved: Bool = false) {
     self.countApproved = countApproved
   }
 
-  /// An open the user approved by name and count, for a program that asked.
+  /// An open the user approved by name and count, for a program that asked. A standing grant never
+  /// makes one.
   public static let approvedProgram = RoutedOpenOptions(countApproved: true)
 }
 

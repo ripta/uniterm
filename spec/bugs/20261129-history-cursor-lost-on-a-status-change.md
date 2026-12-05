@@ -36,9 +36,8 @@ after each rebuild, so an arrival that pushes the rows down moves the cursor wit
 Confirmed in `HistoryPanelTests`. Without the fix, a status change left no cursor. A status change between two Down
 presses put the cursor on the newest row, which is the CI sighting of 2026-12-05.
 
-The design call stays open for the user. When the cursor's message leaves the list, through the filter or through
-retention, the cursor now shows no row. That is the table's own behavior with no rule for the case. The next Down
-starts from the top. Moving to the nearest remaining row, or to the first row, are the other options.
+The design call was decided on 2026-12-04: the nearest remaining row. "Keep the message history's row cursor across a
+rebuild" implements it. See "Fix for the decided case" below.
 
 ## Triage 2026-12-04
 
@@ -59,3 +58,7 @@ Not trivial: where the cursor goes when its row leaves the filter or the retaine
 The user chose the nearest remaining row. When the cursor's row leaves the filter or the retained history, the cursor
 moves to the row next to where the old one sat. A rebuild restores the cursor by record ID, and only while the keyboard
 is engaged.
+
+## Fix for the decided case
+
+"Keep the message history's row cursor across a rebuild". A rebuild while the keyboard is engaged restores the cursor by record ID. When its record left, the cursor takes the nearest survivor in the old order: older neighbors first, since one slides into the vacated position, then newer ones. `HistoryPanelTests` pins the survival on a new message and both fallbacks. Each test failed before the fix with a nil cursor.
