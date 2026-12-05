@@ -161,6 +161,16 @@ fixed ones.
 - Tracing: "Print each image's layout when a slide's alt-text box differs". The failure prints both images' `complete`,
   alt text, display, font, line height, border, padding, CSS size, and the slide's class and style. A different font
   size points at the slide's fit. A different border or display points at the broken-image rendering.
+- Seen again: 2026-12-05, once, in CI `package` of #189, run 47543130177. #189 changes the Controllers window and bug
+  files only.
+- Evidence: `SlideImageTests.swift:309`. Here `missing.png`, the first image, was the odd one at 55 by 50, and all
+  five other unshowable images were 54 by 50. The trace shows every other property equal: `complete`, alt text,
+  display, font size 34.556843 px, line height, border, padding, and the slide's scale 0.75625.
+- Lead, unproven: a broken image's alt-text box may be sized when its load fails and not again. The slide's fit sets
+  a fractional font size, so an image that failed before the fit settled keeps a box from another size or rounding.
+  The two sightings differ in which images are odd, which fits a race between the failures and the fit. A probe that
+  changes a slide's font size after an image fails, then measures it, settles the lead. If it holds, the fix is a
+  product change to how a failed image is measured, which is a design call.
 - Status: unresolved.
 
 ### `PresentationUITests` slide pane never takes the keyboard
