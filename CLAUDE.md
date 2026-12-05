@@ -50,6 +50,19 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
 
+## Flaky Tests
+
+Every CI rerun costs a macOS runner for a whole shard, about 18 minutes, plus the wait for a free runner. Fixing a flake
+pays for itself, so this project goes further than logging it.
+
+- A flake seen in CI is fixed now, not only logged in `spec/flaky-tests.md`. This holds for a test that is likely to be
+  flaky too, such as one that waits on timing or on another window, even before CI catches it.
+- When the cause is known, fix it in the same session. Land the fix as its own PR when the current work cannot carry
+  it.
+- When the cause is unknown, add the tracing or logging that would name it at the next sighting, and land that. The
+  entry in `spec/flaky-tests.md` says what the new evidence will show and where to read it.
+- The fix follows the rules in `spec/flaky-tests.md`: never a retry, a longer wait, or a weaker assertion.
+
 ## External Versions
 
 - Every external version stays at 0 until uniterm's maintainers declare it version 1. An external version is one that a
@@ -74,8 +87,7 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
   out of the run.
 - When plan mode refuses the command, ask the user to run `! make ci-waiting-evidence`.
 - No run repeats a test or reruns a CI job to make a row's trigger fire.
-- The clean count the command prints is an estimate. It cannot judge a job with no log, and it lists those. FIRED on
-  that line means the recount by the closing rule in `spec/flaky-tests.md` is due.
+- The command lists the jobs whose logs GitHub would not serve. It cannot judge those, so read them by hand.
 - When a waiting row finishes, remove its check from `scripts/ci-waiting-evidence.sh`.
 
 ## Git

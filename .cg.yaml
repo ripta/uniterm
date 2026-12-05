@@ -37,6 +37,7 @@ allow:
   - prefix: [plutil, -p]
   - prefix: [sed]
   - prefix: [shasum]
+  - prefix: [shellcheck]
   - prefix: [swift, build]
   - prefix: [swift, package]
   - prefix: [swift, package, resolve]

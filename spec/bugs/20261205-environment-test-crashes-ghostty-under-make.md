@@ -19,6 +19,9 @@ It stops while the test's second engine reads its config, right after `Inherited
 
 Run with `swift test` directly and no scrubbed variable in the environment, the test passes.
 
+A second filing from the same day adds three facts. `MFLAGS` triggers it as well. An unrelated variable such as
+`FOO=bar` does not. The serial and `--parallel` package paths fail the same way.
+
 CI's package job passes this test, though it runs under `make`. Why CI escapes is not explained.
 
 ## Suspected cause

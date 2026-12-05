@@ -46,3 +46,13 @@ Keep the weights summing to 1, and choose them so every sibling keeps its length
 The parent's rect comes from the layout of the tree before the split, which `PaneTree.split` already has the size for. Files: `PaneTree.swift`, and `Node.swift` if the weight rewrite lives there. The regression test goes in `PaneTreeTests.swift`. It uses the setup above and asserts that the upper pane's frame is unchanged. It fails on the current code with 297.5 against 300. The wrapper in `DockedPaletteUITests/testADockedPaletteOverASplitResizesNothingAndHandsClicksToThePaneUnderIt` goes once the fix lands.
 
 Not checked: `insert(at:in:)` adds a same-axis sibling too, and may shift neighbors the same way. A fix pass should look.
+
+## Decided 2026-12-04
+
+The user chose to fix split and close. Both keep an untouched neighbor's length to the point. Close takes the area's
+size, as `close(_:in:)`, so it can give the removed pane's length and its divider to the neighbors without shifting
+the rest. Split followed by close returns the layout it started from. The fix updates the app caller in
+`PaneAreaView` and the test call sites.
+
+`insert(at:in:)` does not change. Its doc says the inserted pane takes its weight and its siblings share the rest, so
+its siblings are meant to resize.

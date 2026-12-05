@@ -63,3 +63,14 @@ ImageIO rejects outright. A regression test needs a PNG with a valid `IHDR` and 
 
 Repro files are the user's check folder, `.build/m5-check/black-not-an-error.png` and `good.png`, made by a script
 that writes a valid PNG and replaces its `IDAT` with garbage.
+
+## Decided 2026-12-04
+
+The user chose to fail the load when ImageIO reports damage, and to warn when the image decodes to nothing.
+
+- Scan the thumbnail. Only when every pixel is zero, decode the full image. Other images pay nothing extra.
+- A full decode that returns nil fails the load. The old image stays, and the warning is the existing "This PNG image
+  is damaged and cannot be shown."
+- A full decode whose pixels are all zero still shows, with a warning in the form "This PNG image has no visible
+  pixels. The file may be damaged." A real fully transparent image warns too, and it still opens.
+- Regression tests need a PNG with a valid `IHDR` and a garbage `IDAT`, one for each outcome.

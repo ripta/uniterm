@@ -351,6 +351,23 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `package` attempt 1 of #167, run 47366038227, which changes only a window kit test.
   `BrowserInputTests.swift:243` timed out the same way after 19.4 s. The log does not show what the field held. It
   ran right after `testNamedKeysAndModifiersReachTheField`, which passed.
+- Seen again: 2026-12-04, in CI `package` of #168, while landing a batch. The field held `Hello, wörld! 1+1`, 17 of
+  the 20 characters.
+- Seen again: 2026-12-04, in CI `package` attempt 1 of #172, run 47410042329, which changes only the UI-test input
+  recorder. The field held `Hello, wörld! 1+`, 16 of the 20 characters. Every sighting lost the last three or four
+  keys of the burst.
+- Seen again: 2026-12-04, in CI `package` attempt 2 of #172, run 47410042329. The field held `Hello, wörld! 1+1=`,
+  18 of 20, after the full wait, and the page logged only 18 keydown events. So the last keys never reached the page
+  at all. They were not merely slow.
+- Ruled out locally on 2026-12-04, with all 20 keydowns reaching the page in every run: the page's main thread busy
+  for 0.3 to 20 s during the burst, a 5 s stall inside the page's keydown handler at the 15th key, and the whole
+  WebContent process stopped with SIGSTOP for 2 to 12 s and then resumed. So WebKit's queue between the processes does
+  not drop keys. One run made without `caffeinate` froze for minutes and delivered only the first key, which did not
+  recur under `caffeinate`.
+- Lead, unproven: WebKit sends every key through the input method service with
+  `handleEventByInputMethod:completionHandler:`, and a key reaches the page only when that completion fires. A lost
+  completion on a loaded runner would leave the head delivered and the tail stuck, as in CI. The next step is to
+  record the page's keyup count beside its keydown count on failure, or turn on WebKit's TextInput logging in CI.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
@@ -384,6 +401,8 @@ fixed ones.
 - Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #167, run 47366038227, at line 251 with the same message. It
   ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #167 changes only
   a window kit test and this file.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #172, run 47410042329, at line 251 with the same message, in
+  the same position. #172 changes only the UI-test input recorder. It does not carry the cookie fix in #171.
 - Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
   the browser's cookie store. A package probe found no cookie file on disk before the write.
 - Status: fixed, awaiting clean CI runs.
@@ -807,66 +826,6 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   the edit alone.
 - Status: fixed, awaiting clean CI runs.
 
-### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
-
-- Seen: 2026-11-15, 2026-11-18, and 2026-11-19, once each in CI on PRs that did not touch the launcher. On
-  2026-11-21 it failed 5 of 10 CI `app` runs, 2 of them on main.
-- Seen locally: 2026-11-20, once in 5 runs of `LaunchServicesOpenUITests`, `LauncherUITests`, and `LayoutUITests`
-  together, with the same message. That run changed only the map applet and map tests. On that machine the first
-  wheel goes down, so the scroll direction does not explain this sighting. Its cause is not known.
-- Evidence: `LauncherUITests.swift:199` failed with "the scroll wheel did not scroll the list", with uniterm frontmost
-  and the launcher's filter box focused. The failure screenshot showed the list still at its top. Waiting for the list
-  to settle did not help. Locally it passed 15 of 15, and 10 of 10 with legacy scrollers forced as CI shows them.
-- First suspected cause, which proved partial: the test sent one wheel of -1000 to a list that starts at the top.
-  Which way that moves the list follows the machine's scroll direction setting, and CI runners differ in it. When the
-  wheel went up, the list could not move. Flipping the sign to +1000 on a local machine failed the first run with
-  CI's message.
-- First fix: "Scroll the short launcher either way the machine's wheel goes". The wheel goes the other way when the
-  first one leaves the last entry out of view. A list that scrolls neither way still fails. After that change, the
-  launcher tests passed 7 of 7 locally, and 3 of 3 with the two wheels swapped.
-- Seen again after that change: 2026-11-21, at `LauncherUITests.swift:209`, the assertion after both wheels. It failed
-  CI on the merge of #82 into main, which carried the change, and on the first `app` runs of #83 and #87. Neither PR
-  touches the launcher. #83's rerun passed. So the scroll direction is not the whole cause.
-- Evidence: #83's CI step log shows both wheels sent to the launcher's only scroll view, 80 pt tall. Its screenshot
-  before the wheels shows the list at its top, as expected. No screenshot was kept after them.
-- Seen again: 2026-11-22, in the first CI `app` run of #90, with the new report. The focused list's scroller read 0
-  before and after both wheels, and its frames never changed. The screenshot after the first wheel shows the middle
-  pane's launcher scrolled to its last entry, and the one before the wheels shows it at its top. The first wheel went
-  to the middle pane's list. In #83, two of seven snapshots show the focused list moved 84 pt, so a wheel can also
-  land partly on the right list.
-- Cause: a wheel goes to whatever is under the pointer when it is delivered, and the pointer had not yet
-  reached the focused list. A wrong-pane lookup does not fit, since the same lookup gave the focused list's frame just
-  before and after the first wheel. A local run that left the pointer over the middle pane first still passed, so the
-  race did not show on that machine.
-- Recount through 2026-11-25T05:48Z, from the first sighting on: 2 failures in 22 CI attempts up to "Wait for the
-  launcher's last entry to come into view after a scroll", 4 in 20 up to "Scroll the short launcher either way the
-  machine's wheel goes", and 3 in 19 up to "Settle the pointer on the launcher list before the scroll test's wheels".
-  All 9 failures are wheel failures, by their message "the scroll wheel did not scroll the list".
-- The lowest rate is 2 in 22, so N is 11 and the count is 33. Since the pointer change, the test passed in 23
-  consecutive CI attempts through 2026-11-25T07:27:48Z. 5 of them came before "Poll UI test waits every quarter second
-  instead of XCTest's second". Four `app` jobs in that span were cancelled before the test started, and two were
-  skipped, so they neither count nor break the streak.
-- Method: the test's own `passed` and `failed` lines in every `app` job log, by attempt. A fix is held when the tree
-  CI tested holds it, which for a PR job is the merge of its head into its base.
-- Recount through 2026-11-26T05:25:54Z: 10 more clean CI attempts, in 9 runs, so the streak since the pointer change
-  reached 33. Six ran the full UI suite in one `app` job, where the test was the 82nd of 215. Four ran it sharded, in
-  shard 1 of 3, the second shard. There it ran fourth or fifth, after 3 or 4 other tests, and never first. Two of the
-  six failed on `QuestionsUITests.testEveryAnswerTypeReturnsItsShape`, which is logged under its own entry, so the
-  test's pass counts. Four `app` jobs were cancelled before the test could have started. 11 runs skipped the `app`
-  job, the last of them after the last clean attempt, at 2026-11-26T05:33Z. One rerun attempt only carried its first
-  attempt's shard jobs. None of those counts or breaks the streak. Every head held the pointer change. UTERM-044's
-  shards landed inside this span.
-- Fix: the pointer goes to the focused list's center, and the test waits until it is inside the list before any
-  wheel. The report also gives the pointer's position. A later change skips the wait when a fresh read shows the
-  pointer already inside. 33 consecutive clean CI attempts since the pointer change met the count, which the lowest
-  window rate of 2 failures in 22 attempts sets.
-- Moved back to Potential by "Send every UI test wheel through one settled call". The launcher's wheels left the
-  element's own scroll, clean in 33 CI attempts, for a coordinate scroll at the hover point, with no CI history. A
-  change to the aim restarts the count. The window from the pointer change to this change holds no failure, so it sets
-  no N, and the count is still 33.
-- Status: unresolved until 33 consecutive clean CI attempts since that change. A wheel failure with the pointer inside
-  the list reopens the aiming question, with the element's own scroll as the known-good fallback.
-
 ### `WindowsUITests.testCommandNOpensASecondWindowWithItsOwnShell`
 
 - Seen: 2026-11-21, once, in a full local `make test-app` run of 176 tests, the run that moved UI test waits to
@@ -965,6 +924,8 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   Once in the local `make test-package` that checked the browser download batch before its push. Both failed the
   first case, the 0,40 precise scroll, with "no oracle". The class passed alone right after the local failure, and the
   CI rerun passed.
+- Seen again: 2026-12-04, in CI `package` attempt 2 of #172, run 47410042329, at `ImageViewerScrollTests.swift:117`,
+  "no oracle", in the same job as a typed-text failure. #172 changes only the UI-test input recorder.
 - Status: unresolved. The earlier fix does not cover this sighting. "Say whether the scroll test's oracle moves
   after its bound" makes a "no oracle" failure keep polling for up to 10 s more, then say whether and when the
   reference scroll view moved, which screen held its window, and whether the main display slept. The case fails
@@ -1010,7 +971,29 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
 - Seen again: 2026-12-01, once, in CI `app (2)` attempt 1 of #151. That PR changes no shortcut or palette code. The
   test did not run first in its shard. `ShortcutOwnershipUITests` started after `ScriptRunUITests`. It failed at
   `ShortcutOwnershipUITests.swift:132`, the palette still showing after Escape, as in the first sighting. The rerun of
-  the failed jobs passed. The run's kept log was not read for the unconfirmed events.
+  the failed jobs passed.
+- Evidence for the 2026-12-01 sighting, from the kept log of shard 2, read on 2026-12-04. This is not a Cmd-T stall.
+  No event went unconfirmed. The log holds no "confirmed implicitly by confirmation delay timeout" line in the test.
+  The Command down, T down, T up, and Command up were events 4501 to 4504. Each was confirmed by AX Notification
+  within 2 to 96 ms. uniterm, pid 13531, recorded each one, with `source_userdata` 4501 to 4504. The first responder
+  was the terminal surface for the first two and the palette's text view for the last two. The palette appeared, and
+  `window_became_key` for window 444 came at 04:46:17.876.
+- Evidence: Escape was events 4505 and 4506, Key 53 down and up, sent at 04:46:18.197. `testmanagerd` logged each as
+  "confirmed by AX Notification" within about 20 ms. Neither confirmation came from uniterm. Each followed
+  `NSAccessibilityEventProcessedNotification` from `{pid=13552}`, a process `testmanagerd` set up AX for at
+  04:46:18.177, after the Cmd-T. The log names no process or bundle for pid 13552, so its role is unknown. Each
+  notification was followed by "state source ID and source process ID do not match ... ignoring". Every one of the
+  four T confirmations came from `{pid=13531}`, the uniterm process, with its record logged just before. So the
+  Escape confirmations are not proof that uniterm received the key.
+- Evidence: there is no `input-recording` line for either Escape event. The uniterm process, pid 13531, wrote no line
+  after 04:46:17.876, while `testmanagerd` logged 263 lines after the Escape and before the issue mark at
+  04:46:28.521. The log holds no quarantine line for pid 13531, though it holds one for each of three other uniterm
+  pids in the same shard. That run's head holds "Keep the log's quarantine line in the kept UI test log". By the
+  rule above, AppKit never dequeued the Escape. It stays unknown why. The log cannot show whether the quarantine line
+  itself is ever lost.
+- Evidence: the frontmost lines show Finder at the test's start and uniterm activated at 04:46:16.412, with no later
+  activation. The key-window lines show window 431 became key at 04:46:16.721 and window 444 at 04:46:17.876. No
+  `window_resigned_key` followed, so no other app or panel took the keyboard.
 
 ### `DataViewerUITests.testLauncherOpensAnEmptyViewerAndItsOpenButtonLoadsAFile`
 
@@ -1495,6 +1478,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
   3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
   rerun passed.
+- Seen again: 2026-12-04, in CI `package` attempt 1 of #173, run 47411023062, which changes only a palette test.
+  The longest gap was 2.65 s against the 1 s bound. The same job failed a map capture test, so the runner was likely
+  loaded.
 - Status, superseded below: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over
   the iframe flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle
   machine it ran 0.030 s of a 0.030 s gap.
@@ -1522,6 +1508,69 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   one that spun 1.3 s failed on the run time.
 - Status: fixed in #185. It moves to Fixed once its clean CI runs count.
 
+### `SlideStyleTests` refit after a resize
+
+- Seen: 2026-12-04, in CI `package` attempt 2 of #174, run 47420097000, which lands UTERM-030. Attempt 1 passed.
+- Evidence: only the three tests that resize the pane and wait for a refit failed, each at its full wait:
+  `testADragOfManySizesSettlesOnTheLastOne` ("no fit ran at the last size"), `testResizingThePaneRefitsTheSlide` and
+  `testTypeFollowsTheSmallerOfTheWidthAndTheHeight` ("the page never refit"). The other 17 slide tests passed in under
+  4 s each. So a resize sometimes produces no fit on a CI runner. Every resizing slide test failed in that attempt,
+  at different points in the job, so the runner's state in that attempt is more likely than a bad order of events.
+- Checked locally on 2026-12-04: the page's only refit trigger is its `resize` listener in `viewer.js`. It coalesces
+  resizes into one `setTimeout(0)` that reads the current size, so a resize during a pending fit is never lost. A
+  fit for an older slide is discarded. A hidden web view still got the `resize` event, and the timer fired within
+  3 ms while the page reported itself hidden.
+- Lead, unproven: something on the runner stopped WebKit's page updates, so either the `resize` event never fired or
+  the page never learned the new size. Reporting the page's resize count, `clientWidth` and `clientHeight`, and the
+  last fit's width in these tests' failure messages would tell those apart. If the page never learned the size or
+  never got the event, the host could ask the page to refit after its frame changes.
+- Seen again: 2026-12-05, in CI `package` attempt 1 of #174, run 47459965423, on the batch rebased onto main. The same
+  three tests failed with the same messages, and no other slide test failed.
+- Tracing: "Report what the page measured when a slide never refits", added to #174. A failure in these tests now
+  prints the page's resize-event count, its window and root sizes, the pane's size, and the last fit's width.
+- Seen again: 2026-12-05, in CI `package` of #174, run 47468997667, with the tracing. The page saw its resize events
+  and refit every time. Each fit ran at the root's size, which was 17 points short of the window in both directions:
+  795x547 in an 812x564 window, 623x343 in 640x360. A legacy scroll bar is 17 points wide.
+- Cause found: the slide root keeps its scroll bars on purpose, so a Mac that shows legacy scroll bars fits the slide
+  17 points short of the pane. CI's runners show legacy scroll bars, at least on some runs. The tests expected the fit
+  at the pane's full size, which only holds with overlay scroll bars. The earlier lead, a stalled WebKit, was wrong.
+- Fix: "Expect a slide's fit inside the page's scroll bars", in #174. Each test measures the page's scroll bar gutter
+  and expects the fit at the pane's size less that gutter. This WebKit ignores custom scroll bar styles, so no local
+  run can show legacy scroll bars without changing the Mac's own setting. The fix pins the behavior, not the bug.
+  "Ask the page to refit a slide when the pane's size changes" guarded the wrong cause and is taken back in #174.
+- Status: fixed, awaiting clean CI runs.
+
+### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
+
+- Seen: 2026-12-04, in CI `package` attempt 2 of #173, run 47411023062, which changes only a palette test.
+- Evidence: `ControllerRunTests.swift:602`, `runFolders.isEmpty` was false. The run was refused, as it should be, but
+  its snapshot folder was still there when the command had exited.
+- Cause found: when the load check refuses a native package, the listener sends the refusal first, and a `defer`
+  removes the snapshot folder after. The command can exit, and the test can look, before the folder is gone. Every
+  refusal while a snapshot is being written has the same order.
+- Seen again: 2026-12-04, in CI `package` of #172, #174 and #175, all before #176 merged.
+- Fix: "Remove a refused native run's folder before the command hears of it", in #176. Its protocol test failed every
+  run on main and passes with the fix.
+- Status: fixed, awaiting clean CI runs.
+
+### `MapCaptureTests.testAPinInTheImageIsTheLiveMarkerAtItsPlace`
+
+- Seen: 2026-12-04, in CI `package` attempt 1 of #173, run 47411023062, which changes only a palette test.
+- Evidence: `MapCaptureTests.swift:211`, no marker pixels in either the tab or the pane capture.
+- Cause found: the same as `testAMapWithNoFileStillCapturesAProgramsOwnPins`. The test waited only for the marker view
+  to join the window, and MapKit shows a new marker a moment after adding it hidden. The fix in #155 missed this test.
+- Fix: "Wait for MapKit to show the marker in the live-marker capture test", in #175. The race needs a loaded machine,
+  so the change pins the fix rather than reproducing the failure.
+- Status: fixed, awaiting clean CI runs.
+
+### `WindowChromeUITests.testWindowDragsByTopEdge`
+
+- Seen: 2026-12-04, in CI `app (2)` attempt 1 of #174, run 47420097000, which lands UTERM-030's slides and no window
+  chrome code.
+- Evidence: `WindowChromeUITests.swift:51`, the window moved 52 points for an 80-point drag, outside the 20-point
+  tolerance.
+- Status: unresolved.
+
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
 - Seen: 2026-12-01, once, in CI `package` attempt 2 on #154's second head. The same head's attempt 1, and the PR's
@@ -1534,6 +1583,30 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Fix: "Wait for MapKit to show a marker before capturing it", landed on main in #155. It also fixes the same wait in
   `testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer`.
 - Status: fixed in #155. It moves to Fixed once its clean CI runs count.
+
+### `PaneTreeUITests.testClickingAPaneFocusesIt`
+
+- Seen: 2026-12-04, once in CI `app (1)` attempt 1 of #169, run 47395310386. #169 lands UTERM-024, which adds
+  controller palette commands and delivers a controller's keys from the text viewer's Markdown page.
+- Evidence: `UnitermUITestCase.swift:607`, "Return left the launcher", the same helper failure as the
+  `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` and
+  `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal` entries. Those two were seen on heads that
+  did not change key handling.
+- Seen again: 2026-12-04, attempt 2 of the same run, at the same point.
+- Evidence from the kept logs of both attempts: after Cmd-D the launcher's field took focus. About 400 ms later a
+  window turned key, at the same moment XCTest sent Return, and the app never dequeued the Return. XCTest then waited
+  5 s for the app to go idle. In passing tests a window also turns key after Cmd-D, but 80 ms or more before the
+  Return, which then arrives. uniterm opens no window there. The recorder named the window only by number, so the PR
+  "Name the class of each window the input recorder sees turn key" adds its class. A likely suspect is the input source
+  indicator macOS shows beside a newly focused text field. That is not checked.
+- Seen again: 2026-12-05, in CI `app (1)` of #172, run 47458505040, in
+  `LayoutUITests.testQuitAndRelaunchRestoreTheSplitLayoutAndTheShellDirectory`, at the same helper line. #172 adds the
+  window's class to the recorder, so this sighting names the window: about 120 ms after Cmd-D, while the Return was
+  being sent, an `SPRoundedWindow` turned key and the Return never reached the app. That class turned key 10 times in
+  the shard. uniterm does not define it, so it is a system window shown in the app's process when the launcher's
+  field takes focus. Its owner is not identified: it is not in the text input or Spotlight frameworks a probe could
+  load, and a web search found nothing.
+- Status: unresolved.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
@@ -1802,3 +1875,91 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Fix: the foreground assertion now waits for the state to settle, without activating the app. The same wait replaces
   the one-shot read in `testClosingTheLastWindowKeepsTheAppRunningAndCommandNOpensAgain`. `waitForTerminal` activates
   the app before the first key.
+
+### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
+
+Fixed by: "Scroll the short launcher either way the machine's wheel goes", "Settle the pointer on the launcher list before the scroll test's wheels", and "Send every UI test wheel through one settled call"
+
+- Seen: 2026-11-15, 2026-11-18, and 2026-11-19, once each in CI on PRs that did not touch the launcher. On
+  2026-11-21 it failed 5 of 10 CI `app` runs, 2 of them on main.
+- Seen locally: 2026-11-20, once in 5 runs of `LaunchServicesOpenUITests`, `LauncherUITests`, and `LayoutUITests`
+  together, with the same message. That run changed only the map applet and map tests. On that machine the first
+  wheel goes down, so the scroll direction does not explain this sighting. Its cause is not known.
+- Evidence: `LauncherUITests.swift:199` failed with "the scroll wheel did not scroll the list", with uniterm frontmost
+  and the launcher's filter box focused. The failure screenshot showed the list still at its top. Waiting for the list
+  to settle did not help. Locally it passed 15 of 15, and 10 of 10 with legacy scrollers forced as CI shows them.
+- First suspected cause, which proved partial: the test sent one wheel of -1000 to a list that starts at the top.
+  Which way that moves the list follows the machine's scroll direction setting, and CI runners differ in it. When the
+  wheel went up, the list could not move. Flipping the sign to +1000 on a local machine failed the first run with
+  CI's message.
+- First fix: "Scroll the short launcher either way the machine's wheel goes". The wheel goes the other way when the
+  first one leaves the last entry out of view. A list that scrolls neither way still fails. After that change, the
+  launcher tests passed 7 of 7 locally, and 3 of 3 with the two wheels swapped.
+- Seen again after that change: 2026-11-21, at `LauncherUITests.swift:209`, the assertion after both wheels. It failed
+  CI on the merge of #82 into main, which carried the change, and on the first `app` runs of #83 and #87. Neither PR
+  touches the launcher. #83's rerun passed. So the scroll direction is not the whole cause.
+- Evidence: #83's CI step log shows both wheels sent to the launcher's only scroll view, 80 pt tall. Its screenshot
+  before the wheels shows the list at its top, as expected. No screenshot was kept after them.
+- Seen again: 2026-11-22, in the first CI `app` run of #90, with the new report. The focused list's scroller read 0
+  before and after both wheels, and its frames never changed. The screenshot after the first wheel shows the middle
+  pane's launcher scrolled to its last entry, and the one before the wheels shows it at its top. The first wheel went
+  to the middle pane's list. In #83, two of seven snapshots show the focused list moved 84 pt, so a wheel can also
+  land partly on the right list.
+- Cause: a wheel goes to whatever is under the pointer when it is delivered, and the pointer had not yet
+  reached the focused list. A wrong-pane lookup does not fit, since the same lookup gave the focused list's frame just
+  before and after the first wheel. A local run that left the pointer over the middle pane first still passed, so the
+  race did not show on that machine.
+- Recount through 2026-11-25T05:48Z, from the first sighting on: 2 failures in 22 CI attempts up to "Wait for the
+  launcher's last entry to come into view after a scroll", 4 in 20 up to "Scroll the short launcher either way the
+  machine's wheel goes", and 3 in 19 up to "Settle the pointer on the launcher list before the scroll test's wheels".
+  All 9 failures are wheel failures, by their message "the scroll wheel did not scroll the list".
+- The lowest rate is 2 in 22, so N is 11 and the count is 33. Since the pointer change, the test passed in 23
+  consecutive CI attempts through 2026-11-25T07:27:48Z. 5 of them came before "Poll UI test waits every quarter second
+  instead of XCTest's second". Four `app` jobs in that span were cancelled before the test started, and two were
+  skipped, so they neither count nor break the streak.
+- Method: the test's own `passed` and `failed` lines in every `app` job log, by attempt. A fix is held when the tree
+  CI tested holds it, which for a PR job is the merge of its head into its base.
+- Recount through 2026-11-26T05:25:54Z: 10 more clean CI attempts, in 9 runs, so the streak since the pointer change
+  reached 33. Six ran the full UI suite in one `app` job, where the test was the 82nd of 215. Four ran it sharded, in
+  shard 1 of 3, the second shard. There it ran fourth or fifth, after 3 or 4 other tests, and never first. Two of the
+  six failed on `QuestionsUITests.testEveryAnswerTypeReturnsItsShape`, which is logged under its own entry, so the
+  test's pass counts. Four `app` jobs were cancelled before the test could have started. 11 runs skipped the `app`
+  job, the last of them after the last clean attempt, at 2026-11-26T05:33Z. One rerun attempt only carried its first
+  attempt's shard jobs. None of those counts or breaks the streak. Every head held the pointer change. UTERM-044's
+  shards landed inside this span.
+- Fix: the pointer goes to the focused list's center, and the test waits until it is inside the list before any
+  wheel. The report also gives the pointer's position. A later change skips the wait when a fresh read shows the
+  pointer already inside. 33 consecutive clean CI attempts since the pointer change met the count, which the lowest
+  window rate of 2 failures in 22 attempts sets.
+- Moved back to Potential by "Send every UI test wheel through one settled call". The launcher's wheels left the
+  element's own scroll, clean in 33 CI attempts, for a coordinate scroll at the hover point, with no CI history. A
+  change to the aim restarts the count. The window from the pointer change to this change holds no failure, so it sets
+  no N, and the count is still 33.
+- Recount since the wheel change landed, at 2026-11-28T00:01:18Z, by the Rule's closing rule. The method is the test's
+  own `passed` and `failed` lines in every `app` job log, by attempt, ordered by when the launcher's shard job
+  finished. The test passed in 33 consecutive CI attempts, from run 46089426278 at 2026-11-28T00:53:54Z through run
+  46249520976 at 2026-11-29T10:11:34Z. That meets the count. No attempt failed the launcher test.
+- The 33 clean attempts, each in a different run and in attempt 1 except where noted: 46089426278, 46093075152,
+  46095984944, 46104886517, 46106354004, 46120326191, 46121167543, 46121984385, 46122711624, 46123964526, 46125670787,
+  46201999118, 46203835080, 46203879576, 46204779312, 46206344458, 46207530537, 46209489596, 46211942521 attempt 2,
+  46215252240, 46216246342, 46219364096, 46220684608, 46224039563, 46224928977, 46226326782, 46228454805, 46228822571,
+  46232105270, 46234964185, 46245341466, 46246492394, and 46249520976.
+- In that span the test ran in shard 1 of 3, the `app (1)` job, in every attempt. It started 2 min 40 s to 7 min 40 s
+  after its job did. Its order inside the shard is not in the saved evidence. In 46228822571 the shard's job failed on
+  another test, so the test's pass counts. The `app (1)` job of 46207530537 was cancelled after the test passed, and
+  its pass counts. Jobs of shards 0 and 2 never ran the test. Three of them were cancelled, with logs and no test, in
+  46122711624, 46206344458, and 46207530537. All three jobs of 46211942521 attempt 1 failed within 22 s, before any
+  test. A rerun that only carried an earlier attempt's passing job counted that job once, in the attempt that ran it.
+  Runs that skipped the `app` job are not in the saved evidence and neither count nor break the streak. Every job in
+  the span had a log.
+- After the 33rd attempt the test passed in 43 more through 2026-12-05T01:36:23Z. It failed in none. Six `app (1)`
+  jobs in that stretch were cancelled, and GitHub serves no log for them. Run 46709053149 attempt 1 ran 2 min, which
+  is before the test started in its neighbours, 3 min or more into their jobs, so it is neutral. Run 46676665037
+  attempt 1 ran 32 min. Run 47366038227 attempts 1 and 2 ran 15 min each. Run 47373524856 attempt 1 ran 19 min. Run
+  47417494696 attempt 1 ran 8 min. Each of the other five ran to or past the time the test started in the neighbouring
+  jobs, and the saved job record gives its test step no length. So those five are not judged here, and each counts as
+  breaking in the figure that follows. The streak counted back from 2026-12-05T01:36:23Z is 11 attempts under that
+  reading. The count was met before any of them, so they do not change it.
+- Fix: the wheels go through one settled call. 33 consecutive clean CI attempts since "Send every UI test wheel
+  through one settled call" met the count, which the lowest window rate of 2 failures in 22 attempts sets. A wheel
+  failure after this moves the entry back to Potential with the sighting.
