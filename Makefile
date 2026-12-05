@@ -104,10 +104,13 @@ test: test-ci test-package test-helper-sandbox test-app ## Run CI gating, packag
 
 # The log store tests run in a test process of their own. A full run's web views log enough that
 # the unified log quarantines the main test process, and a quarantined process reads nothing back.
+#
+# CI's macOS runner has 3 cores, so the main run takes 3 tests at a time, each in its own process.
 .PHONY: test-package
-test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own
+test-package: ghostty ## Run the package tests with swift test, 3 at a time, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
-		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests --skip BrowserInspectorSmokeTests
+		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --parallel --num-workers 3 \
+		--skip LogStoreTests --skip BrowserInspectorSmokeTests
 	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests
 
