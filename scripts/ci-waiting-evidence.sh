@@ -24,6 +24,14 @@ wheel_test="LauncherUITests testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEn
 wheel_count=33
 stall_test="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 
+# Failures of the shortcut test whose kept log was already read, each as "run attempt job". They
+# print as read and do not fire. Each reading is recorded in the test's entry in
+# spec/flaky-tests.md.
+# 46577169731 1 142402612136: not a Cmd-T stall. Every T event was confirmed and recorded.
+read_stalls=(
+  "46577169731 1 142402612136"
+)
+
 # The first main push whose failed shards upload the kept log. Nothing earlier can hold evidence.
 since="2026-11-26T04:23:45Z"
 
@@ -112,6 +120,16 @@ job_test_lines() {
   cat "$file"
 }
 
+stall_was_read() {
+  local entry
+
+  for entry in "${read_stalls[@]}"; do
+    [[ "$entry" != "$1" ]] || return 0
+  done
+
+  return 1
+}
+
 verdict() {
   local lines="$1" test="$2"
 
@@ -132,6 +150,7 @@ landed="$(wheel_landed_at)"
 : >"$scratch/seen"
 : >"$scratch/wheel"
 : >"$scratch/stall"
+: >"$scratch/stall-read"
 : >"$scratch/limit"
 : >"$scratch/unread"
 : >"$scratch/wheel-unread"
@@ -183,7 +202,11 @@ while read -r run attempts created; do
       fi
 
       if [[ "$(verdict "$lines" "$stall_test")" == failed ]]; then
-        echo "$where" >>"$scratch/stall"
+        if stall_was_read "$run $attempt $job"; then
+          echo "$where" >>"$scratch/stall-read"
+        else
+          echo "$where" >>"$scratch/stall"
+        fi
       fi
 
       if [[ "$holds_wheel" == true ]]; then
@@ -225,6 +248,10 @@ if [[ -s "$scratch/stall" ]]; then
   sed 's/^/  /' "$scratch/stall"
 else
   echo "  WAITING: none."
+fi
+if [[ -s "$scratch/stall-read" ]]; then
+  echo "  Already read, so not counted:"
+  sed 's/^/    read: /' "$scratch/stall-read"
 fi
 
 echo "App jobs whose test step reached its $((limit / 60)) minute limit since $since:"
