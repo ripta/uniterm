@@ -525,8 +525,16 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   and its clear" after 19.049 s. It was the only failure in that job. The test passed in 0.46 to 0.70 s in the
   `package` jobs of the other three pull request runs after the sharding landed, and in the rerun. Its message now also
   names the clear, so it may come from a different wait than the 2026-11-08 sighting. That is not confirmed.
-- Suspected cause: unknown. No cause is guessed from two sightings.
-- Status: unresolved. Two sightings in CI and no fix, so it sets no N and stays under Potential.
+- Cause of the 2026-11-25 sighting: a race in the test. The tracker posts only when its check finds the frame's state
+  changed, and its first check runs on a timer. The test typed the edit and the clear with only a script round trip
+  between them. When both landed before the check ran, the field read unchanged, nothing was posted, and the wait for
+  `[true,false]` timed out. Slowing the tracker's timer by 500 ms in the test failed it every time, with the same
+  message.
+- Fix: "Wait for the unsent-input edit report before typing the clear". The test now waits for the edit's report
+  before it types the clear, and every check in it runs 500 ms late, so it cannot lean on a fast timer. Its failure
+  now names what the main frame reported. The fix does not explain the 2026-11-08 sighting, whose older wait was for
+  the edit alone.
+- Status: fixed, awaiting clean CI runs.
 
 ### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
 
