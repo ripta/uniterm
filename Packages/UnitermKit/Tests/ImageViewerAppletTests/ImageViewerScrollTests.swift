@@ -68,6 +68,27 @@ final class ImageViewerScrollTests: XCTestCase {
     }
   }
 
+  /// Says whether a scroll view that missed `waitForScroll`'s bound moves later, and what the
+  /// displays looked like. CI has seen the first case's scroll view stay put past the bound. The
+  /// case fails either way, so this extra polling only names the cause.
+  private func lateMove(of scrollView: NSScrollView, window: NSWindow) -> String {
+    let start = scrollView.contentView.bounds.origin
+    let began = Date()
+
+    while scrollView.contentView.bounds.origin == start, Date().timeIntervalSince(began) < 10 {
+      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.01))
+    }
+
+    let moved = scrollView.contentView.bounds.origin != start
+    let after = String(format: "%.2f", Date().timeIntervalSince(began))
+    let asleep = CGDisplayIsAsleep(CGMainDisplayID()) != 0
+
+    return
+      (moved ? "It moved \(after) s past the bound" : "It had not moved \(after) s past the bound")
+      + ", window screen \(window.screen?.localizedName ?? "none"), \(NSScreen.screens.count) screens,"
+      + " main display asleep \(asleep)"
+  }
+
   private func zoomedView() throws -> ImageViewerView {
     let view = ImageViewerView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
     view.backingScaleSource = { 1 }
@@ -104,6 +125,8 @@ final class ImageViewerScrollTests: XCTestCase {
 
           let origin = scrollView.contentView.bounds.origin
           let expected = CGSize(width: 1000 - origin.x, height: 1000 - origin.y)
+          let unmoved = origin == NSPoint(x: 1000, y: 1000)
+          let lateness = unmoved ? lateMove(of: scrollView, window: window) : ""
 
           view.pan(byPoints: CGSize(width: 1e7, height: 1e7))
           view.pan(byPoints: CGSize(width: -1000, height: -1000))
@@ -114,7 +137,8 @@ final class ImageViewerScrollTests: XCTestCase {
 
           let after = try XCTUnwrap(view.imageFrame).origin
 
-          XCTAssertNotEqual(sign(expected.width) + sign(expected.height), 0, "no oracle: \(label)")
+          XCTAssertNotEqual(
+            sign(expected.width) + sign(expected.height), 0, "no oracle: \(label). \(lateness)")
           XCTAssertEqual(sign(after.x - before.x), sign(expected.width), "x for \(label)")
           XCTAssertEqual(sign(after.y - before.y), sign(expected.height), "y for \(label)")
         }
