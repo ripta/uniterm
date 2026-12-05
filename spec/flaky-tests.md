@@ -62,6 +62,21 @@ fixed ones.
 
 ## Potential
 
+### `NetworkControlTests.testARegexRuleAndARemovedRule`
+
+- Seen: 2026-12-05, once, in CI `package` of #188, run 47536122223. #188 changes no inspector code.
+- Evidence: `NetworkControlTests.swift:371` and `372`. The fetch after `removeRule` never settled, and a third
+  interception arrived, so the removed rule still held that request.
+- Cause found: `removeRule` returns at once and sends the removal through the control's queue. No notice marks when it
+  lands, and the test fetched right away. On a slow runner the fetch reached WebKit first. The scripting guide makes
+  no promise about when a removal applies, so the product keeps its contract.
+- Fix: "Wait for a removed intercept rule to land before the fetch it should not hold". The control's queue runs one
+  operation at a time, each after the one before it answered. The test adds a rule that matches nothing after the
+  removal and waits for its `ruleReady`. The race could not be forced locally, so the test pins the fix.
+- Open for the user: a program that removes a rule has no event that says the removal applied. The guide could name
+  that gap, or the control could post a notice for it.
+- Status: fixed in #188. It moves to Fixed once its clean CI runs count.
+
 ### `ExecPaneUITests.testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG`
 
 - Seen: 2026-12-05, once, in CI `app (0)` of #188, run 47536122223, the test's first CI run. #188 adds the capture.
