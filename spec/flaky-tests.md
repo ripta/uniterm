@@ -1373,6 +1373,15 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     own work for the new frames held it, and the test does not tell those apart yet.
   - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
     wait. Then the 1 s wall-clock bound measures the runner, not uniterm.
+- Seen again: 2026-12-05, once, in CI `package` of #185, run 47514724128. #185 changes no browser code. The main
+  thread was held for 2.72 s and ran for 0.35 s of it, so it was not running for most of the gap.
+- Tracing: "Sample the main thread's scheduler state across the iframe flood's longest gap". A thread samples the main
+  thread's state every 5 ms, and the failure message counts the samples in the longest gap that found it runnable and
+  waiting. On an idle machine, 5 of 5 samples in a 0.031 s gap found it runnable.
+  - Mostly runnable means the thread was ready and the runner did not schedule it. The 1 s wall-clock bound then
+    measures the runner, and the bound should move to the main thread's own run time.
+  - Mostly waiting means the main thread blocked on a wait during the flood. That is a hang to find, and a backtrace
+    of the wait is the next step.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
