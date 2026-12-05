@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Some checks pass only after CI produces something no local run can cause: enough clean runs of a
-# test after its fix lands, a failure of one rare flake, or a job that reaches its time limit. This
-# reports each of them from GitHub, so nobody rereads CI by hand to learn that nothing changed.
-#
-# The clean count is an estimate, not the count itself. It counts only runs created after the fix
-# merged, and it lets every failure of the test break the streak. It cannot judge a job whose log
-# GitHub no longer serves, such as a cancelled one, so it lists those instead. The closing rule in
-# spec/flaky-tests.md decides the real count. FIRED means the estimate has reached the count, and
-# the recount by that rule is due.
+# Some checks pass only after CI produces something no local run can cause: a failure of one rare
+# flake, or a job that reaches its time limit. This reports each of them from GitHub, so nobody
+# rereads CI by hand to learn that nothing changed.
 #
 # Finished runs never change, so each answer from GitHub is kept under .build and read once.
 
@@ -19,9 +13,6 @@ repo="${CI_WAITING_EVIDENCE_REPO:-space-armada/uniterm}"
 cache="${CI_WAITING_EVIDENCE_CACHE:-$root/.build/ci-waiting-evidence}"
 workflow="${CI_WAITING_EVIDENCE_WORKFLOW:-$root/.github/workflows/ci.yml}"
 
-wheel_subject="Send every UI test wheel through one settled call"
-wheel_test="LauncherUITests testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry"
-wheel_count=33
 stall_test="ShortcutOwnershipUITests testARemapOntoAnAppletKeyWinsAndWarnsOnce"
 
 # Failures of the shortcut test whose kept log was already read, each as "run attempt job". They
@@ -68,23 +59,6 @@ test_step_limit() {
   echo $((minutes * 60))
 }
 
-# When the wheel change reached main, or nothing when it has not. A merged PR's merge time is what
-# matters, since the commit's own date is from before it landed.
-wheel_landed_at() {
-  local found sha date merged
-
-  found="$(pages "repos/$repo/commits?since=$since" . \
-    ".[] | select(.commit.message | startswith(\"$wheel_subject\")) | \"\(.sha) \(.commit.committer.date)\"")"
-  [[ -n "$found" ]] || return 0
-
-  read -r sha date <<<"$(tail -n 1 <<<"$found")"
-  merged="$("$gh" api "repos/$repo/commits/$sha/pulls" \
-    --jq '[.[] | select(.merged_at != null) | .merged_at] | sort | first // empty')" \
-    || fail "Could not list the PRs that merged $sha."
-
-  echo "${merged:-$date}"
-}
-
 # One line per app job of a run attempt: id, name, conclusion, start, end, and the test step's
 # length in seconds.
 attempt_jobs() {
@@ -105,14 +79,14 @@ attempt_jobs() {
   cat "$file"
 }
 
-# The two watched tests' own started, passed, and failed lines from a job's log. A log GitHub no
-# longer serves prints nothing and fails, and is asked for again next time.
+# The watched test's own started, passed, and failed lines from a job's log. A log GitHub no longer
+# serves prints nothing and fails, and is asked for again next time.
 job_test_lines() {
   local job="$1" file="$cache/tests-$1.txt"
 
   if [[ ! -f "$file" ]]; then
     "$gh" api "repos/$repo/actions/jobs/$job/logs" >"$scratch/log" 2>/dev/null || return 1
-    grep -E "Test Case '-\[uniterm_UITests\.($wheel_test|$stall_test)\]' (started|passed|failed)" \
+    grep -E "Test Case '-\[uniterm_UITests\.$stall_test\]' (started|passed|failed)" \
       "$scratch/log" >"$scratch/tests" || true
     mv "$scratch/tests" "$file"
   fi
@@ -145,24 +119,21 @@ verdict() {
 }
 
 limit="$(test_step_limit)"
-landed="$(wheel_landed_at)"
 
 : >"$scratch/seen"
-: >"$scratch/wheel"
 : >"$scratch/stall"
 : >"$scratch/stall-read"
 : >"$scratch/limit"
 : >"$scratch/unread"
-: >"$scratch/wheel-unread"
 
 pages "repos/$repo/actions/runs?status=completed&created=%3E%3D$since" .workflow_runs \
-  '.workflow_runs[] | select(.name == "ci") | "\(.id) \(.run_attempt) \(.created_at)"' >"$scratch/runs"
+  '.workflow_runs[] | select(.name == "ci") | "\(.id) \(.run_attempt)"' >"$scratch/runs"
 
-while read -r run attempts created; do
+while read -r run attempts; do
   [[ -n "$run" ]] || continue
 
   for ((attempt = 1; attempt <= attempts; attempt++)); do
-    while IFS=$'\t' read -r job name conclusion started completed test_seconds; do
+    while IFS=$'\t' read -r job name conclusion started _ test_seconds; do
       # A rerun attempt lists the jobs it did not rerun again, with their first times.
       key="$run $name $started"
       if grep -qxF "$key" "$scratch/seen"; then
@@ -171,10 +142,6 @@ while read -r run attempts created; do
       echo "$key" >>"$scratch/seen"
 
       where="run $run attempt $attempt, $name"
-      holds_wheel=false
-      if [[ -n "$landed" && ! "$created" < "$landed" ]]; then
-        holds_wheel=true
-      fi
 
       if [[ "$test_seconds" -ge $((limit - 30)) ]]; then
         shard="${name//[^0-9]/}"
@@ -189,15 +156,12 @@ while read -r run attempts created; do
         fi
       fi
 
-      if [[ "$holds_wheel" == false && "$conclusion" == success ]]; then
+      if [[ "$conclusion" == success ]]; then
         continue
       fi
 
       if ! lines="$(job_test_lines "$job")"; then
         echo "$where" >>"$scratch/unread"
-        if [[ "$holds_wheel" == true ]]; then
-          echo "$where, $conclusion" >>"$scratch/wheel-unread"
-        fi
         continue
       fi
 
@@ -208,39 +172,9 @@ while read -r run attempts created; do
           echo "$where" >>"$scratch/stall"
         fi
       fi
-
-      if [[ "$holds_wheel" == true ]]; then
-        printf '%s\t%s\t%s\n' "$completed" "$(verdict "$lines" "$wheel_test")" "$where" >>"$scratch/wheel"
-      fi
     done < <(attempt_jobs "$run" "$attempt")
   done
 done <"$scratch/runs"
-
-streak=0
-breaks=""
-while IFS=$'\t' read -r _ result where; do
-  case "$result" in
-    passed) streak=$((streak + 1)) ;;
-    failed | unfinished)
-      streak=0
-      breaks+="  $result in $where"$'\n'
-      ;;
-  esac
-done < <(sort "$scratch/wheel")
-
-echo "Clean runs of the launcher scroll test since the wheel change landed:"
-if [[ -z "$landed" ]]; then
-  echo "  WAITING: 0 of $wheel_count. \"$wheel_subject\" has not reached main."
-elif [[ "$streak" -ge "$wheel_count" ]]; then
-  echo "  FIRED: about $streak of $wheel_count, since it landed at $landed. Recount by the closing rule."
-else
-  echo "  WAITING: about $streak of $wheel_count, since it landed at $landed."
-fi
-printf '%s' "$breaks"
-if [[ -s "$scratch/wheel-unread" ]]; then
-  echo "  Not judged, since GitHub serves no log. A job cut off after the test started breaks the streak:"
-  sed 's/^/    /' "$scratch/wheel-unread"
-fi
 
 echo "Failures of the remapped shortcut test on CI since $since:"
 if [[ -s "$scratch/stall" ]]; then

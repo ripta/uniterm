@@ -1,8 +1,8 @@
 # UTERM-045: Settle Input Before UI Tests Send It
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
-**Updated:** 2026-11-24
+**Updated:** 2026-12-04
 
 ## Impacts
 
@@ -351,12 +351,24 @@ None.
 
 ### M4: The wheel change holds in CI
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - Clean CI runs, as "What a clean run is" defines them, prove the change to the launcher entry's count from M1. Local
   runs do not count
 - The launcher entry returns to Fixed once M2's count is met. Its N follows "Which observed rate sets the count". When
   the window from the pointer change to M2 holds no failure, it sets no N, and the count is M1's
+
+**As built:**
+
+- The recount ran from 2026-11-28T00:01:18Z, when M2's change reached main, by the Rule's closing rule. The launcher
+  test passed in 33 consecutive CI attempts, from run 46089426278 through run 46249520976, finished at
+  2026-11-29T10:11:34Z. That meets M1's count of 33. No attempt failed the test.
+- The test passed in 43 more attempts through 2026-12-05T01:36:23Z. It failed in none. Six cancelled jobs in the
+  launcher's shard have no log. They come after the 33rd attempt, so they do not change the count. The Decision Log
+  entry on the cancelled `app` jobs with no log, dated 2026-12-04, judges them.
+- The launcher entry moved to Fixed in `spec/flaky-tests.md`, with the recount.
+- `scripts/ci-waiting-evidence.sh` no longer checks the launcher test. `make ci-waiting-evidence` reports only the
+  shortcut test and the time limit.
 
 ## Decision Log
 
@@ -510,6 +522,28 @@ None.
   that much against an app with a 2000-row table. The call now sends no hover when the pointer already stands inside
   the visible part it just read, and wheels at the pointer's position. Otherwise it hovers and waits as before. M2
   said: "The wheel is an `XCUICoordinate.scroll` at the point the hover used".
+- 2026-12-04: M4 built, and the launcher entry is Fixed (run best guess). The recount ran from 2026-11-28T00:01:18Z,
+  when "Send every UI test wheel through one settled call" reached main, by the Rule's closing rule. Ordered by when
+  the launcher's shard job finished, the test passed in 33 consecutive CI attempts, from run 46089426278 at
+  2026-11-28T00:53:54Z through run 46249520976 at 2026-11-29T10:11:34Z. Each is its own run, in attempt 1 except run
+  46211942521, where attempt 2 ran. No attempt failed the test. In 46228822571 the shard's job failed on another test,
+  and the test's pass counts. The `app (1)` job of 46207530537 was cancelled after the test passed, and its pass
+  counts. The test ran in shard 1 of 3 in every attempt, 2 min 40 s to 7 min 40 s into the job. Jobs of shards 0 and 2
+  never ran it. All three jobs of 46211942521 attempt 1 failed within 22 s, before any test. A rerun that carried a
+  passing job from an earlier attempt counted it once. Runs that skipped the `app` job are not in the saved evidence
+  and are neutral. No window after the pointer change holds a failure, so the count is M1's and N stays 11. Run best
+  guess: the count is met at the 33rd clean attempt, as M3's was, and a later gap does not undo it. After it, the test
+  passed in 43 more attempts through 2026-12-05T01:36:23Z, and failed in none.
+- 2026-12-04: The cancelled `app` jobs with no log, judged for M4's recount (run best guess). `make ci-waiting-evidence`
+  listed 19. Thirteen are in shards 0 and 2, so they never ran the launcher test. Six are in shard 1, all after the
+  33rd clean attempt. Run 46709053149 attempt 1 ran 2 min, before the test started 3 min or more into the
+  neighbouring jobs, so it is neutral. Run 46676665037 attempt 1 ran 32 min. Runs 47366038227 attempts 1 and 2 ran 15
+  min each. Run 47373524856 attempt 1 ran 19 min. Run 47417494696 attempt 1 ran 8 min. Each of those five ran to or
+  past the test's start in its neighbours, and the saved job record gives its test step no length. Nothing shows
+  whether the test began. They are treated as breaking, which gives a streak of 11 attempts ending at the newest. None
+  is a sighting. The shard of each was read from the neighbouring jobs' logs, since no attempt in the span put the
+  test outside shard 1. M4's text stands as written. `scripts/ci-waiting-evidence.sh` dropped its launcher check, as
+  the queue row asked.
 
 ## References
 
