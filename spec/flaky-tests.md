@@ -79,7 +79,14 @@ fixed ones.
 - Seen again: 2026-12-05, in the rerun of the same job, attempt 2 of run 47477742559. The same two tests failed the
   same way, so on CI this fails every time, not now and then. The tracing fix was added to #180 so its next run names
   the wait that fails.
-- Status: unresolved. Treat it as a CI-only failure of the batch, not a flake.
+- Seen again: 2026-12-05, on #180's head with the tracing fix. Both tests failed at `PresentationUITests.swift:249`:
+  "the slide pane never took the keyboard. The app is in the foreground. The frontmost app is uniterm. In the app,
+  nothing has keyboard focus." So the wait that fails is the slide pane's focus, and no other app took the keyboard.
+- Lead, unproven: the layout publishes the new pane and calls the pane area's `focus`, which marks the pane focused
+  and asks its applet to take the keyboard. On CI, the review panel had just closed, and the main window became key
+  again after it. A focus that ran before the window was key again would leave nothing focused. That timing is not
+  checked.
+- Status: unresolved. It blocks UTERM-025's landing. It fails every CI attempt so far, so it is not a flake.
 
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
