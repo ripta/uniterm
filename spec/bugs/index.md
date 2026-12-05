@@ -88,7 +88,7 @@
 | [20261128-map-cluster-fit-not-saved](20261128-map-cluster-fit-not-saved.md) | A map fitted to a clicked cluster is never saved, and leaves a stale gesture mark | fixed |
 | [20261128-placeholder-pane-ignores-clicks](20261128-placeholder-pane-ignores-clicks.md) | A click on a placeholder pane leaves the keyboard in another pane | open |
 | [20261128-open-history-misses-a-pane-close](20261128-open-history-misses-a-pane-close.md) | An open message history keeps a closed pane marked open | fixed |
-| [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | open |
+| [20261128-split-down-nudges-the-neighbor-pane](20261128-split-down-nudges-the-neighbor-pane.md) | Splitting a pane moves its untouched neighbor by a few points | fixed |
 | [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | fixed |
 | [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | open |
 | [20261129-history-cursor-lost-on-a-status-change](20261129-history-cursor-lost-on-a-status-change.md) | An open message history loses its row cursor whenever the status changes | fixed |
