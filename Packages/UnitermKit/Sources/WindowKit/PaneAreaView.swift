@@ -292,9 +292,16 @@ final class PaneAreaView: NSView {
 
     setFocusedPane(pane)
 
-    if keyboard {
-      paneViews[pane]?.applet.focus()
-    }
+    guard keyboard else { return }
+
+    let before = FocusTrace.describe(window: window)
+
+    paneViews[pane]?.applet.focus()
+
+    let after = FocusTrace.describe(window: window)
+
+    FocusTrace.log(
+      "pane \(pane.rawValue) asked for the keyboard. Before: \(before). After: \(after)")
   }
 
   func pane(after pane: NodeID) -> NodeID? {
@@ -356,7 +363,16 @@ final class PaneAreaView: NSView {
     guard let responder = window?.firstResponder as? NSView else { return }
 
     for (id, view) in paneViews where responder.isDescendant(of: view) {
-      if id != focusedPane { setFocusedPane(id) }
+      if id != focusedPane {
+        let state = FocusTrace.describe(window: window)
+
+        FocusTrace.log(
+          "the focus mark follows the responder to pane \(id.rawValue) from pane "
+            + "\(focusedPane.rawValue). \(state)")
+
+        setFocusedPane(id)
+      }
+
       return
     }
   }
