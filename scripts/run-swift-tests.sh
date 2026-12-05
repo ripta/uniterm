@@ -16,6 +16,12 @@
 #
 # The limit should stay above the longest wait a failing test makes, so a failing test still
 # reports its own assertion.
+#
+# Under `--parallel`, swift test runs each test in an xctest process of its own and prints no start
+# line for a test that passes. So the watcher reads the processes instead of the output. It looks
+# only at xctest processes under this command, so another run on the same machine is never touched.
+# Each one names its test after `-XCTest` in its arguments. One that is older than SECONDS ends the
+# run the same way, and the command then fails even if swift test reports success.
 
 set -euo pipefail
 
@@ -37,6 +43,7 @@ scratch="$(mktemp -d "${TMPDIR:-/tmp}/run-swift-tests.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
 state="$scratch/running"
+aborted="$scratch/aborted"
 pipe="$scratch/output"
 mkfifo "$pipe"
 : >"$state"
@@ -89,6 +96,54 @@ abort_run() {
   fi
 }
 
+# Converts ps's elapsed time, [[dd-]hh:]mm:ss, to seconds. It fails for anything else, such as the
+# empty field of a process that exited after the watcher listed it.
+etime_seconds() {
+  local etime="$1" days=0 hours=0 minutes seconds
+
+  [[ "$etime" =~ ^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$ ]] || return 1
+
+  if [[ "$etime" == *-* ]]; then
+    days="${etime%%-*}"
+    etime="${etime#*-}"
+  fi
+
+  seconds="${etime##*:}"
+  etime="${etime%:*}"
+  minutes="${etime##*:}"
+
+  if [[ "$etime" == *:* ]]; then
+    hours="${etime%:*}"
+  fi
+
+  echo $(((10#$days * 24 + 10#$hours) * 60 * 60 + 10#$minutes * 60 + 10#$seconds))
+}
+
+watch_test_processes() {
+  local pid command name age
+
+  while sleep "$poll"; do
+    for pid in $(descendants "$runner"); do
+      command="$(ps -o command= -p "$pid" 2>/dev/null)" || continue
+
+      case "$command" in
+        *xctest*" -XCTest "*) ;;
+        *) continue ;;
+      esac
+
+      age="$(etime_seconds "$(ps -o etime= -p "$pid" 2>/dev/null | tr -d ' ')")" || continue
+
+      if ((age > limit)); then
+        name="${command#*" -XCTest "}"
+        name="${name%% *}"
+        : >"$aborted"
+        abort_run "$name" "$age"
+        return
+      fi
+    done
+  done
+}
+
 watch_tests() {
   local started name now
 
@@ -132,7 +187,17 @@ reader=$!
 NSUnbufferedIO=YES "$@" >"$pipe" &
 runner=$!
 
-watch_tests &
+parallel=0
+
+for argument in "$@"; do
+  [[ "$argument" == --parallel ]] && parallel=1
+done
+
+if [[ $parallel == 1 ]]; then
+  watch_test_processes &
+else
+  watch_tests &
+fi
 watcher=$!
 
 set +e
@@ -164,5 +229,10 @@ fi
   kill "$reader" || true
   wait "$reader" || true
 } 2>/dev/null
+
+if [[ -e "$aborted" && "$status" == 0 ]]; then
+  note "a test ran past the limit, so the run fails"
+  status=1
+fi
 
 exit "$status"

@@ -505,6 +505,87 @@ expect_watch_status "a run longer than the limit, of short tests, passes" 0 "$st
 expect_watch_text "a run longer than the limit keeps every test" watch-out "-[Suite testThird]' passed"
 echo "PASS: the limit applies to each test, not to the run"
 
+# Under --parallel, a test runs in an xctest process of its own that names it after -XCTest, and a
+# passing test prints no start line. This stand-in takes that argument and sleeps for its last one.
+# The parallel stand-ins pass --parallel through, as the script reads it from the command.
+cat >"$watch_dir/parallel-xctest.c" <<'SOURCE'
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+  return sleep((unsigned)atoi(argv[argc - 1])) == 0 ? 0 : 1;
+}
+SOURCE
+mkdir -p "$watch_dir/parallel"
+cc -o "$watch_dir/parallel/xctest" "$watch_dir/parallel-xctest.c"
+
+cat >"$watch_dir/parallel-stuck" <<FAKE
+#!/usr/bin/env bash
+"$watch_dir/parallel/xctest" -XCTest Suite.Class/testQuick 1 &
+"$watch_dir/parallel/xctest" -XCTest Suite.Class/testStuck 60 &
+wait
+FAKE
+
+cat >"$watch_dir/parallel-quick" <<FAKE
+#!/usr/bin/env bash
+for name in testFirst testSecond testThird; do
+  "$watch_dir/parallel/xctest" -XCTest Suite.Class/\$name 1 &
+  "$watch_dir/parallel/xctest" -XCTest Suite.Other/\$name 1 &
+  wait
+done
+echo "[6/6] Testing Suite.Other/testThird"
+FAKE
+
+chmod +x "$watch_dir/parallel-stuck" "$watch_dir/parallel-quick"
+
+run_parallel_watch() {
+  local limit="$1" command="$2"
+  RUN_SWIFT_TESTS_POLL=1 RUN_SWIFT_TESTS_GRACE=5 \
+    bash "$root/scripts/run-swift-tests.sh" "$limit" "$watch_dir/$command" --parallel \
+    >"$scratch/watch-out" 2>"$scratch/watch-err"
+}
+
+status=0
+started_at="$(date +%s)"
+run_parallel_watch 2 parallel-stuck || status=$?
+elapsed=$(($(date +%s) - started_at))
+if [[ "$status" == 0 ]]; then
+  echo "FAIL: a stuck parallel test passed" >&2
+  cat "$scratch/watch-out" "$scratch/watch-err" >&2
+  exit 1
+fi
+expect_watch_text "a stuck parallel test is named" watch-err "Suite.Class/testStuck has run for"
+expect_watch_text "a stuck parallel test process is sampled" watch-err "sampling test process"
+expect_watch_text "a stuck parallel test process is aborted" watch-err "aborting test process"
+if ((elapsed > 40)); then
+  echo "FAIL: a stuck parallel test took $elapsed s to end" >&2
+  exit 1
+fi
+echo "PASS: a stuck parallel test is named, sampled, and aborted"
+
+status=0
+run_parallel_watch 2 parallel-quick || status=$?
+expect_watch_status "a parallel run longer than the limit, of short tests, passes" 0 "$status"
+expect_watch_text "a parallel run longer than the limit keeps every test" watch-out \
+  "Testing Suite.Other/testThird"
+echo "PASS: under --parallel, the limit applies to each test process, not to the run"
+
+# A test process of another run, older than the limit, is not this run's to abort.
+"$watch_dir/parallel/xctest" -XCTest Suite.Elsewhere/testOther 30 &
+outsider=$!
+sleep 3
+status=0
+run_parallel_watch 2 parallel-quick || status=$?
+if ! kill -0 "$outsider" 2>/dev/null; then
+  echo "FAIL: the watcher ended a test process outside its run" >&2
+  cat "$scratch/watch-err" >&2
+  exit 1
+fi
+kill "$outsider" 2>/dev/null || true
+wait "$outsider" 2>/dev/null || true
+expect_watch_status "a parallel run beside another run's old test process passes" 0 "$status"
+echo "PASS: the watcher leaves test processes outside its run alone"
+
 # The UI test split divides classes by test count into contiguous ranges of the name-sorted list.
 # A class whose test midpoint lands exactly on a cut has one defined owner. This checks every shard
 # and verifies the union covers all classes exactly once.
