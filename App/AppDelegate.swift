@@ -284,6 +284,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         endStatusSource: { [weak windows] window, key in
           windows?.endScriptSource(window: window, key: key)
         },
+        endBudgetSource: { [weak windows] key in
+          windows?.programBudgets.end(source: key)
+        },
         controllers: controllerSettings, clipboard: clipboard,
         permissionRequests: windows.permissionRequests, settings: settings)
 

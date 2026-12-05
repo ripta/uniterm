@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-29
-**Updated:** 2026-11-30
+**Updated:** 2026-12-05
 
 ## Dependencies
 
@@ -396,7 +396,7 @@ which never sends it.
 
 ### M1: The budget, with input
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A budget store keyed by source is bounded in memory and never saved
 - A loop of runs in one terminal session spends one budget, and a restarted run does not refill it
@@ -413,11 +413,10 @@ which never sends it.
   selected, and a focus move AppKit refuses. The budget is checked first, then the focus moves, and the budget is spent
   only once the move succeeds
 - The budget refills at its rate, tested with an injected clock and no real timer
-- Every UI test and package fixture that drives a program runs within the budgets, `ask-all.janet` included
+- Every UI test and package fixture that drives a program runs within the budgets. Only keyboard input spends in
+  this milestone, so the fixtures of the other kinds run within theirs in M2. Amended 2026-12-05; see Decision Log.
 - A test pins each kind's burst and refill, the sum of the four bursts at 24, and the sum of the four steady rates at
   24 takings a minute
-- `ask-all.janet` runs through the real gate in `WindowSet`, not a fake window API, and spends no more than its credits
-  allow
 - The first refusal in a stretch posts one status line from the `uniterm` source, naming the program and the kind. A
   second refusal in the same stretch posts nothing. A refusal after the budget is whole again posts a new line
 - The refusal reads the same in the Janet result, the status line, and `docs/scripting.md`
@@ -427,7 +426,9 @@ which never sends it.
 - The budget check, the move, and the spend run in one main-thread turn, with no suspension point between them
 - A program's change of the first responder spends the Keyboard kind in any window, key or not
 - A test fails when a program command changes the first responder without passing through the gate. It sweeps the
-  command tables, `ScriptCallTable` and each applet's command schema, not a hand-written list
+  command tables, `ScriptCallTable` and each applet's command schema, not a hand-written list. The commands that
+  spend a kind in M2 stay on a short list of ungated commands in the test, which M2 empties. Amended 2026-12-05; see
+  Decision Log.
 - The store drops a budget once it is full again, and drops a terminal session's budget when its generation ends. A
   budget that is not full is never dropped for room, and a new source is never refused for room. The test drives the
   drop with the injected clock. The bound rests on this: a budget that is not full exists only for a live session, a
@@ -437,6 +438,45 @@ which never sends it.
 - The limit line shows in the window where the program acts, or the active window when it has none. The app's fold of
   repeated refusal lines never hides it, so each source's first refusal in a stretch is named. The line says where to
   revoke the program
+
+**As built:**
+
+The budget store is app-wide and lives in `WindowSet`. It keeps one bucket per source and kind, on the status queue's
+turn bucket, with an injected clock and no timer. It forgets a source only when every kind is whole again, or when the
+source ends. A terminal session's budgets end with the session's generation, and a connection's own source ends with
+its connection. A controller's budget never ends with a run.
+
+- The gate is `WindowSet.takeTurn`, reached by an applet through a new `AppletHost` requirement with no default. The
+  command carries its source on `CommandCaller` and `ValidatedAppletCommand`. A caller with no source spends nothing,
+  and every production caller of a program's command sets one. `ScriptHost.budgetSource` builds it from the status
+  source, except that a controller run outside a terminal is keyed by its identity. UTERM-076 reads this key.
+- The browser's input commands declare `takes: .keyboard` in their schema. A tab that already holds the keyboard never
+  reaches the gate. Argument, ownership, selection, and window checks all run before the gate, so they spend nothing.
+- `rate-limited` is `ScriptFailureKind` 9, `AppletCommandError.Code.rateLimited`, the exec wire's error code by raw
+  value, and the Janet keyword by the shim's name table. The `uniterm ask` command maps it to its busy exit status,
+  since no ask spends before M2. See Decision Log.
+- A test pins each kind's 6 turns and 10 seconds, and the sums of 24 and 24 a minute. The refusal's text and the limit
+  line are one constant each, and `docs/scripting.md` quotes them.
+- The sweep tests run every command of the browser and the text, image, and map viewers with the schema's example
+  arguments while another view holds the keyboard. A command that declares no budget kind must leave that view the
+  keyboard, and a command that answers `bad-argument`, `unsupported`, or a missing power fails the sweep, so it cannot
+  pass on a bad example. They found no command that moves the keyboard outside the gate besides `open`, `navigate`, and
+  `select`, which M2 takes. `ScriptCallKind.takes` classifies every wire call, and a test pins the opening and asking
+  calls, which M2 gates.
+- Thirteen browser commands cannot run in the test build, such as `watch-console` and `start-profile`. They need a
+  private WebKit capability that this macOS build's record lacks, so they answer `unsupported-capability` before the
+  applet runs. The sweep counts them apart and requires more than 30 others to run. They act through the inspector
+  and call no focus code, but the sweep did not prove it. See Decision Log.
+- A driver's commands carry the budget of its run, keyed by the run's owner ID, on its own pane and on every other
+  pane it commands. The key is new for each Run and Restart, so a restart is the user's act, and the run's budgets end
+  when its channel ends. M2 adds the other kinds on the same key.
+- A command with no budget source never passes. The window layer's `sendCommand` takes a non-optional source, so a
+  program caller that forgets one is a compile error. At the gate, a command whose source is nil fails as an internal
+  error and the move never runs, and a test pins that. The user's own actions never reach the gate.
+- The first refusal of a stretch posts through the window's status center and skips the app-wide refusal fold. The
+  open-allowance wording and the pane name are built and tested, and M2 sets the flag where the open command spends.
+- `open-pane` and `open-tab` raise structured failures. Argument errors found before the call keep the script's plain
+  text, as `send-command`'s do.
 
 ### M2: Opening, selecting, and forms
 
@@ -456,14 +496,20 @@ which never sends it.
   publish turn
 - A program's new window spends the Opening or Questions kind of the command that made it, exactly once
 - The gate test from M1 also fails when a program command changes the selection or the tab and pane set without
-  passing through the gate
+  passing through the gate. Its list of ungated commands is empty. Amended 2026-12-05; see Decision Log.
+- `ask-all.janet` runs through the real gate in `WindowSet`, not a fake window API, and spends no more than its credits
+  allow. Moved from M1, since an ask spends its kind only here. Amended 2026-12-05; see Decision Log.
+- Every UI test and package fixture that opens, selects, or asks runs within the budgets. Moved from M1, since only
+  keyboard input spends there. Amended 2026-12-05; see Decision Log.
 - `uniterm open` under a session's open allowance spends the Opening kind, keyed by its terminal session. An
   open the user allowed from another app spends it keyed by the sending app
 - A viewer tab open meets only the opening kind. UTERM-062's rate bound is gone, and UTERM-062's decision and M1
   check, and UTERM-018 M3 and M5, are amended in place to say so
 - Spending one kind never refuses another
-- A driver's commands to its own pane and to other panes spend one budget per kind, keyed by its run's owner ID
-- A budget keyed by a driver's run is dropped when the run ends, full or not, since its key never recurs
+- A driver's commands to its own pane and to other panes spend one budget per kind, keyed by its run's owner ID. M1
+  keys the Keyboard kind so, and this adds the other kinds on the same key. Amended 2026-12-05; see Decision Log.
+- A budget keyed by a driver's run is dropped when the run ends, full or not, since its key never recurs. M1 drops it
+  at the run's end, and a test here covers every kind. Amended 2026-12-05; see Decision Log.
 - A source acting in two windows spends one budget for each kind
 - An exec driver's layout and `open-tab` are counted, as a script's are, under the driver's run key from "One focus gate
   checks, moves, and spends"
@@ -648,6 +694,30 @@ which never sends it.
   Janet failures on `open-pane` and `open-tab`, which keeps that addition.
 - 2026-11-30: The user accepted the proposal.
 - 2026-11-30: Scheduled as M1-M2 in queue.md.
+- 2026-12-05 (autonomous): M1 built. Three checks of M1 moved or narrowed, each a run best guess.
+  - "Every UI test and package fixture that drives a program runs within the budgets, `ask-all.janet` included" said
+    nothing about which kinds. Only Keyboard spends in M1, so it now says the other kinds' fixtures run in M2.
+  - "`ask-all.janet` runs through the real gate in `WindowSet`" moved to M2. It said M1 would show the fixture spends no
+    more than its credits allow. An ask spends its kind only in M2, so the test could prove nothing in M1.
+  - "A test fails when a program command changes the first responder without passing through the gate" said the test
+    sweeps with no hand-written list. It now keeps a short list of the commands M2 gates, `open`, `navigate`, and
+    `select`, and M2's check says the list is empty. Without the list, M1's test would fail on the commands M2 owns.
+  - "Every UI test and package fixture that drives a program runs within the budgets" now also lives in M2 as "Every UI
+    test and package fixture that opens, selects, or asks runs within the budgets", so a milestone owns it.
+- 2026-12-05 (autonomous): M1's review found two gaps, and each is closed in M1.
+  - A driver's commands carried no budget, so the Keyboard budget did not bound a driver. M1 keys a driver run's
+    budget by its owner ID, on its own pane and on other panes, and drops it when the run ends. M2's two driver checks
+    now say M2 adds the other kinds on that key and tests the drop for each.
+  - "A caller with no source spends nothing" let a program caller that forgot its source pass. A command with no source
+    now fails as an internal error at the gate, and the window layer's `sendCommand` takes a non-optional source.
+  - The sweep covers the text, image, and map viewers as well as the browser, and fails when a command refuses its own
+    example. Thirteen browser commands answer `unsupported-capability` in the test build, so the sweep cannot run them.
+    They are inspector-backed and call no window code, which was read and not proven. A host with those capabilities
+    would run them, so a CI job on such a host would close the gap.
+- 2026-12-05 (autonomous): `uniterm ask` reports `rate-limited` with exit status 75, the status it gives `busy`. This is
+  a run best guess. A budget refusal and a busy refusal are both temporary, and 75 is the sysexits "try again later"
+  status. The alternative is a status of its own, which a script could tell apart. No ask spends in M1, so nothing
+  returns it yet. M2 decides whether `uniterm open` takes its own status, and this one should follow that choice.
 
 ## References
 

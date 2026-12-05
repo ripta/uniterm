@@ -78,13 +78,13 @@ final class SlideImageWindowTests: XCTestCase {
       return try await fixture.scripting.sendCommand(
         to: target, appletType: type, schemaVersion: ScriptSchemaVersion(major: 0),
         command: command, arguments: arguments, caller: caller, inputFolder: { folder.value },
-        stillAllowed: { if !allowed.value { throw Revoked() } })
+        budget: .testing, stillAllowed: { if !allowed.value { throw Revoked() } })
     }
 
     return try await fixture.scripting.sendCommand(
       to: target, appletType: type, schemaVersion: ScriptSchemaVersion(major: 0),
       command: command, arguments: arguments, caller: caller,
-      stillAllowed: { if !allowed.value { throw Revoked() } })
+      budget: .testing, stillAllowed: { if !allowed.value { throw Revoked() } })
   }
 
   private func pathsPane(

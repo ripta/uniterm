@@ -1,4 +1,5 @@
 import AppletKit
+import StatusKit
 import XCTest
 
 @testable import BrowserApplet
@@ -21,6 +22,11 @@ final class ControllerDriver {
 
   var powers = ControllerDriver.defaultPowers
 
+  /// Whose budget the driver's commands spend. A test that sets nil plays a program caller that
+  /// forgot its source.
+  var budget: ProgramBudgetSource? = ProgramBudgetSource(
+    key: "test-controller", name: "test controller", window: nil, pane: nil)
+
   private var turns: [@MainActor () -> Void] = []
   private lazy var dispatcher = ControlDispatcher { [weak self] body in self?.turns.append(body) }
 
@@ -39,6 +45,7 @@ final class ControllerDriver {
     var result: Result<AppletReply, AppletCommandError>?
     let identity = caller ?? grant
     let powers = held ?? self.powers
+    let budget = budget
 
     dispatcher.submitCarryingBytes(
       AppletCommandSubmission(
@@ -46,7 +53,8 @@ final class ControllerDriver {
         name: name, arguments: .object(arguments)),
       to: harness.applet, authority: { nil },
       caller: {
-        CommandCaller(identity: identity, permissions: powers, standing: standing, kind: kind)
+        CommandCaller(
+          identity: identity, permissions: powers, standing: standing, kind: kind, budget: budget)
       },
       tab: tab.flatMap(AppletTabID.init(reply:)),
       answer: {

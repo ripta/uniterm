@@ -255,7 +255,7 @@ final class TextViewerRemoteWindowTests: XCTestCase {
         try await fixture.scripting.sendCommand(
           to: target, appletType: "text-viewer", schemaVersion: ScriptSchemaVersion(major: 0),
           command: "show-markdown", arguments: ##"{"text":"# Owned"}"##, caller: caller,
-          stillAllowed: {})
+          budget: .testing, stillAllowed: {})
       }
 
       XCTAssertNotNil(try shown?.get())

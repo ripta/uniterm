@@ -332,6 +332,12 @@ final class ScriptHostAPITests: XCTestCase {
       windows.inputFolders.count, 11, "every command is asked for the run's input folder")
     XCTAssertTrue(
       windows.inputFolders.allSatisfy { $0 == nil }, "a run with no input file held a folder")
+    let budgets = windows.budgets
+
+    XCTAssertEqual(budgets.count, 11, "every command carries its budget source")
+    XCTAssertEqual(
+      Set(budgets.map(\.key)).count, 1, "every command of one terminal session spends one budget")
+    XCTAssertTrue(try XCTUnwrap(budgets.first).key.hasPrefix("session:"), budgets[0].key)
     XCTAssertEqual(sent.map(\.0).first, pane)
     XCTAssertEqual(
       sent.map(\.1),
@@ -413,6 +419,13 @@ final class ScriptHostAPITests: XCTestCase {
 
     XCTAssertEqual(windows.calls, [])
     XCTAssertEqual(windows.sent, [])
+  }
+
+  /// Catches a refusal for a spent budget that the script cannot tell from a plain failure. The app
+  /// answers `rate-limited`, and `send-command`, `open-pane`, and `open-tab` each raise it as the
+  /// keyword `:rate-limited`, so a script matches the kind and waits for the budget to refill.
+  func testARateLimitedAnswerReachesTheScriptAsItsKind() async throws {
+    try await run("rate-limited")
   }
 
   /// Catches an app failure that the script never sees, or one that stops the script from going

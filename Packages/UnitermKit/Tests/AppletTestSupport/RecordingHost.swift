@@ -129,6 +129,28 @@ public final class RecordingHost: AppletHost {
     return linkOutcome
   }
 
+  /// The budgets a program's moves spend, and the sources that ran out, in order. A test sets the
+  /// budgets' clock to refill them.
+  public let budgets = ProgramBudgets()
+  public private(set) var refusedSources: [ProgramBudgetSource] = []
+
+  public func applet(
+    _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
+    move: () -> Bool
+  ) throws(AppletCommandError) -> Bool {
+    guard let source else { throw AppletCommandError(.failed, ProgramBudgetKind.noSourceText) }
+
+    switch budgets.take(kind, for: source.key, move: move) {
+    case .moved: return true
+    case .notMoved: return false
+
+    case .refused(let first):
+      if first { refusedSources.append(source) }
+
+      throw AppletCommandError(.rateLimited, kind.refusalText)
+    }
+  }
+
   public func issueCloseStamp() -> UInt64 {
     lastStamp += 1
     return lastStamp

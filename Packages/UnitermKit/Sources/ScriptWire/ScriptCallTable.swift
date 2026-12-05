@@ -87,6 +87,20 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     }
   }
 
+  /// What a call takes from the user, and so which budget it spends. The sweep test reads every
+  /// call's answer, so a new call has to say.
+  public var takes: ScriptCallTakes {
+    switch self {
+    case .sendCommand: return .byCommand
+    case .openPane, .openTab, .requestLayout, .openWindow: return .opening
+    case .openForm: return .asking
+    case .postStatus, .listWindows, .zoomPane, .unzoomPane, .placeWindow, .listPanes, .send,
+      .readClipboard, .writeClipboard, .waitForm, .discardForm, .find, .capture, .readCapture,
+      .discardCapture, .readCommandEvents:
+      return .nothing
+    }
+  }
+
   /// The call a `uniterm` module function name stands for, or nil for a name with no wire call.
   public static func named(_ janetName: String) -> ScriptCallKind? {
     allCases.first { $0.janetName == janetName }
@@ -120,6 +134,23 @@ extension ScriptCall {
     case .readCommandEvents, .cancelCommandEvents: return .readCommandEvents
     }
   }
+}
+
+/// What a wire call takes from the user, which decides the budget it spends.
+public enum ScriptCallTakes: Sendable, Equatable {
+  /// It moves neither the keyboard nor the selection, and it opens and asks nothing. A call that
+  /// only reads, or that fills a pane the program holds, is here, as are the calls a permission of
+  /// their own already bounds.
+  case nothing
+
+  /// The applet's command schema says, command by command, which kind the command spends.
+  case byCommand
+
+  /// It adds a tab, a pane, a layout, or a window.
+  case opening
+
+  /// It asks the user something.
+  case asking
 }
 
 /// The `uniterm` module's functions that are not wire calls of their own. Each one makes the wire

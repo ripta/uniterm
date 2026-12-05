@@ -54,6 +54,13 @@ final class EventHost: AppletHost {
   func issueCloseStamp() -> UInt64 { recording.issueCloseStamp() }
 
   func applet(
+    _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
+    move: () -> Bool
+  ) throws(AppletCommandError) -> Bool {
+    try recording.applet(applet, take: kind, for: source, move: move)
+  }
+
+  func applet(
     _ applet: any Applet, sessionStarted tab: AppletTabID, pid: pid_t, started: Int,
     generation: UInt64
   ) {

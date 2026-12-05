@@ -61,6 +61,7 @@ public final class ScriptHost {
   let listener: ScriptListener
   private let issueProducer: ProducerIssuer
   private let endStatusSource: @MainActor (_ window: UInt64, _ key: String) -> Void
+  let endBudgetSource: @MainActor (_ key: String) -> Void
   let windows: (any ScriptWindowAPI)?
   private let sentContent: ScriptSentContent?
 
@@ -318,6 +319,7 @@ public final class ScriptHost {
     windows: (any ScriptWindowAPI)? = nil, sentContent: ScriptSentContent? = nil,
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
     endStatusSource: @escaping @MainActor (_ window: UInt64, _ key: String) -> Void = { _, _ in },
+    endBudgetSource: @escaping @MainActor (_ key: String) -> Void = { _ in },
     reaper: ProcessReaper = .live, replLimits: ReplLimits = .live,
     replProbes: ReplProbes = .live, controllers: ControllerSettings? = nil,
     clipboard: (any ScriptClipboard)? = nil,
@@ -335,6 +337,7 @@ public final class ScriptHost {
     self.listener = listener
     self.issueProducer = issueProducer
     self.endStatusSource = endStatusSource
+    self.endBudgetSource = endBudgetSource
     self.windows = windows
     self.sentContent = sentContent
     self.onRefusal = onRefusal
@@ -730,7 +733,7 @@ public final class ScriptHost {
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
             standing: { [weak self] in self?.heldPowers(for: connection.id, once: []) ?? [] },
             inputFolder: { [weak self] in self?.inputFolderScope(connection: connection.id) },
-            stillAllowed: stillAllowed),
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed),
           commandRan: true)
 
       case .openWindow(let layout):

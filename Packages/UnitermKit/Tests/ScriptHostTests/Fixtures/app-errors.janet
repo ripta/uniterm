@@ -5,15 +5,22 @@
   (assert (not ok) (string label " was accepted"))
   (assert (string/find needle (string message)) (string label " failed with: " message)))
 
+(defn fails-as [label kind f]
+  (def [ok failure] (protect (f)))
+  (assert (not ok) (string label " was accepted"))
+  (assert (= (type failure) :struct) (string label " raised text, not a struct: " failure))
+  (assert (= (failure :kind) kind) (string label " failed as " (failure :kind)))
+  (assert (string? (failure :message)) (string label " carried no message")))
+
 (def pane "p:1")
 (def gone "p:404")
 (def busy "p:403")
 
-(refuses "an unknown kind" "kind is not known" (fn [] (uniterm/open-pane :bogus pane)))
-(refuses "a closed pane" "No place with that identity" (fn [] (uniterm/open-pane :terminal gone)))
-(refuses "a pane with no room" "no room" (fn [] (uniterm/open-pane :terminal busy)))
-(refuses "a tab in a closed pane" "No place with that identity" (fn [] (uniterm/open-tab gone)))
-(refuses "a tab in a pane that has none" "no tabs" (fn [] (uniterm/open-tab busy)))
+(fails-as "an unknown kind" :bad-argument (fn [] (uniterm/open-pane :bogus pane)))
+(fails-as "a closed pane" :not-found (fn [] (uniterm/open-pane :terminal gone)))
+(fails-as "a pane with no room" :refused (fn [] (uniterm/open-pane :terminal busy)))
+(fails-as "a tab in a closed pane" :not-found (fn [] (uniterm/open-tab gone)))
+(fails-as "a tab in a pane that has none" :refused (fn [] (uniterm/open-tab busy)))
 (refuses "a send to a closed pane" "No place with that identity" (fn [] (uniterm/send gone "a.txt" "x")))
 (refuses "a send to a terminal" "owns this pane's input" (fn [] (uniterm/send busy "a.txt" "x")))
 

@@ -824,6 +824,10 @@ public enum ScriptFailureKind: UInt8, Sendable, Equatable, CaseIterable {
   /// The form ended before the user answered it: the run ended, the program's authority ended, or
   /// the form was discarded. Nothing was submitted.
   case ended = 8
+
+  /// The call's budget is spent, so the app refused it whole and nothing ran. The budget refills
+  /// over time, so the call may be sent again later.
+  case rateLimited = 9
 }
 
 /// The app's answer to one call.

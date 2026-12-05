@@ -313,7 +313,7 @@ let package = Package(
     // Hosted slide, notes, and chart applets with real command and event schemas. The exec wire
     // and shared dispatch are tested against them, and a debug app can register them.
     .target(
-      name: "AppletFixtures", dependencies: ["AppletKit", "SourceAccess", "Theme"],
+      name: "AppletFixtures", dependencies: ["AppletKit", "SourceAccess", "StatusKit", "Theme"],
       path: "Tests/AppletFixtures"),
     // The perl driver the exec tests run, with a mode for each way a driver behaves or misbehaves.
     .target(
@@ -506,7 +506,9 @@ let package = Package(
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
-        "MapViewerApplet", "BrowserApplet", "BrowserModel", "BrowserTestSupport", "QuestionForm",
+        "MapViewerApplet", "ImageViewerApplet", "BrowserApplet", "BrowserModel",
+        "BrowserTestSupport",
+        "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
         "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
       ]),

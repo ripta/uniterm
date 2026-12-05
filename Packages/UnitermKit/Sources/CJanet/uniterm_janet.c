@@ -797,6 +797,7 @@ static const char *failure_kind_name(int32_t status) {
     case 6: return "reply-lost";
     case 7: return "busy";
     case 8: return "ended";
+    case 9: return "rate-limited";
     default: return "failed";
     }
 }
@@ -1143,7 +1144,7 @@ static Janet cfun_open_pane(int32_t argc, Janet *argv) {
         janet_panic("the :control must be :disconnected or :remote-controlled");
     }
 
-    return invoke(request);
+    return invoke_call(request, 1);
 }
 
 static Janet cfun_open_tab(int32_t argc, Janet *argv) {
@@ -1156,7 +1157,7 @@ static Janet cfun_open_tab(int32_t argc, Janet *argv) {
     put_target(request, argv[0]);
     put_optional_directory(request, options.directory);
 
-    return invoke(request);
+    return invoke_call(request, 1);
 }
 
 static Janet pane_zoom_call(int32_t argc, Janet *argv, uint16_t code) {
@@ -2190,7 +2191,7 @@ static const JanetReg uniterm_cfuns[] = {
      "beside its own newest pane. The axis is :row or :column. The control is :disconnected, the "
      "default, or :remote-controlled. The directory is an absolute path, and defaults to the one "
      "the pane reports. Returns {:window-id id :pane-id id :tab-id id} for the new pane and its "
-     "first tab."},
+     "first tab. A failure raises a struct of :kind and :message, and nothing changes."},
     {"zoom-pane", cfun_zoom_pane,
      "(uniterm/zoom-pane pane)\n\nZooms a remote-controlled member of this run. "
      "Returns :outcome as zoomed, already-zoomed, or not-a-member. The zoomed and "
@@ -2201,7 +2202,8 @@ static const JanetReg uniterm_cfuns[] = {
     {"open-tab", cfun_open_tab,
      "(uniterm/open-tab pane &named directory)\n\nOpens a tab in a pane that has tabs and "
      "returns {:window-id id :pane-id id :tab-id id}. The pane is a pane identity. The directory "
-     "is an absolute path, and defaults to the one the pane reports."},
+     "is an absolute path, and defaults to the one the pane reports. A failure raises a struct of "
+     ":kind and :message, and nothing changes."},
     {"send", cfun_send,
      "(uniterm/send place name content)\n\nSends content to a viewer pane. The name is a file "
      "name such as \"report.csv\", and its extension picks how the viewer reads the content. "
@@ -2218,7 +2220,9 @@ static const JanetReg uniterm_cfuns[] = {
      "takes its own major and any minor up to its own, and refuses the rest. The command is a "
      "keyword or a string, and the arguments a struct or a table. A failure raises a struct of "
      ":kind and :message, where :kind is :bad-argument, :refused, :not-found, :unsupported, or "
-     ":failed, or :reply-lost when the command ran and its reply could not reach the script. A "
+     ":failed, or :reply-lost when the command ran and its reply could not reach the script. "
+     "A command that takes the keyboard past its budget fails as :rate-limited, and nothing runs. "
+     "The budget refills over time, so the script may try again later. A "
      "place that is not open and a place the script may not reach fail the same way."},
     {"open-window", cfun_open_window,
      "(uniterm/open-window layout)\n\nOpens one window on the primary display, holding the new "

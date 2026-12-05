@@ -129,7 +129,7 @@ enum ScriptAskOutput {
     case .notFound: return ScriptHelperMain.Exit.formEnded
     case .unsupported: return ScriptHelperMain.Exit.protocolMismatch
     case .replyLost: return ScriptHelperMain.Exit.connectionLost
-    case .busy: return ScriptHelperMain.Exit.busy
+    case .busy, .rateLimited: return ScriptHelperMain.Exit.busy
     case .ended: return ScriptHelperMain.Exit.formEnded
     }
   }

@@ -233,6 +233,9 @@ public protocol ScriptWindowAPI: AnyObject {
   /// `powers` says which controller permissions the caller holds right now, and is asked again as
   /// the command is delivered. A command that needs a power outside it is refused before it runs.
   ///
+  /// `budget` is the source whose budget the command spends when it takes the keyboard, changes the
+  /// selection, opens something, or asks. The applet asks the host's gate for each such move.
+  ///
   /// `inputFolder` is the folder of the input file the caller's run holds, asked again as the command
   /// is delivered. It reaches an applet only for a command whose schema declares a granted folder,
   /// and it grants no other read.
@@ -243,6 +246,7 @@ public protocol ScriptWindowAPI: AnyObject {
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     standing: (@MainActor () -> Set<ControllerPermission>)?,
     inputFolder: @escaping @MainActor () -> InputFolderScope?,
+    budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 

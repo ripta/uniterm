@@ -501,6 +501,10 @@ private final class BareHost: AppletHost {
   func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool { false }
   func issueCloseStamp() -> UInt64 { 0 }
   func applet(
+    _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
+    move: () -> Bool
+  ) throws(AppletCommandError) -> Bool { move() }
+  func applet(
     _ applet: any Applet, sessionStarted tab: AppletTabID, pid: pid_t, started: Int,
     generation: UInt64
   ) {}

@@ -681,7 +681,7 @@ extension BrowserApplet: AppletCommandHandling {
             .integer(minimum: 1, maximum: TrustedInput.maximumClicks), required: false),
         ]),
         example: .object(["x": .number(120), "y": .number(80)]), requires: .browserInput,
-        capability: "browser/pointer-input"),
+        capability: "browser/pointer-input", takes: .keyboard),
       AppletMessageSchema(
         name: "scroll",
         summary:
@@ -697,7 +697,7 @@ extension BrowserApplet: AppletCommandHandling {
             required: false),
         ]),
         example: .object(["x": .number(120), "y": .number(80), "delta-y": .number(400)]),
-        requires: .browserInput, capability: "browser/pointer-input"),
+        requires: .browserInput, capability: "browser/pointer-input", takes: .keyboard),
       AppletMessageSchema(
         name: "press-key",
         summary:
@@ -708,7 +708,7 @@ extension BrowserApplet: AppletCommandHandling {
             .array(of: .choice(TrustedInput.modifierNames), maxCount: 4), required: false),
         ]),
         example: .object(["key": .string("enter")]), requires: .browserInput,
-        capability: "browser/key-input"),
+        capability: "browser/key-input", takes: .keyboard),
       AppletMessageSchema(
         name: "type-text",
         summary:
@@ -717,7 +717,7 @@ extension BrowserApplet: AppletCommandHandling {
           "text": .init(.string(maxBytes: TrustedInput.maximumText * 16))
         ]),
         example: .object(["text": .string("hello")]), requires: .browserInput,
-        capability: "browser/key-input"),
+        capability: "browser/key-input", takes: .keyboard),
       AppletMessageSchema(
         name: "watch-resource-loads",
         summary:

@@ -1,4 +1,5 @@
 import Foundation
+import StatusKit
 
 /// The shape of one value an applet command or event carries. Shared dispatch checks a command's
 /// arguments against it before the applet sees them, so an applet never handles a value it did not
@@ -111,12 +112,17 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// tab, and its caller names that tab.
   public let actsOnPane: Bool
 
+  /// The budget kind this command spends when it moves the keyboard, changes the selection, opens
+  /// something, or asks. The applet asks the host's gate to make the move, so the budget is checked
+  /// first and spent only once the move succeeded. Nil for a command that takes none of these.
+  public let takes: ProgramBudgetKind?
+
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
     example: JSONValue = .object([:]), mayWait: Bool = false,
     requires permission: AppletCommandPermission? = nil,
     orAny alternatePermissions: Set<AppletCommandPermission> = [], capability: String? = nil,
-    since minor: Int = 0, actsOnPane: Bool = false
+    since minor: Int = 0, actsOnPane: Bool = false, takes: ProgramBudgetKind? = nil
   ) {
     precondition(permission != nil || alternatePermissions.isEmpty, "alternates need a primary")
 
@@ -136,6 +142,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     self.capability = capability
     addedInMinor = minor
     self.actsOnPane = actsOnPane
+    self.takes = takes
   }
 
   /// The event `data` as a caller written for `version` may receive it. Nil when the event came
@@ -270,6 +277,10 @@ public struct AppletCommandError: Error, Sendable, Equatable {
     /// The command needs a capability that is not in the applet's capability set, so nothing ran.
     /// It travels on the wire kind `unsupported`.
     case unsupportedCapability = "unsupported-capability"
+
+    /// The command's budget is spent, so it was refused whole and nothing ran. The budget refills
+    /// over time.
+    case rateLimited = "rate-limited"
   }
 
   public let code: Code

@@ -19,6 +19,9 @@ import XCTest
 /// wire, and the host. The window layer's own tests prove what the calls do to real windows.
 @MainActor
 final class FakeWindowAPI: ScriptWindowAPI {
+  /// The budget source each command spent from, in call order.
+  var budgets: [ProgramBudgetSource] = []
+
   struct Sent: Equatable {
     var name: String
     var content: Data
@@ -480,9 +483,11 @@ final class FakeWindowAPI: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     standing: (@MainActor () -> Set<ControllerPermission>)?,
     inputFolder: @escaping @MainActor () -> InputFolderScope?,
+    budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
+    budgets.append(budget)
     heldPowers.append(powers())
     inputFolders.append(inputFolder())
     calls.append(
@@ -612,6 +617,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
     switch pane.pane {
     case 404: throw WindowSide.noSuchPlace
     case 403: throw ScriptCallError.refused("the pane has no room to split")
+    case 405: throw ScriptCallError(.rateLimited, ProgramBudgetKind.keyboard.refusalText)
     default: break
     }
   }

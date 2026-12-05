@@ -111,6 +111,16 @@ public protocol AppletHost: AnyObject {
   func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
     -> AppletPermissionAnswer
 
+  /// Makes a move that takes something from the user for a program, under the budget of its kind.
+  /// The host checks the source's budget, runs `move`, and spends a turn only when `move` returns
+  /// true, in one turn of the main actor. A source with no turns left is refused with
+  /// `rate-limited`, and `move` never runs. A nil source is not a program, so nothing is spent.
+  /// The protocol has no default, so an applet cannot reach the keyboard unbudgeted by omission.
+  func applet(
+    _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
+    move: () -> Bool
+  ) throws(AppletCommandError) -> Bool
+
   /// The next close stamp of the window. Stamps only grow, and pane closes draw from the same
   /// counter, so the window can order a closed tab against a closed pane. An applet asks for one
   /// when it records a close, after any question has been answered.

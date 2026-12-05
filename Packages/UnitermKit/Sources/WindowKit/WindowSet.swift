@@ -66,6 +66,10 @@ public final class WindowSet {
   public typealias Factory =
     @MainActor (_ identifier: String, _ directory: String?) throws -> MainWindowController
 
+  /// What every program may take from the user, by source, for the whole app. A source that acts
+  /// in two windows spends one budget for each kind, and a relaunch starts every budget full.
+  public let programBudgets = ProgramBudgets()
+
   /// What every window counts a grant's results in, so one program's results together stay under
   /// one run cap however many windows it works in.
   public let resultBudget = ResultBudget()
@@ -833,8 +837,47 @@ public final class WindowSet {
     return center.requestProducer(for: request)
   }
 
-  /// Ends a script source whose session ended, in the window that holds its pane.
+  /// Makes a move that takes something from the user for a program, under its source's budget. The
+  /// check, the move, and the spend run in one turn of the main actor. The budget is spent only
+  /// when the move happened, so a command refused before any effect, or a focus move AppKit
+  /// refuses, costs nothing. A source with no turns left is refused with `rate-limited`, the move
+  /// never runs, and the first refusal of a stretch tells the user.
+  public func takeTurn(
+    _ kind: ProgramBudgetKind, for source: ProgramBudgetSource?, move: () -> Bool
+  ) throws(AppletCommandError) -> Bool {
+    guard let source else { throw AppletCommandError(.failed, ProgramBudgetKind.noSourceText) }
+
+    switch programBudgets.take(kind, for: source.key, move: move) {
+    case .moved: return true
+    case .notMoved: return false
+
+    case .refused(let first):
+      if first { postLimitLine(for: source, kind: kind) }
+
+      throw AppletCommandError(.rateLimited, kind.refusalText)
+    }
+  }
+
+  /// Tells the user a program ran out of a kind of turn, from uniterm and not from the program. It
+  /// shows in the window where the program acts, or in the active window when it has none. It goes
+  /// around the app's fold of repeated refusals, so each source's first one is named.
+  private func postLimitLine(for source: ProgramBudgetSource, kind: ProgramBudgetKind) {
+    let text = source.limitLine(for: kind)
+
+    guard
+      let controller = source.window.flatMap({ window in
+        controllers.first { $0.scriptWindowID == window }
+      }) ?? activeController
+    else { return post(level: .warning, text: text) }
+
+    controller.statusCenter.post(level: .warning, text: text)
+  }
+
+  /// Ends a script source whose session ended, in the window that holds its pane. Its budgets end
+  /// with it, since a session's key never recurs.
   public func endScriptSource(window: UInt64, key: String) {
+    programBudgets.end(source: key)
+
     controllers.first { $0.scriptWindowID == window }?.statusCenter.endScriptSource(key: key)
   }
 

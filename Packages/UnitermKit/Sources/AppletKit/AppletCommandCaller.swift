@@ -1,4 +1,5 @@
 import Foundation
+import StatusKit
 
 /// A power a command needs beyond the caller's control of the pane. Shared dispatch refuses a
 /// command whose power the caller does not hold, before the applet sees it.
@@ -80,12 +81,17 @@ public struct CommandCaller: Sendable, Equatable {
   /// it into a read of slide images, and only for a command that declares a granted folder.
   public let inputFolder: AppletInputFolder?
 
+  /// Whose budget the command spends, as the host established it. Nil for a command that is not a
+  /// program's, which spends none.
+  public let budget: ProgramBudgetSource?
+
   /// With no `standing`, every power the caller holds stands.
   public init(
     identity: AppletCaller?, permissions: Set<AppletCommandPermission> = [],
     standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script,
-    inputFolder: AppletInputFolder? = nil
+    inputFolder: AppletInputFolder? = nil, budget: ProgramBudgetSource? = nil
   ) {
+    self.budget = budget
     self.inputFolder = inputFolder
     self.kind = kind
     self.identity = identity

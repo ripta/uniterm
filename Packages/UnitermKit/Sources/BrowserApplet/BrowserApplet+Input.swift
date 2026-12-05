@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import StatusKit
 
 /// A controller's mouse, scroll, and key input, delivered to the web view of a tab it opened.
 ///
@@ -28,7 +29,7 @@ extension BrowserApplet {
     let events = TrustedInput.clickEvents(
       at: target.view.convert(point, to: nil), count: count, windowNumber: target.windowNumber)
 
-    try focus(target)
+    try focus(target, for: command)
     deliver(events, to: target.view)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -55,7 +56,7 @@ extension BrowserApplet {
       throw AppletCommandError(.failed, "the scroll could not be built")
     }
 
-    try focus(target)
+    try focus(target, for: command)
     deliver(events, to: target.view)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -91,7 +92,7 @@ extension BrowserApplet {
 
     let events = TrustedInput.events(for: stroke, windowNumber: target.windowNumber)
 
-    try focus(target)
+    try focus(target, for: command)
     deliver(events, to: target.view)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -118,7 +119,7 @@ extension BrowserApplet {
 
     let events = strokes.flatMap { TrustedInput.events(for: $0, windowNumber: target.windowNumber) }
 
-    try focus(target)
+    try focus(target, for: command)
     deliver(events, to: target.view)
 
     return .immediate(.object(["events": .number(Double(events.count))]))
@@ -178,15 +179,24 @@ extension BrowserApplet {
   }
 
   /// Gives the keyboard to the tab's view as the user's click on it would. A view that holds it
-  /// already stays. A move AppKit refuses, as when another view will not resign, is an error.
-  private func focus(_ target: InputTarget) throws(AppletCommandError) {
+  /// already stays, and costs the program nothing. Any other move goes through the host's gate,
+  /// which refuses it when the program's keyboard budget is spent and takes a turn once the move
+  /// has happened. A move AppKit refuses, as when another view will not resign, is an error and
+  /// takes none.
+  private func focus(_ target: InputTarget, for command: ValidatedAppletCommand)
+    throws(AppletCommandError)
+  {
     let held = target.window.firstResponder
 
     if held === target.view { return }
 
     if let held = held as? NSView, held.isDescendant(of: target.view) { return }
 
-    guard target.window.makeFirstResponder(target.view) else {
+    let moved = try host?.applet(self, take: .keyboard, for: command.budget) {
+      target.window.makeFirstResponder(target.view)
+    }
+
+    guard moved == true else {
       throw AppletCommandError(
         .failed, "the tab could not take keyboard focus, so nothing was sent")
     }

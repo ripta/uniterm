@@ -32,7 +32,8 @@ public enum ScriptHelperMain {
     /// `uniterm ask`: the form ended before the user answered it.
     public static let formEnded: Int32 = 4
 
-    /// `uniterm ask`: uniterm holds as many forms from this program as it may.
+    /// `uniterm ask`: uniterm holds as many forms from this program as it may, or the program's
+    /// budget is spent. Both are temporary, so the caller may try again later.
     public static let busy: Int32 = 75
 
     /// The app was reached and refused the run: strict mode, a rejected review, a denial, or a

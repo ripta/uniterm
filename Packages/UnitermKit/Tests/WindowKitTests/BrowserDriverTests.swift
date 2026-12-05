@@ -2,6 +2,7 @@ import AppKit
 import AppletFixtures
 import AppletKit
 import ControllerPackage
+import ExecDriver
 import ExecTestSupport
 import PaneModel
 import ScriptHost
@@ -91,6 +92,103 @@ final class BrowserDriverTests: XCTestCase {
     }
 
     XCTAssertEqual(controller.execAttachments[pane]?.browserGrants, [])
+  }
+
+  private func grabs(_ pane: NodeID, leaf: Int, count: Int) -> [String] {
+    let grab =
+      #"{"leaf":\#(leaf),"applet":"fixture-powered","schema":[0,0],"name":"grab","arguments":{}}"#
+
+    return Array(repeating: grab, count: count)
+  }
+
+  private var layoutWithPowered: String {
+    #"{"split":"row","children":[{"pane-id":"@own"},"#
+      + #"{"open":"fixture-powered","control":"remote-controlled"}]}"#
+  }
+
+  /// Catches a driver that takes the keyboard from another pane without limit. The driver's commands
+  /// to a pane it laid out spend its run's Keyboard budget. Seven grabs take six turns, the seventh
+  /// is refused and runs nothing, and the user sees one line that names the driver.
+  func testADriversSeventhKeyboardMoveOnAnotherPaneIsRefused() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+
+    controller.enableRemoteControl(pane)
+    try startDriver(fixture, controller, pane, [layoutWithPowered] + grabs(pane, leaf: 1, count: 7))
+
+    try await waitOrFail("the line names the driver") {
+      controller.statusCenter.history.contains {
+        $0.text.hasPrefix("Driver ") && $0.text.contains("is out of keyboard turns")
+      }
+    }
+
+    let member = try XCTUnwrap(controller.paneIDs.last)
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: member) as? PoweredFixture)
+
+    XCTAssertEqual(applet.grabbed, 6)
+
+    let lines = controller.statusCenter.history.map(\.text).filter {
+      $0.hasPrefix("Driver ") && $0.contains("is out of keyboard turns")
+    }
+
+    XCTAssertEqual(lines.count, 1)
+    XCTAssertTrue(lines[0].hasPrefix("Driver "), lines[0])
+  }
+
+  /// Catches a driver whose own pane is outside its budget. Commands to its own pane and to another
+  /// pane spend one budget per kind, so three on each side take six turns and the seventh is
+  /// refused. The budget ends with the run.
+  func testADriversOwnPaneAndOtherPanesSpendOneKeyboardBudgetAndItEndsWithTheRun() async throws {
+    let fixture = try makeFixture()
+
+    fixture.nextApplet = { PoweredFixture() }
+
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+    let own = try XCTUnwrap(controller.paneArea.applet(for: pane) as? PoweredFixture)
+
+    controller.enableRemoteControl(pane)
+
+    let commands = grabs(pane, leaf: 0, count: 4) + grabs(pane, leaf: 1, count: 3)
+    let declaration = try ExecDeclaration(
+      arguments: ExecTestDriver.arguments(
+        "layout", type: PoweredFixture.typeID, [layoutWithPowered] + commands),
+      directory: nil, environmentKeys: [])
+
+    try controller.declareExecDriver(declaration, for: pane)
+    controller.runExecDriver(pane)
+
+    let authority = fixture.windows.launchAuthority
+
+    authority.decide(try XCTUnwrap(authority.requests.first?.id), .allowOnce)
+
+    try await waitOrFail("the line names the driver") {
+      controller.statusCenter.history.contains {
+        $0.text.hasPrefix("Driver ") && $0.text.contains("is out of keyboard turns")
+      }
+    }
+
+    let member = try XCTUnwrap(controller.paneIDs.last)
+    let other = try XCTUnwrap(controller.paneArea.applet(for: member) as? PoweredFixture)
+
+    XCTAssertEqual(own.grabbed + other.grabbed, 6)
+    XCTAssertGreaterThan(own.grabbed, 0)
+    XCTAssertGreaterThan(other.grabbed, 0)
+
+    let key = MainWindowController.driverBudgetKey(
+      of: try XCTUnwrap(controller.execAttachments[pane]?.owner))
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 1)
+
+    controller.execAttachments[pane]?.channel?.close()
+
+    try await waitOrFail("the run ends") {
+      if case .ended? = controller.execAttachments[pane]?.state { return true }
+      return false
+    }
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0, "\(key) outlived its run")
   }
 
   /// Catches a denied browser power that lets the command through, and a driver granted a power

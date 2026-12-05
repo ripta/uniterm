@@ -902,6 +902,7 @@ public final class WindowScripting: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
     standing: (@MainActor () -> Set<ControllerPermission>)? = nil,
     inputFolder: @escaping @MainActor () -> InputFolderScope? = { nil },
+    budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let parsed: JSONValue
@@ -972,7 +973,8 @@ public final class WindowScripting: ScriptWindowAPI {
             standing: standing.map { Self.appletPermissions($0()) },
             inputFolder: inputFolder().map {
               AppletInputFolder(folder: $0.folder, comparison: $0.comparison, protected: .current)
-            })
+            },
+            budget: budget)
         },
         tab: tab,
         answer: { continuation.resume(returning: $0) })
@@ -1302,6 +1304,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .unsupportedApplet, .unsupportedVersion, .unsupportedCapability: return .unsupported
     case .refused, .permissionMissing, .notOwned: return .refused
     case .busy: return .busy
+    case .rateLimited: return .rateLimited
     case .notFound: return .notFound
     case .failed: return .failed
     }

@@ -69,7 +69,7 @@ final class PathReadWindowTests: XCTestCase {
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
       command: "read-file", arguments: #"{"path":\#(try Self.json(path))}"#, caller: caller,
-      access: access, stillAllowed: {})
+      access: access, budget: .testing, stillAllowed: {})
   }
 
   private static func json(_ text: String) throws -> String {
@@ -273,7 +273,7 @@ final class PathReadWindowTests: XCTestCase {
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
       command: "read-folder", arguments: #"{"path":\#(try Self.json(base.path + "/scope"))}"#,
-      caller: caller, access: { access }, stillAllowed: {})
+      caller: caller, access: { access }, budget: .testing, stillAllowed: {})
 
     XCTAssertEqual(
       value,
@@ -323,7 +323,7 @@ final class PathReadWindowTests: XCTestCase {
         appletType: PathsFixture.typeID, schemaVersion: ScriptSchemaVersion(major: 0),
         command: "read-file", arguments: #"{"path":\#(try Self.json(path))}"#,
         caller: ScriptCaller(connection: connection, window: window, pane: controller.focusedPane),
-        access: { access }, stillAllowed: {})
+        access: { access }, budget: .testing, stillAllowed: {})
     }
 
     let first = Task { try await read(connection: 1) }

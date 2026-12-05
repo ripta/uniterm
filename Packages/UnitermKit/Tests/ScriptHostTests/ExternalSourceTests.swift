@@ -272,6 +272,58 @@ final class ExternalSourceTests: XCTestCase {
     XCTAssertTrue(isAnswered(reply8))
   }
 
+  // MARK: The budget's source
+
+  /// Catches a loop of runs that refills a budget. A controller run outside a terminal spends the
+  /// budget of its controller, so two runs of one controller share a key, and a run's restart never
+  /// refills it. Another controller has its own.
+  func testRunsOfOneControllerOutsideATerminalSpendOneBudget() async throws {
+    let command = ScriptCall.sendCommand(
+      pane: .place("t:1"), appletType: "fixture-slides",
+      schemaVersion: ScriptSchemaVersion(major: 0), command: "status", arguments: "{}")
+
+    var keys: [String] = []
+
+    for _ in 0..<2 {
+      let (peer, connection) = try await externalPeer()
+
+      try admit(connection)
+
+      let opened = try await call(peer, 2, Self.openOwn)
+      let sent = try await call(peer, 3, command)
+
+      XCTAssertTrue(isAnswered(opened))
+      XCTAssertTrue(isAnswered(sent))
+
+      let source = try XCTUnwrap(windows.budgets.last)
+
+      keys.append(source.key)
+    }
+
+    XCTAssertEqual(keys[0], keys[1])
+    XCTAssertEqual(keys[0], "controller:package:dev.example.outside")
+  }
+
+  /// Catches a key that merges two controllers, or splits one. A signed package or file is keyed by
+  /// its ID. An unsigned file has no ID, so its hash stands for it.
+  func testTheBudgetKeyIsTheControllerIDOrTheFileHash() {
+    func key(_ id: String, _ version: String, _ print: String?, _ artifact: ControllerArtifact)
+      -> String
+    {
+      ScriptHost.budgetKey(
+        of: ControllerIdentity(
+          controllerID: id, version: version, keyFingerprint: print, artifact: artifact))
+    }
+
+    XCTAssertEqual(key("a.b", "v1", nil, .package), "controller:package:a.b")
+    XCTAssertEqual(key("a.b", "v2", "fp", .package), "controller:package:a.b")
+    XCTAssertEqual(key("a.b", "v2", "fp", .file), "controller:file:a.b")
+    XCTAssertEqual(key("a.b", "v2", "fp", .driver), "controller:driver:a.b")
+    XCTAssertEqual(key("run.janet", "hash1", nil, .file), "controller-file:hash1")
+    XCTAssertNotEqual(
+      key("run.janet", "hash1", nil, .file), key("run.janet", "hash2", nil, .file))
+  }
+
   // MARK: The own-window form
 
   /// Catches the own-window form reaching a call that takes a pane, or a program that acts for a

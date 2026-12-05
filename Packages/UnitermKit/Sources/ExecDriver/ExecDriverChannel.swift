@@ -203,8 +203,8 @@ public final class ExecDriverChannel: AppletEventSink {
   public init(
     launch: ExecLaunch, command: [String]? = nil, transportEnded: (@MainActor () -> Void)? = nil,
     environment: ExecEnvironment, applet: any AppletCommandHandling,
-    paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
-    authority: @escaping ControlDispatcher.Authority,
+    paneIdentity: String, budget: ProgramBudgetSource, places: Places = .none,
+    dispatcher: ControlDispatcher, authority: @escaping ControlDispatcher.Authority,
     producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
     reads: PathOpener? = nil, currentReads: @escaping @MainActor () -> CommandReads = { .none },
@@ -213,6 +213,7 @@ public final class ExecDriverChannel: AppletEventSink {
     openPaths = reads
     self.currentReads = currentReads
     self.paneIdentity = paneIdentity
+    self.budget = budget
     self.places = places
     self.launch = launch
     self.command = command
@@ -227,6 +228,10 @@ public final class ExecDriverChannel: AppletEventSink {
     self.host = host
     self.onEnd = onEnd
   }
+
+  /// The budget the driver's commands spend, on its own pane and on any other. It is the driver
+  /// run's, so a new run is the user's own Run or Restart, and never the driver's.
+  private let budget: ProgramBudgetSource
 
   /// The child's process ID while it runs.
   public var pid: pid_t? { transport?.pid }
@@ -703,8 +708,9 @@ public final class ExecDriverChannel: AppletEventSink {
         return authority()
       },
       reads: reads,
-      caller: { [paneIdentity] in
-        CommandCaller(identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver)
+      caller: { [paneIdentity, budget] in
+        CommandCaller(
+          identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver, budget: budget)
       },
       tab: tab,
       reply: { [weak self] result in

@@ -417,6 +417,57 @@ in the table below. A refusal for a bad argument, a missing place or pane, `busy
   a revoke therefore means the chunks the driver already has are partial. Other queued replies and events keep their
   place.
 
+## Budgets
+
+A program's commands that take the user's keyboard or change what is in front of the user spend a budget. The budget
+bounds the user's screen, input, and attention. It sets no limit on CPU, memory, network, or disk.
+
+Each source of program commands has its own budget. A program run from a terminal session spends the session's budget,
+so every run in that session shares it, and starting a run again never refills it. A controller run outside a terminal
+spends its controller's budget, keyed by its controller ID, or by its file's hash when it has none. Any other program
+spends the budget of its connection. An exec driver spends the budget of its run, on its own pane and on every other pane
+it commands, and a new Run or Restart starts a new one. Its error code for a refused command is `rate-limited`.
+
+There are four kinds of budget, named by what a command takes from the user. Spending one kind never refuses another.
+
+| Kind        | A command that                            |
+| ----------- | ----------------------------------------- |
+| `keyboard`  | moves the keyboard within a pane          |
+| `selection` | changes which tab a pane shows            |
+| `opening`   | adds a tab, a pane, a layout, or a window |
+| `questions` | asks the user something                   |
+
+Each kind holds 6 turns and refills one turn every 10 seconds. The four bursts sum to 24, and the steady rates sum to 24
+takings a minute. A budget is kept in memory only. A relaunch starts every budget full.
+
+- This build spends the `keyboard` kind. The browser's `click`, `scroll`, `press-key`, and `type-text` spend one turn
+  when they move the keyboard to the tab. Input to a tab that already holds the keyboard spends nothing.
+- A command spends a turn only once its move has happened. A command refused before any effect, such as for a bad
+  argument, a tab the program does not own, a tab that is not selected, or a focus move AppKit refuses, spends nothing.
+- A command past its budget is refused at once, and nothing runs. It is never held until the budget refills.
+
+The refusal reads the same everywhere. It is `rate-limited` on the wire, as a failure kind and as the exec wire's error
+code, and `:rate-limited` in Janet. Its message names the kind and says the budget refills over time:
+
+> This program is out of keyboard turns. Its budget refills over time, one turn every 10 seconds, so try again later.
+
+A Janet script that catches the failure matches `:kind`:
+
+```janet
+(def [ok failure] (protect (uniterm/send-command tab :browser 0 :press-key {:key "a"})))
+
+(when (and (not ok) (= (failure :kind) :rate-limited))
+  (ev/sleep 10))
+```
+
+The first refusal in a stretch posts one status line from uniterm, in the window where the program acts. A stretch ends
+when the kind's budget is whole again. The line names the program and the kind, and says where to revoke the program:
+
+> deploy is out of keyboard turns. Its budget refills over time, one turn every 10 seconds. Revoke it from the pane's
+> control badge to stop it.
+
+`open-pane` and `open-tab` raise a struct of `:kind` and `:message` on every failure, as `send-command` does.
+
 ## The Functions
 
 | Function             | Takes                                 | Answers                                          |
@@ -817,6 +868,8 @@ only after a user's act, are open to it. Input is the only way to give a page us
   WebKit drops a wheel that arrives before the page's first frame has been committed, and it gives no sign. The reply
   says the events were sent either way, so a script that scrolls right after a load may see nothing move. A page that
   has run a rendering update or two is past it.
+- A move of the keyboard spends a turn of the `keyboard` budget. See [Budgets](#budgets). A call past the budget fails
+  with `rate-limited`, sends nothing, and leaves the keyboard where it was.
 - A click moves keyboard focus to the tab, as the user's click does. A scroll, a key press, or typed text sent to a tab
   that does not hold the keyboard takes it first. When the focus move fails, the call answers with `failed` and sends
   nothing.

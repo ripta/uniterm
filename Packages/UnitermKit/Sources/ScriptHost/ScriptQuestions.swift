@@ -523,6 +523,37 @@ extension ScriptHost {
       key: requester.key, name: requester.name, window: window, pane: pane?.rawValue)
   }
 
+  /// The key a controller run outside a terminal spends its budget under: the identity a trust
+  /// selector pins. A package, and a file that declares an ID under a signature, have a controller
+  /// ID. An unsigned file has none, so its hash stands for it. Restarting the run never changes the
+  /// key, so it never refills the budget.
+  static func budgetKey(of identity: ControllerIdentity) -> String {
+    if identity.artifact == .file, identity.keyFingerprint == nil {
+      return "controller-file:\(identity.version)"
+    }
+
+    return "controller:\(identity.artifact.rawValue):\(identity.controllerID)"
+  }
+
+  /// The budget a connection's commands spend. A program in a terminal session spends the session's,
+  /// as its status posts count against it. A controller run outside a terminal spends its
+  /// controller's. Any other program spends its requester's, which ends with its connection.
+  func budgetSource(for connection: ScriptConnection, caller: ScriptCaller) -> ProgramBudgetSource {
+    let status = statusSource(for: connection, caller: caller)
+
+    if connection.binding == nil, let run = controllerRuns[connection.id] {
+      return ProgramBudgetSource(
+        key: Self.budgetKey(of: run.identity), name: status.name, window: status.window,
+        pane: status.pane)
+    }
+
+    let isOpenAllowance = connection.binding != nil && sessions[connection.id]?.kind == .openCommand
+
+    return ProgramBudgetSource(
+      key: status.key, name: status.name, window: status.window, pane: status.pane,
+      isOpenAllowance: isOpenAllowance)
+  }
+
   /// Who a connection's form names as its asker, from what the transport established. A script
   /// supplies none of it. The header never implies a verified file for a caller that has none,
   /// and never says "terminal session" for a caller that is not one.

@@ -197,7 +197,7 @@ final class ScriptAskCommandTests: XCTestCase {
   func testEveryFailureKindMapsToADocumentedStatusOtherThanZeroAndOne() {
     let expected: [ScriptFailureKind: Int32] = [
       .failed: 69, .notFound: 4, .ended: 4, .unsupported: 70, .replyLost: 74,
-      .badArgument: 65, .refused: 77, .busy: 75,
+      .badArgument: 65, .refused: 77, .busy: 75, .rateLimited: 75,
     ]
 
     XCTAssertEqual(Set(expected.keys), Set(ScriptFailureKind.allCases), "a kind has no pinned code")
