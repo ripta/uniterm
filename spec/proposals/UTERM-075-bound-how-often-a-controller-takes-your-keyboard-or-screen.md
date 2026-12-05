@@ -1,6 +1,6 @@
 # UTERM-075: Bound How Often a Controller Takes Your Keyboard or Screen
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-29
 **Updated:** 2026-12-05
 

@@ -130,4 +130,27 @@ The UI tests run on the real clock. The most any one test spends from one source
 
 ## Row review
 
-Queued.
+A fresh reviewer and an `adr-impact` agent reviewed the row's range, after the second rebase. A fresh implementer fixed the findings.
+
+Commit: "Share one gate path and correct the budget's stale wording".
+
+### Findings and dispositions
+
+1. Two comments said a caller with no source spends nothing. The gate fails it as an internal error. Fixed.
+2. The `send-command` docstring named only the keyboard. Every Janet call the budget can refuse now names `:rate-limited`. Fixed.
+3. M1's As built held a stale sentence that contradicted its own later line. Fixed.
+4. `takeTurn` and `spend` each ran their own check, move, and spend. They now share one path, which owns the first-refusal rule. Each keeps its own error type at the edge. Behavior is unchanged, and the existing tests pass unchanged.
+5. adr-impact: UTERM-075 said UTERM-039's P15 deviation "closes here too", ahead of the user's ruling on its Pending override. Reworded: the Opening kind is the rate UTERM-039 asks for, and its record closes when the user rules.
+
+adr-impact found no conflicts with ADR-14, ADR-11, ADR-13, ADR-15, or ADR-03. It named a borderline candidate: a bound a program can reset by reconnecting is no bound. That reads as a clarification of ADR-14 P15, not a new ADR. The proposal accepts the one case, a non-terminal program that reconnects, as a risk. It is not recorded as a candidate.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint` | clean |
+| `make test-package-select` on 8 budget, browser, and script classes | pass |
+| full `make test-package` | exit 0 |
+| `make test-app-select` BrowserRemoteUITests, ScriptOpenUITests, QuestionsWireUITests | exit 0 |
+
+The row then finished in "Mark UTERM-075 implemented and move its row to history".
