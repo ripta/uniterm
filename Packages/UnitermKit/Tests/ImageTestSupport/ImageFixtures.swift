@@ -101,6 +101,92 @@ public enum ImageFixtures {
     encode(quadrants(width: width, height: height), as: .png)
   }
 
+  /// A PNG with a valid signature and header whose image data is `idat`, wrapped as the one IDAT
+  /// chunk. Color type 2 is RGB with no alpha, and 6 is RGBA. The chunk CRCs are valid, so only
+  /// the data is wrong when `idat` is garbage.
+  public static func pngWithImageData(
+    _ idat: Data, width: Int = 64, height: Int = 32, colorType: UInt8 = 6,
+    interlaced: Bool = false
+  ) -> Data {
+    var header = Data()
+
+    for value in [UInt32(width), UInt32(height)] {
+      var big = value.bigEndian
+      withUnsafeBytes(of: &big) { header.append(contentsOf: $0) }
+    }
+
+    header.append(contentsOf: [8, colorType, 0, 0, interlaced ? 1 : 0])
+
+    return Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+      + makeChunk(type: "IHDR", body: header) + makeChunk(type: "IDAT", body: idat)
+      + makeChunk(type: "IEND", body: Data())
+  }
+
+  /// A valid PNG of one color. `scanlines` is the filtered, uncompressed data the header calls
+  /// for, and it is stored in zlib blocks that are not compressed.
+  public static func pngWithScanlines(
+    _ scanlines: Data, width: Int, height: Int, colorType: UInt8, interlaced: Bool = false
+  ) -> Data {
+    var zlib = Data([0x78, 0x01])
+    var offset = 0
+
+    repeat {
+      let count = min(65535, scanlines.count - offset)
+      let last: UInt8 = offset + count == scanlines.count ? 1 : 0
+      var length = UInt16(count).littleEndian
+      var inverse = (~UInt16(count)).littleEndian
+
+      zlib.append(last)
+      withUnsafeBytes(of: &length) { zlib.append(contentsOf: $0) }
+      withUnsafeBytes(of: &inverse) { zlib.append(contentsOf: $0) }
+      zlib.append(scanlines[offset..<offset + count])
+      offset += count
+    } while offset < scanlines.count
+
+    var low: UInt32 = 1
+    var high: UInt32 = 0
+
+    for byte in scanlines {
+      low = (low + UInt32(byte)) % 65521
+      high = (high + low) % 65521
+    }
+
+    var adler = ((high << 16) | low).bigEndian
+    withUnsafeBytes(of: &adler) { zlib.append(contentsOf: $0) }
+
+    return pngWithImageData(
+      zlib, width: width, height: height, colorType: colorType, interlaced: interlaced)
+  }
+
+  private static func makeChunk(type: String, body: Data) -> Data {
+    var out = Data()
+    var length = UInt32(body.count).bigEndian
+
+    withUnsafeBytes(of: &length) { out.append(contentsOf: $0) }
+
+    let typed = Data(type.utf8) + body
+    var crc = crc32(typed).bigEndian
+
+    out.append(typed)
+    withUnsafeBytes(of: &crc) { out.append(contentsOf: $0) }
+
+    return out
+  }
+
+  private static func crc32(_ data: Data) -> UInt32 {
+    var crc: UInt32 = 0xFFFF_FFFF
+
+    for byte in data {
+      crc ^= UInt32(byte)
+
+      for _ in 0..<8 {
+        crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB8_8320 : crc >> 1
+      }
+    }
+
+    return ~crc
+  }
+
   /// An animated GIF with one solid frame per color.
   public static func animatedGIF(
     colors: [Pixel], delays: [Double], size: Int = 16

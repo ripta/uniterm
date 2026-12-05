@@ -1,6 +1,7 @@
 # A PNG with damaged pixel data shows as a black image with no warning
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 **Found:** 2026-11-29, during the user's check for UTERM-070 M5
 **Estimate:** small to medium; one non-trivial design call, below. Reproduced on the pinned macOS SDK.
 
@@ -74,3 +75,22 @@ The user chose to fail the load when ImageIO reports damage, and to warn when th
 - A full decode whose pixels are all zero still shows, with a warning in the form "This PNG image has no visible
   pixels. The file may be damaged." A real fully transparent image warns too, and it still opens.
 - Regression tests need a PNG with a valid `IHDR` and a garbage `IDAT`, one for each outcome.
+
+## Revised 2026-12-04
+
+The decision above assumed damaged pixel data decodes to all zero. That holds only for a PNG with alpha. The user's
+repro file is RGB with no alpha, and it decodes to opaque black, so an all-zero scan lets it through with no warning.
+Asked again with that fact, the user chose to check the PNG's own data:
+
+- Only when the thumbnail is a single black or transparent color, inflate the PNG's compressed pixel data. Other
+  images pay only the scan.
+- When the data is damaged, the load fails like other damaged files. The old image stays, and the warning is "This
+  PNG image is damaged and cannot be shown."
+- A real black or transparent image opens with no warning. The "no visible pixels" notice is dropped.
+- Other formats keep only ImageIO's own failures.
+
+## Fix
+
+"Fail a PNG load whose pixel data is damaged". When the drawn image is a single black or transparent color, the renderer inflates the PNG's IDAT stream and checks its length against the header. A damaged stream fails the load as "This PNG image is damaged and cannot be shown.", so the old image stays. A real black or transparent PNG opens with no warning. `PixelRendererTests` covers damaged RGB and RGBA data, a valid stream of the wrong length, and real black, clear, and Adam7 images. `ImageViewerAppletTests` checks that a damaged RGB file keeps the old image and warns. The damaged-data tests failed before the check. The user's own `black-not-an-error.png` now fails as damaged.
+
+Not covered: a damaged PNG whose drawn image has any visible pixel never reaches the check. Other formats rely on ImageIO's own failures.

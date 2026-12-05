@@ -119,6 +119,36 @@ final class ImageViewerAppletTests: XCTestCase {
     XCTAssertTrue(warned, "\(host.sent)")
   }
 
+  /// Catches a PNG with a valid header and garbage image data replacing a good image with a black
+  /// rectangle. The RGB file is the case the check was built for. The load fails as a damaged file,
+  /// the pane keeps the good image, and the status bar says the file is damaged.
+  func testAnRGBPNGWithGarbageDataKeepsTheOldImageAndWarns() async throws {
+    let good = try ImageFixtures.write(
+      ImageFixtures.png(width: 400, height: 200), named: "shot.png", in: folder)
+    let damaged = try ImageFixtures.write(
+      ImageFixtures.pngWithImageData(
+        Data(repeating: 0xAB, count: 500), width: 400, height: 300, colorType: 2),
+      named: "black.png", in: folder)
+    let (applet, host) = make()
+
+    try applet.replaceSource(with: good, startDirectory: folder.path)
+    let opened = await showing(applet)
+    XCTAssertTrue(opened)
+
+    await applet.replaceSource(withDropped: damaged).value
+
+    await expectEventually("no warning arrived: \(host.sent)") {
+      host.sent.contains {
+        $0.level == .warning && $0.text.contains("This PNG image is damaged and cannot be shown.")
+      }
+    }
+
+    XCTAssertEqual(applet.phase, .showing)
+    XCTAssertEqual(applet.title, "shot.png")
+    XCTAssertEqual(applet.segments.first?.text, "400 \u{00D7} 200")
+    XCTAssertEqual(try ImageViewerDescription.decode(applet.describe()).path, good.path)
+  }
+
   /// Catches an image that does not fit the pane, or that is enlarged past its own size. A large
   /// image shrinks to the pane and keeps its aspect ratio, and a small one stays its own size.
   func testTheImageFitsThePaneAndASmallOneIsNeverEnlarged() async throws {
