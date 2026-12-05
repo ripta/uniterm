@@ -169,7 +169,8 @@ final class ControllerDriver {
     var first: (fields: [String: JSONValue], data: Data?) = ([:], nil)
 
     await harness.eventually(
-      "the handle \(handle) finishes", seconds: seconds, file: file, line: line
+      "the handle \(handle) finishes\(bodyTraceNote())", seconds: seconds, file: file,
+      line: line
     ) {
       guard let reply = try? self.read(handle, offset: 0, on: tab, kind: kind) else { return true }
 
@@ -194,6 +195,32 @@ final class ControllerDriver {
     }
 
     return .text(String(decoding: joined, as: UTF8.self))
+  }
+
+  /// What every tab's body transfers did, for a handle that never finishes. A transfer still
+  /// running names how long it has run, and one that ended names how it ended. A handle that never
+  /// finishes beside an ended transfer points at the result store. One beside a transfer still
+  /// running points at the inspector's transport.
+  private func bodyTraceNote() -> String {
+    var lines: [String] = []
+
+    for (index, tab) in harness.applet.tabs.enumerated() {
+      var state = "tab \(index), network watch \(tab.networkHandle != nil)"
+
+      if let started = tab.bodyTransferStarted {
+        let elapsed = started.duration(to: .now).components
+
+        state += ", transfer running for \(elapsed.seconds) s"
+      } else {
+        state += ", no transfer running"
+      }
+
+      lines.append(state)
+
+      for ended in tab.bodyTransferTrace { lines.append("  ended: \(ended)") }
+    }
+
+    return ".\n" + lines.joined(separator: "\n")
   }
 
   /// The events of a tab after `cursor`, and the new cursor.

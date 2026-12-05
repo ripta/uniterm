@@ -247,22 +247,24 @@ final class BrowserHarness {
   /// removes after a cancel. It yields between checks and never sleeps. A condition that never
   /// holds fails the test after `seconds`.
   func eventually(
-    _ message: String, seconds: Double = 15, file: StaticString = #filePath, line: UInt = #line,
+    _ message: @autoclosure () -> String, seconds: Double = 15, file: StaticString = #filePath,
+    line: UInt = #line,
     _ condition: @MainActor () -> Bool
   ) async {
-    await Self.eventually(message, seconds: seconds, file: file, line: line, condition)
+    await Self.eventually(message(), seconds: seconds, file: file, line: line, condition)
   }
 
   /// The same wait for a test that has no harness, such as one that reads a spy's decisions.
   static func eventually(
-    _ message: String, seconds: Double = 15, file: StaticString = #filePath, line: UInt = #line,
+    _ message: @autoclosure () -> String, seconds: Double = 15, file: StaticString = #filePath,
+    line: UInt = #line,
     _ condition: @MainActor () -> Bool
   ) async {
     let deadline = ContinuousClock.now + .seconds(seconds)
 
     while !condition() {
       guard ContinuousClock.now < deadline else {
-        XCTFail("timed out waiting until \(message)", file: file, line: line)
+        XCTFail("timed out waiting until \(message())", file: file, line: line)
         return
       }
 

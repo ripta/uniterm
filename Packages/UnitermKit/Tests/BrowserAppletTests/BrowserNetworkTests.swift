@@ -464,6 +464,33 @@ final class BrowserNetworkTests: XCTestCase {
     XCTAssertEqual(fourth?.code, .busy, "three bodies and a fourth in flight pass the budget")
   }
 
+  /// Catches a body transfer that leaves no trace. A body that never finishes in a loaded run is
+  /// told apart by whether its transfer still runs or ended, so a finished one must show how it
+  /// ended and that nothing runs. It cannot show that a stall is placed correctly.
+  func testAFinishedBodyTransferLeavesItsOutcomeAndNothingRunning() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let driver = controller(harness)
+    let (tab, owned) = try await opened(driver, "/trace")
+
+    try await watch(driver, tab)
+
+    let reference = try await load(driver, tab, owned, "/part0.bin")
+    let started = try handle(
+      driver.send("get-response-body", ["request": .string(reference)], on: tab), driver)
+
+    _ = try await driver.outcome(of: started, on: tab)
+
+    let traced = try XCTUnwrap(harness.applet.tabs.first { !$0.bodyTransferTrace.isEmpty })
+
+    XCTAssertNil(traced.bodyTransferStarted)
+    XCTAssertEqual(traced.bodyTransferTrace.count, 1)
+    XCTAssertTrue(
+      traced.bodyTransferTrace[0].hasSuffix(", \(Self.part.count) bytes"),
+      "\(traced.bodyTransferTrace)")
+  }
+
   /// Catches a request that straddles a commit and gets two references. A same-site navigation
   /// sends the document's request and response before the commit and its end after it. All three
   /// carry the reference the request began with, so a controller can correlate them.

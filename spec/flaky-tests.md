@@ -366,6 +366,39 @@ fixed ones.
   the bridge, and fixed by "Hold a pause that lands before the bridge, and keep the hidden inspector's window down". The
   `worker pauses` failures have another cause, not found. Unresolved.
 
+### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
+
+- Seen: 2026-12-05, once, in a local full `make test-package` run during the review fixes for remembered driver
+  approvals, which do not touch the browser network code. The test ran 38.7 s. It passed alone in 1.8 s with the other
+  13 tests of its class, and in the next full run. Not a CI sighting.
+- Evidence: 3 failures. "timed out waiting until the handle h1 finishes" and the same for h3, which are the 15 s waits
+  of `ControllerDriver.outcome`. The third was a missing `.busy` refusal. The run kept no more than that.
+- Not the keyboard budget: "run budget" in the name is `ResultLimits.bytesPerRun`, the result store's byte budget. The
+  program keyboard budget is not reached by this test. The failure also came before that change.
+- Reading of the failure, not confirmed: a body transfer that stays pending past 15 s on two of four tabs, while the
+  other two finish, ends with its reservation released only when the transfer fails. The host's own wait per message is
+  15 s too (`InspectorConnection.Timeouts.body`). A transfer that fails releases its reservation, so the later fourth
+  request finds room and the `.busy` is missing. This fits a transfer that stalled between the frontend's open or
+  chunk message and the host. It does not say where the message went.
+- Checked: `make test-package-select PACKAGE_TESTS=BrowserAppletTests` passed this test, and `BrowserNetworkTests`
+  alone passed it in 5 of 5 runs. No failure reproduced, so the cause is unknown. No pinning of cores was tried.
+- Tracing added: each tab keeps when its running body transfer began (`BrowserTab.bodyTransferStarted`) and the
+  latest 16 transfers' outcomes with their milliseconds (`bodyTransferTrace`). `ControllerDriver.outcome` prints both
+  for every tab in the message of a handle that does not finish within its wait. The harness's `eventually` now builds
+  its message when the wait fails, so the note is read at the stall and not before it began. A finished transfer's
+  trace is pinned by `testAFinishedBodyTransferLeavesItsOutcomeAndNothingRunning`.
+- Not added: stage tracing inside the inspector's transfer (open, each chunk). It would name the stalled message, but
+  it edits the BrowserInspector module, which moves the adapter digest and needs `make test-webkit-smoke` to rewrite
+  the compatibility record. That smoke run on 2026-12-05 recorded `browser/debugger` as fail ("a resume runs the page
+  again"), where the committed record says pass. The record was not changed. Add the inspector stages if the applet
+  trace shows a transfer still running at the stall.
+- What the next sighting will show: in the failure text of "timed out waiting until the handle hN finishes". A tab
+  that reports "transfer running for N s" means the transfer never ended, so the stall is in the inspector's transport
+  or the page. A transfer that ended with "failed: timedOut" took about 15 s. That is the host's own per-message wait,
+  so a message from the frontend never arrived. A transfer that ended with bytes, yet a handle still pending, points at
+  the result store. No tab with a watch means the watch ended first.
+- Status: unresolved. Moves to Fixed only with a cause and its fix.
+
 ### `BrowserInspectorTests.InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure`
 
 - Seen: 2026-12-05, twice, in local full `make test-package` runs during the `/work-queue` run that built remembered

@@ -329,6 +329,9 @@ extension BrowserTab {
     finish: @escaping @MainActor (Result<NetworkBody, NetworkBodyError>) -> Void
   ) {
     let epoch = networkEpoch
+    let started = ContinuousClock.now
+
+    bodyTransferStarted = started
 
     bodyTransfer = Task { @MainActor [weak self] in
       let outcome: Result<NetworkBody, NetworkBodyError>
@@ -341,7 +344,27 @@ extension BrowserTab {
         outcome = .failure(.bridgeEnded)
       }
 
-      if let self, epoch == networkEpoch { bodyTransfer = nil }
+      if let self {
+        let elapsed = started.duration(to: .now).components
+        let milliseconds =
+          Int(elapsed.seconds) * 1000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+
+        switch outcome {
+        case .success(let body):
+          bodyTransferTrace.append(
+            "\(target.request) took \(milliseconds) ms, \(body.data.count) bytes")
+
+        case .failure(let failure):
+          bodyTransferTrace.append("\(target.request) took \(milliseconds) ms, failed: \(failure)")
+        }
+
+        if bodyTransferTrace.count > 16 { bodyTransferTrace.removeFirst() }
+
+        if epoch == networkEpoch {
+          bodyTransfer = nil
+          bodyTransferStarted = nil
+        }
+      }
 
       finish(outcome)
     }
