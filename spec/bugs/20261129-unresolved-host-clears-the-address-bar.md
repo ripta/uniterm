@@ -1,6 +1,7 @@
 # A typed address whose host does not resolve disappears from the address bar
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 
 **Estimate:** small to medium; four non-trivial design decisions (what the bar holds, whether it is marked, where the failed address lives, when it clears). See "Fix".
 
@@ -88,3 +89,9 @@ The user chose:
   `address(of:)` reads it. Reload's behavior for a warning-only failure does not change.
 - The failed address belongs to its tab. A tab switch keeps it, Escape while editing returns to it, and the tab's next
   load replaces it.
+
+## Fix
+
+"Keep a failed load's address in the address bar". Every provisional failure that names its failing URL now records it in `failedLoad`, and `address(of:)` reads it first. The bar shows what the browser tried, as plain text. Reload still retries only while an error page shows. The tab's next load clears it, including Back and Forward. A tab switch keeps it, and Escape returns to it. `BrowserAddressTests` repeats the three repro rows and the tab, Escape, Back, and next-load cases. The repro rows failed before the fix.
+
+A failure that builds an error page now shows the failing URL in the bar too. Before, the bar showed the old page's address or nothing.
