@@ -1738,7 +1738,7 @@ Starts after UTERM-004 M6.
   app is refused and never asks. A scheme no app handles is refused by the window with one warning, and the pane marks a typed address
   invalid. The browser also gains an entry point that opens a link as a new tab, and a Cmd-click that WebKit delivers as
   a navigation opens a tab in the same pane.
-- 2026-11-29: Download Linked File is the browser's own. The user chose it over a private WebKit selector. WebKit's item
+- 2026-11-29: Changed by the user: Download Linked File is the browser's own, not a private WebKit selector. WebKit's item
   starts a download that no navigation hook sees, so it saved nothing. The browser now reads the link under the click
   with a script in a client world, and starts the download through `WKWebView.startDownload(using:)`. The choice is the
   user's own act, so the free limit for a page's downloads does not apply. A link in a frame of another origin is not

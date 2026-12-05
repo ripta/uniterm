@@ -61,9 +61,9 @@ user granted a pane, and a REPL, are bound too, but keep keys of their own, per 
 
 - A connection the user granted a pane, and a REPL, keep a key of their own and their own labels, "<program>, granted
   Pane N" and "REPL in Pane N". A granted program never posts as the pane's shell.
-- A connection with no binding posts only once the user has approved it as an external program. It then posts as a
-  source of its own, labeled as its form requester labels it, such as `<controller ID> (direct client)`. The
-  "granted Pane N" label has no caller until a grant path exists. Amended 2026-11-29; see Decision Log.
+- A connection with no binding cannot post at all today, since every call needs one. A run the user grants a pane
+  posts as that grant.
+  Changed by the user on 2026-11-29; see Decision Log.
 - Two terminal tabs in one pane are two sources.
 - A source and its budget outlive the connections that post as it. Their state is bounded in memory.
 - Panes, applets, and uniterm keep the keys they have today.
@@ -74,7 +74,7 @@ Rationale: a limit keyed by connection or by run never fires against the main ca
 session is the unit the user sees: one shell in one tab. Amended 2026-11-27; see Decision
 Log.
 
-**Decided by:** user, 2026-11-29
+**Decided by:** user, 2026-11-27
 
 ### Take a script's label from the transport
 
@@ -308,9 +308,9 @@ Decision: a patch beside those in `ThirdParty/ghostty-patches` removes the app-w
 shares its state. The per-source budget bounds each pane, and the bar's own repeat coalescing takes the place of the
 repeat drop. The same patch bounds each terminal's notifications on its own IO thread, before they enter libghostty's
 shared app mailbox. Past that bound, a terminal's notifications are dropped and counted, per terminal. The patch sends
-the count to uniterm in a count-only message once the bound eases. As the terminal closes, uniterm takes the count with
-a call into libghostty, before the surface leaves the app's list and before uniterm clears its handler. So every drop
-is recorded. Amended 2026-11-29; see Decision Log. Every notification that reaches the bar's queue keeps its history record.
+the count to uniterm in a count-only message once the bound eases, and when the terminal closes, so every drop is
+recorded. Every notification that reaches the bar's queue keeps its history record.
+Changed by the user on 2026-11-29; see Decision Log.
 
 - libghostty's app mailbox holds 64 messages for every terminal, and a full mailbox blocks a terminal's IO thread
   (`src/App.zig:589`, `src/termio/stream_handler.zig:138-149`). It drains in the tick uniterm runs on the main thread
@@ -325,7 +325,7 @@ terminal's own notifications with no record. Keeping it as it is leaves hidden s
 in uniterm's callback would leave libghostty's main-thread work per notification unbounded, and the shared mailbox
 would still let one terminal's flood stall the others. Amended 2026-11-27; see Decision Log.
 
-**Decided by:** user, 2026-11-29
+**Decided by:** user, 2026-11-27
 
 ### Keep a pane line from reading as plain uniterm
 
@@ -842,8 +842,8 @@ Left to the user, or open:
   live terminal's close-time drop count, so the M1 check about a quit holds as written. Forgetting a script source at
   the limit of 256 now ends its queue state, where M2 had left its budget to run out. A pane close or a source end that
   only records a held-back row now tells observers, so an open history shows the row.
-- 2026-11-29: The user accepted both Pending overrides, and their lines are removed. In "Key a script's posts by its
-  terminal session", the bullet said "A connection with no binding cannot post at all today, since every call needs
+- 2026-11-29: Pending override answered by the user. Changed by the user: the user accepted both Pending overrides,
+  and their lines are removed. In "Key a script's posts by its terminal session", the bullet said "A connection with no binding cannot post at all today, since every call needs
   one. A run the user grants a pane posts as that grant." That was true when the user wrote it. UTERM-069 changed it
   the next day: an approved external program acts with no binding, and Grant Access was removed. The bullet now says
   what UTERM-069 built. In "Replace libghostty's notification limit with uniterm's budget", the patch was to send the

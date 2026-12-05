@@ -374,6 +374,7 @@ cannot keep a file aside, silently discards an archive that fails to decode, and
 restore nothing after Cmd-Q. Saving on quit only loses the layout on a crash or force quit, the moment users most want
 it back. A property list is as correct, but harder to read and diff. Scrollback is a scope addition. It would write
 terminal output, which often holds secrets, to disk. Replaying it would also open an escape-sequence injection path.
+Changed by the user on 2026-11-26; see Decision Log.
 
 ### Guarding a close that would kill running processes
 
@@ -1333,7 +1334,7 @@ Added 2026-11-01 by amendment. It can run before or after the user records M9.
   for warnings, coalesced presentation of repeats, and a history of two bounded pools with a pane filter. M10 said the
   terminal holds back notifications until reattach. UTERM-017 keeps that, and also records each held alert in the
   history when it occurs, so a close before reattach loses nothing. The queue changes ship in UTERM-017 M2 and M3.
-- 2026-11-26: Reversed in part, by the user's choice and without a proposal. "What layout persistence restores, and
+- 2026-11-26: Changed by the user, in part and without a proposal. "What layout persistence restores, and
   in what format" left scrollback out, since it would write terminal output to disk and replaying it could inject
   escape sequences. Each shell tab now saves its scrollback as plain text at quit, in a file private to the user. The
   next launch reads the file, deletes it, and shows the text above the tab's first prompt. Control characters are

@@ -1,6 +1,7 @@
 # A long entry may push the Controllers window's Revoke button off the screen
 
-**Status:** open
+**Status:** fixed 2026-12-04
+**Fixed:** 2026-12-04
 **Estimate:** small; no open design decisions. The fix is the one the Pending Requests panel already has.
 
 ## Observed
@@ -50,3 +51,19 @@ No existing test covers it. `ControllersWindowTests.swift` has no frame or scrol
   `ControllersWindowTests.swift`.
 - The fix would touch `Packages/UnitermKit/Sources/WindowKit/ControllersWindowController.swift` and
   `Packages/UnitermKit/Tests/WindowKitTests/ControllersWindowTests.swift`.
+
+## Triage 2026-12-04
+
+Re-read the code. `ControllersWindowController.swift` still adds `detail` straight to the content view with only a 80 point minimum height (line 145). No scroll view wraps it. The file has no commit since the 2026-12-03 triage. The estimate and fix above stand.
+
+## Fix 2026-12-04
+
+The detail label is now the document view of a scroll view with a preferred height of 120 at `.defaultHigh` and a
+minimum of 80. The list keeps its height and the label scrolls. `showWindow` keeps the window inside the screen's
+visible frame. The clamp moved from the Pending Requests panel into `VisibleFrameFit`, which both windows call. Pending
+Requests behaves as before.
+
+Files: `ControllersWindowController.swift`, `PendingRequestsWindowController.swift`, `VisibleFrameFit.swift`. The
+regression test is `ControllersWindowTests/testALongDetailScrollsAndKeepsRevokeInsideTheWindow`. On the unfixed code it
+failed with the list squeezed to 28 points and no scroll view around the detail. The window frame and Revoke stayed in
+bounds there, since the list gave way first.

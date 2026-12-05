@@ -2,7 +2,7 @@
 
 **Status:** open
 **Found:** 2026-11-29, during the user's check for UTERM-070 M5
-**Estimate:** small to medium; one design call, below. Reproduced on the pinned macOS SDK.
+**Estimate:** small to medium; one non-trivial design call, below. Reproduced on the pinned macOS SDK.
 
 ## Observed
 
@@ -37,6 +37,29 @@ This needs a design call. Options:
 - Decode the full image only when the thumbnail comes back all zero. It costs nothing for most images, but a real
   all-black image pays for a second decode.
 - Accept it. A damaged image shows black, and the user can see it is wrong.
+
+### Triage notes, 2026-12-04
+
+The code is unchanged since the report. `PixelRenderer.render` still accepts any non-nil thumbnail
+(`Packages/UnitermKit/Sources/ImageDecoding/PixelRenderer.swift`, the non-HDR branch).
+
+A second probe used a PNG with a valid `IHDR` and 500 random bytes as `IDAT`. The thumbnail was 400×300 with a pixel
+sum of 0, and the status was complete. `CGImageSourceCreateImageAtIndex` did not return nil here. It returned a lazy
+image. Drawing that image into a bitmap also gave a pixel sum of 0, and the status stayed complete.
+
+So the first two options above do not catch every damaged file. ImageIO only reports damage in some cases. For other
+files the full decode succeeds and draws black. The fix has one more choice. It must also say what counts as damaged
+when ImageIO reports nothing.
+
+Decisions that are not trivial:
+
+- Detection. Check that the full decode is nil (catches only what ImageIO reports), or also treat an all-zero draw as
+  damage (a real fully transparent or all-black image would then warn), or accept the black image.
+- Cost. A full decode of every image, or only when the thumbnail is all zero.
+- Wording. The warning text for a file that decodes but has no pixel data.
+
+Existing tests (`PixelRendererTests.swift:335` and the `damagedPNG` fixtures) use truncated or headerless PNGs, which
+ImageIO rejects outright. A regression test needs a PNG with a valid `IHDR` and a garbage `IDAT`.
 
 Repro files are the user's check folder, `.build/m5-check/black-not-an-error.png` and `good.png`, made by a script
 that writes a valid PNG and replaces its `IDAT` with garbage.

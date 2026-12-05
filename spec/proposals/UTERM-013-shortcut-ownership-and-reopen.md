@@ -73,9 +73,10 @@ Superseded in part by UTERM-016; see Decision Log.
 - The command is uniterm's `uniterm.reopen-closed`. Its item is in File, beside Close, under the fixed title "Reopen
   Closed Tab or Pane". The title does not change with what the next reopen would be, so an App Shortcuts remap keeps
   matching it.
-- Edit > Undo is titled "Undo" and Edit > Redo is titled "Redo", always. A field's own undo title, such as "Undo
-  Typing", never replaces them. Undo is off unless a text field is being edited. The key route consumes Cmd-Z while
+- Edit > Undo is titled "Undo", or the edit's own undo title while a text field is being edited. It is off unless a text
+  field is being edited. The key route consumes Cmd-Z while
   the item is off, as it does for any reserved key.
+  Changed by the user on 2026-11-29; see Decision Log.
 - With nothing to reopen, the item is off and the key is consumed. A direct request, such as from a test, posts "There
   is no closed tab or pane to reopen."
 
@@ -604,7 +605,8 @@ pane's usual start error.
   the rest. The status bar shows the newest message, so a second warning in one pass hid the first. Drops announced
   earlier in the session stay silent. The user chose this in a hands-on review. UTERM-005 M3 As built records the reason.
 
-- 2026-11-29: Edit > Undo and Redo keep fixed titles. The user chose this over routing a remap separately. It reverses
+- 2026-11-29: Changed by the user: Edit > Undo and Redo keep fixed titles, "Undo" and "Redo", and a field's own
+  undo title never replaces them. The user chose this over routing a remap separately. It reverses
   the 2026-11-02 amendment above, which let the field's own undo title replace "Undo". App Shortcuts match a menu item
   by its title. A retitled item stopped a user's remap of Undo or Redo from matching once the Edit menu had been shown,
   against "A user's remap always wins". The menu no longer says what the undo will do.

@@ -282,6 +282,26 @@ fixed ones.
   checks the run's end does not restore the grant. It passed in 0.221 s locally, and its class passed 37 of 37.
 - Status: fixed, awaiting clean CI runs.
 
+### `TerminalSessionIntegrationTests.testEachMemberOfTheSessionsTreeTakesTheSignalPathTheTeardownExpects`
+
+- Seen: 2026-12-04, once, in CI `package` attempt 1 of #162, run 47302464553. #162 adds the inspector bridge and does
+  not touch the terminal.
+- Evidence: `TerminalSessionIntegrationTests.swift:965`, "no sleep under the shell": the tree held 2 members, not more
+  than 2. The test waits until the session reports that it runs something, then records the process tree under
+  `login`. The session reported it before `sleep` showed up in the tree.
+- Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
+- Suspected cause: not traced. The busy signal may come from the shell's fork, before the child is listed under it.
+- Status: unresolved.
+
+### `DataAsideLoadTests.testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading`
+
+- Seen: 2026-12-04, once, in CI `package` attempt 1 of #162, run 47302464553, in the same run as the terminal entry
+  above. #162 does not touch the data viewer.
+- Evidence: `DataAsideLoadTests.swift:678`, the session still loading read "idle", not "loading", after the bad send
+  failed and before the test released its gate.
+- Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
+- Status: unresolved.
+
 ### `BrowserInspectorTests.DebuggerTests`, two tests
 
 - Seen: 2026-12-01, once each, in local full `make test-package` runs during the `/work-queue` run that built
@@ -328,6 +348,9 @@ fixed ones.
   `Hello, wörld! 1+`, 16 of the 20 characters, so the last four keys never reached the page in time. The test took
   19.3 s.
 - Checked: it passed 3 of 3 alone locally on the same head, and it passed on the rerun of the failed jobs.
+- Seen again: 2026-12-04, in CI `package` attempt 1 of #167, run 47366038227, which changes only a window kit test.
+  `BrowserInputTests.swift:243` timed out the same way after 19.4 s. The log does not show what the field held. It
+  ran right after `testNamedKeysAndModifiersReachTheField`, which passed.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
@@ -351,6 +374,16 @@ fixed ones.
   writes the new cookie only after the app has exited, a real user who quits right after signing in loses the login.
   That would make this a product bug, not a test flake. See
   `spec/bugs/20261201-login-cookie-lost-on-quick-quit.md`.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #162, run 47302464553, at line 251 with the same message. It
+  ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #162 adds the
+  inspector bridge and does not change the browser's store or the app's quit. The test passed on #162's three earlier
+  heads, the last of which differed only by a UI test fix for the image viewer.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #166, run 47335928681, at line 251 with the same message. It
+  ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #166 changes only a
+  script host test and this file.
+- Seen again: 2026-12-04, in CI `app (0)` attempt 1 of #167, run 47366038227, at line 251 with the same message. It
+  ran second in shard 0 again, after `testARealClickOnALinkToAnotherAppAsksAndCancelOpensNothing`. #167 changes only
+  a window kit test and this file.
 - Fix: "Write the browser's cookies to disk before a quit". A confirmed quit waits up to 2 seconds for WebKit to write
   the browser's cookie store. A package probe found no cookie file on disk before the write.
 - Status: fixed, awaiting clean CI runs.
