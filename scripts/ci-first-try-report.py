@@ -344,8 +344,16 @@ def main():
         for pull in github.json(f"commits/{sha}/pulls", f"pulls-of-{sha}.json"):
             pulls[pull["number"]] = None
     for number in pulls:
-        files = github.json(f"pulls/{number}/files?per_page=100", f"files-of-{number}-{args.until}.json")
-        pulls[number] = [file["filename"] for file in files]
+        pulls[number] = []
+        page = 1
+        while True:
+            files = github.json(
+                f"pulls/{number}/files?per_page=100&page={page}", f"files-of-{number}-{args.until}-{page}.json"
+            )
+            pulls[number] += [file["filename"] for file in files]
+            if len(files) < 100:
+                break
+            page += 1
 
     selected = {}
     build_wide = 0
