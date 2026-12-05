@@ -1091,7 +1091,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, in CI `app (1)` attempt 2 of #155, which changes no UI or message history code. It ran past
   XCTest's 2-minute allowance and was ended as hung, after the loss strip had shown. Each element query took about
   5 s on that runner, from 82 s into the test onward. The other 42 tests in the shard passed after the restart.
-- Status: unresolved.
+- Seen again: 2026-12-04, in CI `app (1)` attempt 1 of #174, run 47420097000, which lands UTERM-030's slides and no
+  message history code. It again ran past the 2-minute allowance after the loss strip showed, with element queries
+  taking about 5 s each from 85 s into the test.
+- Checked: 2026-12-05, locally, on an idle machine. One existence query took 0.04 s before the 450-post flood and 1.1 to
+  1.4 s after it, in both appearances. So the flood's rows alone make each query about 30 times slower. A runner about
+  4 times slower than this machine reaches CI's 5 s.
+- Status: unresolved. The cost follows the rows XCUITest walks, not a stall. "Time the history's queries around the
+  loss strip's flood" prints both timings on every run, so CI's log now gives the runner's figures too. A fix makes the
+  flood cheaper to query, such as fewer rows in view, or proves the 5 s is something else. That is a design call on the
+  test, not made here.
 
 ### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
 

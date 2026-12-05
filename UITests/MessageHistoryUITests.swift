@@ -315,6 +315,14 @@ final class MessageHistoryUITests: UnitermUITestCase {
     try checkLossStrip(appearance: "dark")
   }
 
+  /// How long one existence query of `element` takes, in seconds, to two decimals.
+  private func timeQuery(_ element: XCUIElement) -> String {
+    let started = Date()
+    _ = element.exists
+
+    return String(format: "%.2f", Date().timeIntervalSince(started))
+  }
+
   private func checkLossStrip(appearance: String) throws {
     executionTimeAllowance = 120
 
@@ -336,11 +344,18 @@ final class MessageHistoryUITests: UnitermUITestCase {
     XCTAssertLessThan(before.count, 8, "too many rows to count in view: \(before)")
     XCTAssertFalse(loss.exists, "a loss strip shows before anything was dropped")
 
+    // CI has seen each element query take about 5 s once the flood is in, which runs the test past
+    // its allowance. Timing the same query before and after the flood says whether the flood's
+    // rows are what slows it.
+    let queryBeforeFlood = timeQuery(loss)
+
     toggleHistory(in: app)
     clickTerminal(2, in: window)
     try post(.info, count: 450, in: app)
     openHistory(in: app)
     _ = loss.appears(timeout: 5)
+    print(
+      "message-history query: \(queryBeforeFlood) s before the flood, \(timeQuery(loss)) s after")
     settleForScreenshot()
     keepForReview(window, check: Self.lossCheck, name: "\(appearance)-info-flood")
 
