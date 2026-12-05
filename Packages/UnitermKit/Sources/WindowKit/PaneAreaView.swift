@@ -455,11 +455,9 @@ final class PaneAreaView: NSView {
   private func followResponder() {
     defer { onResponderUpdate?() }
 
-    guard window?.isKeyWindow == true,
-      let responder = window?.firstResponder as? NSView
-    else { return }
+    guard window?.isKeyWindow == true else { return }
 
-    for (id, view) in paneViews where !view.isHidden && responder.isDescendant(of: view) {
+    for (id, view) in paneViews where !view.isHidden && view.holdsKeyboard {
       if id != focusedPane {
         let state = FocusTrace.describe(window: window)
 

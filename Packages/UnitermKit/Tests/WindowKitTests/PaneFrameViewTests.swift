@@ -46,6 +46,123 @@ final class PaneFrameViewTests: XCTestCase {
     XCTAssertTrue(mark.isShown, "a live controller acting from the pane left it unbadged")
   }
 
+  // MARK: A press nothing inside the pane handles
+
+  private final class ResponderView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+  }
+
+  private struct FocusBed {
+    let window: NSWindow
+    let container: NSView
+    let frame: PaneFrameView
+    let applet: any Applet
+  }
+
+  private func makeFocusBed(applet: any Applet = FakeApplet()) -> FocusBed {
+    let frame = PaneFrameView(
+      paneID: NodeID(rawValue: 1), applet: applet,
+      frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+    let container = FlippedContainer(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
+    let window = NSWindow(
+      contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+
+    window.contentView = container
+    container.addSubview(frame)
+
+    return FocusBed(window: window, container: container, frame: frame, applet: applet)
+  }
+
+  /// Catches a press in the pane's gutter, which hit-tests to the frame itself, that leaves the
+  /// keyboard in another pane. The frame takes the press and focuses its applet.
+  func testAPressTheFrameTakesFocusesItsApplet() throws {
+    let bed = makeFocusBed()
+    let elsewhere = ResponderView(frame: NSRect(x: 400, y: 0, width: 100, height: 100))
+
+    bed.container.addSubview(elsewhere)
+    bed.window.makeFirstResponder(elsewhere)
+
+    bed.frame.mouseDown(with: try event(.leftMouseDown))
+
+    XCTAssertEqual((bed.applet as! FakeApplet).focusCount, 1)
+  }
+
+  /// Catches a press that moves the keyboard when it is already inside the pane. A text field
+  /// the user is typing in keeps its field editor, and the applet is not told to take focus.
+  func testAPressWhileTheKeyboardIsInsideThePaneChangesNothing() throws {
+    let bed = makeFocusBed()
+    let field = NSTextField(frame: NSRect(x: 10, y: 10, width: 100, height: 22))
+
+    bed.applet.view.addSubview(field)
+    bed.window.makeFirstResponder(field)
+
+    let before = bed.window.firstResponder
+
+    XCTAssertTrue(before is NSView && (before as? NSView)?.isDescendant(of: bed.frame) == true)
+
+    bed.frame.mouseDown(with: try event(.leftMouseDown))
+
+    XCTAssertEqual((bed.applet as! FakeApplet).focusCount, 0)
+    XCTAssertTrue(bed.window.firstResponder === before)
+  }
+
+  /// Catches a Control-click that focuses the pane. It is a menu request, as on a marker.
+  func testAControlClickDoesNotFocusThePane() throws {
+    let bed = makeFocusBed()
+
+    bed.frame.mouseDown(with: try event(.leftMouseDown, flags: .control))
+    bed.frame.rightMouseDown(with: try event(.rightMouseDown))
+
+    XCTAssertEqual((bed.applet as! FakeApplet).focusCount, 0)
+  }
+
+  /// Catches a guard that reads the focus mark. The mark stays on a pane while the message history
+  /// panel holds the keyboard, and a press on that pane must still take the keyboard back.
+  func testAPressOnTheMarkedPaneTakesTheKeyboardBackFromAPanelOutsideIt() throws {
+    let bed = makeFocusBed()
+    let panel = ResponderView(frame: NSRect(x: 400, y: 0, width: 100, height: 100))
+
+    bed.container.addSubview(panel)
+    bed.frame.isFocused = true
+    bed.window.makeFirstResponder(panel)
+
+    bed.frame.mouseDown(with: try event(.leftMouseDown))
+
+    XCTAssertEqual((bed.applet as! FakeApplet).focusCount, 1)
+  }
+
+  /// Catches a placeholder whose non-selectable labels swallow a press. The heading and the detail
+  /// pass it up the responder chain, so a click on them focuses the pane like a click on the gutter.
+  func testAPressOnAPlaceholderLabelReachesTheFrame() throws {
+    let applet = PlaceholderApplet(
+      keeping: AppletDescription(type: "future", version: 1, payload: .null),
+      reason: "It was saved by a newer version.")
+    let bed = makeFocusBed(applet: applet)
+    let elsewhere = ResponderView(frame: NSRect(x: 400, y: 0, width: 100, height: 100))
+
+    bed.container.addSubview(elsewhere)
+    bed.frame.layoutSubtreeIfNeeded()
+
+    let labels = textFields(in: applet.view).filter { !$0.isSelectable }
+
+    XCTAssertEqual(labels.count, 2, "the heading and the detail are the non-selectable labels")
+
+    for label in labels {
+      bed.window.makeFirstResponder(elsewhere)
+      label.mouseDown(with: try event(.leftMouseDown))
+
+      XCTAssertTrue(bed.window.firstResponder === applet.view, "\(label.stringValue)")
+    }
+  }
+
+  private func textFields(in view: NSView) -> [NSTextField] {
+    view.subviews.flatMap { sub -> [NSTextField] in
+      let own = (sub as? NSTextField).map { [$0] } ?? []
+
+      return own + textFields(in: sub)
+    }
+  }
+
   // MARK: Pane-level marker menu
 
   @MainActor
