@@ -50,6 +50,19 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
 
+## Flaky Tests
+
+Every CI rerun costs a macOS runner for a whole shard, about 18 minutes, plus the wait for a free runner. Fixing a flake
+pays for itself, so this project goes further than logging it.
+
+- A flake seen in CI is fixed now, not only logged in `spec/flaky-tests.md`. This holds for a test that is likely to be
+  flaky too, such as one that waits on timing or on another window, even before CI catches it.
+- When the cause is known, fix it in the same session. Land the fix as its own PR when the current work cannot carry
+  it.
+- When the cause is unknown, add the tracing or logging that would name it at the next sighting, and land that. The
+  entry in `spec/flaky-tests.md` says what the new evidence will show and where to read it.
+- The fix follows the rules in `spec/flaky-tests.md`: never a retry, a longer wait, or a weaker assertion.
+
 ## External Versions
 
 - Every external version stays at 0 until uniterm's maintainers declare it version 1. An external version is one that a
