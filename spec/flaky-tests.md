@@ -62,6 +62,43 @@ fixed ones.
 
 ## Potential
 
+### `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 1 of #182, run 47480789131. #182 changes only a UI test helper,
+  which no package test reaches.
+- Evidence: `BrowserInputTests.swift:616`, the download hold counted 1 start where 0 was expected. So one of the five
+  synthesized clicks on the `download` link was taken as the page's own. The test took 7.0 s on CI. Locally it takes
+  0.2 s.
+- Checked: a link decision counts as the user's only when it finds a mouse-up noted at most `LinkGesture.bound`, 1 s,
+  before it. The tab notes the mouse-up before WebKit sees the event. The decision comes back from the web content
+  process, so a loaded runner can make it late. The test runs on the wall clock. The test page has no other link a
+  decision could spend the note on. Its class of 16 tests passed once locally after the tracing change.
+- Lead, unproven: a late decision on a loaded runner. Another link decision spending the click's note would fail the
+  same way.
+- Tracing: "Name what each link decision found of a mouse-up". The tab keeps its last eight link decisions, each with
+  the file it named and its verdict: `noNote`, `onTime(age)`, or `late(age)`. The assertion prints them. A `late`
+  verdict on `file.txt` confirms the lead, and its age says how late. A `noNote` verdict points at a note another
+  decision spent, and the decisions before it name that one.
+- If the lead holds, a real user on a loaded machine meets it too. Their click is counted as the page's, and enough of
+  them bring the question. The fix is then a design call on the gate's bound, not a test change.
+- Status: unresolved.
+
+### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
+  no package test runs.
+- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
+  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
+  8.4 s. Locally it takes 1.7 s.
+- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
+  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
+  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
+  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
+- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
+  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
+  "releasing request N threw ...", or the bridge's own answer to `dispose`.
+- Status: unresolved.
+
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
@@ -152,6 +189,9 @@ fixed ones.
 - Evidence: `browser/debugger fail: a resume runs the page again; a resume runs the page again`. The run wrote the
   debugger's result as `fail` into the compatibility record. Every other capability matched the earlier record.
 - Checked: the next run on the same tree passed, and its record matched the earlier one.
+- Seen again: 2026-12-05, once, in a local `make test-webkit-smoke` on macOS 25G342, after the change "Name why an
+  inspector cleanup failed", which touches no debugger code. Same message, twice. The next run on the same tree passed,
+  and only that run's record was committed.
 - Suspected cause: not traced.
 - Status: unresolved. The smoke tests run only by hand, so this entry has no CI count.
 

@@ -83,6 +83,10 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// How the latest session's cleanup ended, or nil while it runs or before any session ends.
   public private(set) var lastCleanup: InspectorCleanup?
 
+  /// Why the latest cleanup failed, in words, or nil when it did not. A test prints it beside a
+  /// failed cleanup, so a failure on CI names its cause.
+  private(set) var lastCleanupFailure: String?
+
   public private(set) var ingressStats = InspectorIngressStats()
   public let events: AsyncStream<InspectorEvent>
 
@@ -1187,8 +1191,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private func cleanUp(_ session: Session, reason: InspectorEnd) async {
     var outcome = InspectorCleanup.notNeeded
 
+    var failure: String?
+
     if reason != .frontendGone {
-      outcome = await confirmedRetirement(of: session) ? .confirmed : .failed
+      failure = await retirementFailure(of: session)
+      outcome = failure == nil ? .confirmed : .failed
     }
 
     quiesce(session, reason: reason)
@@ -1196,6 +1203,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     guard self.session === session else { return }
 
     lastCleanup = outcome
+    lastCleanupFailure = failure
 
     if outcome == .failed {
       state = .ended(.cleanupFailed)
@@ -1206,10 +1214,15 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     }
   }
 
-  private func confirmedRetirement(of session: Session) async -> Bool {
-    if session.controlUsed, !(await controlResetConfirmed(session)) { return false }
+  /// Retires the bridge, and returns nil when the bridge confirms it holds nothing. Otherwise it
+  /// returns what went wrong: the control reset, the time limit, a delivery that threw, or the
+  /// bridge's own answer.
+  private func retirementFailure(of session: Session) async -> String? {
+    if session.controlUsed, !(await controlResetConfirmed(session)) {
+      return "the control reset was not confirmed"
+    }
 
-    let finished = Finish<Bool>()
+    let finished = Finish<String?>()
     let clock = clock
     let limit = timeouts.cleanup
 
@@ -1219,18 +1232,26 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
       Task {
         try? await clock.sleep(for: limit)
 
-        finished.finish(false)
+        finished.finish("no answer within \(limit)")
       }
 
       Task {
         for requestId in session.abandoned {
-          _ = try? await session.client.deliver(["op": "release", "requestId": requestId])
+          do {
+            _ = try await session.client.deliver(["op": "release", "requestId": requestId])
+          } catch {
+            finished.finish("releasing request \(requestId) threw \(error)")
+          }
         }
 
-        let retired = try? await session.client.deliver(["op": "dispose"])
-        let clean = (retired?["ok"] as? Bool) == true && (retired?["pending"] as? Int) == 0
+        do {
+          let retired = try await session.client.deliver(["op": "dispose"])
+          let clean = (retired["ok"] as? Bool) == true && (retired["pending"] as? Int) == 0
 
-        finished.finish(clean)
+          finished.finish(clean ? nil : "the bridge answered dispose with \(retired)")
+        } catch {
+          finished.finish("dispose threw \(error)")
+        }
       }
     }
   }

@@ -53,7 +53,8 @@ final class InspectorHandoffTests: XCTestCase {
 
     await connection.end()
 
-    XCTAssertEqual(connection.lastCleanup, .confirmed)
+    XCTAssertEqual(
+      connection.lastCleanup, .confirmed, connection.lastCleanupFailure ?? "no failure recorded")
 
     let frontend = try await loadedFrontend(of: inspector)
     let bridge = try await frontend.evaluateJavaScript(
@@ -159,7 +160,8 @@ final class InspectorHandoffTests: XCTestCase {
     try inspector.show()
     await connection.end()
 
-    XCTAssertEqual(connection.lastCleanup, .confirmed)
+    XCTAssertEqual(
+      connection.lastCleanup, .confirmed, connection.lastCleanupFailure ?? "no failure recorded")
 
     _ = try await fixture.webView.evaluateJavaScript("console.warn('after'); 0")
 
@@ -317,7 +319,8 @@ final class InspectorHandoffTests: XCTestCase {
 
     await connection.end()
 
-    XCTAssertEqual(connection.lastCleanup, .confirmed)
+    XCTAssertEqual(
+      connection.lastCleanup, .confirmed, connection.lastCleanupFailure ?? "no failure recorded")
 
     let reading = try await storage(of: inspector)
 

@@ -571,8 +571,14 @@ class UnitermUITestCase: XCTestCase {
 
     let focused = app.descendants(matching: .any)
       .matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch
-    let label = focused.label.isEmpty ? "" : ", labeled '\(focused.label)',"
-    let holder = focused.exists ? "'\(focused.identifier)'\(label)" : "nothing"
+    var holder = "nothing"
+
+    // Reading a missing element's label fails the test, which would hide the failure this
+    // report explains. So the label is read only once the element is known to exist.
+    if focused.exists {
+      let label = focused.label.isEmpty ? "" : ", labeled '\(focused.label)',"
+      holder = "'\(focused.identifier)'\(label)"
+    }
 
     return "The app is \(Self.describe(app.state)). The frontmost app is \(front ?? "none"). "
       + "In the app, \(holder) has keyboard focus."

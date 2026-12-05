@@ -613,7 +613,9 @@ final class BrowserInputTests: XCTestCase {
     }
 
     XCTAssertEqual(owned.downloadHold.phase, .counting, "the user's click asks no question")
-    XCTAssertEqual(owned.downloadHold.started, 0, "no click counted as a page's own download")
+    XCTAssertEqual(
+      owned.downloadHold.started, 0,
+      "no click counted as a page's own download. Link decisions: \(owned.linkDecisions)")
   }
 
   /// Catches a click handler's pop-up that the browser blocks. A page may open a window in answer to
