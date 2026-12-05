@@ -189,6 +189,9 @@ fixed ones.
 - Evidence: `browser/debugger fail: a resume runs the page again; a resume runs the page again`. The run wrote the
   debugger's result as `fail` into the compatibility record. Every other capability matched the earlier record.
 - Checked: the next run on the same tree passed, and its record matched the earlier one.
+- Seen again: 2026-12-05, once, in a local `make test-webkit-smoke` on macOS 25G342, after the change "Name why an
+  inspector cleanup failed", which touches no debugger code. Same message, twice. The next run on the same tree passed,
+  and only that run's record was committed.
 - Suspected cause: not traced.
 - Status: unresolved. The smoke tests run only by hand, so this entry has no CI count.
 
