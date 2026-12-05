@@ -62,6 +62,20 @@ fixed ones.
 
 ## Potential
 
+### `ExecPaneUITests.testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG`
+
+- Seen: 2026-12-05, once, in CI `app (0)` of #188, run 47536122223, the test's first CI run. #188 adds the capture.
+- Evidence: `ExecPaneUITests.swift:598`, "a full-page image should be taller than the window: Optional(546)". The kept
+  history shows the capture answered on its first try, with no `no-content` retry, as a 493 by 546 PNG of 6090 bytes
+  at scale 1.
+- Cause found: the capture runs when the user allows it. The test allowed the page's navigation and then the capture
+  less than two seconds later, while `tall.html` still loaded. The tab then showed a blank document one viewport tall,
+  which counts as content, so the driver had no reason to retry. Locally the page loads first.
+- Fix: "Allow the driver's capture only once the tall page shows". The test waits for the page's text before it
+  allows the capture. A local run could not reproduce the race, since the fixture server cannot delay a page, so the
+  test pins the fix, not the bug.
+- Status: fixed in #188. It moves to Fixed once its clean CI runs count.
+
 ### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
 
 - Seen: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which

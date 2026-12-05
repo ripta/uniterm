@@ -483,8 +483,9 @@ final class ExecPaneUITests: UnitermUITestCase {
   /// the reported size, with the density the PNG's own pHYs chunk records equal to the reply's scale.
   ///
   /// The image must be taller than the window, which only a full-page capture gives. The driver
-  /// sends the capture again while the page has nothing to show yet. A clamped capture's scale is
-  /// proven by a package test, which clamps through a fixture.
+  /// sends the capture again while the page has nothing to show yet, and the test allows the
+  /// capture only once the page shows. A clamped capture's scale is proven by a package test,
+  /// which clamps through a fixture.
   ///
   /// Attaches `driver-capture-panel` and `driver-capture-history`.
   func testADriverCapturesTheFullPageOfABrowserTabItsLayoutOpenedAndReadsThePNG() throws {
@@ -553,6 +554,13 @@ final class ExecPaneUITests: UnitermUITestCase {
           "the panel did not say a capture reads whatever the pane shows")
         XCTAssertTrue(panel.buttons["pending-requests-allow-once"].exists)
         keepScreenshot(of: panel, named: "driver-capture-panel")
+
+        // The capture runs when it is allowed. Allowed while the page still loads, it takes the
+        // blank document the tab shows, one viewport tall, as CI saw. The page's text shows once
+        // the tall page has laid out.
+        XCTAssertTrue(
+          window.webViews.firstMatch.staticTexts["tall"].appears(timeout: 30),
+          "the tall page never showed")
       }
 
       act("click Allow for This Run", app) {
