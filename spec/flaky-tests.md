@@ -501,7 +501,9 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   passed in `make ci-package` locally on that tree, in CI on PRs #72 and #73, and in the rerun of the failed job.
 - Suspected cause: 13 is SIGPIPE's number. The script or its `/usr/bin/true` child may write to a pipe that already
   closed. Not confirmed.
-- Status: unresolved.
+- Status: unresolved. "Name the script run's exit or signal when a granted run fails" makes the next failure read
+  "ended by signal 13" for SIGPIPE, or "exited with status 13" for a status the run itself chose. The script command
+  defines no status 13, so the second would come from something it passes through.
 
 ### `TerminalSessionIntegrationTests.testShellSeesTheNewSize`
 

@@ -174,7 +174,8 @@ final class ScriptRunCommandTests: XCTestCase {
     let ranProcess = try await ScriptFixtures.run(
       socket: host.instanceAddress, script: subprocess, allow: ["subprocess"])
 
-    XCTAssertEqual(ranProcess.status, 0, ranProcess.standardError)
+    // A status alone cannot tell an exit from a signal: CI once saw 13, which is also SIGPIPE.
+    XCTAssertEqual(ranProcess.exit, .exited(0), ranProcess.standardError)
     XCTAssertEqual(ranProcess.standardError, "")
 
     let blockedNet = try await ScriptFixtures.run(socket: host.instanceAddress, script: net)
@@ -185,7 +186,7 @@ final class ScriptRunCommandTests: XCTestCase {
     let reachedNet = try await ScriptFixtures.run(
       socket: host.instanceAddress, script: net, allow: ["net"])
 
-    XCTAssertEqual(reachedNet.status, 0, reachedNet.standardError)
+    XCTAssertEqual(reachedNet.exit, .exited(0), reachedNet.standardError)
     XCTAssertEqual(reachedNet.standardOutput, "listening true\n")
   }
 
