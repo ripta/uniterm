@@ -303,6 +303,10 @@ final class ScriptHostAPITests: XCTestCase {
     }
 
     XCTAssertEqual(sent.count, 11)
+    XCTAssertEqual(
+      windows.inputFolders.count, 11, "every command is asked for the run's input folder")
+    XCTAssertTrue(
+      windows.inputFolders.allSatisfy { $0 == nil }, "a run with no input file held a folder")
     XCTAssertEqual(sent.map(\.0).first, pane)
     XCTAssertEqual(
       sent.map(\.1),

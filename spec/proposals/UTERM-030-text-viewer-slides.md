@@ -1,8 +1,8 @@
 # UTERM-030: Text Viewer Slides
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-01
 
 ## Dependencies
 
@@ -27,8 +27,10 @@
   that the grant returns nothing to the script.
 - UTERM-029 — "PDF page references": amends "Slide images" and "Version skew". A slide image may name one page of a
   PDF, drawn in the sandboxed document helper, and the argument lands in place at schema 0.0.
-- UTERM-004 — "How the grant reaches the viewer": the applet command contract gains a capability that a command's
-  schema declares, so dispatch hands an applet more than a name and arguments.
+- UTERM-004 — M3: the applet command contract gains a granted-folder argument that a command's schema declares, so
+  dispatch hands an applet more than a name and arguments. "How the grant reaches the viewer" below has the design.
+  UTERM-004 is implemented and frozen, so it carries a superseded-in-part marker and a Decision Log entry, not a new
+  section. Amended 2026-12-01; see Decision Log.
 
 ## Summary
 
@@ -199,9 +201,10 @@ None.
 
 ### M1: Slide style
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- The Markdown body delivers controller keys, and the PDF and text bodies do not
+- Built by UTERM-024 M2: the Markdown body delivers controller keys, and the PDF and text bodies do not. A page in the
+  slide style still delivers them. Amended 2026-12-01; see Decision Log
 - A controller sends a slide in the slide style, and a heading and a bullet list fill a projector-sized pane
 - A user-opened document keeps the document style
 - Padding and spacing scale with the slide's base size, and the slide has no column cap
@@ -222,9 +225,25 @@ None.
   about that content carries a landing anchor
 - Builds on UTERM-024 M2's keys
 
+**As built:**
+
+- The argument is `style`, and its one value is `slide`. The viewer's schema declares it as an optional choice, so the
+  shared dispatch refuses any other value before the viewer sees it. An older viewer's strict decoder refuses `style`
+  by name. Both names are run best guesses. See the Decision Log entry of 2026-12-01.
+- The page's script does the sizing in the content world. It sets one custom property on the root, and the stylesheet
+  turns it into every size in em. The root always shows its scroll bars. A fit runs when the page renders, on each
+  resize, and when an image loads, coalesced to one timer turn. The bounds are run best guesses: 4% of the pane's width
+  or 6.5% of its height, whichever is smaller, up to 120px, down to a floor of 40% of that size and never below 15px.
+- The style rides in the undo-only part as a `slide` field that exists only for a slide. A layout file never holds it,
+  and a document's undo part is unchanged. A slide's position is not saved when the page's process ends, since a fit
+  moves it.
+- `scroll` and `find` on slide content answer `refused`. A load's wait reply holds a state and nothing else, so no reply
+  carries an anchor.
+- UI tests for the fill, the cue, and the split drag are written. The coordinator runs them.
+
 ### M2: Slide images
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A slide's relative image loads from a base folder inside the granted folder
 - A base folder outside the granted folder is refused before anything is read
@@ -243,6 +262,7 @@ None.
   floor
 - Slide images load eagerly in the slide style, and an image that loads late refits the slide
 - The viewer's schema stays 0.0, and an older viewer refuses the base folder argument by name before any effect
+- A base folder sent without the slide style is refused before any effect. Amended 2026-12-01; see Decision Log
 - The `show-markdown` load reply settles when the slide is placed, and never waits on image loads or on the fit
 - A base folder from a caller that holds no folder grant is refused before any effect
 - The slide-image capability reaches only a command whose schema declares it, and it serves no path outside slide
@@ -257,6 +277,41 @@ None.
 - A file inside the grant that exists but does not decode as an image renders the same as a missing one
 - An image path inside a protected location under the grant, such as `~/Documents` under `~`, renders the same whether
   or not the file exists, and the protected check runs before any lookup of that path
+
+**As built:**
+
+- The argument is `base-folder`, a new schema type that dispatch checks by name: `grantedFolder`. It is allowed as one
+  top-level field of a command. The applet sees it as null. Dispatch refuses it before any effect when the caller's run
+  holds no input folder, when the path is not a plain absolute path, and when it lies outside the run's folder or in a
+  protected place the approval left out. The viewer refuses it without `style: slide`. The wire names and refusal codes
+  are run best guesses. See the Decision Log entry of 2026-12-01.
+- "Capability" already names a build feature in the applet contract, so the decision's slide-image capability is
+  `ImageFolderGrant` in code. It holds the run's canonical folder, the base folder's names below it, and a liveness
+  closure. Its only operation reads one image. It has no accessor for the folder or a path, and dispatch makes one only
+  for a command that declares a granted folder. An exec driver's caller holds no input folder, so it is refused.
+- The read asks `isLive` before it starts and again before it returns bytes. `isLive` asks the pane authority that
+  dispatch already runs and that the run's folder is still the one the command was sent under. The window's authority
+  closure held the controller and the applet strongly, which made a loop once the applet kept the grant. It now holds
+  both weakly, and a test frees a closed pane's applet while its grant is held.
+- The walk is `ScopedOpen.open(relative:name:underCanonical:comparison:protected:)`. It starts at the grant's canonical
+  folder with no `realpath` of it, refuses when the folder is no longer its own real path, and walks the base folder's
+  names and then the image's. Each `..` and link is judged against the grant, and a protected place is refused before
+  any lookup. `ConfinedFile` is unchanged for a user's own documents.
+- The base folder is compared with `PathComparison.relativePart`, which reads no disk. The walk starts at the grant's
+  spelling and takes the base folder's names from the caller's.
+- The page treats every image that does not load the same. A failed image loses its source, so a refused path, a missing
+  file, and a file that does not decode as an image all show alt text in one box. WebKit's content process decodes the
+  bytes. The app decodes nothing. A slide image loads eagerly, and its height bound is 70% of the pane's height times
+  the slide's current scale, so a tall image shrinks with the text. A PDF name is not an image name, and it shows alt
+  text until UTERM-029.
+- The grant lives with the sent content in the viewer. A Reload keeps it, so a Reload while the run holds its folder
+  shows the images again, and one after it ends reads nothing. A slide restored from an undo carries no grant and shows
+  alt text.
+- A slide runs at most 4 image reads at once and is served at most 64 MiB of images. Both are run best guesses.
+- The walk opens the grant's root without following a link, so a folder swapped for a link after the real-path check is
+  not entered.
+- UI tests for an image from the input folder and for a tall image are written. The coordinator runs them. A case
+  sensitive volume is proven by injecting the comparison, so a real one is a hand check.
 
 ## Decision Log
 
@@ -321,6 +376,54 @@ None.
     milestone advertises its own minor."
   - Amended the M1 check "The viewer advertises schema 1.1" and the M2 check "The viewer advertises schema 1.2". The
     checks now say an older viewer refuses the argument by name.
+
+- 2026-12-01 (run best guess): M1 is built. The run chose the wire names and the sizing bounds, which the documents
+  left open.
+  - The `show-markdown` argument is `style` and its one value is `slide`. A choice schema refuses every other value
+    before any effect.
+  - The base size is the smaller of 4% of the pane's width and 6.5% of its height, capped at 120px. The floor is 40% of
+    that size and never below the document style's 15px. A pane too small to reach 15px takes 15px.
+  - A scroll or a find on a slide answers `refused`. The code is not settled by the proposal, and `refused` is the code
+    the viewer already uses for a command the pane's state cannot take.
+  - The overflow cue is a fade and a down mark fixed at the foot of the pane. It goes once the slide is scrolled to its
+    end.
+  - If a guess is wrong, only constants and one name change. The wire shape and the storage do not.
+- 2026-12-01 (run best guess): amended M1's first check. It said "The Markdown body delivers controller keys, and the
+  PDF and text bodies do not". UTERM-024 M2 built the opt-in, as the first as-built note of UTERM-024 M2 records, so
+  M1 does not rebuild it. The check now names UTERM-024 M2 as its builder and adds that a slide-styled page still
+  delivers keys. A test covers that.
+- 2026-12-01 (run best guess): M2 is built. The run chose names and codes the documents left open.
+  - The argument is `base-folder`. It needs `style: slide`, or it is refused as `bad-argument`. Images load only for a
+    slide, so without the rule the argument would be silently ignored.
+  - A caller with no input folder, a base folder outside the run's folder, and one in a protected place the approval left
+    out are refused as `refused`. A path that is not a plain absolute path is `bad-argument`. The protected case is
+    refused at dispatch and not shown as alt text, since the approval's own rule puts such a folder outside the grant.
+    An image path that reaches a protected place below a valid base folder shows alt text.
+  - The code names the decision's capability `ImageFolderGrant`, since "capability" already names a build feature. The
+    decision's text stands.
+  - The window maps the run's folder to the dispatcher's input folder with the current protected list. A test that
+    wants to see each read passes its own reader.
+  - UTERM-004 is frozen. Its M3 check on validated commands carries a superseded-in-part marker, and its Decision Log
+    has an entry. It gained no section. This replaces the Impacts line "UTERM-004 — 'How the grant reaches the viewer'",
+    which named a section it never had.
+  - Awaiting the user's ruling: a controller that holds `pane-capture` can show any image-extension file anywhere in the
+    granted folder, since `../x.png` stays inside it, and capture its pixels. That reads the contents of images in the
+    granted folder, and the controller never declared a path read. The user approved both powers: the sheet's "show
+    images from this folder or a folder inside it, in panes it controls", and pane capture. So this is two approved
+    powers combined, not a hole. The settled sentence "tells the controller nothing about what exists" holds for
+    failures only. Confinement to the base folder was weighed and not built.
+  - If a guess is wrong, a name, a code, or one message changes. The wire shape and the storage do not.
+- 2026-12-01 (run best guess, addition): amended M2 with a check. It says a base folder sent without the slide style is
+  refused before any effect. Images load only for a slide, so the argument would otherwise be silently ignored. The
+  check adds a refusal the proposal did not state.
+- 2026-12-01 (run best guess): a slide's image reads are bounded, since eager loading drops WebKit's lazy throttle and a
+  12 KiB slide can name hundreds of images of up to 16 MiB. A slide runs at most 4 reads at once, and the rest wait.
+  The slide is served at most 64 MiB of images in all. An image past that shows as a missing one, and no read starts for
+  it. Serving repeated names from one read was not built. If the numbers are wrong, two limits change.
+- 2026-12-01: ADR candidate (cuts across the system): an applet receives a run's held authority only as a scoped grant
+  the dispatcher hands it, never as a path the caller names. The argument reads as null to the applet. ADR-14 P8 and P15
+  state the powers and not how authority reaches an applet, and later applets are bound by it. Undecided. Found in
+  UTERM-030 M2.
 
 ## References
 

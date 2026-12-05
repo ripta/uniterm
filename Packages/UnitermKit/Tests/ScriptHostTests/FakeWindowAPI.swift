@@ -422,6 +422,8 @@ final class FakeWindowAPI: ScriptWindowAPI {
   /// Replies a test fixes for named commands, in place of the echo. A command with one waits on
   /// `commandHold` first, called with the command and how many times it has been sent, so a test
   /// holds one call as an applet's waiting reply would.
+  /// The input folder the host held for each command, as the command was delivered.
+  private(set) var inputFolders: [InputFolderScope?] = []
   var commandReplies: [String: ScriptValue] = [:]
   var commandHold: (@MainActor (String, Int) async -> Void)?
   private(set) var commandCounts: [String: Int] = [:]
@@ -435,10 +437,12 @@ final class FakeWindowAPI: ScriptWindowAPI {
     arguments: String, caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
     powers: @escaping @MainActor () -> Set<ControllerPermission>,
     standing: (@MainActor () -> Set<ControllerPermission>)?,
+    inputFolder: @escaping @MainActor () -> InputFolderScope?,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     try requireWindow(caller)
     heldPowers.append(powers())
+    inputFolders.append(inputFolder())
     calls.append(
       .sendCommand(
         pane: target, appletType: appletType, schemaVersion: schemaVersion, command: command,

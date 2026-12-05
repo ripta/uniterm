@@ -20,10 +20,20 @@ extension TextViewerApplet: AppletCommandHandling {
         throw AppletCommandError(.badArgument, "the text is missing")
       }
 
+      let isSlide = command.arguments["style"] == .string(TextViewerRemote.slideStyle)
+
+      // Without the style, where an image's size lands in a scroll or a find could tell which
+      // images the folder holds.
+      if command.arguments["base-folder"] != nil, !isSlide {
+        throw AppletCommandError(.badArgument, "a base folder needs the slide style")
+      }
+
+      let slide = isSlide ? SlideContent(images: command.imageFolder) : nil
+
       try requireRoom()
       sourceSwap.cancel()
 
-      return .immediate(handleReply(try beginInlineAside(text)))
+      return .immediate(handleReply(try beginInlineAside(text, slide: slide)))
 
     case "reload":
       guard record.path != nil else {
@@ -36,6 +46,8 @@ extension TextViewerApplet: AppletCommandHandling {
       return try started(.load)
 
     case "scroll":
+      try requireNoSlide()
+
       let anchor = try RemoteAnchor(json: command.arguments["anchor"] ?? .null)
 
       try requireSettledDocument()
@@ -57,6 +69,8 @@ extension TextViewerApplet: AppletCommandHandling {
       guard case .string(let query)? = command.arguments["query"],
         FindMatching.prepared(query) != nil
       else { throw AppletCommandError(.badArgument, "the query is empty") }
+
+      try requireNoSlide()
 
       var backward = false
 
@@ -117,6 +131,16 @@ extension TextViewerApplet: AppletCommandHandling {
 
   private func handleReply(_ handle: Int) -> JSONValue {
     .object(["handle": .number(Double(handle))])
+  }
+
+  /// A slide shrinks to fit and a loaded image can change its height, so where a scroll or a find
+  /// lands could tell the controller which images the user's grant holds. Both are refused before
+  /// they start.
+  private func requireNoSlide() throws(AppletCommandError) {
+    if showsSlide {
+      throw AppletCommandError(
+        .refused, "the pane shows a slide, which is not scrolled or searched")
+    }
   }
 
   /// Scroll and find act on a document that has settled. While a load runs, the answer is busy and

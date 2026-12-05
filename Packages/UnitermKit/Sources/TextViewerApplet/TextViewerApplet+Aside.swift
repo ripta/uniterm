@@ -42,6 +42,9 @@ final class TextAside {
   /// The program's `show-markdown` this load belongs to, if any. It stays held until the commit.
   let handle: Int?
 
+  /// Set when the program sent the Markdown with the slide style. Only inline content has it.
+  let slide: SlideContent?
+
   /// The watch on the new file. It starts before the file is read, so a write after the read is
   /// not lost. The pane takes it over at the commit.
   var watcher: FileWatcher?
@@ -61,10 +64,11 @@ final class TextAside {
   private var finish: ((Result<Void, any Error>) -> Void)?
   private var ended: Result<Void, any Error>?
 
-  init(generation: Int, source: Source, handle: Int?) {
+  init(generation: Int, source: Source, handle: Int?, slide: SlideContent? = nil) {
     self.generation = generation
     self.source = source
     self.handle = handle
+    self.slide = slide
   }
 
   var file: URL? {
@@ -119,23 +123,30 @@ extension TextViewerApplet {
 
   /// Loads Markdown a program sent beside what the pane shows. The handle stays held until the
   /// page has rendered, and a failure fails only that handle.
-  func beginInlineAside(_ text: String) throws(AppletCommandError) -> Int {
+  func beginInlineAside(_ text: String, slide: SlideContent? = nil) throws(AppletCommandError)
+    -> Int
+  {
     guard let handle = remote.begin(.load, held: true) else {
       throw AppletCommandError(.failed, "the pane could not keep a result for the command")
     }
 
-    startAside(.inline(text), handle: handle)
+    startAside(.inline(text), handle: handle, slide: slide)
 
     return handle
   }
 
   @discardableResult
-  private func startAside(_ source: TextAside.Source, handle: Int?) -> AsideLoad {
+  private func startAside(
+    _ source: TextAside.Source, handle: Int?, slide: SlideContent? = nil
+  )
+    -> AsideLoad
+  {
     supersedeAside()
 
     guard !closed else { return Task { throw CancellationError() } }
 
-    let job = TextAside(generation: asideGeneration, source: source, handle: handle)
+    let job = TextAside(
+      generation: asideGeneration, source: source, handle: handle, slide: slide)
 
     aside = job
     refresh()
@@ -236,7 +247,8 @@ extension TextViewerApplet {
   private func runAside(_ job: TextAside) async throws {
     switch job.source {
     case .inline(let text):
-      let document = MarkdownDocument(text: Data(text.utf8), folder: nil, isInline: true)
+      let document = MarkdownDocument(
+        text: Data(text.utf8), folder: nil, isInline: true, slide: job.slide)
       let view = try await renderBeside(document, for: job)
 
       try requireCurrent(job)

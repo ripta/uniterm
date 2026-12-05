@@ -37,12 +37,18 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// other.
   public let callerKind: AppletCallerKind
 
+  /// The read of slide images below the base folder the command named, or nil. Dispatch makes one
+  /// only for a command whose schema declares a granted folder, so no other command ever holds
+  /// the run's input folder. The argument itself reads as null.
+  public let imageFolder: ImageFolderGrant?
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
     access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
     permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil,
-    callerKind: AppletCallerKind = .script
+    callerKind: AppletCallerKind = .script, imageFolder: ImageFolderGrant? = nil
   ) {
+    self.imageFolder = imageFolder
     self.callerKind = callerKind
     self.permissions = permissions
     self.standing = standing ?? permissions

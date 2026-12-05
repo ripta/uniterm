@@ -642,6 +642,11 @@ public final class WindowScripting: ScriptWindowAPI {
   /// main thread, and the same authority check runs before the reply reaches the script. The
   /// window fails the call when a revocation, the run's end, a disconnect, or the pane's close
   /// takes the authority away.
+  ///
+  /// The authority check outlives the call when an applet keeps a grant of slide images with its
+  /// content, so it holds the window, the pane, and the applet weakly. A strong hold would make a
+  /// loop from the window through the pane to the applet and back. Liveness rests on this check and
+  /// the caller's standing folder only. The command needs pane control and nothing more.
   public func sendCommand(
     to target: ScriptTarget, appletType: String, schemaVersion: ScriptSchemaVersion,
     command: String,
@@ -649,6 +654,7 @@ public final class WindowScripting: ScriptWindowAPI {
     access: @escaping @MainActor () -> ReadAccess = { .none },
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
     standing: (@MainActor () -> Set<ControllerPermission>)? = nil,
+    inputFolder: @escaping @MainActor () -> InputFolderScope? = { nil },
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let parsed: JSONValue
@@ -683,8 +689,12 @@ public final class WindowScripting: ScriptWindowAPI {
     let result = await withCheckedContinuation { continuation in
       controller.dispatcher.submitCarryingBytes(
         submission, to: applet,
-        authority: { [weak self] in
+        authority: { [weak self, weak controller, weak applet] in
           guard let self else { return AppletCommandError(.refused, "uniterm is quitting") }
+
+          guard let controller, let applet else {
+            return AppletCommandError(.notFound, Self.noSuchPlace.text)
+          }
 
           do {
             try stillAllowed()
@@ -712,7 +722,10 @@ public final class WindowScripting: ScriptWindowAPI {
         caller: {
           CommandCaller(
             identity: grant, permissions: Self.appletPermissions(powers()),
-            standing: standing.map { Self.appletPermissions($0()) })
+            standing: standing.map { Self.appletPermissions($0()) },
+            inputFolder: inputFolder().map {
+              AppletInputFolder(folder: $0.folder, comparison: $0.comparison, protected: .current)
+            })
         },
         tab: tab,
         answer: { continuation.resume(returning: $0) })

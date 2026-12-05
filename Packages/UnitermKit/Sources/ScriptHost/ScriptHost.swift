@@ -673,7 +673,12 @@ public final class ScriptHost {
 
       // A call that waits keeps the caller it started with. A connection that came to act for
       // another pane meanwhile is refused, so the call never runs with authority it no longer has.
-      let stillAllowed: @MainActor () throws -> Void = {
+      //
+      // The check may live as long as content a pane keeps from this call, so it holds the host
+      // weakly.
+      let stillAllowed: @MainActor () throws -> Void = { [weak self] in
+        guard let self else { throw ScriptCallError.refused("uniterm is quitting") }
+
         try self.requireAuthority(connection)
 
         if case .failure(let kind, let text)? = self.powerRefusal(call, on: connection, once: once)
@@ -709,6 +714,7 @@ public final class ScriptHost {
             access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
             standing: { [weak self] in self?.heldPowers(for: connection.id, once: []) ?? [] },
+            inputFolder: { [weak self] in self?.inputFolderScope(connection: connection.id) },
             stillAllowed: stillAllowed),
           commandRan: true)
 

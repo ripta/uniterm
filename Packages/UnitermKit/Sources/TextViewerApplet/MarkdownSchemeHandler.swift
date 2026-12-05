@@ -1,3 +1,4 @@
+import AppletKit
 import Foundation
 import SourceAccess
 import UniformTypeIdentifiers
@@ -51,6 +52,18 @@ struct MarkdownDocument: Sendable {
   /// True for Markdown a program sent. It has no folder, so the page shows an image's alt text
   /// where a file's page would ask for the image.
   var isInline = false
+
+  /// Set for Markdown a program sent with the slide style. The page sizes its type to the pane.
+  var slide: SlideContent?
+
+  var isSlide: Bool { slide != nil }
+}
+
+/// What a program sent with the slide style besides the text. The grant of images lives and ends
+/// with the content, so a slide that renders again reads its images only while the run's grant
+/// stands. Content restored from an undo holds none.
+struct SlideContent: Sendable {
+  let images: ImageFolderGrant?
 }
 
 /// Serves the Markdown page, its stylesheet, the document's text, and the images the document
@@ -61,7 +74,19 @@ struct MarkdownDocument: Sendable {
 /// drops a reply for any other. Image bytes are read off the main thread.
 @MainActor
 final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
-  var document: MarkdownDocument?
+  var document: MarkdownDocument? {
+    didSet { imageBudget = ImageBudget() }
+  }
+
+  /// What the current document's grant-read images have used. A new document starts a new one, and
+  /// a read that began under an earlier document finds its budget gone and counts against nothing.
+  private final class ImageBudget {
+    var reading = 0
+    var served = 0
+    var waiting: [() -> Void] = []
+  }
+
+  private var imageBudget = ImageBudget()
 
   private let assets: MarkdownAssets
   private let limits: TextViewerLimits
@@ -133,7 +158,7 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
   }
 
   private func serveImage(_ id: Int, url: URL) {
-    guard let document, let folder = document.folder,
+    guard let document,
       let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
         .first(where: { $0.name == "p" })?.value
     else {
@@ -148,6 +173,43 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
     let limit = limits.maxMarkdownImageBytes
 
+    // The grant belongs to the document this request found. A later document never lends its own.
+    // The read asks the grant again before it hands the bytes back, and the reply goes out at once
+    // with nothing suspended in between, so a grant that ended serves nothing.
+    if let images = document.slide?.images {
+      let budget = imageBudget
+
+      queueRead(budget) { [weak self] in
+        Task { [weak self] in
+          guard let self else { return }
+
+          defer { readEnded(budget) }
+
+          guard budget.served < limits.maxSlideImageBytes else {
+            finish(id, status: 404)
+            return
+          }
+
+          let bytes = await images.readImage(named: name, limit: limit)
+
+          guard let data = bytes, budget.served + data.count <= limits.maxSlideImageBytes else {
+            finish(id, status: 404)
+            return
+          }
+
+          budget.served += data.count
+          serve(id, data, type: type)
+        }
+      }
+
+      return
+    }
+
+    guard let folder = document.folder else {
+      finish(id, status: 404)
+      return
+    }
+
     Task { [weak self] in
       let bytes = await Self.readImage(name: name, folder: folder, limit: limit)
 
@@ -161,6 +223,29 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
         finish(id, status: 404)
       }
     }
+  }
+
+  /// Starts `read` now, or when a running read ends, so a slide that names hundreds of images
+  /// never holds more than the limit's reads in memory at once.
+  private func queueRead(_ budget: ImageBudget, _ read: @escaping () -> Void) {
+    guard budget.reading < limits.maxConcurrentSlideImageReads else {
+      budget.waiting.append(read)
+      return
+    }
+
+    budget.reading += 1
+    read()
+  }
+
+  private func readEnded(_ budget: ImageBudget) {
+    budget.reading -= 1
+
+    guard !budget.waiting.isEmpty else { return }
+
+    let next = budget.waiting.removeFirst()
+
+    budget.reading += 1
+    next()
   }
 
   /// The MIME type of an image the viewer serves, by the name's extension. A name with any other

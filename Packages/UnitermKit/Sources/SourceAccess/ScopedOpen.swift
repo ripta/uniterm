@@ -208,6 +208,66 @@ public enum ScopedOpen {
 
     guard !roots.isEmpty else { return .failure(.unavailable) }
 
+    guard let start = start(of: names(of: path), roots: roots) else {
+      return .failure(.unavailable)
+    }
+
+    return walk(
+      from: start, roots: roots, scope: scope, protected: protected, afterLookup: afterLookup)
+  }
+
+  /// Opens the file `name` inside `folder`, below the folders in `relative`, and never leaves
+  /// `folder`.
+  ///
+  /// `folder` is a canonical folder that the caller already holds: a plain absolute path with every
+  /// link in it resolved. The walk starts there and resolves nothing in it. It refuses the open when
+  /// the folder is no longer its own real path, as when a link replaced it. `relative` is the part of
+  /// a base folder below `folder`, as names, and `name` is a relative path whose `..` and links are
+  /// judged against `folder`, so the file's own path is never compared with the caller's spelling.
+  ///
+  /// A protected place below `folder` is refused before any name in it is looked up. Every failure
+  /// is `unavailable` or `missing`, as in the other open.
+  public static func open(
+    relative: [String], name: String, underCanonical folder: String, comparison: PathComparison,
+    protected: ProtectedLocations = .current
+  ) -> Result<OpenedPath, ScopedOpenError> {
+    open(
+      relative: relative, name: name, underCanonical: folder, comparison: comparison,
+      protected: protected, afterLookup: nil, afterCheck: nil)
+  }
+
+  /// `afterCheck` runs between the check that the folder is its own real path and the open of it.
+  /// A test uses it to swap the folder in that gap.
+  static func open(
+    relative: [String], name: String, underCanonical folder: String, comparison: PathComparison,
+    protected: ProtectedLocations, afterLookup: ((String) -> Void)?,
+    afterCheck: (() -> Void)?
+  ) -> Result<OpenedPath, ScopedOpenError> {
+    guard let canonical = PathComparison.plainComponents(of: folder),
+      !name.isEmpty, !name.hasPrefix("/"), !name.utf8.contains(0),
+      !relative.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." || $0.contains("/") }),
+      let scope = try? ReadScope(approved: [folder]),
+      let pointer = realpath(folder, nil)
+    else { return .failure(.unavailable) }
+
+    defer { free(pointer) }
+
+    guard String(cString: pointer) == folder else { return .failure(.unavailable) }
+
+    afterCheck?()
+
+    let root = Root(
+      written: canonical, resolved: canonical, resolvedPath: folder, comparison: comparison)
+
+    return walk(
+      from: (root, relative + names(of: name)), roots: [root], scope: scope,
+      protected: protected.resolvingLinks(), afterLookup: afterLookup)
+  }
+
+  private static func walk(
+    from start: (root: Root, rest: [String]), roots: [Root], scope: ReadScope,
+    protected: ProtectedLocations, afterLookup: ((String) -> Void)?
+  ) -> Result<OpenedPath, ScopedOpenError> {
     func allowed(_ names: [String]) -> Bool {
       roots.contains { root in
         root.comparison.isInside(names, root.resolved)
@@ -216,11 +276,10 @@ public enum ScopedOpen {
       }
     }
 
-    guard let start = start(of: names(of: path), roots: roots) else {
-      return .failure(.unavailable)
-    }
-
-    var directory = Darwin.open(start.root.resolvedPath, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    // The root is canonical, so its last name is never a link. A link swapped in since it was
+    // resolved must not be followed, or the walk would start outside the scope.
+    var directory = Darwin.open(
+      start.root.resolvedPath, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
 
     guard directory >= 0 else { return .failure(.unavailable) }
 

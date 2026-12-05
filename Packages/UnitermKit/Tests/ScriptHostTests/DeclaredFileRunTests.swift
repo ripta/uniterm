@@ -1038,10 +1038,12 @@ final class DeclaredFileRunTests: XCTestCase {
       XCTAssertTrue(run.scopes.allSatisfy { $0.kindName != "input-file" })
       XCTAssertEqual(host.inputFolderGrant(connection: run.connection), talk.folder, "\(choice)")
       XCTAssertNil(host.readAccess(for: run.connection).scope, "the folder granted a path read")
+      XCTAssertEqual(host.inputFolderScope(connection: run.connection)?.folder, talk.folder)
 
       host.revokeControllers([run.connection])
 
       XCTAssertNil(host.inputFolderGrant(connection: run.connection), "a revoke kept the grant")
+      XCTAssertNil(host.inputFolderScope(connection: run.connection), "a revoke kept the scope")
 
       // A revoke refuses the run's calls and never signals its process. The fixture makes no
       // call after it prints, so the test ends the run itself.

@@ -76,11 +76,17 @@ public struct CommandCaller: Sendable, Equatable {
   /// across commands keeps it only under a standing power.
   public let standing: Set<AppletCommandPermission>
 
+  /// The input file's folder the grant holds right now, or nil when it holds none. Dispatch turns
+  /// it into a read of slide images, and only for a command that declares a granted folder.
+  public let inputFolder: AppletInputFolder?
+
   /// With no `standing`, every power the caller holds stands.
   public init(
     identity: AppletCaller?, permissions: Set<AppletCommandPermission> = [],
-    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script
+    standing: Set<AppletCommandPermission>? = nil, kind: AppletCallerKind = .script,
+    inputFolder: AppletInputFolder? = nil
   ) {
+    self.inputFolder = inputFolder
     self.kind = kind
     self.identity = identity
     self.permissions = permissions

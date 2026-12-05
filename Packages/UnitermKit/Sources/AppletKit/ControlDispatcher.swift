@@ -84,6 +84,9 @@ public final class ControlDispatcher {
     let tab: AppletTabID?
     let authority: Authority
     let reply: Answer
+
+    /// The base folder the command named, when its schema declares a granted folder.
+    let baseFolder: String?
   }
 
   private struct PendingEntry {
@@ -172,7 +175,7 @@ public final class ControlDispatcher {
     case .failure(let error):
       reply(.failure(error))
 
-    case .success(let (handler, command)):
+    case .success(let (handler, command, baseFolder)):
       guard queuedCount < maximumQueued else {
         reply(
           .failure(
@@ -184,7 +187,7 @@ public final class ControlDispatcher {
       queue.append(
         Entry(
           applet: handler, command: command, opened: reads.opened, access: reads.access,
-          caller: caller, tab: tab, authority: authority, reply: reply))
+          caller: caller, tab: tab, authority: authority, reply: reply, baseFolder: baseFolder))
       scheduleDrain()
     }
   }
@@ -212,7 +215,7 @@ public final class ControlDispatcher {
   private func check(
     _ submission: AppletCommandSubmission, for applet: any Applet, authority: Authority,
     reads: CommandReads, caller: CommandCaller
-  ) -> Result<(any AppletCommandHandling, ValidatedAppletCommand), AppletCommandError> {
+  ) -> Result<(any AppletCommandHandling, ValidatedAppletCommand, String?), AppletCommandError> {
     if let refusal = authority() { return .failure(refusal) }
 
     guard let handler = applet as? any AppletCommandHandling else {
@@ -293,11 +296,18 @@ public final class ControlDispatcher {
       }
     }
 
+    let baseFolder = declared.arguments.grantedFolder(in: fields)
+
+    if let baseFolder, case .failure(let error) = Self.relativePart(of: baseFolder, for: caller) {
+      return .failure(error)
+    }
+
     return .success(
       (
         handler,
         ValidatedAppletCommand(
-          name: submission.name, arguments: declared.arguments.strippingPaths(from: fields))
+          name: submission.name, arguments: declared.arguments.strippingPaths(from: fields)),
+        baseFolder
       ))
   }
 
@@ -372,10 +382,29 @@ public final class ControlDispatcher {
       }
     }
 
+    var imageFolder: ImageFolderGrant?
+
+    if let baseFolder = entry.baseFolder {
+      switch Self.relativePart(of: baseFolder, for: caller) {
+      case .failure(let error):
+        entry.reply(.failure(error))
+        return
+
+      case .success(let (input, relative)):
+        let authority = entry.authority
+        let current = entry.caller
+
+        imageFolder = ImageFolderGrant(
+          input: input, relative: relative,
+          isLive: { authority() == nil && current().inputFolder == input })
+      }
+    }
+
     let command = ValidatedAppletCommand(
       name: entry.command.name, arguments: entry.command.arguments, opened: opened,
       access: access, caller: caller.identity, tab: entry.tab,
-      permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind)
+      permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind,
+      imageFolder: imageFolder)
     let outcome: AppletCommandReply
 
     do {
@@ -439,6 +468,35 @@ public final class ControlDispatcher {
   }
 
   // MARK: Reads
+
+  /// The names of a base folder below the input folder the caller's run holds, or the refusal. The
+  /// check is lexical and reads no disk, so the answer says nothing about what exists. A base
+  /// folder in a protected place the grant leaves out is outside the grant, as it is for the
+  /// approval that made it.
+  static func relativePart(of baseFolder: String, for caller: CommandCaller) -> Result<
+    (input: AppletInputFolder, relative: [String]), AppletCommandError
+  > {
+    guard let input = caller.inputFolder else {
+      return .failure(AppletCommandError(.refused, "this run holds no input folder"))
+    }
+
+    guard let names = PathComparison.plainComponents(of: baseFolder) else {
+      return .failure(
+        AppletCommandError(
+          .badArgument,
+          "the base folder must be an absolute path with no '.', '..', or empty component"))
+    }
+
+    guard let holder = PathComparison.plainComponents(of: input.folder),
+      let relative = input.comparison.relativePart(of: baseFolder, inside: input.folder),
+      input.protected.place(holding: names, strictlyInside: holder) == nil
+    else {
+      return .failure(
+        AppletCommandError(.refused, "the base folder must lie inside this run's input folder"))
+    }
+
+    return .success((input, relative))
+  }
 
   /// The one answer for a path the caller may not read, whatever the reason. It never says whether
   /// the path exists, what it is, or whether the scope held it.

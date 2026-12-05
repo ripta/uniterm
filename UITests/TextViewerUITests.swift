@@ -1149,6 +1149,337 @@ final class TextViewerUITests: UnitermUITestCase {
       "next right\nnext j\nprevious left\n")
   }
 
+  // MARK: Slides
+
+  /// A declared file that lays out a text viewer beside the source pane and shows `text` in it
+  /// with the slide style. `text` is the Janet source of a string expression.
+  private func slideSource(_ text: String) -> String {
+    """
+    (declare-permissions {:name "Synthetic Slides"}
+      {:kind :pane-control})
+
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :text-viewer :control :remote-controlled :weight 3}]}))
+
+    (def [_ placed] (layout :panes))
+    (def viewer (placed :pane-id))
+
+    (defn send [name arguments]
+      (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
+
+      (unless ok
+        (error (if (struct? result)
+                 (string name " failed: " (get result :kind) ": " (get result :message))
+                 (string name " failed: " result))))
+
+      result)
+
+    (def shown (send :show-markdown {:text \(text) :style "slide"}))
+    (def loaded (send :wait {:handle (shown :handle) :timeout-ms 20000}))
+
+    (print (loaded :state))
+    """
+  }
+
+  private let titledSlide =
+    """
+    (string/join ["# Quarterly review" "" "- Revenue grew" "- Costs held flat" "- Hiring resumes"] "\\n")
+    """
+
+  private func showSlide(
+    _ text: String, named name: String, in app: XCUIApplication
+  ) throws -> (page: XCUIElement, run: ScriptRun) {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(slideSource(text), named: name, in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let exit = waitForFile(run.status)
+    let out = (try? String(contentsOfFile: run.output, encoding: .utf8)) ?? "no output"
+
+    XCTAssertEqual(exit, "exit=0\n", "\(errorText(run)) OUT: \(out)")
+    XCTAssertEqual(out, "loaded\n")
+
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the slide never showed. \(errorText(run))")
+
+    return (page, run)
+  }
+
+  /// Catches a script that cannot send a slide to a real pane. The style reaches the page through
+  /// the script, the socket, and the pane, and the page shows. The fill is the package tests'. The
+  /// web content exposes no text to this test, so this only attaches the pane as
+  /// `slide-heading-and-list`, for a look at how the slide fills it.
+  func testASlideReachesTheViewerPane() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (page, _) = try showSlide(titledSlide, named: "slide-fill", in: app)
+
+    XCTAssertTrue(page.exists)
+    keepElementScreenshot(window, named: "slide-heading-and-list")
+  }
+
+  /// Catches a slide too long for its pane that shows no sign of more, or that overflows its pane
+  /// unreadably. Attaches the pane as `slide-too-long`, which shows the cue at the foot.
+  func testASlideTooLongForThePaneShowsACue() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    let long =
+      """
+      (string/join (map |(string "- point " $) (range 300)) "\\n")
+      """
+
+    _ = try showSlide(long, named: "slide-long", in: app)
+
+    keepElementScreenshot(window, named: "slide-too-long")
+  }
+
+  /// Catches a slide that cannot be dragged to a new size. A drag of the split narrows the pane,
+  /// and the slide must still show. Attaches the pane before and after as `slide-wide` and
+  /// `slide-narrow`, for a look at the refit.
+  func testDraggingTheSplitRefitsTheSlide() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let (page, _) = try showSlide(titledSlide, named: "slide-drag", in: app)
+
+    let wide = page.frame.width
+
+    keepElementScreenshot(window, named: "slide-wide")
+
+    let divider = window.descendants(matching: .any)
+      .matching(NSPredicate(format: "identifier BEGINSWITH 'divider-'")).firstMatch
+
+    XCTAssertTrue(divider.appears(timeout: 5), "no divider")
+
+    let grip = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    grip.press(forDuration: 0.2, thenDragTo: grip.withOffset(CGVector(dx: 300, dy: 0)))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { page.frame.width < wide - 100 },
+      "the drag did not narrow the pane from \(wide)")
+    keepElementScreenshot(window, named: "slide-narrow")
+  }
+
+  // MARK: Slide images
+
+  /// A declared file that holds an input file's folder and shows a slide with the images below it.
+  /// It prints `loaded` and then waits, so the run keeps its grant while the test looks.
+  private func slideImageSource(_ text: String) -> String {
+    """
+    (declare-permissions {:name "Synthetic Slide Images"}
+      {:kind :pane-control}
+      {:kind :input-file})
+
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :text-viewer :control :remote-controlled :weight 3}]}))
+
+    (def [_ placed] (layout :panes))
+    (def viewer (placed :pane-id))
+
+    (defn send [name arguments]
+      (def [ok result] (protect (uniterm/send-command viewer :text-viewer [0 0] name arguments)))
+
+      (unless ok
+        (error (if (struct? result)
+                 (string name " failed: " (get result :kind) ": " (get result :message))
+                 (string name " failed: " result))))
+
+      result)
+
+    (def shown
+      (send :show-markdown {:text \(text) :style "slide" :base-folder (uniterm/input-folder)}))
+    (def loaded (send :wait {:handle (shown :handle) :timeout-ms 20000}))
+
+    (print (loaded :state))
+    (flush)
+    (os/sleep 300)
+    """
+  }
+
+  /// A solid image of one color, as PNG data.
+  private func solidPNG(width: Int, height: Int, red: UInt8, green: UInt8, blue: UInt8) -> Data {
+    let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+      bytesPerRow: 0, bitsPerPixel: 0)!
+
+    for y in 0..<height {
+      for x in 0..<width {
+        rep.setColor(
+          NSColor(
+            deviceRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255,
+            alpha: 1), atX: x, y: y)
+      }
+    }
+
+    return rep.representation(using: .png, properties: [:])!
+  }
+
+  /// The share of `element`'s pixels that `matches`, and the rows they span as a share of the
+  /// element's height.
+  private func share(
+    of element: XCUIElement, matching matches: (UInt8, UInt8, UInt8) -> Bool
+  ) -> (pixels: Double, rows: Double) {
+    guard
+      let image = element.screenshot().image.cgImage(
+        forProposedRect: nil, context: nil, hints: nil),
+      let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data)
+    else { return (0, 0) }
+
+    let bytesPerPixel = image.bitsPerPixel / 8
+    var count = 0
+    var first = image.height
+    var last = -1
+
+    for y in 0..<image.height {
+      for x in 0..<image.width {
+        let at = y * image.bytesPerRow + x * bytesPerPixel
+
+        if matches(bytes[at], bytes[at + 1], bytes[at + 2]) {
+          count += 1
+          first = min(first, y)
+          last = max(last, y)
+        }
+      }
+    }
+
+    let total = Double(image.width * image.height)
+
+    return (
+      Double(count) / total, last < first ? 0 : Double(last - first + 1) / Double(image.height)
+    )
+  }
+
+  private func isRed(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+    red > 200 && green < 70 && blue < 70
+  }
+
+  private func isBlue(_ red: UInt8, _ green: UInt8, _ blue: UInt8) -> Bool {
+    blue > 200 && red < 70 && green < 70
+  }
+
+  /// Starts the slide-image script on a deck in a new folder, answers the run's review, and waits
+  /// until the slide has loaded. The pane's page is returned.
+  private func showSlideImages(
+    _ text: String, deck folder: URL, named name: String, in app: XCUIApplication
+  ) throws -> XCUIElement {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let deck = folder.appendingPathComponent("deck.md")
+
+    try Data("# Deck\n".utf8).write(to: deck)
+
+    let run = try startScript(
+      slideImageSource(text), named: name, arguments: [deck.path], in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let out = waitForFile(run.output)
+
+    XCTAssertEqual(out, "loaded\n", errorText(run))
+
+    let page = window.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the slide never showed. \(errorText(run))")
+
+    return page
+  }
+
+  /// Catches a slide whose image never reaches the screen from the run's input folder. A solid red
+  /// picture lies beside the deck, and the slide names it by a relative path. The pane must show
+  /// red pixels, and a picture the slide names outside the folder must not. Attaches the pane as
+  /// `slide-with-image`.
+  func testASlideImageShowsFromTheInputFolder() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let folder = try makeFolder()
+
+    try solidPNG(width: 400, height: 200, red: 255, green: 0, blue: 0)
+      .write(to: folder.appendingPathComponent("red.png"))
+
+    let outside = try makeFolder()
+
+    try solidPNG(width: 400, height: 200, red: 0, green: 0, blue: 255)
+      .write(to: outside.appendingPathComponent("blue.png"))
+
+    let text =
+      """
+      (string/join ["# Results" "" "![red](red.png)" "" "![blue](../\(outside.lastPathComponent)/blue.png)"] "\\n")
+      """
+
+    let page = try showSlideImages(text, deck: folder, named: "slide-image", in: app)
+
+    XCTAssertTrue(page.exists)
+
+    let shown = pollUntil(timeout: 20) {
+      self.share(of: window, matching: self.isRed).pixels > 0.01
+    }
+
+    keepElementScreenshot(window, named: "slide-with-image")
+
+    XCTAssertTrue(shown, "no red image showed in the slide")
+    XCTAssertEqual(share(of: window, matching: isBlue).pixels, 0, accuracy: 0.0005)
+  }
+
+  /// Catches a tall screenshot that pushes its heading off the pane. A tall blue picture sits
+  /// below a heading, and the slide must show both inside the pane. Attaches the pane as
+  /// `slide-tall-image`.
+  func testATallSlideImageIsBoundedByThePane() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let folder = try makeFolder()
+
+    try solidPNG(width: 200, height: 1600, red: 0, green: 0, blue: 255)
+      .write(to: folder.appendingPathComponent("tall.png"))
+
+    let text =
+      """
+      (string/join ["# Results" "" "![tall](tall.png)"] "\\n")
+      """
+
+    let page = try showSlideImages(text, deck: folder, named: "slide-tall", in: app)
+
+    let shown = pollUntil(timeout: 20) {
+      self.share(of: window, matching: self.isBlue).pixels > 0.005
+    }
+
+    keepElementScreenshot(window, named: "slide-tall-image")
+
+    XCTAssertTrue(shown, "the tall image never showed")
+
+    let blue = share(of: page, matching: isBlue)
+
+    XCTAssertLessThan(blue.rows, 0.95, "the picture fills the pane to its edges")
+  }
+
   private func errorText(_ run: ScriptRun) -> String {
     (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
   }

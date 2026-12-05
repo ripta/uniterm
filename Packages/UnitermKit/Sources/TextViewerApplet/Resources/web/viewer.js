@@ -98,8 +98,10 @@
   // The path stays whole in one encoded query value, so a `..` reaches the handler intact. Anything
   // else, such as a root-relative path, a `file:` URL, or a remote URL, has no image to show.
   function imageURL(reference) {
-    // Inline content has no folder. Without a source the image shows its alt text.
-    if (state.inline) return null;
+    // Inline content has no folder. Without a granted folder the image shows its alt text. The
+    // host decides what a request finds, and refuses every path outside the grant the same way as
+    // a missing file.
+    if (state.inline && !state.images) return null;
 
     const trimmed = reference.trim();
 
@@ -156,6 +158,12 @@
   }
 
   function rewriteImages(fragment) {
+    // A slide shows at once and never scrolls to an image, so a lazy image below the fold would
+    // never load and never change the fit.
+    if (slide.on) {
+      for (const image of fragment.querySelectorAll('img')) image.setAttribute('loading', 'eager');
+    }
+
     for (const image of fragment.querySelectorAll('img[src]')) {
       const rewritten = imageURL(image.getAttribute('src'));
 
@@ -217,6 +225,8 @@
     lastAnchor: null,
     token: null,
     generation: 0,
+    inline: false,
+    images: false,
   };
 
   function slug(text) {
@@ -769,11 +779,150 @@
     return -1;
   }
 
+  // The slide style. A controller sends it with a slide, and the host passes it to start. The page's
+  // stylesheet cannot size type from the pane, so this script does. It sets one custom property on
+  // the root, which the stylesheet turns into every size on the page. The root's inline style is
+  // set through the style object, which the page's policy allows.
+  //
+  // The base size is the smaller of a fraction of the pane's width and of its height. A slide that
+  // overflows shrinks, down to a floor. The floor is a share of the ideal size, and it never goes
+  // below the document style's size. A slide still too long at the floor scrolls, and a cue shows
+  // that more follows. The root always shows its scroll bars, so a scroll bar appearing never
+  // changes the width that wraps the text and starts a second fit.
+  const DOCUMENT_SIZE = 15;
+  const SLIDE_WIDTH_FRACTION = 0.04;
+  const SLIDE_HEIGHT_FRACTION = 0.065;
+  const SLIDE_MAX_SIZE = 120;
+  const SLIDE_FLOOR_SHARE = 0.4;
+  const SLIDE_STEP = 0.5;
+  const SLIDE_CHECKED_ELEMENTS = 200;
+  const SLIDE_PROPERTY = '--um-slide-size';
+  const SLIDE_SCALE_PROPERTY = '--um-slide-scale';
+
+  const slide = { on: false, timer: 0, width: 0, height: 0, size: 0, ideal: 0, floor: 0, overflow: false };
+
+  function slideFits() {
+    const root = document.documentElement;
+
+    if (root.scrollHeight > root.clientHeight + 1 || root.scrollWidth > root.clientWidth + 1) return false;
+
+    // A code block or a table scrolls inside itself, so the root never sees its width.
+    const scrollers = state.root.querySelectorAll('pre, table');
+    const count = Math.min(scrollers.length, SLIDE_CHECKED_ELEMENTS);
+
+    for (let index = 0; index < count; index += 1) {
+      if (scrollers[index].scrollWidth > scrollers[index].clientWidth + 1) return false;
+    }
+
+    return true;
+  }
+
+  function slideCue() {
+    const root = document.documentElement;
+    const atEnd = window.scrollY + root.clientHeight >= root.scrollHeight - 2;
+
+    root.classList.toggle('um-slide-more', slide.overflow && !atEnd);
+  }
+
+  function fitSlide() {
+    if (!slide.on) return;
+
+    const root = document.documentElement;
+    const width = root.clientWidth;
+    const height = root.clientHeight;
+
+    // A page that has no size yet, such as one in a view that is not laid out, fits when it has.
+    if (width < 1 || height < 1) return;
+
+    const ideal = Math.min(SLIDE_MAX_SIZE, Math.max(DOCUMENT_SIZE, Math.min(width * SLIDE_WIDTH_FRACTION, height * SLIDE_HEIGHT_FRACTION)));
+    const floor = Math.max(DOCUMENT_SIZE, ideal * SLIDE_FLOOR_SHARE);
+
+    slide.width = width;
+    slide.height = height;
+    slide.ideal = ideal;
+    slide.floor = floor;
+
+    // An image's height bound shrinks with the type, so a tall image and the text around it
+    // settle together instead of the image holding its size while the type drops to the floor.
+    function use(size) {
+      slide.size = size;
+      root.style.setProperty(SLIDE_PROPERTY, size + 'px');
+      root.style.setProperty(SLIDE_SCALE_PROPERTY, String(size / ideal));
+    }
+
+    use(ideal);
+
+    if (slideFits()) {
+      slide.overflow = false;
+    } else {
+      use(floor);
+
+      if (slideFits()) {
+        let low = floor;
+        let high = ideal;
+
+        while (high - low > SLIDE_STEP) {
+          const middle = (low + high) / 2;
+
+          use(middle);
+
+          if (slideFits()) low = middle; else high = middle;
+        }
+
+        use(low);
+        slide.overflow = false;
+      } else {
+        slide.overflow = true;
+      }
+    }
+
+    root.classList.toggle('um-slide-overflow', slide.overflow);
+    slideCue();
+  }
+
+  // Fits once for the turn, however many resizes and image loads ask. A timer runs in a page that
+  // is not drawn yet, where an animation frame would wait. A fit that a newer slide outlived does
+  // nothing, since the page that held it was cleared.
+  function scheduleSlideFit() {
+    if (!slide.on || slide.timer !== 0) return;
+
+    const generation = state.generation;
+
+    slide.timer = window.setTimeout(function () {
+      slide.timer = 0;
+
+      if (generation === state.generation) fitSlide();
+    }, 0);
+  }
+
+  function endSlide() {
+    const root = document.documentElement;
+
+    if (slide.timer !== 0) window.clearTimeout(slide.timer);
+
+    slide.on = false;
+    slide.timer = 0;
+    slide.overflow = false;
+    root.classList.remove('um-slide', 'um-slide-overflow', 'um-slide-more');
+    root.style.removeProperty(SLIDE_PROPERTY);
+    root.style.removeProperty(SLIDE_SCALE_PROPERTY);
+  }
+
+  function beginSlide() {
+    endSlide();
+    slide.on = true;
+    document.documentElement.classList.add('um-slide');
+  }
+
+  window.addEventListener('resize', scheduleSlideFit);
+  window.addEventListener('scroll', function () { if (slide.on) slideCue(); }, { passive: true });
+
   async function start(options) {
     const generation = ++state.generation;
 
     state.token = options.generation;
     state.inline = options.inline === true;
+    state.images = options.images === true;
     state.root = document.getElementById('um-root');
     state.blocks = [];
     state.headings = [];
@@ -784,6 +933,8 @@
     state.rendered = false;
     state.lastAnchor = null;
     state.root.textContent = '';
+
+    if (options.slide === true) beginSlide(); else endSlide();
 
     if (options.theme) applyTheme(options.theme);
 
@@ -874,6 +1025,8 @@
 
       state.rendered = true;
 
+      fitSlide();
+
       // A final newline ends the last line. It does not start another.
       let lines = text.length === 0 || text.endsWith('\n') ? 0 : 1;
 
@@ -895,6 +1048,28 @@
   // host's cache trails a scroll by one message and no timer.
   window.addEventListener('scroll', pushAnchor, { passive: true });
 
+  state.root = document.getElementById('um-root');
+
+  // An image that loads late changes the slide's height. Load events do not bubble, so the root
+  // listens while they capture.
+  for (const kind of ['load', 'error']) state.root.addEventListener(kind, scheduleSlideFit, true);
+
+  // A slide's image that does not load shows its alt text, the same as an image with no source. A
+  // refused path, a missing file, and a file that does not decode as an image all end here, so
+  // nothing about the page tells them apart.
+  state.root.addEventListener('error', function (event) {
+    const image = event.target;
+
+    if (!slide.on || !image || image.localName !== 'img') return;
+
+    image.removeAttribute('src');
+    image.removeAttribute('srcset');
+
+    if (image.parentElement && image.parentElement.localName === 'picture') {
+      for (const source of image.parentElement.querySelectorAll('source')) source.removeAttribute('srcset');
+    }
+  }, true);
+
   api.start = start;
   api.setTheme = applyTheme;
   api.find = find;
@@ -915,6 +1090,14 @@
   // that takes typed text is ever allowed, since a controller's keys reach the page.
   api.sanitizerPolicy = function () {
     return { tags: ELEMENTS.slice(), attributes: SANITIZER_CONFIG.ALLOWED_ATTR.slice() };
+  };
+
+  // What the fit settled on, read only. A test reads it to check the size and the overflow cue.
+  api.slideFit = function () {
+    return {
+      on: slide.on, size: slide.size, ideal: slide.ideal, floor: slide.floor,
+      overflow: slide.overflow, width: slide.width, height: slide.height,
+    };
   };
 
   window.umViewer = api;

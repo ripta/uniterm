@@ -261,6 +261,52 @@ holds its own cursor, so two readers never take each other's events.
 - Ctrl-C ends a script that waits in `next-command`, and tells the app to drop the read, so a connection that goes on,
   such as a REPL, keeps its slot.
 
+## Text Viewer Slides
+
+`show-markdown` on a text viewer takes an optional `style` argument. Its one value is `"slide"`:
+`(send :show-markdown {:text "# Q3\n\n- Up\n" :style "slide"})`. Any other value is refused before the pane changes.
+
+- The slide style sizes type from the pane. The base size is the smaller of a fraction of the pane's width and of its
+  height. It never goes below the document style's 15px. Padding and spacing scale with it, and the slide has no column
+  cap.
+- A slide too long for the pane shrinks until it fits. A code line or a table wider than the pane counts as too long.
+  At the smallest size a slide that still does not fit scrolls by trackpad or mouse, and a cue at the foot says that
+  more follows. The viewer reports nothing about this. The arrow keys step slides, so a slide's fit never needs a
+  key.
+- The style belongs to the text sent with it. Send it with every slide. A `show-markdown` without it, and a document the
+  user opens, show in the document style, even in a pane that showed a slide. A pane keeps the slide style after the
+  controller ends, still showing the last slide.
+- `scroll` and `find` are refused on a slide, before they act. No reply about a slide carries an anchor.
+- The style is not in the saved layout. A slide that Reload shows again after the page's process ends, and one an undo
+  reopens within the launch, keep it. A relaunch restores no content a program sent.
+- The viewer's schema stays at 0.0. A viewer that does not know `style` refuses it by name, so a script that sends it
+  to an older uniterm fails at once.
+
+### Slide images
+
+`show-markdown` also takes `base-folder`, with the slide style. A slide's relative images load from that folder:
+`(send :show-markdown {:text "# Q3\n\n![chart](chart.png)\n" :style "slide" :base-folder (uniterm/input-folder)})`.
+
+- The folder must lie inside the input file's folder that the run holds. Pass `uniterm/input-folder`, or a folder
+  below it. A run with no input file, a folder outside it, a folder inside a protected place the approval left out, and
+  a base folder sent without `style` are refused before the pane changes.
+- The check reads no disk. A folder inside the input folder that does not exist is accepted, and its images show their
+  alt text.
+- Every image path stays inside the input folder. A `..` or a link that leaves it shows alt text. A protected place
+  inside it, such as `~/Documents` under a granted `~`, shows alt text too.
+- A missing image, a refused path, and a file that does not decode as an image all show the same alt text. Nothing in
+  a reply says which images exist, so `scroll` and `find` stay refused on a slide.
+  A script that also holds `pane-capture` can capture the pane after it shows an image. The capture tells it whether
+  the image exists and what it looks like.
+- Remote, root-relative, and data-URI images stay refused. An image that names a PDF page shows alt text for now.
+- The grant lasts as long as the run. Once the run ends, or the user revokes it, a slide that renders again reads no
+  image. That covers Reload after the page's process ends, and a slide an undo reopens.
+- An image loads when the slide shows, even below the fold. A slide that grows when an image arrives shrinks to fit
+  again. The reply to `show-markdown` never waits for an image.
+- A slide runs at most 4 image reads at a time, and the rest wait. Images past 64 MiB served for one slide show as
+  missing ones.
+- `base-folder` is one more optional argument at schema 0.0. A viewer that does not know it refuses it by name.
+
 ## Captures
 
 `capture` takes an image of a tab or a pane as a PNG. It needs the `pane-capture` permission and pane control.
