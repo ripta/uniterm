@@ -48,7 +48,7 @@ final class TerminalFrameCaptureTests: XCTestCase {
     let helper = package.deletingLastPathComponent().deletingLastPathComponent()
       .appending(path: "Support/ghostty-bin", directoryHint: .isDirectory)
 
-    pasteboard = NSPasteboard.withUniqueName()
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     engine = try GhosttyTerminalEngine(
       configStore: TerminalConfigStore(directory: sandbox.appending(path: "config")),
       resourcesDirectory: resources, helperDirectory: helper, palette: .latte,

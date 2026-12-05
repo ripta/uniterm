@@ -114,7 +114,7 @@ final class ReplProcessTreeTests: XCTestCase {
     let helpers = root.deletingLastPathComponent().deletingLastPathComponent()
       .appending(path: "Support/ghostty-bin", directoryHint: .isDirectory)
 
-    pasteboard = NSPasteboard.withUniqueName()
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     engine = try GhosttyTerminalEngine(
       configStore: TerminalConfigStore(directory: directory.appending(path: "config")),
       resourcesDirectory: resources, helperDirectory: helpers, palette: .latte,

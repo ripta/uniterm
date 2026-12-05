@@ -67,7 +67,7 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     setenv("ZDOTDIR", sandbox.appending(path: "home").path, 1)
     setenv("SSH_AUTH_SOCK", "", 1)
     unsetenv("SSH_ASKPASS")
-    pasteboard = NSPasteboard.withUniqueName()
+    pasteboard = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
     engine = try GhosttyTerminalEngine(
       configStore: TerminalConfigStore(directory: sandbox.appending(path: "config")),
       resourcesDirectory: resources, helperDirectory: helper, palette: .latte,
