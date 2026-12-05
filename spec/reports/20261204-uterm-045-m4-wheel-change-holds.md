@@ -66,3 +66,20 @@ code. The reach check by a fresh design critic found none. Nothing widened.
 ### Other
 
 - `.cg.yaml` gained `shellcheck` on cg's allow list, from this run's checks. It is committed on its own.
+
+## Final review
+
+The final review covered both rows, with an ADR review. Another session's commit inside the range, "Fix flakes when CI
+sees them, or trace them until they can be fixed", was left out. The range adds or edits no ADR. ADR impact found no
+conflict and no candidate.
+
+- Fixed: `CLAUDE.md` "Queue Rows That Wait on CI" still described the clean count the command printed. The launcher
+  check is gone, so the bullet now says only that the command lists jobs with no log for a person to judge.
+- Fixed: the M4 commit's body named the proposal and opened with the past state. It was reworded before any push, with
+  its tree, author, and date kept.
+- Fixed: the UTERM-060 Decision Log entry had a 175-column line. It is rewrapped, and its sentences are split.
+- Fixed: the launcher entry under Fixed ended with a Status bullet the other Fixed entries do not carry. It is now a Fix
+  bullet with the same facts.
+- Left as is: the M5 commit's body opens "The evidence check fired on a failure of...". The reviewer rated it mild.
+
+`proposals.py check` reports no findings after the fixes. `freeze` shows no hunk in UTERM-045 or UTERM-060.
