@@ -99,6 +99,22 @@ fixed ones.
   "releasing request N threw ...", or the bridge's own answer to `dispose`.
 - Status: unresolved.
 
+### `PresentationUITests` slide pane never takes the keyboard
+
+- Seen: 2026-12-05, in CI `app (1)` attempt 1 of #180, run 47477742559, which lands UTERM-025's presenter example.
+  `testThePresenterExampleStepsADeckAndStopsFromThePalette` and
+  `testRevokeAllControllersEndsAPresenterWhoseSlidePaneIsClosed` both failed, neither first in its shard.
+- Evidence: each failed at `UnitermUITestCase.swift:628`, inside `focusReport`, with "Failed to get matching snapshot".
+  The report read the label of a focused element that did not exist. That failure hid the wait the report served.
+  The timing fits "the slide pane never took the keyboard": the Pending Requests panel closed at about 7.4 s, and the
+  test failed at about 31.7 s, past that wait's 20 s.
+- Evidence: in the palette test, the kept log shows the review panel's window resign key and the main window become key
+  again at 04:42:45.966. No other window took the key after that. So the window was key, and nothing in it had keyboard
+  focus. The slide pane never became first responder.
+- Tracing: "Read the focused element's label only when one exists", in #182. The next sighting reports the wait's own
+  message and who held the keyboard, instead of failing in the report.
+- Status: unresolved.
+
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
