@@ -1073,7 +1073,11 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in a local full `make test-app` during the UTERM-032 M2 work-queue run. That change
   touches remembered approvals, not the status bar. The test failed at `WindowSlotUITests.swift:271` with "(410.0,
   752.0, 688.0, 16.0) runs into (461.0, 755.0, 17.5, 10.0), light, bottom". The other 288 tests passed.
-- Status: unresolved.
+- Status: unresolved. "Read the window slots again a second after they overlap" makes the failure carry a second
+  read of every frame, a second after the first. The check still fails on the first read.
+  - Frames that no longer overlap mean the bar was still laying out at its new edge, which is the suspected missing
+    completion signal.
+  - Frames that still overlap mean the bar settled with the message area across the slots, which is a layout bug.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
 
