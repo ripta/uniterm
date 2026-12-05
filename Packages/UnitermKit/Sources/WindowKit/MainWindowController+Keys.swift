@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerPackage
+import ExecDriver
 import PaneModel
 import ScriptHost
 
@@ -28,17 +29,105 @@ enum ControllerKeyWinner: Equatable {
 // MARK: The controller's key
 
 extension MainWindowController {
-  /// The controller that may take keys in the pane, when there is one: the connection that owns the
-  /// innermost group the pane is a member of, while the pane is not disconnected. The palette, the
-  /// key route, and the badge all ask here, so they agree on who a pane's controller is.
-  func liveCommandOwner(
-    of pane: NodeID
-  ) -> (owner: GroupOwner, authority: any ControllerAuthority)? {
-    guard let authority = controllerAuthority, let owner = owner(of: pane),
-      owner.kind == .connection, control(of: pane).access == .remoteControlled
+  /// The commands a controller has live. A connection's are what its live run declared. A driver's
+  /// are what the user allowed for its run, until the run ends or the user revokes it.
+  func liveCommands(of owner: GroupOwner) -> [DeclaredCommand] {
+    switch owner.kind {
+    case .connection:
+      return controllerAuthority?.controllerCommands(of: owner.id) ?? []
+
+    case .driver:
+      guard let attachment = execAttachments.values.first(where: { $0.owner == owner }),
+        !attachment.revoked
+      else { return [] }
+
+      return attachment.grantedCommands ?? []
+    }
+  }
+
+  /// The driver attached to the pane while its run holds the commands grant. The pane counts
+  /// whatever its access mode, since the user attached the driver and disconnecting never severs
+  /// that.
+  func anchorDriver(of pane: NodeID) -> GroupOwner? {
+    guard let attachment = execAttachments[pane], let owner = attachment.owner,
+      !attachment.revoked, attachment.grantedCommands != nil
     else { return nil }
 
-    return (owner, authority)
+    return owner
+  }
+
+  /// The owner of the innermost group the pane is a member of, when it may take commands there. A
+  /// connection's pane must not be disconnected. A driver's pane must be one the driver may still
+  /// address, which a disconnected anchor of its own does not change.
+  func groupCommandOwner(of pane: NodeID) -> GroupOwner? {
+    guard let owner = owner(of: pane) else { return nil }
+
+    switch owner.kind {
+    case .connection:
+      guard controllerAuthority != nil, control(of: pane).access == .remoteControlled else {
+        return nil
+      }
+
+      return owner
+
+    case .driver:
+      return driverMayAddress(pane, as: owner) ? owner : nil
+    }
+  }
+
+  /// The controllers whose rows list in the pane: the driver attached to it, then the owner of its
+  /// group. One that is both appears once. The palette, the key route, and the badge all ask
+  /// here, so they agree on who a pane's controllers are.
+  func commandOwners(of pane: NodeID) -> [GroupOwner] {
+    var owners: [GroupOwner] = []
+
+    for owner in [anchorDriver(of: pane), groupCommandOwner(of: pane)] {
+      if let owner, !owners.contains(owner) { owners.append(owner) }
+    }
+
+    return owners
+  }
+
+  /// The one controller whose keys are live in the pane. A driver attached to the pane is the
+  /// more specific claim, so it takes the keys alone while it holds the grant. The group owner's
+  /// keys return the moment that grant ends.
+  func keyOwner(of pane: NodeID) -> GroupOwner? {
+    anchorDriver(of: pane) ?? groupCommandOwner(of: pane)
+  }
+
+  /// True when the controller still lists the command in the pane. A choice and a push both ask
+  /// this at the moment they act, so a command that went stale since its row was built is never
+  /// sent.
+  func commandStands(owner: GroupOwner, name: String, in pane: NodeID) -> Bool {
+    commandOwners(of: pane).contains(owner) && liveCommands(of: owner).contains { $0.name == name }
+  }
+
+  /// Hands the user's invocation to its controller, once the command is checked to stand. A
+  /// connection's goes to its event buffer. A driver's is pushed on its channel. False when the
+  /// controller no longer stands, and nothing is sent.
+  func invoke(owner: GroupOwner, command: String, in pane: NodeID, input: CommandInput) -> Bool {
+    guard commandStands(owner: owner, name: command, in: pane) else { return false }
+
+    let identity = placeIdentities.pane(pane, in: scriptWindowID)
+
+    switch owner.kind {
+    case .connection:
+      return controllerAuthority?.recordCommandEvent(
+        connection: owner.id, command: command, pane: identity,
+        window: placeIdentities.window(scriptWindowID), input: input) ?? false
+
+    case .driver:
+      guard let channel = execAttachments.values.first(where: { $0.owner == owner })?.channel
+      else { return false }
+
+      switch input {
+      case .palette:
+        return channel.pushInvocation(command: command, pane: identity, input: .palette)
+
+      case .key(let key):
+        return channel.pushInvocation(command: command, pane: identity, input: .key(key))
+      }
+    }
   }
 
   /// The pane whose opted-in body holds the keyboard in its content, or nil. A find field, the
@@ -66,51 +155,58 @@ extension MainWindowController {
     return nil
   }
 
-  /// The pane whose controller's keys are live now: a member that holds the keyboard in an opted-in
+  /// The pane whose controller's keys are live now: one that holds the keyboard in an opted-in
   /// body, with a controller that bound at least one key.
   func liveKeysPane() -> NodeID? {
-    guard let pane = controllerKeyPane(), let live = liveCommandOwner(of: pane),
-      live.authority.controllerCommands(of: live.owner.id).contains(where: { !$0.keys.isEmpty })
+    guard let pane = controllerKeyPane(), let owner = keyOwner(of: pane),
+      liveCommands(of: owner).contains(where: { !$0.keys.isEmpty })
     else { return nil }
 
     return pane
   }
 
   /// The controller command the key event triggers, when the event comes from an opted-in body of a
-  /// member pane whose controller bound that key. Whether the key then reaches the controller is
-  /// the route's decision, since uniterm's keys, the user's remaps, and the applet's keys come
-  /// first.
+  /// pane whose key owner bound that key. Whether the key then reaches the controller is the
+  /// route's decision, since uniterm's keys, the user's remaps, and the applet's keys come first.
   func controllerKeyTarget(for event: NSEvent) -> ControllerKeyTarget? {
     guard event.type == .keyDown, !SynthesizedEvents.contains(event),
-      let pane = controllerKeyPane(),
-      let live = liveCommandOwner(of: pane)
+      let pane = controllerKeyPane(), let owner = keyOwner(of: pane)
     else { return nil }
 
     let chord = KeyChord(event.charactersIgnoringModifiers ?? "", event.modifierFlags)
 
-    for command in live.authority.controllerCommands(of: live.owner.id) {
+    for command in liveCommands(of: owner) {
       for key in command.keys where KeyChord(key) == chord {
-        return ControllerKeyTarget(owner: live.owner, pane: pane, command: command, key: key)
+        return ControllerKeyTarget(owner: owner, pane: pane, command: command, key: key)
       }
     }
 
     return nil
   }
 
-  /// Records the invocation. False when the run no longer stands, so the key goes on to the pane.
+  /// Delivers the invocation. False when the controller no longer stands, so the key goes on to the
+  /// pane.
   func deliverControllerKey(_ target: ControllerKeyTarget) -> Bool {
-    let pane = placeIdentities.pane(target.pane, in: scriptWindowID)
+    invoke(
+      owner: target.owner, command: target.command.name, in: target.pane,
+      input: .key(target.key))
+  }
 
-    return controllerAuthority?.recordCommandEvent(
-      connection: target.owner.id, command: target.command.name, pane: pane,
-      window: placeIdentities.window(scriptWindowID), input: .key(target.key)) ?? false
+  /// Whether this is the first time in the run that a press of the key lost to another owner.
+  private func firstDrop(of key: ControllerKey, by owner: GroupOwner) -> Bool {
+    switch owner.kind {
+    case .connection:
+      return controllerAuthority?.noteDroppedKey(connection: owner.id, key: key) == true
+
+    case .driver:
+      return execAttachments.values.first { $0.owner == owner }?.droppedKeys.insert(key).inserted
+        == true
+    }
   }
 
   /// Tells the user that a controller's key lost, once for each key in a run.
   func reportDroppedControllerKey(_ target: ControllerKeyTarget, winner: ControllerKeyWinner) {
-    guard
-      controllerAuthority?.noteDroppedKey(connection: target.owner.id, key: target.key) == true
-    else { return }
+    guard firstDrop(of: target.key, by: target.owner) else { return }
 
     statusCenter.post(
       level: .warning,
@@ -152,9 +248,9 @@ extension MainWindowController {
 
   /// What the pane's badge says about the controller's keys, or nil when they are not live in it.
   func keyTaking(for pane: NodeID) -> PaneControlMark.KeyTaking? {
-    guard liveKeysPane() == pane, let live = liveCommandOwner(of: pane) else { return nil }
+    guard liveKeysPane() == pane, let owner = keyOwner(of: pane) else { return nil }
 
-    let commands = live.authority.controllerCommands(of: live.owner.id)
+    let commands = liveCommands(of: owner)
     let shown = commands.prefix(PaneControlMark.KeyTaking.maximumCommands).map { command in
       let title = PaletteText.neutralized(command.title)
 
@@ -164,7 +260,7 @@ extension MainWindowController {
     }
 
     return PaneControlMark.KeyTaking(
-      controller: PaletteText.neutralized(controllerName(live.owner)), commands: Array(shown),
+      controller: PaletteText.neutralized(controllerName(owner)), commands: Array(shown),
       more: max(0, commands.count - shown.count))
   }
 

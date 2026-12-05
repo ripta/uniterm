@@ -11,8 +11,9 @@ import XCTest
 /// `make test-package` runs it at a small count. `make fuzz` runs it under the address sanitizer
 /// at a large one, through `UNITERM_FUZZ_ITERATIONS`. `UNITERM_FUZZ_SEED` repeats a run.
 ///
-/// It proves that no mutated stream traps, that the reader never holds more than one frame's
-/// bound, and that every line it returns is within the bound. It cannot prove a driver behaves.
+/// It proves that no mutated stream traps the reader, the decoder, or the reader of a declaration's
+/// commands, that the reader never holds more than one frame's bound, and that every line it
+/// returns is within the bound. It cannot prove a driver behaves.
 final class ExecFrameFuzzTests: XCTestCase {
   private var iterations: Int {
     ProcessInfo.processInfo.environment["UNITERM_FUZZ_ITERATIONS"].flatMap(Int.init) ?? 400
@@ -32,6 +33,7 @@ final class ExecFrameFuzzTests: XCTestCase {
     #"{"type":"command","id":4,"pane-id":"p:7","applet":"fixture-notes","schema":[1,0],"name":"clear"}"#,
     #"{"type":"hello","protocol":4,"applet":"fixture-notes","schema":{"major":1,"minor":0},"x":1}"#,
     #"{"type":"layout","id":5,"layout":{"split":"row","children":[{"pane-id":"p:1"},{"open":"x"}]}}"#,
+    #"{"type":"declare-commands","id":8,"commands":[{"name":"rerun","title":"Rerun","keys":["cmd-shift-r","ctrl-k"]},{"name":"step","title":"Step"}]}"#,
   ]
 
   /// Catches a mutated stream that traps the reader or the decoder, or a reader that holds or
@@ -69,7 +71,10 @@ final class ExecFrameFuzzTests: XCTestCase {
         do {
           for line in try reader.feed(chunk) {
             XCTAssertLessThanOrEqual(line.count, limit, "seed \(seed), iteration \(iteration)")
-            _ = try? ExecWire.decode(line)
+
+            if case .declareCommands(_, let commands)? = try? ExecWire.decode(line) {
+              _ = try? ExecWire.declaredCommands(commands)
+            }
           }
         } catch {
           break reading

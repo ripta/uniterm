@@ -1,4 +1,5 @@
 import AppletKit
+import ControllerPackage
 import Darwin
 import Foundation
 import ProcessInspection
@@ -96,6 +97,11 @@ public final class ExecDriverChannel: AppletEventSink {
     /// A write of plain text to the clipboard, of at most `maxClipboardBytes`. The channel
     /// refuses a longer one that reached it as one message. The reply is an empty object.
     case clipboardWrite(String)
+
+    /// The commands the driver declares, already read against the bounds and the key spellings. The
+    /// reply waits for the user's answer. It is an empty object when the user allows them, and an
+    /// error when the user denies them, the request ends, or the window refuses the declaration.
+    case declareCommands([DeclaredCommand])
   }
 
   /// Answers a host request with one reply. A window that offers none refuses every request.
@@ -122,7 +128,8 @@ public final class ExecDriverChannel: AppletEventSink {
   private let schema: AppletCommandSchema
   private let dispatcher: ControlDispatcher
   private let authority: ControlDispatcher.Authority
-  private let producer: StatusProducer?
+  private let makeProducer: @MainActor (pid_t) -> StatusProducer?
+  private var producer: StatusProducer?
   private let onEnd: @MainActor (End) -> Void
   private let killGrace: DispatchTimeInterval
   private let host: HostHandler?
@@ -141,10 +148,14 @@ public final class ExecDriverChannel: AppletEventSink {
   /// requests, its finds, and its commands to other panes, and nil refuses them. `paneIdentity` is
   /// the identity of the driver's own pane, which the hello carries. A command that names it acts
   /// on the driver's own applet under `authority` alone.
+  ///
+  /// `producer` makes the channel's status producer. It runs once the child has its process ID, so
+  /// the name it issues can carry the PID.
   public init(
     launch: ExecLaunch, environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
-    authority: @escaping ControlDispatcher.Authority, producer: StatusProducer?,
+    authority: @escaping ControlDispatcher.Authority,
+    producer: @escaping @MainActor (pid_t) -> StatusProducer?,
     killGrace: DispatchTimeInterval = .seconds(2), host: HostHandler? = nil,
     onEnd: @escaping @MainActor (End) -> Void
   ) {
@@ -156,7 +167,7 @@ public final class ExecDriverChannel: AppletEventSink {
     schema = applet.commandSchema
     self.dispatcher = dispatcher
     self.authority = authority
-    self.producer = producer
+    makeProducer = producer
     self.killGrace = killGrace
     self.host = host
     self.onEnd = onEnd
@@ -236,6 +247,7 @@ public final class ExecDriverChannel: AppletEventSink {
     }
 
     self.transport = transport
+    producer = makeProducer(transport.pid)
 
     if let started = ProcessInspection.startTimeMicroseconds(of: transport.pid) {
       let watcher = ProcessStopWatcher(pid: transport.pid, startedMicroseconds: started) {
@@ -295,6 +307,32 @@ public final class ExecDriverChannel: AppletEventSink {
 
   public func outletClosed() {
     end(.closed)
+  }
+
+  // MARK: Commands
+
+  /// Pushes the user's invocation of one of the driver's commands. False when the channel is not
+  /// connected or the frame could not be queued, and nothing is sent.
+  ///
+  /// The frame queues behind every frame already queued, so a declaration's success reply always
+  /// comes first.
+  @discardableResult
+  public func pushInvocation(command: String, pane: String, input: ExecInvocationInput) -> Bool {
+    guard isConnected, let transport else { return false }
+
+    return transport.send(
+      ExecWire.frame(.invocation(command: command, pane: pane, input: input)), kind: .invocation)
+  }
+
+  /// Ends the driver's commands while its run goes on, and tells the driver.
+  ///
+  /// Invocation frames still queued are dropped. Every other queued frame keeps its place. A frame
+  /// the writer already took is written whole.
+  public func endCommands(because reason: ExecCommandsEnd) {
+    guard isConnected, let transport else { return }
+
+    transport.dropQueuedInvocations()
+    transport.send(ExecWire.frame(.commandsEnded(reason)))
   }
 
   // MARK: Transport
@@ -372,7 +410,7 @@ public final class ExecDriverChannel: AppletEventSink {
       end(.failed("it sent a second hello"))
 
     case (.greeting, .command), (.greeting, .find), (.greeting, .layout),
-      (.greeting, .clipboardRead), (.greeting, .clipboardWrite):
+      (.greeting, .clipboardRead), (.greeting, .clipboardWrite), (.greeting, .declareCommands):
       end(.failed("it sent a command before its hello"))
 
     case (
@@ -418,6 +456,13 @@ public final class ExecDriverChannel: AppletEventSink {
       }
 
       ask(.clipboardWrite(text), id: id)
+
+    case (.connected, .declareCommands(let id, let list)):
+      do {
+        ask(.declareCommands(try ExecWire.declaredCommands(list)), id: id)
+      } catch {
+        answer(id: id, with: .failure(AppletCommandError(.badArgument, "\(error)")))
+      }
 
     case (_, .refusal(let text)):
       end(.refused("The driver refused uniterm: \(StatusText.bounded(text, maximumBytes: 256))"))

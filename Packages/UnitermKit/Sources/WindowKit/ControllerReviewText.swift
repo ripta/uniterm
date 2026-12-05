@@ -568,6 +568,12 @@ enum ControllerReviewText {
     let place =
       denial.folder.map { " on the input folder \(LaunchApprovalText.escaped($0))" } ?? ""
 
+    guard denial.canAskAgain else {
+      return
+        "You denied \(denial.subject): \(denial.title)\(place). It stays denied until this run "
+        + "ends, and a new run asks again."
+    }
+
     return
       "You denied \(denial.subject): \(denial.title)\(place). Later requests are refused "
       + "without asking until you choose Ask Again."

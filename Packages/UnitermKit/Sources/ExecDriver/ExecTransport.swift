@@ -30,6 +30,16 @@ public enum ExecTransportFailure: Error, Sendable, Equatable, CustomStringConver
   }
 }
 
+/// What a queued outbound frame is, so a revocation drops what it must and keeps the rest.
+enum ExecOutboundKind: Sendable, Equatable {
+  /// A reply, an error, an event, or any other frame. It keeps its place in the queue.
+  case ordinary
+
+  /// A user's invocation of a driver's command. Revocation and the end of a run drop it while it
+  /// waits. Only a frame the writer already took off the queue can still reach the driver.
+  case invocation
+}
+
 /// What the transport's threads report. The channel hops to the main thread for each one.
 enum ExecTransportEvent: Sendable {
   /// Messages wait. Sent when the inbound queue goes from empty to holding one.
@@ -67,7 +77,7 @@ final class ExecTransport: @unchecked Sendable {
   private var inbound: [(message: ExecDriverMessage, bytes: Int)] = []
   private var inboundHead = 0
   private var inboundBytes = 0
-  private var outbound: [Data] = []
+  private var outbound: [(data: Data, kind: ExecOutboundKind)] = []
   private var outboundBytes = 0
   private var wantsRoomSignal = false
   private var closed = false
@@ -326,7 +336,7 @@ final class ExecTransport: @unchecked Sendable {
   /// Queues bytes for the driver's stdin. False when the transport is closed, or the bytes would
   /// pass the retained bound, which fails it.
   @discardableResult
-  func send(_ data: Data) -> Bool {
+  func send(_ data: Data, kind: ExecOutboundKind = .ordinary) -> Bool {
     state.lock()
 
     guard !closed, !failed else {
@@ -340,12 +350,38 @@ final class ExecTransport: @unchecked Sendable {
       return false
     }
 
-    outbound.append(data)
+    outbound.append((data, kind))
     outboundBytes += data.count
     state.signal()
     state.unlock()
 
     return true
+  }
+
+  /// Drops every invocation frame that still waits in the queue, and returns how many it dropped.
+  /// Every other frame keeps its place.
+  ///
+  /// The writer takes a frame off the queue before it writes it. A frame it is writing now is not
+  /// here to drop, so it is written whole, once.
+  @discardableResult
+  func dropQueuedInvocations() -> Int {
+    state.lock()
+
+    let dropped = outbound.filter { $0.kind == .invocation }
+
+    outbound.removeAll { $0.kind == .invocation }
+    outboundBytes -= dropped.reduce(0) { $0 + $1.data.count }
+
+    // The room a drop frees is room a held read may be waiting for.
+    let tell = !dropped.isEmpty && wantsRoomSignal
+
+    if tell { wantsRoomSignal = false }
+
+    state.unlock()
+
+    if tell { notify(.outboundRoom) }
+
+    return dropped.count
   }
 
   /// The bytes queued for stdin and not yet written.
@@ -369,7 +405,7 @@ final class ExecTransport: @unchecked Sendable {
         return
       }
 
-      let data = outbound.removeFirst()
+      let data = outbound.removeFirst().data
       state.unlock()
 
       guard writeAll(data) else { return }

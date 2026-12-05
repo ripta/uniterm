@@ -1,8 +1,8 @@
 # UTERM-028: Exec Driver Commands
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
-**Updated:** 2026-11-26
+**Updated:** 2026-12-02
 
 ## Dependencies
 
@@ -88,10 +88,12 @@ Original question: drivers already read stdin for events and out-of-order replie
 loop. Pushed, where a stalled driver fills the 4 MiB queue and is ended, or the same cursor read as Janet, where a
 stalled driver loses only the oldest events, with a count.
 
-Decision: pushed. The app sends an invocation message on stdin, as it sends applet events. (autonomous)
+Decision: pushed. The app sends an invocation message on stdin, as it sends applet events. (autonomous) Amended
+2026-12-02; see Decision Log.
 
-- An invocation carries UTERM-024's event fields: the command's name, the node ID of the pane whose content had focus,
-  and the input, the palette or the key.
+- An invocation carries UTERM-024's event fields: the command's name, the identity of the pane whose content had focus,
+  and the input, the palette or the key. The pane is the identity string a pane gets in the hello as `pane-id`, as
+  UTERM-024's event carries it. It is never a node ID.
 - Authority is checked again when the invocation is pushed.
 - Run end and revocation stop the pushing at once. Invocation frames still in the app's outbound queue are dropped
   then, as UTERM-024 discards buffered events. Only a frame already written to the pipe can reach the driver. It is
@@ -104,6 +106,8 @@ A cursor read would make every driver author build a long poll beside the push l
 reads per driver that the channel lacks today. UTERM-019 "Page events" rejected push for remote script callers, which
 had no push stream. It left UTERM-004's pushed driver events standing. A threshold that drops only invocations would
 drop them while events keep flowing, and the driver is ended at 4 MiB anyway. Converged in 1 pass.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-11-16
 
 ### Version skew
 
@@ -214,7 +218,7 @@ Original question, added by the whole-proposal review: the declaration and the i
 Their frame names and fields, and how a driver learns whether the user granted the power.
 
 Decision: the declaration is a request whose reply waits for the user's answer. One pushed frame tells the driver of a
-revocation. (autonomous)
+revocation. (autonomous) Amended 2026-12-02; see Decision Log.
 
 - Command names and keys use UTERM-024's spellings, written as JSON strings without the colon, such as `"cmd-shift-g"`.
   Titles are strings. UTERM-024's bounds apply.
@@ -227,14 +231,16 @@ revocation. (autonomous)
   nothing went live.
 - On revocation the app pushes `{"type":"commands","state":"ended","reason":"revoked"}`. Run end closes the channel, so
   it needs no frame.
-- An invocation is `{"type":"invocation","command":…,"pane":…,"input":…}`. The input is `{"kind":"palette"}` or
-  `{"kind":"key","key":…}`.
+- An invocation is `{"type":"invocation","command":…,"pane":…,"input":…}`. The `pane` is the identity string from the
+  hello's `pane-id`. The input is `{"kind":"palette"}` or `{"kind":"key","key":…}`.
 
 Rationale: a reply that waits for the user's answer is how a driver's clipboard and layout requests already work. A
 Janet controller learns of a revocation when its pending read fails. A driver has no pending read, so without the
 pushed frame it would keep showing its commands as live for the rest of the run. An immediate reply plus a pushed
 outcome would split one answer across two frames. Leaving the frames to implementation would let an implementer pick a
 permanent contract. Converged in 1 pass.
+
+**Decided by:** proposal-reviewer (autonomous), 2026-11-16
 
 ## Design Decisions (Open)
 
@@ -264,9 +270,9 @@ None.
 
 ### M1: Driver commands
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-20; see Decision Log.
+Amended 2026-12-02; see Decision Log.
 
 - A driver's declared commands show in the palette after the user allows them, and choosing one pushes an
   invocation that carries the command, the pane, and the input
@@ -277,7 +283,7 @@ Amended 2026-11-20; see Decision Log.
 - Neither the launch approval nor a controller's host-launch grant gives the command power
 - A denied declaration stays denied for the run, and its panel row offers no Ask Again
 - The panel row lists the declared keys, bounded with a count of the rest
-- The palette row and pane chrome name the driver with the same text, with its PID
+- The palette row, pane chrome, and the driver's status rows name the driver with the same text, with its PID
 - A driver's keys go live in an opted-in body of a member of its group
 - Authority is checked again at each push. Run end and revocation stop pushing, and drop invocation frames the app has
   not yet written
@@ -289,8 +295,8 @@ Amended 2026-11-20; see Decision Log.
   click first
 - A declaration refused for its bounds or a repeated name can be sent again in the same run
 - The declaration's success reply reaches the driver before any invocation. A revocation pushes the `commands` frame
-- Revocation and run end drop only queued invocation frames, and keep queued replies and events in order. A frame being
-  written when revocation lands is neither cut short nor sent twice
+- Revocation drops only queued invocation frames, and keeps queued replies and events in order. A frame being written
+  when revocation lands is neither cut short nor sent twice. Run end closes the channel, and nothing queued is written
 - A denied or withdrawn declaration replies `refused`, one refused for bounds, a repeated name, or a malformed list
   replies `bad-argument`, and one refused for a full panel replies `busy`
 - A declaration withdrawn by revocation replies with its error, and a driver that never held the grant gets no
@@ -304,6 +310,22 @@ Amended 2026-11-20; see Decision Log.
 - Revoking ends the driver's rows and keys at once, withdraws an unanswered declaration from Pending Requests, and
   leaves its own applet commands and events working. The refusal text covers its anchor commands
 - The declaration's panel row offers Allow for This Run and Deny, and no Allow Once
+
+**As built:**
+
+- The panel gains a run-only choice beside its existing ones, so every earlier row keeps its buttons. A denial of a
+  run-only row holds until the run ends, with no Ask Again.
+- A driver's declaration is read with the controller package's bounds and key reader, so the exec package now depends on
+  the controller package.
+- No UI test presses a key. No exec-capable applet has an opted-in body, so the real app shows the palette path alone.
+  The package tests prove the key path with a synthetic key event and an opted-in test body.
+- The window tests run a real perl driver in a real window against the real Pending Requests store. The transport and
+  channel tests use a real child that reads its input late or never. A test reads the documentation's "Driver commands"
+  section against the frames the app writes. A reader checks its sentences.
+- Found and fixed while building: a driver's own status rows named it before its PID existed, so the history read
+  `perl (driver 1)` where the panel, the palette, and the chrome read `perl (driver 1, PID 4242)`. The channel now issues
+  its status producer once the child has spawned. See the 2026-12-02 entry in the Decision Log.
+- The divergences from the decision text, and the run's best guesses, are in the 2026-12-02 Decision Log entries.
 
 ## Decision Log
 
@@ -382,12 +404,40 @@ Amended 2026-11-20; see Decision Log.
   and 5. "The version-5 frames" is renamed "The command frames", with the frames unchanged. Removed the risk that a
   version-4 driver refuses the unknown `versions` field, since there is no such field and UTERM-063 refuses pre-reset
   drivers. M1 lost its version offer checks and gained checks that the version stays 0 and the frames are documented.
+- 2026-12-02 (autonomous): M1 amendments, made while building it. "How invocations reach the driver" said an invocation
+  carries "the node ID of the pane whose content had focus". It now says the identity string a pane gets in the hello
+  as `pane-id`, as UTERM-024's built event carries it, since a driver sees no node ID anywhere else on the wire. "The
+  command frames" says the same of `pane`. M1 said "Revocation and run end drop only queued invocation frames, and keep
+  queued replies and events in order." It now says revocation does that, and run end closes the channel with nothing
+  queued written. A closed channel writes nothing, so run end has no replies or events to keep. The decision's own
+  claim holds, since an invocation not yet written never reaches the driver.
+- 2026-12-02 (autonomous): M1's run best guesses, none of which a user decision settled.
+  - At a pane that holds both a driver and a group owner, the driver takes the keys alone while it holds the grant, even
+    for a key it did not bind. The other reading lets the owner's key through where the driver bound none. "No pane has
+    two controllers' keys" says the first.
+  - The palette lists the driver's rows before the group owner's. The badge menu keeps its own order.
+  - A command in a declaration may carry only `name`, `title`, and `keys`. A field the app does not know is refused as
+    `bad-argument` before the panel, as the wire refuses an unknown field in a message.
+  - A declaration that finds the panel full is answered `busy`, and the run may declare again. A declaration after a
+    revoke is answered `refused`, and its text says the user revoked the driver.
+  - A refusal that names a key words it as the driver wrote it, with no colon. The shared key reader takes the sigil as
+    an argument for this, and a Janet declaration keeps its colon.
+  - A success reply carries an empty result object.
+  - The panel never offers Allow Once on this row. An Allow Once answer that arrives anyway is ignored, so the
+    declaration keeps waiting for Allow for This Run or Deny.
+- 2026-12-02 (autonomous): M1's check "The palette row and pane chrome name the driver with the same text, with its PID"
+  now names the driver's status rows too. The review of the work found that the channel's status producer was issued
+  before the child had a PID, so the history named a driver `perl (driver 1)`. Every other surface read
+  `perl (driver 1, PID 4242)`. The decision "The palette row names it as pane chrome does, which gains the driver's PID"
+  holds, and the status rows were one more surface that it covers. The channel now issues its producer once the child
+  has spawned.
 
 ## References
 
 - ADR-04: uniterm owns key bindings
 - ADR-07: failure isolation
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-09: control authority requires authenticated identity and explicit scope, superseded by ADR-14
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
 - ADR-11: deferred applet replies never hide effects
 - ADR-03: restored state never runs a program
 - ADR-08: UI responsiveness

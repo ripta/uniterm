@@ -358,12 +358,15 @@ public final class PendingRequestsWindowController: NSWindowController {
 
     case .question(let question):
       sessionButton.title = question.sessionTitle
-      shown =
-        question.onceOnly
-        ? [allowOnceButton, denyButton] : [allowOnceButton, sessionButton, denyButton]
 
-    case .denial:
-      shown = [askAgainButton]
+      switch question.offered {
+      case .all: shown = [allowOnceButton, sessionButton, denyButton]
+      case .onceOnly: shown = [allowOnceButton, denyButton]
+      case .runOnly: shown = [sessionButton, denyButton]
+      }
+
+    case .denial(let denial):
+      shown = denial.canAskAgain ? [askAgainButton] : []
 
     case nil:
       shown = []

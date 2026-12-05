@@ -44,7 +44,8 @@ final class ExecResultHoldTests: XCTestCase {
     let channel = ExecDriverChannel(
       launch: launch, environment: environment, applet: applet,
       paneIdentity: "p:own-pane", dispatcher: dispatcher, authority: { nil },
-      producer: center.issueProducer(kind: .applet, name: "driver"), host: host,
+      producer: { [weak self] _ in self?.center.issueProducer(kind: .applet, name: "driver") },
+      host: host,
       onEnd: { [weak self] end in self?.ended.append(end) })
 
     channels.append(channel)

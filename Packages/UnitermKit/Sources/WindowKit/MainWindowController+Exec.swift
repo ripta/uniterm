@@ -53,6 +53,12 @@ final class ExecAttachment {
   /// The browser powers the user allowed for this run. A new run starts with none.
   var browserGrants: Set<ControllerPermission> = []
 
+  /// What the run's one declaration of commands has come to. A new run starts with none.
+  var commandsState: DriverCommandsState = .none
+
+  /// The keys whose loss to another owner the user was told of in this run, so each is told once.
+  var droppedKeys: Set<ControllerKey> = []
+
   /// The pane the attachment drives.
   let pane: NodeID?
 
@@ -265,6 +271,8 @@ extension MainWindowController {
     attachment.revoked = false
     attachment.clipboardGrants = []
     attachment.browserGrants = []
+    attachment.commandsState = .none
+    attachment.droppedKeys = []
     pushControl(paneControls.set(driver: .exec, for: pane), to: pane)
 
     let drives: @MainActor () -> Bool = { [weak self, weak attachment] in
@@ -301,6 +309,8 @@ extension MainWindowController {
       },
       describe: { [weak self] value in self?.referencingPlaces(in: value, pane: pane) ?? value })
 
+    let center = statusCenter
+
     let channel = ExecDriverChannel(
       launch: launch, environment: environment, applet: applet,
       paneIdentity: placeIdentities.pane(pane, in: scriptWindowID), places: places,
@@ -308,7 +318,12 @@ extension MainWindowController {
       authority: {
         drives() ? nil : AppletCommandError(.refused, "the driver no longer drives this pane")
       },
-      producer: statusCenter.issueProducer(kind: .applet, name: Self.driverName(of: attachment)),
+      producer: { [weak attachment] pid in
+        guard let attachment else { return nil }
+
+        return center.issueProducer(
+          kind: .applet, name: Self.driverName(of: attachment, pid: pid))
+      },
       killGrace: execKillGrace,
       host: { [weak self] request, reply in
         guard let self else {
@@ -322,6 +337,10 @@ extension MainWindowController {
 
         case .find(let query):
           return driverFound(query, from: pane, as: owner, reply: reply)
+
+        case .declareCommands(let commands):
+          return driverDeclared(
+            commands, attachment: attachment, run: run, pane: pane, drives: drives, reply: reply)
 
         case .layout, .command:
           break
@@ -386,10 +405,13 @@ extension MainWindowController {
     ownerEnded(owner)
   }
 
-  /// Ends a driver run's clipboard questions and powers. A revoke does this too.
+  /// Ends a driver run's questions and powers: the clipboard and browser grants, and the commands
+  /// it declared. A revoke does this too. A declaration that waits is answered as ended, since the
+  /// run's questions end with it.
   func endDriverClipboard(of attachment: ExecAttachment) {
     attachment.clipboardGrants = []
     attachment.browserGrants = []
+    attachment.commandsState = .none
 
     guard let pane = attachment.pane else { return }
 
@@ -476,6 +498,9 @@ extension MainWindowController {
 
     case .find:
       reply(.failure(AppletCommandError(.failed, "a find is answered elsewhere")))
+
+    case .declareCommands:
+      reply(.failure(AppletCommandError(.failed, "a declaration is answered elsewhere")))
 
     case .command(let target, let tabIdentity, let submission):
       guard case .pane(scriptWindowID, let member)? = placeIdentities.place(of: target) else {
@@ -705,7 +730,7 @@ extension MainWindowController {
         clipboard.writeText(text)
         reply(.success(.object([:])))
 
-      case .layout, .command, .find:
+      case .layout, .command, .find, .declareCommands:
         reply(.failure(AppletCommandError(.failed, "not a clipboard request")))
       }
     }
@@ -747,8 +772,8 @@ extension MainWindowController {
       PermissionRequests.Key(
         requester: .driver(window: scriptWindowID, pane: pane.rawValue, run: run),
         power: power.kindName),
-      subject: Self.driverName(of: attachment), title: power.displayText, detail: detail,
-      sessionTitle: "Allow for This Run"
+      subject: Self.driverName(of: attachment), pid: attachment.channel?.pid,
+      title: power.displayText, detail: detail, sessionTitle: "Allow for This Run"
     ) { [weak attachment] answer in
       switch answer {
       case .deny:
@@ -801,7 +826,7 @@ extension MainWindowController {
 
       return sourceRefusal(pane, doing: "command other panes")
 
-    case .clipboardRead, .clipboardWrite, .find:
+    case .clipboardRead, .clipboardWrite, .find, .declareCommands:
       return nil
     }
   }

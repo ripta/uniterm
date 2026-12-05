@@ -46,8 +46,9 @@ extension MainWindowController {
 
   /// The controllers that have authority over the pane: the owners of the groups that hold it as
   /// a member or as their source, and the connections that act for it. An owner is a connection
-  /// or a running driver. A driver running in the pane counts while its run holds a clipboard
-  /// grant, so a driver that owns no group can still be revoked from its own pane.
+  /// or a running driver. A driver running in the pane counts while its run holds a clipboard,
+  /// browser, or commands grant, so a driver that owns no group can still be revoked from its own
+  /// pane.
   func controllers(of pane: NodeID) -> Set<GroupOwner> {
     var found = Set<GroupOwner>()
 
@@ -66,6 +67,7 @@ extension MainWindowController {
 
     if let attachment = execAttachments[pane], let owner = attachment.owner, !attachment.revoked,
       !attachment.clipboardGrants.isEmpty || !attachment.browserGrants.isEmpty
+        || attachment.grantedCommands != nil
     {
       found.insert(owner)
     }
@@ -344,10 +346,14 @@ extension MainWindowController {
 
     for attachment in execAttachments.values {
       if let owner = attachment.owner, owners.contains(owner) {
+        let heldCommands = attachment.grantedCommands != nil
+
         attachment.revoked = true
         attachment.channel?.failHeldReads(
           AppletCommandError(.refused, "the user revoked this driver's control"))
         endDriverClipboard(of: attachment)
+
+        if heldCommands { attachment.channel?.endCommands(because: .revoked) }
       }
     }
 
@@ -523,12 +529,20 @@ extension MainWindowController {
     }
   }
 
-  /// What the host calls a driver's run: its program and its owner number, which is unique within
-  /// the window. Two drivers of one program read differently, since a title cannot tell them
-  /// apart. A run that has not started has no number yet.
+  /// What the host calls a driver's run: its program, its owner number, which is unique within the
+  /// window, and its PID while it runs. Two drivers of one program read differently, since a title
+  /// cannot tell them apart. A run that has not started has no number yet.
   static func driverName(of attachment: ExecAttachment) -> String {
+    driverName(of: attachment, pid: attachment.channel?.pid)
+  }
+
+  /// The same name for a PID the caller already holds. The channel issues its status producer as
+  /// the child spawns, and passes the PID it just got.
+  static func driverName(of attachment: ExecAttachment, pid: pid_t?) -> String {
     guard let owner = attachment.owner else { return "\(attachment.program) (driver)" }
 
-    return "\(attachment.program) (driver \(owner.id))"
+    guard let pid else { return "\(attachment.program) (driver \(owner.id))" }
+
+    return "\(attachment.program) (driver \(owner.id), PID \(pid))"
   }
 }

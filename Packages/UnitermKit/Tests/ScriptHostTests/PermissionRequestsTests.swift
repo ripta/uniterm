@@ -39,7 +39,7 @@ final class PermissionRequestsTests: XCTestCase {
     for index in 0..<2 {
       let outcome = requests.ask(
         key(1), subject: "synthetic", title: "Open a file", detail: "request \(index)",
-        sessionTitle: "Allow for This Session", onceOnly: true
+        sessionTitle: "Allow for This Session", offering: .onceOnly
       ) { answers.append($0) }
 
       XCTAssertEqual(outcome, .waiting)
@@ -68,7 +68,7 @@ final class PermissionRequestsTests: XCTestCase {
         requests.ask(
           PermissionRequests.Key(requester: .launchEvent(UInt64(index)), power: "open files"),
           subject: "synthetic", title: "Open a file", detail: "event \(index)",
-          sessionTitle: "Allow", onceOnly: true
+          sessionTitle: "Allow", offering: .onceOnly
         ) { _ in })
     }
 
@@ -84,6 +84,114 @@ final class PermissionRequestsTests: XCTestCase {
     ) { _ in }
 
     XCTAssertEqual(other, .waiting)
+  }
+
+  private func runKey(_ run: UInt64) -> PermissionRequests.Key {
+    PermissionRequests.Key(
+      requester: .driver(window: 1, pane: 2, run: run), power: "controller-commands")
+  }
+
+  /// Catches a run-only row that an Allow once answer can release. The panel hides the button, and
+  /// the store ignores an answer that was never offered, so a stray one leaves the question
+  /// waiting and nothing is allowed.
+  func testARunOnlyRowIgnoresAllowOnceAndTheRunAnswerReleasesIt() {
+    let requests = PermissionRequests()
+    var answers: [PermissionRequests.Answer] = []
+
+    let outcome = requests.ask(
+      runKey(1), subject: "synthetic", title: "Declare commands", detail: "rerun",
+      sessionTitle: "Allow for This Run", offering: .runOnly
+    ) { answers.append($0) }
+
+    XCTAssertEqual(outcome, .waiting)
+
+    let row = requests.rows[0]
+
+    XCTAssertEqual(row.offered, .runOnly)
+    XCTAssertFalse(row.onceOnly)
+
+    requests.decide(row.id, .allowOnce)
+
+    XCTAssertEqual(answers, [])
+    XCTAssertEqual(requests.rows.count, 1)
+
+    requests.decide(row.id, .allowForSession)
+
+    XCTAssertEqual(answers, [.allowForSession])
+    XCTAssertTrue(requests.rows.isEmpty)
+  }
+
+  /// Catches a denial of a run-only row that Ask Again can lift. The denial holds until the run
+  /// ends, so a retry never reaches the user's question twice in one run. A denial of any other row
+  /// still offers the retry. The next run is another requester and asks.
+  func testADeniedRunOnlyRowStaysDeniedForTheRunAndAnotherRowCanAskAgain() {
+    let requests = PermissionRequests()
+
+    _ = requests.ask(
+      runKey(1), subject: "synthetic", title: "Declare commands", detail: "rerun",
+      sessionTitle: "Allow for This Run", offering: .runOnly
+    ) { _ in }
+
+    requests.decide(requests.rows[0].id, .deny)
+
+    let denial = requests.denials[0]
+
+    XCTAssertFalse(denial.canAskAgain)
+
+    requests.askAgain(denial.id)
+
+    XCTAssertTrue(requests.isDenied(runKey(1)), "Ask Again lifted a denial that holds for the run")
+
+    let outcome = requests.ask(
+      runKey(1), subject: "synthetic", title: "Declare commands", detail: "rerun",
+      sessionTitle: "Allow for This Run", offering: .runOnly
+    ) { _ in XCTFail("a denied declaration was asked again") }
+
+    XCTAssertEqual(outcome, .denied)
+    XCTAssertEqual(
+      requests.ask(
+        runKey(2), subject: "synthetic", title: "Declare commands", detail: "rerun",
+        sessionTitle: "Allow for This Run", offering: .runOnly
+      ) { _ in }, .waiting)
+
+    _ = requests.ask(
+      key(1), subject: "synthetic", title: "Read the clipboard", detail: "synthetic",
+      sessionTitle: "Allow for This Run"
+    ) { _ in }
+
+    requests.decide(requests.rows.first { $0.key == key(1) }!.id, .deny)
+
+    let other = requests.denials.first { $0.key == key(1) }!
+
+    XCTAssertTrue(other.canAskAgain)
+
+    requests.askAgain(other.id)
+
+    XCTAssertFalse(requests.isDenied(key(1)))
+
+    requests.end(.driver(window: 1, pane: 2, run: 1))
+
+    XCTAssertFalse(requests.isDenied(runKey(1)))
+  }
+
+  /// Catches a waiting declaration that its run's end answers as a decision, or that leaves a
+  /// denial behind for the next run to find. The requester's end answers it as withdrawn and
+  /// records nothing. The window's tests prove the row leaves the panel. They never see the answer
+  /// the holder of the declaration gets, so this is the owner of that rule.
+  func testTheEndOfARunWithdrawsItsWaitingDeclaration() {
+    let requests = PermissionRequests()
+    var answers: [PermissionRequests.Answer] = []
+
+    _ = requests.ask(
+      runKey(1), subject: "synthetic", title: "Declare commands", detail: "rerun",
+      sessionTitle: "Allow for This Run", offering: .runOnly
+    ) { answers.append($0) }
+
+    requests.end(.driver(window: 1, pane: 2, run: 1))
+
+    XCTAssertEqual(answers, [.withdrawn])
+    XCTAssertTrue(requests.rows.isEmpty)
+    XCTAssertTrue(requests.denials.isEmpty)
   }
 
   private func key(_ index: Int) -> PermissionRequests.Key {
