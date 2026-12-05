@@ -164,8 +164,14 @@ fixed ones.
   jobs were cancelled before they started.
 - Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
   after that. It passed on the rerun of the failed jobs.
-- Status: unresolved. "Name what the reloading page reported when it never renders" makes the next failure list
-  every render, failure, and content process end the shown page reported after the reload, with its generation.
+- Checked: 2026-12-04, locally. A passing run recorded no report, and the page stayed at generation 1. The wait passed
+  at once on the first render's state, before the reload reached the page. So most runs never checked the reload. CI's
+  failure fits a run where the reload reset the page first. Waiting for the reload's own render, the page showed
+  twice and rendered once, at generation 3.
+- Status: unresolved. "Wait for the reload's own render in the aside reload test" makes every run check the reload.
+  That may make a real stall fail more often. Why CI's render never came is not known. "Name what the reloading page
+  reported when it never renders" makes the next failure list every render, failure, and content process end the
+  shown page reported after the reload, with its generation.
   - No report at all means WebKit never finished either reload's load.
   - A render listed at a lower generation than the page's final one means the second reload reset the page after the
     first one rendered, and the second reload's render never came. The view drops a render from an older load before
