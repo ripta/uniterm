@@ -161,6 +161,16 @@ fixed ones.
 - Tracing: "Print each image's layout when a slide's alt-text box differs". The failure prints both images' `complete`,
   alt text, display, font, line height, border, padding, CSS size, and the slide's class and style. A different font
   size points at the slide's fit. A different border or display points at the broken-image rendering.
+- Seen again: 2026-12-05, once, in CI `package` of #189, run 47543130177. #189 changes the Controllers window and bug
+  files only.
+- Evidence: `SlideImageTests.swift:309`. Here `missing.png`, the first image, was the odd one at 55 by 50, and all
+  five other unshowable images were 54 by 50. The trace shows every other property equal: `complete`, alt text,
+  display, font size 34.556843 px, line height, border, padding, and the slide's scale 0.75625.
+- Lead, unproven: a broken image's alt-text box may be sized when its load fails and not again. The slide's fit sets
+  a fractional font size, so an image that failed before the fit settled keeps a box from another size or rounding.
+  The two sightings differ in which images are odd, which fits a race between the failures and the fit. A probe that
+  changes a slide's font size after an image fails, then measures it, settles the lead. If it holds, the fix is a
+  product change to how a failed image is measured, which is a design call.
 - Status: unresolved.
 
 ### `PresentationUITests` slide pane never takes the keyboard
@@ -257,6 +267,22 @@ fixed ones.
   "releasing request N threw ...", or the bridge's own answer to `dispose`.
 - Status: unresolved.
 
+### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
+  no package test runs.
+- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
+  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
+  8.4 s. Locally it takes 1.7 s.
+- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
+  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
+  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
+  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
+- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
+  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
+  "releasing request N threw ...", or the bridge's own answer to `dispose`.
+- Status: unresolved.
+
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
@@ -291,7 +317,12 @@ fixed ones.
   `login`. The session reported it before `sleep` showed up in the tree.
 - Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
 - Suspected cause: not traced. The busy signal may come from the shell's fork, before the child is listed under it.
-- Status: unresolved.
+- Cause: the busy flag rises before the shell forks, so the wait could end before `sleep` joined the tree.
+- Checked: with the shell counting to 200,000 before `sleep 1000`, the old wait failed every time with "(2) is not
+  greater than (2)".
+- Fix: "Wait for sleep in the process tree, not for the busy flag" waits until a member of the tree runs `sleep`. It
+  does the same in the two close tests, and drops their 300 ms sleeps.
+- Status: fixed, awaiting clean CI runs.
 
 ### `DataAsideLoadTests.testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading`
 
@@ -300,7 +331,10 @@ fixed ones.
 - Evidence: `DataAsideLoadTests.swift:678`, the session still loading read "idle", not "loading", after the bad send
   failed and before the test released its gate.
 - Checked: it passed 8 of 8 alone locally on #162's head, and in the local `make ci-package` run before the push.
-- Status: unresolved.
+- Cause: the first table starts loading only once its source resolves off the main actor. Until then the session is
+  idle, so a send that failed first found no table loading. A probe read "idle" right after the source was replaced.
+- Fix: "Wait for the first table to start loading before the failed send".
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInspectorTests.DebuggerTests`, two tests
 
@@ -429,6 +463,11 @@ fixed ones.
   jobs were cancelled before they started.
 - Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
   after that. It passed on the rerun of the failed jobs.
+- Seen again: 2026-12-05, in CI `package` attempt 1 of #182, run 47480789131, at `TextAsideLoadTests.swift:410`, in
+  0.47 s. #182 changes only a UI-test helper. The same job also failed
+  `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`.
+  Line 410 is the page text check, after the render wait. A failure there in 0.47 s means the wait passed at once on
+  the first render, and the reload then reset the page before its text was read. That fits the cause below.
 - Checked: 2026-12-04, locally. A passing run recorded no report, and the page stayed at generation 1. The wait passed
   at once on the first render's state, before the reload reached the page. So most runs never checked the reload. CI's
   failure fits a run where the reload reset the page first. Waiting for the reload's own render, the page showed
@@ -1118,6 +1157,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
 - Seen again: 2026-12-04, once, in the full local `make test-app` run of 308 UI tests that closed the `/work-queue` run for UTERM-065, UTERM-066 M1, and UTERM-055 M1. That run changed no image or data viewer code.
 - Evidence: `ImageViewerUITests.swift:651` failed with "XCTUnwrap failed ... no visible row".
 - Checked: it passed alone with `make test-app-select` on the same tree. A passing rerun proves nothing.
+- Next sighting: "Describe the table snapshot when the scroll test finds no visible row" makes the failure name the
+  frame the rows were checked against, the scroll view's frame then, and the snapshot's first rows with their frames.
+  Rows outside a stale frame mean the frame was read before the pane settled. No rows at all mean the table had not
+  loaded.
 
 ### `LauncherUITests.testCommandTwoPicksProgramModeAndFocusesTheCommandField`
 
@@ -1569,7 +1612,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   chrome code.
 - Evidence: `WindowChromeUITests.swift:51`, the window moved 52 points for an 80-point drag, outside the 20-point
   tolerance.
-- Status: unresolved.
+- Status: unresolved. "Say where the window sat when a title bar drag falls short" makes the failure give the frame
+  before and after the drag, the frame a second later, and every screen's frame and visible frame.
+  - A frame that moved on a second later means the read came before the drag settled.
+  - A window stopped at a visible frame's edge means the screen stopped it.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
@@ -1606,7 +1652,8 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the shard. uniterm does not define it, so it is a system window shown in the app's process when the launcher's
   field takes focus. Its owner is not identified: it is not in the text input or Spotlight frameworks a probe could
   load, and a web search found nothing.
-- Status: unresolved.
+- Status: unresolved. "Record the bundle of each window that takes the keyboard" logs the bundle, level, and frame of
+  each window that turns key. The next sighting names the framework that owns `SPRoundedWindow`.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 
