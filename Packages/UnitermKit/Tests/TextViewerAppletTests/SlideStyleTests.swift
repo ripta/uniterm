@@ -117,6 +117,25 @@ extension RemoteRig {
       + "The last fit was at width \(fitWidth)."
   }
 
+  /// The width and height the page's scroll bars take from the root. The slide root keeps its
+  /// scroll bars, so a Mac that shows legacy scroll bars, as CI's runners do, fits the slide 17
+  /// points short of the pane each way. A Mac with overlay scroll bars fits it at the pane's size.
+  /// The gutter does not depend on the pane's size, so a page that never learned a new size still
+  /// fails a check against it.
+  fileprivate func scrollGutter() async -> (width: Double, height: Double) {
+    let measured =
+      await page(
+        """
+        const root = document.documentElement;
+        return [window.innerWidth - root.clientWidth, window.innerHeight - root.clientHeight];
+        """) as? [Any] ?? []
+    let values = measured.map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+
+    guard values.count == 2 else { return (0, 0) }
+
+    return (values[0], values[1])
+  }
+
   func resize(to size: NSSize) {
     window.setContentSize(size)
     window.contentView?.layoutSubtreeIfNeeded()
@@ -187,11 +206,12 @@ final class SlideStyleTests: XCTestCase {
 
     rig.resize(to: NSSize(width: 480, height: 720))
 
-    let narrow = try await settledFit(rig) { abs($0.width - 480) < 2 }
+    let gutter = await rig.scrollGutter()
+    let narrow = try await settledFit(rig) { abs($0.width - (480 - gutter.width)) < 2 }
 
     rig.resize(to: NSSize(width: 1280, height: 300))
 
-    let short = try await settledFit(rig) { abs($0.height - 300) < 2 }
+    let short = try await settledFit(rig) { abs($0.height - (300 - gutter.height)) < 2 }
 
     XCTAssertLessThan(narrow.size, wideTall)
     XCTAssertLessThan(short.size, wideTall)
@@ -319,7 +339,8 @@ final class SlideStyleTests: XCTestCase {
 
     rig.resize(to: NSSize(width: 640, height: 360))
 
-    let after = try await settledFit(rig) { abs($0.width - 640) < 2 }
+    let gutter = await rig.scrollGutter()
+    let after = try await settledFit(rig) { abs($0.width - (640 - gutter.width)) < 2 }
     let fits = await rig.fitsPane()
 
     XCTAssertLessThan(after.size, before.size)
@@ -339,7 +360,7 @@ final class SlideStyleTests: XCTestCase {
       rig.resize(to: NSSize(width: 1280 - CGFloat(step) * 12, height: 720 - CGFloat(step) * 4))
     }
 
-    let finalWidth = 1280 - 39 * 12.0
+    let finalWidth = 1280 - 39 * 12.0 - (await rig.scrollGutter()).width
 
     let settled = await eventuallyAsync {
       guard let fit = await rig.fit() else { return false }
