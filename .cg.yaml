@@ -5,10 +5,12 @@ restrict:
 allow:
   - exact: [./scripts/check-sandbox-off.sh]
   - exact: [./scripts/check-sandbox-off.sh, .build/DerivedData/Build/Products/Debug/uniterm.app]
+  - exact: [./scripts/check-test-pasteboards.sh]
   - prefix: [./scripts/clean-test-processes.sh]
   - prefix: [./scripts/run-swift-tests.sh]
   - prefix: [./scripts/run-ui-tests.sh]
   - prefix: [./scripts/swiftpm-offline-check.sh]
+  - exact: [/opt/homebrew/bin/python3, /private/tmp/claude-501/s/526827517240/scratchpad/split-proof.py]
   - prefix: [/usr/bin/lldb, --batch]
   - prefix: [/usr/bin/sed]
   - prefix: [/usr/bin/swift, format]
