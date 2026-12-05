@@ -1092,10 +1092,6 @@
     return { tags: ELEMENTS.slice(), attributes: SANITIZER_CONFIG.ALLOWED_ATTR.slice() };
   };
 
-  // The pane asks for a refit when its size changes, so a fit never waits on WebKit's resize event
-  // alone. It shares the resize path's timer, so the two together still fit once.
-  api.refitSlide = scheduleSlideFit;
-
   // What the fit settled on, read only. A test reads it to check the size and the overflow cue.
   api.slideFit = function () {
     return {
