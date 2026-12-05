@@ -4,6 +4,16 @@ import ProcessInspection
 import ScriptWire
 import StatusKit
 
+/// What admitted a `uniterm open`.
+public enum ScriptOpenApproval: Sendable, Equatable {
+  /// The user answered a question that listed these paths and their count.
+  case namedRequest
+
+  /// A session's standing allowance let the open through with no question. The user never saw
+  /// these paths or their count.
+  case standingAllowance
+}
+
 /// What the window layer offers `uniterm open`. The host asks the user first, and calls this only
 /// for a request the user allowed. Until then no path is statted, opened, or typed, so it never
 /// reaches this protocol and no window code can touch it.
@@ -13,7 +23,10 @@ public protocol ScriptFileOpening: AnyObject {
   /// pane the command ran in, or nil when it ran in no terminal session. It returns at once and
   /// reports nothing about the files to the host. The window layer posts what failed in its own
   /// status message.
-  func open(_ paths: [String], from caller: ScriptCaller?)
+  ///
+  /// `approval` says whether the user saw these paths and their count. The window layer asks about
+  /// a large batch itself when the user did not.
+  func open(_ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval)
 
   /// The name the approval gives the caller's pane, or nil when the pane is gone.
   func label(of caller: ScriptCaller) -> String?
@@ -123,7 +136,8 @@ extension ScriptHost {
     let session = openSession(of: connection)
 
     if let session, openGrantHolds(session) {
-      return finishOpen(connection, request.paths, session: session, remember: false)
+      return finishOpen(
+        connection, request.paths, session: session, remember: false, approval: .standingAllowance)
     }
 
     askToOpen(connection, request.paths, session: session)
@@ -203,10 +217,10 @@ extension ScriptHost {
         refuseController(connection, Self.openWithdrawnText)
 
       case .allowOnce:
-        finishOpen(connection, paths, session: session, remember: false)
+        finishOpen(connection, paths, session: session, remember: false, approval: .namedRequest)
 
       case .allowForSession:
-        finishOpen(connection, paths, session: session, remember: true)
+        finishOpen(connection, paths, session: session, remember: true, approval: .namedRequest)
       }
     }
 
@@ -233,7 +247,8 @@ extension ScriptHost {
   /// checked again, since either can end while the question waits. The reply goes out before any
   /// path is looked at, so what it says never depends on a file.
   private func finishOpen(
-    _ connection: ScriptConnection, _ paths: [String], session: OpenSessionGrant?, remember: Bool
+    _ connection: ScriptConnection, _ paths: [String], session: OpenSessionGrant?, remember: Bool,
+    approval: ScriptOpenApproval
   ) {
     guard !connection.isClosed else { return }
 
@@ -258,7 +273,7 @@ extension ScriptHost {
     connection.send(.openDone)
     connection.closeAfterSending()
 
-    fileOpener.open(paths, from: caller)
+    fileOpener.open(paths, from: caller, approval: approval)
   }
 
   /// Ends the open grants of sessions that closed.

@@ -317,6 +317,79 @@ final class LaunchOpenApprovalTests: XCTestCase {
     XCTAssertEqual(anchor.controller.paneIDs.count, 3)
   }
 
+  private func largeBatch(_ prefix: String) throws -> [URL] {
+    try (0...RoutedOpener.confirmationThreshold).map {
+      try fixture.textFile("\(prefix)\($0).txt")
+    }
+  }
+
+  /// Catches a sender's session grant that opens a large batch with no question. The user never
+  /// saw a later event's paths or count, so the router asks as it does for the user's own open.
+  /// A small batch under the same grant opens with no question.
+  func testASessionGrantStillAsksAboutALargeBatchAndNotASmallOne() async throws {
+    _ = try running()
+
+    coordinator.receive([try fixture.textFile("seed.txt")], from: app(200))
+    await settle()
+    requests.decide(try row().id, .allowForSession)
+    await settle()
+
+    XCTAssertEqual(fixture.box.entries.count, 1)
+
+    let small = try (0..<RoutedOpener.confirmationThreshold).map {
+      try fixture.textFile("s\($0).txt")
+    }
+
+    coordinator.receive(small, from: app(200))
+    await settle()
+
+    XCTAssertTrue(fixture.box.asked.isEmpty, "a small batch asked")
+    XCTAssertEqual(fixture.box.entries.count, 1 + small.count)
+
+    let batch = try largeBatch("g")
+    fixture.box.approve = false
+
+    coordinator.receive(batch, from: app(200))
+    await settle()
+
+    XCTAssertTrue(requests.rows.isEmpty, "the grant asked the sender's question again")
+    XCTAssertEqual(fixture.box.asked, ["Open \(batch.count) files?"])
+    XCTAssertEqual(fixture.box.entries.count, 1 + small.count, "a declined batch opened")
+
+    fixture.box.approve = true
+
+    coordinator.receive(batch, from: app(200))
+    await settle()
+
+    XCTAssertEqual(fixture.box.entries.count, 1 + small.count + batch.count)
+  }
+
+  /// Catches the batch the user approved by name and count being asked about again. The question
+  /// listed every path, and the answer covers the count, whether it was once or for the session.
+  func testAnApprovedLargeBatchIsNotAskedAgain() async throws {
+    _ = try running()
+
+    let batch = try largeBatch("h")
+
+    coordinator.receive(batch, from: app(200))
+    await settle()
+    requests.decide(try row().id, .allowForSession)
+    await settle()
+
+    XCTAssertTrue(fixture.box.asked.isEmpty, "an approved batch was asked about again")
+    XCTAssertEqual(fixture.box.entries.count, batch.count)
+
+    let once = try largeBatch("i")
+
+    coordinator.receive(once, from: app(201))
+    await settle()
+    requests.decide(try row().id, .allowOnce)
+    await settle()
+
+    XCTAssertTrue(fixture.box.asked.isEmpty, "an approved batch was asked about again")
+    XCTAssertEqual(fixture.box.entries.count, batch.count + once.count)
+  }
+
   /// Catches a reused process ID that inherits a grant. The same ID with another version is
   /// another sender, so it is asked, and ending the first never touches it.
   func testAReusedPIDWithANewVersionNeverInheritsTheGrant() async throws {

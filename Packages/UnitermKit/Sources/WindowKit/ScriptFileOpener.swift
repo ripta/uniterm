@@ -20,10 +20,18 @@ public final class ScriptFileOpener: ScriptFileOpening {
 
   /// A command in a terminal session anchors to that session's pane. A command in none anchors to
   /// the focused pane of the most recently key window, which the coordinator falls back to.
-  public func open(_ paths: [String], from caller: ScriptCaller?) {
+  public func open(
+    _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
+  ) {
     let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
 
-    coordinator.receiveProgramOpen(urls) { [weak windows] in
+    let admitted: ProgramOpenApproval =
+      switch approval {
+      case .namedRequest: .namedRequest
+      case .standingAllowance: .standingGrant
+      }
+
+    coordinator.receiveProgramOpen(urls, approval: admitted) { [weak windows] in
       guard let caller, let window = caller.window, let pane = caller.pane,
         let controller = windows?.controller(forScriptWindow: window),
         controller.contains(pane: pane)

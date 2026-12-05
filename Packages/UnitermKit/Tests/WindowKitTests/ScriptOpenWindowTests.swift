@@ -197,6 +197,96 @@ final class ScriptOpenWindowTests: XCTestCase {
     XCTAssertEqual(texts.filter { $0.contains("missing.txt") }.count, 1, "\(texts)")
   }
 
+  private func largeBatch(_ prefix: String) throws -> [String] {
+    try (0...RoutedOpener.confirmationThreshold).map {
+      try fixture.textFile("\(prefix)\($0).txt").path
+    }
+  }
+
+  /// Catches a session allowance that opens a large batch with no question. The user never saw
+  /// the second command's paths or count, so the router asks about it as it does for the user's
+  /// own open. A declined question opens nothing.
+  func testASessionAllowanceStillAsksAboutALargeBatch() async throws {
+    let first = try await connect([try fixture.textFile("seed.txt").path])
+
+    _ = try await read(first)
+    let row = try await waitForRow()
+
+    fixture.windows.permissionRequests.decide(row.id, .allowForSession)
+    _ = try await read(first)
+    _ = await waitUntil { fixture.box.entries.count == 1 }
+
+    let batch = try largeBatch("g")
+    let count = batch.count
+
+    fixture.box.approve = false
+
+    let second = try await connect(batch)
+
+    let reply = try await read(second)
+
+    XCTAssertEqual(reply, .openDone)
+    XCTAssertTrue(fixture.windows.permissionRequests.rows.isEmpty, "the allowance asked again")
+
+    _ = await waitUntil { !fixture.box.asked.isEmpty }
+    await settle()
+
+    XCTAssertEqual(fixture.box.asked, ["Open \(count) files?"])
+    XCTAssertEqual(fixture.box.entries.count, 1, "a declined batch opened")
+
+    fixture.box.approve = true
+
+    let third = try await connect(batch)
+
+    _ = try await read(third)
+    _ = await waitUntil { fixture.box.entries.count == 1 + count }
+
+    XCTAssertEqual(fixture.box.asked.count, 2)
+    XCTAssertEqual(fixture.box.entries.count, 1 + count)
+  }
+
+  /// Catches a session allowance that asks about a batch the router would let through. A small
+  /// batch under the allowance opens with no question at all.
+  func testASessionAllowanceOpensASmallBatchWithNoQuestion() async throws {
+    let first = try await connect([try fixture.textFile("seed.txt").path])
+
+    _ = try await read(first)
+    let row = try await waitForRow()
+
+    fixture.windows.permissionRequests.decide(row.id, .allowForSession)
+    _ = try await read(first)
+
+    let small = try (0..<RoutedOpener.confirmationThreshold).map {
+      try fixture.textFile("s\($0).txt").path
+    }
+
+    let second = try await connect(small)
+
+    _ = try await read(second)
+    _ = await waitUntil { fixture.box.entries.count == 1 + small.count }
+
+    XCTAssertTrue(fixture.windows.permissionRequests.rows.isEmpty)
+    XCTAssertTrue(fixture.box.asked.isEmpty, "a small batch asked")
+    XCTAssertEqual(fixture.box.entries.count, 1 + small.count)
+  }
+
+  /// Catches the batch that the user approved by name and count being asked about again when the
+  /// answer was Allow for This Terminal Session. The question showed every path.
+  func testAnApprovedLargeBatchIsNotAskedAgainEvenWhenTheAnswerIsForTheSession() async throws {
+    let batch = try largeBatch("h")
+    let peer = try await connect(batch)
+
+    _ = try await read(peer)
+    let row = try await waitForRow()
+
+    fixture.windows.permissionRequests.decide(row.id, .allowForSession)
+    _ = try await read(peer)
+    _ = await waitUntil { fixture.box.entries.count == batch.count }
+
+    XCTAssertTrue(fixture.box.asked.isEmpty, "an approved batch was asked about again")
+    XCTAssertEqual(fixture.box.entries.count, batch.count)
+  }
+
   /// Catches an open from a command in no session that finds no pane to sit beside. It anchors to
   /// the focused pane of the most recently key window, without bringing it forward.
   func testACallerInNoSessionAnchorsToTheMostRecentWindow() async throws {

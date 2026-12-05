@@ -231,6 +231,8 @@ final class CommandHelperSandboxTests: XCTestCase {
 private final class ShippedOpenRecorder: ScriptFileOpening {
   private(set) var paths: [[String]] = []
 
-  func open(_ paths: [String], from caller: ScriptCaller?) { self.paths.append(paths) }
+  func open(_ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval) {
+    self.paths.append(paths)
+  }
   func label(of caller: ScriptCaller) -> String? { nil }
 }
