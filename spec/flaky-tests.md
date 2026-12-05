@@ -62,6 +62,27 @@ fixed ones.
 
 ## Potential
 
+### `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`
+
+- Seen: 2026-12-05, once, in CI `package` attempt 1 of #182, run 47480789131. #182 changes only a UI test helper,
+  which no package test reaches.
+- Evidence: `BrowserInputTests.swift:616`, the download hold counted 1 start where 0 was expected. So one of the five
+  synthesized clicks on the `download` link was taken as the page's own. The test took 7.0 s on CI. Locally it takes
+  0.2 s.
+- Checked: a link decision counts as the user's only when it finds a mouse-up noted at most `LinkGesture.bound`, 1 s,
+  before it. The tab notes the mouse-up before WebKit sees the event. The decision comes back from the web content
+  process, so a loaded runner can make it late. The test runs on the wall clock. The test page has no other link a
+  decision could spend the note on. Its class of 16 tests passed once locally after the tracing change.
+- Lead, unproven: a late decision on a loaded runner. Another link decision spending the click's note would fail the
+  same way.
+- Tracing: "Name what each link decision found of a mouse-up". The tab keeps its last eight link decisions, each with
+  the file it named and its verdict: `noNote`, `onTime(age)`, or `late(age)`. The assertion prints them. A `late`
+  verdict on `file.txt` confirms the lead, and its age says how late. A `noNote` verdict points at a note another
+  decision spent, and the decisions before it name that one.
+- If the lead holds, a real user on a loaded machine meets it too. Their click is counted as the page's, and enough of
+  them bring the question. The fix is then a design call on the gate's bound, not a test change.
+- Status: unresolved.
+
 ### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
 
 - Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
