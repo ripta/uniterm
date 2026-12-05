@@ -118,7 +118,14 @@ fixed ones.
   `Hello, wörld! 1+`, 16 of the 20 characters, so the last four keys never reached the page in time. The test took
   19.3 s.
 - Checked: it passed 3 of 3 alone locally on the same head, and it passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
+  the page's keyup count beside its keydown count.
+  - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
+  - Equal counts mean the tail's keys never reached the page at all.
+  - No package run has failed this test since that change, as of 2026-12-05.
+  - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
+    per turn or per input method completion, would change how the command delivers keys. That is a design call, and
+    it waits on this evidence.
 
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
