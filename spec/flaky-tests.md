@@ -1284,7 +1284,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the page never learned the new size. Reporting the page's resize count, `clientWidth` and `clientHeight`, and the
   last fit's width in these tests' failure messages would tell those apart. If the page never learned the size or
   never got the event, the host could ask the page to refit after its frame changes.
-- Status: unresolved.
+- Seen again: 2026-12-05, in CI `package` attempt 1 of #174, run 47459965423, on the batch rebased onto main. The same
+  three tests failed with the same messages, and no other slide test failed.
+- Fix: "Ask the page to refit a slide when the pane's size changes", added to #174. The pane now asks the page to
+  refit after the web view's size changes, so a fit no longer rests on WebKit sending `resize`. Its new test blocks
+  the page's own `resize` listeners and still sees a fit at the new size. It fails without the change.
+- Tracing: "Report what the page measured when a slide never refits", also in #174. A failure in these three tests now
+  prints the page's resize-event count, its window and root sizes, the pane's size, and the last fit's width, in the
+  `package` job's log. A failure after the fix with the page's size still at the old value means the page never
+  learned the new size. The fix does not cover that case.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ControllerRunTests.testANativeEntryThatLoadsOutsideCodeIsRefusedBeforeItRuns`
 
