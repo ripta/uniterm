@@ -939,6 +939,23 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     return members
   }
 
+  /// The tree under `root` once `sleep` is in it. The session reads busy as soon as the shell
+  /// starts the command, which can be before the shell forks, so the busy flag alone does not
+  /// mean the child exists.
+  private func treeHoldingSleep(under root: pid_t) async throws -> [TreeMember] {
+    var members: [TreeMember] = []
+
+    try await waitUntil("sleep to show under the shell") {
+      members = recordTree(of: root)
+
+      return members.contains {
+        ProcessInspection.executablePath(of: $0.record.pid)?.hasSuffix("/sleep") == true
+      }
+    }
+
+    return members
+  }
+
   private func signalPath(of pid: pid_t) -> ExpectedSignalPath {
     ProcessInspection.executablePath(of: pid)?.hasSuffix("/login") == true ? .pid : .token
   }
@@ -956,10 +973,11 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let login = try XCTUnwrap(
       Set(children(of: getpid())).subtracting(before).first, "the session's child was not found")
 
-    try run("sleep 1000", in: session)
-    try await waitUntil("sleep to run") { session.isRunningSomething }
+    // The shell counts to 200,000 before it forks, so the session reads busy well before `sleep`
+    // is in the tree. A test that read the tree on the busy flag alone failed here every time.
+    try run("i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done; sleep 1000", in: session)
 
-    let members = recordTree(of: login)
+    let members = try await treeHoldingSleep(under: login)
     defer { endTree(members) }
 
     XCTAssertGreaterThan(members.count, 2, "no sleep under the shell")
@@ -989,10 +1007,8 @@ final class TerminalSessionIntegrationTests: XCTestCase {
       Set(children(of: getpid())).subtracting(before).first, "the session's child was not found")
 
     try run("trap '' HUP; sleep 1000", in: session)
-    try await waitUntil("sleep to run") { session.isRunningSomething }
-    try await Task.sleep(for: .milliseconds(300))
 
-    let members = recordTree(of: child)
+    let members = try await treeHoldingSleep(under: child)
     XCTAssertGreaterThan(members.count, 2, "no sleep under the shell")
     defer { endTree(members) }
 
@@ -1023,10 +1039,8 @@ final class TerminalSessionIntegrationTests: XCTestCase {
       Set(children(of: getpid())).subtracting(before).first, "the session's child was not found")
 
     try run("sleep 1000", in: session)
-    try await waitUntil("sleep to run") { session.isRunningSomething }
-    try await Task.sleep(for: .milliseconds(300))
 
-    let members = recordTree(of: child)
+    let members = try await treeHoldingSleep(under: child)
     defer { endTree(members) }
 
     for member in members {

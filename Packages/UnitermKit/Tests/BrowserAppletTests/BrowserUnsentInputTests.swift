@@ -68,6 +68,12 @@ final class BrowserUnsentInputTests: XCTestCase {
       text, replacementRange: NSRange(location: NSNotFound, length: 0))
   }
 
+  /// The main frame's reports since the test started watching them, as JSON.
+  private func seen(in harness: BrowserHarness) async -> String? {
+    try? await harness.tab.webView.evaluateJavaScript(
+      "JSON.stringify(window.seen)", in: nil, contentWorld: UnsentInputTracker.world) as? String
+  }
+
   private func byID(_ id: String) -> String { "document.getElementById('\(id)')" }
 
   private func inFrame(_ id: String) -> String {
@@ -187,18 +193,30 @@ final class BrowserUnsentInputTests: XCTestCase {
       var send = handler.postMessage.bind(handler);
       window.seen = [];
       handler.postMessage = function (body) { window.seen.push(body.unsent); send(body); };
+      // Every check runs half a second late, so the steps below cannot lean on a fast timer.
+      var later = window.setTimeout.bind(window);
+      window.setTimeout = function (run, delay) { return later(run, (delay || 0) + 500); };
       void 0;
       """, in: nil, contentWorld: world)
 
+    // The tracker reports a frame's state only when its check finds it changed. A clear typed
+    // before the check ran would leave the frame looking unchanged, so the edit's report comes
+    // first.
     await type("edited", in: harness, focusing: byID("main"))
-    await type("m", in: harness, focusing: byID("main"))
-
-    await harness.eventuallyAsync("the main frame reported its edit and its clear") {
-      let seen = try? await harness.tab.webView.evaluateJavaScript(
-        "JSON.stringify(window.seen)", in: nil, contentWorld: world)
-
-      return seen as? String == "[true,false]"
+    await harness.eventuallyAsync("the main frame reported its edit") {
+      await self.seen(in: harness) == "[true]"
     }
+
+    let edited = await seen(in: harness)
+    XCTAssertEqual(edited, "[true]")
+
+    await type("m", in: harness, focusing: byID("main"))
+    await harness.eventuallyAsync("the main frame reported its clear") {
+      await self.seen(in: harness) == "[true,false]"
+    }
+
+    let cleared = await seen(in: harness)
+    XCTAssertEqual(cleared, "[true,false]")
 
     XCTAssertTrue(harness.tab.hasUnsentInput, "the main frame cleared the subframe's mark")
 

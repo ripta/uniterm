@@ -100,12 +100,12 @@ func openedFile(_ data: Data, named name: String = "a.png", in folder: URL) thro
 /// Waits for `condition` and fails the test with `message` when it never holds.
 @MainActor
 func expectEventually(
-  _ message: String = "", file: StaticString = #filePath, line: UInt = #line,
+  _ message: @autoclosure () -> String = "", file: StaticString = #filePath, line: UInt = #line,
   _ condition: @MainActor () -> Bool
 ) async {
   let held = await Harness.eventually(condition)
 
-  XCTAssertTrue(held, message, file: file, line: line)
+  XCTAssertTrue(held, message(), file: file, line: line)
 }
 
 /// A slideshow clock that waits until a test calls `tick`. The slideshow's own sleep suspends here,

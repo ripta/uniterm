@@ -118,7 +118,14 @@ fixed ones.
   `Hello, wörld! 1+`, 16 of the 20 characters, so the last four keys never reached the page in time. The test took
   19.3 s.
 - Checked: it passed 3 of 3 alone locally on the same head, and it passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
+  the page's keyup count beside its keydown count.
+  - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
+  - Equal counts mean the tail's keys never reached the page at all.
+  - No package run has failed this test since that change, as of 2026-12-05.
+  - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
+    per turn or per input method completion, would change how the command delivers keys. That is a design call, and
+    it waits on this evidence.
 
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
@@ -157,7 +164,19 @@ fixed ones.
   jobs were cancelled before they started.
 - Checked: it passed in the PR's local `make test-package` before the push, in its whole class alone, and 4 of 4 alone
   after that. It passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Checked: 2026-12-04, locally. A passing run recorded no report, and the page stayed at generation 1. The wait passed
+  at once on the first render's state, before the reload reached the page. So most runs never checked the reload. CI's
+  failure fits a run where the reload reset the page first. Waiting for the reload's own render, the page showed
+  twice and rendered once, at generation 3.
+- Status: unresolved. "Wait for the reload's own render in the aside reload test" makes every run check the reload.
+  That may make a real stall fail more often. Why CI's render never came is not known. "Name what the reloading page
+  reported when it never renders" makes the next failure list every render, failure, and content process end the
+  shown page reported after the reload, with its generation.
+  - No report at all means WebKit never finished either reload's load.
+  - A render listed at a lower generation than the page's final one means the second reload reset the page after the
+    first one rendered, and the second reload's render never came. The view drops a render from an older load before
+    reporting it, so such a render cannot show up here.
+  - A content process end means WebKit lost the page.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
@@ -167,7 +186,11 @@ fixed ones.
   `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread` and
   `ImageViewerScrollTests.testScrollMovesTheImageTheWayAScrollViewMovesItsDocument`, which points to a loaded runner.
 - Checked: it passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Lead, not confirmed: the tests' harness ends a helper as unresponsive once a ping goes 500 ms unanswered, and a
+  loaded runner could leave a busy helper's pong that late.
+- Status: unresolved. "Print the image helper's events when the open test's waits run out" makes the next failure
+  name every event the helper sent and whether it still runs. An unresponsive end confirms the lead. No event at all
+  means the helper never answered its hello.
 
 ### `QuestionsUITests.testEveryAnswerTypeReturnsItsShape`
 
@@ -333,7 +356,10 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   `testAnUnsafeReviewOffersThreeChoicesAndNoTrust` failed at `ControllerConsentUITests.swift:147`, clicking the Window
   menu's "Pending Requests…" item, with "Invalid parameter not satisfying: point.x != INFINITY". The menu never
   opened. The other 288 tests passed, and the class passed 11 of 11 alone right after, on the final tree.
-- Status: unresolved.
+- Status: unresolved. The sightings name several different failures. For the 2026-12-01 crash, "Wait for each
+  Window menu item before clicking it" makes the consent tests wait until the item can take a click. A menu that
+  opens late then passes. A menu that never opens now fails with "the Window menu never showed", not with XCUITest's
+  crash. The others need their kept logs read under the stalled-event fields in the Rule section.
 
 ### `PendingRequestsUITests.testADenialReachesTheProgramAndClearsTheIndicator`
 
@@ -494,7 +520,9 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   passed in `make ci-package` locally on that tree, in CI on PRs #72 and #73, and in the rerun of the failed job.
 - Suspected cause: 13 is SIGPIPE's number. The script or its `/usr/bin/true` child may write to a pipe that already
   closed. Not confirmed.
-- Status: unresolved.
+- Status: unresolved. "Name the script run's exit or signal when a granted run fails" makes the next failure read
+  "ended by signal 13" for SIGPIPE, or "exited with status 13" for a status the run itself chose. The script command
+  defines no status 13, so the second would come from something it passes through.
 
 ### `TerminalSessionIntegrationTests.testShellSeesTheNewSize`
 
@@ -502,8 +530,12 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   reading CI logs, not at the time.
 - Evidence: both runs failed with "timed out waiting for stty to report S:11x49" after about 20 s. The rerun of each
   failed job passed on the same head.
-- Suspected cause: unknown. No CI run since 2026-11-06 has failed it.
-- Status: unresolved.
+- Cause: the old test typed `stty size` right after the resize. libghostty applies a resize to the pty 25 ms later, so
+  `stty` could still report the old size, and the wait for the new one never ended. No CI run since 2026-11-06 has
+  failed it.
+- Fix: "Bump Ghostty to 1.4.0 with Zig 0.17.0", merged in #33 on 2026-11-07. The test's script now waits for the
+  SIGWINCH the kernel sends once the size changes, and asks only then. Both sightings came before it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `BrowserUnsentInputTests.testEditsInASubframeMarkTheTabAndOnlyThatFrameClearsIt`
 
@@ -518,8 +550,16 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   and its clear" after 19.049 s. It was the only failure in that job. The test passed in 0.46 to 0.70 s in the
   `package` jobs of the other three pull request runs after the sharding landed, and in the rerun. Its message now also
   names the clear, so it may come from a different wait than the 2026-11-08 sighting. That is not confirmed.
-- Suspected cause: unknown. No cause is guessed from two sightings.
-- Status: unresolved. Two sightings in CI and no fix, so it sets no N and stays under Potential.
+- Cause of the 2026-11-25 sighting: a race in the test. The tracker posts only when its check finds the frame's state
+  changed, and its first check runs on a timer. The test typed the edit and the clear with only a script round trip
+  between them. When both landed before the check ran, the field read unchanged, nothing was posted, and the wait for
+  `[true,false]` timed out. Slowing the tracker's timer by 500 ms in the test failed it every time, with the same
+  message.
+- Fix: "Wait for the unsent-input edit report before typing the clear". The test now waits for the edit's report
+  before it types the clear, and every check in it runs 500 ms late, so it cannot lean on a fast timer. Its failure
+  now names what the main frame reported. The fix does not explain the 2026-11-08 sighting, whose older wait was for
+  the edit alone.
+- Status: fixed, awaiting clean CI runs.
 
 ### `LauncherUITests.testAShortPaneKeepsTheFilterBoxAndScrollsToTheLastEntry`
 
@@ -679,7 +719,12 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   Once in the local `make test-package` that checked the browser download batch before its push. Both failed the
   first case, the 0,40 precise scroll, with "no oracle". The class passed alone right after the local failure, and the
   CI rerun passed.
-- Status: unresolved. The earlier fix does not cover this sighting.
+- Status: unresolved. The earlier fix does not cover this sighting. "Say whether the scroll test's oracle moves
+  after its bound" makes a "no oracle" failure keep polling for up to 10 s more, then say whether and when the
+  reference scroll view moved, which screen held its window, and whether the main display slept. The case fails
+  either way.
+  - A move soon after the bound means the scroll view's later pass ran late on a loaded runner.
+  - No move at all, with no screen or a sleeping display, points to a scroll that waits on the display.
 
 ### `ShortcutOwnershipUITests.testARemapOntoAnAppletKeyWinsAndWarnsOnce`
 
@@ -709,7 +754,9 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   closes the palette only through its field's `cancelOperation`, and the palette sets that field as first responder
   before Cmd-T returns. This matches the stalled single events in the `CommandPaletteUITests`, `StatusBarUITests`, and
   `WindowsUITests` entries. Not confirmed: why the events went unconfirmed. The CI run kept no `testmanagerd` log.
-- Status: unresolved.
+- Status: unresolved. Since "Name the class of each window the input recorder sees turn key", the kept log names the class
+  of the window that took the keyboard. "Record the bundle of each window that takes the keyboard" adds the bundle of each window that takes or gives up the keyboard. uniterm's own windows name the app. A window
+  from a system framework names that framework, which says what showed it.
 - Next sighting: the kept log shows which of the stalled key's numbered events timed out. The frontmost lines and the
   key-window lines show whether another app or a panel held the keyboard. For each timed-out event, the app's records
   show whether uniterm dequeued it, and which first responder held the keyboard then. UTERM-060 M5 reads this entry's
@@ -765,7 +812,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   went unconfirmed. uniterm was frontmost, activated at the test's start. The shard's kept log was not read, so it is
   not known whether uniterm took the event.
 - Suspected cause: the lost-key pattern of the entries above.
-- Status: unresolved.
+- Status: unresolved. Like the `ShortcutOwnershipUITests` entry, the Escape went out just as a text field took
+  focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
+  keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
+  the app. A window from a system framework names that framework, which says what showed it.
 
 ### `BrowserPageUITests.testTheDownloadSegmentShowsTheNamePercentAndCountLight`
 
@@ -953,7 +1003,10 @@ Fixed by: "Wait for the app to be frontmost before UI tests type, and paste open
   quarantines the test process for high logging volume and drops its records. The test reads its own process's log
   entries, as the reaper test does. Not checked: CI keeps no `log show` output for the run, so the quarantine line
   cannot be looked for.
-- Status: unresolved.
+- Fix: "Run the log store tests in a test process of their own", merged in #160 on 2026-12-01. The test is now
+  `WebContentProcessLogStoreTests.testAKillLogsThePidPathAndFailuresButNotAGoneProcess`. `make test-package` runs the
+  log store tests in a process apart from the rest of the suite, so the suite's logging no longer counts against it.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ExecDriverChannelTests.testAStalledStdinFailsWithoutBlockingTheEmitter`
 
@@ -978,8 +1031,12 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `ExecDriverChannelTests.swift:435` failed with "an emit to a stalled driver took 5.472993850708008e-05 s,
   against 2.4493932723999023e-05 s to a reading one". The bound is twice the healthy cost, 4.9e-05 s. The rerun of the
   failed jobs, attempt 2, passed this test.
-- Status: unresolved. The comparison holds the stalled median under twice the healthy one, and a runner whose speed
-  shifts between the two measured runs can still cross it.
+- Fix: "Measure stalled emits in pairs with emits to a reading driver". Each driver now hosts its own applet, and the
+  test alternates chunks of 1,000 emits between them, ten pairs in all. It requires the median of the ten
+  stalled-to-reading ratios to stay under 2. A runner whose speed shifts slows both chunks of a pair alike. A send
+  made to sleep 200 µs while more than 64 KiB waited still fails it, at a median ratio of 10.3. The load shift itself
+  is not reproduced in a test, so the test pins the fix, not the failure.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MessageHistoryUITests.testFocusMessageHistoryDrivesARowCursorWithRealKeys`
 
@@ -993,7 +1050,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   assertion passed.
 - Suspected cause: any status change while the history is open rebuilds its rows and drops the selection. Filed as
   `20261129-history-cursor-lost-on-a-status-change`.
-- Status: unresolved.
+- Seen again: 2026-12-05, in CI on the `uterm-025` branch, run 47485825289. It failed at
+  `MessageHistoryUITests.swift:208`, Escape then Focus Message History then two Down presses. The cursor sat on the
+  newest warning row, the first row, where the test expected `pane two note 2`. So the Down presses moved nothing, or
+  a rebuild after them put the cursor back on the first row. The filed bug's rebuild would leave no cursor at all, so
+  this sighting fits it only if a rebuild also resets the cursor to the first row. Not checked.
+- Checked: the CI run's kept log shows both Down presses dequeued by the app, with `HistoryTableView` as first
+  responder for each. So the keys reached the table, and the cursor still ended on the first row.
+- Status: unresolved. "Record each table selection change in the input recorder" logs every cursor move with its row.
+  - A move to row 2 and a later move back to row 0 with no key between means something reset the cursor.
+  - No move after the Down presses means the table took the keys and did not move.
 
 ### `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes`
 
@@ -1022,7 +1088,22 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in a local full `make test-app` during the UTERM-032 M2 work-queue run. That change
   touches remembered approvals, not the status bar. The test failed at `WindowSlotUITests.swift:271` with "(410.0,
   752.0, 688.0, 16.0) runs into (461.0, 755.0, 17.5, 10.0), light, bottom". The other 288 tests passed.
-- Status: unresolved.
+- Status: unresolved. "Read the window slots again a second after they overlap" makes the failure carry a second
+  read of every frame, a second after the first. The check still fails on the first read.
+  - Frames that no longer overlap mean the bar was still laying out at its new edge, which is the suspected missing
+    completion signal.
+  - Frames that still overlap mean the bar settled with the message area across the slots, which is a layout bug.
+
+### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
+
+- Seen: 2026-12-05, once, in CI on main, run 47476422624. It failed at `ImageViewerUITests.swift:1271` with the reply
+  "step 6 done " where "step 6 done - -" was expected. Every other step matched.
+- Cause: the test took the first line starting with the step's number, finished or not. The script writes each reply
+  in parts, and the test read the file between them.
+- Checked: with the script made to pause between the two halves of each reply, the old test failed every reply after
+  the first in the same way. The pause stays in the test.
+- Fix: "Read only the script's finished reply lines in the image pane test" takes only lines that end in a newline.
+- Status: fixed, awaiting clean CI runs.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`
 
@@ -1036,7 +1117,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, in CI `app (1)` attempt 2 of #155, which changes no UI or message history code. It ran past
   XCTest's 2-minute allowance and was ended as hung, after the loss strip had shown. Each element query took about
   5 s on that runner, from 82 s into the test onward. The other 42 tests in the shard passed after the restart.
-- Status: unresolved.
+- Seen again: 2026-12-04, in CI `app (1)` attempt 1 of #174, run 47420097000, which lands UTERM-030's slides and no
+  message history code. It again ran past the 2-minute allowance after the loss strip showed, with element queries
+  taking about 5 s each from 85 s into the test.
+- Checked: 2026-12-05, locally, on an idle machine. One existence query took 0.04 s before the 450-post flood and 1.1 to
+  1.4 s after it, in both appearances. So the flood's rows alone make each query about 30 times slower. A runner about
+  4 times slower than this machine reaches CI's 5 s.
+- Status: unresolved. The cost follows the rows XCUITest walks, not a stall. "Time the history's queries around the
+  loss strip's flood" prints both timings on every run, so CI's log now gives the runner's figures too. A fix makes the
+  flood cheaper to query, such as fewer rows in view, or proves the 5 s is something else. That is a design call on the
+  test, not made here.
 
 ### `FileOpenUITests.testOpenWithSavesAPickThatCommandOFollowsAndClearsIt` and `testThePanelStartsInTheShellsFolderOrHomeWhenTheFolderIsGone`
 
@@ -1129,7 +1219,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
   3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
   rerun passed.
-- Status: unresolved. The fix did not cover this sighting.
+- Status: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over the iframe
+  flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle machine it
+  ran 0.030 s of a 0.030 s gap.
+  - Run time near the whole gap means the main thread was busy. Either uniterm's handling of the reports or WebKit's
+    own work for the new frames held it, and the test does not tell those apart yet.
+  - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
+    wait. Then the 1 s wall-clock bound measures the runner, not uniterm.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
@@ -1151,7 +1247,10 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Evidence: `UnitermUITestCase.swift:509`, "Return left the launcher", the same helper failure as the
   `ExecPaneUITests.testASuspendedDriverAnswersNothingWhileTheUserTypesAndThenResumes` entry. The run's kept log was
   not read. It passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Status: unresolved. Like the `ShortcutOwnershipUITests` entry, the key went out just as the launcher's field took
+  focus. The next sighting's kept log names the class, and since "Record the bundle of each window that takes the
+  keyboard", the bundle of each window that takes or gives up the keyboard. uniterm's own windows name
+  the app. A window from a system framework names that framework, which says what showed it.
 
 ## Fixed
 

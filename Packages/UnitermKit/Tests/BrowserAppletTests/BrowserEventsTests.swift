@@ -655,15 +655,25 @@ final class BrowserEventsTests: XCTestCase {
 
     let start = cursor(try fields(send(harness, "next-events", on: reference)))
     var longestGap = Duration.zero
+    var longestGapRan = Duration.zero
     var last = ContinuousClock.now
+    var lastRan = Self.mainThreadRan()
     let ticking = Flag()
 
+    // CI has seen gaps of seconds on loaded runners. The main thread's own CPU time over the
+    // longest gap tells a thread that was busy, near the whole gap, from one that was not running.
     let ticker = Task { @MainActor in
       while ticking.on {
         let now = ContinuousClock.now
+        let ran = Self.mainThreadRan()
 
-        longestGap = max(longestGap, now - last)
+        if now - last > longestGap {
+          longestGap = now - last
+          longestGapRan = ran - lastRan
+        }
+
         last = now
+        lastRan = ran
 
         await Task.yield()
       }
@@ -712,7 +722,17 @@ final class BrowserEventsTests: XCTestCase {
 
     XCTAssertLessThanOrEqual(largest, 63 * 1024, "a reply passed the script reply cap")
     XCTAssertGreaterThan(dropped, 0, "a full buffer drops its oldest and counts them")
-    XCTAssertLessThan(longestGap, .seconds(1), "the main thread was held")
+    XCTAssertLessThan(
+      longestGap, .seconds(1),
+      "the main thread was held for \(longestGap), and ran for \(longestGapRan) of it")
+  }
+
+  /// The CPU time the calling thread has used.
+  private static func mainThreadRan() -> Duration {
+    var time = timespec()
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time)
+
+    return .seconds(time.tv_sec) + .nanoseconds(time.tv_nsec)
   }
 }
 

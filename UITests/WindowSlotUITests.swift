@@ -266,9 +266,21 @@ final class WindowSlotUITests: UnitermUITestCase {
     }
 
     let frames = ordered.map(\.frame)
+    let overlaps = zip(frames, frames.dropFirst()).contains { $0.maxX > $1.minX + 0.5 }
+
+    // CI has seen the message area span the bar with the layout slot inside it. The check fails on
+    // the first read either way. A second read a second later says whether the bar was still
+    // laying out, or settled that way.
+    var later = ""
+
+    if overlaps {
+      Thread.sleep(forTimeInterval: 1)
+      later = ". A second later the frames were \(ordered.map(\.frame))"
+    }
 
     for (left, right) in zip(frames, frames.dropFirst()) {
-      XCTAssertLessThanOrEqual(left.maxX, right.minX + 0.5, "\(left) runs into \(right), \(place)")
+      XCTAssertLessThanOrEqual(
+        left.maxX, right.minX + 0.5, "\(left) runs into \(right), \(place)\(later)")
     }
 
     for frame in frames {

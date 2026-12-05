@@ -388,6 +388,27 @@ final class TextAsideLoadTests: XCTestCase {
     let drop = applet.replaceSource(withDropped: second)
     let standby = try await standbyRendering(applet)
 
+    // CI once saw the old page never report itself rendered after the reload. What the shown page
+    // reported from here on names where it stopped. The pane's own callbacks still run.
+    var reports: [String] = []
+    let shownBefore = view.generation
+    let rendered = view.onRendered
+    let failed = view.onFailed
+    let terminated = view.onTerminated
+
+    view.onRendered = { [weak view] in
+      reports.append("rendered \(view?.generation ?? -1)")
+      rendered?()
+    }
+    view.onFailed = { reason in
+      reports.append("failed: \(reason)")
+      failed?(reason)
+    }
+    view.onTerminated = {
+      reports.append("content process ended")
+      terminated?()
+    }
+
     applet.reload()
     applet.fileChanged(FileSignature.of(path: first.path))
 
@@ -401,9 +422,16 @@ final class TextAsideLoadTests: XCTestCase {
     XCTAssertEqual(applet.record.path, first.path)
     XCTAssertEqual(warnings(host, mentioning: "second.md").count, 1, "\(host.sent)")
 
-    let reloaded = await Harness.eventually { applet.content.markdownView?.isRendered == true }
+    // The reload reads the file off the main actor, so the page still holds its first render for a
+    // while. A newer generation, rendered, with no load left running, is the reload's own.
+    let reloaded = await Harness.eventually {
+      view.generation > shownBefore && view.isRendered && !applet.isLoading
+    }
 
-    XCTAssertTrue(reloaded)
+    XCTAssertTrue(
+      reloaded,
+      "the page at generation \(view.generation) reported \(reports), and the pane shows "
+        + "\(applet.content.markdownView === view ? "it" : "another page")")
 
     let text = await pageText(applet.content.markdownView)
 
