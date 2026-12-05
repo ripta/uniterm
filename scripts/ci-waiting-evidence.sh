@@ -26,6 +26,11 @@ read_stalls=(
 # The first main push whose failed shards upload the kept log. Nothing earlier can hold evidence.
 since="2026-11-26T04:23:45Z"
 
+# The end of the window that spec/reports/20261205-ci-first-try-failures.md measured. Enough later
+# pull request runs make a second measurement worth comparing with it.
+remeasure_since="2026-12-05T19:08:00Z"
+remeasure_runs="${CI_WAITING_EVIDENCE_REMEASURE_RUNS:-50}"
+
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 mkdir -p "$cache"
@@ -125,15 +130,21 @@ limit="$(test_step_limit)"
 : >"$scratch/stall-read"
 : >"$scratch/limit"
 : >"$scratch/unread"
+: >"$scratch/remeasure"
 
 pages "repos/$repo/actions/runs?status=completed&created=%3E%3D$since" .workflow_runs \
-  '.workflow_runs[] | select(.name == "ci") | "\(.id) \(.run_attempt)"' >"$scratch/runs"
+  '.workflow_runs[] | select(.name == "ci") |
+    "\(.id) \(.run_attempt) \(.event) \(.conclusion) \(.created_at)"' >"$scratch/runs"
 
-while read -r run attempts; do
+while read -r run attempts event run_conclusion created; do
   [[ -n "$run" ]] || continue
+
+  ran_tests=0
 
   for ((attempt = 1; attempt <= attempts; attempt++)); do
     while IFS=$'\t' read -r job name conclusion started _ test_seconds; do
+      ran_tests=1
+
       # A rerun attempt lists the jobs it did not rerun again, with their first times.
       key="$run $name $started"
       if grep -qxF "$key" "$scratch/seen"; then
@@ -174,6 +185,13 @@ while read -r run attempts; do
       fi
     done < <(attempt_jobs "$run" "$attempt")
   done
+
+  # A run that changed only documents skips the app jobs, and a cancelled run has no result. Neither
+  # says anything about a first try.
+  if [[ "$event" == pull_request && "$ran_tests" -eq 1 && "$created" > "$remeasure_since" ]] \
+    && [[ "$run_conclusion" == success || "$run_conclusion" == failure ]]; then
+    echo "$run" >>"$scratch/remeasure"
+  fi
 done <"$scratch/runs"
 
 echo "Failures of the remapped shortcut test on CI since $since:"
@@ -194,6 +212,15 @@ if [[ -s "$scratch/limit" ]]; then
   sed 's/^/  /' "$scratch/limit"
 else
   echo "  WAITING: none."
+fi
+
+remeasured="$(wc -l <"$scratch/remeasure" | tr -d ' ')"
+echo "Pull request runs that ran the tests since $remeasure_since, toward a second first-try measurement:"
+if [[ "$remeasured" -ge "$remeasure_runs" ]]; then
+  echo "  FIRED: $remeasured of $remeasure_runs. Run make ci-first-try-report SINCE=$remeasure_since and compare it with"
+  echo "  spec/reports/20261205-ci-first-try-failures.md."
+else
+  echo "  WAITING: $remeasured of $remeasure_runs."
 fi
 
 if [[ -s "$scratch/unread" ]]; then
