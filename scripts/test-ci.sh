@@ -330,7 +330,7 @@ fi
 echo "PASS: a missing input produces no key"
 
 # The swift test watchdog samples with macOS's `sample`, so it is proved only on macOS. The changes
-# job runs these checks on Linux, and the package job runs them again on macOS.
+# job runs these checks on Linux, and half 0 of the package jobs runs them again on macOS.
 if [[ "$(uname -s)" != Darwin ]]; then
   echo "SKIP: the package test time limit runs only on macOS"
   exit 0

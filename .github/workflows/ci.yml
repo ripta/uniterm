@@ -114,13 +114,20 @@ jobs:
 
   # Package tests and UI shards run in parallel after SwiftPM preparation. A push whose tree a
   # merged PR already passed skips both.
+  #
+  # The package tests run as two jobs, each with half of the test targets. A serial run of all of
+  # them took about 31 minutes: about 6 to build and check, and about 24 to test. Each half builds
+  # and then tests for about 12 minutes. Half 0 also runs the other checks. So each job needs about
+  # 18 minutes, and a slow runner needs room past that.
   package:
     needs: [changes, swiftpm]
     if: needs.changes.outputs.build_required == 'true' && needs.changes.outputs.tested != 'true'
     runs-on: macos-26
-    # The job needs about 31 minutes, build included, since the inspector bridge's real WebKit
-    # suites landed. A slow runner needs room past that.
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -131,10 +138,16 @@ jobs:
           cache-key: ${{ needs.swiftpm.outputs.cache-key }}
           cache-hit: ${{ needs.swiftpm.outputs.cache-hit }}
 
-      - name: make ci-package
+      - name: Checks besides the package tests
+        if: matrix.shard == 0
         env:
           GIT_ALLOW_PROTOCOL: file
-        run: make ci-package
+        run: make ci-package-checks
+
+      - name: Package tests, half ${{ matrix.shard }} of 2
+        env:
+          GIT_ALLOW_PROTOCOL: file
+        run: make test-package-shard SHARD=${{ matrix.shard }}
 
   app:
     needs: [changes, swiftpm]
