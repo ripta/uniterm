@@ -123,6 +123,20 @@ fixed ones.
   and asks its applet to take the keyboard. On CI, the review panel had just closed, and the main window became key
   again after it. A focus that ran before the window was key again would leave nothing focused. That timing is not
   checked.
+- Seen again: 2026-12-05, in `app (1)` of #180, run 47485825289. The same two tests failed the same way. The kept
+  log shows the order: the review's Allow click at 06:14:23.7, WebKit's web content process born at 24.495, the
+  panel resigning key at 24.516, and the main window key again at 24.519. So the layout focused the slide pane while
+  the panel was key, and the slide could only show after the main window was key again. No input event reached the
+  app after that, so the kept log names no first responder.
+- Checked, lead refuted locally: both tests pass locally, alone and with the rest of the class. A temporary build
+  held the first slide's show for 3 s, which forced CI's order: focus while the panel was key, the main window key
+  again, then the show. The slide still took the keyboard. The terminal held it the whole time, so the text viewer's
+  deferred focus found the responder it waited on. Becoming key moved no responder.
+- Tracing: "Log each step that moves the keyboard between panes". Each focus request, each move of the focus mark,
+  and the text viewer's deferred focus decision log the window's key state and first responder, in the
+  `dev.uniterm.app` `focus` category. The kept log now collects that category. At the next sighting, read the
+  `[dev.uniterm.app:focus]` lines of the failing test in the shard's kept log. They show which responder the slide
+  waited on, which one held the keyboard when the slide showed, and whether the page was refused the keyboard.
 - Status: unresolved. It blocks UTERM-025's landing. It fails every CI attempt so far, so it is not a flake.
 
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
