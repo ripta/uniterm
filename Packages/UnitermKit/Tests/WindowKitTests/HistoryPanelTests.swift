@@ -372,6 +372,79 @@ final class HistoryPanelTests: XCTestCase {
     XCTAssertFalse(panel.isKeyboardEngaged)
   }
 
+  /// Catches a row cursor that a status change drops. A new message rebuilds the rows at index 0,
+  /// and the cursor must stay on the same record, not the same index.
+  func testTheRowCursorSurvivesANewMessageWhileTheKeyboardIsEngaged() throws {
+    let fixture = try makeFixture()
+    fixture.controller.openPane(.terminalShell, axis: .row)
+    fixture.log.made[1].say(.info, "first")
+    fixture.log.made[1].say(.info, "second")
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    XCTAssertTrue(panel.isKeyboardEngaged)
+    panel.moveCursor(toRow: 1)
+    let record = try XCTUnwrap(panel.cursorRecordID)
+    XCTAssertEqual(record, fixture.center.history.first?.id)
+
+    fixture.log.made[1].say(.info, "third")
+
+    XCTAssertEqual(panel.cursorRecordID, record)
+  }
+
+  /// Catches a reading panel that grows a cursor it never had. A rebuild with the keyboard
+  /// disengaged leaves no row selected.
+  func testARebuildGivesAReadingPanelNoCursor() throws {
+    let fixture = try makeFixture()
+    fixture.log.made[0].say(.info, "first")
+    open(fixture)
+
+    fixture.log.made[0].say(.info, "second")
+
+    XCTAssertNil(panel(fixture).cursorRecordID)
+  }
+
+  /// Catches a cursor that vanishes when its row leaves the filter. The row that takes its place is
+  /// the next older survivor. Newest first, the rows are e, d, c, b, a. The cursor sits on d. The
+  /// pane 1 filter hides d, so the cursor moves to c.
+  func testTheCursorMovesToTheNearestSurvivorWhenItsRowLeavesTheFilter() throws {
+    let fixture = try makeFixture()
+    fixture.controller.openPane(.terminalShell, axis: .row)
+    let (one, two) = (fixture.log.made[0], fixture.log.made[1])
+    one.say(.info, "a")
+    two.say(.info, "b")
+    one.say(.info, "c")
+    two.say(.info, "d")
+    one.say(.info, "e")
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    panel.moveCursor(toRow: 1)
+    XCTAssertEqual(panel.cursorRecordID, fixture.center.history[3].id)
+
+    panel.select(.pane(1))
+
+    XCTAssertEqual(panel.cursorRecordID, fixture.center.history[2].id)
+  }
+
+  /// Catches a cursor that disappears when nothing older survives. The cursor sits on the oldest
+  /// row, which the filter hides, so it moves to the closest newer survivor.
+  func testTheCursorFallsBackToANewerSurvivorWhenNoOlderRowRemains() throws {
+    let fixture = try makeFixture()
+    fixture.controller.openPane(.terminalShell, axis: .row)
+    let (one, two) = (fixture.log.made[0], fixture.log.made[1])
+    two.say(.info, "a")
+    one.say(.info, "b")
+
+    fixture.controller.dispatch(.focusMessageHistory)
+    let panel = panel(fixture)
+    panel.moveCursor(toRow: 1)
+
+    panel.select(.pane(1))
+
+    XCTAssertEqual(panel.cursorRecordID, fixture.center.history[1].id)
+  }
+
   /// Catches a key loop that leaves the panel out: the table, the filter, and the loss control
   /// when it shows.
   func testTabReachesTheFilterAndTheLossControl() throws {

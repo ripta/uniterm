@@ -1,6 +1,7 @@
 # An open message history loses its row cursor whenever the status changes
 
-**Status:** open
+**Status:** fixed
+**Fixed:** 2026-12-04
 **Estimate:** small; one non-trivial design decision, the cursor when its row leaves the list. See Fix.
 
 ## Observed
@@ -56,3 +57,7 @@ Not trivial: where the cursor goes when its row leaves the filter or the retaine
 The user chose the nearest remaining row. When the cursor's row leaves the filter or the retained history, the cursor
 moves to the row next to where the old one sat. A rebuild restores the cursor by record ID, and only while the keyboard
 is engaged.
+
+## Fix
+
+"Keep the message history's row cursor across a rebuild". A rebuild while the keyboard is engaged restores the cursor by record ID. When its record left, the cursor takes the nearest survivor in the old order: older neighbors first, since one slides into the vacated position, then newer ones. `HistoryPanelTests` pins the survival on a new message and both fallbacks. Each test failed before the fix with a nil cursor.

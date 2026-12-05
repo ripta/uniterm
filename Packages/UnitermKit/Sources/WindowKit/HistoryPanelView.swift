@@ -208,6 +208,17 @@ final class HistoryPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate
     }
   }
 
+  /// The ID of the record under the row cursor, or nil when there is no cursor. Tests read it.
+  var cursorRecordID: UInt64? {
+    let row = table.selectedRow
+    return shown.indices.contains(row) ? shown[row].id : nil
+  }
+
+  /// Puts the row cursor on `row`, as the arrow keys would. Tests call it.
+  func moveCursor(toRow row: Int) {
+    table.selectRowIndexes([row], byExtendingSelection: false)
+  }
+
   /// The number of cell views the table has built. A long history builds only the ones in view.
   var builtCellCount: Int {
     table.subviews.reduce(0) { $0 + ($1 is NSTableRowView ? 1 : 0) }
@@ -309,12 +320,42 @@ final class HistoryPanelView: NSView, NSTableViewDataSource, NSTableViewDelegate
       case .pane(let id): messages.filter { $0.source.paneID == id }
       }
 
+    let before = shown
+    let cursor =
+      isKeyboardEngaged && before.indices.contains(table.selectedRow) ? table.selectedRow : nil
+
     shown = Array(matching.reversed())
     lines = shown.map(StatusBarContent.historyLine)
 
     table.reloadData()
+
+    if let cursor, let row = survivingRow(for: cursor, in: before) {
+      table.selectRowIndexes([row], byExtendingSelection: false)
+    }
+
     layoutSubtreeIfNeeded()
     reportExposure()
+  }
+
+  /// The row in the rebuilt list that the cursor belongs on. `old` is the list the cursor sat in,
+  /// and `index` its position there. The cursor keeps its record when the record survives. A new
+  /// row lands at index 0, so the match is by ID and never by position.
+  ///
+  /// A record that left takes the nearest survivor in the old order. Older neighbors come first,
+  /// because one of them slides into the vacated position. Newer neighbors come next, nearest
+  /// first. This stays correct when rows were also inserted above the cursor.
+  private func survivingRow(for index: Int, in old: [StatusMessage]) -> Int? {
+    guard !shown.isEmpty else { return nil }
+
+    let rows = Dictionary(uniqueKeysWithValues: shown.enumerated().map { ($1.id, $0) })
+    let older = old.indices.filter { $0 >= index }
+    let newer = old.indices.filter { $0 < index }.reversed()
+
+    for candidate in older + newer {
+      if let row = rows[old[candidate].id] { return row }
+    }
+
+    return min(index, shown.count - 1)
   }
 
   private func rebuildFilterMenu() {
