@@ -137,8 +137,13 @@ fixed ones.
   the mark, which hid the bug. "Nothing has keyboard focus" in the report means only that no element inside the web
   view reported focus.
 - Fix: "Move the focus mark with the keyboard when no event follows". The mark also follows each change of the
-  window's first responder, observed by key-value observing. `FocusMarkTests` moves the responder with no event, and
-  failed before the fix with the mark left on pane 1.
+  window's first responder, observed by key-value observing.
+- Regression and fix: on its first CI run the observer followed a responder AppKit picked on its own while a restored
+  window was not yet key. The window then gave that pane the keyboard instead of the restored one.
+  `PlaceholderPaneReviewUITests` lost its expected failure, and `ImageViewerUITests.testClosingAnAnimatingViewerNeverAsks`
+  never saw the viewer's status. "Follow the focus mark only in a key window" guards both ways the mark follows.
+  `FocusMarkTests` pins that guard in a window that is not key. The presenter tests prove the key-window case in the
+  app, since a test window never becomes key.
 - Status: fixed, awaiting clean CI runs.
 
 ### `BrowserInputTests.testASynthesizedClickOnADownloadLinkNeverCountsTowardTheQuestion`
