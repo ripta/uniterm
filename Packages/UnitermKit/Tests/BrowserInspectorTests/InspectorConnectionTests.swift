@@ -1,3 +1,4 @@
+import BrowserTestSupport
 import WebKit
 import XCTest
 
@@ -155,7 +156,8 @@ final class InspectorConnectionTests: XCTestCase {
 
     XCTAssertEqual(
       connection.lastCleanup, .confirmed,
-      "the frontend holds nothing for the command the host gave up on")
+      "the frontend holds nothing for the command the host gave up on: "
+        + (connection.lastCleanupFailure ?? "no failure recorded"))
 
     await connection.close()
   }
@@ -190,7 +192,8 @@ final class InspectorConnectionTests: XCTestCase {
 
     await connection.end()
 
-    XCTAssertEqual(connection.lastCleanup, .confirmed)
+    XCTAssertEqual(
+      connection.lastCleanup, .confirmed, connection.lastCleanupFailure ?? "no failure recorded")
 
     await connection.close()
   }
@@ -230,6 +233,52 @@ final class InspectorConnectionTests: XCTestCase {
     XCTAssertLessThanOrEqual(sent, 3, "a control id left its span")
 
     await connection.close()
+  }
+
+  /// A failed cleanup records why it failed, so a failure on CI names its cause. A bridge that
+  /// still holds a command and a bridge that never answers fail for different reasons.
+  func testAFailedCleanupNamesItsCause() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+
+    let held = LinkLog()
+    let clock = ManualClock()
+    let silent = InspectorConnection(webView: fixture.webView, clock: clock, makeLink: held.factory)
+
+    _ = try await silent.connect()
+
+    let link = try XCTUnwrap(held.links.first)
+
+    link.holds["dispose"] = .before
+
+    let ending = Task { await silent.end() }
+
+    await link.waitUntilHeld()
+    clock.advance(by: .seconds(4))
+    await ending.value
+
+    XCTAssertEqual(silent.lastCleanup, .failed)
+    XCTAssertEqual(silent.lastCleanupFailure, "no answer within 3.0 seconds")
+
+    link.release()
+    await silent.close()
+
+    let busy = LinkLog()
+    let holding = InspectorConnection(webView: fixture.webView, makeLink: busy.factory)
+
+    _ = try await holding.connect()
+
+    try XCTUnwrap(busy.links.first).cannedAnswers["dispose"] = ["ok": true, "pending": 1]
+
+    await holding.end()
+
+    XCTAssertEqual(holding.lastCleanup, .failed)
+    XCTAssertTrue(
+      holding.lastCleanupFailure?.hasPrefix("the bridge answered dispose with") == true,
+      holding.lastCleanupFailure ?? "no failure recorded")
+
+    await holding.close()
   }
 
   static let busy =
