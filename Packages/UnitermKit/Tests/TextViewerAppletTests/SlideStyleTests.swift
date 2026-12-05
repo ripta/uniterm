@@ -326,6 +326,30 @@ final class SlideStyleTests: XCTestCase {
     XCTAssertTrue(fits)
   }
 
+  /// Catches a slide whose fit hangs on WebKit's resize event alone. The page's own resize
+  /// listeners never run here, as on a runner where WebKit stalled the event, and a pane resize
+  /// still fits the slide at the new size, since the pane asks the page to refit.
+  func testAPaneResizeRefitsWithoutThePagesResizeEvent() async throws {
+    let rig = RemoteRig(size: projector)
+    defer { rig.applet.close() }
+
+    await rig.showSlide(titled)
+
+    let before = try await rig.needFit()
+
+    _ = await rig.page(
+      """
+      window.addEventListener('resize', function (event) { event.stopImmediatePropagation(); },
+        { capture: true });
+      """)
+
+    rig.resize(to: NSSize(width: 640, height: 360))
+
+    let after = try await settledFit(rig) { abs($0.width - 640) < 2 }
+
+    XCTAssertLessThan(after.size, before.size)
+  }
+
   /// Catches a refit that loops or stalls while the split drags. Forty sizes in a row end with
   /// one settled fit for the last size, and the page still answers.
   func testADragOfManySizesSettlesOnTheLastOne() async throws {

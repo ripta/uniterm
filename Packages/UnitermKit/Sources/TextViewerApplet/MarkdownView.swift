@@ -168,6 +168,12 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   private var restoreAnchor: MarkdownAnchor?
   private var closed = false
 
+  /// The web view's size the page last heard of from the pane, and whether a refit request is out
+  /// or wanted.
+  private var refitSize = NSSize.zero
+  private var refitRunning = false
+  private var refitWanted = false
+
   /// Builds the view, or nil when the rule list cannot be compiled. A view without it is never
   /// built.
   static func make(
@@ -245,6 +251,36 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
+  }
+
+  override func layout() {
+    super.layout()
+    askForSlideRefit()
+  }
+
+  /// A slide fits the page's size. The page refits on its own resize event, and the pane asks too,
+  /// since WebKit can hold that event back on a loaded machine. A size that changes while a request
+  /// is out sends one more request when it returns, so the last size always gets a fit.
+  private func askForSlideRefit() {
+    let size = webView.frame.size
+
+    guard pageReady, scheme.document?.isSlide == true, size != refitSize else { return }
+
+    refitSize = size
+    refitWanted = true
+
+    guard !refitRunning else { return }
+
+    refitRunning = true
+
+    Task { [weak self] in
+      while let self, self.refitWanted {
+        self.refitWanted = false
+        _ = await self.run("window.umViewer.refitSlide()")
+      }
+
+      self?.refitRunning = false
+    }
   }
 
   #if DEBUG
