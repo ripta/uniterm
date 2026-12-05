@@ -75,3 +75,16 @@ Keep the failed address in the bar after a typed load fails. The design calls:
 - When it clears. A tab switch, Escape, and the next load each need a defined result.
 
 A regression test would repeat the three repro rows in `BrowserAddressTests`.
+
+## Decided 2026-12-04
+
+The user chose:
+
+- The bar holds the failing URL the browser tried, such as `https://nosuchhost.invalid/` for a typed
+  `nosuchhost.invalid`. This matches Safari and Chrome.
+- The bar shows it as plain text. The red invalid mark means the browser refused the address, which is not true of a
+  host that did not resolve. The status bar warning explains the failure.
+- `failedLoad` is recorded for every failed provisional load, not only for one that builds an error page.
+  `address(of:)` reads it. Reload's behavior for a warning-only failure does not change.
+- The failed address belongs to its tab. A tab switch keeps it, Escape while editing returns to it, and the tab's next
+  load replaces it.
