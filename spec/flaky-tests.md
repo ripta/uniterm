@@ -174,7 +174,11 @@ fixed ones.
   `BrowserEventsTests.testAThousandIframesNeverPushAReplyPastTheCapOrBlockTheMainThread` and
   `ImageViewerScrollTests.testScrollMovesTheImageTheWayAScrollViewMovesItsDocument`, which points to a loaded runner.
 - Checked: it passed on the rerun of the failed jobs.
-- Status: unresolved.
+- Lead, not confirmed: the tests' harness ends a helper as unresponsive once a ping goes 500 ms unanswered, and a
+  loaded runner could leave a busy helper's pong that late.
+- Status: unresolved. "Print the image helper's events when the open test's waits run out" makes the next failure
+  name every event the helper sent and whether it still runs. An unresponsive end confirms the lead. No event at all
+  means the helper never answered its hello.
 
 ### `QuestionsUITests.testEveryAnswerTypeReturnsItsShape`
 

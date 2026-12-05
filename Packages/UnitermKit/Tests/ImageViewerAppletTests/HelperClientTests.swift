@@ -40,12 +40,17 @@ final class HelperClientTests: XCTestCase {
     let (client, log) = makeClient()
     client.open(try openedFile(ImageFixtures.png(width: 200, height: 100), in: folder))
 
-    await expectEventually { log.opened != nil }
+    // CI once saw both waits run out. The helper's events say whether it ended, and how.
+    await expectEventually("the open, with events \(log.events), running \(client.isRunning)") {
+      log.opened != nil
+    }
     XCTAssertTrue(client.types?.contains("public.png") ?? false)
 
     client.decode(maxPixel: 50, frame: 0, kind: .still)
 
-    await expectEventually { !log.images.isEmpty }
+    await expectEventually("the decode, with events \(log.events), running \(client.isRunning)") {
+      !log.images.isEmpty
+    }
     XCTAssertEqual(log.images.first.map { [$0.width, $0.height] }, [50, 25])
   }
 
