@@ -1400,9 +1400,9 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
   3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
   rerun passed.
-- Status: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over the iframe
-  flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle machine it
-  ran 0.030 s of a 0.030 s gap.
+- Status, superseded below: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over
+  the iframe flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle
+  machine it ran 0.030 s of a 0.030 s gap.
   - Run time near the whole gap means the main thread was busy. Either uniterm's handling of the reports or WebKit's
     own work for the new frames held it, and the test does not tell those apart yet.
   - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
@@ -1416,6 +1416,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     measures the runner, and the bound should move to the main thread's own run time.
   - Mostly waiting means the main thread blocked on a wait during the flood. That is a hang to find, and a backtrace
     of the wait is the next step.
+- Seen again: 2026-12-05, in CI `package` of #185, run 47523388233, with the new tracing. The main thread was held for
+  3.03 s and ran for 0.36 s of it. All 75 samples in the gap found it runnable, and none found it waiting. The sampler
+  took 75 samples where an idle machine takes about 600, so it was starved too. The runner did not schedule a ready
+  main thread.
+- Cause found: the 1 s wall-clock bound measured the runner's scheduling, not uniterm's work.
+- Fix: "Bound the iframe flood's main-thread work and waits, not the runner's scheduling". The test now fails when the
+  main thread runs for a second in one turn, or waits for about a second in one gap by the samples' share. A ready
+  thread the runner did not schedule fails neither. A probe that slept 1.3 s on the main thread failed on the wait, and
+  one that spun 1.3 s failed on the run time.
+- Status: fixed in #185. It moves to Fixed once its clean CI runs count.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
