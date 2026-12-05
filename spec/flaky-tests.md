@@ -1161,7 +1161,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Seen again: 2026-12-01, once, in CI `package` attempt 4 of #158, on a head that holds the fix. The longest gap was
   3.13 s against the 1 s bound. The same job failed two other timing-bound tests, so the runner was likely loaded. The
   rerun passed.
-- Status: unresolved. The fix did not cover this sighting.
+- Status: unresolved. The fix did not cover this sighting. "Name the main thread's own CPU time over the iframe
+  flood's longest gap" makes the next failure say how long the main thread ran during the gap. On an idle machine it
+  ran 0.030 s of a 0.030 s gap.
+  - Run time near the whole gap means the main thread was busy. Either uniterm's handling of the reports or WebKit's
+    own work for the new frames held it, and the test does not tell those apart yet.
+  - Run time far below the gap means the thread was not running: descheduled on a loaded runner, or blocked on a
+    wait. Then the 1 s wall-clock bound measures the runner, not uniterm.
 
 ### `MapCaptureTests.testAMapWithNoFileStillCapturesAProgramsOwnPins`
 
