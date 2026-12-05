@@ -2,7 +2,6 @@
 
 | Milestones | Depends on | Note |
 |------------|------------|------|
-| UTERM-066 M2-M3 | UTERM-066 M1, UTERM-067 M2, UTERM-028 M1, UTERM-055 M1, UTERM-065 M2 | Split from M1: M2 remembers the command, capture, and read-scope powers those rows build, and stores driver approvals in UTERM-067 M2's one store. M3's verified scripts keep remembered approvals, so M3 follows M2 |
 | UTERM-029 M1-M3 | UTERM-024 M2, UTERM-025, UTERM-026, UTERM-030 M2, UTERM-032 M1 | Extends the presenter with UTERM-026's notes window, UTERM-030 M2's slide images, and UTERM-032 M1's input file |
 | UTERM-075 M1-M2 | None | Placed ahead of UTERM-039, UTERM-062, UTERM-018 M3-M5, and UTERM-049, whose tab opens it bounds and amends in place. Before UTERM-076, which keys its icon bucket on this source key |
 | UTERM-076 M1-M2 | UTERM-024 M2, UTERM-032, UTERM-075 M1 | Needs UTERM-024 M2's read, events, and keys, UTERM-032's rule on where a kind may appear, and UTERM-075 M1's source key |

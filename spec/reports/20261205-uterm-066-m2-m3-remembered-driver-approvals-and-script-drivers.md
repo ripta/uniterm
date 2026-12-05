@@ -10,10 +10,10 @@ The user approved the work-queue plan on 2026-12-05. The run is `next 3`, which 
 | --- | --- | --- |
 | UTERM-066 M2-M3 | M2 Remembered approvals for a verified driver | DONE |
 | UTERM-066 M2-M3 | M3 Verified script drivers | DONE |
-| UTERM-066 M2-M3 | Row review | QUEUED |
-| UTERM-075 M1-M2 | M1 The budget, with input | QUEUED |
-| UTERM-075 M1-M2 | M2 Opening, selecting, and forms | QUEUED |
-| UTERM-075 M1-M2 | Row review | QUEUED |
+| UTERM-066 M2-M3 | Row review | DONE |
+| UTERM-075 M1-M2 | M1 The budget, with input | DONE |
+| UTERM-075 M1-M2 | M2 Opening, selecting, and forms | DONE |
+| UTERM-075 M1-M2 | Row review | IN PROGRESS |
 | UTERM-076 M1-M2 | M1 The icon | QUEUED |
 | UTERM-076 M1-M2 | M2 The menu | QUEUED |
 | UTERM-076 M1-M2 | Row review | QUEUED |
@@ -23,6 +23,9 @@ The run started on branch `agent/petunia`, at the commit "8< --- snip ---". Spec
 
 ### Rebase onto upstream main
 
+The branch was rebased twice, both times at the user's request. The second rebase ran after UTERM-075 M2's commit, and is described at the end of this section.
+
+
 The user asked mid-run to rebase the branch whenever safe. The rebase ran after the commit "Remember a verified driver's approvals by version or identity", with a clean tree and no agent running. The run's base commits moved to the rebased "8< --- snip ---" before that commit.
 
 - 93 of the branch's commits had not landed upstream, and were replayed.
@@ -31,6 +34,14 @@ The user asked mid-run to rebase the branch whenever safe. The rebase ran after 
 - "Confirm the message history cursor bug and name its open decision" and the branch's "Log the presenter's slide pane missing the keyboard on CI" were dropped as already upstream.
 - "Log the inspector handoff cleanup failure on CI" kept only its TextAside sighting. Its inspector entry duplicated upstream's.
 - The rebase brings in upstream's "Record the adapter digest and WebKit record for the cleanup tracing", which fixes the stale-digest package failure.
+
+The second rebase found that upstream had merged most of the branch. Only 20 commits replayed.
+
+- The user said to expect conflicts in `spec/flaky-tests.md`, `PaneAreaView.swift`, and the history cursor files. They said to take upstream's merged versions while keeping every change of this branch.
+- Two commits conflicted, and upstream held both under the same subjects: "Log the CI flakes from the UTERM-030 batch and the palette test fix" and "Record the design calls for six bugs, and mark the controller bound bug proposed". Upstream's side was taken, after a check that each entry they added was already upstream. Both were then skipped.
+- "Log a refused native run's snapshot folder that outlives the refusal" and "Log the slide refit failures and more refused-run folder sightings" replayed cleanly, but added second copies of entries upstream held. Both were dropped.
+- Redundant snips were dropped. Seven run commits remain on one snip. `spec/flaky-tests.md` differs from upstream only by this run's two new entries.
+- The full `make test-package` passed on the rebased tree.
 
 The run is serial, in the main checkout. The rows share `MainWindowController+Exec.swift`, `ScriptProtocol.swift`, `uniterm_janet.c`, `ControllerDescriptor.swift`, and `docs/scripting.md`.
 
@@ -222,9 +233,9 @@ Commit: "Close the gaps the driver trust review found".
 | `make test-package-select` on the touched classes | pass |
 | full `make test-package`, round 1 | 5317 tests, 3 failures, all `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` (see below) |
 | full `make test-package`, round 2 | exit 0 |
-| `make test-app-select` ExecPaneUITests, PendingRequestsUITests, ControllerConsentUITests | not yet run: automation mode timed out |
+| `make test-app-select` ExecPaneUITests, PendingRequestsUITests, ControllerConsentUITests | pass, run later on the rebased tree with UTERM-075 M1's classes: 28 tests, 0 failures |
 
-The implementer's UI run timed out enabling automation mode, so the coordinator ran it. Both coordinator runs timed out the same way, after a 60-second wait. That step needs the user's approval at the screen. Another session's UI run, in the worktree `petunia-next-uterm-065-066`, also held the screen lock for the second attempt. The fixes commit on the package checks. The UI classes are owed, and the row's finish waits for them.
+The implementer's UI run timed out enabling automation mode, so the coordinator ran it. Both coordinator runs timed out the same way, after a 60-second wait. That step needs the user's approval at the screen. Another session's UI run, in the worktree `petunia-next-uterm-065-066`, also held the screen lock for the second attempt. The fixes committed on the package checks. Once the user approved automation mode, the coordinator ran the owed classes, after UTERM-075 M2 and the second rebase. All 28 tests of the six classes passed. The row then finished in "Mark UTERM-066 implemented and move its row to history".
 
 ### Unowned failures
 

@@ -1,8 +1,8 @@
 # UTERM-066: Verified Identity for Exec Drivers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-26
+**Updated:** 2026-12-05
 
 ## Dependencies
 
