@@ -121,6 +121,51 @@ final class StatusBarTests: XCTestCase {
     XCTAssertLessThan(pending.width, iconOnly.width + 10, "the pending slot kept its text")
   }
 
+  /// Catches an indicator that takes the bar's spare room and so floats partway along it, away
+  /// from the slots it belongs with. Auto Layout must have one answer for who gets that room, or
+  /// the app and a test can each land on a different one. The message area takes it, idle or
+  /// showing, and every slot after it keeps its own width against the trailing edge. It cannot
+  /// prove how the icon looks.
+  func testTheMessageAreaTakesTheSpareRoomAndTheSlotsSitAtTheTrailingEdge() throws {
+    let bar = StatusBarView(frame: NSRect(x: 0, y: 0, width: 600, height: StatusBarView.height))
+    let idle = StatusBarContent.segments(
+      display: nil, hasUnseenError: false, hasUnseenWarning: true,
+      applet: [AppletSegment(symbolName: "folder", text: "~")])
+
+    var showing = idle
+    showing[0] = BarSegment(
+      id: .message, symbolName: "exclamationmark.triangle", text: "uniterm: something to read",
+      tone: .warning)
+
+    // A view reports an ambiguous layout only while it sits in a window.
+    let window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.titled],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView?.addSubview(bar)
+
+    for segments in [idle, showing] {
+      bar.show(segments)
+      bar.layoutSubtreeIfNeeded()
+
+      let stack = try XCTUnwrap(bar.subviews.first as? NSStackView)
+      for view in stack.arrangedSubviews {
+        XCTAssertFalse(view.hasAmbiguousLayout, "a segment's width has more than one answer")
+      }
+
+      let indicator = try XCTUnwrap(bar.frame(of: .unseenWarning))
+      let applet = try XCTUnwrap(bar.frame(of: .applet(0)))
+      let message = try XCTUnwrap(bar.frame(of: .message))
+
+      XCTAssertLessThan(indicator.width, 24, "the indicator stretched: \(indicator)")
+      XCTAssertLessThan(applet.width, 40, "the applet segment stretched: \(applet)")
+      XCTAssertEqual(applet.maxX, 590, accuracy: 0.5)
+      XCTAssertEqual(indicator.maxX, applet.minX - 12, accuracy: 0.5)
+      XCTAssertEqual(message.maxX, indicator.minX - 12, accuracy: 0.5)
+      XCTAssertEqual(message.minX, 10, accuracy: 0.5)
+    }
+  }
+
   /// Catches a bar that drops applet segments or slot text it has room for. At a wide window,
   /// every segment shows with its text, in the fixed order, and no window slot moves.
   func testAWideBarShowsEverySegmentInOrder() throws {
