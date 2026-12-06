@@ -612,10 +612,12 @@ None.
   or the user's "Allow in the Menu Bar" setting in macOS 26 hides the item. Apple says an app cannot read that setting.
   A menu-only controller has no member pane, so its rows are not in the palette either. A hidden icon then leaves Stop
   or Rerun reachable nowhere. Mitigation: M1 checked the crowded bar on the real screen. macOS places the icon's window
-  off every screen, and uniterm posts a status line naming the controller whose icon macOS hid. M3 checks the notched
-  display and the "Allow in the Menu Bar" setting, which need the user's own display and settings. Apple's forum answer
-  says an app cannot read that setting. Where uniterm cannot tell, the user still revokes the run from Controllers &
-  Permissions, and a controller that also opens panes can declare its commands for the palette.
+  off every screen, and uniterm posts a status line naming the controller whose icon macOS hid. M3 checked only a crowded
+  bar that moved the icon off screen. The user runs the notch case that stays on screen and the "Allow in the Menu Bar"
+  setting, which need the user's own display and settings. M3's As built block lists them. Apple's forum answer says an
+  app cannot read that setting. Where uniterm cannot tell, the user still revokes the run from Controllers &
+  Permissions, and a controller that also opens panes can declare its commands for the palette. Amended 2026-12-06; see
+  Decision Log.
 - **The design rests on accepted proposals that are not built** — likelihood: medium, impact: medium. UTERM-024,
   UTERM-026, UTERM-028, UTERM-032, UTERM-043, and UTERM-075 may change as they are built. Mitigation: each is a
   dependency or an impact here. A change to its event shape, liveness, suspension state, or source key updates this
@@ -625,11 +627,13 @@ None.
   with a Decision Log entry there, so whoever builds UTERM-024 first builds them.
 - **A tinted icon reads poorly on one menu bar appearance** — likelihood: medium, impact: low. On the palette route, a
   tinted icon is a non-template image, so macOS does not adapt it, and a color can lose contrast on a light or dark bar. Mitigation:
-  each name maps to a dynamic system color that uniterm redraws on an appearance change. M1 captured the light bar,
-  M3 captures the dark bar and the wallpapers, and M2 captures the open-menu state.
+  each name maps to a dynamic system color that uniterm redraws on an appearance change. M1 captured the light bar, and
+  M2 captured the open-menu state. The user captures the dark bar and the wallpapers, as M3's As built block lists. No
+  result is recorded yet. Amended 2026-12-06; see Decision Log.
 - **macOS shows the setting under an unexpected name** — likelihood: low, impact: low. Forum reports say the menu bar
   list can name a helper bundle instead of the app. The item is created by the app process, not the script helper, so
-  it should list as uniterm. M3 checks this.
+  it should list as uniterm. The user checks this, as M3's As built block lists. No result is recorded yet. Amended
+  2026-12-06; see Decision Log.
 - **ADR fit** — likelihood: low, impact: high. This is the first controller-owned surface outside every window and
   pane. Its fit rests on reading ADR-14 P8's list of powers as not exhaustive. Mitigation: UTERM-024's commands and
   UTERM-022's `ask-user` are powers P8 does not name, and neither amended ADR-14. "Lifetime follows the run's
@@ -1091,6 +1095,12 @@ A red hammer shows in the menu bar until Control-C ends the script.
   script's name past 24 scalars and the verified ID past 52 are cut in the middle, and the kind word and the PID always
   show. The full name stays in the tooltip and the accessibility label. Full names made the drop-down about 790 pt
   wide, against the Battery menu's 308 pt.
+- 2026-12-06 (row review fix): The Risks text for M3 is amended to say who runs the checks. Before, "macOS hides the icon
+  with no notice" said "M3 checks the notched display and the 'Allow in the Menu Bar' setting". "A tinted icon reads
+  poorly" said "M3 captures the dark bar and the wallpapers". "macOS shows the setting under an unexpected name" said
+  "M3 checks this". M3's As built block says the user runs those checks and no result is recorded yet. M3 checked the
+  notch only for a crowded bar that moved the icon off screen. Now the three Risks name the user as running the checks,
+  and point to M3's As built block. No decision text changed.
 
 ## References
 
