@@ -55,7 +55,13 @@ bundle/
 
 - `status` is `no-record` or `partial`. For `partial`, `notes` says what was already checked and when.
 - `needs` uses this vocabulary only: `network`, `second-display`, `physical-mouse`, `trackpad`, `voiceover`,
-  `ssh-host`, `docker`, `web-account`, `finder`, `keychain`, `xcode`, `pages`. An empty list means a plain Mac.
+  `ssh-host`, `docker`, `finder`, `keychain`, `xcode`, `pages`. An empty list means a plain Mac.
+- The bundle provides the whole test environment. A check never asks the tester to find, pick, or bring a website, a
+  page, or an account, and it never depends on a third party's page. Such a page can change or refuse the app, and
+  then the tester is testing that site, not uniterm. A check that needs a site ships it: synthetic pages under
+  `fixtures/<area>/` and a helper under `scripts/<area>/` that serves them on `127.0.0.1` and prints the address to
+  open. A flow that crosses sites, such as a sign-in, ships both sides on two loopback origins. `network` is only for
+  a service uniterm itself calls, such as map tiles.
 - `launch` is one of:
   - `isolated`: a throwaway state folder, wiped on each launch.
   - `isolated-persistent`: a state folder kept across launches of the same check, for relaunch and restore checks.

@@ -1,12 +1,13 @@
 ---
 name: hand-checks
-description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware, VoiceOver, or a real account. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
+description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware or VoiceOver. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
 ---
 
 # Hand checks
 
-A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a real account, a Keychain
-prompt, Finder or Spotlight, or judges the feel of a gesture. Runs and reports leave checks "to the user", and nothing
+A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a Keychain prompt, Finder
+or Spotlight, or judges the feel of a gesture. The bundle provides everything the check runs against. A tester never
+brings a website or an account. Runs and reports leave checks "to the user", and nothing
 else tracks them. This skill finds the open ones and sorts them three ways:
 
 - What a test can prove, a UI test or a package test proves. It never reaches a tester.
