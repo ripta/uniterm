@@ -630,8 +630,14 @@ fixed ones.
 - Checked: the new report names a case the branches above did not list. The shown page's load at generation 3, the
   second of the test's two reloads, failed, and the pane then replaced the page. "Load failed" is WebKit's message for
   a JavaScript `fetch` that failed, so the viewer's own fetch of the content failed. Two reloads in a row would fit,
-  if the second cancels the request the first started and the page's fetch sees the cancel. That is not confirmed.
-- Status: unresolved. The next step is to name which request failed, and whether the scheme handler stopped it.
+  if the second cancels the request the first started and the page's fetch sees the cancel.
+- Cause: each show loads the page again, and `ready` was the one page message the host took from any load. The first
+  page could say it was ready after the second show began. The host then started the newer document's render in that
+  page, the navigation cancelled its fetch, and the newer document failed with "Load failed". A test that hands the
+  view a ready from an earlier load started a second render before the fix.
+- Fix: "Drop a Markdown page's ready when it was loaded for an earlier document". The page carries the document it
+  was loaded for and says it back when ready.
+- Status: fixed, awaiting clean CI runs.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
