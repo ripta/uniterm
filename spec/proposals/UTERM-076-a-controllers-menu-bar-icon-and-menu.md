@@ -438,7 +438,9 @@ Decision: a header uniterm draws at the top of the drop-down, naming the control
 own title and value come below it, then the rest of the script's part. A "Revoke <name>" line at the bottom revokes
 this run only, with the reach subtitle the badge, tab menu, and palette show. Separators set uniterm's lines apart. The
 icon's tooltip and accessibility label name the controller too. The user chose this from the build watcher mock.
-Amended 2026-11-30; see Decision Log. (addition)
+The header and the Revoke line draw the name bounded: the script's name is cut past 24 scalars and the verified ID
+past 52, in the middle, and the kind word and the PID always show. The full name is their tooltip and accessibility
+label. Amended 2026-11-30 and 2026-12-05; see Decision Log. (addition)
 
 - uniterm's header and Revoke line carry uniterm's app icon, a bitmap. Script entries may carry only SF Symbols and
   never a subtitle, so no script line can copy the look of uniterm's.
@@ -455,11 +457,6 @@ system panel before the user reached uniterm's line. UTERM-022 keeps a form's ti
 reason. Converged in 1 pass.
 
 **Decided by:** user, 2026-11-30
-**Pending override:** bound the name in the header and the Revoke line. Pane chrome draws the full name in its Revoke
-lines, and a long script or file name made this drop-down about three times as wide as the Battery item's. The built
-bound cuts the script's name past 24 scalars and the verified ID past 52, in the middle, and never cuts the kind word or
-the PID. The full name is the tooltip and the accessibility label. Recommended by a work-queue run. The code keeps the
-bound until the user answers.
 
 ### While the controller is stopped
 
@@ -1045,6 +1042,11 @@ A red hammer shows in the menu bar until Control-C ends the script.
   symbol name uniterm has met comes near it.
 - 2026-12-05 (work-queue run, best guess): M3 gains the open-menu checks on the other appearance, and depends on M1 and
   M2. M2's captures are of the menu bar's look at the time of the run, and a test cannot change it.
+- 2026-12-05: The user accepted the Pending override on "How the menu names its controller", and its line is removed.
+  Before, the header and the Revoke line drew the full name, as pane chrome does. Now they draw it bounded: the
+  script's name past 24 scalars and the verified ID past 52 are cut in the middle, and the kind word and the PID always
+  show. The full name stays in the tooltip and the accessibility label. Full names made the drop-down about 790 pt
+  wide, against the Battery menu's 308 pt.
 
 ## References
 

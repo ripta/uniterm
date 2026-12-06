@@ -322,10 +322,6 @@ command walks" rests on a cue a VoiceOver user does not get. Naming the target r
 icon description adds a symbol name, a weaker cue than "Browser command". Announcing the selection, if the palette does
 not today, fixes an existing palette gap that this proposal exposes. (autonomous, addition)
 
-**Pending override:** do not announce a selection change that typing causes, since VoiceOver echoes each typed character
-and the announcement interrupts it. Arrow keys, the pointer, and a click would still announce. Recommended by the M1
-implementer (autonomous).
-
 ## Design Decisions (Open)
 
 None.
@@ -608,6 +604,11 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
   13. M2 gained a check that the pointer still selects palette rows with a browser pane open. In UI test runs, a
       `SafariPlatformSupport` window of class `SPRoundedWindow` took the pointer's move events whenever a web view was in
       the layout. It is not known whether this is test-only. See `spec/flaky-tests.md`.
+- 2026-12-05: The user kept "How a command row reads to VoiceOver" as written, and the Pending override's line is
+  removed. Every selection move announces, a move that typing causes included, as built.
+- 2026-12-05: The user confirmed the removal of the query-time focused-type tier. Typing "open" selects uniterm's Open
+  File or Folder first, and a focused viewer's Open in This Pane lists below it on an equal match. The empty-query
+  order still lists the focused pane's commands first.
 
 ## References
 

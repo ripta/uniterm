@@ -645,6 +645,9 @@ landed waits for it.
   tab menu, and the palette, which UTERM-042's per-controller items made possible. In the badge, Revoke All
   Controllers, each Revoke, and each Suspend sit in one group, which meets the plain reading of the check. No
   pane-wide Suspend was asked for.
+- 2026-12-05: The user confirmed the run's best guess on keys of a pane shared by a suspended driver. The suspended
+  driver stays the key owner, so its keys fall to the pane as if unbound, and the group owner's keys do not stand in.
+  They return only when the driver's grant ends.
 
 ## References
 
