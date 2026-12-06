@@ -110,3 +110,4 @@
 | [20261206-page-fullscreen-is-promised-and-never-enabled](20261206-page-fullscreen-is-promised-and-never-enabled.md) | The docs and the review text say a page may enter fullscreen, and no browser tab allows it | open |
 | [20261206-suspended-driver-strip-cuts-its-sentence](20261206-suspended-driver-strip-cuts-its-sentence.md) | A suspended driver's strip cuts the sentence about page code in a narrow pane | open |
 | [20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command](20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command.md) | The examples say to run `uniterm run` from a tab, and a tab's `PATH` does not hold the command | open |
+| [20261206-accessibility-stalls-while-a-page-waits-in-a-dialog](20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md) | Accessibility queries stall while a browser page waits in its own dialog | open |
