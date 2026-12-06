@@ -1569,12 +1569,13 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Checked: `InspectorNetworkControl.removeRule` drops the rule from the host's table and returns at once. The removal
   reaches WebKit later, through the control queue, and nothing reports when WebKit has applied it. Adding a rule has a
   ready notice, but removing one has none. So the fetch the test sends right after `remove-interception` can still be
-  intercepted under the old rule. The host then holds a request that no rule of its own owns, nothing answers it, and
-  the fetch never settles. The fourth intercept event and the nil fetch both fit this.
-- Suspected cause: a race between a rule's removal and the next request. It is not reproduced. Fixing it is a design call. The
-  host could continue a request held under a rule it already removed, or `remove-interception` could answer only once
-  WebKit confirms the removal.
-- Status: unresolved, waiting on the design call.
+  intercepted under the old rule. The host then reports it and holds it until the 30-second deadline continues it,
+  longer than the test waits. The fourth intercept event and the nil fetch both fit this.
+- Cause: a race between a rule's removal and the next request. `NetworkControlTests` reproduces it every time by
+  handing the frontend a rule the host never added.
+- Fix: "Continue a request held under a rule that was already removed". The host continues such a request at once and
+  reports nothing, so a removal takes effect when its reply arrives.
+- Status: fixed, awaiting clean CI runs.
 
 ### Reopened inspector window read as the user's, in `InspectorContractTests` and `BrowserConsoleTests`
 
