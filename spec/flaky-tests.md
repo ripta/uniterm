@@ -381,6 +381,10 @@ fixed ones.
   or the page. A transfer that ended with "failed: timedOut" took about 15 s. That is the host's own per-message wait,
   so a message from the frontend never arrived. A transfer that ended with bytes, yet a handle still pending, points at
   the result store. No tab with a watch means the watch ended first.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-04, once, in CI `package` attempt 1 of run
+  47285727590, on the inspector bridge's landing branch. `BrowserNetworkTests.swift:419`, "timed out waiting until
+  the handle h3 finishes", in 40.2 s. It was the job's only failure. Here h1 finished and the third body stalled, so
+  the stall is not tied to the first transfer.
 - Seen again: 2026-12-05, once, in CI `package` of run 47474946001, the closed experiment that ran the package tests
   in parallel. `BrowserNetworkTests.swift:433`, `441`, and `448`: h1 and h3 timed out and the `.busy` refusal was
   missing, the same three failures as the local sighting. That run overloaded its runner, and its head predates the
@@ -487,6 +491,11 @@ fixed ones.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
   - Equal counts mean the tail's keys never reached the page at all.
   - No package run has failed this test since that change, as of 2026-12-05.
+  - Checked on 2026-12-05 in the kept CI logs: the test was the only failure in 4 of its 5 failed jobs, runs
+    46713127908, 47366038227, 47373524856, and 47410042329 attempt 1. Only attempt 2 of 47410042329 failed another
+    test with it, the image viewer scroll test. So this is its own cause, not one of a starved runner's cluster.
+  - Six pull request runs finished between 2026-12-05 19:08 UTC and 2026-12-06 05:00 UTC. Five passed on the first
+    try and one was cancelled, so no sighting carries the keyup count yet.
   - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
     per turn or per input method completion, would change how the command delivers keys. That is a design call, and
     it waits on this evidence.
@@ -1081,6 +1090,11 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   either way.
   - A move soon after the bound means the scroll view's later pass ran late on a loaded runner.
   - No move at all, with no screen or a sleeping display, points to a scroll that waits on the display.
+- Checked: 2026-12-05, locally. Every earlier loop ran the test alone, and every local sighting came inside a larger
+  run. So the whole `ImageViewerAppletTests` target ran 10 times in a row, 202 tests each, under `caffeinate`. All 10
+  passed. The class's own order does not produce it.
+- The 2026-12-04 CI failure printed the plain "no oracle" message, so its head predates the report above. No sighting
+  carries the report yet. It waits on the next one.
 
 ### `ShortcutOwnershipUITests.testARemapOntoAnAppletKeyWinsAndWarnsOnce`
 
