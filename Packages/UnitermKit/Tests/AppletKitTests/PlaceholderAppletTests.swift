@@ -43,7 +43,14 @@ final class PlaceholderAppletTests: XCTestCase {
   /// Each label's text is laid out again here at the label's own width, and must need no more room
   /// than the label has. It cannot prove how the text looks, which the screenshot review judges.
   func testEveryLineShowsWholeInAPaneAtTheMinimumWidth() throws {
-    let applet = applet()
+    // The second type has no hyphen or space to break at, so it must break inside the word.
+    for type in ["synthetic-future-applet", "syntheticfutureappletwithaverylongname"] {
+      try assertEveryLineShowsWhole(type: type)
+    }
+  }
+
+  private func assertEveryLineShowsWhole(type: String) throws {
+    let applet = applet(type: type)
     let view = applet.view
     let window = placeNarrow(view)
 
