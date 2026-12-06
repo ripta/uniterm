@@ -1,0 +1,62 @@
+# Reopen Closed Pane is refused in a window that has room for the pane
+
+**Status:** open
+**Estimate:** small; one non-trivial decision, which weights the reopened pane and its neighbors take (see "Fix")
+**Observed:** 2026-12-05, in `PlaceholderPaneReviewUITests`, while adding a reopen step to it
+
+## Observed
+
+A window holds three panes side by side and is exactly as wide as three minimum panes need. Close one pane, then
+press Cmd-Shift-T. Nothing reopens. The status bar says the pane "does not fit in the window. Make the window larger,
+then try again."
+
+The window is as wide as it was when it held all three, so the pane fits. The reopen works when the three panes had
+exactly equal weights, and fails when they did not.
+
+## Cause
+
+`PaneTree.insert(at:in:)` in `Packages/UnitermKit/Sources/PaneModel/PaneTree.swift` tries two sets of weights. The
+first gives the reopened pane the weight it was closed with. The second gives it an equal share. In both, its siblings
+keep their own proportions.
+
+`fits` then lays the candidate out by weight alone, with no clamping. It refuses the candidate when any pane falls
+more than 0.0001 points under the minimum. In a window with no spare width, every pane must get exactly its minimum,
+so any uneven pair of siblings puts one of them under it.
+
+The tree's own minimum size says the three panes fit. `insert` never tries the layout that proves it.
+
+## Repro
+
+A temporary test in `PaneModelTests` restored a row of three panes with a 200 point minimum and a 5 point divider. It
+closed the middle pane and asked `canInsert` for its placement at 610 by 400.
+
+| Weights | `canInsert` |
+|---|---|
+| 1/3, 1/3, 1/3 | true |
+| 0.3333, 0.3333, 0.3334 | false |
+| 0.4, 0.3, 0.3 | false |
+
+Expected: true for all three, since three panes of 200 points and two dividers of 5 need 610.
+
+The last row is what a user gets by dragging a divider and then narrowing the window to its minimum. The window
+clamps each pane to 200 points on screen, and the weights stay uneven.
+
+The UI test plants a layout with the middle row's weights and narrows the window to its minimum. Its reopen brought
+nothing back there, and worked once the window was widened first. The test did not read the status bar's message, so
+the match with the middle row is inferred.
+
+## Fix
+
+One design call: which weights the panes take when neither tried set fits and the tree's minimum does.
+
+- Take the weights of the clamped layout, so each pane gets the width it would show at that window size. The uneven
+  weights the siblings had are lost.
+- Give every child of that split an equal share. This also loses the siblings' weights, and it moves dividers more
+  than the first option does in a window that is wider than the minimum.
+- Keep the refusal and reword the message, since the window does fit the pane. This leaves the reopen unavailable
+  until the user widens the window.
+
+## Workarounds
+
+Widen the window, then reopen. `PlaceholderPaneReviewUITests` widens its window before its reopen step for this
+reason. That resize can go once this is fixed.

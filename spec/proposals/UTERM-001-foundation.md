@@ -1019,7 +1019,9 @@ Log.
 - Both are built in "Wrap a placeholder pane's text and give it a Close Pane button". The heading and the "Saved as"
   line wrap. The saved type stops at three lines and shows whole in a tooltip, since it is whatever the layout file
   held. Close Pane closes the pane as Cmd-W does, so Cmd-Shift-T brings the saved pane back as a placeholder with its
-  bytes. The screenshots were taken again on that commit and wait for a second review.
+  bytes. The screenshots were taken again on that commit and wait for a second review. The UI test's reopen was
+  refused at the window's minimum width, which is filed as
+  `spec/bugs/20261205-reopen-refused-in-a-window-that-fits-the-pane.md`. The test widens the window first.
 
 ### M9: User visual check
 

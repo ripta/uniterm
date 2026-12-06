@@ -103,7 +103,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.check, name: "light-narrow")
 
-    // A pane reopens only where it fits, so the window gets its room back first.
+    // At the minimum width a reopen is refused when the panes' weights are uneven, as the planted
+    // ones are. The window gets its room back first.
     resize(window, toWidth: 1200)
 
     middle.buttons["placeholder-close"].click()
