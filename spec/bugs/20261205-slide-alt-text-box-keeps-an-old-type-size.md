@@ -56,5 +56,5 @@ of them, like its other checks.
 
 `SlideImageTests.testAnAltTextBoxFollowsTheTypeThroughARefit` pins it. It shows an image with no source and one
 whose read is held, shrinks the pane, and then lets the held image fail. Before the fix the boxes were 56 by 51 and
-35 by 32 at one type size. All 258 `TextViewerAppletTests` passed after it. No UI test was run, since the change is
-inside the page and no UI test reads an alt-text box.
+35 by 32 at one type size. All 258 `TextViewerAppletTests` passed after it. `PresentationUITests`, the UI class
+that shows slides in the app, passed 3 of 3. No UI test reads an alt-text box.
