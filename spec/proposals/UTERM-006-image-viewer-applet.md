@@ -647,6 +647,7 @@ Amended 2026-11-17; see Decision Log.
   reads only at actual size. The screenshots were taken again on "Wrap a placeholder pane's text and give it a Close
   Pane button". The `last` step shows the third slide there, and the set waits for a second review. What put the other
   window in front during the first run is not known.
+- On 2026-12-06 the user reviewed the retaken screenshot of the `last` step, and it looks right.
 
 ### M5: Exec driver reads
 

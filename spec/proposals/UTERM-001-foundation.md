@@ -1022,6 +1022,11 @@ Log.
   bytes. The screenshots were taken again on that commit and wait for a second review. The UI test's reopen was
   refused at the window's minimum width, which is filed as
   `spec/bugs/20261205-reopen-refused-in-a-window-that-fits-the-pane.md`. The test widens the window first.
+- On 2026-12-06 the user reviewed the retaken screenshots, and the placeholder panes look right. The user found the
+  status bar's warning indicator out of place in some of them, such as `light-narrow.png`, where it floats partway
+  along an idle bar. The bar's layout did not say which segment takes its spare room, so the indicator sometimes
+  took it. "Give the status bar's spare room to the message area" fixes that. The indicator now sits at the trailing
+  edge with the other slots, idle or not. The screenshots were taken again on that commit.
 
 ### M9: User visual check
 
