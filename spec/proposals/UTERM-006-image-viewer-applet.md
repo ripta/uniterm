@@ -644,7 +644,9 @@ Amended 2026-11-17; see Decision Log.
   segment from the status bar when it saves" with 16 uncommitted files, and asked for changes. The screenshot of the
   `last` step shows another app's window over most of uniterm's, so it shows no slide. That is a fault of the capture,
   not of the pane. The tester also asked why the slide's body text is tiny. The test draws it small on purpose, so it
-  reads only at actual size. The review stays open until the screenshots are taken again.
+  reads only at actual size. The screenshots were taken again on "Wrap a placeholder pane's text and give it a Close
+  Pane button". The `last` step shows the third slide there, and the set waits for a second review. What put the other
+  window in front during the first run is not known.
 
 ### M5: Exec driver reads
 
