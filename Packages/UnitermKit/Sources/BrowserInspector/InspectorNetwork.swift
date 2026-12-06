@@ -303,6 +303,10 @@ public final class NetworkWatch {
     table[record.id] = state
   }
 
+  /// Where the running body transfer stands, or where the last one that failed stood: the message
+  /// it waits on, for how long, and after how many chunks. Nil when no transfer ran or failed.
+  public var bodyProgress: String? { session.live?.bodyProgress }
+
   /// Fetches the body of a finished request. Nothing is sent when the host already knows the body
   /// is past its limit or its size is unknown. The frontend decides again before it sends, and
   /// WebKit's own copy is never fetched twice.

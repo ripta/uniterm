@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "f7225312d0b27e099484b6634bf95e14989bbe33ffa6a607144839d92eb4964a",
+      "adapterRevision" : "60c9a1e67194c3310f5295a7c6a48770648d02571a8586ff2b5bf358e058d60a",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -45,7 +45,7 @@
           "result" : "pass"
         },
         "browser/debugger" : {
-          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 9 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
+          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 8 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -79,7 +79,7 @@
           "result" : "pass"
         },
         "browser/heap-snapshot" : {
-          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 183133 bytes, past the forward limit",
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 182481 bytes, past the forward limit",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -178,7 +178,7 @@
           "result" : "fail"
         },
         "browser/profiler" : {
-          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 30488 bytes, +4 MB peak, 1653 ms, main actor stalled 10 ms; /deep 1500 ms profile refused at 39442098 characters, +85 MB peak, 2826 ms, main actor stalled 64 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23058 ms, main actor stalled 9 ms",
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 22686 bytes, +3 MB peak, 1621 ms, main actor stalled 11 ms; /deep 1500 ms profile refused at 48161272 characters, +117 MB peak, 3267 ms, main actor stalled 76 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23057 ms, main actor stalled 10 ms",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -198,7 +198,7 @@
           "result" : "pass"
         },
         "browser/raw-inspector" : {
-          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 99 ms, main actor stalled 6 ms; 2 MiB of control characters (2097152 chars): too-large, +27 MB peak, 61 ms, main actor stalled 16 ms; past the limit (8388609 chars): too-large, +16 MB ",
+          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 97 ms, main actor stalled 7 ms; 2 MiB of control characters (2097152 chars): too-large, +27 MB peak, 62 ms, main actor stalled 16 ms; past the limit (8388609 chars): too-large, +16 MB ",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",

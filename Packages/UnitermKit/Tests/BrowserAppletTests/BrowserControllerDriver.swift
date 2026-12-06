@@ -200,7 +200,7 @@ final class ControllerDriver {
   /// What every tab's body transfers did, for a handle that never finishes. A transfer still
   /// running names how long it has run, and one that ended names how it ended. A handle that never
   /// finishes beside an ended transfer points at the result store. One beside a transfer still
-  /// running points at the inspector's transport.
+  /// running points at the inspector's transport, and names the message that transfer waits on.
   private func bodyTraceNote() -> String {
     var lines: [String] = []
 
@@ -211,6 +211,7 @@ final class ControllerDriver {
         let elapsed = started.duration(to: .now).components
 
         state += ", transfer running for \(elapsed.seconds) s"
+        state += ": \(tab.networkHandle?.bodyProgress ?? "the inspector kept no progress")"
       } else {
         state += ", no transfer running"
       }
