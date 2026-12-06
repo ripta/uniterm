@@ -6,7 +6,7 @@
 | UTERM-076 M3 | UTERM-076 M2 | Split from M1: checks that need the user's display hardware and menu bar settings |
 | UTERM-060 M5 | UTERM-060 M2 | Needs a Cmd-T stall with recording on, seen in an ordinary run. No run repeats the shortcut test to find one. `make ci-waiting-evidence` reports a CI failure of it |
 | UTERM-060 M7 | UTERM-060 M6 | Split from M6: needs a CI `app` job to reach its time limit. It advances only when `make ci-waiting-evidence` reports one |
-| UTERM-061 M1-M2 | None | Reuses the shared nearest-pane metric and tie rule that UTERM-018 M1 builds |
+| UTERM-061 M2 | UTERM-061 M1 | Split from M1-M2: M1 landed. M2 is the user's own check in the running app, including hover-select with a browser pane open |
 | UTERM-040 M1-M3 | None | |
 | UTERM-039 M1 | None | |
 | UTERM-033 M1 | None | |
