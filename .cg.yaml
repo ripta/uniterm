@@ -2,6 +2,8 @@ version: 1
 restrict:
   - glob: "/private/tmp/claude-501/-Users-ripta-projects-uniterm/*"
     message: "scratchpad executables may not take arguments"
+  - glob: "/private/tmp/claude-501/s/*"
+    message: "scratchpad executables may not take arguments"
 allow:
   - exact: [./scripts/check-sandbox-off.sh]
   - exact: [./scripts/check-sandbox-off.sh, .build/DerivedData/Build/Products/Debug/uniterm.app]
@@ -11,12 +13,12 @@ allow:
   - prefix: [./scripts/run-ui-tests.sh]
   - prefix: [./scripts/swiftpm-offline-check.sh]
   - exact: [/opt/homebrew/bin/python3, /private/tmp/claude-501/s/526827517240/scratchpad/split-proof.py]
-  - exact: [/private/tmp/claude-501/s/584198724780/scratchpad/loop-image-viewer.sh]
   - prefix: [/usr/bin/lldb, --batch]
   - prefix: [/usr/bin/sed]
   - prefix: [/usr/bin/swift, format]
   - prefix: [/usr/bin/tar, -xzOf, .cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
   - prefix: [/usr/bin/tar, -xzf, /Users/ripta/projects/uniterm/.cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
+  - regex: '^/private/tmp/claude-501/s/[^ ]+$'
   - regex: '^/private/tmp/claude-501/-Users-ripta-projects-uniterm/[^ ]+$'
   - prefix: [actionlint]
   - wrapper: [caffeinate, -dimsu]
