@@ -1234,9 +1234,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
     guard let file = urls.first else { return false }
 
     guard urls.count == 1 else {
-      alerts.deliver(
-        .warning, "Drop one file at a time. The text viewer shows one file in a pane.",
-        from: self, to: host)
+      let refusal = "Drop one file at a time. The text viewer shows one file in a pane."
+
+      alerts.deliver(.warning, refusal, from: self, to: host)
+      raiseRefusedDropBanner(refusal)
+
       return false
     }
 

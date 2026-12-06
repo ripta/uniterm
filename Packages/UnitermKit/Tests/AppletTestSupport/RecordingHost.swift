@@ -70,6 +70,13 @@ public final class RecordingHost: AppletHost {
     return lastRecord
   }
 
+  /// The banner notices the applet raised or cleared, in order. A clear records nil.
+  public private(set) var banners: [LoadFailureNotice?] = []
+
+  public func applet(_ applet: any Applet, loadFailure notice: LoadFailureNotice?) {
+    banners.append(notice)
+  }
+
   public func appletDidExit(_ applet: any Applet) { exited = true }
 
   public func appletDidChange(_ applet: any Applet) { changes += 1 }

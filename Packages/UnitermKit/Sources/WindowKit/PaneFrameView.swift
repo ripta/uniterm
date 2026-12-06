@@ -385,8 +385,9 @@ final class PaneFrameView: NSView {
 
   static let execStripHeight: CGFloat = 28
 
-  /// The host's banner across the pane's top, for a file the user chose that did not load. It sits
-  /// above the applet, which it pushes down. It is never saved with the pane.
+  /// The host's banner across the pane's top, for a file the user chose that did not load, or a
+  /// drop the pane refused. It sits above the applet, which it pushes down. It is never saved with
+  /// the pane.
   let loadFailureStrip = NSView()
   private let loadFailureIcon = NSImageView()
   let loadFailureLabel = NSTextField(labelWithString: "")
@@ -742,6 +743,12 @@ final class PaneFrameView: NSView {
     }
 
     loadFailureStrip.isHidden = false
+
+    switch notice.cause {
+    case .failed: loadFailureStrip.setAccessibilityLabel("File did not open")
+    case .refused: loadFailureStrip.setAccessibilityLabel("Drop refused")
+    }
+
     loadFailureLabel.stringValue = notice.text
     loadFailureLabel.toolTip = notice.text
     loadFailureKept.stringValue = notice.keptLine ?? ""

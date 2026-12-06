@@ -253,6 +253,10 @@ final class TextViewerAppletTests: XCTestCase {
     XCTAssertEqual(applet.title, "one.pdf")
     XCTAssertEqual(applet.content.pdfView.document?.pageCount, 1)
     XCTAssertTrue(host.posts.contains { $0.text.contains("one file at a time") })
+    XCTAssertEqual(
+      host.banners.last??.text,
+      "Drop one file at a time. The text viewer shows one file in a pane.")
+    XCTAssertEqual(host.banners.last??.keptLine, "Still showing one.pdf.")
 
     XCTAssertTrue(applet.handleDrop([second]))
     _ = await Harness.eventually { applet.title == "two.pdf" && applet.content.body == .pdf }

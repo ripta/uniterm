@@ -481,11 +481,18 @@ final class MapFileTests: XCTestCase {
     XCTAssertEqual(host.posts.map(\.level), [.warning])
     XCTAssertTrue(applet.filePinsShown.isEmpty)
 
+    // A tester missed the warning on the status bar, so the pane's banner carries the same words.
+    XCTAssertEqual(host.banners.count, 1, "the empty drop or the refused one raised no one banner")
+    XCTAssertEqual(
+      host.banners.last??.text, "Drop one file at a time. The map shows one file in a pane.")
+    XCTAssertNil(host.banners.last??.keptLine, "the banner names a file the empty map never had")
+
     XCTAssertTrue(applet.handleDrop([first]))
     await applet.sourceSwap.pending?.value
     await applet.opening?.value
 
     XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
+    XCTAssertEqual(host.banners.last, .some(nil), "the file that loaded left the banner up")
   }
 
   /// Catches a map view that refuses a hovered file, takes a drag with no file, or never hands a
