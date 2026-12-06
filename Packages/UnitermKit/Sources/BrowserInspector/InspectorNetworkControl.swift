@@ -432,6 +432,19 @@ public final class NetworkControl {
   private func receive(_ event: InspectorEvent) {
     guard !stopped, let intercept = Intercepts.decode(event, number: serial + 1) else { return }
 
+    // WebKit holds a removed rule's requests until the removal lands there, and the host gave the
+    // rule up when it was removed. No program may answer for a rule it no longer holds, so the
+    // request goes on as if the rule were already gone.
+    guard rules[intercept.value.rule] != nil else {
+      let operation: [String: Any] = ["op": "ctl-answer", "id": intercept.id, "action": "continue"]
+
+      enqueue { [weak self] in
+        try? await self?.send(ControlProtocol.interceptContinue, operation)
+      }
+
+      return
+    }
+
     serial += 1
 
     let number = serial

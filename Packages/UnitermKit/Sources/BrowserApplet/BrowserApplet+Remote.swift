@@ -829,7 +829,7 @@ extension BrowserApplet: AppletCommandHandling {
       AppletMessageSchema(
         name: "remove-interception",
         summary:
-          "Removes a rule that add-interception returned. A request the rule already holds stays held until it is answered or its time runs out.",
+          "Removes a rule that add-interception returned. A request the rule already holds stays held until it is answered or its time runs out. A request sent after the removal is never held by it.",
         arguments: AppletObjectSchema(["rule": .init(.string(maxBytes: 64))]),
         example: .object(["rule": .string("1-1/ru1")]), requires: .browserNetworkControl,
         capability: "browser/network-control"),

@@ -364,12 +364,8 @@ final class NetworkControlTests: XCTestCase {
 
     try control.removeRule(number)
 
-    // A removal posts no notice when it lands, and a fetch made sooner can still be held, as CI
-    // saw. The control sends one operation at a time, each after the one before it answered, so a
-    // rule added after the removal is ready only once the removal has landed. This one matches
-    // nothing the test fetches.
-    _ = try await arm(control, heard, rule(server, "/never"))
-
+    // The fetch goes out at once. WebKit may still hold it under the rule until the removal lands
+    // there, and the host continues it then without telling anyone.
     try await fetch("/x", as: "three", in: fixture.webView)
 
     let third = await settled("three", in: fixture.webView)
@@ -378,6 +374,49 @@ final class NetworkControlTests: XCTestCase {
     XCTAssertEqual(heard.intercepts.count, 2)
 
     await control.stop()
+  }
+
+  /// Catches a request held under a rule the host does not hold, which waited out the host's
+  /// deadline as if a program could still answer it. WebKit holds a removed rule's requests until
+  /// the removal lands there, and the host has given the rule up by then. The test hands the
+  /// frontend a rule the host never added, so the request is held under such a rule every time.
+  func testARequestHeldUnderARuleTheHostDoesNotHoldContinuesAtOnce() async throws {
+    let server = try await FixtureServer.start(handler: pages)
+
+    defer { server.stop() }
+
+    let fixture = InspectorFixture()
+
+    await fixture.load(url: server.url("/"))
+
+    let heard = Heard()
+    let session = InspectorTabSession(view: fixture.webView)
+    let keeper = try await NetworkWatch.start(
+      on: fixture.webView, gate: gate, session: session, onRecord: { _ in }, onLoss: { _, _ in },
+      onEnd: { _ in })
+    let control = try await start(fixture, heard, session: session)
+    let live = try XCTUnwrap(session.live)
+
+    try await live.controlOperation(
+      method: ControlProtocol.addInterception,
+      operation: [
+        "op": "ctl-rule",
+        "rule": [
+          "id": 999, "url": server.url("/x").absoluteString, "stage": "request", "regex": false,
+          "caseSensitive": true,
+        ],
+      ])
+
+    try await fetch("/x", as: "orphan", in: fixture.webView)
+
+    let orphan = await settled("orphan", in: fixture.webView)
+
+    XCTAssertEqual(orphan, "200:server-x", "the request continues without the host's deadline")
+    XCTAssertTrue(heard.intercepts.isEmpty, "no program is told of it: \(heard.intercepts)")
+    XCTAssertEqual(hits(server, "/x"), 1)
+
+    await control.stop()
+    await keeper.stop()
   }
 
   // MARK: The host's deadline
