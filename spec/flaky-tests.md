@@ -1590,6 +1590,18 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   reports nothing, so a removal takes effect when its reply arrives.
 - Status: fixed, awaiting clean CI runs.
 
+### `WebKitSmokeTests.testEveryCapabilityIsDrivenAndTheBuildIsRecorded`, debugger resume
+
+- Seen: 2026-12-06, once, in a local `make test-webkit-smoke` while recording the build for the flake-traces batch. It
+  failed at `DebugDrivers.swift:99` with "a resume runs the page again", and recorded `browser/debugger` as failed.
+  The next run on the same tree passed.
+- Cause: the driver's breakpoint sits before `count++` in the fixture's tick, and it stays set across the resume. The
+  resumed tick counts once, and the next tick pauses again. The check read its baseline count after the resume, so
+  when that one step had already happened, nothing moved past the baseline in the 3 s it waited.
+- Fix: "Read the debugger smoke check's count while the page is paused". The baseline comes from the paused page, so
+  the resumed step always counts.
+- Status: fixed. The smoke suite runs only by hand, so no CI run will confirm it.
+
 ### Reopened inspector window read as the user's, in `InspectorContractTests` and `BrowserConsoleTests`
 
 - Seen: 2026-12-06, once, in the same CI `package` job of #201, run 47627867431. Two tests in a row failed.
