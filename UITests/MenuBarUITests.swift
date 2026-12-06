@@ -92,6 +92,15 @@ final class MenuBarUITests: UnitermUITestCase {
     Int(48 * (NSScreen.main?.backingScaleFactor ?? 2))
   }
 
+  /// How many screen pixels one square point covers. Every count threshold here is written in
+  /// square points and multiplied by this, so it holds on a 1x screen, as CI's are, and on a 2x
+  /// one. The same icon draws a quarter as many pixels at 1x.
+  private var pixelsPerSquarePoint: Int {
+    let scale = NSScreen.main?.backingScaleFactor ?? 2
+
+    return Int(scale * scale)
+  }
+
   private func shot() throws -> Pixels {
     try XCTUnwrap(Pixels(XCUIScreen.main.screenshot()), "the screenshot could not be read")
   }
@@ -129,7 +138,9 @@ final class MenuBarUITests: UnitermUITestCase {
 
     XCTAssertTrue(
       pollUntil(timeout: 20) {
-        drawn = ((try? shot())?.changed(from: before, topRows: barRows) ?? 0) > 40
+        drawn =
+          ((try? shot())?.changed(from: before, topRows: barRows) ?? 0)
+          > 10 * pixelsPerSquarePoint
 
         return drawn
       }, "the icon's pixels never reached the menu bar")
@@ -210,7 +221,8 @@ final class MenuBarUITests: UnitermUITestCase {
     print("MENUBAR \(appearanceName) template-red=\(template) palette-red=\(palette)")
 
     XCTAssertEqual(template, 0, "contentTintColor drew red on a template symbol")
-    XCTAssertGreaterThan(palette, 100, "the palette symbol drew no red in the menu bar")
+    XCTAssertGreaterThan(
+      palette, 25 * pixelsPerSquarePoint, "the palette symbol drew no red in the menu bar")
   }
 
   /// Catches an untinted icon that is not a template, and one that does not name its controller.
@@ -231,7 +243,9 @@ final class MenuBarUITests: UnitermUITestCase {
 
     let after = try shot()
 
-    XCTAssertGreaterThan(after.changed(from: before, topRows: barRows), 40, "no icon was drawn")
+    XCTAssertGreaterThan(
+      after.changed(from: before, topRows: barRows), 10 * pixelsPerSquarePoint,
+      "no icon was drawn")
     XCTAssertEqual(
       after.count(topRows: barRows, where: Self.isRed),
       before.count(topRows: barRows, where: Self.isRed), "an untinted icon drew red")
@@ -601,8 +615,10 @@ final class MenuBarUITests: UnitermUITestCase {
     keepCorner("open-tint-open-\(appearanceName)", menu: dropDown(in: app))
     print("MENUBAR open \(appearanceName) red-closed=\(before) red-open=\(during)")
 
-    XCTAssertGreaterThan(before, 100, "the red icon drew no red before the menu opened")
-    XCTAssertGreaterThan(during, 100, "the red icon lost its color while its menu was open")
+    XCTAssertGreaterThan(
+      before, 25 * pixelsPerSquarePoint, "the red icon drew no red before the menu opened")
+    XCTAssertGreaterThan(
+      during, 25 * pixelsPerSquarePoint, "the red icon lost its color while its menu was open")
 
     closeDropDown(in: app)
   }
