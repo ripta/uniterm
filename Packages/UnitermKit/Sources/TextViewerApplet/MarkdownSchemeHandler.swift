@@ -78,6 +78,10 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
     didSet { imageBudget = ImageBudget() }
   }
 
+  /// The document the next load of the page is for. The page carries it, and says it back when it
+  /// is ready.
+  var load = 0
+
   /// What the current document's grant-read images have used. A new document starts a new one, and
   /// a read that began under an earlier document finds its budget gone and counts against nothing.
   private final class ImageBudget {
@@ -117,7 +121,9 @@ final class MarkdownSchemeHandler: NSObject, WKURLSchemeHandler {
 
     switch url.path {
     case "/index.html":
-      serve(id, assets.page, type: "text/html; charset=utf-8")
+      serve(
+        id, assets.page.replacingOccurrences(of: "data-load=\"0\"", with: "data-load=\"\(load)\""),
+        type: "text/html; charset=utf-8")
 
     case "/viewer.css":
       serve(id, assets.stylesheet, type: "text/css; charset=utf-8")

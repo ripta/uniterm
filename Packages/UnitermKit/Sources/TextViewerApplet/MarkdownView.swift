@@ -266,6 +266,7 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   func show(document: MarkdownDocument, anchor: MarkdownAnchor?) {
     scheme.document = document
     generation += 1
+    scheme.load = generation
     restoreAnchor = anchor
     self.anchor = anchor
     pageReady = false
@@ -337,7 +338,7 @@ final class MarkdownView: NSView, WKNavigationDelegate, WKUIDelegate, Controller
   func receive(_ body: Any) {
     guard !closed, let message = MarkdownMessage(body: body) else { return }
 
-    if message != .ready, MarkdownMessage.generation(of: body) != generation { return }
+    if MarkdownMessage.generation(of: body) != generation { return }
 
     switch message {
     case .ready:
