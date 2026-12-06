@@ -103,3 +103,4 @@
 | [20261201-login-cookie-lost-on-quick-quit](20261201-login-cookie-lost-on-quick-quit.md) | A site's login can be lost when the user quits right after signing in | fixed |
 | [20261204-inspector-connect-failure-test-fails-alone](20261204-inspector-connect-failure-test-fails-alone.md) | The inspector connect-failure test fails when it runs alone | fixed |
 | [20261205-environment-test-crashes-ghostty-under-make](20261205-environment-test-crashes-ghostty-under-make.md) | The scrubbed environment test crashes the test process when a scrubbed variable was set at launch | proposed |
+| [20261205-terminal-questions-outlive-their-tab](20261205-terminal-questions-outlive-their-tab.md) | The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone | open, not confirmed |
