@@ -662,6 +662,29 @@ final class PaletteWalkTests: XCTestCase {
     XCTAssertEqual(heard.count, 1, "the same first row announced again")
   }
 
+  /// Catches a control-mark refresh that rebuilds the rows. A tab that exits retitles itself and
+  /// then closes, and the mark refresh runs in between. If the refresh updated the rows, the closed
+  /// tab's row would carry the retitle and no longer be the row the user was reading. Only the
+  /// debounced update and a group's release or adoption update rows in place.
+  func testAControlMarkRefreshLeavesTheRowsAlone() throws {
+    let origin = controller.focusedPane
+
+    try applet(origin).title = "yyq-title"
+    controller.showCommandPalette()
+    type("yyq")
+
+    XCTAssertEqual(palette.entries.first?.title, "yyq-title")
+
+    try applet(origin).title = "retitled"
+    controller.refreshControlMarks()
+
+    XCTAssertEqual(palette.entries.first?.title, "yyq-title")
+
+    controller.updateCommandPaletteInPlace()
+
+    XCTAssertEqual(palette.entries.first?.title, "retitled")
+  }
+
   // MARK: Menus and keys
 
   /// Catches a walk in the run path. A key or menu item for a foreign command acts on the focused

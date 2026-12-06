@@ -592,8 +592,9 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
      names as ", palette target". The focus marker stays a solid blue border.
   8. A sheet that begins while the palette shows hides it without restoring focus, since nothing hid it before and the
      outline would stay under the sheet.
-  9. Any change of group ownership, a controller's end, a revoke, a driver run's end, and an adoption, updates the
-     rows in place through the same pass that refreshes the control marks.
+  9. A controller's end, a revoke, a driver run's end, and an adoption each update the rows in place, at the end of
+     the owner's release or the group's adoption. The control-mark refresh does not, since it also runs while a tab
+     closes, and must not retitle a row before its tab is gone.
   10. (override pending) "How a command row reads to VoiceOver" says "As the selection moves, VoiceOver hears the
       selected row's label, value, and target", and the user kept it at the 2026-11-26 review gate. M1 builds it as
       written, so every selection move announces, including a change that typing causes. An earlier edit of this run

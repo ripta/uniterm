@@ -54,6 +54,17 @@ All are in the proposal's Decision Log.
 
 Left to the user, as the proposal plans. It now includes checking by hand that the pointer selects palette rows with a browser pane open, and that VoiceOver reads rows well.
 
+## Final review fixes
+
+Commit: "Keep a closing tab's palette row and bring the app forward before typing".
+
+The full `make test-app` after the final review failed 2 of 331 tests, both in `CommandPaletteUITests`:
+
+- `testATabThatClosesWhileThePaletteShowsKeepsItsRowUntilTheQueryChanges` failed. M1 had made every control-mark refresh update the palette in place. That refresh runs while a tab exits, so it renamed the row before the tab closed. Rows now update in place only when a controller's owner is released or a group is adopted. A package test failed on the committed code and passes now.
+- `testClearScreenFromABrowserClearsTheOutlinedTerminal`, a new M1 test, typed into terminal 1 without bringing the app forward first. After the Browser classes, the keys went nowhere. It now brings the app forward, as the shared terminal wait does. The cause is inferred from the code and the failure: the failed run's logs were not kept.
+
+The Browser and palette classes, run in the full suite's order, then passed. The full `make test-package` passed too. `make fuzz` passed, and no crash report landed during the full run.
+
 ## Row review
 
 M1 is the row's only code milestone, so its review covered the row. The row stays in the queue for M2, the user's check.

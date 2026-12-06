@@ -732,6 +732,10 @@ final class CommandPaletteUITests: UnitermUITestCase {
     XCTAssertTrue(waitFor(terminals.element(boundBy: 0), timeout: 40) { $0.contains("% ") })
     XCTAssertTrue(waitFor(terminals.element(boundBy: 1), timeout: 40) { $0.contains("% ") })
 
+    // A synthesized key goes nowhere while the app is in the background. This test sees the
+    // prompts with its own waits, so it activates the app as `waitForTerminal` does.
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
     pane(1, in: app).click()
     app.typeText("echo far-marker\n")
     XCTAssertTrue(

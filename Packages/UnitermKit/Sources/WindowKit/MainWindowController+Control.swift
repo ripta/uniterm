@@ -398,6 +398,11 @@ extension MainWindowController {
     dispatcher.revalidatePending()
     programCapturesEnded(owner: owner)
     refreshControlMarks()
+
+    // Ownership decides which panes a foreign row may walk to. Only a change of ownership updates
+    // the rows here, since the mark refresh also runs while a tab exits and would retitle its row
+    // before the tab closes.
+    updateCommandPaletteInPlace()
   }
 
   /// Hands the pane's applet its new control. Every change of an existing pane's control issues a
@@ -465,7 +470,7 @@ extension MainWindowController {
 
     keysLivePane = liveKeysPane()
     onSuspensionChange?()
-    updateCommandPaletteInPlace()
+    dropStaleControllerRows()
   }
 
   /// The badge's mark for a pane, from the control table, the tree, and the live controllers.
