@@ -1544,6 +1544,21 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   - Frames that no longer overlap mean the bar was still laying out at its new edge, which is the suspected missing
     completion signal.
   - Frames that still overlap mean the bar settled with the message area across the slots, which is a layout bug.
+- Seen again: 2026-12-06, once, in CI `app (2)` attempt 1 of #200, run 47623297673. That PR lands the slide alt-text
+  refit in the text viewer, and touches no status bar code. It failed at `WindowSlotUITests.swift:282` with "(58.0,
+  75.0, 688.0, 16.0) runs into (109.0, 78.0, 18.0, 10.0), light, top". The second read had the message area at
+  (41.0, 75.0, 2.0, 16.0), with every slot in the same place as the first read.
+- Checked: the slots did not move between the reads, so the bar was not still moving to its new edge. Only the message
+  area changed. In the first read a message was showing, and its text frame kept the text's full width of 688 points,
+  far past the area's room before the layout slot. A second later the message had cleared. All three sightings show
+  the same 688-point width, which points at one message, not at the dock move.
+- Suspected cause: a transient message shows while the test reads the frames, and its label's frame runs past the
+  message area. It is not confirmed which message it is, or whether the label draws over the slots or is only
+  clipped. "Name the status message that spans the window slots" makes the failure print the message's text, read in
+  the same snapshot as its frame.
+  - A message that the test's own steps post, such as one about the bar's position, would point at a missing wait for
+    that message to clear.
+  - A message the label draws over the slots with would be a layout bug in the message area.
 
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 
