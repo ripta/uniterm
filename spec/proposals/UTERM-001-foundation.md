@@ -1027,6 +1027,7 @@ Log.
   along an idle bar. The bar's layout did not say which segment takes its spare room, so the indicator sometimes
   took it. "Give the status bar's spare room to the message area" fixes that. The indicator now sits at the trailing
   edge with the other slots, idle or not. The screenshots were taken again on that commit.
+- On 2026-12-06 the user reviewed those screenshots, and they look right.
 
 ### M9: User visual check
 
