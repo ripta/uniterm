@@ -1106,6 +1106,14 @@ None.
   Download Linked File became a UI test, which found that it saved nothing: filed as
   `spec/bugs/20261128-download-linked-file-saves-nothing.md`, and fixed on 2026-11-29. The download segment's
   look became a screenshot review. The VoiceOver and real sign-in checks stay hand checks.
+- On 2026-12-06 user01 ran the hand check `uterm-005-m6-download-segment-voiceover` on "Give every command in a hand
+  check a copy button, and drop the duplicate launch box", with 23 uncommitted files, in the Debug build on macOS
+  26.7.3, and it passed. VoiceOver spoke the file name and a percent, and read no unnamed icon.
+- On the same day user01 reviewed the screenshots of `uterm-005-m6-download-status-segment`, taken on "Collect review
+  screenshots from tests that hold an expected failure" with 29 uncommitted files, and they look right.
+- On the same day and build user01 could not finish the hand check `uterm-005-m6-real-signin-popup`. The tester saw the
+  pop-up open as a selected tab right after the site's tab, with no new window. The tester did not see the sign-in
+  finish, and asked for a site to use. The check stays outstanding.
 
 ### M7: Web content failure
 
@@ -1228,6 +1236,13 @@ None.
   placement are left to the user, and so is how Reload and the stopped tab read with VoiceOver and in a narrow pane.
 - On 2026-11-28 the stopped-page message's look, wide and narrow, became a screenshot review. A debug-only hook ends the
   page's content process for the test. The VoiceOver check stays a hand check.
+- On 2026-12-06 user01 reviewed the screenshots of `uterm-005-m7-stopped-message-look` and
+  `uterm-005-m7-stopped-narrow-pane`, taken on "Collect review screenshots from tests that hold an expected failure"
+  with 29 uncommitted files, and they look right.
+- On the same day user01 ran the hand check `uterm-005-m7-stopped-voiceover` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, in the Debug build on macOS 26.7.3, and
+  it passed. VoiceOver read the message, both Reload buttons, and both tabs as expected. The tester left no note on
+  whether the two Reload buttons were easy to tell apart.
 
 ### M8: Remote control
 
@@ -1334,6 +1349,10 @@ Starts after UTERM-004 M6.
   principle that a program's change behaves as the user's does not match the rule here that a controller's tab never
   takes the keyboard. The rules in this milestone stand as the proposal's own. Whether they should follow the
   retraction is the user's to rule on.
+- On 2026-12-06 user01 ran the hand check `uterm-005-m8-review-lines-voiceover` on "Give every command in a hand check
+  a copy button, and drop the duplicate launch box", with 23 uncommitted files, in the Debug build on macOS 26.7.3, and
+  it passed. The review held the four browser power lines, VoiceOver read each in full and in order, and Deny ended the
+  script and left a row that starts "You denied".
 
 ## Decision Log
 
