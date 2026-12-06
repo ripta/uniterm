@@ -106,4 +106,3 @@
 | [20261205-terminal-questions-outlive-their-tab](20261205-terminal-questions-outlive-their-tab.md) | The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone | fixed |
 | [20261205-close-tab-question-names-the-tab-twice](20261205-close-tab-question-names-the-tab-twice.md) | The terminal's close-tab question names the selected tab twice | fixed |
 | [20261205-slide-alt-text-box-keeps-an-old-type-size](20261205-slide-alt-text-box-keeps-an-old-type-size.md) | A slide's alt-text box keeps the type size it was first measured at | fixed |
-| [20261206-reopened-inspector-window-read-as-the-users](20261206-reopened-inspector-window-read-as-the-users.md) | A reopened inspector window is read as the user's on a slow machine | open |

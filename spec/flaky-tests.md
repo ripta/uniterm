@@ -1601,11 +1601,15 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   250 ms default, counts as the host's and is closed again. Any later window counts as the user's, and the connect is
   refused with `userInspectorOpen`. WebKit shows the reused frontend's window again when its reload finishes. On a
   loaded runner that reload can finish past 500 ms. All three failures fit a reopen that came late.
-- Suspected cause: a slow runner moves WebKit's reopen past the two-settle window. It is not reproduced. Fixing it is
-  a design call, since a longer window is only a longer wait. The host would need a signal that tells WebKit's reopen
-  of its own frontend from a window the user opened.
-- Status: unresolved. The user chose WebKit's reload signal over the time window. The bug file
-  `20261206-reopened-inspector-window-read-as-the-users` holds the fix.
+- Cause: a slow runner moves WebKit's reopen past the two-settle window. A longer window would only be a longer wait,
+  so the host needed a signal that tells WebKit's reopen of its own frontend from a window the user opened.
+- Probe: 2026-12-06, locally, 12 failed connects in a row. In one, WebKit connected the inspector again 5 ms after the
+  host's close, reloaded the kept frontend, and showed its window when the reload finished at 188 ms. In the other 11
+  nothing reconnected. So the reconnect is prompt, and only the reload after it is slow.
+- Fix: "Close the inspector WebKit shows again after the host's close, however late its reload ends". A guard holds only
+  the reconnect to the two-settle window. The next connect waits out the reload and closes the window it shows.
+  Nothing closes a window without a connect. The tests run on an injected time source.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 
