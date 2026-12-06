@@ -4,9 +4,8 @@ import GeoData
 
 /// The restorable state of a map viewer.
 ///
-/// It is inert. It holds no pin, since pins from a program are program output and stay off disk.
-/// The payload carries every field the later milestones store, so adding pins from a file or from
-/// programs needs no version bump. Until a source writes a field, it is absent or zero.
+/// It is inert. It holds no pin: a pin lives in the document the pane edits, and unsaved pins ride
+/// in the undo-only part of the description, never in this payload.
 public struct MapViewerDescription: Codable, Equatable, Sendable {
   public static let typeID = "map-viewer"
 
@@ -33,14 +32,9 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
   /// A macOS bookmark of the file. It finds the file after a move or a rename.
   public var bookmark: Data?
 
-  /// How many distinct layers of program pins held pins in this launch. It is the only trace of
-  /// those layers in the layout file.
-  public var commandLayerCount: Int
-
   public init(
     startDirectory: String? = nil, region: GeoRegion? = nil, style: MapStyle = .standard,
-    fileAccent: String? = nil, path: String? = nil, bookmark: Data? = nil,
-    commandLayerCount: Int = 0
+    fileAccent: String? = nil, path: String? = nil, bookmark: Data? = nil
   ) {
     self.startDirectory = startDirectory
     self.region = region
@@ -48,7 +42,6 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
     self.fileAccent = fileAccent
     self.path = path
     self.bookmark = bookmark
-    self.commandLayerCount = commandLayerCount
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -58,7 +51,6 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
     case fileAccent
     case path
     case bookmark
-    case commandLayerCount
   }
 
   /// A key absent from the stored payload takes its default, so a description written before a
@@ -72,7 +64,6 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
     fileAccent = try container.decodeIfPresent(String.self, forKey: .fileAccent)
     path = try container.decodeIfPresent(String.self, forKey: .path)
     bookmark = try container.decodeIfPresent(Data.self, forKey: .bookmark)
-    commandLayerCount = try container.decodeIfPresent(Int.self, forKey: .commandLayerCount) ?? 0
   }
 
   public func appletDescription() throws -> AppletDescription {
@@ -105,10 +96,6 @@ public struct MapViewerDescription: Codable, Equatable, Sendable {
 
     if let start = decoded.startDirectory, !start.hasPrefix("/") {
       throw AppletRestoreError.corrupt("map viewer description starts in a relative path")
-    }
-
-    if decoded.commandLayerCount < 0 {
-      throw AppletRestoreError.corrupt("map viewer description counts a negative number of layers")
     }
 
     return decoded

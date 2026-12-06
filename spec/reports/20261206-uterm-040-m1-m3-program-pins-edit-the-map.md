@@ -106,6 +106,94 @@ the opposite of the removed tests on the same scenarios. The restored-pane test 
   12. (lookahead) `BuiltInCommandsTests` lacked the Go Back command. Fixed.
 - `proposals.py freeze` printed only UTERM-017's two hunks with origin `other`, left for the user.
 
+## M2: Edit commands
+
+Commit: "Let a program's pin commands edit the map's document".
+
+### What was built
+
+- Four commands edit the document through the same edit core as the user's edits: `add-pin`, `remove-pin`,
+  `clear-pins`, and `set-pins`. Each is one undo step, marks the map unsaved, and is written by Save.
+- `add`, `remove`, `clear`, and `set-layer` are retired. A new retired-names table on the applet command schema is
+  checked by the dispatcher after the version check and before the unknown-command reply. The code is
+  `unknown-command` with reason `retired`, and the text names the replacement.
+- A pin is addressed by `id` or by `at:{position, coordinate}`. An `id` beside `at` stores that ID on the pin.
+- `clear-pins` and `set-pins` take a `prefix`, matched at a `/` boundary and by bytes. A prefix is at most 62 bytes,
+  so a 64-byte ID has room past the scope. A prefix set that holds a MultiPoint or GeometryCollection is refused whole
+  before any effect. `set-pins` never leaves a second holder of an ID it wrote.
+- An empty label, accent, or glyph resets that field to its default.
+- The gate: `mayShow` on the pane's file, at the effect, before any reply that depends on the document.
+- A failed-read refusal is `failed` and names only "Go Back to the Last Readable Map". An opening refusal is
+  `refused` with retry text.
+- A shared `onePerTurn` flag on the message schema. The dispatcher delivers at most one flagged command per drain,
+  per window. Order and every reply are kept.
+- Command layers, the earlier-run mark, Clear Program Pins, the layer snapshot, `commandLayerCount`, and the layer UI
+  are gone. A version 1 payload that holds the count still decodes.
+- `add-pin`'s past-limit notice reads a cached range of shown points, set by the last read and widened by each edit.
+  The patcher walks the document only when the range leaves the answer open.
+- The per-command bound stays 624 pins. The `set-pins` envelope is 1,044 bytes.
+
+### Measurements
+
+`make map-cost MAP_COST_MIB=16`, Apple M3 Max, `-O`: place-new 29.5 ms, the worst of the rest 28.5 ms, the first edit
+of a fresh process 32.6 ms. 32 `add-pin` through the dispatcher gave a longest gap of 29 ms. The same 32 in one turn
+would take 430 ms.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make lint`, `make check` | pass |
+| full `make test-package` | pass, after one self-caused failure fixed (a stale "Clear Program Pins" title) |
+| `make fuzz` | pass |
+| `make build`, `xcodebuild build-for-testing` | pass |
+| `make test-app-select UI_TESTS='MapViewerUITests'`, coordinator, before the fix round | 20 tests, 0 failures |
+| `make test-app-select UI_TESTS='MapViewerUITests'`, coordinator, after the fix round | 20 tests, 0 failures |
+| `proposals.py check` | no findings |
+
+Scope: as planned. The coordinator viewed the `uterm-040-m2-program-pin-look` review screenshots in light and dark.
+Program pins look like file pins, the callout offers Edit, and the status bar reads "Edited" and "10 pins".
+
+### Best guesses and deviations
+
+1. The names `add-pin`, `remove-pin`, `clear-pins`, `set-pins`, from the plan.
+2. The `at` address shape, chosen so M3's `pins` and `pin-selected` can return the same address.
+3. The shown-point count is cached, not walked. The lookahead's walk cost 9 ms per adding edit at 16 MiB, which put
+   place-new at 38 ms, over the 30 ms bound.
+4. The cache never widens by `changed`. MapKit refuses a document with an off-globe point, so no patch can move one
+   onto the globe. `GeoJSONFileReaderTests.testTheDecoderRefusesADocumentWithAPointOffTheGlobe` pins that premise.
+5. The granted driver case is proven at the applet level with a scoped `ReadAccess`, not through `request-read` end
+   to end.
+6. "An exec driver holds no path-reading power" was stale, since `request-read` gives drivers read grants. It was
+   corrected in place in two autonomous decisions, with Decision Log entries.
+7. The hand-check id `uterm-008-m3-program-pin-look` became `uterm-040-m2-program-pin-look`. No hand-check asset
+   named it. UTERM-008's frozen text still names the old ids.
+
+### Bugs found
+
+- The default `readLayer` read back an edit with the default limits, not the pane's. Fixed with
+  `MapReadLimitsTests`, which failed first. Its hunks in `MapViewerApplet.swift` sit among M2's, and the M2 tests
+  depend on it, so it rides in the M2 commit, which names it.
+- UTERM-063, implemented, named the map's command-pin snapshot among internal versions. M2 removed the snapshot. The
+  implementer edited the frozen text as a correction of fact. The claim was true when UTERM-063 shipped, so the
+  coordinator reverted that edit and logged a supersession by UTERM-040 instead.
+
+### Review
+
+- adr-impact: no conflicts. ADVISORY under ADR-15: only a program's edits can wait a turn. M2's As built now says a
+  user's edit is one gesture per event, so a burst in one turn has no user counterpart, and the bound follows ADR-14
+  P15 and ADR-08. Its two ADR candidates were checked against the ADR bar. Retired names refused by name restate
+  UTERM-063's rule, and ADR-13 P4 leaves applet schemas to their own rule; the user declined this candidate on
+  2026-11-21. The per-window delivery bound is covered by ADR-14 P15 and ADR-08. Neither recorded.
+- Reviewer, five findings:
+  1. The odd-shape rule widened to MultiPoint without a log line. Fixed.
+  2. The shown-range cache ignored patches that move a pin onto the globe. Traced: not reachable. A comment and a
+     premise test were added.
+  3. No pane-level test of the cached range across an unsettled burst or after undo. Fixed, with a test that failed
+     when the reset was removed.
+  4. The prefix bound disagreed across the schema, the constant, and the scope. Fixed: one 62-byte rule.
+  5. UTERM-017's two freeze hunks, origin `other`. Left for the user.
+
 ## Status
 
 In progress.

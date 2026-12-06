@@ -135,14 +135,14 @@ final class BuiltInCommandsTests: XCTestCase {
     ]
     let homes: [String: AppletMenuHome] = [
       "open": .file, "save": .file, "save-as": .file, "clear-file": .file,
-      "clear-program-pins": .file, "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
+      "edit-pin": .applet, "go-back-to-last-readable-map": .applet,
       "remove-pin": .applet,
     ]
 
     XCTAssertEqual(
       map.commands.map(\.name),
       [
-        "open", "save", "save-as", "clear-file", "clear-program-pins", "style-standard",
+        "open", "save", "save-as", "clear-file", "style-standard",
         "style-satellite",
         "style-hybrid", "zoom-in", "zoom-out", "zoom-to-pins", "face-north", "go-to-place",
         "edit-pin", "go-back-to-last-readable-map", "remove-pin", "pin-list",
@@ -151,7 +151,6 @@ final class BuiltInCommandsTests: XCTestCase {
       map.commands.map(\.title),
       [
         "Open in This Pane\u{2026}", "Save", "Save As\u{2026}", "Clear File Pins",
-        "Clear Program Pins",
         "Standard Map", "Satellite Map", "Hybrid Map", "Zoom In", "Zoom Out", "Zoom to Fit Pins",
         "Face North",
         "Go to Place\u{2026}", "Edit Pin\u{2026}", "Go Back to the Last Readable Map", "Remove Pin",

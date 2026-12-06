@@ -812,26 +812,6 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertNil(applet.content.editor, "Cancel left the editor open")
     XCTAssertFalse(applet.isDirty)
-
-    applet.content.replacePins(
-      layer: .command("trucks"),
-      pins: [
-        GeoPin(
-          id: "t", coordinate: GeoCoordinate(latitude: 37.79, longitude: -122.41),
-          label: "Truck Birch")
-      ], defaultAccent: .peach)
-
-    let truck = try XCTUnwrap(
-      applet.content.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first {
-        $0.layer == .command("trucks")
-      })
-    let truckMarker = try XCTUnwrap(
-      applet.content.mapView(applet.content.mapView, viewFor: truck) as? MapMarkerView)
-
-    XCTAssertTrue(truckMarker.canShowCallout)
-    XCTAssertEqual(truck.title, "Truck Birch")
-    XCTAssertNil(truckMarker.rightCalloutAccessoryView, "a program pin's callout offers Edit")
-    XCTAssertFalse(truckMarker.isDraggable, "a program pin can be dragged")
   }
 
   /// Catches a Map > Edit Pin that is offered with no pin selected, or that opens no editor or

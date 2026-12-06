@@ -3,22 +3,13 @@ import GeoData
 import MapKit
 import Theme
 
-/// A set of pins that one source owns and replaces as a whole.
-///
-/// The file layer is its own case. A layer a command names is another case, so no command can name
-/// a layer that collides with the file's.
+/// A set of pins that one source owns and replaces as a whole. The map's pins are the file's, and
+/// a program's edits land in that document, so there is one layer.
 enum MapLayer: Hashable {
   case file
-  case command(String)
 
-  /// The identifier MapKit clusters by. The file's has no prefix and a command's always has one,
-  /// so a command named like the file's identifier still clusters apart from it.
-  var clusteringIdentifier: String {
-    switch self {
-    case .file: return "file"
-    case .command(let name): return "command:\(name)"
-    }
-  }
+  /// The identifier MapKit clusters by.
+  var clusteringIdentifier: String { "file" }
 }
 
 /// A pin on the map: the model pin, the layer it belongs to, and that layer's default accent.
@@ -34,22 +25,14 @@ final class MapPinAnnotation: NSObject, MKAnnotation {
   /// The label. MapKit shows it in the callout when the pin is selected.
   var title: String? { pin.label }
 
-  /// A line under the label in the callout. A command layer's pins carry one while they are from
-  /// an earlier run.
-  let subtitle: String?
-
   /// True for a pin the user can change: one from the file, outside a geometry collection.
   let isEditable: Bool
 
-  init(
-    pin: GeoPin, layer: MapLayer, layerAccent: ThemeToken, isEditable: Bool = false,
-    subtitle: String? = nil
-  ) {
+  init(pin: GeoPin, layer: MapLayer, layerAccent: ThemeToken, isEditable: Bool = false) {
     self.pin = pin
     self.layer = layer
     self.layerAccent = layerAccent
     self.isEditable = isEditable
-    self.subtitle = subtitle
     coordinate = CLLocationCoordinate2D(
       latitude: pin.coordinate.latitude, longitude: pin.coordinate.longitude)
   }

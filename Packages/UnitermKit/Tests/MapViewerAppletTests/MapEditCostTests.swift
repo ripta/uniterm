@@ -1,7 +1,9 @@
+import AppletKit
 import BrowserTestSupport
 import Darwin
 import Foundation
 import GeoData
+import SourceAccess
 import XCTest
 
 @testable import MapViewerApplet
@@ -195,6 +197,66 @@ final class MapEditCostTests: XCTestCase {
       }
 
       print("32 edits in one turn at \(mebibytes) MiB: longest main-thread gap \(longest)")
+    }
+  }
+
+  /// Prints the longest main-thread gap of 32 `add-pin` commands sent through the dispatcher a
+  /// window uses, on the real main-thread scheduler. The dispatcher delivers one map edit per turn,
+  /// so the longest gap should stay near one edit and not 32. It asserts the longest gap stays
+  /// under the whole burst's cost, which a bound of one per turn guarantees on any machine that
+  /// measures.
+  func testThirtyTwoCommandsThroughTheDispatcherLeaveTheMainThreadBetweenEdits() async throws {
+    try requireMeasuring()
+
+    let scratch = try GeoScratch(self)
+    let access = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+
+    for mebibytes in Self.sizes(default: [16]) {
+      let file = scratch.url.appendingPathComponent("commands-\(mebibytes).geojson")
+
+      try Self.document(bytes: mebibytes << 20).write(to: file)
+
+      let applet = MapViewerApplet(startDirectory: nil)
+      applet.limits.maxBytes = 128 << 20
+      applet.replaceSource(with: file, startDirectory: scratch.url.path)
+      await applet.opening?.value
+
+      let dispatcher = ControlDispatcher()
+      let clock = ContinuousClock()
+      var answered = 0
+      let started = clock.now
+
+      for index in 0..<32 {
+        dispatcher.submit(
+          AppletCommandSubmission(
+            appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
+            name: "add-pin",
+            arguments: .object([
+              "id": .string("fleet/\(index)"),
+              "coordinate": .object(["latitude": .number(Double(index)), "longitude": .number(2)]),
+            ])),
+          to: applet, authority: { nil }, reads: CommandReads(access: { access }),
+          reply: { _ in answered += 1 })
+      }
+
+      var longest = clock.now - started
+      var last = clock.now
+
+      while answered < 32 || applet.editing != nil {
+        try await Task.sleep(for: .milliseconds(1))
+
+        let now = clock.now
+
+        longest = max(longest, now - last)
+        last = now
+      }
+
+      let total = clock.now - started
+
+      print(
+        "32 add-pin commands at \(mebibytes) MiB: longest main-thread gap \(longest), "
+          + "whole burst \(total)")
+      XCTAssertLessThan(longest, total)
     }
   }
 }

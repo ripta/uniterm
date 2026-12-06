@@ -65,6 +65,26 @@ public enum PinEdit: Sendable, Equatable {
   /// and the patch must carry a coordinate. An ID that more than one pin holds is refused, since a
   /// new holder would make a second one.
   case place(id: String, PinPatch)
+
+  /// Makes the pins whose stored ID is in the scope exactly the listed ones. A listed ID that a pin
+  /// holds is patched in place. A listed ID no pin holds is added, and its patch must carry a
+  /// coordinate. A pin in the scope that is not listed is removed. The whole edit is one change to
+  /// the bytes.
+  case setScope(PinIDScope, [ScopedPin])
+
+  /// Removes every pin whose stored ID is in the scope.
+  case clearScope(PinIDScope)
+}
+
+/// One pin of a scoped edit: the stored ID it takes, and what to write on it.
+public struct ScopedPin: Sendable, Equatable {
+  public var id: String
+  public var patch: PinPatch
+
+  public init(id: String, patch: PinPatch) {
+    self.id = id
+    self.patch = patch
+  }
 }
 
 /// Why an edit could not be made. The text is shown to the user.
@@ -83,6 +103,9 @@ public enum PinEditError: Error, Equatable, Sendable, LocalizedError {
 
   /// A new pin needs a coordinate.
   case missingCoordinate
+
+  /// A scoped edit lists an ID the scope does not cover.
+  case outsideScope(String)
 
   /// The document is not JSON the patcher can read.
   case unreadable(JSONSpanError)
@@ -105,6 +128,9 @@ public enum PinEditError: Error, Equatable, Sendable, LocalizedError {
 
     case .missingCoordinate:
       return "A new pin needs a coordinate."
+
+    case .outsideScope:
+      return "A pin ID must start with the scope's prefix and a slash."
 
     case .unreadable(let error):
       return "The file could not be read for editing: \(error.reason) at byte \(error.offset)."
@@ -144,14 +170,67 @@ public enum GeoJSONPatcher {
     "{\n  \"type\": \"FeatureCollection\",\n  \"features\": [\n  ]\n}\n".utf8)
 
   public static func apply(_ edit: PinEdit, to data: Data) throws -> Data {
+    try perform(edit, on: data).data
+  }
+
+  /// What an edit did, for a caller that reports it.
+  public struct Outcome: Sendable, Equatable {
+    public let data: Data
+
+    /// Pins added, pins whose bytes changed, and pins removed.
+    public let added: Int
+    public let changed: Int
+    public let removed: Int
+
+    /// How many of the pins before the first added one the map shows, counted the way the reader
+    /// counts and stopping at the limit. Nil when the edit added nothing, no limit was given, or
+    /// the caller's known range already settled the answer.
+    public let shownBeforeAdded: Int?
+
+    /// True when an added pin falls past the limit, so the map does not show it. False when the
+    /// edit added nothing or no limit was given.
+    public let addsPastLimit: Bool
+  }
+
+  /// Applies `edit` and says what it did. With `shownLimit`, an edit that adds pins also says
+  /// whether any added pin falls past that many shown points.
+  ///
+  /// The count walks the document, and a caller that already knows how many points the map shows
+  /// passes the range as `knownShown`. The walk is skipped when the range settles the answer. The
+  /// range must hold the count of the document `data` holds now.
+  public static func perform(
+    _ edit: PinEdit, on data: Data, shownLimit: Int? = nil, knownShown: ClosedRange<Int>? = nil
+  ) throws -> Outcome {
     guard edit.hasFiniteCoordinates else { throw PinEditError.invalidCoordinate }
 
     do {
       let (bytes, root) = try wrappedInCollection([UInt8](data))
       let document = try Collection(bytes, root: root)
-      let changes = try document.changes(for: edit)
+      let plan = try document.plan(for: edit)
+      var shown: Int?
+      var past = false
 
-      return Data(replacing(changes, in: bytes))
+      if plan.added > 0, let shownLimit {
+        // The range moves only by what an edit adds or removes. A patch cannot move a pin onto the
+        // globe from off it, as the walk's overrides allow for, since the reader refuses a document
+        // that holds a point off the globe, so a document it has read holds none to move.
+        if let known = knownShown, max(0, known.lowerBound - plan.removed) + plan.added > shownLimit
+        {
+          past = true
+        } else if let known = knownShown, known.upperBound + plan.added <= shownLimit {
+          past = false
+        } else {
+          let count = document.shownPoints(
+            upTo: shownLimit, skipping: plan.removedOrdinals, overrides: plan.shownOverrides)
+
+          shown = count
+          past = count + plan.added > shownLimit
+        }
+      }
+
+      return Outcome(
+        data: Data(replacing(plan.changes, in: bytes)), added: plan.added, changed: plan.changed,
+        removed: plan.removed, shownBeforeAdded: shown, addsPastLimit: past)
     } catch let error as JSONSpanError {
       throw PinEditError.unreadable(error)
     }
@@ -163,6 +242,23 @@ public enum GeoJSONPatcher {
   struct Change {
     let range: Range<Int>
     let text: [UInt8]
+
+    /// True when the text holds new features, so the edit counts them as added.
+    var appendsFeature = false
+  }
+
+  /// What an edit means: its changes, and the counts and bookkeeping a caller's report needs.
+  struct EditPlan {
+    var changes: [Change]
+    var added = 0
+    var changed = 0
+    var removed = 0
+
+    /// The features the edit removes, which the shown-point count skips.
+    var removedOrdinals: Set<Int> = []
+
+    /// Features the edit moves to a valid coordinate, with the points they show after it.
+    var shownOverrides: [Int: Int] = [:]
   }
 
   static func replacing(_ changes: [Change], in bytes: [UInt8]) -> [UInt8] {
@@ -234,6 +330,42 @@ public enum GeoJSONPatcher {
     }
 
     func changes(for edit: PinEdit) throws -> [Change] {
+      try plan(for: edit).changes
+    }
+
+    func plan(for edit: PinEdit) throws -> EditPlan {
+      switch edit {
+      case .setScope(let scope, let pins):
+        return try scoped(scope, setting: pins)
+
+      case .clearScope(let scope):
+        return try scoped(scope, setting: nil)
+
+      default:
+        return try singlePlan(for: edit)
+      }
+    }
+
+    private func singlePlan(for edit: PinEdit) throws -> EditPlan {
+      let changes = try singleChanges(for: edit)
+      var plan = EditPlan(changes: changes)
+
+      switch edit {
+      case .remove, .delete:
+        plan.removed = 1
+
+      default:
+        if changes.contains(where: \.appendsFeature) {
+          plan.added = 1
+        } else if !changes.isEmpty {
+          plan.changed = 1
+        }
+      }
+
+      return plan
+    }
+
+    private func singleChanges(for edit: PinEdit) throws -> [Change] {
       switch edit {
       case .add(let pin):
         return [append(Writer.feature(pin, properties: Writer.properties(for: pin)))]
@@ -252,6 +384,9 @@ public enum GeoJSONPatcher {
 
       case .place(let id, let patch):
         return try place(id, patch)
+
+      case .setScope, .clearScope:
+        return []
       }
     }
 
@@ -263,7 +398,7 @@ public enum GeoJSONPatcher {
       return [cut(element: point.index, of: point.coordinates, in: point.coordinatesSpan)]
     }
 
-    private func patch(_ point: Point, _ patch: PinPatch) throws -> [Change] {
+    func patch(_ point: Point, _ patch: PinPatch) throws -> [Change] {
       if let id = patch.storedID {
         let holders = try holders(of: id)
 
@@ -491,35 +626,42 @@ public enum GeoJSONPatcher {
           spans.isString(stored, equalTo: wanted)
         else { continue }
 
-        guard let geometry = try spans.value(named: "geometry", in: feature),
-          !spans.isNull(geometry),
-          let type = try spans.value(named: "type", in: geometry).flatMap(spans.stringValue)
-        else { continue }
-
-        var pins = 1
-
-        switch type {
-        case "Point", "GeometryCollection":
-          break
-
-        case "MultiPoint":
-          guard let coordinates = try spans.value(named: "coordinates", in: geometry) else {
-            continue
-          }
-
-          pins = try spans.elements(of: coordinates).count
-
-        default:
-          continue
-        }
-
-        guard pins > 0 else { continue }
+        guard let held = try holding(feature) else { continue }
 
         result.only = result.total == 0 ? ordinal : nil
-        result.total += pins
+        result.total += held.pins
       }
 
       return result
+    }
+
+    /// The pins a feature holds, or nil when the reader shows none for it. A Point holds one, and so
+    /// does a GeometryCollection, whose points the reader shows. A MultiPoint holds one per member.
+    func holding(_ feature: Range<Int>) throws -> (pins: Int, isPoint: Bool)? {
+      guard let geometry = try spans.value(named: "geometry", in: feature),
+        !spans.isNull(geometry),
+        let type = try spans.value(named: "type", in: geometry).flatMap(spans.stringValue)
+      else { return nil }
+
+      switch type {
+      case "Point":
+        return (1, true)
+
+      case "GeometryCollection":
+        return (1, false)
+
+      case "MultiPoint":
+        guard let coordinates = try spans.value(named: "coordinates", in: geometry) else {
+          return nil
+        }
+
+        let pins = try spans.elements(of: coordinates).count
+
+        return pins > 0 ? (pins, false) : nil
+
+      default:
+        return nil
+      }
     }
 
     func locate(_ id: String) throws -> Point {
@@ -576,14 +718,15 @@ public enum GeoJSONPatcher {
 
         guard let newline = inner.lastIndex(of: 0x0A) else {
           return Change(
-            range: (featuresSpan.lowerBound + 1)..<(featuresSpan.lowerBound + 1), text: text)
+            range: (featuresSpan.lowerBound + 1)..<(featuresSpan.lowerBound + 1), text: text,
+            appendsFeature: true)
         }
 
         let closing = Array(inner[(newline + 1)...])
 
         return Change(
           range: (featuresSpan.lowerBound + 1)..<(featuresSpan.lowerBound + 1),
-          text: [0x0A] + closing + Array("  ".utf8) + text)
+          text: [0x0A] + closing + Array("  ".utf8) + text, appendsFeature: true)
       }
 
       let separator: [UInt8]
@@ -594,7 +737,28 @@ public enum GeoJSONPatcher {
         separator = [0x2C] + Array(bytes[(featuresSpan.lowerBound + 1)..<last.lowerBound])
       }
 
-      return Change(range: last.upperBound..<last.upperBound, text: separator + text)
+      return Change(
+        range: last.upperBound..<last.upperBound, text: separator + text, appendsFeature: true)
+    }
+
+    /// What sets one appended feature apart from the one before it, as the collection already
+    /// separates its features.
+    func appendSeparator() -> [UInt8] {
+      let bytes = spans.bytes
+
+      guard let last = features.last else {
+        let inner = Array(bytes[(featuresSpan.lowerBound + 1)..<(featuresSpan.upperBound - 1)])
+
+        guard let newline = inner.lastIndex(of: 0x0A) else { return Array(", ".utf8) }
+
+        return [0x2C, 0x0A] + Array(inner[(newline + 1)...]) + Array("  ".utf8)
+      }
+
+      if features.count > 1 {
+        return Array(bytes[features[features.count - 2].upperBound..<last.lowerBound])
+      }
+
+      return [0x2C] + Array(bytes[(featuresSpan.lowerBound + 1)..<last.lowerBound])
     }
 
     /// Removes one element of an array, with the comma and space that set it apart.
@@ -866,7 +1030,8 @@ extension PinEdit {
     case .update(_, let new): return new.coordinate.isFinite
     case .add(let pin): return pin.coordinate.isFinite
     case .patch(_, let patch), .place(_, let patch): return patch.coordinate?.isFinite ?? true
-    case .remove, .delete: return true
+    case .remove, .delete, .clearScope: return true
+    case .setScope(_, let pins): return pins.allSatisfy { $0.patch.coordinate?.isFinite ?? true }
     }
   }
 }

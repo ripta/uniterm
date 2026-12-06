@@ -100,32 +100,34 @@ final class MapExecWindowTests: XCTestCase {
       try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
   }
 
-  /// Catches a driver whose stdout never reaches the map, a map that asks to be confirmed on close
-  /// while its driver runs, and a remote caller that reaches a different map. The driver replaces
-  /// a layer with set-layer, a script run again replaces its own pins, and a remote add lands in the
-  /// same layers through the same dispatch.
+  /// Catches a driver whose stdout never reaches the map's document, a map that asks to be confirmed
+  /// on close while its driver runs, and a remote caller that reaches a different map. The driver
+  /// replaces its pins under a prefix with set-pins, a script run again replaces its own, and a
+  /// remote add-pin lands in the same document through the same dispatch. The pins are unsaved
+  /// work, so closing the pane asks.
   func testADriverPlacesPinsAndARemoteCallerReachesTheSameMap() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
     let (pane, map) = try mapPane(fixture, controller)
     let layer =
-      #"{"name":"set-layer","arguments":{"layer":"trucks","pins":[\#(pin("a", 1, 2)),\#(pin("b", 3, 4))]}}"#
-    let rerun = #"{"name":"set-layer","arguments":{"layer":"trucks","pins":[\#(pin("c", 5, 6))]}}"#
-    let add = #"{"name":"add","arguments":\#(pin("d", 7, 8))}"#
+      #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":[\#(pin("trucks/a", 1, 2)),\#(pin("trucks/b", 3, 4))]}}"#
+    let rerun =
+      #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":[\#(pin("trucks/c", 5, 6))]}}"#
+    let add = #"{"name":"add-pin","arguments":\#(pin("drones/d", 7, 8))}"#
 
     try run(fixture, controller, pane, [layer, add, rerun])
 
     await waitUntil("the driver finishes its commands") {
-      map.commandLayers.layer(named: "trucks")?.pins.map(\.id) == ["c"]
-        && map.commandLayers.layer(named: "default")?.pins.map(\.id) == ["d"]
+      map.storedPinIDs == ["drones/d", "trucks/c"]
     }
 
     XCTAssertFalse(map.isRunningSomething, "closing a map with a driver asks nothing")
+    XCTAssertNotNil(map.unsavedWork, "a driver's pins are unsaved work")
     XCTAssertEqual(controller.control(of: pane).driver, .exec)
 
     do {
       _ = try await fixture.command(
-        controller, pane, "clear", "{}", type: "map-viewer",
+        controller, pane, "clear-pins", #"{"prefix":"trucks"}"#, type: "map-viewer",
         version: ScriptSchemaVersion(major: 0))
       XCTFail("a disconnected pane took a remote command")
     } catch let error as ScriptCallError {
@@ -135,15 +137,12 @@ final class MapExecWindowTests: XCTestCase {
     controller.enableRemoteControl(pane)
 
     let reply = try await fixture.command(
-      controller, pane, "add",
-      #"{"layer":"trucks","id":"e","coordinate":{"latitude":9,"longitude":10}}"#,
-      type: "map-viewer",
+      controller, pane, "add-pin",
+      #"{"id":"trucks/e","coordinate":{"latitude":9,"longitude":10}}"#, type: "map-viewer",
       version: ScriptSchemaVersion(major: 0))
 
-    XCTAssertEqual(
-      reply, .record(["layer": .string("trucks"), "pins": .integer(2)]))
-    XCTAssertEqual(map.commandLayers.layer(named: "trucks")?.pins.map(\.id), ["c", "e"])
-    XCTAssertEqual(map.record.commandLayerCount, 2)
+    XCTAssertEqual(reply, .record(["created": .bool(true)]))
+    XCTAssertEqual(Set(map.storedPinIDs), ["trucks/c", "trucks/e", "drones/d"])
 
     for version in [
       ScriptSchemaVersion(major: 1), ScriptSchemaVersion(major: 0, minor: 1),
@@ -151,7 +150,7 @@ final class MapExecWindowTests: XCTestCase {
     ] {
       do {
         _ = try await fixture.command(
-          controller, pane, "clear", #"{"layer":"trucks"}"#, type: "map-viewer",
+          controller, pane, "clear-pins", #"{"prefix":"trucks"}"#, type: "map-viewer",
           version: version)
         XCTFail("\(version) ran")
       } catch let error as ScriptCallError {
@@ -159,7 +158,53 @@ final class MapExecWindowTests: XCTestCase {
       }
     }
 
-    XCTAssertEqual(map.commandLayers.layer(named: "trucks")?.pins.map(\.id), ["c", "e"])
+    XCTAssertEqual(Set(map.storedPinIDs), ["trucks/c", "trucks/e", "drones/d"])
+
+    do {
+      _ = try await fixture.command(
+        controller, pane, "clear", "{}", type: "map-viewer",
+        version: ScriptSchemaVersion(major: 0))
+      XCTFail("a retired command ran")
+    } catch let error as ScriptCallError {
+      XCTAssertTrue(error.text.contains("clear-pins"), error.text)
+    }
+
+    XCTAssertEqual(Set(map.storedPinIDs), ["trucks/c", "trucks/e", "drones/d"])
+  }
+
+  /// Catches a driver reaching the document of a map that shows a user's file. An exec driver holds
+  /// no read grant, so its add-pin is refused and the document stays as the file was. A command
+  /// the gate does not cover, sent after it, still runs, which proves the refused one was
+  /// delivered first.
+  func testADriverWithNoReadGrantCannotEditAMapThatShowsAFile() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-map-driver-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let file = folder.appendingPathComponent("places.geojson")
+
+    try Data(#"{"type":"FeatureCollection","features":[]}"#.utf8).write(to: file)
+    map.replaceSource(with: file, startDirectory: folder.path)
+    await map.opening?.value
+
+    let before = map.document
+    let region =
+      #"{"name":"set-region","arguments":{"center":{"latitude":10,"longitude":10},"span":{"latitude-delta":1,"longitude-delta":1}}}"#
+
+    try run(
+      fixture, controller, pane,
+      [#"{"name":"add-pin","arguments":\#(pin("trucks/x", 1, 2))}"#, region])
+
+    await waitUntil("the driver's later command runs") { map.record.region != nil }
+
+    XCTAssertEqual(map.document, before)
+    XCTAssertNil(map.unsavedWork)
   }
 
   /// Catches a driver written for another schema version, or one that refuses the app's hello,
@@ -167,7 +212,7 @@ final class MapExecWindowTests: XCTestCase {
   func testADriverOnAnotherSchemaOrOneThatRefusesTheAppPlacesNothing() async throws {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
-    let add = #"{"name":"add","arguments":\#(pin("x", 1, 2))}"#
+    let add = #"{"name":"add-pin","arguments":\#(pin("x/1", 1, 2))}"#
 
     let cases: [(mode: String, schema: String, needle: String)] = [
       ("script", "2.0", "schema version 2.0"),
@@ -188,7 +233,7 @@ final class MapExecWindowTests: XCTestCase {
 
       // The channel refuses the hello and ends before it ever connects. It handles a command only
       // while connected, and the end is final, so nothing after the end can reach the map.
-      XCTAssertTrue(map.commandLayers.isEmpty, "\(mode) \(schema) placed a pin")
+      XCTAssertNil(map.document, "\(mode) \(schema) placed a pin")
 
       if case .ended(let why)? = controller.execAttachments[pane]?.state {
         XCTAssertTrue(why.contains(needle), "\(mode) \(schema): \(why)")
@@ -197,7 +242,7 @@ final class MapExecWindowTests: XCTestCase {
   }
 
   /// Catches a script call past the argument bound that reaches the map. The wire cuts a call at
-  /// 32 KiB, so a full layer of ordinary pins arrives as text that is not JSON, and the window
+  /// 32 KiB, so a full command of ordinary pins arrives as text that is not JSON, and the window
   /// refuses it before the map sees a command.
   func testAScriptCallPastTheArgumentBoundIsRefusedBeforeTheMap() async throws {
     let fixture = try makeFixture()
@@ -207,20 +252,33 @@ final class MapExecWindowTests: XCTestCase {
     controller.enableRemoteControl(pane)
 
     let cut = String(
-      #"{"layer":"big","pins":["#
-        + (0..<2_000).map { pin("p\($0)", 1, 2) }.joined(separator: ",") + "]}"
+      #"{"prefix":"big","pins":["#
+        + (0..<2_000).map { pin("big/p\($0)", 1, 2) }.joined(separator: ",") + "]}"
     )
     .prefix(ScriptProtocol.maxCommandArgumentBytes)
 
     do {
       _ = try await fixture.command(
-        controller, pane, "set-layer", String(cut), type: "map-viewer",
+        controller, pane, "set-pins", String(cut), type: "map-viewer",
         version: ScriptSchemaVersion(major: 0))
       XCTFail("a cut call ran")
     } catch let error as ScriptCallError {
       XCTAssertEqual(error.kind, .badArgument)
     }
 
-    XCTAssertTrue(map.commandLayers.isEmpty)
+    XCTAssertNil(map.document)
+  }
+}
+
+extension MapViewerApplet {
+  /// The stored IDs of the document's features, sorted.
+  fileprivate var storedPinIDs: [String] {
+    guard let document,
+      let root = try? JSONSerialization.jsonObject(with: document) as? [String: Any],
+      let features = root["features"] as? [[String: Any]]
+    else { return [] }
+
+    return features.compactMap { ($0["properties"] as? [String: Any])?["uniterm:id"] as? String }
+      .sorted()
   }
 }

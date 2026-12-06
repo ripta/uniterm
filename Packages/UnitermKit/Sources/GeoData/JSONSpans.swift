@@ -4,6 +4,11 @@ import Foundation
 public struct JSONSpanError: Error, Equatable, Sendable {
   public let offset: Int
   public let reason: String
+
+  public init(offset: Int, reason: String) {
+    self.offset = offset
+    self.reason = reason
+  }
 }
 
 /// One member of a JSON object: its key, and where its key and value sit in the bytes.

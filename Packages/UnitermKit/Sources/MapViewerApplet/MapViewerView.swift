@@ -752,7 +752,7 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   /// `isEditable` says which of a file layer's pins the user may change. Every other layer's pins
   /// are read-only.
   func replacePins(
-    layer: MapLayer, pins: [GeoPin], defaultAccent: ThemeToken, subtitle: String? = nil,
+    layer: MapLayer, pins: [GeoPin], defaultAccent: ThemeToken,
     isEditable: (GeoPin) -> Bool = { _ in true }
   ) {
     let selected = (mapView.selectedAnnotations.first as? MapPinAnnotation).flatMap {
@@ -764,7 +764,7 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     let annotations = pins.map {
       MapPinAnnotation(
         pin: $0, layer: layer, layerAccent: defaultAccent,
-        isEditable: layer == .file && isEditable($0), subtitle: subtitle)
+        isEditable: layer == .file && isEditable($0))
     }
 
     mapView.addAnnotations(annotations)
@@ -779,38 +779,6 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
     if layer == .file {
       filePinsInOrder = pins
       pinList?.show(pins: pins)
-    }
-  }
-
-  /// Puts one pin of `layer` on the map, in place of any pin with the same ID. The layer's other
-  /// pins stay as they are. A replaced pin that was selected is selected again.
-  func upsert(pin: GeoPin, layer: MapLayer, defaultAccent: ThemeToken, subtitle: String? = nil) {
-    let old = annotation(layer: layer, pinID: pin.id)
-    let selected = old.map { old in mapView.selectedAnnotations.contains { $0 === old } } ?? false
-
-    if let old { mapView.removeAnnotation(old) }
-
-    let annotation = MapPinAnnotation(
-      pin: pin, layer: layer, layerAccent: defaultAccent, subtitle: subtitle)
-
-    mapView.addAnnotation(annotation)
-
-    if selected {
-      markSelectionRestored(annotation)
-      mapView.selectAnnotation(annotation, animated: false)
-    }
-  }
-
-  /// Takes one pin of `layer` off the map.
-  func removePin(id: String, layer: MapLayer) {
-    guard let old = annotation(layer: layer, pinID: id) else { return }
-
-    mapView.removeAnnotation(old)
-  }
-
-  private func annotation(layer: MapLayer, pinID id: String) -> MapPinAnnotation? {
-    mapView.annotations.lazy.compactMap { $0 as? MapPinAnnotation }.first {
-      $0.layer == layer && $0.pin.id == id
     }
   }
 
@@ -866,11 +834,6 @@ final class MapViewerView: NSView, MKMapViewDelegate, NSPopoverDelegate {
   /// The lines under the map now.
   var explanationLines: [String] {
     explanation.isHidden ? [] : explanationLabel.stringValue.components(separatedBy: "\n")
-  }
-
-  /// True when a layer other than `layer` has a pin on the map.
-  func hasPins(otherThan layer: MapLayer) -> Bool {
-    mapView.annotations.contains { ($0 as? MapPinAnnotation).map { $0.layer != layer } ?? false }
   }
 
   // MARK: Drop

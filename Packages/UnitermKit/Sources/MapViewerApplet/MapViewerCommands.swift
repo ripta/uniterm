@@ -45,10 +45,6 @@ extension MapViewerApplet {
         name: "clear-file", title: "Clear File Pins", home: .file, section: 1,
         isAvailable: { ($0 as? MapViewerApplet)?.canClearFile ?? false },
         run: { applet in (applet as? MapViewerApplet)?.clearFile() }),
-      AppletCommand(
-        name: "clear-program-pins", title: "Clear Program Pins", home: .file, section: 1,
-        isAvailable: { ($0 as? MapViewerApplet)?.canClearProgramPins ?? false },
-        run: { applet in (applet as? MapViewerApplet)?.clearProgramPins() }),
       .style(.standard, name: "style-standard", title: "Standard Map", key: KeyChord("1")),
       .style(.satellite, name: "style-satellite", title: "Satellite Map", key: KeyChord("2")),
       .style(.hybrid, name: "style-hybrid", title: "Hybrid Map", key: KeyChord("3")),

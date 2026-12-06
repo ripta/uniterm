@@ -167,7 +167,7 @@ final class GeoJSONPatcherFuzzTests: XCTestCase {
     let moved = GeoPin(
       id: target.id, coordinate: next, label: label, accent: accent, glyph: glyph)
 
-    switch random.next() % 7 {
+    switch random.next() % 9 {
     case 0:
       let pin = GeoPin(id: "", coordinate: next, label: label, accent: accent, glyph: glyph)
 
@@ -202,10 +202,30 @@ final class GeoJSONPatcherFuzzTests: XCTestCase {
     case 5:
       return Chosen(edit: .patch(.stored(id), PinPatch(label: .set(label))), kind: .other)
 
+    case 7:
+      return Chosen(edit: .clearScope(trucks), kind: .other)
+
+    case 8:
+      var listed: [ScopedPin] = []
+
+      for name in ["trucks/1", "trucks/2", "trucks/3", "trucks/new"] where random.next() % 2 == 0 {
+        listed.append(
+          ScopedPin(
+            id: name,
+            patch: PinPatch(
+              coordinate: random.next() % 3 == 0 ? nil : coordinate(using: &random),
+              label: random.next() % 2 == 0 ? .set(label) : .keep,
+              accent: random.next() % 2 == 0 ? .set(accent) : .keep)))
+      }
+
+      return Chosen(edit: .setScope(trucks, listed), kind: .other)
+
     default:
       return Chosen(edit: .update(old: target, new: moved), kind: .other)
     }
   }
+
+  private static let trucks = PinIDScope(prefix: "trucks")!
 
   // MARK: Corpus
 

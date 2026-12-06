@@ -80,6 +80,113 @@ final class ControlDispatcherTests: XCTestCase {
     XCTAssertEqual(applet.titles, [])
   }
 
+  /// Catches a retired name that runs, falls through to the generic unknown reply, or reads its
+  /// arguments first. It is refused by name with the replacement's text, after the version check,
+  /// before the arguments, and never queued.
+  func testARetiredNameIsRefusedByNameAfterTheVersionCheckAndBeforeAnyArgument() {
+    let dispatch = dispatcher()
+    let applet = CostlyFixture()
+    var results: [Result<JSONValue, AppletCommandError>] = []
+
+    for submitted in [
+      submission("old", .object(["tag": .string("a")]), type: CostlyFixture.typeID),
+      submission("old", .array([]), type: CostlyFixture.typeID),
+      submission(
+        "old", .object(["junk": .bool(true)]), type: CostlyFixture.typeID,
+        version: AppletSchemaVersion(1, 0)),
+      submission("gone", type: CostlyFixture.typeID),
+    ] {
+      dispatch.submit(submitted, to: applet, authority: { nil }, reply: { results.append($0) })
+    }
+
+    guard case .failure(let first) = results[0], case .failure(let second) = results[1],
+      case .failure(let version) = results[2], case .failure(let unknown) = results[3]
+    else { return XCTFail("a command ran: \(results)") }
+
+    for error in [first, second] {
+      XCTAssertEqual(error.code, .unknownCommand)
+      XCTAssertEqual(error.reason, "retired")
+      XCTAssertTrue(error.message.contains("retired the command \"old\""), error.message)
+      XCTAssertTrue(error.message.contains("heavy, which does the work"), error.message)
+    }
+
+    XCTAssertEqual(version.code, .unsupportedVersion)
+    XCTAssertEqual(unknown.code, .unknownCommand)
+    XCTAssertNil(unknown.reason)
+    XCTAssertEqual(dispatch.queuedCount, 0)
+    XCTAssertTrue(applet.arrived.isEmpty)
+  }
+
+  /// Catches a schema that lists a name as both live and retired, which would make the retired
+  /// refusal shadow a working command.
+  func testASchemaCannotRetireALiveName() {
+    let retired = CostlyFixture.schema.retired.map(\.name)
+    let live = CostlyFixture.schema.commands.map(\.name)
+
+    XCTAssertTrue(Set(retired).isDisjoint(with: live))
+    XCTAssertEqual(CostlyFixture.schema.retiredCommand(named: "old")?.name, "old")
+    XCTAssertNil(CostlyFixture.schema.retiredCommand(named: "heavy"))
+  }
+
+  /// Catches a flood of costly commands that reaches the applet in one main-thread turn. Each turn
+  /// delivers one, the commands behind it wait in order, a light command ahead of it is not held,
+  /// a drain is rescheduled so the run loop turns between the heavy ones, and every command is
+  /// answered exactly once.
+  func testAtMostOneCostlyCommandIsDeliveredPerTurnInOrderWithEveryReply() {
+    let dispatch = dispatcher()
+    let applet = CostlyFixture()
+    var answers: [String: Int] = [:]
+    var scheduled = 0
+
+    for (name, tag) in [
+      ("light", "l1"), ("heavy", "h1"), ("heavy", "h2"), ("light", "l2"), ("heavy", "h3"),
+      ("light", "l3"),
+    ] {
+      dispatch.submit(
+        submission(name, .object(["tag": .string(tag)]), type: CostlyFixture.typeID), to: applet,
+        authority: { nil },
+        reply: { result in
+          if case .success = result { answers[tag, default: 0] += 1 }
+        })
+    }
+
+    var arrivals: [[String]] = []
+
+    while !pending.isEmpty {
+      scheduled += 1
+      turn()
+      arrivals.append(applet.arrived)
+    }
+
+    XCTAssertEqual(
+      applet.arrived, ["light:l1", "heavy:h1", "heavy:h2", "light:l2", "heavy:h3", "light:l3"])
+    XCTAssertEqual(
+      arrivals.map(\.count), [2, 4, 6],
+      "a turn delivers up to and including one costly command, and stops before the next")
+    XCTAssertEqual(scheduled, 3)
+    XCTAssertEqual(answers, ["l1": 1, "h1": 1, "h2": 1, "l2": 1, "h3": 1, "l3": 1])
+    XCTAssertEqual(dispatch.queuedCount, 0)
+  }
+
+  /// Catches a stopped drain that loses its place. A costly command that waits keeps its slot and
+  /// the queue's order, and the commands that were behind it have not been delivered.
+  func testACostlyCommandThatWaitsKeepsItsPlaceAtTheHeadOfTheQueue() {
+    let dispatch = dispatcher()
+    let applet = CostlyFixture()
+
+    for tag in ["h1", "h2", "h3"] {
+      dispatch.submit(
+        submission("heavy", .object(["tag": .string(tag)]), type: CostlyFixture.typeID),
+        to: applet, authority: { nil }, reply: { _ in })
+    }
+
+    turn()
+
+    XCTAssertEqual(applet.arrived, ["heavy:h1"])
+    XCTAssertEqual(dispatch.queuedCount, 2)
+    XCTAssertEqual(pending.count, 1, "the drain is scheduled again")
+  }
+
   /// Catches a grant revoked between validation and delivery that still takes effect.
   func testAuthorityRevokedAfterValidationLeavesNoEffect() {
     let dispatch = dispatcher()
