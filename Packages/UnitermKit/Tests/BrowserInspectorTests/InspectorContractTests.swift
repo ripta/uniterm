@@ -300,11 +300,130 @@ final class InspectorContractTests: XCTestCase {
     try assertNothingLeftOpen(fixture)
 
     let again = InspectorConnection(webView: fixture.webView)
-    let proof = try await again.connect()
+    let proof: InspectorProof
+
+    do {
+      proof = try await again.connect()
+    } catch {
+      let seen = again.lastVisibleRefusal ?? "no visible inspector"
+
+      return XCTFail("the later connect failed with \(error): \(seen)")
+    }
 
     XCTAssertTrue(proof.frontendRunsOutsideHost, "a later connect starts clean")
 
     await again.close()
+  }
+
+  /// Fails a connect before any session, so the view's inspector counts as closed by the host just
+  /// now. It cannot prove WebKit's own reload, only what the host does with a window that shows
+  /// up after its close.
+  @MainActor
+  private func failAConnect(
+    on fixture: InspectorFixture, settle: Duration = InspectorLimits.closeSettle
+  ) async {
+    var timeouts = InspectorConnection.Timeouts()
+
+    timeouts.frontendLoad = .zero
+    timeouts.closeSettle = settle
+
+    let failing = InspectorConnection(webView: fixture.webView, timeouts: timeouts)
+
+    _ = try? await failing.connect()
+  }
+
+  /// Opens the view's inspector the way the user would, and waits until WebKit reports it visible.
+  /// WebKit ignores a show that comes right after a close, so this waits 100 ms first.
+  @MainActor
+  private func showTheInspector(of fixture: InspectorFixture) async throws {
+    let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
+
+    try await Task.sleep(for: .milliseconds(100))
+    try inspector.show()
+
+    for _ in 0..<200 where !(try inspector.isVisible()) {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    XCTAssertTrue(try inspector.isVisible(), "the inspector became visible")
+  }
+
+  @MainActor
+  func testAWindowRightAfterTheHostsOwnCloseIsClosedAgainAndTheConnectGoesOn() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+    await failAConnect(on: fixture)
+
+    try await showTheInspector(of: fixture)
+
+    let connection = InspectorConnection(webView: fixture.webView)
+    let proof = try await connection.connect()
+
+    XCTAssertTrue(proof.frontendRunsOutsideHost)
+
+    await connection.close()
+  }
+
+  @MainActor
+  func testAWindowLongAfterTheHostsCloseIsTheUsersAndRefusesTheConnect() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+    await failAConnect(on: fixture, settle: .milliseconds(20))
+
+    try await showTheInspector(of: fixture)
+
+    var timeouts = InspectorConnection.Timeouts()
+
+    timeouts.closeSettle = .milliseconds(20)
+
+    let connection = InspectorConnection(webView: fixture.webView, timeouts: timeouts)
+
+    do {
+      _ = try await connection.connect()
+
+      XCTFail("a window the host did not just close is the user's")
+    } catch InspectorError.userInspectorOpen {
+      XCTAssertNotNil(connection.lastVisibleRefusal)
+    }
+
+    XCTAssertTrue(
+      try PrivateInspector.attach(to: fixture.webView).inspector.isVisible(),
+      "the user's window stays")
+  }
+
+  /// A second connect that arrives while the first waits to close a reopened window must find the
+  /// connection busy. Otherwise both reach the frontend and one overwrites the other's session.
+  @MainActor
+  func testASecondConnectDuringTheCloseOfAReopenedWindowFindsTheConnectionBusy() async throws {
+    let fixture = InspectorFixture()
+
+    await fixture.load()
+    await failAConnect(on: fixture)
+
+    try await showTheInspector(of: fixture)
+
+    let connection = InspectorConnection(webView: fixture.webView)
+
+    async let first = outcome(of: connection)
+    async let second = outcome(of: connection)
+
+    var proofs = 0
+    var busy = 0
+
+    for outcome in [await first, await second] {
+      switch outcome {
+      case .success: proofs += 1
+      case .failure(InspectorError.notReady): busy += 1
+      case .failure(let error): XCTFail("unexpected \(error)")
+      }
+    }
+
+    XCTAssertEqual(proofs, 1)
+    XCTAssertEqual(busy, 1)
+
+    await connection.close()
   }
 
   @MainActor
@@ -378,4 +497,9 @@ final class InspectorContractTests: XCTestCase {
 
     await connection.close()
   }
+}
+
+@MainActor
+private func outcome(of connection: InspectorConnection) async -> Result<InspectorProof, Error> {
+  do { return .success(try await connection.connect()) } catch { return .failure(error) }
 }

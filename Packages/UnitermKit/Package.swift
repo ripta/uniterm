@@ -348,6 +348,9 @@ let package = Package(
     // the rest as that program's arguments, so a verified package's entry can start a scripted
     // driver. It links nothing beyond the system library, which the load check admits.
     .executableTarget(name: "ExecNativeFixture", path: "Tests/ExecNativeFixture"),
+    // An interpreter for the script driver tests that re-launches itself into perl, as a Homebrew
+    // framework Python does. A test copies it to make a locally built interpreter.
+    .executableTarget(name: "ExecInterpreterFixture", path: "Tests/ExecInterpreterFixture"),
     .testTarget(
       name: "ControllerPackageTests",
       dependencies: [
@@ -454,10 +457,10 @@ let package = Package(
     .testTarget(
       name: "ScriptHostTests",
       dependencies: [
-        "ControllerNativeFixture", "ControllerPackage", "ControllerTestSupport", "FileRouting",
-        "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost", "ScriptWire",
-        "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit", "DefaultsTestSupport",
-        "LogTestSupport",
+        "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
+        "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
+        "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
+        "DefaultsTestSupport", "LogTestSupport",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(
@@ -505,7 +508,7 @@ let package = Package(
         "ControllerTrust", "TestProcessGuard", "TextViewerApplet", "SourceAccess", "AtomicFile",
         "MapViewerApplet", "BrowserApplet", "BrowserModel", "BrowserTestSupport", "QuestionForm",
         "QuestionsApplet", "DefaultsTestSupport", "ProcessTestSupport", "ProcessInspection",
-        "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture",
+        "AppletTestSupport", "ControllerTestSupport", "ExecNativeFixture", "ExecInterpreterFixture",
       ]),
   ],
   swiftLanguageModes: [.v6],

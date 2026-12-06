@@ -2,6 +2,7 @@ import AtomicFile
 import ControllerPackage
 import Darwin
 import Foundation
+import os
 
 /// What a read of the policy file found.
 public struct ControllerTrustState: Sendable, Equatable {
@@ -43,10 +44,31 @@ public enum ControllerTrustStoreError: Error, Equatable, Sendable, CustomStringC
   }
 }
 
+/// Numbers the writes this process makes, in the order their locks were held. A write takes its
+/// number under the file's lock, and a read reports the latest number under the same lock, so a
+/// number says which state a caller saw relative to every other write here. A write another
+/// process makes takes no number.
+private enum WriteSequence {
+  private static let latest = OSAllocatedUnfairLock(initialState: UInt64(0))
+
+  static var current: UInt64 { latest.withLock { $0 } }
+
+  static func next() -> UInt64 {
+    latest.withLock { value in
+      value &+= 1
+
+      return value
+    }
+  }
+}
+
 /// What a change did to the store: the readable policies before it and after it.
 public struct ControllerTrustChange: Sendable, Equatable {
   public let before: [ControllerPolicy]
   public let after: [ControllerPolicy]
+
+  /// Which write of this process made `after`. A later write has a larger number.
+  public let sequence: UInt64
 
   /// The selectors the change took out, in the order they were listed.
   public var removedSelectors: [ControllerSelector] {
@@ -126,13 +148,21 @@ public struct ControllerTrustStore: Sendable {
   /// The kept-aside files, oldest first.
   public var keptAsideFiles: [URL] { asideEntries().map(\.url) }
 
-  public func read() -> ControllerTrustState {
+  public func read() -> ControllerTrustState { readSequenced().state }
+
+  /// Reads the policies, and says which of this process's writes the read follows. A read holds
+  /// every write numbered at or below its sequence, and none numbered above it. An unreadable
+  /// store reports sequence 0.
+  public func readSequenced() -> (state: ControllerTrustState, sequence: UInt64) {
     do {
-      return try locked { try load(announce: true).state }
+      return try locked { (try load(announce: true).state, WriteSequence.current) }
     } catch {
-      return ControllerTrustState(
-        policies: [], writable: false,
-        notice: "uniterm cannot read its controller policies, so it remembers no trust: \(error)")
+      return (
+        ControllerTrustState(
+          policies: [], writable: false,
+          notice: "uniterm cannot read its controller policies, so it remembers no trust: \(error)"),
+        0
+      )
     }
   }
 
@@ -172,7 +202,8 @@ public struct ControllerTrustStore: Sendable {
           throw ControllerTrustStoreError.io("\(error)")
         }
 
-        return ControllerTrustChange(before: loaded.state.policies, after: policies)
+        return ControllerTrustChange(
+          before: loaded.state.policies, after: policies, sequence: WriteSequence.next())
       }
     } catch let error as ControllerTrustStoreError {
       throw error
@@ -289,46 +320,9 @@ public struct ControllerTrustStore: Sendable {
       + "once, and the next approval is saved."
   }
 
-  /// Reads at most one byte past the format's bound, so a huge file is refused without reading
-  /// it all. Only a regular file is read. The open never waits, so a FIFO or a device in the
-  /// file's place cannot hold the lock that every other read needs.
   private func readBounded() throws -> Data {
-    let descriptor = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-
-    guard descriptor >= 0 else {
-      if errno == ENOENT { throw CocoaError(.fileReadNoSuchFile) }
-
-      throw ControllerTrustStoreError.io(
-        "cannot open \(fileURL.path): \(String(cString: strerror(errno)))")
-    }
-
-    defer { close(descriptor) }
-
-    var info = stat()
-
-    guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-      throw ControllerTrustStoreError.io("\(fileURL.path) is not a regular file")
-    }
-
-    var data = Data()
-    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-
-    while data.count <= ControllerPolicyFile.maxBytes {
-      let count = Darwin.read(descriptor, &buffer, buffer.count)
-
-      if count < 0, errno == EINTR { continue }
-
-      guard count >= 0 else {
-        throw ControllerTrustStoreError.io(
-          "cannot read \(fileURL.path): \(String(cString: strerror(errno)))")
-      }
-
-      if count == 0 { break }
-
-      data.append(contentsOf: buffer[0..<count])
-    }
-
-    return data
+    try LockedFile.readBounded(
+      fileURL, maxBytes: ControllerPolicyFile.maxBytes, fail: { ControllerTrustStoreError.io($0) })
   }
 
   // MARK: Kept-aside files
@@ -425,27 +419,13 @@ public struct ControllerTrustStore: Sendable {
   private func locked<T>(_ body: () throws -> T) throws -> T {
     try prepareDirectory()
 
-    let descriptor = open(lockURL.path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+    return try LockedFile.locked(
+      at: lockURL, fail: { ControllerTrustStoreError.io($0) },
+      {
+        removeStaleTempFiles()
 
-    guard descriptor >= 0 else {
-      throw ControllerTrustStoreError.io(
-        "cannot open \(lockURL.path): \(String(cString: strerror(errno)))")
-    }
-
-    defer { close(descriptor) }
-
-    while flock(descriptor, LOCK_EX) != 0 {
-      guard errno == EINTR else {
-        throw ControllerTrustStoreError.io(
-          "cannot lock \(lockURL.path): \(String(cString: strerror(errno)))")
-      }
-    }
-
-    defer { flock(descriptor, LOCK_UN) }
-
-    removeStaleTempFiles()
-
-    return try body()
+        return try body()
+      })
   }
 
   private func prepareDirectory() throws {

@@ -2,6 +2,7 @@ import ControllerTestSupport
 import CryptoKit
 import Darwin
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ControllerPackage
@@ -179,5 +180,32 @@ final class PackageSourceTests: XCTestCase {
 
     try FileManager.default.copyItem(at: vendor, to: crowded.appendingPathComponent("vendor"))
     XCTAssertTrue(refusal(crowded).contains("more than"), refusal(crowded))
+  }
+
+  /// Catches a skip name compared by raw bytes in the walk. A decomposed spelling of a name is the
+  /// composed one, and a differently cased name is the same on a volume that ignores case. A folder
+  /// the descriptor skips by name must be skipped whichever way the disk spells it.
+  func testASkippedFolderIsMatchedAsTheVolumeMatchesNames() throws {
+    var builder = ControllerPackageBuilder(files: ["main.janet": main])
+
+    builder.extraFields = [#""skip": ["__pycache__", "caf\u00e9"]"#]
+
+    let package = try builder.write()
+    var spellings = ["cafe\u{301}"]
+
+    if !PathComparison.ofVolume(at: package.path).isCaseSensitive {
+      spellings.append("__PyCache__")
+    }
+
+    for name in spellings {
+      let folder = package.appendingPathComponent(name, isDirectory: true)
+
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try main.write(to: folder.appendingPathComponent("x.pyc"))
+    }
+
+    let contents = try PackageSource.read(at: package.path)
+
+    XCTAssertEqual(Set(contents.files.keys), ["main.janet"])
   }
 }

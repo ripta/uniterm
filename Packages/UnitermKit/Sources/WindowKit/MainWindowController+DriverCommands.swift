@@ -96,6 +96,18 @@ extension MainWindowController {
 
     if let refusal = commandsRefusal(of: attachment) { return reply(.failure(refusal)) }
 
+    if isRemembered(ControllerPermission(.driverCommands), attachment: attachment, run: run) {
+      // The reply is queued before the grant makes anything live, as an answer's is.
+      reply(.success(.object([:])))
+      attachment.commandsRemembered = true
+      attachment.commandsState = .granted(commands)
+
+      refreshControlMarks()
+      updateCommandPaletteInPlace()
+
+      return
+    }
+
     attachment.commandsState = .pending
 
     let name = Self.driverName(of: attachment)

@@ -3,6 +3,7 @@ import ControllerTestSupport
 import CryptoKit
 import Darwin
 import Foundation
+import SourceAccess
 import XCTest
 
 @testable import ScriptRuntime
@@ -115,6 +116,35 @@ final class ControllerSignerTests: XCTestCase {
     let other = try unskipped.write()
 
     XCTAssertNotEqual(keyCommand("sign", "--key", "fixture", other.path), 0)
+  }
+
+  /// Catches a signer that signs a script driver package a reader would refuse, or that counts a
+  /// differently spelled skipped folder as a stray file. A `__PyCache__` folder is the skipped
+  /// `__pycache__` on a volume that ignores case, and the signer and the reader walk the same way.
+  func testTheSignerSignsAScriptDriverAndSkipsAFolderNamedAsTheVolumeNamesIt() throws {
+    var builder = ControllerPackageBuilder(files: ["main.py": Data("print(1)\n".utf8)])
+
+    builder.entryKind = "interpreter"
+    builder.entry = "main.py"
+    builder.entryFields = #", "command": "python3""#
+    builder.permissions = []
+    builder.extraFields = [#""role": "driver""#, #""skip": ["__pycache__"]"#]
+
+    let package = try builder.write()
+    let cache = package.appendingPathComponent("__PyCache__", isDirectory: true)
+
+    try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+    try Data("x".utf8).write(to: cache.appendingPathComponent("main.pyc"))
+
+    let insensitive = !PathComparison.ofVolume(at: package.path).isCaseSensitive
+
+    XCTAssertEqual(
+      keyCommand("sign", "--key", "fixture", package.path) == 0, insensitive,
+      "the signer and the volume disagree about the skipped folder")
+
+    if insensitive {
+      XCTAssertNoThrow(try PackageSource.read(at: package.path))
+    }
   }
 
   /// Catches a loader that reads the shared fixture's snapshot differently from the app, or that

@@ -158,6 +158,12 @@ public final class ScriptHost {
   /// controller run is refused.
   let controllerSettings: ControllerSettings?
 
+  /// The remembered approvals of verified driver packages, which the windows consult.
+  public let driverTrust: DriverTrust
+
+  /// The interpreter a user bound to each script driver package. It never grants a power.
+  public let interpreterBindings: InterpreterBindings
+
   /// The admitted controller runs, by the connection each is bound to.
   var controllerRuns: [UInt64: ControllerRun] = [:] {
     didSet { refreshReadResolutions() }
@@ -319,6 +325,8 @@ public final class ScriptHost {
   ) {
     self.settings = settings
     self.controllerSettings = controllers
+    driverTrust = DriverTrust(store: controllers?.trust)
+    interpreterBindings = InterpreterBindings(store: controllers?.interpreterBindings)
     self.clipboard = clipboard
     self.permissionRequests = permissionRequests
     self.reaper = reaper

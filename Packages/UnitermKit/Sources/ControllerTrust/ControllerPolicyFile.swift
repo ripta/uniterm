@@ -271,14 +271,15 @@ public enum ControllerPolicyFile {
     var scopes = Set<ControllerPermission>()
 
     for scope in try fields["scopes"]!.array("a policy's scopes") {
-      guard scopes.insert(try readScope(scope, editions: editions)).inserted else {
+      guard scopes.insert(try readScope(scope, editions: editions, artifact: artifact)).inserted
+      else {
         throw ControllerPolicyFileError.unreadable("a scope is listed twice")
       }
     }
 
-    if artifact == .package, scopes.contains(where: { $0.isInputFolder }) {
+    if artifact != .file, scopes.contains(where: { $0.isInputFolder }) {
       throw ControllerPolicyFileError.unreadable(
-        "a controller package cannot hold an input folder, since only a script file takes an "
+        "only a script file's approval holds an input folder, since only a script file takes an "
           + "input file")
     }
 
@@ -303,7 +304,7 @@ public enum ControllerPolicyFile {
 
     if let listed = fields["external"] {
       for scope in try listed.array("a policy's external scopes") {
-        let permission = try readScope(scope, editions: editions)
+        let permission = try readScope(scope, editions: editions, artifact: artifact)
 
         guard externalScopes.insert(permission).inserted else {
           throw ControllerPolicyFileError.unreadable("an external scope is listed twice")
@@ -334,8 +335,8 @@ public enum ControllerPolicyFile {
     }
 
     let valueKey = kind == "version" ? "version" : "key"
-    let idKey = artifact == .package ? "controller" : "id"
-    let wantsID = artifact == .package || kind == "identity"
+    let idKey = artifact == .file ? "id" : "controller"
+    let wantsID = artifact != .file || kind == "identity"
     let fields = try value.members(
       of: "a selector", required: wantsID ? ["kind", idKey, valueKey] : ["kind", valueKey])
     let digest = try fields[valueKey]!.string("a selector's \(valueKey)")
@@ -356,12 +357,14 @@ public enum ControllerPolicyFile {
     switch (artifact, kind) {
     case (.package, "version"): return .version(controllerID: id, version: digest)
     case (.package, _): return .identity(controllerID: id, keyFingerprint: digest)
+    case (.driver, "version"): return .driverVersion(driverID: id, version: digest)
+    case (.driver, _): return .driverIdentity(driverID: id, keyFingerprint: digest)
     case (.file, _): return .fileIdentity(fileID: id, keyFingerprint: digest)
     }
   }
 
   private static func readScope(
-    _ value: StrictJSON, editions: ControllerPermissionEditions
+    _ value: StrictJSON, editions: ControllerPermissionEditions, artifact: ControllerArtifact
   ) throws -> ControllerPermission {
     guard case .object(let members) = value,
       case .string(let kind)? = members.first(where: { $0.key == "kind" })?.value
@@ -385,6 +388,12 @@ public enum ControllerPolicyFile {
 
     guard edition >= 0 else {
       throw ControllerPolicyFileError.unreadable("a scope's edition cannot be negative")
+    }
+
+    let place: PermissionPlace = artifact == .driver ? .driverStore : .store
+
+    if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: place) {
+      throw ControllerPolicyFileError.unreadable(refusal)
     }
 
     let fields: [String: StrictJSON]
@@ -472,9 +481,16 @@ public enum ControllerPolicyFile {
     case "ask-user":
       permission = .askUser
 
-    case "input-file", "driver-commands":
+    case "input-file":
       throw ControllerPolicyFileError.unreadable(
         ControllerPermissionPlacement.refusal(of: kind, in: .store) ?? "\(kind) is never stored")
+
+    case "driver-commands":
+      if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: place) {
+        throw ControllerPolicyFileError.unreadable(refusal)
+      }
+
+      permission = .driverCommands
 
     case "input-folder":
       if let refusal = ControllerPermissionPlacement.refusal(of: kind, in: .store) {
@@ -731,6 +747,16 @@ public enum ControllerPolicyFile {
       return .object([
         ("id", .string(id)), ("key", .string(fingerprint)), ("kind", .string("identity")),
       ])
+
+    case .driverVersion(let id, let version):
+      return .object([
+        ("controller", .string(id)), ("kind", .string("version")), ("version", .string(version)),
+      ])
+
+    case .driverIdentity(let id, let fingerprint):
+      return .object([
+        ("controller", .string(id)), ("key", .string(fingerprint)), ("kind", .string("identity")),
+      ])
     }
   }
 
@@ -745,7 +771,10 @@ public enum ControllerPolicyFile {
       .browserInspectorRaw, .askUser:
       break
 
-    case .driverCommands, .inputFile:
+    case .driverCommands:
+      break
+
+    case .inputFile:
       preconditionFailure("a policy drops a declaration-only permission when it is built")
 
     case .inputFolder(let scope):

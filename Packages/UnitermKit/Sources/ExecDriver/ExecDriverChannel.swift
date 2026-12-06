@@ -149,8 +149,10 @@ public final class ExecDriverChannel: AppletEventSink {
 
   private let launch: ExecLaunch
 
-  /// The verified copy of a package's entry, which is run in place of a bare executable.
-  private let entry: String?
+  /// The fixed command line of a verified package, which runs in place of a bare executable. A
+  /// native entry is the copy's entry. An interpreter entry is the interpreter, the flags the
+  /// descriptor fixes, and the copy's script.
+  private let command: [String]?
 
   /// Runs once the transport has ended: the child exited and its output reached its end. A channel
   /// that ended earlier, by close or by failure, still waits for this, since the child's group may
@@ -195,11 +197,11 @@ public final class ExecDriverChannel: AppletEventSink {
   /// built with: the access the driver holds, and the grant it stands on. Without it the driver
   /// holds nothing.
   ///
-  /// `entry` is a verified package's entry, which uniterm spawns with the launch's arguments after
-  /// it. `transportEnded` runs when the driver's process and its output are both done, however
-  /// the channel itself ended.
+  /// `command` is a verified package's fixed command line, which uniterm spawns with the launch's
+  /// arguments after it. `transportEnded` runs when the driver's process and its output are both
+  /// done, however the channel itself ended.
   public init(
-    launch: ExecLaunch, entry: String? = nil, transportEnded: (@MainActor () -> Void)? = nil,
+    launch: ExecLaunch, command: [String]? = nil, transportEnded: (@MainActor () -> Void)? = nil,
     environment: ExecEnvironment, applet: any AppletCommandHandling,
     paneIdentity: String, places: Places = .none, dispatcher: ControlDispatcher,
     authority: @escaping ControlDispatcher.Authority,
@@ -213,7 +215,7 @@ public final class ExecDriverChannel: AppletEventSink {
     self.paneIdentity = paneIdentity
     self.places = places
     self.launch = launch
-    self.entry = entry
+    self.command = command
     self.transportEnded = transportEnded
     self.environment = environment
     self.applet = applet
@@ -283,7 +285,7 @@ public final class ExecDriverChannel: AppletEventSink {
     }
 
     let transport: ExecTransport
-    let arguments = entry.map { [$0] + launch.arguments } ?? launch.arguments
+    let arguments = (command ?? []) + launch.arguments
     let ended = transportEnded
 
     do {

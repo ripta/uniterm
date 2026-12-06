@@ -46,6 +46,12 @@
   snapshot uniterm makes, and starts the interpreter with a command line the descriptor fixes. C2 covers it. What a
   remembered approval trusts without checking is the code the script imports at run time, the interpreter's install,
   and its startup files, per "Trust covers what uniterm verified, and says so".
+- ADR-14 P15, no carve-out: a remembered driver approval is a standing grant, as a controller's remembered approval
+  is. It holds the browser commands that claim the user's attention, such as input and tab opens, with no bound
+  across calls. UTERM-019 and UTERM-039 record the same gap for controllers. UTERM-075 closes it, and its per-run
+  budget for a driver's commands closes it for drivers too. The other remembered powers carry their own bounds.
+  Capture is bounded by its targets, the run, and its caps. Read is bounded by its folders. The clipboard and commands
+  name their targets. Amended 2026-12-05; see Decision Log.
 
 ## Summary
 
@@ -467,7 +473,7 @@ None.
 
 ### M2: Remembered approvals for a verified driver
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The start review of declared powers offers "Trust this version" and "Trust this identity" for a verified driver's
   clipboard, browser, command, capture, and read-scope powers
@@ -496,9 +502,43 @@ None.
 - Revoking a remembered approval removes it from the store, ends a live run's use of it, and stops its queued work
 - Each use of a remembered power is checked at the effect, against the live policy
 
+**As built:**
+
+- A driver entry is an artifact kind of its own in `policy.json`, with a version selector and an identity selector. A
+  driver entry stores `driver-commands`, which a controller entry refuses. A driver entry refuses a controller's powers.
+  A read scope stores with no folder cap, so an approval of more than 32 folders reads back and the file is not moved
+  aside.
+- The window reaches the store through `DriverTrust`, wired beside the controller authority. It reads the store when a
+  launch is prepared and keeps the driver entries as the live policy. A trust choice and a revoke update that policy at
+  once. A change another uniterm process makes is read at the next lookup or launch in this process. A lookup
+  that adopts a read losing an approval the live policy held tells the observers, so live runs end what it held
+  as for a local revoke. A revoke in another process reaches this one no sooner than that lookup, and until then a
+  live run keeps its remembered commands and read grant. The store numbers this process's writes under its lock, and
+  a read reports the latest number it follows. The live policy adopts a write only when its number is newer than the
+  last adopted, and a read only when its number is not older. A stale lookup, or a write that finishes after a newer
+  one, adopts nothing, so neither grants a revoked approval again or drops a new one. Amended 2026-12-05; see Decision
+  Log.
+- The start prompt offers Trust This Version, and Trust This Identity when the package is signed, only while some
+  declared power is not yet held. It marks each held power as remembered once in the list of declared powers, and the
+  list's header says a use asks unless a remembered approval holds it. Allow Once and Deny stay, and the launch is
+  never remembered. A trust choice saves every declared power, with the read scope widened by the resolved start folder.
+- Every use of a remembered power checks the live policy and the run's binding at the effect: the clipboard, the
+  browser powers, capture, commands, and read. A stale run number, a released snapshot, a revoked run, or an ended
+  channel holds nothing.
+- A revoke from Controllers & Permissions removes the entry. It ends a live run's remembered commands and read grant,
+  and revalidates queued work. A run that captured on the approval also loses its held and queued capture reads and its
+  capture handles. A capture the user allowed once is left alone by a change to the policy.
+- A remembered read scope names the real places the package's listed folders lead to, resolved off the main thread
+  before the prompt, so a request that is compared by real paths is covered.
+- Controllers & Permissions shows the role in each name. Its detail names another role's entry that shares the ID and
+  key, and says Revoke removes this one only. A version entry names no key, so it groups with nothing.
+- A newer signed version that declares more is compared with the union of the entries that match it, so the prompt
+  names what is held and asks for the rest.
+- No UI test was added. The prompt, the panel buttons, and the grouped detail are proven by window tests.
+
 ### M3: Verified script drivers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A driver whose entry is an interpreter runs the snapshot copy of its packaged script
 - The interpreter's command, its flags, and the script come from the descriptor. A declaration can add arguments only
@@ -529,6 +569,45 @@ None.
 - The review text names what stays unverified: imports, the interpreter's install, and its startup files
 - uniterm never reads a packaged script or the interpreter to find what it imports or loads. A test shows a script
   importing an unpackaged module runs with no warning or bundling from uniterm. Amended 2026-12-03; see Decision Log
+
+**As built:**
+
+- A descriptor's entry kind `interpreter` is a driver's. It names `command`, an optional `suggested-path`, and optional
+  `flags`, and the packaged `path` is the script. A controller with an interpreter entry is refused, and native and
+  Janet entries refuse the three new members by name. The entry's kind is read first, so a kind this build does not
+  know is refused by its own name, which is the new parser's order and says nothing of an older build. An older build
+  read an entry as `kind` and `path` only, so it refuses an interpreter package through strict parsing by naming the
+  unknown field `command`. M1's driver package was refused the same way, by the unknown field `role`. A test runs the
+  strict reader with that member set and pins the message. No older build runs here.
+- The verifier admits a code signature for a native entry only. An interpreter entry gets no signature check and no
+  load check, and uniterm opens neither the script nor the interpreter beyond copying the listed files. Before the
+  spawn the whole copy is read again against its digests. The argv is the bound interpreter, the descriptor's flags,
+  the copy's script, then the declaration's arguments.
+- The interpreter binding lives in `interpreters.json`, beside `policy.json`, under a lock of its own. It is keyed by
+  ID, command, and signing key. A pick replaces its own key only. An entry this build cannot read is kept byte for
+  byte. A file it cannot tell entries apart in, a different format, a file over 1 MiB, or one that is not a regular
+  file is never written or moved aside. The prompt then says a pick applies to this run only. A save that fails after
+  the prompt said it would be kept starts nothing and says why.
+- The launch row shows an editable path field only for a package with no bound interpreter. It is filled with the
+  suggestion, and Allow Once and the trust choices stay off until the text is an absolute path. The authority ignores
+  an allow with no usable path, and drops a path for a package that is already bound.
+- The review text says what is verified and what is not, in the words of the check. The interpreter's path is checked
+  before the spawn only for being a regular file the user can execute, and the pane says where to change it.
+- Controllers & Permissions lists each binding with its command and key. Change Interpreter and Remove Binding act on
+  one key. The binding file's notice and kept-entry count show beside the policy file's.
+- Skip names, and the listed paths checked against them, compare through the always-folding comparison at parse. The
+  walk compares as the volume holding each folder compares. The signer, the reader, and the copy therefore skip the
+  same folders. Empty, `/`, `.`, and `..` were refused since M1.
+- A layout request that names `interpreter` or `interpreter-path` is refused by name. A saved declaration that holds
+  either reads as damaged.
+- Tests run the script driver through a re-executing launcher, a locally built copy of it, a pyenv-style shim, and the
+  system perl. A `python3 -m venv` interpreter and a Homebrew Python run when present, with a vendored library and a
+  skipped `__pycache__`. Each keeps a remembered approval across the re-launch. A test shows an unpackaged import
+  runs with no warning. It cannot show uniterm never reads a script, which is the absence of code, so the review of
+  the verifier's diff holds that.
+- The policy file and the binding file share one locked-file helper for the bounded regular-file read and the lock.
+  Each store keeps its own format and errors. Amended 2026-12-05; see Decision Log.
+- The UI test shows the first-launch prompt with the suggestion filled in. Controllers & Permissions has no UI test.
 
 ## Decision Log
 
@@ -720,6 +799,58 @@ None.
 - 2026-12-03: M1 best guess: the UTERM-048 half of the identity check moved to UTERM-048 M2, which builds the inspector.
   M1 shows the identity in the pane strip and the panel. UTERM-048 gained the amended bullet and an M2 check. (run best
   guess)
+- 2026-12-05: M2 best guess: the window reaches the trust store through a `DriverTrust` object wired beside the
+  controller authority, not a protocol. It keeps the driver entries live in memory, so each use checks the policy as it
+  stands and a revoke ends the use before anything else runs. The plan said "a seam from WindowKit to the trust store
+  beside `ControllerAuthority`". (run best guess)
+- 2026-12-05: M2 best guess: a remembered approval is the union of every entry that matches the run, version and
+  identity together, not the nearest entry. The difference a newer version asks for is what that union leaves
+  uncovered. Trust This Version does not replace an older version entry. (run best guess)
+- 2026-12-05: M2 best guess: a trust choice saves every declared power, with the read scope widened by the resolved
+  start folder, so the next run in that folder asks nothing. `driver-commands` stores for a driver entry only, so
+  "Each approval names its artifact kind" holds for the new kind. (run best guess)
+- 2026-12-05: M2 best guess: Controllers & Permissions groups entries by ID and key. The sort key puts the entries of
+  one program next to each other, each name carries its role, and the detail names the other role's entry and says
+  Revoke removes this one only. A version entry has no key and groups with nothing. (run best guess)
+- 2026-12-05: M3 best guess: the descriptor spells the interpreter entry as `{"kind": "interpreter", "path": "...",
+  "command": "...", "suggested-path": "...", "flags": [...]}`. The decisions named no spelling. A command is one bare
+  name of at most 64 letters, digits, `.`, `_`, `+`, and `-`, starting with a letter or digit. At most 32 flags. (run
+  best guess)
+- 2026-12-05: M3 best guess: a binding save that fails after the prompt said it would be kept starts nothing, as a
+  failed trust save does. The check said only that a pick made while the store cannot be read applies to one run. (run
+  best guess)
+- 2026-12-05: M3 best guess: a layout request that names an interpreter is refused by name, and a saved layout that
+  holds one reads as a damaged declaration. The check said only that it is refused. (run best guess)
+- 2026-12-05: M3 best guess: skip names compare through the always-folding comparison at parse, not through the
+  volume's own comparison, since a descriptor has no volume. A name that a case-insensitive volume would equate with a
+  listed folder is refused on every volume. The walk compares as each volume does. (run best guess)
+- 2026-12-05: M3 best guess: an older build refuses an interpreter package by naming the unknown entry field
+  `command`, through strict parsing. That meets "refuses by name" the way M1's check did, where an older build named
+  the unknown field `role`. The kind is not named, since an older build checked members before the kind. A test pins
+  the message with the older member set, since no older build runs here. (run best guess)
+- 2026-12-05: M3 best guess: before the spawn uniterm checks that the bound path is a regular file the user can
+  execute, and reads nothing else of the interpreter. A missing interpreter ends the launch with the path and where to
+  change it, and the copy is released. (run best guess)
+- 2026-12-05: Row review fix: a lookup read the store off the main actor and adopted what it read, so a revoke or a
+  new approval that landed between the read and the adoption was undone until the next adoption. A lookup that adopts
+  a read losing an approval now notifies, so a removal another uniterm process made ends live use at the next lookup
+  or launch in this process, as a local revoke does. Amended the M2 As built. (run best guess)
+- 2026-12-05: Row review fix: two writes of this process could adopt out of order, so a remember's older snapshot
+  brought back an approval a later revoke removed. The store numbers each write under its lock, and a read reports
+  the latest number. The live policy keeps the last number adopted and drops an older write or a read older than it.
+  This also settles the lookup race above. The interpreter bindings keep no live copy, so they have no adoption to
+  order. (run best guess)
+- 2026-12-05: Row review fix: the policy file and the binding file shared a near copy of the bounded regular-file read
+  and the lock. Both stores now use one helper. The M3 As built says so. (run best guess)
+- 2026-12-05: Row review fix: the launch prompt said every use asks, though a remembered power asks nothing, and
+  listed a held power twice. The header now says a use asks unless a remembered approval holds it, and each held power
+  shows once, marked remembered. The Controllers & Permissions heading names driver approvals. Amended the M2 As built.
+  (run best guess)
+- 2026-12-05: Added the ADR-14 P15 entry to ADR Deviations, no carve-out. Controllers' remembered approvals carry the
+  same position in UTERM-019 and UTERM-039, which record no bound across calls for the commands that claim the user's
+  attention, and UTERM-075 closes both. A remembered driver approval is the same kind of standing grant over the same
+  commands. UTERM-055 and UTERM-065 give capture and read bounds of their own, so they need no entry. UTERM-075 bounds
+  a driver's commands per run, so it closes this entry once built. (run best guess)
 
 ## References
 

@@ -651,4 +651,171 @@ final class ControllersWindowTests: XCTestCase {
 
     XCTAssertGreaterThanOrEqual(list, 100, "the list was squeezed to \(list) points")
   }
+
+  /// Catches a driver entry and a controller entry of one program shown as one, or a revoke that
+  /// removes both. The two are grouped by ID and key, the detail names the other role and says
+  /// Revoke removes this one only, and a version entry groups with nothing.
+  func testADriverAndAControllerEntryOfOneProgramAreGroupedAndRevokedApart() async throws {
+    let store = try XCTUnwrap(host.controllerSettings?.trust)
+    let key = try XCTUnwrap(Self.identity.keyFingerprint)
+    let controller = ControllerPolicy(
+      selector: .identity(controllerID: Self.identity.controllerID, keyFingerprint: key),
+      name: "Synthetic", scopes: [.paneControl], approved: "2026-12-05T10:00:00Z")
+    let driver = ControllerPolicy(
+      selector: .driverIdentity(driverID: Self.identity.controllerID, keyFingerprint: key),
+      name: "Synthetic", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z")
+    let version = ControllerPolicy(
+      selector: .driverVersion(driverID: Self.identity.controllerID, version: "ab"),
+      name: "Synthetic", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z")
+
+    try store.update { _ in [controller, driver, version] }
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads the policies") { await window.settle() }
+
+    let rows = window.rows
+    let order = rows.compactMap { row -> ControllerSelector? in
+      if case .policy(let policy) = row { return policy.selector }
+
+      return nil
+    }
+    let driverAt = try XCTUnwrap(order.firstIndex(of: driver.selector))
+    let controllerAt = try XCTUnwrap(order.firstIndex(of: controller.selector))
+
+    XCTAssertEqual(abs(driverAt - controllerAt), 1, "the two roles of one program sit together")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(controller, sibling: true),
+      "Synthetic (dev.uniterm.fixture.window, controller)")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(driver),
+      "Synthetic (dev.uniterm.fixture.window, driver)")
+    XCTAssertEqual(
+      ControllersWindowController.subjectText(controller),
+      "Synthetic (dev.uniterm.fixture.window)", "an entry with no sibling names no role")
+    XCTAssertEqual(
+      ControllersWindowController.siblings(of: driver, in: rows), [controller])
+    XCTAssertEqual(
+      ControllersWindowController.siblings(of: controller, in: rows), [driver])
+    XCTAssertEqual(ControllersWindowController.siblings(of: version, in: rows), [])
+
+    let detail = ControllersWindowController.describe(.policy(driver), siblings: [controller])
+
+    XCTAssertTrue(detail.contains("Revoke removes this one only"), detail)
+    XCTAssertTrue(detail.contains("controller approval"), detail)
+
+    try await bounded("the revoke is done") { await window.revoke(.policy(driver)) }
+
+    XCTAssertTrue(window.rows.contains(.policy(controller)), "the controller entry stays")
+    XCTAssertFalse(window.rows.contains(.policy(driver)))
+  }
+
+  /// Catches a binding row that hides its command or signing key, a change that touches another
+  /// binding of the same ID, a removal that takes a neighbor, and a bad path that is saved. Each
+  /// binding is listed with its own command and key. Changing or removing one leaves the others
+  /// with the same ID as they were.
+  func testEachInterpreterBindingShowsItsKeyAndChangesAlone() async throws {
+    let store = try XCTUnwrap(host.controllerSettings?.interpreterBindings)
+    let id = "dev.example.script"
+    let fingerprint = String(repeating: "ab", count: 32)
+    let unsigned = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: nil),
+      path: "/usr/bin/python3")
+    let signed = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: fingerprint),
+      path: "/opt/homebrew/bin/python3")
+    let node = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "node", keyFingerprint: nil),
+      path: "/usr/local/bin/node")
+
+    for binding in [unsigned, signed, node] { try store.bind(binding) }
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads the bindings") { await window.settle() }
+
+    let listed = window.rows.compactMap { row -> InterpreterBinding? in
+      if case .binding(let binding) = row { return binding }
+
+      return nil
+    }
+
+    XCTAssertEqual(Set(listed), [unsigned, signed, node])
+    XCTAssertEqual(
+      ControllersWindowController.bindingKeyText(signed.key),
+      "Command python3, key \(fingerprint.prefix(16))\u{2026}")
+    XCTAssertEqual(
+      ControllersWindowController.bindingKeyText(unsigned.key), "Command python3, unsigned")
+
+    let detail = ControllersWindowController.describe(.binding(signed))
+
+    XCTAssertTrue(detail.contains("Signing key: \(fingerprint)"), detail)
+    XCTAssertTrue(detail.contains("/opt/homebrew/bin/python3"), detail)
+
+    let refused = await window.changeBinding(signed, to: "python3")
+
+    XCTAssertNotNil(refused, "a relative path was saved")
+
+    let failure = await window.changeBinding(signed, to: "/new/python3")
+
+    XCTAssertNil(failure)
+    XCTAssertEqual(
+      Set(
+        store.read().bindings.map { "\($0.key.command)|\($0.key.keyFingerprint ?? "-")|\($0.path)" }
+      ),
+      [
+        "python3|-|/usr/bin/python3", "python3|\(fingerprint)|/new/python3",
+        "node|-|/usr/local/bin/node",
+      ])
+
+    try await bounded("the removal is done") { await window.revoke(.binding(unsigned)) }
+
+    XCTAssertEqual(Set(store.read().bindings.map(\.path)), ["/new/python3", "/usr/local/bin/node"])
+  }
+
+  /// Catches a table that drops one kind of row when it shows both, a revoke of a driver approval
+  /// that takes the interpreter binding with it, and a heading that leaves driver approvals out.
+  /// The approval and the binding of one package list together, revoking the approval leaves the
+  /// binding, and the heading names the driver approvals.
+  func testADriverApprovalAndItsInterpreterBindingListTogetherAndRevokeApart() async throws {
+    let trust = try XCTUnwrap(host.controllerSettings?.trust)
+    let bindings = try XCTUnwrap(host.controllerSettings?.interpreterBindings)
+    let id = "dev.example.script"
+    let driver = ControllerPolicy(
+      selector: .driverVersion(driverID: id, version: String(repeating: "ab", count: 32)),
+      name: "Script driver", scopes: [.clipboardWrite], approved: "2026-12-05T10:00:00Z",
+      versionOf: id)
+    let binding = InterpreterBinding(
+      key: InterpreterBindingKey(packageID: id, command: "python3", keyFingerprint: nil),
+      path: "/usr/bin/python3")
+
+    try trust.update { _ in [driver] }
+    try bindings.bind(binding)
+
+    let window = ControllersWindowController(scriptHost: host)
+
+    try await bounded("the window reads both") { await window.settle() }
+
+    XCTAssertTrue(window.rows.contains(.policy(driver)), "the approval is listed")
+    XCTAssertTrue(window.rows.contains(.binding(binding)), "the binding is listed")
+
+    func labels(in view: NSView) -> [String] {
+      view.subviews.flatMap { subview -> [String] in
+        let own = (subview as? NSTextField)?.stringValue
+        return (own.map { [$0] } ?? []) + labels(in: subview)
+      }
+    }
+
+    let heading = labels(in: try XCTUnwrap(window.window?.contentView))
+      .first { $0.hasPrefix("Remembered") }
+
+    XCTAssertTrue(try XCTUnwrap(heading).contains("driver approvals"), heading ?? "")
+
+    try await bounded("the revoke is done") { await window.revoke(.policy(driver)) }
+
+    XCTAssertFalse(window.rows.contains(.policy(driver)))
+    XCTAssertTrue(window.rows.contains(.binding(binding)), "the binding stays")
+    XCTAssertEqual(bindings.read().bindings, [binding])
+    XCTAssertEqual(trust.read().policies, [])
+  }
 }

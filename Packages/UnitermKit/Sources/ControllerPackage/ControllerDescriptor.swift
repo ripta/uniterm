@@ -40,10 +40,60 @@ public enum ControllerPackageError: Error, Equatable, CustomStringConvertible, S
   }
 }
 
-/// What a controller runs: a Janet script run by uniterm's own helper, or a native executable.
+/// What a package runs: a Janet script run by uniterm's own helper, a native executable, or a
+/// script that a shared interpreter runs. Only a driver package has an interpreter entry.
 public enum ControllerEntryKind: String, Sendable, Equatable {
   case janet
   case native
+  case interpreter
+}
+
+/// The command line an interpreter entry fixes. The descriptor names the interpreter by command,
+/// never by path. The user binds the path, and a descriptor may only suggest one.
+public struct InterpreterEntry: Equatable, Sendable {
+  /// One bare name, such as `python3`. It holds no `/`.
+  public let command: String
+
+  /// An absolute path the launch prompt pre-fills. It is a suggestion, never a binding.
+  public let suggestedPath: String?
+
+  /// The flags that come between the interpreter and the script.
+  public let flags: [String]
+
+  public static let maxCommandBytes = 64
+  public static let maxFlags = 32
+  public static let maxFlagBytes = 4096
+
+  public init(command: String, suggestedPath: String?, flags: [String]) {
+    self.command = command
+    self.suggestedPath = suggestedPath
+    self.flags = flags
+  }
+
+  /// True when `command` is one bare name of letters, digits, `.`, `_`, `+`, and `-` that starts
+  /// with a letter or a digit.
+  public static func isCommand(_ command: String) -> Bool {
+    guard let first = command.utf8.first, command.utf8.count <= maxCommandBytes else {
+      return false
+    }
+
+    let isAlphanumeric = { (byte: UInt8) in
+      (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+        || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+        || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte)
+    }
+
+    return isAlphanumeric(first)
+      && command.utf8.allSatisfy {
+        isAlphanumeric($0) || $0 == UInt8(ascii: ".") || $0 == UInt8(ascii: "_")
+          || $0 == UInt8(ascii: "+") || $0 == UInt8(ascii: "-")
+      }
+  }
+
+  /// True when a bound or suggested interpreter path is plain and absolute.
+  public static func isPath(_ path: String) -> Bool {
+    HostLaunchScope.isPlainAbsolute(path) && path != "/"
+  }
 }
 
 /// The one job a package serves. A controller is started by `uniterm run` and talks to uniterm
@@ -257,6 +307,10 @@ public enum PermissionPlace: Sendable {
 
   /// A driver package's `controller.json`.
   case driver
+
+  /// The trust store, in an entry that names a driver package. It holds the powers a driver
+  /// declares, and the command declaration that a controller entry never holds.
+  case driverStore
 }
 
 /// One rule says where each permission meaning may appear, and every reader of permissions asks it.
@@ -281,13 +335,13 @@ public enum ControllerPermissionPlacement {
     switch kind {
     case "input-file": return [.file]
     case "input-folder": return [.store]
-    case "driver-commands": return [.driver]
+    case "driver-commands": return [.driver, .driverStore]
     case "controller-commands", "pane-zoom", "window-open", "window-placement":
       places = [.file, .store]
     default: places = [.package, .file, .store]
     }
 
-    if driverKinds.contains(kind) { places.insert(.driver) }
+    if driverKinds.contains(kind) { places.formUnion([.driver, .driverStore]) }
 
     return places
   }
@@ -308,6 +362,9 @@ public enum ControllerPermissionPlacement {
     case ("pane-zoom", .package), ("window-open", .package), ("window-placement", .package):
       return "a controller package cannot declare \(kind). Only a script file declares it"
 
+    case ("driver-commands", .store):
+      return "only a driver approval holds driver-commands"
+
     case ("driver-commands", _):
       return "only a driver package declares driver-commands"
 
@@ -318,6 +375,10 @@ public enum ControllerPermissionPlacement {
     case (_, .driver):
       return "a driver package cannot declare \(kind). A driver acts for its own pane, and "
         + "declares clipboard, browser, capture, read, and command powers only"
+
+    case (_, .driverStore):
+      return "a driver approval cannot hold \(kind). A driver acts for its own pane, and holds "
+        + "clipboard, browser, capture, read, and command powers only"
 
     default:
       return "\(kind) is not a kind a declaration may name. uniterm sets it from the input file's "
@@ -533,11 +594,11 @@ public struct ControllerPermission: Hashable, Sendable, Comparable {
   /// The kind's name, as the descriptor spells it.
   public var kindName: String { kind.name }
 
-  /// True for a permission a declaration makes and no request or store holds. The input-file mark
-  /// is one. A driver's command declaration is the other, since a driver's approval is not stored
-  /// yet. Stored driver approvals will keep `driver-commands` out of this list.
-  public var isDeclarationOnly: Bool {
-    kind == .inputFile || kind == .driverCommands
+  /// True for a permission a declaration makes and no request or store holds, in an approval of
+  /// `artifact`. The input-file mark is one. A driver's command declaration is the other, for every
+  /// approval but a driver's, which remembers it.
+  public func isDeclarationOnly(in artifact: ControllerArtifact) -> Bool {
+    kind == .inputFile || (kind == .driverCommands && artifact != .driver)
   }
 
   /// True for the folder of a run's input file.
@@ -761,6 +822,9 @@ public struct ControllerDescriptor: Equatable, Sendable {
   /// form never reaches a store. A run resolves the folder, and the scope is that absolute path.
   public let readsStartFolder: Bool
 
+  /// The command line an interpreter entry fixes. Nil for a native or Janet entry.
+  public let interpreter: InterpreterEntry?
+
   /// SHA-256 over the descriptor's exact bytes.
   public let versionDigest: Data
 
@@ -803,21 +867,16 @@ public struct ControllerDescriptor: Equatable, Sendable {
 
     try checkName(name)
 
-    let entry = try fields["entry"]!.members(of: "entry", required: ["kind", "path"])
-    let kindText = try entry["kind"]!.string("entry kind")
-
-    guard let kind = ControllerEntryKind(rawValue: kindText) else {
-      throw ControllerPackageError.malformed(
-        "entry kind \"\(kindText)\" is not janet or native")
-    }
-
-    let entryPath = try entry["path"]!.string("entry path")
+    let entry = try readEntry(fields["entry"]!)
+    let kind = entry.kind
+    let entryPath = entry.path
 
     try checkPath(entryPath)
 
     let role = try readRole(fields["role"])
     let skipFolders = try readSkipFolders(fields["skip"])
-    let files = try readFiles(fields["files"]!, skipping: Set(skipFolders))
+    let files = try readFiles(
+      fields["files"]!, skipping: Set(skipFolders.map(PathComparison.alwaysFolding.key)))
 
     guard files[entryPath] != nil else {
       throw ControllerPackageError.malformed("the entry \(entryPath) is not among the files")
@@ -839,9 +898,15 @@ public struct ControllerDescriptor: Equatable, Sendable {
       readsStartFolder = true
     }
 
-    if role == .driver, kind != .native {
+    if role == .driver, kind == .janet {
       throw ControllerPackageError.malformed(
-        "a driver package's entry must be native. A Janet entry is a controller's")
+        "a driver package's entry must be native or an interpreter. A Janet entry is a "
+          + "controller's")
+    }
+
+    if role == .controller, kind == .interpreter {
+      throw ControllerPackageError.malformed(
+        "an interpreter entry is a driver's. Name the role driver, or use a native or Janet entry")
     }
 
     if kind == .janet {
@@ -857,8 +922,80 @@ public struct ControllerDescriptor: Equatable, Sendable {
     return ControllerDescriptor(
       id: id, name: name, entryKind: kind, entryPath: entryPath, files: files,
       permissions: permissions, role: role, environmentKeys: environmentKeys,
-      skipFolders: skipFolders, readsStartFolder: readsStartFolder,
+      skipFolders: skipFolders, readsStartFolder: readsStartFolder, interpreter: entry.interpreter,
       versionDigest: Data(SHA256.hash(data: bytes)))
+  }
+
+  /// The entry's kind is read first, so a kind this build does not know is refused by its own name
+  /// and not by whichever field comes with it.
+  private static func readEntry(_ value: StrictJSON) throws -> (
+    kind: ControllerEntryKind, path: String, interpreter: InterpreterEntry?
+  ) {
+    let members = try value.object("entry")
+
+    guard let kindMember = members.first(where: { $0.key == "kind" }) else {
+      throw ControllerPackageError.malformed("entry is missing \"kind\"")
+    }
+
+    let kindText = try kindMember.value.string("entry kind")
+
+    guard let kind = ControllerEntryKind(rawValue: kindText) else {
+      throw ControllerPackageError.malformed(
+        "entry kind \"\(kindText)\" is not janet, native, or interpreter")
+    }
+
+    guard kind == .interpreter else {
+      let fields = try value.members(of: "entry", required: ["kind", "path"])
+
+      return (kind, try fields["path"]!.string("entry path"), nil)
+    }
+
+    let fields = try value.members(
+      of: "entry", required: ["kind", "path", "command"], optional: ["suggested-path", "flags"])
+    let command = try fields["command"]!.string("the interpreter command")
+
+    guard InterpreterEntry.isCommand(command) else {
+      throw ControllerPackageError.malformed(
+        "the interpreter command must be one bare name of 1 to \(InterpreterEntry.maxCommandBytes) "
+          + "bytes of letters, digits, '.', '_', '+', and '-' that starts with a letter or a digit. "
+          + "The user binds its path")
+    }
+
+    var suggested: String?
+
+    if let text = fields["suggested-path"] {
+      let path = try text.string("suggested-path")
+
+      guard InterpreterEntry.isPath(path) else {
+        throw ControllerPackageError.malformed("suggested-path must be a plain absolute path")
+      }
+
+      suggested = path
+    }
+
+    var flags: [String] = []
+
+    if let list = fields["flags"] {
+      flags = try list.array("flags").map { try $0.string("an interpreter flag") }
+
+      guard flags.count <= InterpreterEntry.maxFlags,
+        flags.allSatisfy({ isFlag($0) })
+      else {
+        throw ControllerPackageError.malformed(
+          "flags must list at most \(InterpreterEntry.maxFlags) flags of at most "
+            + "\(InterpreterEntry.maxFlagBytes) bytes with no control character")
+      }
+    }
+
+    return (
+      kind, try fields["path"]!.string("entry path"),
+      InterpreterEntry(command: command, suggestedPath: suggested, flags: flags)
+    )
+  }
+
+  private static func isFlag(_ flag: String) -> Bool {
+    flag.utf8.count <= InterpreterEntry.maxFlagBytes
+      && !flag.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
   }
 
   private static func readRole(_ value: StrictJSON?) throws -> ControllerRole {
@@ -907,10 +1044,14 @@ public struct ControllerDescriptor: Equatable, Sendable {
 
     let names = try value.array("skip").map { try $0.string("a skipped folder name") }
 
-    guard names.count <= maxListed, Set(names).count == names.count, names.allSatisfy(isSkipName)
+    let comparison = PathComparison.alwaysFolding
+
+    guard names.count <= maxListed, Set(names.map(comparison.key)).count == names.count,
+      names.allSatisfy(isSkipName)
     else {
       throw ControllerPackageError.malformed(
-        "skip must list at most \(maxListed) distinct folder names. A name is one path component of "
+        "skip must list at most \(maxListed) folder names that differ by more than case and "
+          + "Unicode form. A name is one path component of "
           + "at most \(maxComponentBytes) bytes with no '/', no control character, and not '.' or "
           + "'..'")
     }
@@ -1036,7 +1177,7 @@ public struct ControllerDescriptor: Equatable, Sendable {
       try checkPath(member.key)
 
       if let folder = member.key.split(separator: "/").dropLast().first(where: {
-        skip.contains(String($0))
+        skip.contains(PathComparison.alwaysFolding.key(String($0)))
       }) {
         throw ControllerPackageError.malformed(
           "\(member.key) is listed and lies in \(folder), which the descriptor skips")

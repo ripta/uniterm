@@ -87,4 +87,67 @@ final class LaunchApprovalTextTests: XCTestCase {
     XCTAssertTrue(plain.contains("Arguments after the entry: none"), plain)
     XCTAssertFalse(plain.contains("Read scope"), plain)
   }
+
+  /// Catches a prompt that says every use asks while a remembered approval holds the power, and one
+  /// that lists a held power twice. A held power shows once, marked, and the header says a
+  /// remembered approval is the exception.
+  func testAHeldPowerShowsOnceAndTheHeaderAllowsTheException() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+    let review = DriverPackageReview(
+      name: "Plain", id: "dev.example.plain", version: "ab12", keyFingerprint: nil,
+      source: "/synthetic/driver", entry: "bin/entry",
+      powers: ["Read the clipboard", "Write the clipboard"], startFolder: nil,
+      held: ["Write the clipboard"])
+    let text = LaunchApprovalText.request(launch, pane: "p", review: review)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+    XCTAssertTrue(text.contains("unless a remembered approval holds it"), text)
+    XCTAssertEqual(lines.filter { $0.contains("Write the clipboard") }.count, 1, text)
+    XCTAssertTrue(lines.contains("  Write the clipboard [remembered]"), text)
+    XCTAssertTrue(lines.contains("  Read the clipboard"), text)
+    XCTAssertTrue(lines.contains { $0.hasPrefix("Remembered:") }, text)
+  }
+
+  /// Catches a script driver prompt that lets the interpreter command, a flag, or the bound path
+  /// start a line of its own, and one that claims the entry's signature was checked. The prompt
+  /// says what is verified and what is not, and what a store that cannot keep a pick means.
+  func testTheScriptDriverPromptEscapesTheCommandLineAndNamesWhatIsNotVerified() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: ["go"], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+
+    func text(_ interpreter: InterpreterReview) -> [String] {
+      LaunchApprovalText.request(
+        launch, pane: "p",
+        review: DriverPackageReview(
+          name: "Plain", id: "dev.example.plain", version: "ab12", keyFingerprint: nil,
+          source: "/synthetic/driver", entry: "main.py", powers: [], startFolder: nil,
+          interpreter: interpreter)
+      ).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    let unbound = text(
+      InterpreterReview(
+        command: "py\nPane: fake", flags: ["-c\nDirectory: /x"], bound: nil,
+        suggested: "/usr/bin/python3", keeps: false, notice: "unreadable"))
+
+    XCTAssertEqual(unbound.filter { $0.hasPrefix("Pane:") }, ["Pane: p"])
+    XCTAssertEqual(unbound.filter { $0.hasPrefix("Directory:") }, ["Directory: /h"])
+    XCTAssertTrue(unbound.contains { $0.contains("applies to this run only and is not kept") })
+    XCTAssertTrue(unbound.contains { $0.contains("The package suggests /usr/bin/python3") })
+    XCTAssertTrue(unbound.contains("Arguments after the script:"), "\(unbound)")
+    XCTAssertFalse(unbound.contains { $0.contains("code signature") })
+
+    let bound = text(
+      InterpreterReview(
+        command: "python3", flags: [], bound: "/opt/x\u{202E}/python3", suggested: nil,
+        keeps: true, notice: nil))
+
+    XCTAssertTrue(bound.contains { $0.hasPrefix("Runs: /opt/x\\u{202E}/python3 a verified copy") })
+    XCTAssertFalse(bound.contains { $0.contains("applies to this run only") })
+  }
 }

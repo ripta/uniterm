@@ -199,9 +199,29 @@ if ($mode eq "script-from-file") {
     $mode = "script";
 }
 
+# Runs as "script", after writing where the script ran from and what launched it into the file named
+# by the first argument. A test uses it to tell the verified copy from the package, and a launcher
+# from the interpreter it re-executes.
+my $info_file;
+
+if ($mode eq "info-script") {
+    $info_file = shift @rest;
+    $mode = "script";
+}
+
 if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);
+
+    if (defined $info_file) {
+        open(my $info, ">", $info_file) or die "cannot write $info_file: $!";
+        print $info "script=$0\n";
+        print $info "launcher=", $ENV{UNITERM_TEST_INTERPRETER} // "", "\n";
+        print $info "home=", $ENV{HOME} // "", "\n";
+        print $info "lua-init=", $ENV{LUA_INIT} // "", "\n";
+        close($info);
+    }
+
     print STDERR "driver ready\n";
     for my $message (map { $json->decode($_) } @rest) {
         resolve_own($message);

@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import SourceAccess
 
 /// Reads a package folder through one opened directory descriptor, a component at a time, without
 /// following a link. The command reads a package it sends, the signer checks one in place, and a
@@ -103,7 +104,9 @@ enum PackageFiles {
   ///
   /// A folder whose name is in `skipping` is left out at any depth, with everything in it. Neither
   /// the folder nor its contents count toward the entry bound. Only a real folder is skipped. A
-  /// link or a file with a skipped name is held to the same rules as any other.
+  /// link or a file with a skipped name is held to the same rules as any other. Names compare as
+  /// the volume holding each folder compares them, so `__PyCache__` is `__pycache__` on a volume
+  /// that ignores case, and a different spelling of one Unicode name is the same name.
   static func listTree(_ root: Int32, what: String, skipping: Set<String> = []) throws -> (
     files: Set<String>, folders: Set<String>
   ) {
@@ -128,6 +131,9 @@ enum PackageFiles {
 
       defer { closedir(stream) }
 
+      let comparison = PathComparison.ofVolume(descriptor: directory)
+      let skipKeys = Set(skipping.map(comparison.key))
+
       while let entry = readdir(stream) {
         let name = withUnsafeBytes(of: entry.pointee.d_name) { raw in
           String(decoding: raw.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
@@ -142,7 +148,9 @@ enum PackageFiles {
           throw ControllerPackageError.io("cannot read \(path): \(errnoText())")
         }
 
-        if info.st_mode & S_IFMT == S_IFDIR, skipping.contains(name) { continue }
+        if info.st_mode & S_IFMT == S_IFDIR, skipKeys.contains(comparison.key(name)) {
+          continue
+        }
 
         count += 1
 

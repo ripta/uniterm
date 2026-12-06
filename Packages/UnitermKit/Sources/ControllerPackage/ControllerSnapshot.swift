@@ -2,11 +2,16 @@ import CryptoKit
 import Darwin
 import Foundation
 
-/// What a verified run was made from. A package and a script file are different artifacts, and a
-/// remembered approval of one never covers the other, whatever ID and key they share.
+/// What a verified run was made from. A controller package, a driver package, and a script file are
+/// different artifacts, and a remembered approval of one never covers another, whatever ID and key
+/// they share.
 public enum ControllerArtifact: String, Hashable, Sendable, CaseIterable {
+  /// A controller package, started by `uniterm run`.
   case package
   case file
+
+  /// A driver package, started by a pane.
+  case driver
 }
 
 /// Who a verified controller or script file is. Version trust names the version digest. Identity

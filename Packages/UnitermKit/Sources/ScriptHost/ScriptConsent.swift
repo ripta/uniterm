@@ -629,17 +629,13 @@ extension ScriptHost {
       trustRemovals += 1
     }
 
-    let failure = await Task.detached { () -> String? in
-      do {
-        try store.update { $0.filter { $0.selector != selector } }
+    let outcome = await StoreWrite.run("uniterm could not remove the policy") {
+      try store.update { $0.filter { $0.selector != selector } }
+    }
 
-        return nil
-      } catch {
-        return "uniterm could not remove the policy: \(error)"
-      }
-    }.value
+    if let failure = outcome.failure { return failure }
 
-    if let failure { return failure }
+    if let change = outcome.value { driverTrust.adopt(change.after, sequence: change.sequence) }
 
     endRuns(admittedBy: selector)
     trustChanged()

@@ -148,9 +148,22 @@ extension MainWindowController {
         return reply(.failure(Self.readRequestEnded))
       }
 
-      askRead(
-        scope, resolved: resolved, attachment: attachment, run: run, pane: pane, drives: drives,
-        reply: reply)
+      // The approval is compared with where the folders lead, as the declared scope is.
+      let real = try? ReadScope(approved: scope.directories.map { resolved[$0] ?? $0 })
+
+      guard let real, rememberedCoversRead(real, attachment: attachment, run: run) else {
+        return askRead(
+          scope, resolved: resolved, attachment: attachment, run: run, pane: pane, drives: drives,
+          reply: reply)
+      }
+
+      // The reply is queued before the grant stands, as an answer's is.
+      reply(
+        .success(.object(["directories": .array(scope.directories.map { .string($0) })])))
+      attachment.readRemembered = true
+      attachment.readState = .granted(DriverReadGrant(scope: scope, resolved: resolved))
+
+      refreshControlMarks()
     }
   }
 

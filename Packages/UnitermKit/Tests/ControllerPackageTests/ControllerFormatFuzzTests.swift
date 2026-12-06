@@ -33,6 +33,7 @@ final class ControllerFormatFuzzTests: XCTestCase {
       try Data(contentsOf: package.appendingPathComponent("controller.sig")),
       try ControllerFixtures.descriptor(ControllerFixtures.formatZero),
       try ControllerFixtures.descriptor(ControllerFixtures.formatZeroBrowser),
+      try ControllerFixtures.descriptor(ControllerFixtures.driverInterpreter),
     ] + (try ControllerFixtures.rejected.map { try ControllerFixtures.descriptor($0.name) })
   }
 

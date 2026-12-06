@@ -151,8 +151,8 @@ file a controller package has, and the same signature file beside it. The descri
 package with no role is a controller. A pane refuses a controller package by name, and `uniterm run` refuses a driver
 package by name.
 
-- A driver package's entry is `{"kind": "native", "path": "..."}`. A Janet entry is a controller's, so a driver
-  package never has one.
+- A driver package's entry is `{"kind": "native", "path": "..."}` or an interpreter entry, which "Script driver
+  packages" below describes. A Janet entry is a controller's, so a driver package never has one.
 - A layout names the package as `"exec": {"package": "/abs/folder", "argv": [...]}`. The `argv` holds the arguments
   after the entry, and may be left out. A relative package path is refused. The declaration is inert. Nothing is read
   or run until the user chooses Run.
@@ -178,7 +178,11 @@ The descriptor of a driver package takes these fields beyond a controller's.
   executable, and a layout never holds one.
 - `"skip"` lists folder names to leave out at any depth, at most 64. The signer, the reader, and the copy all skip
   them, with everything inside. A skipped folder counts nothing toward the entry bound. Only a real folder is
-  skipped. A link or a file with a skipped name is refused as anywhere else. A listed file may not lie inside one.
+  skipped. A link or a file with a skipped name is refused as anywhere else. A listed file may not lie inside one. A
+  name is one folder name, so it is never empty, never holds `/`, and is never `.` or `..`. Names compare as the disk
+  compares them: `__PyCache__` is `__pycache__` on a volume that ignores case, and a decomposed spelling is the
+  composed one. The descriptor therefore may not list two names that differ only that way, and the reader, the signer,
+  and the copy skip the same folders on every volume.
 - `"read-start-folder": true` declares the folder the driver starts in as its read scope. uniterm resolves that folder
   once, and uses the resolved path as the working directory, as the folder the prompt shows, and as the scope. A folder
   that is missing or is not a folder fails before the prompt.
@@ -192,6 +196,55 @@ verified driver that asks for a clipboard, browser, capture, command, or read po
 refused with an `error` frame that names the missing declaration. No prompt shows. A path request must lie inside the
 declared directories and the start folder. The launch prompt grants none of these powers, and Allow Once covers the
 launch only.
+
+### Script driver packages
+
+A driver written in Python, Node, Ruby, Perl, or Janet ships as a package whose entry is an interpreter entry. The
+descriptor fixes the command line. The user chooses the interpreter.
+
+```json
+"entry": {"kind": "interpreter", "path": "main.py", "command": "python3",
+          "suggested-path": "/opt/homebrew/bin/python3", "flags": ["-B"]}
+```
+
+- `command` is one bare name such as `python3`, of at most 64 letters, digits, `.`, `_`, `+`, and `-`, starting with a
+  letter or a digit. It holds no `/`. `suggested-path` is an absolute path the launch prompt fills in. `flags` lists
+  at most 32 flags that sit between the interpreter and the script. `path` is the script, which the descriptor lists
+  like any file. Only a driver package may have an interpreter entry.
+- uniterm runs the interpreter with the descriptor's flags, then the copy's script, then the declaration's arguments.
+  The declaration adds nothing before the script. uniterm does no search of `PATH`.
+- The first launch of the package asks for the interpreter's absolute path, in a field under the prompt that is filled
+  in with the suggestion. Allow Once and the trust choices stay off until the text is an absolute path. Every later
+  launch shows the path that was bound, and the prompt takes no other.
+- uniterm keeps the choice in `interpreters.json`, beside the policy file and apart from approvals. A binding is picked
+  by the package's ID, its interpreter command, and its signing key. Two packages that share an ID but differ in
+  command or key each ask for their own, and a new version that changes its command asks again. A binding survives a
+  new version and a revoked approval, and it grants no power. Controllers & Permissions lists each binding with its
+  command and key. Change Interpreter edits one binding, and Remove Binding asks again at the next launch. Neither
+  touches another package's binding.
+- A binding file this uniterm cannot read is left as it is and never written over. An interpreter the user picks then
+  applies to that launch only, and the prompt says it is not kept. A declaration, a layout, and a program's layout
+  request never carry an interpreter path. A request that names one is refused, and a layout file that holds one reads
+  as damaged.
+- The interpreter is spawned by the path as typed. A virtual environment's `bin/python3` and a shim script work as they
+  are. Whatever the interpreter re-launches, such as a Homebrew Python that starts `Python.app`, inherits the run, and a
+  remembered approval holds across it.
+- An environment variable reaches the interpreter only when the descriptor's `environment` lists it. A declaration
+  that names a key the descriptor does not list, such as `LUA_INIT` or `PYTHONSTARTUP`, is refused for any
+  interpreter. A key the descriptor does list comes from the verified descriptor, so it is the author's choice, and it
+  receives the value the user types. That holds for a hook key too.
+- A Python library vendored as `vendored/__init__.py` and `vendored/_internal.py` is a listed file. Leading underscores
+  are allowed in a packaged path. List `__pycache__` under `skip` so the folder Python writes beside a module does not
+  refuse the package. The script's own folder is first on Python's search path, so a vendored module imports from the
+  copy.
+- The prompt says what uniterm verified: the package's files, and the command line the descriptor fixes. It says what
+  it did not: the interpreter and its install, its startup files, the modules the script imports from outside the
+  package, and settings such as `HOME` that change where the interpreter looks. uniterm never reads the script or the
+  interpreter to find what either loads. A script that imports an unpackaged module runs with no warning and no
+  bundling.
+- Before the spawn uniterm reads the copy once more and checks every listed file against its digest. A copy that
+  changed while the prompt waited does not run. The bound path must lead to a file the user can execute, or the pane
+  says where to change it.
 
 ### Driver commands
 

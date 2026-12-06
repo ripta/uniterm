@@ -1,6 +1,8 @@
 import AppKit
+import AppletKit
 import DefaultsTestSupport
 import FileRouting
+import PaneModel
 import Preferences
 import ScriptHost
 import ScriptWire
@@ -193,6 +195,136 @@ final class PendingRequestsTests: XCTestCase {
     table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
 
     XCTAssertEqual(try shownButtons(panel), ["Ask Again"])
+  }
+
+  /// Catches a package launch row that offers a trust choice the review does not hold, and one
+  /// that hides a choice it does. Allow Once and Deny always show. Trust This Version and Trust
+  /// This Identity show as the review offers them, and each answers the launch with its choice.
+  func testAPackageLaunchRowShowsOnlyTheTrustChoicesItsReviewOffers() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+    let target = ExecLaunchAuthority.Target(window: 1, pane: NodeID(rawValue: 1))
+    var answers: [ExecLaunchAuthority.Decision] = []
+
+    func review(_ offers: [DriverTrustChoice]) -> DriverPackageReview {
+      DriverPackageReview(
+        name: "Synthetic", id: "dev.example.driver", version: "ab12", keyFingerprint: "cd34",
+        source: "/synthetic/driver", entry: "bin/entry", powers: [], startFolder: nil,
+        offers: offers)
+    }
+
+    let (panel, table) = try makePanel()
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([.version, .identity])
+    ) { decision, _ in answers.append(decision) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(
+      try shownButtons(panel), ["Allow Once", "Trust This Version", "Trust This Identity", "Deny"])
+
+    let content = try XCTUnwrap(panel.window?.contentView)
+    let identity = try XCTUnwrap(
+      content.descendants(of: NSButton.self).first { $0.title == "Trust This Identity" })
+
+    identity.performClick(nil)
+
+    XCTAssertEqual(answers, [.trustIdentity])
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([.version])
+    ) { decision, _ in answers.append(decision) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow Once", "Trust This Version", "Deny"])
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review([])
+    ) { decision, _ in answers.append(decision) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow Once", "Deny"])
+  }
+
+  /// Catches an interpreter field that shows on a launch with a bound interpreter, or hides on one
+  /// with none, a field that does not hold the suggestion, and a button that answers with a path
+  /// that is not usable. The field is pre-filled, Allow Once and the trust choices stay off until
+  /// the text is a plain absolute path, the typed path travels with the answer, and a refresh that
+  /// rebuilds the rows keeps what the user typed.
+  func testAScriptDriverLaunchRowAsksForTheInterpreterAndKeepsWhatWasTyped() throws {
+    let launch = try ExecLaunch(
+      declaration: try ExecDeclaration(
+        package: "/synthetic/driver", arguments: [], directory: nil, environmentKeys: []),
+      environment: [:], home: "/h")
+    let target = ExecLaunchAuthority.Target(window: 1, pane: NodeID(rawValue: 1))
+    var answers: [(ExecLaunchAuthority.Decision, String?)] = []
+
+    func review(bound: String?) -> DriverPackageReview {
+      DriverPackageReview(
+        name: "Synthetic", id: "dev.example.driver", version: "ab12", keyFingerprint: nil,
+        source: "/synthetic/driver", entry: "main.py", powers: [], startFolder: nil,
+        offers: [.version],
+        interpreter: InterpreterReview(
+          command: "python3", flags: ["-B"], bound: bound, suggested: "/usr/bin/python3",
+          keeps: true, notice: nil))
+    }
+
+    let (panel, table) = try makePanel()
+    let content = try XCTUnwrap(panel.window?.contentView)
+
+    func field() throws -> NSTextField {
+      try XCTUnwrap(
+        content.descendants(of: NSTextField.self).first {
+          $0.accessibilityIdentifier() == "pending-requests-interpreter-path"
+        })
+    }
+
+    func button(_ title: String) throws -> NSButton {
+      try XCTUnwrap(content.descendants(of: NSButton.self).first { $0.title == title })
+    }
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review(bound: nil)
+    ) { decision, picked in answers.append((decision, picked)) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertFalse(try field().isHidden)
+    XCTAssertEqual(try field().stringValue, "/usr/bin/python3")
+    XCTAssertTrue(try button("Allow Once").isEnabled)
+
+    try field().stringValue = "python3"
+    panel.controlTextDidChange(
+      Notification(name: NSControl.textDidChangeNotification, object: try field()))
+
+    XCTAssertFalse(try button("Allow Once").isEnabled, "a relative path was offered")
+    XCTAssertFalse(try button("Trust This Version").isEnabled)
+
+    try field().stringValue = "/opt/homebrew/bin/python3"
+    panel.controlTextDidChange(
+      Notification(name: NSControl.textDidChangeNotification, object: try field()))
+
+    windows.launchAuthority.onChange?()
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try field().stringValue, "/opt/homebrew/bin/python3", "a refresh lost the text")
+
+    try button("Trust This Version").performClick(nil)
+
+    XCTAssertEqual(answers.map(\.0), [.trustVersion])
+    XCTAssertEqual(answers.map(\.1), ["/opt/homebrew/bin/python3"])
+
+    windows.launchAuthority.request(
+      launch, in: target, paneTitle: "Pane", review: review(bound: "/usr/bin/python3")
+    ) { decision, picked in answers.append((decision, picked)) }
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertTrue(try field().isHidden, "a bound interpreter asked for a path")
+
+    try button("Allow Once").performClick(nil)
+
+    XCTAssertEqual(answers.last?.1, nil, "a bound path was swapped through the row")
   }
 
   /// Catches a declaration's row that offers Allow Once, which one declaration is not, or a denial
