@@ -1591,6 +1591,19 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   reports nothing, so a removal takes effect when its reply arrives.
 - Status: fixed, awaiting clean CI runs.
 
+### `ExecPackageDriverTests.testTheCopyLastsUntilTheDriversOutputEndsNotUntilItsProcessExits`
+
+- Seen: 2026-12-06, once, in CI `package` attempt 1 of #201, run 47672865448. #201 adds traces and touches no exec
+  code. It failed at `ExecPackageDriverTests.swift:494` with "the copy went with the process, not with the
+  transport". The class passed locally on the same head.
+- Cause: the fixture's `escaped-child` driver forked a child that calls `setsid()`, and exited at once. When the
+  driver exits, the transport's wait thread sends SIGKILL to the driver's process group. A child that had not left the
+  group yet died with it, its stdout ended, and the transport's end released the copy. With a 200 ms pause before the
+  child's `setsid()`, the test failed the same way every time.
+- Fix: "Let the escaped child leave the driver's group before the driver exits". The driver waits on a pipe until the
+  child has called `setsid()`. With the same 200 ms pause, the test passed.
+- Status: fixed, awaiting clean CI runs.
+
 ### `WebKitSmokeTests.testEveryCapabilityIsDrivenAndTheBuildIsRecorded`, debugger resume
 
 - Seen: 2026-12-06, once, in a local `make test-webkit-smoke` while recording the build for the flake-traces batch. It
