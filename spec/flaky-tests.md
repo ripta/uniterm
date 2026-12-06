@@ -171,7 +171,20 @@ fixed ones.
   The two sightings differ in which images are odd, which fits a race between the failures and the fit. A probe that
   changes a slide's font size after an image fails, then measures it, settles the lead. If it holds, the fix is a
   product change to how a failed image is measured, which is a design call.
-- Status: unresolved.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-04, once, in CI `package` attempt 1 of #174, run
+  47420097000. `SlideImageTests.swift:294`, `../escape/secret.png` at 51 by 47 and `bad.png` at 52 by 47, against 55
+  by 50. That makes three CI sightings. In two of them the odd images were the same pair.
+- Cause found, 2026-12-05: the lead holds. A temporary probe showed a slide with two unshowable images, then set
+  `--um-slide-size` by hand to 20, 60, and 34.56 px. Both boxes stayed 64 by 59, the size from the 46.8 px they
+  settled at, also 50 ms later. A new `img` with no source measured 49 by 44 at 34.56 px. Setting `alt` again changed
+  nothing. Hiding an image, laying the page out, and showing it again measured it afresh, at 49 by 44. So WebKit
+  sizes an alt-text box once for each renderer.
+- How that fails the test: each image's failure schedules a fit for the next turn. On a slow runner the failures
+  span turns, a fit runs between them, and the later boxes are measured at another type size. Locally every failure
+  lands in one turn.
+- This is a product bug, not only a test race. A pane resize refits the type and leaves every alt-text box at its old
+  size. See `spec/bugs/20261205-slide-alt-text-box-keeps-an-old-type-size.md`, which lists the options.
+- Status: cause found. The fix is a product change that waits on the user's choice in that bug file.
 
 ### `PresentationUITests` slide pane never takes the keyboard
 
@@ -558,6 +571,17 @@ fixed ones.
     first one rendered, and the second reload's render never came. The view drops a render from an older load before
     reporting it, so such a render cannot show up here.
   - A content process end means WebKit lost the page.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-05, once, in CI `package` of #180, run 47499962075,
+  at `TextAsideLoadTests.swift:406`, `410`, and `411`, in 20.5 s. That is the first sighting's stall again. #180's
+  head did not hold the new wait or the report, so the failure names nothing more.
+- All three CI sightings ran the old test. None has the report yet.
+- Checked: 2026-12-05, locally, with two temporary probes in one test process each.
+  - Two `show` calls on one page, 0 to 120 ms apart in 13 steps, 12 times each. The page rendered the second
+    document in 156 of 156, within 4 s.
+  - The test's own steps, 60 times, each with a new pane. A third of them held the failed render back by up to 30 ms.
+    The page reached generation 3 and rendered once in 60 of 60, about 10 ms after the load beside the pane ended.
+  - So two loads in a row do not lose a render locally. The stall needs something the runner adds.
+- Waiting on: the next CI sighting, which is the first that will carry the report.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
