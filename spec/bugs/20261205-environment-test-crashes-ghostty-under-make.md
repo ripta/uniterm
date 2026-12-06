@@ -1,6 +1,6 @@
 # The scrubbed environment test crashes the test process when a scrubbed variable was set at launch
 
-**Status:** open, cause not confirmed
+**Status:** proposed (see [UTERM-074](../proposals/UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md)); cause not confirmed
 **Estimate:** medium; one non-trivial decision, shared with UTERM-074. Test-only fixes have no single correct form, and the engine-level fix belongs to that proposal.
 **Observed:** 2026-12-05, locally on macOS 26.7.3 (25G342), on `upstream/main` at "Merge pull request #174"
 

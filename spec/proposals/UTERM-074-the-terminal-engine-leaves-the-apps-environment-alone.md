@@ -2,7 +2,7 @@
 
 **Status:** draft
 **Created:** 2026-11-27
-**Updated:** 2026-11-27
+**Updated:** 2026-12-05
 
 ## Dependencies
 
@@ -102,10 +102,14 @@ The milestone's checks follow the user's ruling on M1.
 
 - 2026-11-27: Filed as a draft from bug triage. Both bugs trace to the process-wide environment edits. Nothing is
   decided.
+- 2026-12-05: Two more bug files about the same test crash now point here. The user chose to fix them through this
+  proposal, with no interim test-side fix.
 
 ## References
 
 - The bug "The terminal engine changes the app's own environment"
 - The bug "A terminal test ends the test process with no result under `make test-package-select`"
+- The bug "The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs"
+- The bug "The scrubbed environment test crashes the test process when a scrubbed variable was set at launch"
 - UTERM-023: loader variables and the startup scrub
 - UTERM-046: deterministic package test flakes

@@ -74,7 +74,7 @@
 | [20261127-image-load-messages-say-image-twice](20261127-image-load-messages-say-image-twice.md) | The image viewer's load messages say "image" twice | fixed |
 | [20261127-input-records-lost-to-log-quarantine](20261127-input-records-lost-to-log-quarantine.md) | The unified log can drop every input record of a UI test iteration, and the kept log shows no sign of it | fixed |
 | [20261127-reaper-log-test-reads-no-entries-in-some-full-runs](20261127-reaper-log-test-reads-no-entries-in-some-full-runs.md) | The reaper's log test reads no log entries in some full package runs | fixed |
-| [20261127-terminal-test-exits-silently-under-make-select](20261127-terminal-test-exits-silently-under-make-select.md) | A terminal test ends the test process with no result under `make test-package-select` | open |
+| [20261127-terminal-test-exits-silently-under-make-select](20261127-terminal-test-exits-silently-under-make-select.md) | A terminal test ends the test process with no result under `make test-package-select` | proposed |
 | [20261127-ui-test-run-fails-in-a-fresh-checkout](20261127-ui-test-run-fails-in-a-fresh-checkout.md) | A local UI test run fails at once in a checkout with no test build folder | fixed |
 | [20261127-closing-a-terminal-whose-shell-is-stopped-may-hang-the-app](20261127-closing-a-terminal-whose-shell-is-stopped-may-hang-the-app.md) | Closing a terminal whose shell is stopped may block the main thread until the shell continues | fixed |
 | [20261127-terminal-engine-changes-the-apps-own-environment](20261127-terminal-engine-changes-the-apps-own-environment.md) | Starting the terminal engine edits the whole process's environment, which leaks between tests | proposed |
@@ -102,4 +102,4 @@
 | [20261201-debugger-pause-at-connect-shows-inspector](20261201-debugger-pause-at-connect-shows-inspector.md) | A page that pauses at once can show the hidden inspector's window while it connects | fixed |
 | [20261201-login-cookie-lost-on-quick-quit](20261201-login-cookie-lost-on-quick-quit.md) | A site's login can be lost when the user quits right after signing in | fixed |
 | [20261204-inspector-connect-failure-test-fails-alone](20261204-inspector-connect-failure-test-fails-alone.md) | The inspector connect-failure test fails when it runs alone | fixed |
-| [20261205-environment-test-crashes-ghostty-under-make](20261205-environment-test-crashes-ghostty-under-make.md) | The scrubbed environment test crashes the test process when a scrubbed variable was set at launch | open, not confirmed |
+| [20261205-environment-test-crashes-ghostty-under-make](20261205-environment-test-crashes-ghostty-under-make.md) | The scrubbed environment test crashes the test process when a scrubbed variable was set at launch | proposed |
