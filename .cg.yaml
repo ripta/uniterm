@@ -18,8 +18,8 @@ allow:
   - prefix: [/usr/bin/swift, format]
   - prefix: [/usr/bin/tar, -xzOf, .cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
   - prefix: [/usr/bin/tar, -xzf, /Users/ripta/projects/uniterm/.cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
-  - regex: '^/private/tmp/claude-501/s/[^ ]+$'
   - regex: '^/private/tmp/claude-501/-Users-ripta-projects-uniterm/[^ ]+$'
+  - regex: '^/private/tmp/claude-501/s/[^ ]+$'
   - prefix: [actionlint]
   - wrapper: [caffeinate, -dimsu]
   - prefix: [caffeinate, -dimsu, ./scripts/run-ui-tests.sh]
@@ -40,6 +40,7 @@ allow:
   - prefix: [otool]
   - prefix: [pgrep]
   - prefix: [plutil, -p]
+  - prefix: [python3, tools/build.py]
   - prefix: [sed]
   - prefix: [shasum]
   - prefix: [shellcheck]
