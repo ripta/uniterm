@@ -89,6 +89,9 @@ pays for itself, so this project goes further than logging it.
 - No run repeats a test or reruns a CI job to make a row's trigger fire.
 - The command lists the jobs whose logs GitHub would not serve. It cannot judge those, so read them by hand.
 - When a waiting row finishes, remove its check from `scripts/ci-waiting-evidence.sh`.
+- The command also counts pull request runs toward a second first-try measurement. That check has no queue row and
+  holds nothing. When it says FIRED, run the command it names, and compare the result with
+  `spec/reports/20261205-ci-first-try-failures.md`. Then move the check's start, or remove the check.
 
 ## Git
 

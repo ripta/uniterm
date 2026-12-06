@@ -747,13 +747,18 @@ printf '      - id: tested\n        timeout-minutes: 5\n      - id: test\n      
   >"$evidence/ci.yml"
 
 # Run 1 failed the shortcut test. Run 2 failed a shard and reran it. Run 3's first shard ran to the
-# test step's limit, and its log is gone.
+# test step's limit, and its log is gone. Only run 5 counts toward the second first-try measurement:
+# run 2 is too early, run 6 is a push, run 7 was cancelled, and run 8 ran no app job.
 cat >"$evidence/runs.json" <<'RUNS'
 {"workflow_runs":[
   {"id":1,"name":"ci","run_attempt":1,"created_at":"2026-11-27T09:00:00Z"},
-  {"id":2,"name":"ci","run_attempt":2,"created_at":"2026-11-27T11:00:00Z"},
+  {"id":2,"name":"ci","run_attempt":2,"event":"pull_request","conclusion":"success","created_at":"2026-11-27T11:00:00Z"},
   {"id":3,"name":"ci","run_attempt":1,"created_at":"2026-11-27T12:00:00Z"},
-  {"id":4,"name":"other","run_attempt":1,"created_at":"2026-11-27T12:00:00Z"}]}
+  {"id":4,"name":"other","run_attempt":1,"created_at":"2026-11-27T12:00:00Z"},
+  {"id":5,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T09:00:00Z"},
+  {"id":6,"name":"ci","run_attempt":1,"event":"push","conclusion":"success","created_at":"2026-12-06T10:00:00Z"},
+  {"id":7,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"cancelled","created_at":"2026-12-06T11:00:00Z"},
+  {"id":8,"name":"ci","run_attempt":1,"event":"pull_request","conclusion":"success","created_at":"2026-12-06T12:00:00Z"}]}
 RUNS
 printf '{"jobs":[{"id":9,"name":"package","conclusion":"success","started_at":"2026-11-27T09:00:00Z","completed_at":"2026-11-27T09:20:00Z"},%s]}' \
   "$(evidence_job 10 0 failure 2026-11-27T09:00:00Z 2026-11-27T09:12:00Z 2026-11-27T09:11:00Z)" >"$evidence/jobs-1-1.json"
@@ -766,6 +771,12 @@ printf '{"jobs":[%s,%s]}' \
 printf '{"jobs":[%s,%s]}' \
   "$(evidence_job 30 0 cancelled 2026-11-27T12:00:00Z 2026-11-27T12:40:00Z 2026-11-27T12:38:00Z)" \
   "$(evidence_job 31 1 success 2026-11-27T12:00:00Z 2026-11-27T12:10:00Z 2026-11-27T12:09:00Z)" >"$evidence/jobs-3-1.json"
+for late in 5 6 7; do
+  printf '{"jobs":[%s]}' \
+    "$(evidence_job "${late}0" 0 success 2026-12-06T09:00:00Z 2026-12-06T09:10:00Z 2026-12-06T09:09:00Z)" >"$evidence/jobs-$late-1.json"
+done
+printf '{"jobs":[{"id":80,"name":"changes","conclusion":"success","started_at":"2026-12-06T12:00:00Z","completed_at":"2026-12-06T12:01:00Z"}]}' \
+  >"$evidence/jobs-8-1.json"
 evidence_log 10 "$other" passed
 evidence_log 10 "$shortcut" failed
 evidence_log 20 "$shortcut" passed
@@ -800,6 +811,11 @@ expect_evidence "a job with no log is listed apart, not judged" \
 
 printf '{"artifacts":[{"name":"ui-test-results-shard-0-attempt-1"}]}' >"$evidence/artifacts-3.json"
 expect_evidence "a job at the limit names its upload" "ui-test-results-shard-0-attempt-1 was uploaded"
+
+expect_evidence "only a finished pull request run that ran the tests after the first measurement counts" \
+  "WAITING: 1 of 50."
+CI_WAITING_EVIDENCE_REMEASURE_RUNS=1 expect_evidence "enough later pull request runs fire the second measurement" \
+  "FIRED: 1 of 1. Run make ci-first-try-report"
 
 # The collector's predicate is the contract for what the kept log can show. A stub `log` records it.
 collector_bin="$scratch/collector-bin"
