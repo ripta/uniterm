@@ -624,7 +624,14 @@ fixed ones.
   - The test's own steps, 60 times, each with a new pane. A third of them held the failed render back by up to 30 ms.
     The page reached generation 3 and rendered once in 60 of 60, about 10 ms after the load beside the pane ended.
   - So two loads in a row do not lose a render locally. The stall needs something the runner adds.
-- Waiting on: the next CI sighting, which is the first that will carry the report.
+- Seen again: 2026-12-06, in CI `package` attempt 1 of #202, run 47635682865. #202 changes browser interception and
+  nothing in the text viewer. It failed at `TextAsideLoadTests.swift:431` after 20.9 s with "the page at generation 3
+  reported ["failed: Load failed"], and the pane shows another page".
+- Checked: the new report names a case the branches above did not list. The shown page's load at generation 3, the
+  second of the test's two reloads, failed, and the pane then replaced the page. "Load failed" is WebKit's message for
+  a JavaScript `fetch` that failed, so the viewer's own fetch of the content failed. Two reloads in a row would fit,
+  if the second cancels the request the first started and the page's fetch sees the cancel. That is not confirmed.
+- Status: unresolved. The next step is to name which request failed, and whether the scheme handler stopped it.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
