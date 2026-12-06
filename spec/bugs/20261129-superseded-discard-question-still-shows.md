@@ -1,6 +1,7 @@
 # A map's superseded discard question still shows before the current one
 
-**Status:** open, not confirmed
+**Status:** fixed 2026-12-05
+**Fixed:** 2026-12-05
 **Estimate:** large; design settled by the user on 2026-12-05 (see "Decisions"). One hand check stays open: whether a user can reach the bug. Traced in code,
 not seen on screen. The fix changes the public `AppletHost` contract and spans AppletKit, WindowKit, and the map
 applet, so it likely needs a proposal, as earlier `AppletHost` changes did.
@@ -93,3 +94,13 @@ wider doc, and the window ends the question through `CloseDialog.presentEnding`.
 
 The reach check stays open. Check by hand whether AppKit delivers a drop onto the map to a window that has a
 document-modal sheet up.
+
+## Fix note
+
+`AppletHost.confirm` takes an optional `LinkLifetime`. `MainWindowController` queues a question that carries one behind the window's other such questions. It shows the question through the ending confirmer, so ending the lifetime takes the sheet down as a cancel. A question that waited and was superseded never shows. A question without a lifetime asks as before.
+
+The map applet keeps one lifetime for its discard question. A later choice, a pane close, and a clear each end it. `loadAside` and `clearFile` both ask with it.
+
+Files: `AppletKit/Applet.swift`, `WindowKit/MainWindowController.swift`, `WindowKit/PaneStatusHost.swift`, `MapViewerApplet/MapViewerApplet.swift`. Regression tests: `MapAsideLoadTests` (two) and `LifetimeQuestionTests` (four). Each map test failed before the fix because the question carried no lifetime.
+
+Not checked: whether AppKit delivers a drop onto the map while a sheet is up. The fix holds either way. `replaceSource(with:)` in the map still asks with no lifetime. It is a program-driven path and was out of the settled scope.

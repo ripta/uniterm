@@ -92,7 +92,7 @@
 | [20261128-controllers-detail-has-no-height-bound](20261128-controllers-detail-has-no-height-bound.md) | A long entry may push the Controllers window's Revoke button off the screen | fixed |
 | [20261129-scrubbed-environment-test-crashes-with-an-extra-variable](20261129-scrubbed-environment-test-crashes-with-an-extra-variable.md) | The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs | proposed |
 | [20261129-history-cursor-lost-on-a-status-change](20261129-history-cursor-lost-on-a-status-change.md) | An open message history loses its row cursor whenever the status changes | fixed |
-| [20261129-superseded-discard-question-still-shows](20261129-superseded-discard-question-still-shows.md) | A map's superseded discard question still shows before the current one | open, not confirmed |
+| [20261129-superseded-discard-question-still-shows](20261129-superseded-discard-question-still-shows.md) | A map's superseded discard question still shows before the current one | fixed |
 | [20261129-unresolved-host-clears-the-address-bar](20261129-unresolved-host-clears-the-address-bar.md) | A typed address whose host does not resolve disappears from the address bar | fixed |
 | [20261129-controller-commands-have-no-bound-across-calls](20261129-controller-commands-have-no-bound-across-calls.md) | A controller's commands have no bound across calls | fixed |
 | [20261129-damaged-image-data-shows-as-black](20261129-damaged-image-data-shows-as-black.md) | A PNG with damaged pixel data shows as a black image with no warning | fixed |
