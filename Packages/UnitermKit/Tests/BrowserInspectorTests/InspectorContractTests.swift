@@ -320,26 +320,36 @@ final class InspectorContractTests: XCTestCase {
   /// up after its close.
   @MainActor
   private func failAConnect(
-    on fixture: InspectorFixture, settle: Duration = InspectorLimits.closeSettle
+    on fixture: InspectorFixture, settle: Duration = InspectorLimits.closeSettle, time: TestTime
   ) async {
     var timeouts = InspectorConnection.Timeouts()
 
     timeouts.frontendLoad = .zero
     timeouts.closeSettle = settle
 
-    let failing = InspectorConnection(webView: fixture.webView, timeouts: timeouts)
+    let failing = InspectorConnection(
+      webView: fixture.webView, timeouts: timeouts, now: { time.date })
 
     _ = try? await failing.connect()
   }
 
-  /// Opens the view's inspector the way the user would, and waits until WebKit reports it visible.
-  /// WebKit ignores a show that comes right after a close, so this waits 100 ms first.
+  /// Opens the view's inspector the way the user would. WebKit ignores a show that comes right
+  /// after a close, so this waits 100 ms first. The show connects the inspector and reloads its
+  /// frontend, the same steps WebKit takes when it shows the host's frontend again by itself.
   @MainActor
   private func showTheInspector(of fixture: InspectorFixture) async throws {
     let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
 
     try await Task.sleep(for: .milliseconds(100))
     try inspector.show()
+  }
+
+  /// Shows the view's inspector and waits until WebKit reports it visible.
+  @MainActor
+  private func showTheInspectorAndWait(of fixture: InspectorFixture) async throws {
+    let inspector = try PrivateInspector.attach(to: fixture.webView).inspector
+
+    try await showTheInspector(of: fixture)
 
     for _ in 0..<200 where !(try inspector.isVisible()) {
       try await Task.sleep(for: .milliseconds(10))
@@ -348,16 +358,23 @@ final class InspectorContractTests: XCTestCase {
     XCTAssertTrue(try inspector.isVisible(), "the inspector became visible")
   }
 
+  /// Catches a window that WebKit shows again after the host's close being taken for the user's,
+  /// however late its reload finishes. The test's time stands still, so a slow machine cannot move
+  /// the show past the host's window, and only the host's own logic decides.
   @MainActor
   func testAWindowRightAfterTheHostsOwnCloseIsClosedAgainAndTheConnectGoesOn() async throws {
     let fixture = InspectorFixture()
+    let time = TestTime()
 
     await fixture.load()
-    await failAConnect(on: fixture)
+    await failAConnect(on: fixture, time: time)
 
+    // A slow runner's delay, past the host's window in wall time. CI failed this test that way
+    // when the host judged the window by the wall clock.
+    try await Task.sleep(for: .milliseconds(600))
     try await showTheInspector(of: fixture)
 
-    let connection = InspectorConnection(webView: fixture.webView)
+    let connection = InspectorConnection(webView: fixture.webView, now: { time.date })
     let proof = try await connection.connect()
 
     XCTAssertTrue(proof.frontendRunsOutsideHost)
@@ -368,17 +385,21 @@ final class InspectorContractTests: XCTestCase {
   @MainActor
   func testAWindowLongAfterTheHostsCloseIsTheUsersAndRefusesTheConnect() async throws {
     let fixture = InspectorFixture()
+    let time = TestTime()
 
     await fixture.load()
-    await failAConnect(on: fixture, settle: .milliseconds(20))
+    await failAConnect(on: fixture, settle: .milliseconds(20), time: time)
 
-    try await showTheInspector(of: fixture)
+    time.date += 1
+
+    try await showTheInspectorAndWait(of: fixture)
 
     var timeouts = InspectorConnection.Timeouts()
 
     timeouts.closeSettle = .milliseconds(20)
 
-    let connection = InspectorConnection(webView: fixture.webView, timeouts: timeouts)
+    let connection = InspectorConnection(
+      webView: fixture.webView, timeouts: timeouts, now: { time.date })
 
     do {
       _ = try await connection.connect()
@@ -398,13 +419,14 @@ final class InspectorContractTests: XCTestCase {
   @MainActor
   func testASecondConnectDuringTheCloseOfAReopenedWindowFindsTheConnectionBusy() async throws {
     let fixture = InspectorFixture()
+    let time = TestTime()
 
     await fixture.load()
-    await failAConnect(on: fixture)
+    await failAConnect(on: fixture, time: time)
 
     try await showTheInspector(of: fixture)
 
-    let connection = InspectorConnection(webView: fixture.webView)
+    let connection = InspectorConnection(webView: fixture.webView, now: { time.date })
 
     async let first = outcome(of: connection)
     async let second = outcome(of: connection)
@@ -502,4 +524,10 @@ final class InspectorContractTests: XCTestCase {
 @MainActor
 private func outcome(of connection: InspectorConnection) async -> Result<InspectorProof, Error> {
   do { return .success(try await connection.connect()) } catch { return .failure(error) }
+}
+
+/// A time the test moves by hand, handed to every connection on one view, so the host's window
+/// after a close does not depend on how fast the machine runs.
+final class TestTime: @unchecked Sendable {
+  var date = Date()
 }

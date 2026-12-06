@@ -1,7 +1,7 @@
 {
   "entries" : [
     {
-      "adapterRevision" : "a1cd857643c03dfa105beb9bfe7d3e1acb8aff176fb804c485bda6655fcd5146",
+      "adapterRevision" : "f7225312d0b27e099484b6634bf95e14989bbe33ffa6a607144839d92eb4964a",
       "architecture" : "arm64",
       "capabilities" : {
         "browser/console" : {
@@ -45,7 +45,7 @@
           "result" : "pass"
         },
         "browser/debugger" : {
-          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 10 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arriv",
+          "detail" : "breakpoint pause with frames, step, resume, pause deadline, recovery latch, foreign pauses resumed; a breakpoint pause reported reason Breakpoint; emulated activation off gives false, on gives true; breakpoint, step, resume, deadline, and recovery ran; a page's debugger statement was resumed 9 time(s) over 5 connects, the frontend's window stayed hidden, and 0 of 5 connects ended as a user inspector because the page paused before the bridge hooked in; a requested pause arrive",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -79,7 +79,7 @@
           "result" : "pass"
         },
         "browser/heap-snapshot" : {
-          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 182967 bytes, past the forward limit",
+          "detail" : "no pre-send size bound. A snapshot has no size parameter, and WebKit relays the whole result through the app before it can be measured. On the fixture: the reply is 183133 bytes, past the forward limit",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -118,7 +118,7 @@
           "result" : "pass"
         },
         "browser/network-control" : {
-          "detail" : "continue, modify, mock, and fail at the request stage, mock at the response stage, the host deadline, scope to the page, cache off for the page and back, stop releases once; a removed Accept header was put back by WebKit; a dedicated worker's fetch was not held; a same-site document request was not held, a cross-site one was not held; closing the frontend with a request held released it, 1 hit(s) at the server",
+          "detail" : "continue, modify, mock, and fail at the request stage, mock at the response stage, the host deadline, scope to the page, cache off for the page and back, stop releases once; a removed Accept header was put back by WebKit; a dedicated worker's fetch was not held; a same-site document request was held, a cross-site one was not held; closing the frontend with a request held released it, 1 hit(s) at the server",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -178,7 +178,7 @@
           "result" : "fail"
         },
         "browser/profiler" : {
-          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 26521 bytes, +3 MB peak, 1588 ms, main actor stalled 9 ms; /deep 1500 ms profile refused at 48674491 characters, +105 MB peak, 2941 ms, main actor stalled 47 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23061 ms, main actor stalled 9 ms",
+          "detail" : "a profile of at most 5000 ms, kept to 8388608 bytes after WebKit's relay; /busy 1500 ms profile 30488 bytes, +4 MB peak, 1653 ms, main actor stalled 10 ms; /deep 1500 ms profile refused at 39442098 characters, +85 MB peak, 2826 ms, main actor stalled 64 ms; /deep 5000 ms profile not delivered: timed-out, +0 MB peak, 23058 ms, main actor stalled 9 ms",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
@@ -198,7 +198,7 @@
           "result" : "pass"
         },
         "browser/raw-inspector" : {
-          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 100 ms, main actor stalled 7 ms; 2 MiB of control characters (2097152 chars): too-large, +28 MB peak, 66 ms, main actor stalled 11 ms; past the limit (8388609 chars): too-large, +16 MB",
+          "detail" : "admitted commands, a reset, and a result bound of 8388608 bytes after WebKit's relay; 239 page commands registered, 67 admitted, 0 not in the table; contexts: 1:normal,2:user,3:normal; an object id reads {\"injectedScriptId\":1,\"id\":1}; 4 MiB ASCII (4194304 chars): 4194361 bytes kept, +8 MB peak, 99 ms, main actor stalled 6 ms; 2 MiB of control characters (2097152 chars): too-large, +27 MB peak, 61 ms, main actor stalled 16 ms; past the limit (8388609 chars): too-large, +16 MB ",
           "prerequisites" : [
             "WKPreferences _developerExtrasEnabled B16@0:8",
             "WKPreferences _setDeveloperExtrasEnabled: v20@0:8B16",
