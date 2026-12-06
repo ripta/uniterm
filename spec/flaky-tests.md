@@ -414,6 +414,9 @@ fixed ones.
   - A large slowest step on a transfer that later stalls says the transfer was slow throughout, not stuck at one point.
   - `NetworkBodyTests.testAReadThatNeverAnswersHoldsTheSlotUntilTheTimeoutThenFreesIt` pins both lines. All 233
     `BrowserInspectorTests` and `BrowserNetworkTests` passed with it.
+  - Seen end to end on 2026-12-05: a temporary print in this test, read 0, 2, and 6 ms after the reads began, showed
+    both tabs' transfers on "the answer to body-open", then "the ready message", then "the answer to body-chunk at
+    offset 65536 of 262144, after 4 chunks". A read that has not reached the inspector yet prints "kept no progress".
 - Status: unresolved. Moves to Fixed only with a cause and its fix. It waits on the next CI sighting, the first that
   will carry these traces.
 
@@ -497,6 +500,28 @@ fixed ones.
   `handleEventByInputMethod:completionHandler:`, and a key reaches the page only when that completion fires. A lost
   completion on a loaded runner would leave the head delivered and the tail stuck, as in CI. The next step is to
   record the page's keyup count beside its keydown count on failure, or turn on WebKit's TextInput logging in CI.
+  Narrowed on 2026-12-05: the first half of this is wrong. WebKit asks the input method only once it knows the focused
+  element takes text. The lead applies only to a burst that lands on that path. See the 2026-12-05 points below.
+- Checked on 2026-12-05: WebKit logs no key at a level a system build keeps. The unified log was read at debug level
+  for `com.apple.WebKit` and `com.apple.TextInput`, once for a run on each of the two paths below. It held 805 and
+  815 lines, and none from WebKit or the test process about a key. So WebKit's TextInput logging is not available in
+  CI.
+- Tracing, added 2026-12-05: "Count each typed key at the input method when the burst loses its tail". The test
+  replaces `-[NSTextInputContext handleEventByInputMethod:completionHandler:]` and the web view's
+  `insertText:replacementRange:` for its own length. The failure prints how many keydowns and keyups the input method
+  was asked about, how many it answered, each key it never answered with its age, the slowest answer, and how many
+  times the web view was handed text.
+  - Asked more than answered confirms the lead. The named keys are the ones whose completion never came.
+  - Asked and answered 20 each, with the page short, puts the loss after the input method, in WebKit's send to the page.
+  - Asked fewer than 20 and more than zero means the burst met both of WebKit's paths. See the next point.
+  - Zero asked, with the page short, means the burst took the direct path and the input method never saw a key. That
+    rules the lead out for that sighting. It is the likeliest result, since the test takes that path locally.
+- Found with the trace on 2026-12-05: WebKit takes one of two paths for a key. Until it learns from the page that the
+  focused element takes text, it sends keys straight to the page and asks the input method nothing. It learns that 20
+  to 30 ms after the click. The test types right after the click, so locally it takes the direct path: 0 keys asked in
+  19 of 19 runs with no wait or a forced wait of up to 10 ms. A wait of 20 or 30 ms split 3 and 3. With a wait of
+  50 ms to 2 s it took the input method path in 26 of 26 runs, 20 asked and 20 answered. All 51 runs passed, so
+  neither path loses keys here. On a slow runner the burst may land on either path, and the trace says which.
 - Status: unresolved. "Report the page's keyups when typed text loses its last keys" makes the next failure name
   the page's keyup count beside its keydown count.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
@@ -510,23 +535,8 @@ fixed ones.
   - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
     per turn or per input method completion, would change how the command delivers keys. That is a design call, and
     it waits on this evidence.
-- Checked on 2026-12-05: WebKit logs no key at a level a system build keeps. The unified log for the test's second,
-  read at debug level for `com.apple.WebKit` and `com.apple.TextInput`, held 805 lines and none about a key. So
-  WebKit's TextInput logging is not available in CI.
-- Tracing, added 2026-12-05: "Count each typed key at the input method when the burst loses its tail". The test
-  replaces `-[NSTextInputContext handleEventByInputMethod:completionHandler:]` and the web view's
-  `insertText:replacementRange:` for its own length. The failure prints how many keydowns and keyups the input method
-  was asked about, how many it answered, each key it never answered with its age, the slowest answer, and how many
-  times the web view was handed text.
-  - Asked more than answered confirms the lead. The named keys are the ones whose completion never came.
-  - Asked and answered 20 each, with the page short, puts the loss after the input method, in WebKit's send to the page.
-  - Asked fewer than 20 and more than zero means the burst met both of WebKit's paths. See the next point.
-- Found with the trace on 2026-12-05: WebKit takes one of two paths for a key. Until it learns from the page that the
-  focused element takes text, it sends keys straight to the page and asks the input method nothing. It learns that 20
-  to 30 ms after the click. The test types right after the click, so locally it takes the direct path: 0 keys asked in
-  19 of 19 runs with no wait or a forced wait of up to 10 ms. A wait of 20 or 30 ms split 3 and 3. With a wait of
-  50 ms to 2 s it took the input method path in 26 of 26 runs, 20 asked and 20 answered. All 51 runs passed, so
-  neither path loses keys here. On a slow runner the burst may land on either path, and the trace says which.
+  - `type-text` right after a click skips the input method, and the same command 50 ms later goes through it. Whether
+    the command should wait for WebKit to learn the focus is a second design call. It waits on the same evidence.
 
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
@@ -568,6 +578,12 @@ fixed ones.
 - Seen again: 2026-12-05, once, in a local `make test-webkit-smoke` on macOS 25G342, after the change "Name why an
   inspector cleanup failed", which touches no debugger code. Same message, twice. The next run on the same tree passed,
   and only that run's record was committed.
+- Seen again: 2026-12-05, once, in a local `make test-webkit-smoke` on macOS 25G342, after the change "Name the message
+  a stalled body transfer waits on", which touches no debugger code. Same message, twice. The next run on the same tree
+  passed, and only that run's record was committed. That is 3 local sightings in 2 days.
+- Lead, not checked: `DebugDrivers.swift:165` resumes while the breakpoint in `tick` is still set. `tick` runs every
+  50 ms, so the page pauses again at once. The check then reads `window.count` from a page that is mostly paused,
+  every 200 ms for 3 s. The driver does not resume those later pauses before the check.
 - Suspected cause: not traced.
 - Status: unresolved. The smoke tests run only by hand, so this entry has no CI count.
 
