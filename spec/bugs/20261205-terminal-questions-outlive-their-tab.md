@@ -1,7 +1,7 @@
 # The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone
 
-**Status:** open, not confirmed
-**Observed:** 2026-12-05, traced in code during a bug sweep, not seen on screen
+**Status:** open
+**Observed:** 2026-12-05, traced in code during a bug sweep, then reproduced on screen for the close-tab question
 
 ## Observed
 
@@ -26,8 +26,23 @@ on 2026-12-05, since they are a different case: the origin ends, rather than a l
 
 Once `confirm` takes a lifetime, give each of these questions one that ends when its tabs or its tab close.
 
-## Next step
+## Repro
 
-Confirm it on screen. Start a command that exits after a few seconds in a background tab, then choose Close Other Tabs
-and leave the question up until the command exits. For the clipboard case, have a program request a clipboard read
-with OSC 52, then close its tab from the tab bar while the question is up, if the tab bar takes the click.
+Confirmed for the close-tab question, on 2026-12-05 at "Settle the superseded discard question's design and file the
+terminal's stale questions", with a temporary UI test in `TabsUITests`:
+
+1. Open a second tab, and run `echo "PX:$((6*7)):"; sleep 8; exit` in it.
+2. Press Cmd-W while `sleep` runs. "Close this tab?" appears.
+3. Leave the question up. The shell exits after 8 seconds, and the tab ends with it. The tab bar goes, since one tab
+   is left.
+
+Expected: the question goes with the tab. Actual: "Close this tab?" stays up, still naming the tab that is gone. The
+test's screenshot after the tab ended showed the sheet over the remaining tab.
+
+The clipboard question is traced only. A repro would make the real clipboard answer an OSC 52 request, so none was run.
+It takes the same `confirm` path with no lifetime, and the tab's `.exited` event removes the tab without touching the
+question.
+
+A shell exit is a real path while a sheet is up. `.exited` calls `end(tab)` in `TerminalApplet.swift` near line 1015.
+That path needs no input from the user, so the sheet does not block it. When the tab is the pane's last, `end` closes
+the whole pane instead. That case was not tried.
