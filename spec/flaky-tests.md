@@ -167,7 +167,11 @@ fixed ones.
   lands in one turn.
 - This is a product bug, not only a test race. A pane resize refits the type and leaves every alt-text box at its old
   size. See `spec/bugs/20261205-slide-alt-text-box-keeps-an-old-type-size.md`, which lists the options.
-- Status: cause found. The fix is a product change that waits on the user's choice in that bug file.
+- Fix: "Measure a slide's alt-text boxes again at each type size the fit tries". The fit builds each alt-text
+  image's renderer again whenever it sets a size, so every box follows the type. The new
+  `testAnAltTextBoxFollowsTheTypeThroughARefit` forces a fit between two images and failed before the fix, with
+  boxes of 56 and 35 points at one type size. The CI order itself, failures that span turns, was not forced.
+- Status: fixed, awaiting clean CI runs. It was seen 3 times in CI.
 
 ### `PresentationUITests` slide pane never takes the keyboard
 

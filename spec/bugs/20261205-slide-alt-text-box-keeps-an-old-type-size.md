@@ -1,6 +1,7 @@
 # A slide's alt-text box keeps the type size it was first measured at
 
-**Status:** open
+**Status:** fixed 2026-12-05
+**Fixed:** 2026-12-05
 **Observed:** 2026-12-05, while tracing `SlideImageTests.testEveryImageThatCannotBeShownLooksLikeAMissingOne`
 **Validation:** confirmed by a probe on macOS 26.7.3. The probe was a temporary package test and is not committed.
 
@@ -46,6 +47,14 @@ again. Setting `alt` does not.
 - Change only the test, so that it measures after every image failed in one turn. The pane-resize and fit problems
   above stay, and so does the difference between images that fail at different moments.
 
-## Next step
+## Fix note
 
-The first option needs the user's decision, since it changes how the slide lays out a failed image.
+The user chose the first option on 2026-12-05. "Measure a slide's alt-text boxes again at each type size the fit
+tries" hides the slide's images that show as alt text, lays the page out, and shows them again, each time the fit
+sets a size. An image counts when it has no `src` and chose no source from a `picture`. The fit handles at most 200
+of them, like its other checks.
+
+`SlideImageTests.testAnAltTextBoxFollowsTheTypeThroughARefit` pins it. It shows an image with no source and one
+whose read is held, shrinks the pane, and then lets the held image fail. Before the fix the boxes were 56 by 51 and
+35 by 32 at one type size. All 258 `TextViewerAppletTests` passed after it. No UI test was run, since the change is
+inside the page and no UI test reads an alt-text box.
