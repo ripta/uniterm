@@ -1571,25 +1571,32 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   ready notice, but removing one has none. So the fetch the test sends right after `remove-interception` can still be
   intercepted under the old rule. The host then holds a request that no rule of its own owns, nothing answers it, and
   the fetch never settles. The fourth intercept event and the nil fetch both fit this.
-- Cause: a race between a rule's removal and the next request. It is not reproduced. Fixing it is a design call. The
+- Suspected cause: a race between a rule's removal and the next request. It is not reproduced. Fixing it is a design call. The
   host could continue a request held under a rule it already removed, or `remove-interception` could answer only once
   WebKit confirms the removal.
 - Status: unresolved, waiting on the design call.
 
-### `InspectorContractTests` reopened-window tests
+### Reopened inspector window read as the user's, in `InspectorContractTests` and `BrowserConsoleTests`
 
 - Seen: 2026-12-06, once, in the same CI `package` job of #201, run 47627867431. Two tests in a row failed.
   `testASecondConnectDuringTheCloseOfAReopenedWindowFindsTheConnectionBusy` failed at
   `InspectorContractTests.swift:419` with "the user's Web Inspector is open on this tab" for both connects.
   `testAWindowRightAfterTheHostsOwnCloseIsClosedAgainAndTheConnectGoesOn` failed with "InvalidTransition", phase idle,
   target phase failed(deinit). `make test-package-select` on the same head passed both.
-- Checked: the connection tells a window the host just closed and reopened from the user's own by the
-  `closeSettle` window, measured on the real `ContinuousClock`. On a loaded runner, a reopen that lands after that
-  window reads as the user's, which is the refusal the first test saw.
-- Suspected cause: the tests run the close settle window on the real clock, so a slow runner moves the reopen past it.
-  It is not confirmed. The next step is to inject a clock into these tests, or to wait on the reopen itself rather
-  than on time.
-- Status: unresolved.
+- Seen again: 2026-12-06, in attempt 2 of the same run. This time
+  `BrowserConsoleTests.testManyRestartsAllComeBackReadyAndEveryStopRestoresTheExtras` failed at
+  `BrowserConsoleTests.swift:727`, with restart 4 stopped for the reason `user-inspector`, and at line 738 with the
+  page's extras not restored. It ran at 09:10, before `BrowserInputTests` installed the input method trace at 09:12,
+  so the trace cannot have caused it. The full `make test-package` on the same head passed locally in suite order.
+- Checked: `InspectorConnection.closeReopenedFrontend` decides by wall-clock time, read with `Date()` rather than the
+  connection's injected clock. A window seen within two `closeSettle` periods of the host's own close, 500 ms at the
+  250 ms default, counts as the host's and is closed again. Any later window counts as the user's, and the connect is
+  refused with `userInspectorOpen`. WebKit shows the reused frontend's window again when its reload finishes. On a
+  loaded runner that reload can finish past 500 ms. All three failures fit a reopen that came late.
+- Suspected cause: a slow runner moves WebKit's reopen past the two-settle window. It is not reproduced. Fixing it is
+  a design call, since a longer window is only a longer wait. The host would need a signal that tells WebKit's reopen
+  of its own frontend from a window the user opened.
+- Status: unresolved, waiting on the design call.
 
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 
