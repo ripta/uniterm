@@ -1,6 +1,7 @@
 # The scrubbed environment test crashes the test process when a scrubbed variable was set at launch
 
 **Status:** open, cause not confirmed
+**Estimate:** medium; one non-trivial decision, shared with UTERM-074. Test-only fixes have no single correct form, and the engine-level fix belongs to that proposal.
 **Observed:** 2026-12-05, locally on macOS 26.7.3 (25G342), on `upstream/main` at "Merge pull request #174"
 
 ## Observed
@@ -48,3 +49,24 @@ not vendored, so this is not confirmed.
 
 Confirm the cause. Read Ghostty 1.4.0's environment handling for the cached `environ` slice, or add a test that
 starts an engine, unsets a launch-time variable, and starts a second engine.
+
+## Triage notes
+
+Verified 2026-12-05 by an unattended sweep.
+
+- Duplicate of `20261129-scrubbed-environment-test-crashes-with-an-extra-variable` and of
+  `20261127-terminal-test-exits-silently-under-make-select`. All three name the same test and the same silent exit. The
+  engine-level cause is `20261127-terminal-engine-changes-the-apps-own-environment`, and the draft proposal UTERM-074
+  covers all of them. This file stays open. Unattended triage never closes a bug as a duplicate.
+- Reproduced on the current build. `make test-package-select PACKAGE_TESTS=TerminalSessionIntegrationTests/testShellSeesTheScrubbedEnvironmentAndUnitermsIdentity`
+  prints the test's "started" line and the empty Testing library summary, then make reports Error 1.
+- Confirmed this file's new facts by a direct `swift test --filter` of the same test from `Packages/UnitermKit`.
+  `MAKELEVEL=1` alone exits 1 with no result. `FOO=bar` alone passes (Executed 1 test, 0 failures).
+- The earlier note that a full `make test-package` passes this test still stands. A full run passes through the same
+  scrub, so the ordering of classes in a full run likely changes what Ghostty has cached. That is unexplained.
+- The `environ` slice hypothesis is still not confirmed. No probe was run for it, since Ghostty's source is not vendored.
+  It fits the facts. A launch-time variable is removed by `unsetenv`, which shifts the array. An added variable is not.
+- Judgement of the fix is the one the 2026-12-05 re-verification of the 20261129 bug recorded. The scrub must run before
+  the first engine, but `setUp` builds one for every test. A class-level scrub works only if this class starts the first
+  engine in the process. A child-process shell changes what the test proves. A guard in `scrubProcess` changes public
+  behavior. These options are equally correct, and the choice shapes UTERM-074. So the decision is non-trivial.
