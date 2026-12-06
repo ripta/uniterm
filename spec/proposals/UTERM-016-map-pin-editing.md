@@ -214,6 +214,9 @@ None.
   `MapViewerUITests/testDraggingAFilePinMovesItAsOneUndoStep` with package tests on the drag delegate. The UI test found
   that Save left the Edited segment in the status bar, fixed by "Clear a map's Edited segment from the status bar when
   it saves".
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-016-m2-callout-edit-button` and
+  `uterm-016-m2-edit-popover-look`, taken on "Clear a map's Edited segment from the status bar when it saves" with 16
+  uncommitted files, and they look right.
 
 ### M3: The pin sidebar
 
@@ -232,6 +235,8 @@ Amended 2026-11-05; see Decision Log.
 - Left to the user: the sidebar's look in both flavors.
 - On 2026-11-28 the pin list became `MapViewerUITests/testThePinListFiltersFollowsTheMapAndTakesTheFlavor` and a
   screenshot review.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-016-m3-pin-sidebar-flavors`, taken on "Clear a map's Edited
+  segment from the status bar when it saves" with 16 uncommitted files, and they look right.
 
 ### M4: Scripts and the file layer
 

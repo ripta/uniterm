@@ -1010,6 +1010,13 @@ Log.
 - On 2026-11-28 the placeholder hand check became a screenshot review, taken by `PlaceholderPaneReviewUITests`. A click
   on a placeholder does not move the focus. That is filed as `spec/bugs/20261128-placeholder-pane-ignores-clicks.md` and
   held in the test as an expected failure.
+- On 2026-12-06 user03 ran the hand check `uterm-001-m8-unplugged-display` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-001-m8-placeholder-pane-look`, taken on "Collect review
+  screenshots from tests that hold an expected failure" with 29 uncommitted files, and asked for changes. In a narrow
+  pane the heading is cut off at "This pane could not be res", and a long "Saved as" line is cut off too. The tester
+  also asked for a button under the message that closes the pane. The review stays open until both are built and the
+  screenshots are taken again.
 
 ### M9: User visual check
 

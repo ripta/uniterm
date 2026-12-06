@@ -606,6 +606,9 @@ Superseded in part by UTERM-029; see Decision Log.
   showing. An anchored restore and a reload already put the stored point back where it was saved, and a test pins
   both. The first screenshot of this milestone's UI run showed the shifted page.
 - Cmd-R is also the browser's reload key. Keys apply per applet while its pane has focus, so the two do not collide.
+- On 2026-12-06 user03 ran the hand checks `uterm-007-m3-network-auto-reload`, `uterm-007-m3-network-reload-key`, and
+  `uterm-007-m3-network-volume-gone` on "Give every command in a hand check a copy button, and drop the duplicate
+  launch box", with 23 uncommitted files, and they passed.
 
 ### M4: Find and contents
 

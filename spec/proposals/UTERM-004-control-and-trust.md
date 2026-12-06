@@ -1137,6 +1137,14 @@ Superseded in part by UTERM-036; see Decision Log.
   `uterm-004-m6-rebuilt-command-keychain-prompt`. The bundle's probe script declared `:pane-control` with a `:version`,
   which the signer now refuses, so `sign` ended with exit status 66 before any Keychain prompt. The fault was in the
   bundle's fixture, not in uniterm. Both checks stay outstanding.
+- On 2026-12-06 user03 ran the hand check `uterm-004-m6-denied-keychain-read-fails`, and it passed. A denied read
+  ended `sign` with exit status 66 and no signature file, and an allowed one signed with the key `keygen` made. The
+  result carries no build stamp.
+- On 2026-12-06 user03 ran the probe `uterm-004-m6-rebuilt-command-keychain-prompt`, and every expected item was seen.
+  The rebuilt ad hoc command had a new CDHash, and it signed with the key the earlier build made. The result carries
+  no build stamp, and its note does not say whether macOS showed a prompt. The probe's log shows the rebuilt `sign`
+  took 16 seconds, and the baseline `sign` on the same build as `keygen` took under 1 second. Whether a prompt
+  appeared stays unrecorded.
 
 ## Decision Log
 

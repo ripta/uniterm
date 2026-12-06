@@ -388,6 +388,9 @@ None.
 - On 2026-11-28 the slot tooltips became `WindowSlotUITests` and a `StatusBarTests` package test, and the slots' look at
   both edges and at the minimum width became screenshot reviews. A package test found that the bar held the window wider
   than the pane tree's minimum, fixed by "Let a window shrink to its pane tree's minimum past a full status bar".
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-017-m1-window-slots-both-edges` and
+  `uterm-017-m1-window-slots-narrow`, taken on "Collect review screenshots from tests that hold an expected failure"
+  with 29 uncommitted files, and they look right.
 
 ### M2: The queue
 
@@ -428,6 +431,10 @@ None.
 - On 2026-11-28 the history's keyboard loop became UI tests, and its filter and loss strip became UI tests and
   screenshot reviews. An open history keeps a closed pane marked open, filed as
   `spec/bugs/20261128-open-history-misses-a-pane-close.md` and held as an expected failure.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-017-m2-history-filter-focus-pane`, taken on "Clear a map's
+  Edited segment from the status bar when it saves" with 16 uncommitted files, and they look right.
+- On the same day user03 reviewed the screenshots of `uterm-017-m2-history-loss-strip`, taken on "Collect review
+  screenshots from tests that hold an expected failure" with 29 uncommitted files, and they look right.
 
 ### M3: Detached panes and restore
 
