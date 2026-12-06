@@ -152,4 +152,47 @@ final class LifetimeQuestionTests: XCTestCase {
     XCTAssertTrue(answer)
     XCTAssertEqual(plain, 1)
   }
+
+  /// Catches a tab-close question that opens with the pane's name. Each of its sentences names its
+  /// own tab, and the pane's name is the selected tab's title, so a close of that tab names it
+  /// twice. It cannot show that the sentence itself names the right tab.
+  func testATabCloseQuestionIsNotPrefixedWithThePaneName() async throws {
+    let fixture = makeFixture()
+    let (controller, _) = try fixture.openWindow(enabled: false)
+    let applet = try XCTUnwrap(fixture.made.first)
+    var shown: [CloseConfirmation] = []
+
+    controller.confirmer = { question, _ in
+      shown.append(question)
+      return true
+    }
+
+    let reason = AppletTabCloseReason(
+      tab: AppletTabID(epoch: 1, serial: 1), sentence: "\u{201C}build\u{201D} is running something."
+    )
+    let close = try XCTUnwrap(AppletTabClosing.confirmation(for: [reason], closing: 1))
+
+    _ = await controller.applet(applet, confirm: close)
+
+    XCTAssertEqual(shown.map(\.detail), ["\u{201C}build\u{201D} is running something."])
+  }
+
+  /// Catches a loss of the pane's name on every other question, which has no sentence of its own
+  /// that names where it comes from.
+  func testAnotherQuestionKeepsThePaneNamePrefix() async throws {
+    let fixture = makeFixture()
+    let (controller, _) = try fixture.openWindow(enabled: false)
+    let applet = try XCTUnwrap(fixture.made.first)
+    var shown: [CloseConfirmation] = []
+
+    controller.confirmer = { question, _ in
+      shown.append(question)
+      return true
+    }
+
+    _ = await controller.applet(applet, confirm: request)
+
+    XCTAssertEqual(
+      shown.map(\.detail), ["Pane \u{201C}\(applet.title)\u{201D}. Unsaved."])
+  }
 }

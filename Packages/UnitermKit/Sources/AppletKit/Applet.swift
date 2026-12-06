@@ -33,15 +33,20 @@ public struct AppletConfirmation: Sendable, Equatable {
   /// the applet's title, which follows the selected tab. Nil names the applet.
   public var subject: String?
 
+  /// True when the detail already names what asks, so the host adds no pane name before it. A
+  /// question about closing tabs does, since each of its sentences names its own tab.
+  public var namesItsAsker: Bool
+
   public init(
     title: String, detail: String, confirmTitle: String, cancelTitle: String,
-    subject: String? = nil
+    subject: String? = nil, namesItsAsker: Bool = false
   ) {
     self.title = title
     self.detail = detail
     self.confirmTitle = confirmTitle
     self.cancelTitle = cancelTitle
     self.subject = subject
+    self.namesItsAsker = namesItsAsker
   }
 }
 

@@ -1855,9 +1855,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     _ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime? = nil
   ) async -> Bool {
     let name = request.subject ?? applet.title
+    let detail =
+      request.namesItsAsker ? request.detail : "Pane \u{201C}\(name)\u{201D}. \(request.detail)"
 
     let question = CloseConfirmation(
-      title: request.title, detail: "Pane \u{201C}\(name)\u{201D}. \(request.detail)",
+      title: request.title, detail: detail,
       confirmTitle: request.confirmTitle, cancelTitle: request.cancelTitle)
 
     guard let lifetime else { return await confirmer(question, window) }
