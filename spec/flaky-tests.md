@@ -624,7 +624,21 @@ fixed ones.
   - The test's own steps, 60 times, each with a new pane. A third of them held the failed render back by up to 30 ms.
     The page reached generation 3 and rendered once in 60 of 60, about 10 ms after the load beside the pane ended.
   - So two loads in a row do not lose a render locally. The stall needs something the runner adds.
-- Waiting on: the next CI sighting, which is the first that will carry the report.
+- Seen again: 2026-12-06, in CI `package` attempt 1 of #202, run 47635682865. #202 changes browser interception and
+  nothing in the text viewer. It failed at `TextAsideLoadTests.swift:431` after 20.9 s with "the page at generation 3
+  reported ["failed: Load failed"], and the pane shows another page".
+- Checked: the new report names a case the branches above did not list. The shown page's load at generation 3, the
+  second of the test's two reloads, failed, and the pane then replaced the page. "Load failed" is WebKit's message for
+  a JavaScript `fetch` that failed, so the viewer's own fetch of the content failed. Two reloads in a row would fit,
+  if the second cancels the request the first started and the page's fetch sees the cancel.
+- Likely cause, not reproduced in timing: the local probes above never hit it, and CI's report fits it. Each show loads
+  the page again, and `ready` was the one page message the host took from any load. The first
+  page could say it was ready after the second show began. The host then started the newer document's render in that
+  page, the navigation cancelled its fetch, and the newer document failed with "Load failed". A test that hands the
+  view a ready from an earlier load started a second render before the fix.
+- Fix: "Drop a Markdown page's ready when it was loaded for an earlier document". The page carries the document it
+  was loaded for and says it back when ready.
+- Status: fixed, awaiting clean CI runs.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
@@ -1544,6 +1558,90 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   - Frames that no longer overlap mean the bar was still laying out at its new edge, which is the suspected missing
     completion signal.
   - Frames that still overlap mean the bar settled with the message area across the slots, which is a layout bug.
+- Seen again: 2026-12-06, once, in CI `app (2)` attempt 1 of #200, run 47623297673. That PR lands the slide alt-text
+  refit in the text viewer, and touches no status bar code. It failed at `WindowSlotUITests.swift:282` with "(58.0,
+  75.0, 688.0, 16.0) runs into (109.0, 78.0, 18.0, 10.0), light, top". The second read had the message area at
+  (41.0, 75.0, 2.0, 16.0), with every slot in the same place as the first read.
+- Checked: the slots did not move between the reads, so the bar was not still moving to its new edge. Only the message
+  area changed. In the first read a message was showing, and its text frame kept the text's full width of 688 points,
+  far past the area's room before the layout slot. A second later the message had cleared. All three sightings show
+  the same 688-point width, which points at one message, not at the dock move.
+- Suspected cause: a transient message shows while the test reads the frames, and its label's frame runs past the
+  message area. It is not confirmed which message it is, or whether the label draws over the slots or is only
+  clipped. "Name the status message that spans the window slots" makes the failure print the message's text, read in
+  the same snapshot as its frame.
+  - A message that the test's own steps post, such as one about the bar's position, would point at a missing wait for
+    that message to clear.
+  - A message the label draws over the slots with would be a layout bug in the message area.
+
+### `BrowserNetworkControlTests.testAControllerContinuesMocksAndFailsHeldRequests`
+
+- Seen: 2026-12-06, once, in CI `package` attempt 1 of #201, run 47627867431. That PR adds body transfer progress and
+  an input method trace, and touches no interception code. It failed at `BrowserNetworkControlTests.swift:231` with
+  the fourth fetch nil where "200:server-x" was expected, and at line 232 with 4 intercept events where 3 were
+  expected. The test took 34 s. Locally it takes 0.5 s, and `make test-package-select` on the same head passed it.
+- Checked: `InspectorNetworkControl.removeRule` drops the rule from the host's table and returns at once. The removal
+  reaches WebKit later, through the control queue, and nothing reports when WebKit has applied it. Adding a rule has a
+  ready notice, but removing one has none. So the fetch the test sends right after `remove-interception` can still be
+  intercepted under the old rule. The host then reports it and holds it until the 30-second deadline continues it,
+  longer than the test waits. The fourth intercept event and the nil fetch both fit this.
+- Cause: a race between a rule's removal and the next request. `NetworkControlTests` reproduces it every time by
+  handing the frontend a rule the host never added.
+- Fix: "Continue a request held under a rule that was already removed". The host continues such a request at once and
+  reports nothing, so a removal takes effect when its reply arrives.
+- Status: fixed, awaiting clean CI runs.
+
+### `ExecPackageDriverTests.testTheCopyLastsUntilTheDriversOutputEndsNotUntilItsProcessExits`
+
+- Seen: 2026-12-06, once, in CI `package` attempt 1 of #201, run 47672865448. #201 adds traces and touches no exec
+  code. It failed at `ExecPackageDriverTests.swift:494` with "the copy went with the process, not with the
+  transport". The class passed locally on the same head.
+- Cause: the fixture's `escaped-child` driver forked a child that calls `setsid()`, and exited at once. When the
+  driver exits, the transport's wait thread sends SIGKILL to the driver's process group. A child that had not left the
+  group yet died with it, its stdout ended, and the transport's end released the copy. With a 200 ms pause before the
+  child's `setsid()`, the test failed the same way every time.
+- Fix: "Let the escaped child leave the driver's group before the driver exits". The driver waits on a pipe until the
+  child has called `setsid()`. With the same 200 ms pause, the test passed.
+- Status: fixed, awaiting clean CI runs.
+
+### `WebKitSmokeTests.testEveryCapabilityIsDrivenAndTheBuildIsRecorded`, debugger resume
+
+- Seen: 2026-12-06, once, in a local `make test-webkit-smoke` while recording the build for the flake-traces batch. It
+  failed at `DebugDrivers.swift:99` with "a resume runs the page again", and recorded `browser/debugger` as failed.
+  The next run on the same tree passed.
+- Cause: the driver's breakpoint sits before `count++` in the fixture's tick, and it stays set across the resume. The
+  resumed tick counts once, and the next tick pauses again. The check read its baseline count after the resume, so
+  when that one step had already happened, nothing moved past the baseline in the 3 s it waited.
+- Fix: "Read the debugger smoke check's count while the page is paused". The baseline comes from the paused page, so
+  the resumed step always counts.
+- Status: fixed. The smoke suite runs only by hand, so no CI run will confirm it.
+
+### Reopened inspector window read as the user's, in `InspectorContractTests` and `BrowserConsoleTests`
+
+- Seen: 2026-12-06, once, in the same CI `package` job of #201, run 47627867431. Two tests in a row failed.
+  `testASecondConnectDuringTheCloseOfAReopenedWindowFindsTheConnectionBusy` failed at
+  `InspectorContractTests.swift:419` with "the user's Web Inspector is open on this tab" for both connects.
+  `testAWindowRightAfterTheHostsOwnCloseIsClosedAgainAndTheConnectGoesOn` failed with "InvalidTransition", phase idle,
+  target phase failed(deinit). `make test-package-select` on the same head passed both.
+- Seen again: 2026-12-06, in attempt 2 of the same run. This time
+  `BrowserConsoleTests.testManyRestartsAllComeBackReadyAndEveryStopRestoresTheExtras` failed at
+  `BrowserConsoleTests.swift:727`, with restart 4 stopped for the reason `user-inspector`, and at line 738 with the
+  page's extras not restored. It ran at 09:10, before `BrowserInputTests` installed the input method trace at 09:12,
+  so the trace cannot have caused it. The full `make test-package` on the same head passed locally in suite order.
+- Checked: `InspectorConnection.closeReopenedFrontend` decides by wall-clock time, read with `Date()` rather than the
+  connection's injected clock. A window seen within two `closeSettle` periods of the host's own close, 500 ms at the
+  250 ms default, counts as the host's and is closed again. Any later window counts as the user's, and the connect is
+  refused with `userInspectorOpen`. WebKit shows the reused frontend's window again when its reload finishes. On a
+  loaded runner that reload can finish past 500 ms. All three failures fit a reopen that came late.
+- Cause: a slow runner moves WebKit's reopen past the two-settle window. A longer window would only be a longer wait,
+  so the host needed a signal that tells WebKit's reopen of its own frontend from a window the user opened.
+- Probe: 2026-12-06, locally, 12 failed connects in a row. In one, WebKit connected the inspector again 5 ms after the
+  host's close, reloaded the kept frontend, and showed its window when the reload finished at 188 ms. In the other 11
+  nothing reconnected. So the reconnect is prompt, and only the reload after it is slow.
+- Fix: "Close the inspector WebKit shows again after the host's close, however late its reload ends". A guard holds only
+  the reconnect to the two-settle window. The next connect waits out the reload and closes the window it shows.
+  Nothing closes a window without a connect. The tests run on an injected time source.
+- Status: fixed, awaiting clean CI runs.
 
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 

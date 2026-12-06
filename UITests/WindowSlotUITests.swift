@@ -265,17 +265,24 @@ final class WindowSlotUITests: UnitermUITestCase {
       XCTAssertTrue(segment.exists, "\(segment) is missing, \(place)")
     }
 
-    let frames = ordered.map(\.frame)
+    // The message's frame and text come from one snapshot, so a failure names the message that
+    // had that frame.
+    let message = try? ordered[0].snapshot()
+    let frames = [message?.frame ?? ordered[0].frame] + ordered.dropFirst().map(\.frame)
     let overlaps = zip(frames, frames.dropFirst()).contains { $0.maxX > $1.minX + 0.5 }
 
-    // CI has seen the message area span the bar with the layout slot inside it. The check fails on
-    // the first read either way. A second read a second later says whether the bar was still
-    // laying out, or settled that way.
+    // CI has seen the message area span the bar with the layout slot inside it, then go empty a
+    // second later with the slots unmoved. The check fails on the first read either way. The
+    // message's text says which message was showing, and the second read says whether it cleared.
     var later = ""
 
     if overlaps {
+      let text = message.map { "label \"\($0.label)\", value \(String(describing: $0.value))" }
+
       Thread.sleep(forTimeInterval: 1)
-      later = ". A second later the frames were \(ordered.map(\.frame))"
+      later =
+        ". The message read \(text ?? "nothing"). A second later the frames were "
+        + "\(ordered.map(\.frame))"
     }
 
     for (left, right) in zip(frames, frames.dropFirst()) {

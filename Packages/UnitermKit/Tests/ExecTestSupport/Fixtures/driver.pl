@@ -596,12 +596,20 @@ if ($mode eq "script") {
     my ($release) = @rest;
     read_app_hello();
     hello($protocol, $schema);
+    # The app kills the driver's group once the driver exits, so the driver waits until the child
+    # has left the group. A driver that exits sooner can take the child with it on a slow machine.
+    pipe(my $left, my $leaving) or die "cannot make a pipe: $!";
     my $child = fork();
     if ($child == 0) {
+        close($left);
         setsid();
+        syswrite($leaving, "x");
+        close($leaving);
         select(undef, undef, undef, 0.02) until -e $release;
         exit 0;
     }
+    close($leaving);
+    sysread($left, my $signal, 1);
     exit 0;
 } elsif ($mode eq "burst-reads") {
     # Makes a result of the first argument's size, then sends every read of it, a chunk apart by

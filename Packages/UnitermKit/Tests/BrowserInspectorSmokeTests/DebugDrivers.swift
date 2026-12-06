@@ -126,8 +126,11 @@ extension WebKitSmokeTests {
         ((try? await page.view.evaluateJavaScript("window.count")) as? NSNumber)?.intValue ?? -1
       }
 
-      func runs() async -> Bool {
-        let before = await counts()
+      func runs(since baseline: Int? = nil) async -> Bool {
+        var before = baseline ?? -1
+
+        if baseline == nil { before = await counts() }
+
         let end = Date().addingTimeInterval(3)
 
         while Date() < end {
@@ -162,9 +165,14 @@ extension WebKitSmokeTests {
       measured.append(
         "emulated activation off gives \(plain.value ?? "?"), on gives \(gesture.value ?? "?")")
 
+      // The breakpoint stays, and it sits before `count++`, so the resumed tick counts once and the
+      // next tick pauses again. A count read after the resume can already hold that one step, and
+      // then nothing moves past it. The count read while paused is the one the resume must pass.
+      let pausedCount = await counts()
+
       try control.resume()
 
-      let resumedRuns = await runs()
+      let resumedRuns = await runs(since: pausedCount)
 
       check(resumedRuns, "a resume runs the page again")
 
