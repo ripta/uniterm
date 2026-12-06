@@ -6,6 +6,7 @@
   import QuestionsApplet
   import ScriptHost
   import ScriptWire
+  import StatusKit
   import WindowKit
 
   /// Opens forms in the Questions pane from files, so a UI test can ask one without a script. Only
@@ -118,8 +119,15 @@
       let reused = existing?.tab(forRequester: key) != nil
 
       do {
+        // The hook plays a program for the Questions pane's own tests, which ask more often than a
+        // budget allows. Each ask pays from a source of its own, so the budget never decides what
+        // these tests show.
+        let source = ProgramBudgetSource(
+          key: "questions-hook:\(UUID().uuidString)", name: name, window: nil, pane: nil)
+
         try scripting.openForm(
-          spec, requester: FormRequester(key: key, name: name), caller: caller
+          spec, requester: FormRequester(key: key, name: name), caller: caller,
+          payment: .turn(source)
         ) { [weak self] outcome in
           self?.write(outcome, spec: spec, to: base + ".outcome.json")
         }

@@ -658,7 +658,15 @@ struct TurnBucket: Sendable, Equatable {
 
   func canSpend(at now: TimeInterval) -> Bool { now >= eligibleAt - 1e-9 }
 
+  /// True once every turn has come back. A full bucket holds nothing to remember.
+  func isFull(at now: TimeInterval) -> Bool { now >= fullAt - 1e-9 }
+
   mutating func spend(at now: TimeInterval) {
     fullAt = max(fullAt, now) + refill
+  }
+
+  /// Takes back the last spend. A bucket that comes out full stays full.
+  mutating func refund() {
+    fullAt -= refill
   }
 }

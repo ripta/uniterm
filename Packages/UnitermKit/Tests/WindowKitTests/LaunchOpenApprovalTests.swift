@@ -317,6 +317,79 @@ final class LaunchOpenApprovalTests: XCTestCase {
     XCTAssertEqual(anchor.controller.paneIDs.count, 3)
   }
 
+  // MARK: Opening budget
+
+  private let sender = "launch-sender:200:1"
+
+  private func grant() async throws {
+    coordinator.receive([try fixture.textFile("seed.txt")], from: app(200))
+    await settle()
+    requests.decide(try row().id, .allowForSession)
+    await settle()
+  }
+
+  /// Catches an open the user allowed by answering that spends a turn, an exhausted sender that is
+  /// still opened for, and a limit line that repeats. The answered open spends nothing. Six opens
+  /// under the grant spend the sender's six Opening turns. The seventh and the eighth queue
+  /// nothing, and the window shows one line that names the sender and says quitting it ends its
+  /// allowance. When the sender exits, its budget goes with it.
+  func testASenderOutOfOpeningTurnsQueuesNothingAndPostsOneLine() async throws {
+    let anchor = try running()
+
+    try await grant()
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0, "an answered open spent a turn")
+
+    for index in 0..<6 {
+      coordinator.receive([try fixture.textFile("b\(index).txt")], from: app(200))
+      await settle()
+    }
+
+    let panes = anchor.controller.paneIDs.count
+
+    for index in 6..<8 {
+      coordinator.receive([try fixture.textFile("b\(index).txt")], from: app(200))
+      await settle()
+    }
+
+    XCTAssertEqual(anchor.controller.paneIDs.count, panes, "a refused open opened a pane")
+    XCTAssertFalse(coordinator.hasPending)
+
+    let lines = fixture.windows.controllers.flatMap { messages($0) }
+      .filter { $0.contains("out of opening turns") }
+
+    XCTAssertEqual(lines.count, 1, "\(lines)")
+
+    let line = try XCTUnwrap(lines.first)
+
+    XCTAssertTrue(line.contains("Quitting"), line)
+    XCTAssertTrue(line.contains("ends its allowance to open files"), line)
+
+    watches.end(200)
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0, "a budget outlived its sender")
+  }
+
+  /// Catches a drain that checks the budget again. A paid open is admitted once. The sender's
+  /// remaining turns are spent after admission and before the drain runs, and the open still lands.
+  func testAPaidOpenLandsEvenWhenTheBudgetIsSpentBeforeTheDrain() async throws {
+    let anchor = try running()
+
+    try await grant()
+
+    let panes = anchor.controller.paneIDs.count
+
+    coordinator.receive([try fixture.textFile("paid.txt")], from: app(200))
+
+    for _ in 0..<5 { fixture.windows.programBudgets.spend(.opening, for: sender) }
+
+    XCTAssertFalse(fixture.windows.programBudgets.canSpend(.opening, for: sender))
+
+    await settle()
+
+    XCTAssertEqual(anchor.controller.paneIDs.count, panes + 1, "the drain refused a paid open")
+  }
+
   private func largeBatch(_ prefix: String) throws -> [URL] {
     try (0...RoutedOpener.confirmationThreshold).map {
       try fixture.textFile("\(prefix)\($0).txt")

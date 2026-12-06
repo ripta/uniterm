@@ -177,6 +177,9 @@ final class ScriptSession: @unchecked Sendable {
       case .openDone:
         return
 
+      case .openRateLimited(let text):
+        throw ScriptSessionError.failed(.rateLimited, text)
+
       case .controllerRefused(let text):
         throw ScriptSessionError.failed(.refused, text)
 

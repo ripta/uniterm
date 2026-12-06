@@ -102,7 +102,7 @@ final class BrowserWindowTests: XCTestCase {
     return try await fixture.scripting.sendCommand(
       to: target, appletType: "browser", schemaVersion: ScriptSchemaVersion(major: 0),
       command: name, arguments: arguments, caller: caller ?? fixture.caller,
-      powers: { held }, standing: stands, stillAllowed: {})
+      powers: { held }, standing: stands, budget: .testing, stillAllowed: {})
   }
 
   private func failure(
@@ -301,7 +301,7 @@ final class BrowserWindowTests: XCTestCase {
         try await fixture.scripting.sendCommand(
           to: fixture.windows.target(reference), appletType: "fixture-powered",
           schemaVersion: ScriptSchemaVersion(major: 0), command: name, arguments: "{}",
-          caller: fixture.caller, powers: { older }, stillAllowed: {})
+          caller: fixture.caller, powers: { older }, budget: .testing, stillAllowed: {})
       }
 
       XCTAssertEqual(error?.kind, .refused, name)
@@ -502,8 +502,8 @@ final class BrowserWindowTests: XCTestCase {
   }
 
   /// Catches an error code with no script meaning: a busy refusal must read as busy, which the
-  /// script retries, and a missing power or an unowned tab as refused. Each message reaches the
-  /// script with the applet's reason.
+  /// script retries. A rate-limited refusal reads as its own kind. A missing power or an unowned
+  /// tab reads as refused. Each message reaches the script with the applet's reason.
   func testTheNewCodesReachAScriptAsRefusedOrBusyWithTheirReason() async throws {
     let fixture = makeFixture()
     let (controller, first) = try fixture.openWindow()
@@ -517,13 +517,14 @@ final class BrowserWindowTests: XCTestCase {
     for (code, kind) in [
       ("permission-missing", ScriptFailureKind.refused), ("not-owned", .refused),
       ("busy", .busy), ("unsupported-capability", .unsupported),
+      ("rate-limited", .rateLimited),
     ] {
       let error = await failure {
         try await fixture.scripting.sendCommand(
           to: fixture.windows.target(reference), appletType: "fixture-powered",
           schemaVersion: ScriptSchemaVersion(major: 0), command: "fail",
           arguments: #"{"code":"\#(code)"}"#, caller: fixture.caller, powers: { [] },
-          stillAllowed: {})
+          budget: .testing, stillAllowed: {})
       }
 
       XCTAssertEqual(error?.kind, kind, code)

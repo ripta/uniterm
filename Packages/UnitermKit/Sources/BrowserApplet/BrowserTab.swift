@@ -483,6 +483,12 @@ final class BrowserTab: NSObject {
   /// The body transfer that runs now, if one does. A tab runs one at a time.
   var bodyTransfer: Task<Void, Never>?
 
+  /// When the running body transfer began, and how the latest ones ended, each with the
+  /// milliseconds it took. A test prints them beside a body that never finished, so a transfer
+  /// still running is told from one that ended without finishing its handle.
+  var bodyTransferStarted: ContinuousClock.Instant?
+  var bodyTransferTrace: [String] = []
+
   /// Counts the main-frame documents the tab has committed. A reference to a request of an earlier
   /// document is stale.
   private(set) var navigationGeneration = 0

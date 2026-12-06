@@ -108,7 +108,12 @@ final class BrowserEventsTests: XCTestCase {
         appletType: BrowserApplet.descriptionTypeID, schemaVersion: AppletSchemaVersion(0, 0),
         name: name, arguments: .object(arguments)),
       to: harness.applet, authority: { nil },
-      caller: { CommandCaller(identity: identity, permissions: held, standing: standing) },
+      caller: {
+        CommandCaller(
+          identity: identity, permissions: held, standing: standing,
+          budget: ProgramBudgetSource(
+            key: "test-\(identity.grant)", name: "test controller", window: nil, pane: nil))
+      },
       tab: tab.flatMap(AppletTabID.init(reply:)),
       reply: {
         result = $0

@@ -61,6 +61,7 @@ public final class ScriptHost {
   let listener: ScriptListener
   private let issueProducer: ProducerIssuer
   private let endStatusSource: @MainActor (_ window: UInt64, _ key: String) -> Void
+  let endBudgetSource: @MainActor (_ key: String) -> Void
   let windows: (any ScriptWindowAPI)?
   private let sentContent: ScriptSentContent?
 
@@ -235,6 +236,10 @@ public final class ScriptHost {
   /// The forms every connection opened, by handle.
   var forms = FormSlots()
 
+  /// The requesters whose last form the user submitted, so their next ask spends no question turn.
+  /// An entry is one submission's credit, and the ask that takes it removes it.
+  var formCredits: [String: FormCredit] = [:]
+
   /// The commands each live run declared and the events their invocations made, by connection.
   /// One store holds them for every window. A window asks it when its palette opens and when a key
   /// arrives, and keeps no copy, so a revoked run lingers nowhere.
@@ -318,6 +323,7 @@ public final class ScriptHost {
     windows: (any ScriptWindowAPI)? = nil, sentContent: ScriptSentContent? = nil,
     onRefusal: @escaping @MainActor (ScriptRefusal) -> Void = { _ in },
     endStatusSource: @escaping @MainActor (_ window: UInt64, _ key: String) -> Void = { _, _ in },
+    endBudgetSource: @escaping @MainActor (_ key: String) -> Void = { _ in },
     reaper: ProcessReaper = .live, replLimits: ReplLimits = .live,
     replProbes: ReplProbes = .live, controllers: ControllerSettings? = nil,
     clipboard: (any ScriptClipboard)? = nil,
@@ -335,6 +341,7 @@ public final class ScriptHost {
     self.listener = listener
     self.issueProducer = issueProducer
     self.endStatusSource = endStatusSource
+    self.endBudgetSource = endBudgetSource
     self.windows = windows
     self.sentContent = sentContent
     self.onRefusal = onRefusal
@@ -408,6 +415,7 @@ public final class ScriptHost {
     revokedControllers = []
     clipboardGrants = [:]
     openGrants = []
+    formCredits = [:]
     permissionRequests.end { if case .connection = $0 { return true } else { return false } }
   }
 
@@ -634,8 +642,11 @@ public final class ScriptHost {
 
     case .zoomPane(let target), .unzoomPane(let target):
       return answer {
-        try requireWindows().setPaneZoom(
-          call.kind == .zoomPane, target: target, caller: try requireCaller(connection))
+        let caller = try requireCaller(connection)
+
+        return try requireWindows().setPaneZoom(
+          call.kind == .zoomPane, target: target, caller: caller,
+          budget: budgetSource(for: connection, caller: caller))
       }
 
     case .listPanes(let window):
@@ -711,7 +722,8 @@ public final class ScriptHost {
         return Self.result(
           of: try await requireWindows().openPane(
             kind: kind, beside: beside, axis: axis, directory: directory, access: access,
-            caller: caller, stillAllowed: stillAllowed,
+            caller: caller, budget: budgetSource(for: connection, caller: caller),
+            stillAllowed: stillAllowed,
             windowOpened: { [weak self] window in
               if caller.isExternal { self?.externalOpened(connection.id, in: window) }
             }))
@@ -719,7 +731,8 @@ public final class ScriptHost {
       case .openTab(let pane, let directory):
         return Self.result(
           of: try await requireWindows().openTab(
-            pane: pane, directory: directory, caller: caller, stillAllowed: stillAllowed))
+            pane: pane, directory: directory, caller: caller,
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed))
 
       case .sendCommand(let pane, let type, let version, let command, let arguments):
         return Self.result(
@@ -730,7 +743,7 @@ public final class ScriptHost {
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
             standing: { [weak self] in self?.heldPowers(for: connection.id, once: []) ?? [] },
             inputFolder: { [weak self] in self?.inputFolderScope(connection: connection.id) },
-            stillAllowed: stillAllowed),
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed),
           commandRan: true)
 
       case .openWindow(let layout):
@@ -738,18 +751,20 @@ public final class ScriptHost {
           of: try await requireWindows().openWindow(
             layout: layout, caller: caller,
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
-            stillAllowed: stillAllowed))
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed))
 
       case .placeWindow:
         return Self.result(
-          of: try await requireWindows().placeWindow(caller: caller, stillAllowed: stillAllowed))
+          of: try await requireWindows().placeWindow(
+            caller: caller, budget: budgetSource(for: connection, caller: caller),
+            stillAllowed: stillAllowed))
 
       case .requestLayout(let pane, let layout):
         return Self.result(
           of: try await requireWindows().requestLayout(
             anchor: pane, layout: layout, caller: caller,
             powers: { [weak self] in self?.heldPowers(for: connection.id, once: once) ?? [] },
-            stillAllowed: stillAllowed),
+            budget: budgetSource(for: connection, caller: caller), stillAllowed: stillAllowed),
           commandRan: true)
 
       case .capture(let target, let place):

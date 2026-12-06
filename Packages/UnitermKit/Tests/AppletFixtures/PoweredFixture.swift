@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import StatusKit
 
 #if DEBUG
   /// A pane whose commands need a power beyond control of the pane, as the browser's do. It keeps
@@ -52,6 +53,8 @@ import AppletKit
           name: "gated-fails", summary: "Needs a listed capability and fails when it runs.",
           capability: gatedCapability),
         AppletMessageSchema(
+          name: "grab", summary: "Takes the keyboard through the host's gate.", takes: .keyboard),
+        AppletMessageSchema(
           name: "fail", summary: "Refuses with the code it is given.",
           arguments: AppletObjectSchema([
             "code": .init(.choice(AppletCommandError.Code.allCases.map(\.rawValue)))
@@ -68,6 +71,9 @@ import AppletKit
 
     /// How many commands reached the applet. A refused command never counts.
     public private(set) var performed = 0
+
+    /// How many `grab` commands took a turn of the keyboard budget.
+    public private(set) var grabbed = 0
 
     /// The caller and tab the last command carried.
     public private(set) var lastCaller: AppletCaller?
@@ -92,6 +98,14 @@ import AppletKit
         let code = AppletCommandError.Code(rawValue: raw)
       {
         throw AppletCommandError(code, "the fixture refused with \(raw)")
+      }
+
+      if command.name == "grab" {
+        let moved = try host?.applet(self, take: .keyboard, for: command.budget) { true }
+
+        guard moved == true else { throw AppletCommandError(.failed, "the fixture had no host") }
+
+        grabbed += 1
       }
 
       if command.name == "gated-fails" {

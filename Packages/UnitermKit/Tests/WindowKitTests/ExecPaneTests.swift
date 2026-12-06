@@ -3,6 +3,7 @@ import AppletFixtures
 import AppletKit
 import BrowserInspector
 import BrowserModel
+import ControllerPackage
 import DefaultsTestSupport
 import ExecDriver
 import ExecTestSupport
@@ -178,13 +179,15 @@ final class ExecPaneFixture {
     _ controller: MainWindowController, _ pane: NodeID, _ name: String, _ arguments: String = "{}",
     type: String = SlidesFixture.typeID,
     version: ScriptSchemaVersion = ScriptSchemaVersion(major: 0),
+    powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
     stillAllowed: @escaping @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     try await scripting.sendCommand(
       to: windows.target(
         ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)),
       appletType: type, schemaVersion: version, command: name, arguments: arguments,
-      caller: caller(controller, pane), stillAllowed: stillAllowed)
+      caller: caller(controller, pane), powers: powers, budget: .testing,
+      stillAllowed: stillAllowed)
   }
 }
 
@@ -458,9 +461,11 @@ final class ExecPaneTests: XCTestCase {
 
     let allowed = Flag(true)
     let revoked = Task { @MainActor in
-      try await fixture.command(controller, pane, "show-slide", #"{"index":1}"#) {
-        guard allowed.on else { throw ScriptCallError.refused("revoked") }
-      }
+      try await fixture.command(
+        controller, pane, "show-slide", #"{"index":1}"#,
+        stillAllowed: {
+          guard allowed.on else { throw ScriptCallError.refused("revoked") }
+        })
     }
 
     await waitUntil("the second command waits") { controller.dispatcher.queuedCount == 1 }

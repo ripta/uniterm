@@ -10,8 +10,9 @@ public enum ScriptOpenApproval: Sendable, Equatable {
   case namedRequest
 
   /// A session's standing allowance let the open through with no question. The user never saw
-  /// these paths or their count.
-  case standingAllowance
+  /// these paths or their count. The open spends an opening turn of the session's budget, which
+  /// the budget names.
+  case standingAllowance(ProgramBudgetSource)
 }
 
 /// What the window layer offers `uniterm open`. The host asks the user first, and calls this only
@@ -26,7 +27,12 @@ public protocol ScriptFileOpening: AnyObject {
   ///
   /// `approval` says whether the user saw these paths and their count. The window layer asks about
   /// a large batch itself when the user did not.
-  func open(_ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval)
+  ///
+  /// An open under a standing allowance spends its turn here, before anything is queued. It throws
+  /// `rate-limited` when the session has none left, and then nothing is queued.
+  func open(
+    _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
+  ) throws(ScriptCallError)
 
   /// The name the approval gives the caller's pane, or nil when the pane is gone.
   func label(of caller: ScriptCaller) -> String?
@@ -71,6 +77,12 @@ public enum OpenApprovalText {
     count == 1
       ? "asks to open this path in a new pane"
       : "asks to open these \(count) paths, each in a new pane"
+  }
+
+  /// What `uniterm open` tells a session that opened too often. One command opens many paths for
+  /// one turn, so the text names that form.
+  public static func rateLimited(_ refusal: String) -> String {
+    "\(refusal) One command opens many paths for one turn: uniterm open a b c."
   }
 
   /// Opening a window is a power of its own, so every open question says that one may open.
@@ -137,7 +149,7 @@ extension ScriptHost {
 
     if let session, openGrantHolds(session) {
       return finishOpen(
-        connection, request.paths, session: session, remember: false, approval: .standingAllowance)
+        connection, request.paths, session: session, remember: false, standing: true)
     }
 
     askToOpen(connection, request.paths, session: session)
@@ -217,10 +229,10 @@ extension ScriptHost {
         refuseController(connection, Self.openWithdrawnText)
 
       case .allowOnce:
-        finishOpen(connection, paths, session: session, remember: false, approval: .namedRequest)
+        finishOpen(connection, paths, session: session, remember: false, standing: false)
 
       case .allowForSession:
-        finishOpen(connection, paths, session: session, remember: true, approval: .namedRequest)
+        finishOpen(connection, paths, session: session, remember: true, standing: false)
       }
     }
 
@@ -248,7 +260,7 @@ extension ScriptHost {
   /// path is looked at, so what it says never depends on a file.
   private func finishOpen(
     _ connection: ScriptConnection, _ paths: [String], session: OpenSessionGrant?, remember: Bool,
-    approval: ScriptOpenApproval
+    standing: Bool
   ) {
     guard !connection.isClosed else { return }
 
@@ -269,11 +281,29 @@ extension ScriptHost {
     }
 
     let caller = session == nil ? nil : self.caller(for: connection)
+    let approval: ScriptOpenApproval
+
+    if standing {
+      guard let caller else {
+        return refuseController(connection, "The terminal session this command ran in has ended.")
+      }
+
+      approval = .standingAllowance(budgetSource(for: connection, caller: caller))
+    } else {
+      approval = .namedRequest
+    }
+
+    do {
+      try fileOpener.open(paths, from: caller, approval: approval)
+    } catch {
+      connection.send(.openRateLimited(OpenApprovalText.rateLimited(error.text)))
+      connection.closeAfterSending()
+
+      return
+    }
 
     connection.send(.openDone)
     connection.closeAfterSending()
-
-    fileOpener.open(paths, from: caller, approval: approval)
   }
 
   /// Ends the open grants of sessions that closed.

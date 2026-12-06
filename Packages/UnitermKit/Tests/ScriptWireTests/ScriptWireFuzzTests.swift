@@ -76,6 +76,7 @@ final class ScriptWireFuzzTests: XCTestCase {
         ScriptAppMessage.fileRunAdmitted.frame(),
         ScriptAppMessage.undeclaredAdmitted.frame(),
         ScriptAppMessage.openDone.frame(),
+        ScriptAppMessage.openRateLimited("synthetic rate limit").frame(),
         ScriptAppMessage.questionOnlyAdmitted.frame(),
         ScriptAppMessage.reply(id: 6, result: .failure(.ended, "synthetic end")).frame(),
       ]

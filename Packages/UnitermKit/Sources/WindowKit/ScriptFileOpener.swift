@@ -22,14 +22,18 @@ public final class ScriptFileOpener: ScriptFileOpening {
   /// the focused pane of the most recently key window, which the coordinator falls back to.
   public func open(
     _ paths: [String], from caller: ScriptCaller?, approval: ScriptOpenApproval
-  ) {
+  ) throws(ScriptCallError) {
     let urls = paths.map { URL(fileURLWithPath: $0, isDirectory: false) }
 
-    let admitted: ProgramOpenApproval =
-      switch approval {
-      case .namedRequest: .namedRequest
-      case .standingAllowance: .standingGrant
-      }
+    let admitted: ProgramOpenApproval
+
+    switch approval {
+    case .namedRequest:
+      admitted = .namedRequest
+
+    case .standingAllowance(let budget):
+      admitted = .standingGrant(try windows.payTurn(.opening, for: budget))
+    }
 
     coordinator.receiveProgramOpen(urls, approval: admitted) { [weak windows] in
       guard let caller, let window = caller.window, let pane = caller.pane,

@@ -465,7 +465,8 @@ extension MainWindowController {
     let channel = ExecDriverChannel(
       launch: launch, command: packageRun.flatMap { $0.command },
       transportEnded: { packageRun?.release() }, environment: environment, applet: applet,
-      paneIdentity: placeIdentities.pane(pane, in: scriptWindowID), places: places,
+      paneIdentity: placeIdentities.pane(pane, in: scriptWindowID),
+      budget: driverBudget(owner: owner, pane: pane), places: places,
       dispatcher: dispatcher,
       authority: {
         drives() ? nil : AppletCommandError(.refused, "the driver no longer drives this pane")
@@ -520,6 +521,8 @@ extension MainWindowController {
       },
       currentReads: { [weak attachment] in Self.driverReads(of: attachment) },
       onEnd: { [weak self, weak attachment] end in
+        self?.windowSet?.programBudgets.end(source: Self.driverBudgetKey(of: owner))
+
         guard let self, let attachment else { return }
 
         driverEnded(end, attachment: attachment, run: run, pane: pane)
@@ -574,6 +577,7 @@ extension MainWindowController {
     guard let owner = attachment.owner else { return }
 
     attachment.owner = nil
+    windowSet?.programBudgets.end(source: Self.driverBudgetKey(of: owner))
     ownerEnded(owner)
   }
 
@@ -754,6 +758,7 @@ extension MainWindowController {
 
       let generation = control(of: member).generation
       let grant = AppletCaller(grant: owner.description)
+      let budget = driverBudget(owner: owner, pane: pane)
 
       let submit: @MainActor (_ once: Set<ControllerPermission>) -> Void = {
         [weak self, weak applet] once in
@@ -787,7 +792,8 @@ extension MainWindowController {
               return CommandCaller(
                 identity: grant,
                 permissions: WindowScripting.appletPermissions(held.union(once)),
-                standing: WindowScripting.appletPermissions(held), kind: .driver)
+                standing: WindowScripting.appletPermissions(held), kind: .driver,
+                budget: budget)
             },
             tab: named,
             reply: { [weak self] result in
@@ -857,7 +863,7 @@ extension MainWindowController {
 
       do {
         let panes = try await requestLayout(
-          parsed, anchor: pane, owner: owner,
+          parsed, anchor: pane, owner: owner, budget: driverBudget(owner: owner, pane: pane),
           authorize: { [self] in
             if let refusal = beyond() ?? sourceRefusal(pane, doing: "lay out other panes") {
               throw refusal
@@ -1130,6 +1136,19 @@ extension MainWindowController {
     isMember(pane, ofGroupOwnedBy: owner)
   }
 
+  /// The key a driver run spends its budgets under. A run's owner ID is new for each Run and
+  /// Restart, so its budgets never carry over, and they end with the run.
+  static func driverBudgetKey(of owner: GroupOwner) -> String { "driver-run:\(owner.id)" }
+
+  /// The budget a driver's commands spend, on its own pane and on any other pane it commands.
+  func driverBudget(owner: GroupOwner, pane: NodeID) -> ProgramBudgetSource {
+    let program = execAttachments[pane]?.program ?? "driver"
+
+    return ProgramBudgetSource(
+      key: Self.driverBudgetKey(of: owner), name: "Driver \(program)", window: scriptWindowID,
+      pane: pane.rawValue)
+  }
+
   private static func driverFailure(_ error: any Error) -> AppletCommandError {
     guard let error = error as? ScriptCallError else {
       return AppletCommandError(.failed, "\(error)")
@@ -1141,6 +1160,7 @@ extension MainWindowController {
     case .unsupported: return AppletCommandError(.unsupportedApplet, error.text)
     case .refused: return AppletCommandError(.refused, error.text)
     case .busy: return AppletCommandError(.busy, error.text)
+    case .rateLimited: return AppletCommandError(.rateLimited, error.text)
     case .failed, .replyLost, .ended: return AppletCommandError(.failed, error.text)
     }
   }

@@ -68,7 +68,12 @@ final class BrowserRemoteTests: XCTestCase {
         appletType: BrowserApplet.descriptionTypeID, schemaVersion: AppletSchemaVersion(0, 0),
         name: name, arguments: .object(arguments)),
       to: harness.applet, authority: { nil },
-      caller: { CommandCaller(identity: identity, permissions: powers) },
+      caller: {
+        CommandCaller(
+          identity: identity, permissions: powers,
+          budget: ProgramBudgetSource(
+            key: "test-\(identity.grant)", name: "test controller", window: nil, pane: nil))
+      },
       tab: tab.flatMap(AppletTabID.init(reply:)), reply: { result = $0 })
 
     let bodies = turns
@@ -225,7 +230,19 @@ final class BrowserRemoteTests: XCTestCase {
 
     var last = ""
 
-    for _ in 0..<BrowserApplet.controllerTabLimit { last = try open(harness, "/a").reference }
+    // Sixteen opens spend more Opening turns than a burst holds, so the clock refills one before
+    // each. The count is the subject here, not the budget.
+    var now: TimeInterval = 1_000
+
+    harness.host.recording.budgets.clock = { now }
+
+    for _ in 0..<BrowserApplet.controllerTabLimit {
+      now += 10
+
+      last = try open(harness, "/a").reference
+    }
+
+    now += 10
 
     let count = harness.applet.tabCount
     let served = harness.server.requests.count
@@ -241,6 +258,8 @@ final class BrowserRemoteTests: XCTestCase {
     let closing = try XCTUnwrap(harness.applet.tabs.firstIndex { $0.id.replyText == last })
 
     _ = await harness.applet.closeTab(at: closing)
+
+    now += 10
 
     XCTAssertNil(code(send(harness, "open", ["url": url(harness, "/d")])))
   }

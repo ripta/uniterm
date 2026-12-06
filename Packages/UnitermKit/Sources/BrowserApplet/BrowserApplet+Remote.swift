@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import BrowserInspector
 import BrowserModel
+import StatusKit
 
 /// The browser's side of the applet command hook. Shared dispatch has already checked the
 /// caller's authority and its browser permission, the schema version, and every argument by the
@@ -33,7 +34,7 @@ extension BrowserApplet: AppletCommandHandling {
       let owned = try ownedTab(of: command)
       let text = try typedText(command.arguments["url"])
 
-      guard commit(address: text, in: owned, caller: .program) else {
+      guard try navigate(to: text, in: owned, for: command) else {
         throw AppletCommandError(.failed, "the address loaded nothing")
       }
 
@@ -57,7 +58,7 @@ extension BrowserApplet: AppletCommandHandling {
     case "select":
       let owned = try ownedTab(of: command)
 
-      if let index = tabs.firstIndex(where: { $0 === owned }) { selectTab(at: index) }
+      try select(owned, for: command)
 
       return .immediate(.object([:]))
 
@@ -320,22 +321,89 @@ extension BrowserApplet: AppletCommandHandling {
           + "after one closes")
     }
 
-    guard let id = openTab(startingIn: nil), let opened = tabs.first(where: { $0.id == id }) else {
+    var made: (id: AppletTabID, start: UInt64)?
+
+    // The tab, its focus moves, and its load are one opening. A tab's own keyboard moves spend no
+    // keyboard turn, since the command takes one kind.
+    let opened = try host?.applet(self, take: .opening, for: command.budget) {
+      guard let id = openTab(startingIn: nil), let opened = tabs.first(where: { $0.id == id })
+      else { return false }
+
+      tabOwners[id] = caller
+
+      // The buffer starts here, so a reader that starts from this cursor sees the load below.
+      let start = eventHub.log(for: id)?.newest ?? 0
+
+      refresh()
+
+      // The text passed every check in `typedText`, so a false answer is not expected. The caller
+      // still gets the reference, since it owns the tab that now exists.
+      commit(address: text, in: opened, caller: .program)
+
+      made = (id, start)
+
+      return true
+    }
+
+    guard opened == true, let made else {
       throw AppletCommandError(.notFound, "the pane is closed")
     }
 
-    tabOwners[id] = caller
+    return .object(["tab": .string(made.id.replyText), "cursor": .number(Double(made.start))])
+  }
 
-    // The buffer starts here, so a reader that starts from this cursor sees the load below.
-    let start = eventHub.log(for: id)?.newest ?? 0
+  /// Loads an address in a tab. A load into the tab on screen takes the keyboard when the page did
+  /// not hold it, so that load goes through the gate under the keyboard kind. A load that moves
+  /// nothing, such as one into a tab off screen, an address for another app, or a page that
+  /// already holds the keyboard, spends nothing and is never refused.
+  private func navigate(
+    to text: String, in owned: BrowserTab, for command: ValidatedAppletCommand
+  ) throws(AppletCommandError) -> Bool {
+    let view = owned.webView
 
-    refresh()
+    guard owned === tab, let window = view.window, !holdsKeyboard(view, in: window),
+      loadsAnAddress(text)
+    else { return commit(address: text, in: owned, caller: .program) }
 
-    // The text passed every check in `typedText`, so a false answer is not expected. The caller
-    // still gets the reference, since it owns the tab that now exists.
-    commit(address: text, in: opened, caller: .program)
+    var loaded = false
 
-    return .object(["tab": .string(id.replyText), "cursor": .number(Double(start))])
+    let moved = try host?.applet(self, take: .keyboard, for: command.budget) {
+      loaded = commit(address: text, in: owned, caller: .program)
+
+      return loaded && holdsKeyboard(view, in: window)
+    }
+
+    if moved == nil {
+      throw AppletCommandError(.failed, "uniterm is closing this window")
+    }
+
+    return loaded
+  }
+
+  /// True when typed text starts a load, which ends with the keyboard in the page.
+  private func loadsAnAddress(_ text: String) -> Bool {
+    switch AddressPolicy.resolve(text) {
+    case .load, .search: return true
+    case .empty, .handoff, .refused: return false
+    }
+  }
+
+  /// Shows a tab, as a click on it does. Showing the tab that is already shown moves nothing, so it
+  /// spends nothing. Any other change of selection takes a selection turn.
+  private func select(_ owned: BrowserTab, for command: ValidatedAppletCommand)
+    throws(AppletCommandError)
+  {
+    guard let index = tabs.firstIndex(where: { $0 === owned }) else { return }
+
+    guard index != selectedIndex else { return selectTab(at: index) }
+
+    let moved = try host?.applet(self, take: .selection, for: command.budget) {
+      selectTab(at: index)
+
+      return selectedIndex == index
+    }
+
+    guard moved == true else { throw AppletCommandError(.failed, "the tab could not be selected") }
   }
 
   // MARK: Checks
@@ -481,14 +549,14 @@ extension BrowserApplet: AppletCommandHandling {
           "Opens a tab as the New Tab command does, selects it, and loads the address as if it were typed into the address bar. Names the pane, since it makes a tab. Answers with the tab's identity.",
         arguments: urlArguments,
         example: .object(["url": .string("https://example.com/")]),
-        requires: .browserNavigation, actsOnPane: true),
+        requires: .browserNavigation, actsOnPane: true, takes: .opening),
       AppletMessageSchema(
         name: "navigate",
         summary:
           "Loads an address in a tab this controller opened, as if it were typed into the address bar. Text that is not an address searches, and an address for another app asks first.",
         arguments: urlArguments,
         example: .object(["url": .string("https://example.com/next")]),
-        requires: .browserNavigation),
+        requires: .browserNavigation, takes: .keyboard),
       AppletMessageSchema(
         name: "reload",
         summary:
@@ -508,7 +576,7 @@ extension BrowserApplet: AppletCommandHandling {
         name: "select",
         summary:
           "Shows a tab this controller opened, as a click on its tab does.",
-        requires: .browserNavigation),
+        requires: .browserNavigation, takes: .selection),
       AppletMessageSchema(
         name: "read",
         summary:
@@ -681,7 +749,7 @@ extension BrowserApplet: AppletCommandHandling {
             .integer(minimum: 1, maximum: TrustedInput.maximumClicks), required: false),
         ]),
         example: .object(["x": .number(120), "y": .number(80)]), requires: .browserInput,
-        capability: "browser/pointer-input"),
+        capability: "browser/pointer-input", takes: .keyboard),
       AppletMessageSchema(
         name: "scroll",
         summary:
@@ -697,7 +765,7 @@ extension BrowserApplet: AppletCommandHandling {
             required: false),
         ]),
         example: .object(["x": .number(120), "y": .number(80), "delta-y": .number(400)]),
-        requires: .browserInput, capability: "browser/pointer-input"),
+        requires: .browserInput, capability: "browser/pointer-input", takes: .keyboard),
       AppletMessageSchema(
         name: "press-key",
         summary:
@@ -708,7 +776,7 @@ extension BrowserApplet: AppletCommandHandling {
             .array(of: .choice(TrustedInput.modifierNames), maxCount: 4), required: false),
         ]),
         example: .object(["key": .string("enter")]), requires: .browserInput,
-        capability: "browser/key-input"),
+        capability: "browser/key-input", takes: .keyboard),
       AppletMessageSchema(
         name: "type-text",
         summary:
@@ -717,7 +785,7 @@ extension BrowserApplet: AppletCommandHandling {
           "text": .init(.string(maxBytes: TrustedInput.maximumText * 16))
         ]),
         example: .object(["text": .string("hello")]), requires: .browserInput,
-        capability: "browser/key-input"),
+        capability: "browser/key-input", takes: .keyboard),
       AppletMessageSchema(
         name: "watch-resource-loads",
         summary:

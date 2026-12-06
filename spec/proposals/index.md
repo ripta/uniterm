@@ -67,7 +67,7 @@
 | [UTERM-063](UTERM-063-outside-wires-stay-at-version-0.md) | Every external version stays at 0 until uniterm's maintainers declare it stable | implemented |
 | [UTERM-064](UTERM-064-programs-name-what-they-act-on.md) | Every program command names its target, and opens answer with the identity of what they made | implemented |
 | [UTERM-065](UTERM-065-exec-drivers-read-paths-in-a-scope.md) | An exec driver asks for a read scope, approved for its run, and names paths in it | implemented |
-| [UTERM-066](UTERM-066-verified-identity-for-exec-drivers.md) | An exec driver can be a verified package, and keep remembered approvals for its powers | accepted |
+| [UTERM-066](UTERM-066-verified-identity-for-exec-drivers.md) | An exec driver can be a verified package, and keep remembered approvals for its powers | implemented |
 | [UTERM-067](UTERM-067-stores-keep-what-they-cannot-read.md) | Every store keeps entries it cannot read, starting with the controller trust stores | implemented |
 | [UTERM-068](UTERM-068-browser-content-blocking.md) | Native browser ad blocking with custom rules, a starter list, and subscriptions | accepted |
 | [UTERM-069](UTERM-069-external-programs-run-as-controllers.md) | A program uniterm cannot trace to a tab runs as a controller with an external source, replacing Grant Access | implemented |
@@ -76,7 +76,7 @@
 | [UTERM-072](UTERM-072-the-hsts-store-keeps-entries-it-cannot-read.md) | The browser's HSTS file keeps the entries it cannot read, and one bad entry no longer empties the list | draft |
 | [UTERM-073](UTERM-073-open-with-shows-the-choices-it-cannot-read.md) | The Open With chooser shows a saved choice it cannot read, and offers to clear it | draft |
 | [UTERM-074](UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md) | The terminal engine passes each child its environment and leaves the app's own alone | draft |
-| [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | accepted |
+| [UTERM-075](UTERM-075-bound-how-often-a-controller-takes-your-keyboard-or-screen.md) | Bound how often a controller takes the user's keyboard or screen, with a refilling budget per kind of command | implemented |
 | [UTERM-076](UTERM-076-a-controllers-menu-bar-icon-and-menu.md) | A controller's icon in the macOS menu bar, with a menu whose rows invoke its commands | accepted |
 
 ## Dependency Graph

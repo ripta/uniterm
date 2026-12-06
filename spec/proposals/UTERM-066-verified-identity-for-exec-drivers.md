@@ -1,8 +1,8 @@
 # UTERM-066: Verified Identity for Exec Drivers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-26
+**Updated:** 2026-12-05
 
 ## Dependencies
 
@@ -48,8 +48,9 @@
   and its startup files, per "Trust covers what uniterm verified, and says so".
 - ADR-14 P15, no carve-out: a remembered driver approval is a standing grant, as a controller's remembered approval
   is. It holds the browser commands that claim the user's attention, such as input and tab opens, with no bound
-  across calls. UTERM-019 and UTERM-039 record the same gap for controllers. UTERM-075 closes it, and its per-run
-  budget for a driver's commands closes it for drivers too. The other remembered powers carry their own bounds.
+  across calls. UTERM-019 and UTERM-039 record the same gap for controllers. UTERM-075 closes it. Its budget for a
+  driver's commands, kept per run and built in its M2, closes it for drivers too. The other remembered powers carry
+  their own bounds.
   Capture is bounded by its targets, the run, and its caps. Read is bounded by its folders. The clipboard and commands
   name their targets. Amended 2026-12-05; see Decision Log.
 
@@ -851,6 +852,9 @@ None.
   attention, and UTERM-075 closes both. A remembered driver approval is the same kind of standing grant over the same
   commands. UTERM-055 and UTERM-065 give capture and read bounds of their own, so they need no entry. UTERM-075 bounds
   a driver's commands per run, so it closes this entry once built. (run best guess)
+- 2026-12-05: The ADR-14 P15 entry said UTERM-075 would close it once built. UTERM-075 M2 is built: a driver's
+  commands, on its own pane and on every other pane it commands, spend one budget per kind, keyed by the run, and the
+  budget ends with the run. The entry now says so. It stays as the record that the gap existed. (run best guess)
 
 ## References
 

@@ -6,6 +6,7 @@ import Preferences
 import ProcessInspection
 import ScriptHost
 import ScriptWire
+import StatusKit
 import XCTest
 
 @testable import WindowKit
@@ -536,6 +537,42 @@ final class ExternalSourceWindowTests: XCTestCase {
     XCTAssertEqual(WindowScripting.connection(of: AppletCaller(grant: "connection 12")), 12)
     XCTAssertNil(WindowScripting.connection(of: AppletCaller(grant: "driver 12")))
     XCTAssertNil(WindowScripting.connection(of: AppletCaller(grant: "connection x")))
+  }
+
+  // MARK: Opening budget
+
+  private let opener = ProgramBudgetSource(
+    key: "connection:5", name: "outside program", window: nil, pane: nil)
+
+  /// Catches a program's new window that takes a turn for the window and another for its pane, or
+  /// none at all. The first pane of an external program opens a window and spends one Opening turn,
+  /// which five more spends and a refusal prove.
+  func testAProgramsNewWindowSpendsOneOpeningTurn() async throws {
+    _ = try await scripting.openPane(
+      kind: "terminal", beside: .ownWindow, axis: nil, directory: nil, access: .remoteControlled,
+      caller: caller(), budget: opener, stillAllowed: {}, windowOpened: { _ in })
+
+    XCTAssertEqual(windows.controllers.count, 1)
+
+    for _ in 0..<5 { windows.programBudgets.spend(.opening, for: opener.key) }
+
+    XCTAssertFalse(windows.programBudgets.canSpend(.opening, for: opener.key))
+    XCTAssertTrue(windows.programBudgets.canSpend(.questions, for: opener.key))
+  }
+
+  /// Catches a window that opens for a program with no Opening turn. The call is refused as
+  /// `rate-limited`, no window opens, and no applet is left behind.
+  func testANewWindowPastTheOpeningBudgetOpensNothing() async throws {
+    for _ in 0..<6 { windows.programBudgets.spend(.opening, for: opener.key) }
+
+    await expect(.rateLimited, ProgramBudgetKind.opening.refusalText) {
+      try await self.scripting.openPane(
+        kind: "terminal", beside: .ownWindow, axis: nil, directory: nil,
+        access: .remoteControlled, caller: self.caller(), budget: self.opener,
+        stillAllowed: {}, windowOpened: { _ in })
+    }
+
+    XCTAssertEqual(windows.controllers.count, 0)
   }
 }
 

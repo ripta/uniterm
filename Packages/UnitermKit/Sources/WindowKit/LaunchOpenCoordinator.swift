@@ -35,8 +35,9 @@ public enum ProgramOpenApproval: Sendable, Equatable {
   case namedRequest
 
   /// A standing grant let the open through with no question, so the user never saw these paths or
-  /// their count.
-  case standingGrant
+  /// their count. The open already spent an opening turn, and the paid turn is its proof. The drain
+  /// brings the window forward without checking or spending again.
+  case standingGrant(PaidTurn)
 }
 
 /// Takes the files that Launch Services hands the app, decides whether the sender may open them,
@@ -178,7 +179,12 @@ public final class LaunchOpenCoordinator {
     let key = sender.map { SenderKey(pid: $0.pid, pidVersion: $0.pidVersion) }
 
     if !onceOnly, let key, grants.contains(key) {
-      return receiveProgramOpen(urls, approval: .standingGrant) { nil }
+      let source = ProgramBudgetSource(
+        key: Self.budgetKey(of: key), name: name, window: nil, pane: nil, style: .sendingApp)
+
+      guard let paid = try? windows.payTurn(.opening, for: source) else { return }
+
+      return receiveProgramOpen(urls, approval: .standingGrant(paid)) { nil }
     }
 
     let requester: PermissionRequests.Requester
@@ -247,9 +253,16 @@ public final class LaunchOpenCoordinator {
     }
   }
 
+  /// A sender's budget key. The process ID and its version never recur, so the budget ends with
+  /// the sender.
+  private static func budgetKey(of sender: SenderKey) -> String {
+    "launch-sender:\(sender.pid):\(sender.pidVersion)"
+  }
+
   private func senderEnded(_ key: SenderKey) {
     grants.remove(key)
     watches.removeValue(forKey: key)?()
+    windows.programBudgets.end(source: Self.budgetKey(of: key))
 
     windows.permissionRequests.end(.launchSender(pid: key.pid, pidVersion: key.pidVersion))
   }

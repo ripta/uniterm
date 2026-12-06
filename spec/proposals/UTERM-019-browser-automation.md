@@ -56,6 +56,7 @@
   it is, and the user's Revoke and the run's end stop a loop, but P15 says a standing grant is not a bound. No bound
   across calls is built, and none is chosen here, since the shape of one is the user's decision. See
   `spec/bugs/20261129-controller-commands-have-no-bound-across-calls.md`. The deviation does not block this proposal.
+  Superseded in part by UTERM-075; see Decision Log.
 
 ## Summary
 
@@ -2072,6 +2073,13 @@ Amended 2026-11-27; see Decision Log.
   the kind, which runs script with the page's user activation and needs browser script as well. The kind's review and
   policy text grew by that sentence, so an approval stored at edition 1 asks again. The kind's other meaning is
   unchanged.
+
+- 2026-12-05: The ADR-14 P15 deviation is superseded in part by UTERM-075, which builds the bound across calls. A
+  program's commands that move the keyboard, change the selection, open a tab, a pane, a layout, or a window, or ask,
+  now spend a budget of turns kept for the program's source. The browser's `click`, `scroll`, `press-key`, and
+  `type-text` spend the keyboard kind. `navigate` spends it too, when the load takes the keyboard. `select` spends the
+  selection kind, and `open` spends the opening kind. A command past its budget is refused as `rate-limited`. The
+  deviation text stays as the record of what shipped.
 
 ## References
 

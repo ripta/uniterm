@@ -30,7 +30,8 @@
 - UTERM-004 — "telling the nearest browser pane to open a page" becomes one case of this walk, under browser
   navigation. "Nearest" takes this proposal's tie rule in place of reading order, and shares the walk's metric code.
 - UTERM-062 — "Every user open adds a tab" covers a routed open that lands on a pane. This proposal's routed opens
-  follow its rate bound on tab opens.
+  that a program makes spend UTERM-075's opening kind, which replaced UTERM-062's rate bound. Amended 2026-12-05; see
+  Decision Log.
 
 ## Summary
 
@@ -555,8 +556,9 @@ Starts after UTERM-062 M5, so every viewer takes an open as a tab.
 - A file from Finder, the Dock, or Cmd-O opens in the nearest pane that opens its type, which adds a tab and selects it
 - A routed open into a map viewer with unsaved edits adds a tab, asks nothing, and leaves the edited tab as it was
 - Reopen Closed Tab or Pane brings back a tab a routed open added, as it brings back any closed tab
-- Routed opens that add a tab follow UTERM-062's rate bound, keyed on the source pane for `uniterm open` and on the
-  sending app for a Launch Services sender
+- Routed opens that a program makes and that add a tab spend UTERM-075's opening kind, keyed on the terminal session
+  for `uniterm open` and on the sending app for a Launch Services sender. The user's own opens spend nothing. Amended
+  2026-12-05; see Decision Log.
 - A folder routed to the terminal opens in a new terminal pane beside the origin, and no existing terminal pane is
   ever a candidate
 - A catalog test checks that a file target is matched in place only in applets that take a file as a tab, and a URL
@@ -627,8 +629,8 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
   with an error naming the power. When M5 lands before the browser declares file types, the check uses a test applet
   that declares a type and never takes a file in place
 - A URL a script opens lands as the user's open does, selected and taking focus, per UTERM-037
-- A script's file open into an existing viewer adds a tab under UTERM-062's rate bound, keyed on the run, and an open
-  past it is refused as busy
+- A script's file open into an existing viewer adds a tab and spends UTERM-075's opening kind, keyed by the run's source,
+  and an open past it is refused as `rate-limited`. Amended 2026-12-05; see Decision Log.
 - The open request travels in a message under UTERM-004's admission. ScriptWire is at 0 under UTERM-063, so the message
   lands in place, and a request a build cannot read is refused by name before any effect. Amended 2026-11-27; see
   Decision Log.
@@ -787,6 +789,12 @@ and the path-reading power, and after UTERM-062 M5, so a script's file open adds
 - 2026-11-28: Amended M1's check "the scripts' nearest-pane rule calls them". UTERM-064 removed the `{:nearest kind}`
   target, so no script call picks a place when it arrives. The find query's nearest ordering calls the shared function
   in its place, from the caller's source pane, among the panes the caller may address. (autonomous)
+- 2026-12-05: Amended for UTERM-075, whose decision "The opening budget replaces UTERM-062's rate bound on tab opens"
+  the user made on 2026-11-29. M3's check said routed opens that add a tab follow UTERM-062's rate bound, keyed on the
+  source pane for `uniterm open`. It now says a program's routed opens spend the opening kind, keyed on the terminal
+  session, and the user's own opens spend nothing. M5's check said a script's file open into a viewer is refused as busy
+  past UTERM-062's bound. It now spends the opening kind keyed by source and is refused as `rate-limited`. The Impacts
+  entry for UTERM-062 follows. M3 and M5 are not started. (user decision, UTERM-075)
 
 ## References
 

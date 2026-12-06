@@ -48,6 +48,25 @@ final class ScriptCallTableTests: XCTestCase {
     XCTAssertEqual(ScriptCallKind.allCases.count, expected.count)
   }
 
+  /// Catches a call that opens or asks and is filed as taking nothing, or a command-carrying call
+  /// that is not routed through the applet's schema. Each call says what it takes, from the table.
+  /// Only `send-command` leaves the answer to the applet's schema. The opening and asking calls
+  /// are the ones the budget's later kinds take, so this list is what they must gate.
+  func testEveryCallSaysWhatItTakesFromTheUser() {
+    func names(_ takes: ScriptCallTakes) -> [String] {
+      ScriptCallKind.allCases.filter { $0.takes == takes }.map(\.janetName).sorted()
+    }
+
+    XCTAssertEqual(names(.byCommand), ["send-command"])
+    XCTAssertEqual(
+      names(.opening), ["open-pane", "open-tab", "open-window", "place-window", "request-layout"])
+    XCTAssertEqual(names(.selection), ["unzoom-pane", "zoom-pane"])
+    XCTAssertEqual(names(.asking), ["open-form"])
+    XCTAssertEqual(
+      names(.nothing).count + 1 + 5 + 2 + 1, ScriptCallKind.allCases.count,
+      "every call is in exactly one group")
+  }
+
   /// Catches a name that finds the wrong call, or one that finds a call it should not.
   func testANameFindsItsCallAndAnUnknownNameFindsNone() {
     for kind in ScriptCallKind.allCases {

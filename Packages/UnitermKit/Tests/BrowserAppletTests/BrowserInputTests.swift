@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import BrowserTestSupport
+import StatusKit
 import WebKit
 import XCTest
 
@@ -341,6 +342,239 @@ final class BrowserInputTests: XCTestCase {
     let rows = try await log(owned)
 
     XCTAssertEqual(rows.count, 0, "no event reached the page: \(types(rows))")
+  }
+
+  // MARK: Budget
+
+  private static let program = ProgramBudgetSource(
+    key: "session:1:2:3", name: "Terminal session in Pane 1", window: 1, pane: 1)
+
+  /// A harness whose host refills its budgets from a clock the test advances, with a driver that
+  /// spends the program's budget and a view that takes the keyboard away from the tab.
+  private func budgeted(_ harness: BrowserHarness) -> (driver: ControllerDriver, clock: Clock) {
+    let clock = Clock()
+
+    harness.host.recording.budgets.clock = { clock.now }
+
+    let driver = controller(harness)
+
+    driver.budget = Self.program
+
+    return (driver, clock)
+  }
+
+  private final class Clock {
+    var now: TimeInterval = 1_000
+  }
+
+  private func takeKeyboardAway(_ harness: BrowserHarness) throws {
+    let elsewhere = Elsewhere(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+
+    harness.applet.content.addSubview(elsewhere)
+
+    XCTAssertTrue(try XCTUnwrap(harness.window).makeFirstResponder(elsewhere))
+  }
+
+  /// Catches input that takes the keyboard back without limit, which is the loop this budget stops.
+  /// Six moves of the keyboard go through. The seventh is refused at once as `rate-limited`, the
+  /// keyboard stays where it was, and the page sees no seventh key. A turn comes back after 10
+  /// seconds, tested with a clock and no timer.
+  func testAKeyboardMovePastTheBudgetIsRefusedAndNothingMoves() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, clock) = budgeted(harness)
+    let (tab, owned) = try await opened(driver, "/input", titled: "Input")
+
+    for _ in 0..<6 {
+      try takeKeyboardAway(harness)
+
+      _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: tab))
+
+      XCTAssertTrue(harness.window?.firstResponder === owned.webView)
+    }
+
+    try takeKeyboardAway(harness)
+
+    let held = try XCTUnwrap(harness.window).firstResponder
+
+    for _ in 0..<3 {
+      let error = try XCTUnwrap(refusal(driver.send("press-key", ["key": .string("q")], on: tab)))
+
+      XCTAssertEqual(error.code, .rateLimited)
+      XCTAssertEqual(error.message, ProgramBudgetKind.keyboard.refusalText)
+      XCTAssertTrue(harness.window?.firstResponder === held, "the keyboard did not move")
+    }
+
+    await harness.eventuallyAsync("the six keys reach the page") {
+      let rows = (try? await self.log(owned)) ?? []
+
+      return rows.filter { $0[0] as? String == "keydown" }.count == 6
+    }
+
+    let rows = try await log(owned)
+
+    XCTAssertEqual(rows.filter { $0[0] as? String == "keydown" }.count, 6, "\(types(rows))")
+    XCTAssertEqual(
+      harness.host.recording.refusedSources, [Self.program], "one line for the whole stretch")
+
+    clock.now += 10
+
+    _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: tab))
+
+    XCTAssertTrue(harness.window?.firstResponder === owned.webView)
+  }
+
+  /// Catches a click, a scroll, and typed text that skip the gate. Each takes the keyboard from
+  /// another view, so each spends from the same Keyboard budget, and a program that rotates them
+  /// gets 6 moves in all.
+  func testEveryInputCommandSpendsTheSameKeyboardBudget() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, _) = budgeted(harness)
+    let (tab, _) = try await opened(driver, "/input", titled: "Input")
+
+    let commands: [(String, [String: JSONValue])] = [
+      ("click", ["x": .number(40), "y": .number(50)]),
+      ("scroll", ["x": .number(40), "y": .number(50), "delta-y": .number(10)]),
+      ("press-key", ["key": .string("a")]), ("type-text", ["text": .string("a")]),
+    ]
+
+    for index in 0..<6 {
+      let (name, arguments) = commands[index % commands.count]
+
+      try takeKeyboardAway(harness)
+
+      XCTAssertNil(refusal(driver.send(name, arguments, on: tab)), "\(name) \(index)")
+    }
+
+    for (name, arguments) in commands {
+      try takeKeyboardAway(harness)
+
+      XCTAssertEqual(refusal(driver.send(name, arguments, on: tab))?.code, .rateLimited, name)
+    }
+  }
+
+  /// Catches a budget that charges for input that takes nothing. A tab that already holds the
+  /// keyboard takes no turn, so a program out of turns still types into its own focused tab.
+  func testInputToATabThatHoldsTheKeyboardSpendsNothing() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, _) = budgeted(harness)
+    let (tab, owned) = try await opened(driver, "/input", titled: "Input")
+
+    for _ in 0..<6 {
+      try takeKeyboardAway(harness)
+      _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: tab))
+    }
+
+    XCTAssertTrue(harness.window?.firstResponder === owned.webView)
+
+    for _ in 0..<12 {
+      _ = try driver.fields(driver.send("type-text", ["text": .string("a")], on: tab))
+      _ = try driver.fields(click(driver, tab, x: 300, y: 50))
+    }
+
+    try takeKeyboardAway(harness)
+
+    XCTAssertEqual(
+      refusal(driver.send("press-key", ["key": .string("q")], on: tab))?.code, .rateLimited)
+  }
+
+  /// Catches a spend before the move. A bad argument, a tab that is not selected, a tab no window
+  /// shows, and a focus move AppKit refuses all fail before the keyboard moves, so none takes a
+  /// turn. The full burst of 6 is still there afterward.
+  func testACommandRefusedBeforeAnyEffectSpendsNothing() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, _) = budgeted(harness)
+    let (first, _) = try await opened(driver, "/input", titled: "Input")
+    let stubborn = Elsewhere(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
+
+    stubborn.resigns = false
+    harness.applet.content.addSubview(stubborn)
+
+    XCTAssertTrue(try XCTUnwrap(harness.window).makeFirstResponder(stubborn))
+
+    for _ in 0..<10 {
+      XCTAssertEqual(
+        refusal(driver.send("click", ["x": .number(9000), "y": .number(50)], on: first))?.code,
+        .badArgument)
+      XCTAssertEqual(
+        refusal(driver.send("press-key", ["key": .string("q")], on: first))?.code, .failed)
+    }
+
+    let (second, _) = try await opened(driver, "/other", titled: "OTHER")
+    let stranger = AppletCaller(grant: "connection 2")
+
+    stubborn.resigns = true
+    XCTAssertTrue(try XCTUnwrap(harness.window).makeFirstResponder(stubborn))
+
+    for _ in 0..<10 {
+      XCTAssertEqual(
+        refusal(driver.send("press-key", ["key": .string("q")], on: first))?.code, .failed)
+      XCTAssertEqual(
+        refusal(driver.send("press-key", ["key": .string("q")], on: second, as: stranger))?.code,
+        .notOwned)
+    }
+
+    for _ in 0..<6 {
+      try takeKeyboardAway(harness)
+      _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: second))
+    }
+  }
+
+  /// Catches a program caller that forgets its source and passes unbudgeted. A command with no
+  /// source fails as an internal error at the gate, the keyboard does not move, and the page sees
+  /// nothing.
+  func testACommandWithNoBudgetSourceFailsAndMovesNothing() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, _) = budgeted(harness)
+    let (tab, owned) = try await opened(driver, "/input", titled: "Input")
+
+    driver.budget = nil
+
+    try takeKeyboardAway(harness)
+
+    let held = try XCTUnwrap(harness.window).firstResponder
+    let error = try XCTUnwrap(refusal(driver.send("press-key", ["key": .string("q")], on: tab)))
+
+    XCTAssertEqual(error.code, .failed)
+    XCTAssertEqual(error.message, ProgramBudgetKind.noSourceText)
+    XCTAssertTrue(harness.window?.firstResponder === held)
+
+    let rows = try await log(owned)
+
+    XCTAssertEqual(rows.count, 0)
+  }
+
+  /// Catches a source that spends another's budget. A second program in another session has a
+  /// budget of its own, so the first running out never refuses it.
+  func testTwoSourcesSpendApart() async throws {
+    let harness = try await make()
+    defer { harness.stop() }
+
+    let (driver, _) = budgeted(harness)
+    let (tab, _) = try await opened(driver, "/input", titled: "Input")
+
+    for _ in 0..<6 {
+      try takeKeyboardAway(harness)
+      _ = try driver.fields(driver.send("press-key", ["key": .string("q")], on: tab))
+    }
+
+    try takeKeyboardAway(harness)
+
+    XCTAssertEqual(
+      refusal(driver.send("press-key", ["key": .string("q")], on: tab))?.code, .rateLimited)
+
+    driver.budget = ProgramBudgetSource(key: "session:9:9:9", name: "Other", window: 1, pane: 2)
+
+    XCTAssertNil(refusal(driver.send("press-key", ["key": .string("q")], on: tab)))
   }
 
   // MARK: Tabs

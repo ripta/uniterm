@@ -1,5 +1,6 @@
 import Foundation
 import SourceAccess
+import StatusKit
 
 /// A command that shared dispatch has checked against the applet's schema. Only the dispatcher
 /// makes one, so an applet that takes it knows the name is declared and every argument fits.
@@ -42,12 +43,17 @@ public struct ValidatedAppletCommand: Sendable, Equatable {
   /// the run's input folder. The argument itself reads as null.
   public let imageFolder: ImageFolderGrant?
 
+  /// Whose budget the command spends, or nil when it is not a program's.
+  public let budget: ProgramBudgetSource?
+
   init(
     name: String, arguments: [String: JSONValue], opened: [String: OpenedPath] = [:],
     access: ReadAccess = .none, caller: AppletCaller? = nil, tab: AppletTabID? = nil,
     permissions: Set<AppletCommandPermission> = [], standing: Set<AppletCommandPermission>? = nil,
-    callerKind: AppletCallerKind = .script, imageFolder: ImageFolderGrant? = nil
+    callerKind: AppletCallerKind = .script, imageFolder: ImageFolderGrant? = nil,
+    budget: ProgramBudgetSource? = nil
   ) {
+    self.budget = budget
     self.imageFolder = imageFolder
     self.callerKind = callerKind
     self.permissions = permissions

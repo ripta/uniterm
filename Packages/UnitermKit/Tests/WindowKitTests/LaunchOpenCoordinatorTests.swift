@@ -248,6 +248,22 @@ final class LaunchOpenCoordinatorTests: XCTestCase {
     XCTAssertEqual(fixture.holder.fallbackWindows, 0)
   }
 
+  /// Catches an open the user made counting against a budget. Twenty opens from Finder in a row
+  /// all open, and no source ever holds a budget.
+  func testTheUsersOwnOpensFromFinderAreNeverCounted() async throws {
+    let fixture = try makeFixture()
+
+    fixture.coordinator.launchFinished()
+
+    for index in 0..<20 {
+      fixture.coordinator.receive([try fixture.folder("p\(index)")], from: finder)
+      await fixture.settle()
+    }
+
+    XCTAssertEqual(fixture.windows.programBudgets.sourceCount, 0)
+    XCTAssertEqual(fixture.box.entries.count, 20)
+  }
+
   /// Catches a launch that ends with no window when every waiting open fails. The fallback opens
   /// one.
   func testAWindowOpensWhenTheReplayLeavesNone() async throws {

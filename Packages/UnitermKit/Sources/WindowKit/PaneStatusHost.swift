@@ -74,6 +74,17 @@ final class PaneStatusHost: AppletHost {
     return await window.applet(applet, askPermission: request)
   }
 
+  func applet(
+    _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,
+    move: () -> Bool
+  ) throws(AppletCommandError) -> Bool {
+    guard let set = window?.windowSet else {
+      throw AppletCommandError(.refused, "uniterm is closing this window")
+    }
+
+    return try set.takeTurn(kind, for: source, move: move)
+  }
+
   func issueCloseStamp() -> UInt64 {
     window?.issueCloseStamp() ?? 0
   }

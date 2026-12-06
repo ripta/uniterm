@@ -197,7 +197,7 @@ final class ScriptAskCommandTests: XCTestCase {
   func testEveryFailureKindMapsToADocumentedStatusOtherThanZeroAndOne() {
     let expected: [ScriptFailureKind: Int32] = [
       .failed: 69, .notFound: 4, .ended: 4, .unsupported: 70, .replyLost: 74,
-      .badArgument: 65, .refused: 77, .busy: 75,
+      .badArgument: 65, .refused: 77, .busy: 75, .rateLimited: 80,
     ]
 
     XCTAssertEqual(Set(expected.keys), Set(ScriptFailureKind.allCases), "a kind has no pinned code")
@@ -206,6 +206,21 @@ final class ScriptAskCommandTests: XCTestCase {
       XCTAssertEqual(ScriptAskOutput.status(for: kind), status, "\(kind)")
       XCTAssertFalse([0, 1].contains(status), "\(kind)")
     }
+  }
+
+  /// Catches a status that two outcomes share, which a script could not tell apart. `rate-limited`
+  /// has a status no other command outcome uses, and the table has no repeats.
+  func testNoTwoExitStatusesAreTheSame() {
+    typealias Exit = ScriptHelperMain.Exit
+
+    let all: [Int32] = [
+      Exit.ok, Exit.scriptFailed, Exit.cancelled, Exit.formEnded, Exit.usage, Exit.dataError,
+      Exit.noInput, Exit.unavailable, Exit.protocolMismatch, Exit.connectionLost, Exit.busy,
+      Exit.refused, Exit.notBundleCommand, Exit.memoryLimit, Exit.rateLimited, Exit.interrupted,
+    ]
+
+    XCTAssertEqual(Set(all).count, all.count, "\(all)")
+    XCTAssertEqual(Exit.rateLimited, 80)
   }
 
   /// Catches the command running from outside the bundle. The test process is not the bundle's

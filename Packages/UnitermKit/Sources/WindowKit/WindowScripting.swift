@@ -57,6 +57,10 @@ public final class WindowScripting: ScriptWindowAPI {
   var togglePresenterFullScreen: @MainActor (NSWindow, Bool) async throws -> Void =
     PresenterFullScreen.toggle
 
+  /// Whether a window is in full screen. A test replaces it, since a window that is not on a real
+  /// screen cannot enter full screen.
+  var isInFullScreen: @MainActor (NSWindow) -> Bool = { $0.styleMask.contains(.fullScreen) }
+
   /// The connections whose first pane is opening now. The open waits for a sheet to leave, and a
   /// second first open from the same program must not land in another window meanwhile.
   private var firstOpens: Set<UInt64> = []
@@ -90,7 +94,7 @@ public final class WindowScripting: ScriptWindowAPI {
   // MARK: Forms
 
   public func openForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) throws -> ScriptValue {
     let controller = try window(of: caller)
@@ -102,14 +106,35 @@ public final class WindowScripting: ScriptWindowAPI {
     // An external program may hold no pane of its own, when its only pane is a Questions pane.
     guard asker != nil || caller.isExternal else { throw Self.noPaneOpen }
 
-    let placed = try controller.openForm(
-      spec, requester: requester, asker: asker, resolved: resolved)
+    let placed = try pay(payment) {
+      () throws(ScriptCallError) -> (pane: NodeID, tab: AppletTabID) in
+      try controller.openForm(spec, requester: requester, asker: asker, resolved: resolved)
+    }
 
     return ids(controller, pane: placed.pane, tab: placed.tab)
   }
 
+  /// Runs the move that places a form. A form the user's last submission covers moves with no
+  /// turn. Any other form spends a question turn only once it is placed.
+  private func pay<Result>(
+    _ payment: FormPayment, _ move: () throws(ScriptCallError) -> Result
+  ) throws -> Result {
+    switch payment {
+    case .credit:
+      return try move()
+
+    case .turn(let source):
+      let placed = try windows.spend(
+        .questions, for: source, { () throws(ScriptCallError) -> Result? in try move() })
+
+      guard let placed else { throw ScriptCallError.failed("the form did not open") }
+
+      return placed
+    }
+  }
+
   public func openFirstForm(
-    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller,
+    _ spec: FormSpec, requester: FormRequester, caller: ScriptCaller, payment: FormPayment,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void,
     resolved: @escaping @MainActor (FormOutcome) -> Void
   ) async throws -> ScriptValue {
@@ -128,45 +153,47 @@ public final class WindowScripting: ScriptWindowAPI {
 
     try stillAllowed()
 
-    if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled {
-      do {
-        let placed = try anchor.controller.openForm(
-          spec, requester: requester, asker: nil, beside: anchor.pane, resolved: resolved)
+    return try pay(payment) { () throws(ScriptCallError) -> ScriptValue in
+      if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled {
+        do throws(ScriptCallError) {
+          let placed = try anchor.controller.openForm(
+            spec, requester: requester, asker: nil, beside: anchor.pane, resolved: resolved)
 
-        windowOpened(anchor.controller.scriptWindowID)
+          windowOpened(anchor.controller.scriptWindowID)
 
-        return ids(anchor.controller, pane: placed.pane, tab: placed.tab)
-      } catch {
-        // A refusal means no room beside the focused pane, so the form takes a window of its own.
-        guard error.kind == .refused else { throw error }
+          return ids(anchor.controller, pane: placed.pane, tab: placed.tab)
+        } catch {
+          // A refusal means no room beside the focused pane, so the form takes a window of its own.
+          guard error.kind == .refused else { throw error }
+        }
       }
+
+      let applet = QuestionsApplet()
+      let controller: MainWindowController
+
+      do {
+        controller = try windows.open(routing: applet, makeKey: appIsActive())
+      } catch {
+        applet.close()
+
+        throw ScriptCallError.refused("the window did not open: \(error.localizedDescription)")
+      }
+
+      let placed: (pane: NodeID, tab: AppletTabID)
+
+      do throws(ScriptCallError) {
+        placed = try controller.openForm(
+          spec, requester: requester, asker: nil, resolved: resolved)
+      } catch {
+        controller.window?.close()
+
+        throw error
+      }
+
+      windowOpened(controller.scriptWindowID)
+
+      return ids(controller, pane: placed.pane, tab: placed.tab)
     }
-
-    let applet = QuestionsApplet()
-    let controller: MainWindowController
-
-    do {
-      controller = try windows.open(routing: applet, makeKey: appIsActive())
-    } catch {
-      applet.close()
-
-      throw ScriptCallError.refused("the window did not open: \(error.localizedDescription)")
-    }
-
-    let placed: (pane: NodeID, tab: AppletTabID)
-
-    do {
-      placed = try controller.openForm(
-        spec, requester: requester, asker: nil, resolved: resolved)
-    } catch {
-      controller.window?.close()
-
-      throw error
-    }
-
-    windowOpened(controller.scriptWindowID)
-
-    return ids(controller, pane: placed.pane, tab: placed.tab)
   }
 
   public func discardForm(requester key: String, window: UInt64) {
@@ -255,7 +282,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
   public func openWindow(
     layout: String, caller: ScriptCaller,
-    powers: @escaping @MainActor () -> Set<ControllerPermission>,
+    powers: @escaping @MainActor () -> Set<ControllerPermission>, budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let source = try window(of: caller)
@@ -305,6 +332,8 @@ public final class WindowScripting: ScriptWindowAPI {
 
     guard let factory = windows.programPanes?.makeApplet else { throw Self.noWindowToOpenIn }
 
+    try windows.refuseIfSpent(.opening, for: budget)
+
     var applets: [NodeID: any Applet] = [:]
 
     do {
@@ -324,8 +353,13 @@ public final class WindowScripting: ScriptWindowAPI {
 
       let prepared = PreparedWindowPanes(
         tree: tree, applets: applets, requests: request.panes, owner: owner)
-      let controller = try windows.open(
-        presenter: prepared, on: primary, source: source.scriptWindowID)
+      let opened = try windows.spend(.opening, for: budget) {
+        try windows.open(presenter: prepared, on: primary, source: source.scriptWindowID)
+      }
+
+      guard let controller = opened else {
+        throw ScriptCallError.refused("the window did not open")
+      }
 
       var reply = settled.reply
       reply["window-id"] = .string(identities.window(controller.scriptWindowID))
@@ -342,7 +376,8 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   public func placeWindow(
-    caller: ScriptCaller, stillAllowed: @escaping @MainActor () throws -> Void
+    caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let source = try window(of: caller)
     let id = source.scriptWindowID
@@ -361,14 +396,28 @@ public final class WindowScripting: ScriptWindowAPI {
 
     try stillAllowed()
 
-    if window.styleMask.contains(.fullScreen) {
-      if window.screen?.frame == target, displays.outcome == .fullScreen {
-        return .record(displays.reply)
-      }
+    let isFullScreen = isInFullScreen(window)
 
+    if isFullScreen, window.screen?.frame == target, displays.outcome == .fullScreen {
+      return .record(displays.reply)
+    }
+
+    // The move waits on full-screen transitions, so the turn is paid before the first effect. A
+    // window already where it belongs moves nothing, so a loop of calls cannot pull it back.
+    var paid: PaidTurn?
+
+    if isFullScreen || displays.outcome == .fullScreen || window.frame != target {
+      paid = try windows.payTurn(.opening, for: budget)
+    }
+
+    if isFullScreen {
       do {
         try await togglePresenterFullScreen(window, false)
       } catch {
+        // A transition that failed with the window still in full screen moved nothing, so the turn
+        // goes back. One that left full screen moved the window, and keeps its turn.
+        if let paid, isInFullScreen(window) { windows.refund(paid) }
+
         let reason = (error as? ScriptCallError)?.text ?? error.localizedDescription
         throw ScriptCallError.failed(
           "The window may have left full screen before placement stopped. \(reason)")
@@ -433,7 +482,7 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   public func setPaneZoom(
-    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller
+    _ zoom: Bool, target: ScriptTarget, caller: ScriptCaller, budget: ProgramBudgetSource
   ) throws -> ScriptValue {
     _ = try window(of: caller)
 
@@ -452,10 +501,15 @@ public final class WindowScripting: ScriptWindowAPI {
         return .record(["outcome": .string("already-zoomed"), "zoom": report])
       }
 
-      controller.paneArea.beginZoom(
-        pane, owner: owner(of: caller),
-        keyboard: controller.window?.isKeyWindow == true
-          && controller.window?.attachedSheet == nil && !controller.isPaletteVisible)
+      _ = try windows.spend(.selection, for: budget) {
+        controller.paneArea.beginZoom(
+          pane, owner: owner(of: caller),
+          keyboard: controller.window?.isKeyWindow == true
+            && controller.window?.attachedSheet == nil && !controller.isPaletteVisible)
+
+        return true
+      }
+
       return .record([
         "outcome": .string("zoomed"), "zoom": zoomReport(in: controller, for: caller) ?? .null,
       ])
@@ -465,7 +519,12 @@ public final class WindowScripting: ScriptWindowAPI {
       return .record(["outcome": .string("not-zoomed")])
     }
 
-    controller.paneArea.endZoom()
+    _ = try windows.spend(.selection, for: budget) {
+      controller.paneArea.endZoom()
+
+      return true
+    }
+
     return .record(["outcome": .string("unzoomed")])
   }
 
@@ -563,7 +622,7 @@ public final class WindowScripting: ScriptWindowAPI {
   /// stops the call.
   public func openPane(
     kind: String, beside: ScriptTarget, axis: ScriptAxis?, directory: String?,
-    access: ScriptPaneAccess, caller: ScriptCaller,
+    access: ScriptPaneAccess, caller: ScriptCaller, budget: ProgramBudgetSource,
     stillAllowed: @MainActor () throws -> Void = {},
     windowOpened: @MainActor (UInt64) -> Void = { _ in }
   ) async throws -> ScriptValue {
@@ -599,7 +658,8 @@ public final class WindowScripting: ScriptWindowAPI {
     if caller.isExternal {
       return try await openExternalPane(
         kind: kind, choice: choice, beside: beside, axis: requested, directory: directory,
-        mode: mode, caller: caller, stillAllowed: stillAllowed, windowOpened: windowOpened)
+        mode: mode, caller: caller, budget: budget, stillAllowed: stillAllowed,
+        windowOpened: windowOpened)
     }
 
     let (controller, pane, _, _) = try resolve(beside, for: caller, needing: .pane)
@@ -613,9 +673,13 @@ public final class WindowScripting: ScriptWindowAPI {
     let start = directory ?? controller.directory(of: pane)
 
     guard
-      let created = controller.openPane(
-        choice, typeID: kind, axis: split, from: pane, directory: start,
-        owner: GroupOwner(connection: caller.connection), access: mode)
+      let created = try windows.spend(
+        .opening, for: budget,
+        {
+          controller.openPane(
+            choice, typeID: kind, axis: split, from: pane, directory: start,
+            owner: GroupOwner(connection: caller.connection), access: mode)
+        })
     else { throw ScriptCallError.refused("the pane did not open. The status bar says why") }
 
     return ids(controller, pane: created, tab: firstTab(of: created, in: controller))
@@ -643,8 +707,8 @@ public final class WindowScripting: ScriptWindowAPI {
   /// the same message, which points at the own-window form.
   private func openExternalPane(
     kind: String, choice: AppletChoice, beside: ScriptTarget, axis: Axis?, directory: String?,
-    mode: PaneAccessMode, caller: ScriptCaller, stillAllowed: @MainActor () throws -> Void,
-    windowOpened: @MainActor (UInt64) -> Void
+    mode: PaneAccessMode, caller: ScriptCaller, budget: ProgramBudgetSource,
+    stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
     let owner = owner(of: caller)
 
@@ -656,7 +720,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
       return try openInWindow(
         named.0, beside: named.1, kind: kind, choice: choice, axis: axis, directory: directory,
-        mode: mode, owner: owner)
+        mode: mode, owner: owner, budget: budget)
     }
 
     if let controller = try? window(of: caller) {
@@ -666,7 +730,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
       return try openInWindow(
         controller, beside: anchor, kind: kind, choice: choice, axis: axis, directory: directory,
-        mode: mode, owner: owner)
+        mode: mode, owner: owner, budget: budget)
     }
 
     guard caller.window == nil else { throw Self.sourceEnded }
@@ -680,12 +744,13 @@ public final class WindowScripting: ScriptWindowAPI {
 
     return try await openFirstPane(
       kind: kind, choice: choice, axis: axis, directory: directory, mode: mode, owner: owner,
-      stillAllowed: stillAllowed, windowOpened: windowOpened)
+      budget: budget, stillAllowed: stillAllowed, windowOpened: windowOpened)
   }
 
   private func openInWindow(
     _ controller: MainWindowController, beside pane: NodeID, kind: String, choice: AppletChoice,
-    axis: Axis?, directory: String?, mode: PaneAccessMode, owner: GroupOwner
+    axis: Axis?, directory: String?, mode: PaneAccessMode, owner: GroupOwner,
+    budget: ProgramBudgetSource
   ) throws -> ScriptValue {
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
 
@@ -694,10 +759,14 @@ public final class WindowScripting: ScriptWindowAPI {
     }
 
     guard
-      let created = controller.openPane(
-        choice, typeID: kind, axis: split, from: pane,
-        directory: directory ?? controller.directory(of: pane), owner: owner, access: mode,
-        sourceless: true)
+      let created = try windows.spend(
+        .opening, for: budget,
+        {
+          controller.openPane(
+            choice, typeID: kind, axis: split, from: pane,
+            directory: directory ?? controller.directory(of: pane), owner: owner, access: mode,
+            sourceless: true)
+        })
     else { throw ScriptCallError.refused("the pane did not open. The status bar says why") }
 
     return ids(controller, pane: created, tab: firstTab(of: created, in: controller))
@@ -712,13 +781,29 @@ public final class WindowScripting: ScriptWindowAPI {
   /// uniterm is in the background.
   private func openFirstPane(
     kind: String, choice: AppletChoice, axis: Axis?, directory: String?, mode: PaneAccessMode,
-    owner: GroupOwner, stillAllowed: @MainActor () throws -> Void,
+    owner: GroupOwner, budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void,
     windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
     await waitForSheetToDetach(from: windows.launchAnchorController?.window)
 
     try stillAllowed()
 
+    let opened = try windows.spend(.opening, for: budget) {
+      () throws(ScriptCallError) -> ScriptValue in
+      try openFirst(
+        kind: kind, choice: choice, axis: axis, directory: directory, mode: mode, owner: owner,
+        windowOpened: windowOpened)
+    }
+
+    guard let opened else { throw ScriptCallError.refused("the pane did not open") }
+
+    return opened
+  }
+
+  private func openFirst(
+    kind: String, choice: AppletChoice, axis: Axis?, directory: String?, mode: PaneAccessMode,
+    owner: GroupOwner, windowOpened: @MainActor (UInt64) -> Void
+  ) throws(ScriptCallError) -> ScriptValue {
     if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled,
       let split = anchor.controller.splitAxis(for: anchor.pane, requested: axis),
       let created = anchor.controller.openPane(
@@ -776,7 +861,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
   public func openTab(
     pane target: ScriptTarget, directory: String?, caller: ScriptCaller,
-    stillAllowed: @MainActor () throws -> Void = {}
+    budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
     if let directory { try await checkDirectory(directory) }
 
@@ -803,7 +888,9 @@ public final class WindowScripting: ScriptWindowAPI {
     let owner = AppletCaller(grant: GroupOwner(connection: caller.connection).description)
 
     guard
-      let tab = opener.openTab(startingIn: directory ?? applet.currentDirectory, for: owner)
+      let tab = try windows.spend(
+        .opening, for: budget,
+        { opener.openTab(startingIn: directory ?? applet.currentDirectory, for: owner) })
     else {
       throw ScriptCallError.refused("the tab did not open")
     }
@@ -902,6 +989,7 @@ public final class WindowScripting: ScriptWindowAPI {
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
     standing: (@MainActor () -> Set<ControllerPermission>)? = nil,
     inputFolder: @escaping @MainActor () -> InputFolderScope? = { nil },
+    budget: ProgramBudgetSource,
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let parsed: JSONValue
@@ -972,7 +1060,8 @@ public final class WindowScripting: ScriptWindowAPI {
             standing: standing.map { Self.appletPermissions($0()) },
             inputFolder: inputFolder().map {
               AppletInputFolder(folder: $0.folder, comparison: $0.comparison, protected: .current)
-            })
+            },
+            budget: budget)
         },
         tab: tab,
         answer: { continuation.resume(returning: $0) })
@@ -1219,7 +1308,7 @@ public final class WindowScripting: ScriptWindowAPI {
   public func requestLayout(
     anchor target: ScriptTarget, layout: String, caller: ScriptCaller,
     powers: @escaping @MainActor () -> Set<ControllerPermission> = { [] },
-    stillAllowed: @escaping @MainActor () throws -> Void
+    budget: ProgramBudgetSource, stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue {
     let (controller, anchor, _, _) = try resolve(target, for: caller, needing: .pane)
     let request = try LayoutRequest.parse(
@@ -1227,7 +1316,7 @@ public final class WindowScripting: ScriptWindowAPI {
       identities: identities)
 
     let panes = try await controller.requestLayout(
-      request, anchor: anchor, owner: GroupOwner(connection: caller.connection),
+      request, anchor: anchor, owner: GroupOwner(connection: caller.connection), budget: budget,
       authorize: { [self] in
         try stillAllowed()
 
@@ -1302,6 +1391,7 @@ public final class WindowScripting: ScriptWindowAPI {
     case .unsupportedApplet, .unsupportedVersion, .unsupportedCapability: return .unsupported
     case .refused, .permissionMissing, .notOwned: return .refused
     case .busy: return .busy
+    case .rateLimited: return .rateLimited
     case .notFound: return .notFound
     case .failed: return .failed
     }

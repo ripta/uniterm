@@ -180,6 +180,9 @@ final class ControlDispatcherPermissionTests: XCTestCase {
 
     XCTAssertEqual(refused?.failureCode, .unsupportedCapability)
     XCTAssertEqual(AppletCommandError.Code.unsupportedCapability.rawValue, "unsupported-capability")
+    XCTAssertEqual(
+      AppletCommandError.Code.rateLimited.rawValue, "rate-limited",
+      "the exec wire sends the code as its error code")
     XCTAssertEqual(off.performed, 0)
     XCTAssertEqual(dispatch.queuedCount, 0)
     XCTAssertNil(allowed?.failureCode)

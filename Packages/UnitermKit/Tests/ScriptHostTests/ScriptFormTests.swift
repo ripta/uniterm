@@ -296,6 +296,100 @@ final class ScriptFormTests: XCTestCase {
     XCTAssertEqual(failure(secondWait)?.0, .busy)
   }
 
+  // MARK: Questions budget
+
+  /// What the ask after `outcome` pays, as the fake window layer saw it.
+  private func payment(afterOutcome outcome: FormOutcome?, discarding: Bool = false) async throws
+    -> FormPayment
+  {
+    let peer = try await connect()
+    let first = try await openForm(peer)
+    let key = try XCTUnwrap(windows.askedForms.last?.requester.key)
+
+    if let outcome { windows.resolveForm(requester: key, with: outcome) }
+
+    if discarding { _ = try await call(peer, 2, .discardForm(form: first)) }
+
+    _ = try await openForm(peer, id: 3)
+
+    let paid = try XCTUnwrap(windows.askedForms.last?.payment)
+
+    windows.resolveForm(requester: key, with: .ended)
+
+    return paid
+  }
+
+  /// Catches a credit that the user's submission does not give, and one that a cancel, a
+  /// dismissal, an end the program caused, or a discard of an open form gives anyway. The first ask
+  /// pays a turn. The ask after a submission is free. Every other ending leaves the next ask paying.
+  func testOnlyASubmissionGivesTheNextAskItsCredit() async throws {
+    let covered = try await payment(afterOutcome: submitted)
+
+    XCTAssertEqual(covered, .credit(FormCreditToken()))
+
+    guard case .turn? = windows.askedForms.first?.payment else {
+      return XCTFail("the first ask paid no turn")
+    }
+
+    for outcome: FormOutcome in [.cancelled(action: "cancel"), .dismissed, .ended] {
+      let paid = try await payment(afterOutcome: outcome)
+
+      guard case .turn = paid else { return XCTFail("\(outcome) gave a credit") }
+    }
+
+    guard case .turn = try await payment(afterOutcome: nil, discarding: true) else {
+      return XCTFail("discarding an open form gave a credit")
+    }
+  }
+
+  /// Catches free asks that outnumber the user's submissions. One submission covers one ask, so the
+  /// second ask after it pays. A helper that discards the form it read keeps the credit its
+  /// submission gave, and a discard of a form the program left open gives none.
+  func testOneSubmissionCoversOneAskAndADiscardAfterItKeepsTheCredit() async throws {
+    let peer = try await connect()
+    let first = try await openForm(peer)
+    let key = try XCTUnwrap(windows.askedForms.last?.requester.key)
+
+    windows.resolveForm(requester: key, with: submitted)
+    _ = try await call(peer, 2, .discardForm(form: first))
+
+    let covered = try await openForm(peer, id: 3)
+
+    XCTAssertEqual(windows.askedForms.last?.payment, .credit(FormCreditToken()))
+
+    windows.resolveForm(requester: key, with: .cancelled(action: "cancel"))
+    _ = try await call(peer, 4, .discardForm(form: covered))
+
+    _ = try await openForm(peer, id: 5)
+
+    guard case .turn? = windows.askedForms.last?.payment else {
+      return XCTFail("a second ask rode one submission")
+    }
+  }
+
+  /// Catches a credit spent on an ask that never opened. A form the window layer refuses gives the
+  /// credit back, so the user's submission still covers the next ask.
+  func testARefusedAskKeepsTheCredit() async throws {
+    let peer = try await connect()
+    let first = try await openForm(peer)
+    let key = try XCTUnwrap(windows.askedForms.last?.requester.key)
+
+    windows.resolveForm(requester: key, with: submitted)
+    _ = try await call(peer, 2, .discardForm(form: first))
+
+    windows.formRefusal = .refused("no room")
+
+    let refused = try await call(peer, 3, .openForm(spec: Self.spec))
+
+    XCTAssertEqual(failure(refused)?.0, .refused)
+
+    windows.formRefusal = nil
+
+    _ = try await openForm(peer, id: 4)
+
+    XCTAssertEqual(windows.askedForms.last?.payment, .credit(FormCreditToken()))
+  }
+
   // MARK: Refusals
 
   /// Catches a spec that reaches the window layer unchecked. The strict reader refuses it, and the

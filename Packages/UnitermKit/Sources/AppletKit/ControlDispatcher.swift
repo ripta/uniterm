@@ -439,7 +439,7 @@ public final class ControlDispatcher {
       name: entry.command.name, arguments: entry.command.arguments, opened: opened,
       access: access, caller: caller.identity, tab: entry.tab,
       permissions: caller.permissions, standing: caller.standing, callerKind: caller.kind,
-      imageFolder: imageFolder)
+      imageFolder: imageFolder, budget: caller.budget)
     let outcome: AppletCommandReply
 
     do {
