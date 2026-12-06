@@ -7,9 +7,9 @@ import XCTest
 /// paths, and a capture of each look.
 ///
 /// A controller must stay connected for its marker to show, so each script holds its connection
-/// open, in the foreground of a terminal pane's shell. The app's end ends it. Nothing publishes
-/// the run-end marker yet, so its captures use the marked fixture, which only a debug build with
-/// `UNITERM_TEST_APPLETS` knows.
+/// open, in the foreground of a terminal pane's shell. The app's end ends it. The browser publishes
+/// the run-end marker only on a tab a finished run left spared, so the marker's captures and its
+/// click paths use the marked fixture, which only a debug build with `UNITERM_TEST_APPLETS` knows.
 @MainActor
 final class MarkerUITests: UnitermUITestCase {
   private func element(_ identifier: String, in container: XCUIElement) -> XCUIElement {
@@ -153,6 +153,32 @@ final class MarkerUITests: UnitermUITestCase {
     keepElementScreenshot(group, named: "Browser pane with two marked tabs and one unmarked tab")
   }
 
+  /// A held script that declares itself as `name` and opens a text viewer beside its own pane. The
+  /// viewer is remote-controlled, so the script has authority over it for as long as it stays
+  /// connected.
+  private func viewerControllerSource(named name: String) -> String {
+    """
+    (declare-permissions {:name "\(name)"}
+      {:kind :pane-control})
+
+    (import uniterm)
+
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :text-viewer :control :remote-controlled :weight 2}]}))
+
+    (def [_ viewer] (layout :panes))
+
+    (print (viewer :pane-id))
+    (flush)
+    (os/sleep 180)
+    """
+  }
+
   /// Catches a one-tab pane that shows its marker nowhere, or one that covers the badge. A
   /// controller opens a text viewer. The viewer has no tab bar, so its marker sits just leading of
   /// the pane's control badge, at the same height, and the capture shows the two together.
@@ -166,26 +192,8 @@ final class MarkerUITests: UnitermUITestCase {
     enableRemoteControl(pane: 1, in: app)
 
     try startController(
-      janet: """
-        (declare-permissions {:name "Synthetic Marker Controller"}
-          {:kind :pane-control})
-
-        (import uniterm)
-
-        (def me (get (uniterm/list-windows) 0))
-        (def layout
-          (uniterm/request-layout
-            (me :pane-id)
-            {:split :row
-             :children [{:pane-id (me :pane-id)}
-                        {:open :text-viewer :control :remote-controlled :weight 2}]}))
-
-        (def [_ viewer] (layout :panes))
-
-        (print (viewer :pane-id))
-        (flush)
-        (os/sleep 180)
-        """, named: "viewer-marker", in: app)
+      janet: viewerControllerSource(named: "Synthetic Marker Controller"), named: "viewer-marker",
+      in: app)
 
     let pane = try openedPane(in: window)
     let group = window.groups["pane-\(pane)"]
@@ -203,6 +211,59 @@ final class MarkerUITests: UnitermUITestCase {
     XCTAssertEqual(marker.frame.midY, badge.frame.midY, accuracy: 2)
 
     keepElementScreenshot(group, named: "Text viewer with its marker beside the control badge")
+  }
+
+  private static let badgeMenuCheck = "uterm-042-m1-badge-controller-items-look"
+
+  /// Keeps the control badge's menu in Light while a real controller has authority over the pane,
+  /// for a person to judge the controller's item and its second line. Catches a badge that lists no
+  /// item for a live controller, or one that names it without its PID. The item's second line is
+  /// not in the accessibility tree, so only the picture shows it.
+  func testTheBadgeMenuNamesItsControllerForReview() throws {
+    try checkBadgeMenu(appearance: "light")
+  }
+
+  /// The same menu in Dark. See `testTheBadgeMenuNamesItsControllerForReview`.
+  func testTheBadgeMenuNamesItsControllerForReviewDark() throws {
+    try checkBadgeMenu(appearance: "dark")
+  }
+
+  private func checkBadgeMenu(appearance: String) throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    try startController(
+      janet: viewerControllerSource(named: "Synthetic Badge Controller"), named: "badge-menu",
+      in: app)
+
+    let pane = try openedPane(in: window)
+    let badge = window.buttons["pane-control-\(pane)"]
+
+    XCTAssertTrue(badge.appears(timeout: 20), "the viewer has no control badge")
+
+    badge.click()
+
+    let revoke = app.menuItems["pane-control-revoke-0"]
+    let menu = app.menus.containing(.menuItem, identifier: "pane-control-revoke-0").firstMatch
+
+    XCTAssertTrue(revoke.appears(timeout: 10), "the badge's menu lists no controller")
+    XCTAssertTrue(
+      revoke.title.hasPrefix("Revoke Synthetic Badge Controller"),
+      "the item does not name the controller: \(revoke.title)")
+    XCTAssertTrue(revoke.title.contains("(PID "), "the item has no PID: \(revoke.title)")
+    XCTAssertEqual(app.menuItems["pane-control-revoke"].title, "Revoke All Controllers")
+    XCTAssertFalse(app.menuItems["pane-control-revoke-1"].exists, "a second controller is listed")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { menu.exists && !menu.frame.isEmpty }, "the badge's menu has no frame")
+
+    keepForReview(menu, check: Self.badgeMenuCheck, name: "\(appearance)-badge-menu")
+
+    app.typeKey(.escape, modifierFlags: [])
   }
 
   /// Catches a chip on the wrong tab, on both tabs, or one the user cannot reach. The user opens a
@@ -353,8 +414,11 @@ final class MarkerUITests: UnitermUITestCase {
       window, named: "Overflowed tab bar with the last tab selected, fade on the left")
   }
 
-  /// Plants a window whose one pane is the marked fixture, with `tabs` tabs, and opens it.
-  private func openMarkedFixture(tabs: Int) throws -> (app: XCUIApplication, pane: XCUIElement) {
+  /// Plants a window whose one pane is the marked fixture, with `tabs` tabs, and opens it. With an
+  /// `appearance`, the app starts with that setting chosen.
+  private func openMarkedFixture(
+    tabs: Int, appearance: String? = nil
+  ) throws -> (app: XCUIApplication, pane: XCUIElement) {
     try plantLayout(
       """
       {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
@@ -362,7 +426,9 @@ final class MarkerUITests: UnitermUITestCase {
       "payload":{"tabs":\(tabs)}}}}]}
       """)
 
-    let app = launchApp(environment: ["UNITERM_TEST_APPLETS": "1"])
+    let app = launchApp(
+      environment: ["UNITERM_TEST_APPLETS": "1"],
+      settings: appearance.map { ["appearance": $0] } ?? [:])
     let pane = mainWindow(in: app).groups["pane-1"]
 
     XCTAssertTrue(pane.waitForExistence(timeout: 15), "the marked fixture never opened")
@@ -400,6 +466,61 @@ final class MarkerUITests: UnitermUITestCase {
     XCTAssertEqual(element("tab-1", in: pane).value as? String, "unselected")
 
     keepElementScreenshot(pane, named: "Run-end marker in a tab bar, slashed gears")
+  }
+
+  private static let slashCheck = "uterm-041-m1-drawn-slash-look"
+
+  /// Keeps the run-end marker in Light for a person to judge its drawn slash: in a two-tab bar on
+  /// the unselected tab, on that tab once selected, and in a one-tab pane's corner. Catches a
+  /// marker that goes when its tab is selected. The test reads the marker's presence and label
+  /// only, so the slash, its gap, and its color are the reviewer's to judge.
+  func testTheSlashedGearsForReview() throws {
+    try checkSlashedGears(appearance: "light")
+  }
+
+  /// The same three places in Dark. See `testTheSlashedGearsForReview`.
+  func testTheSlashedGearsForReviewDark() throws {
+    try checkSlashedGears(appearance: "dark")
+  }
+
+  private func checkSlashedGears(appearance: String) throws {
+    let (barApp, bar) = try openMarkedFixture(tabs: 2, appearance: appearance)
+    let inBar = element("tab-1-marker-runEnded", in: bar)
+    let marked = element("tab-1", in: bar)
+
+    // The marker has a tooltip and a tab may draw a hover, so the pointer rests on the pane's body
+    // for every capture.
+    let body = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+
+    XCTAssertTrue(inBar.appears(timeout: 10), "the run-end marker never showed in the bar")
+    XCTAssertEqual(inBar.label, "Finished run may still run in this tab")
+    XCTAssertEqual(marked.value as? String, "unselected")
+
+    body.hover()
+    keepForReview(bar, check: Self.slashCheck, name: "\(appearance)-bar-unselected")
+
+    marked.click()
+
+    XCTAssertTrue(
+      waitFor(marked, timeout: 10) { $0 == "selected" }, "a click did not select the marked tab")
+    XCTAssertTrue(inBar.exists, "selecting the marked tab dropped its marker")
+
+    body.hover()
+    keepForReview(bar, check: Self.slashCheck, name: "\(appearance)-bar-selected")
+
+    barApp.terminate()
+
+    let (cornerApp, corner) = try openMarkedFixture(tabs: 1, appearance: appearance)
+    let inCorner = element("pane-marker-runEnded-1", in: corner)
+
+    XCTAssertTrue(inCorner.appears(timeout: 10), "the run-end marker never showed in the corner")
+    XCTAssertEqual(inCorner.label, "Finished run may still run in this tab")
+    XCTAssertFalse(
+      mainWindow(in: cornerApp).buttons["pane-control-1"].exists,
+      "a badge showed beside the marker")
+
+    corner.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).hover()
+    keepForReview(corner, check: Self.slashCheck, name: "\(appearance)-corner")
   }
 
   /// Catches a tab menu that a marked tab lacks, or one that offers Rebuild Tab with no heading. A
@@ -471,16 +592,63 @@ final class MarkerUITests: UnitermUITestCase {
     app.typeKey(.escape, modifierFlags: [])
   }
 
-  /// Catches a go-to that cannot be reached from either end of a controller's relationship. A
-  /// controller runs in the first terminal and seeds a browser pane with two tabs. The user selects
-  /// the first browser tab, then right-clicks the chip on the terminal's pane. Its submenu lists
-  /// the browser's tabs, and choosing the second selects it and focuses the browser. The user then
-  /// right-clicks the first browser tab and chooses the go-to to the controller's tab, which
-  /// focuses the terminal again. A live controller must stay connected, as in the other tests here.
-  func testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack() throws {
+  /// Catches a marker in a tab bar that takes a Control-click as a plain click, so a user with no
+  /// secondary click has no way to the tab's menu from it. A click with Control held on the marker
+  /// opens the tab's menu and leaves the tab unselected. XCTest sends the click with the modifier
+  /// set, so this cannot prove a trackpad's own secondary click.
+  func testAControlClickOnAMarkerOpensTheTabsMenu() throws {
+    let (app, pane) = try openMarkedFixture(tabs: 2)
+    let marker = element("tab-1-marker-runEnded", in: pane)
+
+    XCTAssertTrue(marker.appears(timeout: 10))
+
+    XCUIElement.perform(withKeyModifiers: .control) {
+      marker.click()
+    }
+
+    XCTAssertTrue(
+      app.menuItems["Rebuild Tab"].appears(timeout: 5),
+      "a Control-click on a marker opened no menu")
+    XCTAssertTrue(app.menuItems["Close Other Tabs"].isEnabled)
+    XCTAssertEqual(
+      element("tab-1", in: pane).value as? String, "unselected", "the Control-click selected it")
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// Catches a pane-level marker that ignores a Control-click, which would leave a one-tab pane's
+  /// menu out of reach without a secondary click. A click with Control held on the marker opens the
+  /// one tab's menu, with Close Other Tabs disabled. XCTest sends the click with the modifier set,
+  /// so this cannot prove a trackpad's own secondary click.
+  func testAControlClickOnAPaneLevelMarkerOpensTheOneTabsMenu() throws {
+    let (app, pane) = try openMarkedFixture(tabs: 1)
+    let marker = element("pane-marker-runEnded-1", in: pane)
+
+    XCTAssertTrue(marker.appears(timeout: 10))
+
+    XCUIElement.perform(withKeyModifiers: .control) {
+      marker.click()
+    }
+
+    XCTAssertTrue(
+      app.menuItems["Rebuild Tab"].appears(timeout: 5),
+      "a Control-click on a pane-level marker opened no menu")
+    XCTAssertTrue(app.menuItems["Close Tab"].isEnabled)
+    XCTAssertFalse(app.menuItems["Close Other Tabs"].isEnabled)
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// A window with a controller named Synthetic Goto Controller connected in its first terminal,
+  /// and the browser pane the controller seeded with two tabs, titled Seeded and Second. Both
+  /// browser tabs carry the authority marker by the time this returns. With an `appearance`, the
+  /// app starts with that setting chosen.
+  private func openGotoController(
+    appearance: String? = nil
+  ) throws -> (app: XCUIApplication, browser: XCUIElement, terminal: XCUIElement) {
     try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
 
-    let app = launchApp()
+    let app = launchApp(settings: appearance.map { ["appearance": $0] } ?? [:])
     let window = mainWindow(in: app)
 
     _ = waitForTerminal(in: app)
@@ -544,6 +712,110 @@ final class MarkerUITests: UnitermUITestCase {
     XCTAssertTrue(
       element("tab-1-marker-authority", in: browser).appears(timeout: 40),
       "the controller's browser tabs were never marked")
+
+    return (app, browser, terminal)
+  }
+
+  private static let controllerMenuCheck = "uterm-042-m3-controller-menu-look"
+
+  /// Keeps two menus in Light for a person to judge their controller sections: the menu of a
+  /// browser tab a controller can act on, and the menu from the chip of the controller's own
+  /// terminal with its go-to submenu open. Catches a section with no heading, a controlled tab with
+  /// no go-to or Revoke, and a submenu that does not group the browser's tabs under This Window.
+  /// It also fails when a menu runs past the window, since the capture is of the window. The
+  /// smaller lines under the items are not in the accessibility tree, so only the picture shows
+  /// them.
+  func testTheControllerSectionsOfATabMenuForReview() throws {
+    try checkControllerSections(appearance: "light")
+  }
+
+  /// The same two menus in Dark. See `testTheControllerSectionsOfATabMenuForReview`.
+  func testTheControllerSectionsOfATabMenuForReviewDark() throws {
+    try checkControllerSections(appearance: "dark")
+  }
+
+  private func checkControllerSections(appearance: String) throws {
+    let (app, browser, terminal) = try openGotoController(appearance: appearance)
+    let window = mainWindow(in: app)
+
+    func fits(_ item: XCUIElement) -> Bool {
+      window.frame.contains(item.frame)
+    }
+
+    element("tab-0", in: browser).rightClick()
+
+    let controlling = app.menuItems.matching(
+      NSPredicate(format: "title BEGINSWITH 'Go to Synthetic Goto Controller'")
+    ).firstMatch
+    let revoke = app.menuItems.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'tab-menu-revoke-'")
+    ).firstMatch
+    let closeRight = app.menuItems["Close Tabs to the Right"]
+
+    XCTAssertTrue(controlling.appears(timeout: 5), "the browser tab's menu has no go-to")
+    XCTAssertTrue(
+      app.menuItems["A controller can act on this tab"].exists, "the section has no heading")
+    XCTAssertTrue(
+      revoke.title.hasPrefix("Revoke Synthetic Goto Controller"),
+      "the Revoke item does not name the controller: \(revoke.title)")
+    XCTAssertTrue(app.menuItems["Close Tab"].exists)
+    XCTAssertTrue(app.menuItems["Close Other Tabs"].exists)
+    XCTAssertTrue(closeRight.exists)
+    XCTAssertTrue(
+      fits(controlling) && fits(revoke) && fits(closeRight),
+      "the browser tab's menu runs past the window, so its capture would be cut")
+
+    keepForReview(
+      window, check: Self.controllerMenuCheck, name: "\(appearance)-controlled-tab-menu")
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(controlling.disappears(timeout: 5), "Escape left the browser tab's menu open")
+
+    let chip = element("pane-marker-chip-1", in: terminal)
+
+    XCTAssertTrue(chip.appears(timeout: 20), "the controller's terminal shows no chip")
+
+    chip.rightClick()
+
+    let controlled = app.menuItems.matching(
+      NSPredicate(format: "title BEGINSWITH 'Go to Tabs Synthetic Goto Controller'")
+    ).firstMatch
+
+    XCTAssertTrue(controlled.appears(timeout: 5), "the chip's menu has no go-to for its tabs")
+    XCTAssertTrue(
+      app.menuItems["A controller acts for this tab"].exists, "the section has no heading")
+
+    controlled.hover()
+
+    let listed = app.menuItems.matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'tab-menu-controlled-' "
+          + "AND NOT identifier BEGINSWITH 'tab-menu-controlled-window-'"))
+    let seeded = listed.element(boundBy: 0)
+    let second = listed.element(boundBy: 1)
+
+    XCTAssertTrue(second.appears(timeout: 5), "the submenu does not list the browser's tabs")
+    XCTAssertEqual(listed.allElementsBoundByIndex.map(\.title), ["Seeded", "Second"])
+    XCTAssertTrue(app.menuItems["This Window"].exists, "the submenu has no window heading")
+    XCTAssertTrue(
+      fits(controlled) && fits(seeded) && fits(second),
+      "the chip's menu or its submenu runs past the window, so its capture would be cut")
+
+    keepForReview(
+      window, check: Self.controllerMenuCheck, name: "\(appearance)-controller-submenu")
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
+  /// Catches a go-to that cannot be reached from either end of a controller's relationship. A
+  /// controller runs in the first terminal and seeds a browser pane with two tabs. The user selects
+  /// the first browser tab, then right-clicks the chip on the terminal's pane. Its submenu lists
+  /// the browser's tabs, and choosing the second selects it and focuses the browser. The user then
+  /// right-clicks the first browser tab and chooses the go-to to the controller's tab, which
+  /// focuses the terminal again. A live controller must stay connected, as in the other tests here.
+  func testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack() throws {
+    let (app, browser, terminal) = try openGotoController()
 
     element("tab-0", in: browser).click()
 

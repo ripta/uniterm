@@ -213,6 +213,81 @@ final class BrowserPageUITests: UnitermUITestCase {
     app.typeKey("m", modifierFlags: [.command, .shift])
   }
 
+  // MARK: Links in a new tab
+
+  private static let opener = """
+    <!doctype html><title>Opener</title>
+    <p><a href="/target.html">Open the target page</a></p>
+    """
+
+  private static let target = """
+    <!doctype html><title>Target</title><p>Target fixture</p>
+    """
+
+  private func tab(_ index: Int, in window: XCUIElement) -> XCUIElement {
+    window.descendants(matching: .any)["tab-\(index)"]
+  }
+
+  /// Catches a Cmd-click that follows the link in the opener's own tab, opens a window, puts the
+  /// new tab at the end of the bar, or leaves it unselected. A blank tab sits after the opener
+  /// first, so a tab at the end and a tab right after the opener are different places. XCUITest's
+  /// click goes through the window server with Command held, so the web view sees a real mouse-up.
+  /// The test cannot tell which of WebKit's two paths, a navigation or a new window request,
+  /// carried the click.
+  func testACommandClickOnALinkOpensASelectedTabRightAfterItsOpener() throws {
+    try server.write(page: "opener.html", Self.opener)
+    try server.write(page: "target.html", Self.target)
+
+    let (app, window, _) = try launchWithPage("/opener.html")
+    let link = web(in: window).links["Open the target page"]
+    let address = addressField(in: window)
+
+    XCTAssertTrue(link.appears(timeout: 15), "the page shows no link")
+
+    app.typeKey("t", modifierFlags: .command)
+    XCTAssertTrue(
+      waitFor(tab(1, in: window), timeout: 10) { $0 == "selected" }, "Cmd-T opened no tab")
+
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(
+      waitFor(tab(0, in: window), timeout: 10) { $0 == "selected" },
+      "Cmd-1 did not go back to the opener. \(focusReport(app))")
+    XCTAssertTrue(waitUntilHittable(link, timeout: 10), "the opener's link cannot take a click")
+
+    XCUIElement.perform(withKeyModifiers: .command) {
+      link.click()
+    }
+
+    XCTAssertTrue(
+      tab(2, in: window).appears(timeout: 10),
+      "the Cmd-click opened no tab. The server saw \(server.requests)")
+    XCTAssertTrue(
+      server.waitForRequest("GET /target.html"), "the new tab never asked for the target page")
+    XCTAssertTrue(
+      waitFor(tab(1, in: window), timeout: 10) { $0 == "selected" },
+      "the tab right after the opener is not the selected one")
+    XCTAssertTrue(
+      waitFor(address, timeout: 10) { $0.hasSuffix("/target.html") },
+      "the selected tab does not show the target: \(String(describing: address.value))")
+    XCTAssertEqual(
+      app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main-window'")).count, 1,
+      "the Cmd-click opened a window")
+
+    app.typeKey("9", modifierFlags: .command)
+    XCTAssertTrue(
+      waitFor(tab(2, in: window), timeout: 10) { $0 == "selected" }, "Cmd-9 did not pick the last")
+    XCTAssertTrue(
+      waitFor(address, timeout: 10) { !$0.hasSuffix("/target.html") },
+      "the last tab shows the target, so the new tab went to the end of the bar")
+
+    app.typeKey("1", modifierFlags: .command)
+    XCTAssertTrue(
+      waitFor(address, timeout: 10) { $0.hasSuffix("/opener.html") },
+      "the opener's own tab left its page: \(String(describing: address.value))")
+    XCTAssertEqual(
+      server.requests("GET /target.html").count, 1, "the target was asked for more than once")
+  }
+
   // MARK: Website data
 
   /// A throwaway persistent store, the same for every run, so the runs leave one store under the

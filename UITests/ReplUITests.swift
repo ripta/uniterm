@@ -195,6 +195,224 @@ final class ReplUITests: UnitermUITestCase {
     XCTAssertTrue(waitUntilGone(message, timeout: 20), "Resume in the badge did not resume it")
   }
 
+  // MARK: A suspended REPL, for review
+
+  private static let suspendedLook = "uterm-043-m1-suspended-repl-look"
+  private static let suspendedNarrow = "uterm-043-m1-suspended-narrow-pane"
+  private static let pageCodeSentence =
+    "Page code it loaded keeps running. Closing the tab stops it."
+
+  /// Keeps a suspended REPL's window, its badge's menu, and the menu its window slot opens, in
+  /// Light, for a person to judge. It also catches a strip that drops the sentence about page code,
+  /// a slot that does not count the one suspension, a badge menu whose Resume sits apart from the
+  /// REPL's Revoke, a slot menu that does not end in Resume All, and a Resume button that leaves
+  /// the REPL suspended.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedReplForReview() throws {
+    try checkASuspendedRepl(appearance: "light")
+  }
+
+  /// Keeps the same three pictures in Dark, and catches the same regressions.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedReplForReviewDark() throws {
+    try checkASuspendedRepl(appearance: "dark")
+  }
+
+  /// Keeps a suspended REPL in the narrowest pane its window allows, in Light, for a person to
+  /// judge whether the strip's sentence wraps whole. It also catches a window that stops anywhere
+  /// but two panes' minimum, and a narrow strip whose text no longer holds the sentence about page
+  /// code. It cannot tell a wrapped sentence from a cut one, since both read the same.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedReplInANarrowPaneForReview() {
+    checkASuspendedReplInANarrowPane(appearance: "light")
+  }
+
+  /// Keeps the same picture in Dark, and catches the same regressions.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedReplInANarrowPaneForReviewDark() {
+    checkASuspendedReplInANarrowPane(appearance: "dark")
+  }
+
+  /// Opens a REPL in `appearance` with remote control on in its pane, and has it answer one form.
+  /// The helper then acts from the pane, so the pane's badge names it.
+  private func openControlledRepl(appearance: String) -> (
+    app: XCUIApplication, window: XCUIElement, terminal: XCUIElement
+  ) {
+    let app = launchApp(settings: ["appearance": appearance])
+    let (window, terminal) = openRepl(in: app)
+
+    enableRemoteControl(pane: 2, in: app)
+    terminal.click()
+    app.typeText("(+ 1 1)\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { self.hasLine("2", in: $0) }, "the REPL never answered")
+
+    return (app, window, terminal)
+  }
+
+  /// Suspends the REPL with a real Ctrl-Z and returns the strip's message.
+  private func suspendRepl(
+    in app: XCUIApplication, window: XCUIElement, terminal: XCUIElement
+  ) -> XCUIElement {
+    terminal.click()
+    app.typeKey("z", modifierFlags: .control)
+
+    let message = window.staticTexts["repl-suspended-message"]
+
+    XCTAssertTrue(message.appears(timeout: 20), "Ctrl-Z showed no suspended message")
+
+    let text = message.value as? String ?? ""
+
+    XCTAssertTrue(text.contains("suspended"), text)
+    XCTAssertTrue(text.contains(Self.pageCodeSentence), text)
+
+    return message
+  }
+
+  private func checkASuspendedRepl(appearance: String) throws {
+    let (app, window, terminal) = openControlledRepl(appearance: appearance)
+    let message = suspendRepl(in: app, window: window, terminal: terminal)
+    let slot = window.descendants(matching: .any)["status-window-suspended-controllers"]
+
+    XCTAssertTrue(
+      waitFor(slot, timeout: 10) { $0 == "1 suspended" },
+      "the window slot never counted the one suspension")
+    XCTAssertTrue(window.buttons["repl-resume-button"].exists, "the strip has no Resume button")
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.suspendedLook, name: "\(appearance)-window")
+
+    let badge = window.buttons["pane-control-2"]
+
+    XCTAssertTrue(badge.appears(timeout: 20), "the REPL pane showed no control badge")
+    badge.click()
+
+    let resume = app.menuItems["pane-control-resume-0"]
+    let badgeMenu = app.menus.containing(.menuItem, identifier: "pane-control-resume-0").firstMatch
+
+    XCTAssertTrue(resume.appears(timeout: 10), "the badge's menu offered no Resume")
+
+    let badgeTitles = badgeMenu.menuItems.allElementsBoundByIndex.map(\.title)
+    let revoke = try XCTUnwrap(
+      badgeTitles.firstIndex { $0.hasPrefix("Revoke ") && $0 != "Revoke All Controllers" },
+      "the badge's menu has no Revoke for the REPL: \(badgeTitles)")
+
+    XCTAssertTrue(
+      badgeTitles.dropFirst(revoke + 1).first?.hasPrefix("Resume ") == true,
+      "Resume is not beside Revoke: \(badgeTitles)")
+
+    settleForScreenshot()
+    keepForReview(badgeMenu, check: Self.suspendedLook, name: "\(appearance)-badge-menu")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(resume, timeout: 10), "Escape left the badge's menu open")
+
+    slot.click()
+
+    let resumeAll = app.menuItems["suspended-controllers-resume-all"]
+    let slotMenu = app.menus.containing(
+      .menuItem, identifier: "suspended-controllers-resume-all"
+    ).firstMatch
+
+    XCTAssertTrue(resumeAll.appears(timeout: 10), "a click on the slot opened no menu")
+
+    let slotTitles = slotMenu.menuItems.allElementsBoundByIndex.map(\.title)
+
+    XCTAssertTrue(
+      slotTitles.first?.hasPrefix("Resume ") == true,
+      "the slot's menu does not start with the suspended REPL: \(slotTitles)")
+    XCTAssertEqual(slotTitles.last, "Resume All")
+
+    settleForScreenshot()
+    keepForReview(slotMenu, check: Self.suspendedLook, name: "\(appearance)-slot-menu")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(resumeAll, timeout: 10), "Escape left the slot's menu open")
+
+    window.buttons["repl-resume-button"].click()
+
+    XCTAssertTrue(waitUntilGone(message, timeout: 20), "the strip's Resume did not resume the REPL")
+  }
+
+  private func checkASuspendedReplInANarrowPane(appearance: String) {
+    let (app, window, terminal) = openControlledRepl(appearance: appearance)
+
+    resize(window, toWidth: 0)
+    XCTAssertEqual(
+      window.frame.width, 2 * 200 + 5, accuracy: 2, "the window did not reach its minimum")
+
+    let divider = app.descendants(matching: .any)["divider-1-2"]
+
+    XCTAssertTrue(divider.appears(timeout: 5), "the window shows no divider between its panes")
+
+    let center = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    center.press(forDuration: 0.2, thenDragTo: center.withOffset(CGVector(dx: 150, dy: 0)))
+
+    XCTAssertEqual(
+      window.groups["pane-2"].frame.width, 200, accuracy: 2,
+      "the REPL's pane is not at a pane's minimum width")
+
+    let message = suspendRepl(in: app, window: window, terminal: terminal)
+
+    XCTAssertTrue(window.buttons["repl-resume-button"].exists, "the strip has no Resume button")
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.suspendedNarrow, name: "\(appearance)-narrow")
+
+    window.buttons["repl-resume-button"].click()
+
+    XCTAssertTrue(waitUntilGone(message, timeout: 20), "the strip's Resume did not resume the REPL")
+  }
+
+  /// Catches a Save Screenshot As that is disabled for a REPL pane, a save panel that does not hang
+  /// from the window or suggests a name other than the REPL's title, and a capture that writes no
+  /// PNG. The REPL's terminal is drawn by libghostty, so its capture takes a route no other
+  /// applet's test reaches. The test reads the PNG's signature alone, so it cannot prove the image
+  /// shows the terminal's text.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testSaveScreenshotAsWritesAPNGOfTheReplPane() throws {
+    let target = URL(fileURLWithPath: scratch + "-repl-screenshot.png")
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    let app = launchApp()
+    let (_, terminal) = openRepl(in: app)
+
+    app.typeText("(+ 40 2)\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { self.hasLine("42", in: $0) }, "the REPL never answered")
+
+    app.menuBars.menuBarItems["File"].click()
+
+    let item = app.menuBars.menuItems["Save Screenshot As\u{2026}"]
+
+    XCTAssertTrue(item.appears(timeout: 5), "File has no Save Screenshot As")
+    XCTAssertTrue(item.isEnabled, "Save Screenshot As is disabled for the REPL")
+    item.click()
+
+    let asked = waitForFile(savePanelAnswer + ".asked", timeout: 15)
+
+    XCTAssertTrue(
+      asked?.hasPrefix("sheet ") ?? false, "the save panel did not hang from the window")
+    XCTAssertTrue(asked?.contains("REPL") ?? false, "the suggested name is not the REPL's title")
+    XCTAssertTrue(asked?.hasSuffix(".png\n") ?? false, "the suggested name is not a PNG")
+
+    try (target.path + "\n").write(toFile: savePanelAnswer, atomically: true, encoding: .utf8)
+
+    let signature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+    XCTAssertTrue(
+      pollUntil(timeout: 20) {
+        (try? Data(contentsOf: target)).map { Array($0.prefix(8)) == signature } ?? false
+      },
+      "no PNG of the REPL pane reached \(target.path)")
+  }
+
   /// Catches a REPL that does not evaluate what is typed, one whose host calls do not reach the
   /// app, and one whose results never reach the screen. A sum prints, a status post reaches the
   /// status bar, and a listing through the host API counts the one pane the REPL may control: its

@@ -593,6 +593,81 @@ final class CommandPaletteUITests: UnitermUITestCase {
     keepScreenshot("3-outlined-pane-partly-under-the-palette", of: app)
   }
 
+  /// Keeps the outline on a foreign row's pane for a person to judge, in Light and Dark, under the
+  /// floating palette and the docked one, and in Light with the floating palette's results over
+  /// the outlined pane. Each picture is its own launch over a planted layout.
+  ///
+  /// Catches a selected foreign row that outlines no pane or more than one, a terminal that loses
+  /// its focus mark to the outline, and results that no longer reach over the pane above them. It
+  /// cannot tell whether the outline is drawn, or how it looks.
+  func testTheForeignRowOutlineForReview() throws {
+    executionTimeAllowance = 120
+
+    for appearance in ["light", "dark"] {
+      try plantPanes([shell, try loadedTextViewer(), blankBrowser])
+      try keepOutline(
+        named: "\(appearance)-floating", settings: ["appearance": appearance], viewer: 2,
+        terminal: 1, others: [3])
+
+      try plantPanes([shell, try loadedTextViewer()])
+      try keepOutline(
+        named: "\(appearance)-docked",
+        settings: ["appearance": appearance, "paletteMode": "docked"], viewer: 2, terminal: 1)
+    }
+
+    try plantPanes([try loadedTextViewer(), shell], axis: "column", focused: 2)
+    try keepOutline(
+      named: "light-under-palette", settings: ["appearance": "light"], viewer: 1, terminal: 2,
+      coversViewer: true)
+  }
+
+  /// Launches over the planted layout, selects the text viewer's Reload from the focused terminal,
+  /// and keeps the window once the viewer's pane says it is the palette's target.
+  private func keepOutline(
+    named name: String, settings: [String: String], viewer: Int, terminal: Int,
+    others: [Int] = [], coversViewer: Bool = false
+  ) throws {
+    let app = launchApp(settings: settings)
+    let results = app.descendants(matching: .any)["command-palette-results"]
+
+    _ = waitForTerminal(in: app)
+
+    // A docked palette is always on show, so only its results say that it took the key.
+    let opened = settings["paletteMode"] == "docked" ? results : palette(in: app)
+
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(opened.appears(timeout: 5), "\(name): the palette never showed")
+    app.typeText("reload")
+
+    let viewerReload = row("Reload", kind: "Text Viewer command", in: app)
+
+    XCTAssertTrue(viewerReload.appears(timeout: 5), "\(name): the viewer's Reload was not listed")
+    arrow(to: viewerReload, in: app)
+    waitForOutline(viewer, true, in: app)
+
+    for other in others {
+      waitForOutline(other, false, in: app)
+    }
+
+    XCTAssertEqual(
+      pane(terminal, in: app).value as? String, "focused",
+      "\(name): the terminal lost its focus mark")
+
+    if coversViewer {
+      XCTAssertFalse(
+        pane(viewer, in: app).frame.intersection(results.frame).isEmpty,
+        "\(name): the results panel does not cover the outlined pane")
+    }
+
+    XCTAssertTrue(
+      waitForForeground(app, activating: true),
+      "\(name): uniterm was not frontmost, so no screenshot was taken")
+    settleForScreenshot()
+    keepForReview(mainWindow(in: app), check: "uterm-061-m1-foreign-row-outline", name: name)
+
+    app.terminate()
+  }
+
   /// Catches a list that does not tell a foreign row, an own-type row, and a row with no pane
   /// apart. The text viewer is focused, so its Reload is the own row. The browser's Reload is the
   /// foreign row, and the image viewer's Reload Folder has no pane, so it says why. Both
@@ -619,7 +694,11 @@ final class CommandPaletteUITests: UnitermUITestCase {
 
       XCTAssertTrue(dimmed.appears(timeout: 5), "no row says why it cannot run")
       XCTAssertTrue((dimmed.value as? String ?? "").hasSuffix(", disabled"))
-      keepScreenshot("4-rows-\(appearance)", of: app)
+      XCTAssertTrue(
+        waitForForeground(app, activating: true),
+        "uniterm was not frontmost, so no screenshot was taken")
+      keepForReview(
+        mainWindow(in: app), check: "uterm-061-m1-palette-rows-look", name: appearance)
 
       app.terminate()
     }

@@ -54,8 +54,8 @@ final class ExecPaneUITests: UnitermUITestCase {
     try plantLayout(String(decoding: data, as: UTF8.self))
   }
 
-  private func launchWithFixtures() -> XCUIApplication {
-    let app = launchApp(environment: ["UNITERM_TEST_APPLETS": "1"])
+  private func launchWithFixtures(settings: [String: String] = [:]) -> XCUIApplication {
+    let app = launchApp(environment: ["UNITERM_TEST_APPLETS": "1"], settings: settings)
     XCTAssertTrue(waitForForeground(app, activating: true))
     return app
   }
@@ -376,6 +376,96 @@ final class ExecPaneUITests: UnitermUITestCase {
     XCTAssertTrue(
       waitFor(title, timeout: 20) { $0 == "Results" },
       "the held event never reached the driver after Resume")
+  }
+
+  private static let suspendedLook = "uterm-043-m1-suspended-driver-look"
+
+  /// Keeps a suspended driver's pane, wide and at its narrowest, in Light, for a person to judge.
+  /// It also catches a strip that does not say the driver is suspended, a strip whose button is
+  /// not Resume, a window slot that does not count the suspension, and a window that stops
+  /// anywhere but two panes' minimum.
+  ///
+  /// The narrow strip's text is attached as `suspended-driver-narrow-status`. The test makes no
+  /// claim about whether the narrow strip shows its whole sentence.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedDriversStripForReview() throws {
+    try checkASuspendedDriversStrip(appearance: "light")
+  }
+
+  /// Keeps the same two pictures in Dark, and catches the same regressions.
+  ///
+  /// This test has not been run by the agent that wrote it.
+  func testASuspendedDriversStripForReviewDark() throws {
+    try checkASuspendedDriversStrip(appearance: "dark")
+  }
+
+  private func checkASuspendedDriversStrip(appearance: String) throws {
+    try plantExecPane(mode: "script", keys: [])
+
+    let app = launchWithFixtures(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+    let run = window.buttons["pane-exec-run-1"]
+    let title = window.staticTexts["fixture-slides-title"]
+
+    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
+
+    act("click Run", app) { run.click() }
+    approveOnce(in: app, value: nil)
+
+    XCTAssertTrue(waitFor(title, timeout: 20) { $0 == "Intro" }, "the driver never set the deck")
+
+    act("choose Suspend Controller", app) {
+      app.menuBars.menuItems["Suspend Controller"].click()
+    }
+
+    let status = window.staticTexts["pane-exec-status-1"]
+
+    XCTAssertTrue(
+      waitFor(status, timeout: 10) { $0.contains("is suspended") },
+      "the strip never said the driver is suspended")
+    XCTAssertEqual(run.title, "Resume")
+
+    let slot = window.descendants(matching: .any)["status-window-suspended-controllers"]
+
+    XCTAssertTrue(
+      waitFor(slot, timeout: 10) { $0 == "1 suspended" },
+      "the window slot never counted the one suspension")
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.suspendedLook, name: "\(appearance)-wide")
+
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(window.groups["pane-2"].appears(timeout: 20), "the split never opened a pane")
+
+    resize(window, toWidth: 0)
+    XCTAssertEqual(
+      window.frame.width, 2 * 200 + 5, accuracy: 2, "the window did not reach its minimum")
+
+    let divider = app.descendants(matching: .any)["divider-1-2"]
+
+    XCTAssertTrue(divider.appears(timeout: 5), "the window shows no divider between its panes")
+
+    let center = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+
+    act("drag the divider", app) {
+      center.press(forDuration: 0.2, thenDragTo: center.withOffset(CGVector(dx: -150, dy: 0)))
+    }
+
+    XCTAssertEqual(
+      window.groups["pane-1"].frame.width, 200, accuracy: 2,
+      "the driver's pane is not at a pane's minimum width")
+    XCTAssertTrue(status.exists, "the narrow pane lost its strip")
+    XCTAssertEqual(run.title, "Resume")
+
+    let narrow = XCTAttachment(string: status.value as? String ?? "(no value)")
+
+    narrow.name = "suspended-driver-narrow-status"
+    narrow.lifetime = .keepAlways
+    add(narrow)
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.suspendedLook, name: "\(appearance)-narrow")
   }
 
   private static let declaration =

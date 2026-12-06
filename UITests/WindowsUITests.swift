@@ -88,6 +88,150 @@ final class WindowsUITests: UnitermUITestCase {
     XCTAssertTrue(one.exists, "the first window closed with it")
   }
 
+  /// Catches a Pop Out that reloads a rendered Markdown page, loses its scroll position, or leaves
+  /// the keyboard out of the moved pane. A long page beside a terminal is scrolled with Space, and
+  /// a heading's offset from the pane's top is recorded. After View > Pop Out Pane the page is in
+  /// the new window and gone from the first, the heading sits at the same offset, the pane has
+  /// the focus mark, and Space scrolls the page with no click.
+  ///
+  /// Every line of the page is short, so a pane of another width wraps none of them and the
+  /// offset can only move with the scroll position. It cannot prove that the page's process was
+  /// kept, since a reload that restored the same position reads the same.
+  func testPopOutPaneKeepsARenderedMarkdownPageItsScrollAndItsKeyboard() throws {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-popout-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let file = folder.appendingPathComponent("long.md")
+    let sections = (0..<120).map { "## Section \($0)\n\nParagraph \($0).\n" }
+
+    try Data(("# Long page\n\n" + sections.joined(separator: "\n")).utf8).write(to: file)
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1100,"height":600},"highWaterMark":3,
+      "focusedPane":2,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"terminal","version":1,"payload":{}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"text-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(file.path)","sidebarShown":false}}}}]}}]}
+      """)
+
+    let app = launchApp()
+    let one = mainWindow(1, in: app)
+
+    _ = waitForTerminal(in: app)
+
+    let page = one.descendants(matching: .any)["text-viewer-markdown"]
+
+    XCTAssertTrue(page.appears(timeout: 30), "the Markdown page never showed")
+    XCTAssertTrue(
+      waitFor(
+        one.descendants(matching: .any).matching(identifier: "status-applet-0").firstMatch,
+        timeout: 30
+      ) { $0.hasSuffix(" lines") }, "the page never rendered")
+
+    page.click()
+    XCTAssertTrue(
+      waitFor(one.groups["pane-2"], timeout: 10) { $0 == "focused" },
+      "the click left the viewer unfocused")
+
+    let top = heading("Long page", in: one)
+
+    XCTAssertTrue(top.appears(timeout: 10), "the page's first heading is not on screen")
+
+    let unscrolled = top.frame.minY
+
+    app.typeKey(.space, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { !top.exists || top.frame.minY < unscrolled - 50 },
+      "Space did not scroll the page before the move. \(focusReport(app))")
+
+    // After one page of scroll the pane shows a run of sections, each about 90 points high. The
+    // first whose heading lies whole inside the pane is the one to follow.
+    let before = one.groups["pane-2"].frame
+    let number = try XCTUnwrap(
+      (0..<40).first {
+        let section = heading("Section \($0)", in: one)
+
+        guard section.exists else { return false }
+
+        let frame = section.frame
+
+        return frame.minY > before.minY + 4 && frame.maxY < before.maxY - 4
+      }, "no section heading lies inside the pane after the scroll")
+    let followed = "Section \(number)"
+    let offset = try XCTUnwrap(
+      settledOffset(of: heading(followed, in: one), in: one.groups["pane-2"]),
+      "the scroll never came to rest")
+
+    app.menuBars.menuBarItems["View"].click()
+    app.menuBars.menuItems["Pop Out Pane"].click()
+
+    let two = mainWindow(2, in: app)
+    let moved = two.groups["pane-2"]
+
+    XCTAssertTrue(two.appears(timeout: 20), "Pop Out Pane opened no window")
+    XCTAssertTrue(moved.appears(timeout: 10), "the pane lost its number")
+    XCTAssertTrue(
+      two.descendants(matching: .any)["text-viewer-markdown"].appears(timeout: 10),
+      "the page is not in the new window")
+    XCTAssertTrue(waitForPaneCount(1, in: one), "the first window kept the moved pane")
+    XCTAssertFalse(
+      one.descendants(matching: .any)["text-viewer-markdown"].exists,
+      "the page is still in the first window")
+
+    let kept = try XCTUnwrap(
+      settledOffset(of: heading(followed, in: two), in: moved),
+      "\(followed) is not in the moved page, or the page never came to rest")
+
+    XCTAssertEqual(kept, offset, accuracy: 2, "the page lost its scroll position in the move")
+    XCTAssertTrue(
+      waitFor(moved, timeout: 10) { $0 == "focused" },
+      "the moved pane has no focus mark. \(focusReport(app))")
+
+    app.typeKey(.space, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        let now = heading(followed, in: two)
+
+        return !now.exists || now.frame.minY - moved.frame.minY < kept - 50
+      }, "Space did not scroll the moved page, so the keyboard is elsewhere. \(focusReport(app))")
+    XCTAssertTrue(one.textViews["terminal"].exists, "the first window lost its terminal")
+  }
+
+  /// A heading of the rendered Markdown page in `window`, by its text.
+  private func heading(_ text: String, in window: XCUIElement) -> XCUIElement {
+    window.descendants(matching: .any)["text-viewer-markdown"].staticTexts.matching(
+      NSPredicate(format: "value == %@ OR label == %@", text, text)
+    ).firstMatch
+  }
+
+  /// The element's distance below the pane's top, once two reads in a row agree. A scroll that is
+  /// still moving gives reads that differ. Nil when the element is missing or never rests.
+  private func settledOffset(of element: XCUIElement, in pane: XCUIElement) -> CGFloat? {
+    var last: CGFloat?
+    var settled: CGFloat?
+
+    _ = pollUntil(timeout: 10) {
+      guard element.exists, pane.exists else { return false }
+
+      let now = element.frame.minY - pane.frame.minY
+
+      if let last, abs(last - now) < 0.5 {
+        settled = now
+        return true
+      }
+
+      last = now
+      return false
+    }
+
+    return settled
+  }
+
   /// Records what a moved terminal shows when its screen is missing, with every window's terminals
   /// and a screenshot. CI has lost the screen once and local runs never have, so the attachments
   /// show whether the shell restarted, the text scrolled out of view, or the screen was cleared.

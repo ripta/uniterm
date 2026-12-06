@@ -454,4 +454,174 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
     keepForReview(window, check: "browser-pause-marker", name: "light-background")
   }
+
+  // MARK: A dialog in a controller's tab
+
+  private static let confirmMessage = "Delete the synthetic draft?"
+
+  /// The page paints before it asks, so the card sits over a page and not over a blank tab.
+  private static let confirmPage = """
+    <!doctype html><title>Confirm</title><p>Confirm fixture</p>
+    <script>
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () { confirm('\(confirmMessage)'); });
+    });
+    </script>
+    """
+
+  /// A browser pane beside the source pane, seeded with a loopback page, as Janet source that
+  /// binds the pane to `browser`.
+  private func browserLayoutSource(port: String) -> String {
+    """
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :browser :control :remote-controlled
+                     :url "http://127.0.0.1:\(port)/seed.html"}]}))
+    (def [_ placed] (layout :panes))
+    (def browser (placed :pane-id))
+    """
+  }
+
+  private func text(of path: String) -> String {
+    (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+  }
+
+  /// Catches a dialog card that hides that a controller drives the tab, or words the note another
+  /// way, while the tab's owner holds the browser script power. The screenshots show the card in
+  /// each appearance. The test cannot judge the note's size, its color, or how it wraps.
+  func testADialogInAControllersTabShowsTheControllerNoteLight() throws {
+    try checkTheControllerNote(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testADialogInAControllersTabShowsTheControllerNoteLight`,
+  /// with the screenshot in Dark.
+  func testADialogInAControllersTabShowsTheControllerNoteDark() throws {
+    try checkTheControllerNote(appearance: "dark")
+  }
+
+  private func checkTheControllerNote(appearance: String) throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+    try server.write(page: "confirm.html", Self.confirmPage)
+
+    let port = try server.start(in: self, app: app)
+
+    // The note shows only while the tab's owner holds its powers, so the run outlives the test.
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Dialog Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-script})
+
+      (import uniterm)
+
+      \(browserLayoutSource(port: port))
+
+      (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/confirm.html"})
+
+      (for i 0 120 (os/sleep 1))
+      """, named: "dialog", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let note = window.descendants(matching: .any)["browser-dialog-controller"]
+    let message = window.descendants(matching: .any)["browser-dialog-message"]
+
+    XCTAssertTrue(
+      note.appears(timeout: 35),
+      "the card never said a controller drives the tab. The script's status: "
+        + "\(text(of: run.status)) \(text(of: run.errors))")
+    XCTAssertEqual(
+      note.value as? String, "A controller drives this tab. It can answer this dialog for you.")
+    XCTAssertEqual(message.value as? String, Self.confirmMessage)
+    XCTAssertTrue(
+      window.descendants(matching: .any)["browser-dialog-source"].exists,
+      "the card does not name the page")
+    XCTAssertTrue(window.buttons["browser-dialog-ok"].exists, "the card has no OK")
+    XCTAssertTrue(window.buttons["browser-dialog-cancel"].exists, "the card has no Cancel")
+
+    keepForReview(
+      window, check: "uterm-019-m3-dialog-controller-note", name: "\(appearance)-confirm")
+  }
+
+  // MARK: Page output
+
+  private static let needlePage = """
+    <!doctype html><title>Needle</title>
+    <h1>Page output fixture</h1><p>The text uniterm-needle sits in this page.</p>
+    """
+
+  /// Catches a `pdf` whose bytes are not a PDF once they cross the script wire, and a `find` that
+  /// answers the same for text the page holds and text it does not. The package tests prove both
+  /// commands in a test host. Only the real app shows the bytes and the answer reaching a
+  /// controller's script. The test cannot prove what the PDF shows.
+  func testAControllerReadsAPagesPDFHeaderAndAFindResult() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+    try server.write(page: "needle.html", Self.needlePage)
+
+    let port = try server.start(in: self, app: app)
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Page Output Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :pane-capture})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      \(browserLayoutSource(port: port))
+
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/needle.html"}))
+      (def tab (opened :tab-id))
+      (def reader (browser/events browser tab :cursor (opened :cursor)))
+
+      (browser/wait-for reader "navigation-finished" 30000)
+
+      (def document (browser/await-bytes reader (browser/pdf tab) 30000))
+      (print "pdf-header " (string/slice document 0 (min 5 (length document))))
+
+      (def present (browser/await-find reader (browser/find-text tab "uniterm-needle") 30000))
+      (print "present " (get present "match-found"))
+
+      (def absent (browser/await-find reader (browser/find-text tab "uniterm-absent") 30000))
+      (print "absent " (get absent "match-found"))
+      """, named: "page-output", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+    let lines = text(of: run.output).split(separator: "\n").map(String.init)
+
+    XCTAssertEqual(result, "exit=0\n", "\(text(of: run.errors))\n\(lines)")
+    XCTAssertTrue(
+      lines.contains("pdf-header %PDF-"), "the PDF's bytes do not start a PDF: \(lines)")
+    XCTAssertTrue(lines.contains("present true"), "find missed text the page holds: \(lines)")
+    XCTAssertTrue(lines.contains("absent false"), "find matched text the page lacks: \(lines)")
+  }
 }

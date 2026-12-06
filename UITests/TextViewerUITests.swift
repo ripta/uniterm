@@ -421,6 +421,180 @@ final class TextViewerUITests: UnitermUITestCase {
     XCTAssertTrue(waitForNoSheet(in: window, timeout: 3), "closing a viewer asked first")
   }
 
+  // MARK: Screenshots
+
+  /// Catches a Save Screenshot As that writes nothing for a text viewer, writes an image of another
+  /// size than the document area, or writes a blank one. A planted pane shows an RTF with a
+  /// heading and a table, and the panel is answered through the debug hook. The test never runs
+  /// Copy Screenshot, since that would replace the developer's clipboard. It cannot prove the image
+  /// shows the document as the screen did, and it covers neither a PDF nor a Markdown page.
+  func testSaveScreenshotAsWritesAPNGOfTheDocument() throws {
+    let file = try writeRTF("note.rtf", in: try makeFolder())
+    let target = URL(fileURLWithPath: scratch + "-screenshot.png")
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    try plantViewer(path: file.path)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no text viewer pane")
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0.hasSuffix(" characters") },
+      "the RTF never showed")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let document = window.descendants(matching: .any)["text-viewer-scroll"]
+
+    XCTAssertTrue(document.appears(timeout: 5), "the document area is not in the window")
+
+    let area = document.frame
+    let scale = pixelsPerPoint(of: window)
+
+    let saved = try saveScreenshot(
+      "Save Screenshot As\u{2026}", to: target, in: app, window: window)
+
+    XCTAssertEqual(CGFloat(saved.image.pixelsWide), area.width * scale, accuracy: 2)
+    XCTAssertEqual(CGFloat(saved.image.pixelsHigh), area.height * scale, accuracy: 2)
+    XCTAssertFalse(isOneFlatColor(saved.image), "the screenshot is one flat color")
+  }
+
+  // MARK: Web links
+
+  private static let linkText = "Open the fixture page"
+
+  /// Launches a terminal beside an empty text viewer, with a browser pane after them when
+  /// `withBrowser` is set. It starts the fixture server from the terminal, then opens a Markdown
+  /// file in the viewer whose one link points at the server's `/linked.html`. The file is written
+  /// after the server starts, since the link holds its port.
+  private func openLinkedDocument(
+    withBrowser: Bool
+  ) throws -> (
+    app: XCUIApplication, window: XCUIElement, server: BrowserFixtureServer, link: String
+  ) {
+    let folder = try makeFolder()
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+    let text =
+      #"{"type":"text-viewer","version":1,"payload":{"startDirectory":"\#(folder.path)"}}"#
+    let page =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    let panes = withBrowser ? [shell, text, page] : [shell, text]
+    let weight = 1.0 / Double(panes.count)
+    let children = panes.enumerated().map { index, applet in
+      #"{"weight":\#(weight),"node":{"kind":"pane","id":\#(index + 1),"applet":\#(applet)}}"#
+    }
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1300,"height":700},"highWaterMark":4,
+      "focusedPane":1,"tree":{"kind":"split","id":4,"axis":"row","children":[
+      \(children.joined(separator: ","))]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    try server.write(
+      page: "linked.html", "<!doctype html><title>Linked</title><p>Linked fixture</p>")
+
+    let port = try server.start(in: self, app: app)
+    let link = "http://127.0.0.1:\(port)/linked.html"
+    let file = folder.appendingPathComponent("links.md")
+
+    try Data("# Links\n\n[\(Self.linkText)](\(link))\n".utf8).write(to: file)
+
+    let open = window.buttons["text-viewer-open"]
+
+    XCTAssertTrue(open.appears(timeout: 10), "the empty viewer has no Open button")
+    open.click()
+    choose(file, in: app, window: window)
+
+    XCTAssertTrue(
+      window.links[Self.linkText].appears(timeout: 30),
+      "the Markdown page never showed its link. \(focusReport(app))")
+
+    return (app, window, server, link)
+  }
+
+  /// Catches a web link in a document that opens nothing, asks about another app, or replaces the
+  /// page of the browser's own tab, when a browser pane sits in the window. A real click on the
+  /// link in a Markdown page opens the address in a new selected tab of that pane, and the pane
+  /// takes focus. The link points at the loopback fixture server, and the server's log proves the
+  /// tab loaded it. The package tests prove the walk that picks the pane. Only the real app shows
+  /// the click reaching the page and the tab landing.
+  func testAWebLinkInADocumentOpensInANewTabOfTheBrowserPaneBesideIt() throws {
+    let (_, window, server, _) = try openLinkedDocument(withBrowser: true)
+    let pane = window.groups["pane-3"]
+    let opened = pane.descendants(matching: .any)["tab-1"]
+
+    XCTAssertFalse(opened.exists, "the browser pane had a second tab before the click")
+
+    window.links[Self.linkText].click()
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /linked.html"),
+      "no tab asked for the linked page. The server saw \(server.requests)")
+    XCTAssertTrue(opened.appears(timeout: 10), "the browser pane has no new tab")
+    XCTAssertTrue(
+      waitFor(opened, timeout: 10) { $0 == "selected" }, "the new tab is not the selected one")
+    XCTAssertTrue(
+      waitFor(pane.descendants(matching: .any)["browser-address"], timeout: 10) {
+        $0.hasSuffix("/linked.html")
+      },
+      "the browser pane does not show the link's address")
+    XCTAssertTrue(
+      waitFor(pane, timeout: 10) { $0 == "focused" }, "the browser pane did not take focus")
+    XCTAssertFalse(window.sheets.firstMatch.exists, "the link asked about another app")
+    XCTAssertTrue(window.links[Self.linkText].exists, "the document left its page")
+  }
+
+  /// Catches a web link in a document that leaves uniterm without asking, or asks in other words,
+  /// when no pane in the window opens it. The click raises one question that names the app macOS
+  /// would use and the address, and Cancel opens nothing. The app's name depends on the machine's
+  /// default browser, so the test matches the words around it. The link points at the loopback
+  /// fixture server, whose log proves nothing loaded it. The test never presses the Open button,
+  /// so it cannot prove the handoff itself.
+  func testAWebLinkInADocumentWithNoBrowserPaneAsksAndCancelOpensNothing() throws {
+    let (app, window, server, link) = try openLinkedDocument(withBrowser: false)
+
+    window.links[Self.linkText].click()
+
+    let sheet = window.sheets.firstMatch
+
+    XCTAssertTrue(sheet.appears(timeout: 10), "the click raised no question")
+
+    let texts = sheet.staticTexts.allElementsBoundByIndex.map { $0.value as? String ?? "" }
+
+    XCTAssertTrue(
+      texts.contains { $0.hasPrefix("Open this link in ") && $0.hasSuffix("?") },
+      "the question does not ask about an app: \(texts)")
+    XCTAssertTrue(
+      texts.contains { $0.contains("No pane in this window opens it. \(link)") },
+      "the question does not say why, with the address: \(texts)")
+    let offer = NSPredicate(format: "title BEGINSWITH 'Open in ' OR label BEGINSWITH 'Open in '")
+
+    XCTAssertTrue(sheet.buttons.matching(offer).firstMatch.exists, "the question offers no Open")
+
+    let cancel = sheet.buttons["Cancel"]
+
+    XCTAssertTrue(cancel.exists, "the question offers no Cancel")
+    cancel.click()
+
+    XCTAssertTrue(waitForNoSheet(in: window), "Cancel left the question up")
+    XCTAssertTrue(window.links[Self.linkText].exists, "the document left its page")
+    XCTAssertFalse(
+      window.descendants(matching: .any)["browser"].exists, "Cancel opened a browser pane")
+    XCTAssertEqual(
+      server.requests("GET /linked.html"), [], "something loaded the link after Cancel")
+    XCTAssertTrue(waitForForeground(app), "another app came forward after Cancel")
+  }
+
   // MARK: Find
 
   private func findField(in window: XCUIElement) -> XCUIElement {

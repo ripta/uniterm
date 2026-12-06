@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// Asks a form from a script through the wire, in the running app, as a user's script would.
@@ -11,6 +12,10 @@ import XCTest
 final class QuestionsWireUITests: UnitermUITestCase {
   private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
     mainWindow(in: app).descendants(matching: .any)[identifier]
+  }
+
+  private func mainWindows(in app: XCUIApplication) -> XCUIElementQuery {
+    app.windows.matching(NSPredicate(format: "identifier BEGINSWITH 'main-window'"))
   }
 
   /// Catches a form call that never reaches the real windows. A declared script that holds only
@@ -238,6 +243,9 @@ final class QuestionsWireUITests: UnitermUITestCase {
   /// command runs outside every pane and waits on the external sheet. Allow for This Run lets its
   /// form open as the program's first pane, the header names the command, and typing and Return
   /// answer it.
+  ///
+  /// It also catches a first form that opens a window of its own while one is open. The form's
+  /// pane is in the first window, and no second window exists.
   func testAnAskOutsideAnyTabWaitsOnTheSheetAndItsFormOpensOnAllow() throws {
     let command = try bundledCommand()
     let app = launchApp()
@@ -294,13 +302,92 @@ final class QuestionsWireUITests: UnitermUITestCase {
 
     let name = element("questions-requester-name", in: app)
 
-    XCTAssertTrue(name.appears(timeout: 30), "the form never opened")
+    XCTAssertTrue(name.appears(timeout: 30), "the form never opened in the first window")
     XCTAssertEqual(name.value as? String, "uniterm ask")
+    XCTAssertEqual(mainWindows(in: app).count, 1, "the first form opened a window of its own")
 
     app.typeText("Ada")
     app.typeKey(.return, modifierFlags: [])
 
     XCTAssertEqual(waitForFile(status), "exit=0\n", (try? String(contentsOfFile: errors)) ?? "")
     XCTAssertEqual(try String(contentsOfFile: output, encoding: .utf8), "Ada\n")
+  }
+
+  /// Catches a first form from outside any tab that brings uniterm forward. A declared script that
+  /// holds only the ask power runs outside every pane. It is approved, and waits. Finder comes
+  /// forward, and only then does the script ask. The form opens in the first window, and Finder is
+  /// still the frontmost app.
+  ///
+  /// A declared script runs with no file access, so it cannot watch for a file. It reads a line of
+  /// standard input instead, and the shell feeds that line once the test creates the gate file.
+  /// Every wait in the shell also ends when the shell's own file is gone, so a failed test leaves
+  /// nothing running.
+  ///
+  /// It cannot prove that the window was not made key, which no other app can read. The package
+  /// tests prove that. The form is left unanswered, since answering it would bring uniterm forward.
+  func testAnAskOutsideAnyTabOpensItsFormWithoutBringingUnitermForward() throws {
+    let command = try bundledCommand()
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+
+    let fixture = scratch + "-background.janet"
+    let shell = scratch + "-background.sh"
+    let gate = scratch + "-background.gate"
+    let output = scratch + "-background.out"
+    let errors = scratch + "-background.err"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Outside Ask"}
+        {:kind :ask-user})
+
+      (import uniterm)
+
+      (file/read stdin :line)
+      (print "name " (uniterm/ask-text "Name?"))
+      """, to: fixture)
+
+    try write(
+      """
+      (
+        while kill -0 $$ 2> /dev/null && [ -e "\(shell)" ]; do sleep 0.1; done
+        (
+          until [ -e "\(gate)" ] || [ ! -e "\(shell)" ]; do sleep 0.1; done
+          echo go
+        ) | "\(command)" run --socket "\(testSocket)" "\(fixture)" > "\(output)" 2> "\(errors)"
+      ) < /dev/null > /dev/null 2>&1 &
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [fixture, shell, gate, output, errors] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let name = element("questions-requester-name", in: app)
+
+    XCTAssertFalse(name.exists, "the script asked before its gate")
+
+    XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
+      }, "Finder never came forward")
+
+    try write("", to: gate)
+
+    XCTAssertTrue(
+      name.appears(timeout: 30),
+      "the form never opened in the first window. "
+        + ((try? String(contentsOfFile: errors, encoding: .utf8)) ?? ""))
+    XCTAssertEqual(mainWindows(in: app).count, 1, "the first form opened a window of its own")
+    XCTAssertEqual(
+      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder",
+      "the first form brought uniterm forward")
   }
 }

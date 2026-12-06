@@ -186,8 +186,12 @@ final class PresentationUITests: UnitermUITestCase {
   /// Starts the presenter example on a synthetic deck of three slides, answers its review, and
   /// waits until the slide pane shows the first slide and holds the keyboard. The deck's
   /// definitions sit in a slide of their own at the end, so the example must drop that slide.
-  private func startPresenter(in app: XCUIApplication) throws -> (run: ScriptRun, page: XCUIElement)
-  {
+  ///
+  /// With `taggedNotes`, the first slide carries a speaker notes comment, so the presenter wants a
+  /// notes window.
+  private func startPresenter(
+    in app: XCUIApplication, taggedNotes: Bool = false
+  ) throws -> (run: ScriptRun, page: XCUIElement) {
     let folder = try makeDeckFolder()
 
     try solidPNG(width: 400, height: 200, red: 255, green: 0, blue: 0)
@@ -196,13 +200,14 @@ final class PresentationUITests: UnitermUITestCase {
       .write(to: folder.appendingPathComponent("blue.png"))
 
     let deck = folder.appendingPathComponent("deck.md")
+    let notes = taggedNotes ? "\n<!-- notes: Greet the room. -->\n" : ""
 
     try Data(
       """
       # Synthetic Talk
 
       Step with the keys.
-
+      \(notes)
       ---
 
       ## Red
@@ -236,12 +241,17 @@ final class PresentationUITests: UnitermUITestCase {
 
     answerFirstReview(in: app, pressing: "pending-requests-allow-session")
 
-    let started = waitForFile(run.output)
+    // The presenter prints its display message before this line, and one read of the file can
+    // hold the first alone.
+    var started: String?
 
     XCTAssertTrue(
-      started?.contains("Presenting 3 slides") == true,
-      "\(started ?? "no output"). \(errorText(run))")
-    XCTAssertTrue(started?.contains("Stop Presentation") == true)
+      pollUntil(timeout: 60) {
+        started = try? String(contentsOfFile: run.output, encoding: .utf8)
+
+        return started?.contains("Presenting 3 slides") == true
+          && started?.contains("Stop Presentation") == true
+      }, "\(started ?? "no output"). \(errorText(run))")
 
     let page = window.descendants(matching: .any)["text-viewer-markdown"]
 
@@ -368,6 +378,50 @@ final class PresentationUITests: UnitermUITestCase {
     XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
     XCTAssertTrue(showsRed(), "the pane lost the last slide when the presenter ended")
     keepElementScreenshot(window, named: "presenter-after-stop")
+  }
+
+  /// Catches a presenter that opens a notes window on one display, or that never tells the speaker
+  /// why the tagged notes are not shown. The deck's first slide has a speaker notes comment. With
+  /// one display the run's output says to connect the projector and rerun, no second window opens,
+  /// and the slides still step and stop.
+  ///
+  /// The display is the debug build's synthetic single display. It cannot prove what a real
+  /// machine with one screen reports, or the mirrored and three-display outcomes.
+  func testThePresenterOnOneDisplaySaysWhyTaggedNotesAreNotShown() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(environment: Self.oneDisplay)
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app, taggedNotes: true)
+    let output = try String(contentsOfFile: run.output, encoding: .utf8)
+
+    XCTAssertTrue(
+      output.contains(
+        "Only one display is in use. Connect the projector and rerun to see speaker notes."),
+      "the run never said why the notes are not shown: \(output). \(errorText(run))")
+    XCTAssertFalse(
+      output.contains("To add speaker notes"), "the presenter did not see the tagged notes")
+    XCTAssertFalse(mainWindow(2, in: app).exists, "a notes window opened on one display")
+    XCTAssertEqual(app.windows.matching(identifier: "main-window").count, 1)
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+
+    XCTAssertFalse(showsRed(), "the first slide shows an image")
+    app.typeKey(.rightArrow, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { showsRed() },
+      "the slides did not step with the notes left out. \(errorText(run))")
+    XCTAssertFalse(mainWindow(2, in: app).exists, "a step opened a notes window")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    XCTAssertTrue(
+      app.descendants(matching: .any)["command-palette"].appears(timeout: 5),
+      "the palette never showed")
+    app.typeText("Stop Presentation")
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
   }
 
   /// Catches a presenter that does not end, or ends with an error, when its slide pane is gone and

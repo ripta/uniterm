@@ -23,6 +23,8 @@ import XCTest
 final class MessageHistoryUITests: UnitermUITestCase {
   private static let filterCheck = "uterm-017-m2-history-filter-focus-pane"
   private static let lossCheck = "uterm-017-m2-history-loss-strip"
+  private static let labelsCheck = "uterm-047-m1-script-labels-in-history"
+  private static let noticeCheck = "uterm-047-m2-limit-notice-look"
 
   /// The source of the poster script's rows, as a pattern. The label is what the transport
   /// established: the file's ID with its mark, then the session and its pane.
@@ -61,10 +63,12 @@ final class MessageHistoryUITests: UnitermUITestCase {
 
     settleForScreenshot()
     keepForReview(window, check: Self.filterCheck, name: "light-history")
+    keepForReview(window, check: Self.labelsCheck, name: "light-history")
     chooseAppearance("Dark", in: app)
     reopenHistoryIfClosed(in: app)
     settleForScreenshot()
     keepForReview(window, check: Self.filterCheck, name: "dark-history")
+    keepForReview(window, check: Self.labelsCheck, name: "dark-history")
     chooseAppearance("Light", in: app)
     reopenHistoryIfClosed(in: app)
 
@@ -333,6 +337,211 @@ final class MessageHistoryUITests: UnitermUITestCase {
     try checkErrorFlood(appearance: "dark")
   }
 
+  // MARK: Limits
+
+  /// Catches a looping script that brings no limit notice or more than one, a notice that does not
+  /// name the script or that the script's own label carries, a held line that never gets its turn
+  /// back, and a limited stretch that ends without its count.
+  ///
+  /// It keeps the notice on the bar, the held line on the bar, and the history, in Light, for a
+  /// person to judge. `testALoopingScriptBringsOneLimitNoticeAndItsHeldLineForReviewInDark` does
+  /// the same in Dark.
+  ///
+  /// The stretch ends here because the pane closes. Left alone it ends once every turn is back,
+  /// over a minute after the script's last turn, which this test does not wait for. The table
+  /// builds only the rows in view, so the test counts the notice among those.
+  func testALoopingScriptBringsOneLimitNoticeAndItsHeldLineForReview() throws {
+    try checkLimitNotice(appearance: "light")
+  }
+
+  /// As `testALoopingScriptBringsOneLimitNoticeAndItsHeldLineForReview`, in Dark.
+  func testALoopingScriptBringsOneLimitNoticeAndItsHeldLineForReviewInDark() throws {
+    try checkLimitNotice(appearance: "dark")
+  }
+
+  private func checkLimitNotice(appearance: String) throws {
+    executionTimeAllowance = 120
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+    let message = window.staticTexts["status-message"]
+
+    _ = waitForTerminal(in: app)
+    try openRemoteControlledPane(in: app)
+
+    // A source has six bar turns, and a line dwells 1.5 seconds. So the seventh turn is the first
+    // one refused, about 9 seconds in. Twelve lines keep the loop posting past the first refill at
+    // 10 seconds, and leave the notice's row among the rows the history builds.
+    let lines = 12
+    let status = try startLoop(lines: lines, in: app)
+
+    let notice = "is posting faster than the bar can show"
+    let noticeOnBar =
+      #"^uniterm: \#(Self.poster) is posting faster than the bar can show\. "#
+      + #"Its newest post shows as its turns come back, and the history keeps every post\.$"#
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 30) { $0.contains(notice) },
+      "no limit notice reached the bar, which shows '\(message.value as? String ?? "")'")
+
+    // The held line takes the bar from the notice after one dwell of 1.5 seconds. So the capture
+    // comes straight after the wait, and the bar is read again after it.
+    keepForReview(window, check: Self.noticeCheck, name: "\(appearance)-notice-on-bar")
+
+    let captured = message.value as? String ?? ""
+    XCTAssertNotNil(
+      captured.range(of: noticeOnBar, options: .regularExpression),
+      "the bar showed '\(captured)' right after the capture, so the picture may not hold the "
+        + "notice")
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 30) { !$0.hasPrefix("uniterm: ") && $0.contains(": tick ") },
+      "the script's held line never took the bar, which shows '\(message.value as? String ?? "")'")
+    settleForScreenshot()
+    keepForReview(window, check: Self.noticeCheck, name: "\(appearance)-held-line-on-bar")
+
+    let result = try XCTUnwrap(waitForFile(status), "the loop never ended")
+    let errors = (try? String(contentsOfFile: status + ".err", encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", "the loop failed: \(errors)")
+
+    app.typeKey("w", modifierFlags: .command)
+
+    if window.sheets.firstMatch.appears(timeout: 2) {
+      app.typeKey(.return, modifierFlags: [])
+    }
+
+    XCTAssertTrue(waitUntilGone(window.groups["pane-2"], timeout: 15), "pane 2 never closed")
+
+    openHistory(in: app)
+
+    let held = rows(
+      containing: "held back and never got a turn on the bar. The history keeps them.", in: window)
+
+    XCTAssertTrue(held.firstMatch.appears(timeout: 10), "the stretch ended without its count")
+
+    let script = #".+\.janet \(declared file\), Terminal session in Pane 2[^:]*"#
+
+    assertOrder(
+      [
+        #"^info  \#(script): \d+ (post was|posts were) held back and never got a turn on the "#
+          + #"bar\. The history keeps them\.$"#,
+        #"^info  \#(script): tick \#(lines) of \#(lines)$"#,
+        #"^info  uniterm: \#(script) is posting faster than the bar can show\. "#,
+      ], in: shownLines(in: window))
+    XCTAssertEqual(held.count, 1, "the stretch has more than one count row")
+    XCTAssertEqual(
+      rows(containing: notice, in: window).count, 1, "the loop brought more than one notice")
+
+    settleForScreenshot()
+    keepForReview(window, check: Self.noticeCheck, name: "\(appearance)-history")
+  }
+
+  /// Catches a terminal's flood that keeps another terminal's note off the bar or out of the
+  /// history, a flood that is never counted, and a count that does not add up. Pane 1 sends 200
+  /// notifications with no pause, and pane 2 sends one as soon as the flood is written. The bar
+  /// ends on pane 2's note. The history holds it, and holds one row for what pane 1's terminal
+  /// dropped. The rows that got through and the dropped count come to 200.
+  ///
+  /// The flood is over in milliseconds, so the test cannot prove that pane 2's note arrives while
+  /// pane 1 still writes. It proves that the note arrives while pane 1's lines hold the bar.
+  func testAFloodingTerminalLeavesAnotherTerminalsNoteOnTheBarAndCountsItsDrops() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let flood = 200
+
+    let go = scratch + "-storm.go"
+    let flooded = scratch + "-storm.done"
+    let storm = scratch + "-storm.sh"
+    let beside = scratch + "-beside.sh"
+    let status = scratch + "-beside.status"
+
+    try write(
+      """
+      attempts=0
+      while [ ! -e "\(go)" ] && [ $attempts -lt 600 ]; do
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+
+      i=1
+      while [ $i -le \(flood) ]; do
+        printf '\\033]9;burst %d\\a' $i
+        i=$((i + 1))
+      done
+      echo done > "\(flooded)"
+      """, to: storm)
+
+    try write(
+      """
+      touch "\(go)"
+
+      attempts=0
+      while [ ! -e "\(flooded)" ] && [ $attempts -lt 600 ]; do
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+
+      printf '\\033]9;beside note\\a'
+      echo done > "\(status)"
+      """, to: beside)
+
+    addTeardownBlock {
+      for path in [go, flooded, storm, beside, status] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    _ = waitForTerminal(in: app)
+    runInTerminal(storm, in: app)
+
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(
+      waitFor(terminal(2, in: window), timeout: 40) { $0.contains("% ") },
+      "pane 2's shell never showed a prompt")
+    runInTerminal(beside, in: app)
+
+    XCTAssertNotNil(waitForFile(flooded), "pane 1 never sent its flood")
+    XCTAssertNotNil(waitForFile(status), "pane 2 never sent its note")
+
+    let message = window.staticTexts["status-message"]
+
+    XCTAssertTrue(
+      waitFor(message, timeout: 15) { $0.hasSuffix(": beside note") },
+      "pane 2's note never took the bar, which shows '\(message.value as? String ?? "")'")
+
+    openHistory(in: app)
+    chooseFilter(endingWith: "(pane 2)", in: window)
+
+    let note = rows(containing: "beside note", in: window)
+
+    XCTAssertEqual(note.count, 1, "the history holds \(note.count) rows of pane 2's note")
+    XCTAssertNotNil(
+      (note.firstMatch.value as? String ?? "").range(
+        of: #"^info  .+ \(pane 2\): beside note$"#, options: .regularExpression),
+      "pane 2's row reads '\(note.firstMatch.value as? String ?? "")'")
+
+    chooseFilter(endingWith: "(pane 1)", in: window)
+
+    // The terminal reports its count once it has dropped nothing for a second.
+    let dropped = rows(containing: "dropped to stay within the terminal's bound.", in: window)
+
+    XCTAssertTrue(dropped.firstMatch.appears(timeout: 10), "pane 1's drops were never counted")
+    XCTAssertEqual(dropped.count, 1, "pane 1's drops were counted more than once")
+
+    let text = dropped.firstMatch.value as? String ?? ""
+    let count = firstMatch(
+      #"^info  .+ \(pane 1\): (\d+) notifications from (?:a terminal tab|the terminal tab ‘.*’) "#
+        + #"were dropped to stay within the terminal's bound\.$"#, in: text)
+    let passed = rows(containing: "): burst ", in: window).count
+
+    XCTAssertNotNil(count, "pane 1's count row reads '\(text)'")
+    XCTAssertGreaterThan(passed, 0, "none of pane 1's notifications reached the history")
+    XCTAssertEqual(
+      passed + (count.flatMap { Int($0) } ?? 0), flood,
+      "\(passed) rows and the count in '\(text)' do not come to \(flood)")
+  }
+
   /// How long one existence query of `element` takes, in seconds, to two decimals.
   private func timeQuery(_ element: XCUIElement) -> String {
     let started = Date()
@@ -554,6 +763,58 @@ final class MessageHistoryUITests: UnitermUITestCase {
     let errors = (try? String(contentsOfFile: status + ".err", encoding: .utf8)) ?? ""
 
     XCTAssertEqual(result, "exit=0\n", "posting \(count) \(level.rawValue) failed: \(errors)")
+  }
+
+  /// Starts a shell loop in the focused pane's terminal, and returns at once with the file the
+  /// shell writes when the loop ends. Each pass runs a declared file through the bundled command,
+  /// and the file posts one info line, `tick <n> of <count>`. The shell then sleeps a second. Each
+  /// line differs, since the bar folds a repeat into the line it already shows. The pane must have
+  /// remote control on.
+  private func startLoop(lines count: Int, in app: XCUIApplication) throws -> String {
+    let command = try bundledCommand()
+    let fixture = scratch + "-ticker.janet"
+    let shell = scratch + "-ticker.sh"
+    let status = scratch + "-ticker.status"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Ticker"})
+
+      (import uniterm)
+
+      (def args (dyn :args))
+
+      (uniterm/post-status :info (string "tick " (get args 1) " of " (get args 2)))
+      """, to: fixture)
+
+    try write(
+      """
+      i=1
+      while [ $i -le \(count) ]; do
+        attempts=0
+        while [ $attempts -lt 100 ]; do
+          "\(command)" run --socket "\(testSocket)" "\(fixture)" $i \(count) > "\(status).out" 2> "\(status).err"
+          code=$?
+          [ $code -ne 69 ] && break
+          attempts=$((attempts + 1))
+          sleep 0.1
+        done
+        [ $code -ne 0 ] && break
+        i=$((i + 1))
+        sleep 1
+      done
+      echo "exit=$code" > "\(status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [fixture, shell, status, status + ".out", status + ".err"] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    return status
   }
 
   /// Posts `count` OSC 9 notifications from the focused pane's terminal, so each is one info row

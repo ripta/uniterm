@@ -60,6 +60,31 @@ final class TerminalUITests: UnitermUITestCase {
     XCTAssertTrue(terminal.exists)
   }
 
+  /// Catches a Save Screenshot As that writes no file for a terminal, a PNG that is not the
+  /// terminal's size, and one that is one flat color. libghostty owns the terminal's layer, so a
+  /// capture of the view alone holds the background and no text, which is flat.
+  ///
+  /// The package tests prove the frame's cells. This proves the menu command, the save, and the
+  /// frame of a real session in the app. It cannot prove the colors, which a person compares in
+  /// the screenshot review.
+  func testSaveScreenshotAsWritesAPNGOfTheTerminal() throws {
+    let target = URL(fileURLWithPath: scratch + "-terminal.png")
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    app.typeText("echo \"S:$((6*7)):\"\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 40) { $0.contains("S:42:") },
+      "the shell never ran the command. \(focusReport(app))")
+
+    try saveFocusedTabScreenshot(to: target, in: app, window: window)
+    try expectSavedScreenshot(at: target, toCover: terminal, in: window)
+  }
+
   /// Catches a window resize that never reaches the shell. The grid changes, and `stty size` in
   /// the shell reports a different size afterwards.
   func testShellSeesTheWindowSize() {
