@@ -152,7 +152,8 @@ id in another terminal tab shares the state folder.
 
 ## Fixtures
 
-- Synthetic content only. No real names, hosts, paths, credentials, or photos of people.
+- Synthetic content only. No real names, hosts, paths, credentials, or photos of people. This covers fixtures, not
+  review screenshots, which may show the user's account name, machine name, and home paths.
 - Ship generated files, and keep the generator beside them as `make-<name>.sh` or `.py`, runnable from any directory.
 - Keep each file small. A fixture over 2 MB needs a reason in the check's `notes`.
 - A helper script resolves its own folder with `"$(cd "$(dirname "$0")" && pwd)"`, never `pwd`.

@@ -106,7 +106,9 @@ Writers read code but never run the app, so their reports carry claims to check:
 - Helper scripts that reach the app's socket: the listener is `<script folder>/<pid>.sock`. `launch.sh` exports
   `UHC_SOCKET_DIR` and writes the pid to `$UHC_STATE/app.pid`.
 - Anything a writer could not confirm in code stays hedged in the check's notes, so testers record what they see.
-- Grep the bundle for personal paths and names before copying it out.
+- Grep the bundle's fixtures and scripts for personal paths and names before copying it out.
+- Review screenshots may show the user's account name, machine name, and home paths. That is fine. Never flag it,
+  ask about it, or change the tests to hide it. Screenshots stay in the bundle and are never committed.
 
 ## 6. Build and test
 
