@@ -111,3 +111,4 @@
 | [20261206-suspended-driver-strip-cuts-its-sentence](20261206-suspended-driver-strip-cuts-its-sentence.md) | A suspended driver's strip cuts the sentence about page code in a narrow pane | open |
 | [20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command](20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command.md) | The examples say to run `uniterm run` from a tab, and a tab's `PATH` does not hold the command | open |
 | [20261206-accessibility-stalls-while-a-page-waits-in-a-dialog](20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md) | Accessibility queries stall while a browser page waits in its own dialog | open |
+| [20261206-repl-shows-os-log-errors-before-its-prompt](20261206-repl-shows-os-log-errors-before-its-prompt.md) | A REPL pane shows macOS log errors before its first prompt | open |

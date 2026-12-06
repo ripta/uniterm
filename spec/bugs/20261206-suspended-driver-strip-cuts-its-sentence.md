@@ -3,8 +3,8 @@
 **Status:** open
 **Estimate:** small; no decision if the strip may grow to two lines as the REPL's does.
 **Observed:** 2026-12-06, traced in code while writing a screenshot review
-**Validation:** not confirmed; traced in code only. The screenshot review `uterm-043-m1-suspended-driver-look` will
-show it.
+**Validation:** confirmed on screen on 2026-12-06. The narrow screenshots of the review
+`uterm-043-m1-suspended-driver-look` show the strip reading `Driver perl is susp…`.
 
 ## Observed
 
@@ -22,4 +22,4 @@ Let the driver's strip wrap as the REPL's does, or shorten what it says so the w
 
 ## Repro
 
-Not run. Suspend a driver from its badge in a pane narrowed to the window's minimum, and read the strip.
+Run `ExecPaneUITests/testASuspendedDriversStripForReview`. Its `light-narrow` capture shows the cut strip.
