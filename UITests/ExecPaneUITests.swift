@@ -387,15 +387,11 @@ final class ExecPaneUITests: UnitermUITestCase {
   ///
   /// The narrow strip's text is attached as `suspended-driver-narrow-status`. The test makes no
   /// claim about whether the narrow strip shows its whole sentence.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testASuspendedDriversStripForReview() throws {
     try checkASuspendedDriversStrip(appearance: "light")
   }
 
   /// Keeps the same two pictures in Dark, and catches the same regressions.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testASuspendedDriversStripForReviewDark() throws {
     try checkASuspendedDriversStrip(appearance: "dark")
   }

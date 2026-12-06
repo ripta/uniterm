@@ -718,28 +718,46 @@ final class MarkerUITests: UnitermUITestCase {
 
   private static let controllerMenuCheck = "uterm-042-m3-controller-menu-look"
 
-  /// Keeps two menus in Light for a person to judge their controller sections: the menu of a
-  /// browser tab a controller can act on, and the menu from the chip of the controller's own
-  /// terminal with its go-to submenu open. Catches a section with no heading, a controlled tab with
-  /// no go-to or Revoke, and a submenu that does not group the browser's tabs under This Window.
-  /// It also fails when a menu runs past the window, since the capture is of the window. The
-  /// smaller lines under the items are not in the accessibility tree, so only the picture shows
-  /// them.
+  /// Keeps three menus in Light for a person to judge their controller sections: the menu of a
+  /// browser tab a controller can act on, the menu from the chip of the controller's own terminal
+  /// with its go-to item open, and that item's submenu. Catches a section with no heading, a
+  /// controlled tab with no go-to or Revoke, and a submenu that does not group the browser's tabs
+  /// under This Window. The smaller lines under the items are not in the accessibility tree, so
+  /// only the picture shows them.
+  ///
+  /// Each capture is of one menu element. A controller's name makes these menus wider than the
+  /// room the window leaves beside the click, so a capture of the window cuts them. A menu and its
+  /// submenu are separate elements, so they are two captures.
   func testTheControllerSectionsOfATabMenuForReview() throws {
     try checkControllerSections(appearance: "light")
   }
 
-  /// The same two menus in Dark. See `testTheControllerSectionsOfATabMenuForReview`.
+  /// The same three menus in Dark. See `testTheControllerSectionsOfATabMenuForReview`.
   func testTheControllerSectionsOfATabMenuForReviewDark() throws {
     try checkControllerSections(appearance: "dark")
   }
 
   private func checkControllerSections(appearance: String) throws {
     let (app, browser, terminal) = try openGotoController(appearance: appearance)
-    let window = mainWindow(in: app)
 
-    func fits(_ item: XCUIElement) -> Bool {
-      window.frame.contains(item.frame)
+    // The open menu that holds `item` and not `other`, found by where each lies on screen. A
+    // submenu is a descendant of its parent menu, so a query by descendant matches both.
+    func openMenu(holding item: XCUIElement, not other: XCUIElement? = nil) -> XCUIElement? {
+      var found: XCUIElement?
+
+      _ = pollUntil(timeout: 5) {
+        found = app.menus.allElementsBoundByIndex.first { menu in
+          let frame = menu.frame
+
+          guard !frame.isEmpty, frame.contains(item.frame) else { return false }
+
+          return other.map { !frame.contains($0.frame) } ?? true
+        }
+
+        return found != nil
+      }
+
+      return found
     }
 
     element("tab-0", in: browser).rightClick()
@@ -761,12 +779,16 @@ final class MarkerUITests: UnitermUITestCase {
     XCTAssertTrue(app.menuItems["Close Tab"].exists)
     XCTAssertTrue(app.menuItems["Close Other Tabs"].exists)
     XCTAssertTrue(closeRight.exists)
+
+    let tabMenu = try XCTUnwrap(
+      openMenu(holding: controlling), "the browser tab's menu has no frame on screen")
+
     XCTAssertTrue(
-      fits(controlling) && fits(revoke) && fits(closeRight),
-      "the browser tab's menu runs past the window, so its capture would be cut")
+      tabMenu.frame.contains(revoke.frame) && tabMenu.frame.contains(closeRight.frame),
+      "the menu found does not hold the whole tab menu")
 
     keepForReview(
-      window, check: Self.controllerMenuCheck, name: "\(appearance)-controlled-tab-menu")
+      tabMenu, check: Self.controllerMenuCheck, name: "\(appearance)-controlled-tab-menu")
 
     app.typeKey(.escape, modifierFlags: [])
 
@@ -796,14 +818,21 @@ final class MarkerUITests: UnitermUITestCase {
     let second = listed.element(boundBy: 1)
 
     XCTAssertTrue(second.appears(timeout: 5), "the submenu does not list the browser's tabs")
-    XCTAssertEqual(listed.allElementsBoundByIndex.map(\.title), ["Seeded", "Second"])
+    XCTAssertEqual(
+      listed.allElementsBoundByIndex.map(\.title), ["Seeded, Browser", "Second, Browser"])
     XCTAssertTrue(app.menuItems["This Window"].exists, "the submenu has no window heading")
-    XCTAssertTrue(
-      fits(controlled) && fits(seeded) && fits(second),
-      "the chip's menu or its submenu runs past the window, so its capture would be cut")
+
+    let chipMenu = try XCTUnwrap(
+      openMenu(holding: controlled, not: seeded), "the chip's menu has no frame on screen")
+    let submenu = try XCTUnwrap(
+      openMenu(holding: seeded, not: controlled), "the go-to submenu has no frame on screen")
+
+    XCTAssertTrue(submenu.frame.contains(second.frame), "the submenu found lacks the second tab")
 
     keepForReview(
-      window, check: Self.controllerMenuCheck, name: "\(appearance)-controller-submenu")
+      chipMenu, check: Self.controllerMenuCheck, name: "\(appearance)-controller-menu")
+    keepForReview(
+      submenu, check: Self.controllerMenuCheck, name: "\(appearance)-controller-submenu")
 
     app.typeKey(.escape, modifierFlags: [])
   }

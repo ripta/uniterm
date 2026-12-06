@@ -180,8 +180,6 @@ final class ScriptRunUITests: UnitermUITestCase {
   ///
   /// The test reads the PNG's signature and its length. It cannot prove the image shows the
   /// terminal's text.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testAScriptCapturesItsOwnTabAndReadsThePNG() throws {
     let app = launchApp()
 
@@ -233,8 +231,6 @@ final class ScriptRunUITests: UnitermUITestCase {
   /// 100 times, and stops at the first failure of any kind. The terminal is captured after that
   /// refusal, so the window is minimized when its image is taken. The test therefore cannot catch a
   /// viewer capture that succeeds for a moment after the window has minimized.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testAScriptCapturesItsTerminalInAMinimizedWindowAndAViewerIsRefused() throws {
     let app = launchApp()
     let window = mainWindow(in: app)
@@ -292,7 +288,7 @@ final class ScriptRunUITests: UnitermUITestCase {
     answerFirstReview(in: app, pressing: "pending-requests-allow-session")
 
     XCTAssertTrue(
-      window.groups["pane-2"].appears(timeout: 30),
+      window.buttons["text-viewer-open"].appears(timeout: 30),
       "the script never opened its viewer. Its standard error: "
         + ((try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "none"))
 

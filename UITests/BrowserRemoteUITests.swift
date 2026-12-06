@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// A Janet controller drives a browser pane in the real app: a layout seeds the pane with a
@@ -459,13 +460,23 @@ final class BrowserRemoteUITests: UnitermUITestCase {
 
   private static let confirmMessage = "Delete the synthetic draft?"
 
-  /// The page paints before it asks, so the card sits over a page and not over a blank tab.
+  /// The page asks only once the server serves `/go.txt`, which the test writes when it has made
+  /// its last accessibility query. It paints first, so the card sits over a page and not over a
+  /// blank tab.
   private static let confirmPage = """
     <!doctype html><title>Confirm</title><p>Confirm fixture</p>
     <script>
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () { confirm('\(confirmMessage)'); });
-    });
+    function ask() {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { confirm('\(confirmMessage)'); });
+      });
+    }
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (answer.ok) { ask(); } else { setTimeout(poll, 200); }
+      });
+    }
+    poll();
     </script>
     """
 
@@ -490,9 +501,15 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
   }
 
-  /// Catches a dialog card that hides that a controller drives the tab, or words the note another
-  /// way, while the tab's owner holds the browser script power. The screenshots show the card in
-  /// each appearance. The test cannot judge the note's size, its color, or how it wraps.
+  /// Keeps a screenshot for the review of a controller's tab while its page waits on a
+  /// confirmation, with the controller holding browser script. That is the state in which the card
+  /// carries its controller note. Catches a dialog in such a tab that never reaches its controller,
+  /// or reaches it already answered, which the script reads from its `dialog-opened` event.
+  ///
+  /// The test cannot read the card. While a page waits in a dialog of its own, an accessibility
+  /// snapshot of the app never returns, so one query costs XCTest's whole 65 second wait. The test
+  /// makes its last query before the page asks, and the capture is the window's rectangle of a
+  /// screen capture, which needs no query. The package tests assert the note's text.
   func testADialogInAControllersTabShowsTheControllerNoteLight() throws {
     try checkTheControllerNote(appearance: "light")
   }
@@ -528,34 +545,78 @@ final class BrowserRemoteUITests: UnitermUITestCase {
         {:kind :browser-script})
 
       (import uniterm)
+      (import uniterm/browser)
 
       \(browserLayoutSource(port: port))
 
-      (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/confirm.html"})
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/confirm.html"}))
+      (def reader (browser/events browser (opened :tab-id) :cursor (opened :cursor)))
+      (def dialog (browser/wait-for reader "dialog-opened" 60000))
+
+      (print "dialog " (dialog :type) " answered=" (dialog :answered) " " (dialog :message))
+      (flush)
 
       (for i 0 120 (os/sleep 1))
       """, named: "dialog", in: app)
 
     answerFirstReview(in: app, pressing: "pending-requests-allow-session")
 
-    let note = window.descendants(matching: .any)["browser-dialog-controller"]
-    let message = window.descendants(matching: .any)["browser-dialog-message"]
+    XCTAssertTrue(
+      server.waitForRequest("GET /go.txt"),
+      "the controller's tab never loaded its page. The script's status: "
+        + "\(text(of: run.status)) \(text(of: run.errors))")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let frame = window.frame
+
+    try server.write(page: "go.txt", "go\n")
 
     XCTAssertTrue(
-      note.appears(timeout: 35),
-      "the card never said a controller drives the tab. The script's status: "
+      pollUntil(timeout: 35) { text(of: run.output).hasSuffix("\n") },
+      "the controller never saw the dialog open. The script's status: "
         + "\(text(of: run.status)) \(text(of: run.errors))")
     XCTAssertEqual(
-      note.value as? String, "A controller drives this tab. It can answer this dialog for you.")
-    XCTAssertEqual(message.value as? String, Self.confirmMessage)
-    XCTAssertTrue(
-      window.descendants(matching: .any)["browser-dialog-source"].exists,
-      "the card does not name the page")
-    XCTAssertTrue(window.buttons["browser-dialog-ok"].exists, "the card has no OK")
-    XCTAssertTrue(window.buttons["browser-dialog-cancel"].exists, "the card has no Cancel")
+      text(of: run.output), "dialog confirm answered=false \(Self.confirmMessage)\n")
 
-    keepForReview(
-      window, check: "uterm-019-m3-dialog-controller-note", name: "\(appearance)-confirm")
+    settleForScreenshot()
+
+    try keepScreenRegionForReview(
+      frame, check: "uterm-019-m3-dialog-controller-note", name: "\(appearance)-confirm")
+  }
+
+  /// Keeps the part of the main screen that `frame` covers, under the name a review screenshot
+  /// has. `frame` is a window's frame, read while the app still answered accessibility queries.
+  /// It stands in for `keepForReview` where no element can be resolved. The capture is of the
+  /// screen, as an element's is, so the app that was frontmost is kept beside it.
+  private func keepScreenRegionForReview(_ frame: CGRect, check: String, name: String) throws {
+    let screen = try XCTUnwrap(NSScreen.screens.first, "no screen").frame.size
+
+    XCTAssertTrue(
+      CGRect(origin: .zero, size: screen).contains(frame),
+      "the window \(frame) is not whole on the main screen, which is \(screen)")
+
+    let capture = try XCTUnwrap(
+      XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      "the screen capture could not be read")
+    let scale = CGFloat(capture.width) / screen.width
+    let region = CGRect(
+      x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale,
+      height: frame.height * scale
+    ).integral
+    let cropped = try XCTUnwrap(capture.cropping(to: region), "the capture holds no window")
+    let attachment = XCTAttachment(image: NSImage(cgImage: cropped, size: frame.size))
+
+    attachment.name = "review--\(check)--\(name)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+    let record = XCTAttachment(string: "Review capture \(check)--\(name): frontmost \(frontmost)")
+
+    record.name = "review-frontmost--\(check)--\(name).txt"
+    record.lifetime = .keepAlways
+    add(record)
   }
 
   // MARK: Page output

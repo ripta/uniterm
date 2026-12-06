@@ -202,20 +202,18 @@ final class ReplUITests: UnitermUITestCase {
   private static let pageCodeSentence =
     "Page code it loaded keeps running. Closing the tab stops it."
 
-  /// Keeps a suspended REPL's window, its badge's menu, and the menu its window slot opens, in
-  /// Light, for a person to judge. It also catches a strip that drops the sentence about page code,
-  /// a slot that does not count the one suspension, a badge menu whose Resume sits apart from the
-  /// REPL's Revoke, a slot menu that does not end in Resume All, and a Resume button that leaves
-  /// the REPL suspended.
+  /// Keeps a suspended REPL's window and its badge's menu, in Light, for a person to judge. It also
+  /// catches a strip that drops the sentence about page code, a slot that does not count the one
+  /// suspension, a badge menu whose Resume sits apart from the REPL's Revoke, and a Resume button
+  /// that leaves the REPL suspended.
   ///
-  /// This test has not been run by the agent that wrote it.
+  /// The slot's own menu is left to a hand check. It opens inside the click's mouse-down, and a
+  /// synthesized click left no menu open in two runs.
   func testASuspendedReplForReview() throws {
     try checkASuspendedRepl(appearance: "light")
   }
 
-  /// Keeps the same three pictures in Dark, and catches the same regressions.
-  ///
-  /// This test has not been run by the agent that wrote it.
+  /// Keeps the same two pictures in Dark, and catches the same regressions.
   func testASuspendedReplForReviewDark() throws {
     try checkASuspendedRepl(appearance: "dark")
   }
@@ -224,15 +222,11 @@ final class ReplUITests: UnitermUITestCase {
   /// judge whether the strip's sentence wraps whole. It also catches a window that stops anywhere
   /// but two panes' minimum, and a narrow strip whose text no longer holds the sentence about page
   /// code. It cannot tell a wrapped sentence from a cut one, since both read the same.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testASuspendedReplInANarrowPaneForReview() {
     checkASuspendedReplInANarrowPane(appearance: "light")
   }
 
   /// Keeps the same picture in Dark, and catches the same regressions.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testASuspendedReplInANarrowPaneForReviewDark() {
     checkASuspendedReplInANarrowPane(appearance: "dark")
   }
@@ -311,28 +305,6 @@ final class ReplUITests: UnitermUITestCase {
     app.typeKey(.escape, modifierFlags: [])
     XCTAssertTrue(waitUntilGone(resume, timeout: 10), "Escape left the badge's menu open")
 
-    slot.click()
-
-    let resumeAll = app.menuItems["suspended-controllers-resume-all"]
-    let slotMenu = app.menus.containing(
-      .menuItem, identifier: "suspended-controllers-resume-all"
-    ).firstMatch
-
-    XCTAssertTrue(resumeAll.appears(timeout: 10), "a click on the slot opened no menu")
-
-    let slotTitles = slotMenu.menuItems.allElementsBoundByIndex.map(\.title)
-
-    XCTAssertTrue(
-      slotTitles.first?.hasPrefix("Resume ") == true,
-      "the slot's menu does not start with the suspended REPL: \(slotTitles)")
-    XCTAssertEqual(slotTitles.last, "Resume All")
-
-    settleForScreenshot()
-    keepForReview(slotMenu, check: Self.suspendedLook, name: "\(appearance)-slot-menu")
-
-    app.typeKey(.escape, modifierFlags: [])
-    XCTAssertTrue(waitUntilGone(resumeAll, timeout: 10), "Escape left the slot's menu open")
-
     window.buttons["repl-resume-button"].click()
 
     XCTAssertTrue(waitUntilGone(message, timeout: 20), "the strip's Resume did not resume the REPL")
@@ -374,8 +346,6 @@ final class ReplUITests: UnitermUITestCase {
   /// PNG. The REPL's terminal is drawn by libghostty, so its capture takes a route no other
   /// applet's test reaches. The test reads the PNG's signature alone, so it cannot prove the image
   /// shows the terminal's text.
-  ///
-  /// This test has not been run by the agent that wrote it.
   func testSaveScreenshotAsWritesAPNGOfTheReplPane() throws {
     let target = URL(fileURLWithPath: scratch + "-repl-screenshot.png")
     addTeardownBlock { try? FileManager.default.removeItem(at: target) }

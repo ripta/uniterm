@@ -114,7 +114,8 @@ final class WindowsUITests: UnitermUITestCase {
       """
       {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1100,"height":600},"highWaterMark":3,
       "focusedPane":2,"tree":{"kind":"split","id":3,"axis":"row","children":[
-      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"terminal","version":1,"payload":{}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"terminal","version":1,
+      "payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}}},
       {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"text-viewer","version":1,
       "payload":{"startDirectory":"\(folder.path)","path":"\(file.path)","sidebarShown":false}}}}]}}]}
       """)

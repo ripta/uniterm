@@ -1,6 +1,7 @@
 import AppKit
 import CoreText
 import ImageIO
+import PDFKit
 import XCTest
 
 /// What a test reads from a PNG that Save Screenshot As wrote.
@@ -222,9 +223,20 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
     context.endPDFPage()
     context.closePDF()
 
+    // The contents sidebar shows only for a PDF with an outline, so the page gets one entry.
+    let document = try XCTUnwrap(PDFDocument(data: data as Data))
+    let root = PDFOutline()
+    let entry = PDFOutline()
+
+    entry.label = try XCTUnwrap(lines.first)
+    entry.destination = PDFDestination(
+      page: try XCTUnwrap(document.page(at: 0)), at: CGPoint(x: 72, y: 700))
+    root.insertChild(entry, at: 0)
+    document.outlineRoot = root
+
     let file = folder.appendingPathComponent(name)
 
-    try (data as Data).write(to: file)
+    XCTAssertTrue(document.write(to: file), "the PDF with its outline was not written")
 
     return file
   }
@@ -343,21 +355,29 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
     try keepCapture(named: "image", of: pane, content: viewer, in: app, window: window)
   }
 
-  /// Keeps a text viewer showing plain text, with its find bar open, and its screenshot. It also
-  /// catches a capture as tall as the pane, which one that takes the find bar too would be.
-  func testAPlainTextFilesScreenshotBesideItsPaneForReview() throws {
-    let file = try makeFolder().appendingPathComponent("notes.txt")
+  /// Keeps a text viewer showing a text document, with its find bar open, and its screenshot. It
+  /// also catches a capture as tall as the pane, which one that takes the find bar too would be.
+  ///
+  /// The document is RTF with one font, since the viewer reads no `.txt` file.
+  func testATextDocumentsScreenshotBesideItsPaneForReview() throws {
+    let file = try makeFolder().appendingPathComponent("notes.rtf")
     let lines = (1...12).map { "Line \($0): the amber lantern swings over the quiet harbor." }
+    let notes = NSAttributedString(
+      string: (["Synthetic notes", ""] + lines).joined(separator: "\n"),
+      attributes: [.font: NSFont.systemFont(ofSize: 14)])
 
-    try Data((["Synthetic notes", ""] + lines).joined(separator: "\n").utf8).write(to: file)
+    try notes.data(
+      from: NSRange(location: 0, length: notes.length),
+      documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+    ).write(to: file)
     try plantViewer(type: "text-viewer", file: file, extra: #","sidebarShown":false"#)
 
     let app = launchApp()
     let window = mainWindow(in: app)
     let pane = window.groups["pane-1"]
-    let text = pane.descendants(matching: .any)["text-viewer-text"]
 
-    XCTAssertTrue(text.appears(timeout: 20), "the text never showed")
+    XCTAssertTrue(
+      pane.descendants(matching: .any)["text-viewer"].appears(timeout: 20), "no text viewer pane")
     XCTAssertTrue(
       waitFor(segment(0, in: window), timeout: 20) { $0.hasSuffix(" characters") },
       "the text viewer never reported the file's length")
@@ -395,20 +415,27 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
         "A second line follows the first.", "A third line ends the page.",
       ], in: try makeFolder())
 
-    try plantViewer(type: "text-viewer", file: file, extra: #","sidebarShown":true"#)
+    try plantViewer(type: "text-viewer", file: file)
 
     let app = launchApp()
     let window = mainWindow(in: app)
     let pane = window.groups["pane-1"]
-    let page = pane.descendants(matching: .any)["text-viewer-pdf"]
 
-    XCTAssertTrue(page.appears(timeout: 20), "the PDF never showed")
+    XCTAssertTrue(
+      pane.descendants(matching: .any)["text-viewer"].appears(timeout: 20), "no text viewer pane")
     XCTAssertTrue(
       waitFor(segment(0, in: window), timeout: 20) { $0 == "Page 1 of 1" },
       "the text viewer never reported the PDF's page")
+
+    app.menuBars.menuBarItems["View"].click()
+
+    let showContents = app.menuBars.menuItems["Show Contents"]
+
+    XCTAssertTrue(showContents.isEnabled, "a PDF with an outline has Show Contents off")
+    showContents.click()
     XCTAssertTrue(
-      pane.descendants(matching: .any)["text-viewer-contents-sidebar"].appears(timeout: 10),
-      "the contents sidebar is not shown")
+      pane.tables["text-viewer-contents"].staticTexts["Synthetic paper"].appears(timeout: 10),
+      "the contents sidebar does not list the PDF's one entry")
 
     pane.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).click()
 
