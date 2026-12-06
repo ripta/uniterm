@@ -403,8 +403,19 @@ fixed ones.
   25 minutes after run 47532311735 failed, so no sighting carries it yet.
   - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
   - A transfer done while its handle stays pending points at a lost completion in the applet.
+- Tracing, second part, added 2026-12-05: "Name the message a stalled body transfer waits on". Each transfer keeps the
+  one message it waits on, how long it has waited, how many chunks arrived, and its slowest earlier step. A running
+  transfer's line and the applet's failure line both print it. A failed transfer keeps where it stopped.
+  - Waiting on "the answer to body-open", "the answer to body-chunk", or "the answer to body-release" means the
+    frontend never answered a script the host delivered. That is the inspector's transport or a starved frontend.
+  - Waiting on "the ready message" or "the chunk at offset N" means the frontend answered and its own message never
+    came back. That is the frontend's read of the body from the page.
+  - "Nothing, between chunks" with a long wait means the host's own main actor was starved.
+  - A large slowest step on a transfer that later stalls says the transfer was slow throughout, not stuck at one point.
+  - `NetworkBodyTests.testAReadThatNeverAnswersHoldsTheSlotUntilTheTimeoutThenFreesIt` pins both lines. All 233
+    `BrowserInspectorTests` and `BrowserNetworkTests` passed with it.
 - Status: unresolved. Moves to Fixed only with a cause and its fix. It waits on the next CI sighting, the first that
-  will carry either trace.
+  will carry these traces.
 
 ### `BrowserInspectorTests.InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure`
 
@@ -499,6 +510,23 @@ fixed ones.
   - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
     per turn or per input method completion, would change how the command delivers keys. That is a design call, and
     it waits on this evidence.
+- Checked on 2026-12-05: WebKit logs no key at a level a system build keeps. The unified log for the test's second,
+  read at debug level for `com.apple.WebKit` and `com.apple.TextInput`, held 805 lines and none about a key. So
+  WebKit's TextInput logging is not available in CI.
+- Tracing, added 2026-12-05: "Count each typed key at the input method when the burst loses its tail". The test
+  replaces `-[NSTextInputContext handleEventByInputMethod:completionHandler:]` and the web view's
+  `insertText:replacementRange:` for its own length. The failure prints how many keydowns and keyups the input method
+  was asked about, how many it answered, each key it never answered with its age, the slowest answer, and how many
+  times the web view was handed text.
+  - Asked more than answered confirms the lead. The named keys are the ones whose completion never came.
+  - Asked and answered 20 each, with the page short, puts the loss after the input method, in WebKit's send to the page.
+  - Asked fewer than 20 and more than zero means the burst met both of WebKit's paths. See the next point.
+- Found with the trace on 2026-12-05: WebKit takes one of two paths for a key. Until it learns from the page that the
+  focused element takes text, it sends keys straight to the page and asks the input method nothing. It learns that 20
+  to 30 ms after the click. The test types right after the click, so locally it takes the direct path: 0 keys asked in
+  19 of 19 runs with no wait or a forced wait of up to 10 ms. A wait of 20 or 30 ms split 3 and 3. With a wait of
+  50 ms to 2 s it took the input method path in 26 of 26 runs, 20 asked and 20 answered. All 51 runs passed, so
+  neither path loses keys here. On a slow runner the burst may land on either path, and the trace says which.
 
 ### `BrowserPageUITests.testASiteLoginSurvivesAQuitAndARelaunch`
 
