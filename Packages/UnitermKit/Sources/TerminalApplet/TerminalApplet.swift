@@ -34,6 +34,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     /// Names the tab to the palette. A restored tab is a new tab, so it gets a new ID.
     let id = AppletTabID.make()
     let launch: TerminalLaunch
+
+    /// Ends when the tab is removed or its pane closes. A question the tab asked ends with it.
+    let lifetime = LinkLifetime()
     var session: (any TerminalSession)?
     var title: String
     var workingDirectory: String?
@@ -136,6 +139,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   private var started = false
   private var closingTab = false
+
+  /// The close question being asked, with the tabs it names. It ends when none of them is left.
+  private var closeQuestion: (tabs: [Tab], lifetime: LinkLifetime)?
 
   /// Makes the watcher that looks for a remote client in a session's process tree. Tests replace
   /// it.
@@ -435,6 +441,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   public func close() {
     for tab in tabs {
+      tab.lifetime.end()
+
       if let identity = tab.processIdentity {
         host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)
         tab.processIdentity = nil
@@ -732,10 +740,19 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     if let confirmation = AppletTabClosing.confirmation(for: reasons, closing: live.count) {
       guard let host else { return .declined }
 
-      closingTab = true
-      defer { closingTab = false }
+      let lifetime = LinkLifetime()
 
-      guard await host.applet(self, confirm: confirmation) else { return .declined }
+      closingTab = true
+      closeQuestion = (live, lifetime)
+
+      defer {
+        closingTab = false
+        closeQuestion = nil
+      }
+
+      guard await host.applet(self, confirm: confirmation, lifetime: lifetime) else {
+        return lifetime.hasEnded ? .nothingToClose : .declined
+      }
     }
 
     let remaining = live.filter { target in tabs.contains { $0 === target } }
@@ -837,6 +854,13 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let hadFocus = hasFocus
     let tab = tabs.remove(at: index)
     tabOwners[tab.id] = nil
+    tab.lifetime.end()
+
+    if let question = closeQuestion,
+      !question.tabs.contains(where: { open in tabs.contains { $0 === open } })
+    {
+      question.lifetime.end()
+    }
 
     if let identity = tab.processIdentity {
       host?.applet(self, sessionEnded: tab.id, pid: identity.pid, started: identity.started)
@@ -1221,7 +1245,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
           return
         }
 
-        request.resolve(Self.answer(await host.applet(self, askPermission: permission)))
+        request.resolve(
+          Self.answer(
+            await host.applet(self, askPermission: permission, lifetime: tab.lifetime)))
       }
 
       return
@@ -1258,7 +1284,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
         return
       }
 
-      let allowed = await host.applet(self, confirm: confirmation)
+      let allowed = await host.applet(self, confirm: confirmation, lifetime: tab.lifetime)
       request.resolve(allow: allowed)
     }
   }

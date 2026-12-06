@@ -24,6 +24,9 @@ public final class RecordingHost: AppletHost {
   public var answer = false
   public var confirmations: [AppletConfirmation] = []
 
+  /// The lifetime each question in `confirmations` carried, in the same order.
+  public var confirmLifetimes: [LinkLifetime?] = []
+
   /// When set, a question waits here until a test answers it.
   public var holdsQuestions = false
   public var pendingAnswer: CheckedContinuation<Bool, Never>?
@@ -85,26 +88,54 @@ public final class RecordingHost: AppletHost {
 
   /// The permissions asked for, and the answer each gets.
   public var permissions: [AppletPermissionRequest] = []
+
+  /// The lifetime each permission question carried, in the same order.
+  public var permissionLifetimes: [LinkLifetime?] = []
   public var permissionAnswer = AppletPermissionAnswer.deny
 
-  public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
-    -> AppletPermissionAnswer
-  {
+  public func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer {
     permissions.append(request)
+    permissionLifetimes.append(lifetime)
 
     return permissionAnswer
   }
 
-  public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+  public func applet(
+    _ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?
+  ) async -> Bool {
     confirmations.append(request)
+    confirmLifetimes.append(lifetime)
     questions.continuation.yield()
 
     if holdsQuestions {
-      return await withCheckedContinuation { pendingAnswer = $0 }
+      let handler = lifetime.map { lifetime in
+        lifetime.onEnd { [weak self] in
+          guard let self, heldLifetime === lifetime else { return }
+
+          pendingAnswer?.resume(returning: false)
+          pendingAnswer = nil
+          heldLifetime = nil
+        }
+      }
+
+      let held = await withCheckedContinuation {
+        pendingAnswer = $0
+        heldLifetime = lifetime
+      }
+
+      lifetime?.removeHandler(handler ?? nil)
+
+      return held
     }
 
     return answer
   }
+
+  /// The lifetime of the question that waits in `pendingAnswer`. Ending it answers that question
+  /// as a cancel, as the window's sheet does.
+  private var heldLifetime: LinkLifetime?
 
   public func applet(_ applet: any Applet, open file: URL) {
     openedFiles.append(file)

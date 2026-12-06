@@ -38,7 +38,7 @@ public enum AppletTabClosing {
       title: count == 1 ? "Close this tab?" : "Close \(count) tabs?",
       detail: sentences.joined(separator: " "),
       confirmTitle: count == 1 ? "Close Tab" : "Close Tabs",
-      cancelTitle: "Cancel")
+      cancelTitle: "Cancel", namesItsAsker: true)
   }
 
   /// The tabs of `all` that a close of `ids` removes, as indexes in descending order. Closing from

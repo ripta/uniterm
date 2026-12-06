@@ -33,15 +33,20 @@ public struct AppletConfirmation: Sendable, Equatable {
   /// the applet's title, which follows the selected tab. Nil names the applet.
   public var subject: String?
 
+  /// True when the detail already names what asks, so the host adds no pane name before it. A
+  /// question about closing tabs does, since each of its sentences names its own tab.
+  public var namesItsAsker: Bool
+
   public init(
     title: String, detail: String, confirmTitle: String, cancelTitle: String,
-    subject: String? = nil
+    subject: String? = nil, namesItsAsker: Bool = false
   ) {
     self.title = title
     self.detail = detail
     self.confirmTitle = confirmTitle
     self.cancelTitle = cancelTitle
     self.subject = subject
+    self.namesItsAsker = namesItsAsker
   }
 }
 
@@ -103,13 +108,19 @@ public protocol AppletHost: AnyObject {
   /// report.
   func appletTabsDidChange(_ applet: any Applet)
 
-  /// Asks the user. Nothing happens until the user answers.
-  func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool
+  /// Asks the user. Nothing happens until the user answers. The question ends as a cancel when the
+  /// lifetime does, so an answer never reaches an asker that moved on. A question that carries a
+  /// lifetime also waits its turn behind the window's other such questions, and never shows when
+  /// its lifetime ended while it waited. Without a lifetime the question shows at once.
+  func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
+    async -> Bool
 
   /// Asks the user for a permission. Nothing happens until the user answers. A host that cannot
-  /// ask answers deny.
-  func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
-    -> AppletPermissionAnswer
+  /// ask answers deny. The question ends as a deny when the lifetime does. Every question that
+  /// shares a scope must share a lifetime, since the host ends them together.
+  func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer
 
   /// Makes a move that takes something from the user for a program, under the budget of its kind.
   /// The host checks the source's budget, runs `move`, and spends a turn only when `move` returns
@@ -160,6 +171,11 @@ public protocol AppletHost: AnyObject {
 }
 
 extension AppletHost {
+  /// Asks a question that nothing can end but the user's answer.
+  public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+    await self.applet(applet, confirm: request, lifetime: nil)
+  }
+
   /// A turn on the status bar, an entry in the history, and the unseen signal of the level.
   public func applet(_ applet: any Applet, post level: StatusLevel, text: String) {
     self.applet(applet, send: .message, level: level, text: text)
@@ -184,9 +200,16 @@ extension AppletHost {
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
 
   /// A host that has no way to ask denies, so a permission is never granted by omission.
+  public func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer { .deny }
+
+  /// Asks a permission that nothing can end but the user's answer.
   public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
     -> AppletPermissionAnswer
-  { .deny }
+  {
+    await self.applet(applet, askPermission: request, lifetime: nil)
+  }
 }
 
 /// What built an applet that is about to start.

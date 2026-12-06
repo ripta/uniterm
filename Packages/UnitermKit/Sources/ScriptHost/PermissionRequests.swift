@@ -375,6 +375,23 @@ public final class PermissionRequests {
     for operation in replies { operation.answer(.withdrawn) }
   }
 
+  /// The question under one key ends as withdrawn, with no denial recorded. Every operation that
+  /// shares the key goes with it, so a caller must share the key only among operations that end
+  /// together.
+  public func end(key: Key) {
+    let ended = rows.filter { $0.key == key }
+
+    guard !ended.isEmpty else { return }
+
+    rows.removeAll { $0.key == key }
+
+    let replies = ended.flatMap { operations.removeValue(forKey: $0.id) ?? [] }
+
+    changes.notify()
+
+    for operation in replies { operation.answer(.withdrawn) }
+  }
+
   public func end(_ requester: Requester) {
     end { $0 == requester }
   }

@@ -271,6 +271,44 @@ final class ConsentWindowTests: XCTestCase {
     XCTAssertEqual(retriedAnswer, .allowForSession)
   }
 
+  /// Catches a terminal's question that stays in the panel after the tab that asked is gone. The
+  /// lifetime ends the row, answers each waiting request as a deny, and records no denial, so a
+  /// later tab with the same scope asks again.
+  func testATerminalsQuestionEndsWithItsLifetimeAndRecordsNoDenial() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let applet = try XCTUnwrap(controller.paneArea.applet(for: controller.focusedPane))
+    let requests = fixture.windows.permissionRequests
+    let lifetime = LinkLifetime()
+    let request = AppletPermissionRequest(
+      title: "Allow a program to replace your clipboard?", detail: "synthetic",
+      subject: "tab 1", sessionTitle: "Allow Writes in This Tab", scope: "tab 1 write generation 3")
+
+    let answers = (0..<2).map { _ in
+      Task { await controller.applet(applet, askPermission: request, lifetime: lifetime) }
+    }
+
+    try await waitUntil("the questions wait") { requests.rows.first?.waiting == 2 }
+
+    lifetime.end()
+
+    for answer in answers {
+      let result = try await bounded("each question is answered") { await answer.value }
+
+      XCTAssertEqual(result, .deny)
+    }
+
+    XCTAssertTrue(requests.rows.isEmpty, "the question outlived its lifetime")
+    XCTAssertTrue(requests.denials.isEmpty, "an ended question recorded a denial")
+
+    let ended = try await bounded("a question on an ended lifetime is answered") {
+      await controller.applet(applet, askPermission: request, lifetime: lifetime)
+    }
+
+    XCTAssertEqual(ended, .deny)
+    XCTAssertTrue(requests.rows.isEmpty)
+  }
+
   /// Catches one program filling every row of the panel, so no other program can ask. Each
   /// question with no scope asks on its own, and one requester holds at most a bounded share of
   /// the rows. A question past it is refused at once.

@@ -1223,6 +1223,98 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertFalse(engine.sessions[1].closed)
   }
 
+  /// Catches a close question that stays up after the tabs it names exit on their own. The question
+  /// ends with the last named tab, and a tab it does not name changes nothing. The caller learns
+  /// that nothing was left to close.
+  func testACloseQuestionEndsWhenEveryTabItNamesIsGone() async throws {
+    let (applet, engine, host, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 4)
+    engine.sessions[1].isRunningSomething = true
+    engine.sessions[2].isRunningSomething = true
+    host.holdsQuestions = true
+
+    let task = Task { await applet.closeTabs(ids: [ids[1], ids[2]]) }
+    var questions = host.questions.stream.makeAsyncIterator()
+    await questions.next()
+
+    let lifetime = try XCTUnwrap(host.confirmLifetimes.first ?? nil, "the question has no lifetime")
+
+    engine.sessions[3].onEvent?(.exited)
+    XCTAssertFalse(lifetime.hasEnded, "a tab the question does not name ended it")
+
+    engine.sessions[1].onEvent?(.exited)
+    XCTAssertFalse(lifetime.hasEnded, "one of two named tabs ended it")
+
+    engine.sessions[2].onEvent?(.exited)
+    XCTAssertTrue(lifetime.hasEnded, "the question outlived every tab it names")
+
+    let answer = await task.value
+
+    XCTAssertEqual(answer, .nothingToClose)
+    XCTAssertEqual(applet.tabCount, 1)
+  }
+
+  /// Catches a clipboard question that stays up after the tab that asked is gone. The request is
+  /// denied, whether the tab exits or the whole pane closes.
+  func testAClipboardQuestionEndsWithItsTab() async throws {
+    let (applet, engine, host, _) = makeApplet()
+    applet.openTab()
+    host.holdsQuestions = true
+
+    let answers = Answers()
+    let request = TerminalClipboardRequest(kind: .read, text: "x") { answers.append($0) }
+    engine.sessions[1].onEvent?(.clipboardRequest(request))
+
+    var questions = host.questions.stream.makeAsyncIterator()
+    await questions.next()
+
+    let lifetime = try XCTUnwrap(host.confirmLifetimes.first ?? nil, "the question has no lifetime")
+
+    XCTAssertFalse(lifetime.hasEnded)
+
+    engine.sessions[1].onEvent?(.exited)
+
+    XCTAssertTrue(lifetime.hasEnded, "the question outlived its tab")
+
+    await settle { answers.all.count == 1 }
+
+    XCTAssertEqual(answers.all, [false])
+
+    let second = TerminalClipboardRequest(kind: .write, text: "y") { answers.append($0) }
+    engine.sessions[0].onEvent?(.clipboardRequest(second))
+    await questions.next()
+
+    let paneLifetime = try XCTUnwrap(host.confirmLifetimes.last ?? nil)
+
+    applet.close()
+
+    XCTAssertTrue(paneLifetime.hasEnded, "the question outlived its pane")
+  }
+
+  /// Catches a controlled session's permission question that stays up after its tab is gone.
+  func testAPermissionQuestionEndsWithItsTab() async throws {
+    let (applet, engine, host, _) = makeApplet()
+    applet.openTab()
+
+    let answers = Answers()
+    let request = TerminalClipboardRequest(kind: .write, text: "w", offersSession: true) {
+      answers.append($0)
+    }
+
+    engine.sessions[1].onEvent?(.clipboardRequest(request))
+
+    await settle { host.permissions.count == 1 }
+
+    let lifetime = try XCTUnwrap(
+      host.permissionLifetimes.first ?? nil, "the question has no lifetime")
+
+    XCTAssertFalse(lifetime.hasEnded)
+
+    engine.sessions[1].onEvent?(.exited)
+
+    XCTAssertTrue(lifetime.hasEnded, "the question outlived its tab")
+  }
+
   /// Catches the last tab closing as a tab. It is a pane close, which the host owns, so the applet
   /// refuses and leaves its session running, whatever that session is doing.
   func testTheLastTabIsNeverClosedAsATab() async {
