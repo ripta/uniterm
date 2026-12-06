@@ -1,7 +1,7 @@
 # The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs
 
 **Status:** open
-**Estimate:** medium; one non-trivial decision, shared with UTERM-074. A test-only fix is small. The same defect is covered by that proposal.
+**Estimate:** medium; one non-trivial decision, shared with UTERM-074. A test-only fix is small, but it has no single correct form. The engine-level fix belongs to that proposal.
 
 ## Observed
 
@@ -55,3 +55,16 @@ Triaged 2026-12-04.
 - A test-only fix has no trivial answer. The scrub must run before the first engine, but `setUp` builds one for every
   test. Options: scrub once per process in class setup, run the shell in a child process with a prepared environment, or
   take UTERM-074's engine-level change. The choice belongs with that proposal.
+
+Re-verified 2026-12-05.
+
+- Still reproduces. `make test-package-select PACKAGE_TESTS=TerminalSessionIntegrationTests/testShellSeesTheScrubbedEnvironmentAndUnitermsIdentity`
+  prints the test's "started" line and the empty Testing library summary, then make reports Error 1. The build was
+  current. A full `make test-package` passed this test earlier today.
+- The test breaks `InheritedEnvironment.scrubProcess()`'s own contract. Its doc comment says to call it before the engine
+  starts, and `setUp` has already started one. `App/Main.swift` follows the contract.
+- Judgement of the fix. A class-level scrub is correct only when this class is the first in the process to start an
+  engine. A full run starts engines in other classes first, so the ordering cannot be guaranteed from inside this class.
+  A child-process shell keeps the process environment intact but changes what the test proves. A guard in
+  `scrubProcess` that refuses to run after an engine exists changes a public behavior. Several options are equally
+  correct, and the choice shapes UTERM-074's milestones. So the decision is non-trivial.
