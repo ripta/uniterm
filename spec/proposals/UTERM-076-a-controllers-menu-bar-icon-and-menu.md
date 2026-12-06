@@ -1,8 +1,8 @@
 # UTERM-076: A Controller's Menu Bar Icon and Menu
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-30
-**Updated:** 2026-12-05
+**Updated:** 2026-12-06
 
 ## Dependencies
 

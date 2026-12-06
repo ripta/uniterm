@@ -15,7 +15,7 @@ the run state.
 | Row | Milestone | Status |
 | --- | --- | --- |
 | UTERM-076 M3 | M3 Real-screen checks left to the user | DONE |
-| UTERM-040 M1-M3 | M1 One edit model for every source | QUEUED |
+| UTERM-040 M1-M3 | M1 One edit model for every source | IN PROGRESS |
 | UTERM-040 M1-M3 | M2 Edit commands | QUEUED |
 | UTERM-040 M1-M3 | M3 The listing | QUEUED |
 | UTERM-039 M1 | M1 Drop the cap | QUEUED |
@@ -121,6 +121,17 @@ test ran.
   settled decision, and a 2026-12-06 Decision Log entry about an in-pane banner for a refused drop. Another session
   made them. This run did not touch them. They are left for the user.
 
+## Row review
+
+- adr-impact on the row's range: consistent with ADR-09, ADR-12, and ADR-17. No conflict or uncovered decision.
+- Reviewer: one low finding. Three Risks lines read as if M3 ran the dark bar, wallpaper, settings switch, and
+  settings name checks. They now say the user runs them, and point to M3's As built, with a 2026-12-06 Decision Log
+  entry. Fixed in "Say the user runs the menu bar's remaining risk checks".
+- The proposal is now `implemented`, the index says so, and the row moved to `history.md`, in "Mark UTERM-076
+  implemented and move its row to history".
+
 ## Status
 
-M3 is DONE. The checks after step 1 wait for the user.
+M3 is DONE and UTERM-076 is implemented. The notch check for an icon that stays on screen behind the notch, the
+"Allow in the Menu Bar" switch, the settings list's name, and the dark-appearance captures wait for the user. The
+hand-check bundle harvests them from M3's As built.
