@@ -1,7 +1,7 @@
 # A map's superseded discard question still shows before the current one
 
 **Status:** open, not confirmed
-**Estimate:** large; several open design decisions, named by the 2026-12-04 sweep's design check. Traced in code,
+**Estimate:** large; two non-trivial decisions (queue join, other confirm sites) and an unchecked reach, per the 2026-12-05 review. Traced in code,
 not seen on screen. The fix changes the public `AppletHost` contract and spans AppletKit, WindowKit, and the map
 applet, so it likely needs a proposal, as earlier `AppletHost` changes did.
 
@@ -60,3 +60,20 @@ Traced again in the current code. The bug stands.
 Design call resolved as trivial. A confirm that takes a `LinkLifetime` follows the existing lifetime pattern in `CloseDialog` and `RoutedOpener`. It needs no new handle type.
 
 Fix would touch `AppletKit/Applet.swift` (confirm gains an optional lifetime), `WindowKit/MainWindowController.swift`, `WindowKit/PaneStatusHost.swift`, `MapViewerApplet.swift` (one lifetime per aside generation, ended on supersede and close), and the confirm conformers in tests (`RecordingHost`, `BrowserHarness`, `ReplProcessTreeTests`, `TerminalLinkClickTests`).
+
+## Estimate review 2026-12-05
+
+`make build` passes. The code is unchanged from the 2026-12-04 trace. `loadAside` (`MapViewerApplet.swift:473`) and `clearFile` (`:726`) still ask through `host.applet(_:confirm:)`. `MainWindowController.applet(_:confirm:)` (`:1847`) still calls `confirmer(question, window)` with no lifetime. `CloseDialog.presentEnding` still ends a sheet when a `LinkLifetime` ends, but only hand-offs reach it. The bug was not seen on screen.
+
+Size stays large. The fix adds to the public `AppletHost` requirement at `Applet.swift:107`. It reaches AppletKit, WindowKit, the map applet, and every `AppletHost` conformer in tests.
+
+The 2026-12-04 note called the whole design call trivial. Each decision judged again:
+
+- The confirm's shape. Trivial. A `LinkLifetime` that `CloseDialog.presentEnding` already honors follows the existing pattern, and needs no new handle type.
+- Whether `LinkLifetime` is reused or renamed. Trivial. Reuse it. Its doc names link opens, so the doc widens.
+- Whether the lifetime is optional or required. Trivial for this bug. Optional keeps untouched callers working. Required drags every confirm site into the change.
+- Whether `confirm` joins the window's one-question queue. Non-trivial. Joining changes the order and timing of every caller's question. Not joining may leave a queued sheet that `endSheet` cannot reach. This is untested.
+- Whether other sites are in scope. `clearFile` in the same applet is in. The terminal and browser questions are a different bug class, and including them is a scope addition. Non-trivial.
+- Whether a user can reach the bug. Unresolved. The Open command, pane actions, and program sends are refused while a sheet is up. A drop onto the map is the one path left. Whether AppKit delivers a drop to a window with a document-modal sheet needs a hand check on screen. If it does not, the bug is only reachable in tests.
+
+Because the contract change is public and two decisions stay open, this run reports needs-design.
