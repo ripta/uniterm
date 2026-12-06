@@ -2,16 +2,19 @@ import ControllerPackage
 import Foundation
 import ScriptWire
 
-/// What triggered a command: the palette, or the key a controller bound to it.
+/// What triggered a command: the palette, the key a controller bound to it, or a choice in the
+/// drop-down of its menu bar icon.
 public enum CommandInput: Equatable, Sendable {
   case palette
   case key(ControllerKey)
+  case menuBar
 
-  /// The text a script reads, which is `palette` or the key's canonical spelling.
+  /// The text a script reads, which is `palette`, `menu-bar`, or the key's canonical spelling.
   public var text: String {
     switch self {
     case .palette: return "palette"
     case .key(let key): return key.spelling
+    case .menuBar: return "menu-bar"
     }
   }
 }
@@ -24,13 +27,18 @@ public struct CommandEvent: Equatable, Sendable {
   /// The command's name, as the controller declared it.
   public let name: String
 
-  /// The identity of the member pane whose content had focus.
-  public let pane: String
+  /// The identity of the member pane whose content had focus. A choice in the menu bar comes from
+  /// no pane, so it has none.
+  public let pane: String?
 
   public let input: String
 
-  /// The identity of the window the command was invoked in.
-  public let window: String
+  /// The identity of the window the command was invoked in. A choice in the menu bar has none.
+  public let window: String?
+
+  /// The value of the group or list entry the user chose, exactly as the script set it. Nil for a
+  /// command that came with no entry.
+  public let value: String?
 }
 
 /// The commands one run declared and the events their invocations made.
@@ -47,7 +55,12 @@ struct RunCommands {
   static let eventsPerReply = 64
 
   let epoch: UInt64
-  let commands: [DeclaredCommand]
+
+  /// The commands the palette and the keys may invoke.
+  let paletteCommands: [DeclaredCommand]
+
+  /// The commands a drop-down element may name. They never reach the palette or the keys.
+  let menuBarCommands: [DeclaredCommand]
 
   /// The events recorded so far, counting those the buffer dropped.
   private(set) var recorded: UInt64 = 0
@@ -56,9 +69,17 @@ struct RunCommands {
   /// The keys whose drop the user has been told of in this run. A re-registered run starts afresh.
   private var reportedDrops: Set<ControllerKey> = []
 
-  init(epoch: UInt64, commands: [DeclaredCommand]) {
+  init(epoch: UInt64, paletteCommands: [DeclaredCommand], menuBarCommands: [DeclaredCommand] = []) {
     self.epoch = epoch
-    self.commands = commands
+    self.paletteCommands = paletteCommands
+    self.menuBarCommands = menuBarCommands
+  }
+
+  /// The names the run declared in either place, each once, palette names first.
+  var names: [String] {
+    var seen = Set<String>()
+
+    return (paletteCommands + menuBarCommands).map(\.name).filter { seen.insert($0).inserted }
   }
 
   /// The cursor for a count of events.
@@ -71,12 +92,15 @@ struct RunCommands {
 
   var newestCursor: UInt64 { cursor(recorded) }
 
-  mutating func append(name: String, pane: String, input: String, window: String) {
+  mutating func append(
+    name: String, pane: String?, input: String, window: String?, value: String? = nil
+  ) {
     guard recorded < UInt64(UInt32.max) else { return }
 
     recorded += 1
     events.append(
-      CommandEvent(sequence: recorded, name: name, pane: pane, input: input, window: window))
+      CommandEvent(
+        sequence: recorded, name: name, pane: pane, input: input, window: window, value: value))
 
     if events.count > Self.bufferLimit { events.removeFirst(events.count - Self.bufferLimit) }
   }
@@ -144,7 +168,8 @@ extension ScriptHost {
 
     commandRuns[run.connection] = RunCommands(
       epoch: lastCommandEpoch,
-      commands: CommandDeclarers.current.declaredCommands(run.standing))
+      paletteCommands: CommandDeclarers.current.declaredCommands(run.standing, in: .palette),
+      menuBarCommands: CommandDeclarers.current.declaredCommands(run.standing, in: .menuBar))
   }
 
   /// Removes a run's commands and fails each read that waits, as ended. It runs from the one path
@@ -164,14 +189,15 @@ extension ScriptHost {
 
   // MARK: Asking
 
-  /// The commands a live run declared, in the order it declared them. A run that ended, or that
-  /// lost the power, has none.
+  /// The palette commands a live run declared, in the order it declared them. A run that ended, or
+  /// that lost the power, has none. The commands a drop-down holds are not here, so they reach
+  /// neither the palette nor the keys.
   public func controllerCommands(of connection: UInt64) -> [DeclaredCommand] {
     guard let run = liveRun(connection), commandRuns[connection] != nil,
       CommandDeclarers.current.holdsPower(run.standing)
     else { return [] }
 
-    return commandRuns[connection]?.commands ?? []
+    return commandRuns[connection]?.paletteCommands ?? []
   }
 
   /// Records that the user invoked a command of a live run, in the window `window` names. Nothing
@@ -184,10 +210,47 @@ extension ScriptHost {
     connection id: UInt64, command: String, pane: String, window: String, input: CommandInput
   ) -> Bool {
     guard let run = liveRun(id), CommandDeclarers.current.holdsPower(run.standing),
-      var commands = commandRuns[id], commands.commands.contains(where: { $0.name == command })
+      var commands = commandRuns[id],
+      commands.paletteCommands.contains(where: { $0.name == command })
     else { return false }
 
     commands.append(name: command, pane: pane, input: input.text, window: window)
+    commandRuns[id] = commands
+
+    serveCommandReads(of: id)
+
+    return true
+  }
+
+  /// True while the run's process is stopped, by the same observed state the palette reads.
+  func isStopped(_ id: UInt64) -> Bool {
+    switch controllerProcessState(id) {
+    case .other(let stopped): return stopped
+    case .spawned(let state): return state.isSuspended
+    }
+  }
+
+  /// The most bytes of an entry's value. A longer value is refused where the layout is set, and
+  /// never cut.
+  static let maxMenuBarValueBytes = MenuBarLayout.maxValueBytes
+
+  /// Records that the user chose a drop-down element of a live run. Nothing is recorded, and false
+  /// comes back, when the run ended, lost the power, never declared the command under `:menu-bar`,
+  /// or is stopped. A stopped run's drop-down shows none of its elements, so a stale click on one
+  /// is dropped. The event has no pane and no window. `value` is the chosen entry's value, or nil
+  /// for an action.
+  @discardableResult
+  public func recordMenuBarEvent(connection id: UInt64, command: String, value: String?) -> Bool {
+    guard let run = liveRun(id), CommandDeclarers.current.holdsPower(run.standing),
+      var commands = commandRuns[id],
+      commands.menuBarCommands.contains(where: { $0.name == command }),
+      value.map({ $0.utf8.count <= Self.maxMenuBarValueBytes }) ?? true
+    else { return false }
+
+    guard !isStopped(id) else { return false }
+
+    commands.append(
+      name: command, pane: nil, input: CommandInput.menuBar.text, window: nil, value: value)
     commandRuns[id] = commands
 
     serveCommandReads(of: id)
@@ -301,14 +364,21 @@ extension ScriptHost {
     let value = ScriptValue.record([
       "events": .array(
         events.map {
-          .record([
-            "name": .string($0.name), "pane": .string($0.pane), "input": .string($0.input),
-            "window": .string($0.window),
-          ])
+          var fields: [String: ScriptValue] = [
+            "name": .string($0.name), "input": .string($0.input),
+          ]
+
+          if let pane = $0.pane { fields["pane"] = .string(pane) }
+
+          if let window = $0.window { fields["window"] = .string(window) }
+
+          if let value = $0.value { fields["value"] = .string(value) }
+
+          return .record(fields)
         }),
       "cursor": .integer(cursor),
       "dropped": .integer(dropped),
-      "commands": .array(commands.commands.map { .string($0.name) }),
+      "commands": .array(commands.names.map { .string($0) }),
     ])
 
     return result(of: value)

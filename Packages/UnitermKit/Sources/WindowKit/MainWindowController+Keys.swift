@@ -126,6 +126,9 @@ extension MainWindowController {
 
       case .key(let key):
         return channel.pushInvocation(command: command, pane: identity, input: .key(key))
+
+      case .menuBar:
+        return false
       }
     }
   }

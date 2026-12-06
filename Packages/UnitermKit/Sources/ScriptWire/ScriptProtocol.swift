@@ -78,6 +78,9 @@ public enum ScriptProtocol {
   /// The longest identity of a window, a pane, or a tab, in UTF-8 bytes.
   public static let maxIdentityTextBytes = 64
 
+  /// The longest SF Symbol name or tint name a menu bar icon call may carry, in UTF-8 bytes.
+  public static let maxMenuBarSymbolBytes = 128
+
   /// The longest title a find may match, in UTF-8 bytes.
   public static let maxFindTitleBytes = 256
 
@@ -438,6 +441,17 @@ public enum ScriptCall: Equatable, Sendable {
   case unzoomPane(pane: ScriptTarget)
   case openWindow(layout: String)
   case placeWindow
+
+  /// Puts up the caller's menu bar icon, or changes it. The symbol is an SF Symbol name, and the
+  /// tint is one of the named colors, or nil for none. The app checks both.
+  case setMenuBarIcon(symbol: String, tint: String?)
+
+  /// Replaces the caller's whole part of its menu bar drop-down. The layout is JSON.
+  case setMenuBarMenu(layout: String)
+
+  /// Takes the caller's menu bar icon down. It does nothing when none is up.
+  case removeMenuBarIcon
+
   /// The panes of a window, which an identity names. A window number names none.
   case listPanes(window: String)
   case openPane(
@@ -512,6 +526,9 @@ public enum ScriptCall: Equatable, Sendable {
     case .unzoomPane: return 21
     case .openWindow: return 22
     case .placeWindow: return 23
+    case .setMenuBarIcon: return 24
+    case .removeMenuBarIcon: return 25
+    case .setMenuBarMenu: return 26
     case .listWindows: return 2
     case .listPanes: return 14
     case .openPane: return 4
@@ -543,10 +560,14 @@ public enum ScriptCall: Equatable, Sendable {
       body.put(level.rawValue)
       body.put(string: text, limit: ScriptProtocol.maxStatusBytes)
 
-    case .listWindows, .placeWindow:
+    case .listWindows, .placeWindow, .removeMenuBarIcon:
       break
 
-    case .openWindow(let layout):
+    case .setMenuBarIcon(let symbol, let tint):
+      body.put(string: symbol, limit: ScriptProtocol.maxMenuBarSymbolBytes)
+      body.put(optional: tint, limit: ScriptProtocol.maxMenuBarSymbolBytes)
+
+    case .openWindow(let layout), .setMenuBarMenu(let layout):
       let bytes = Data(layout.utf8.prefix(ScriptProtocol.maxLayoutBytes))
       body.put(UInt32(bytes.count))
       body.put(raw: bytes)
@@ -665,6 +686,18 @@ public enum ScriptCall: Equatable, Sendable {
 
     case 23:
       return .placeWindow
+
+    case 24:
+      return .setMenuBarIcon(
+        symbol: try reader.string(limit: ScriptProtocol.maxMenuBarSymbolBytes),
+        tint: try reader.optionalString(limit: ScriptProtocol.maxMenuBarSymbolBytes))
+
+    case 25:
+      return .removeMenuBarIcon
+
+    case 26:
+      return .setMenuBarMenu(
+        layout: try reader.json(limit: ScriptProtocol.maxLayoutBytes, what: "the menu is"))
 
     case 14:
       return .listPanes(window: try reader.string(limit: ScriptProtocol.maxIdentityTextBytes))

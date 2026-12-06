@@ -74,3 +74,4 @@
 | UTERM-045 M4 | UTERM-045 M2 | Needs clean CI runs after M2 lands. It advances only when `make ci-waiting-evidence` reports the launcher test clean to M2's count |
 | UTERM-066 M2-M3 | UTERM-066 M1, UTERM-067 M2, UTERM-028 M1, UTERM-055 M1, UTERM-065 M2 | Split from M1: M2 remembers the command, capture, and read-scope powers those rows build, and stores driver approvals in UTERM-067 M2's one store. M3's verified scripts keep remembered approvals, so M3 follows M2 |
 | UTERM-075 M1-M2 | None | Placed ahead of UTERM-039, UTERM-062, UTERM-018 M3-M5, and UTERM-049, whose tab opens it bounds and amends in place. Before UTERM-076, which keys its icon bucket on this source key |
+| UTERM-076 M1-M2 | UTERM-024 M2, UTERM-032, UTERM-075 M1 | Needs UTERM-024 M2's read, events, and keys, UTERM-032's rule on where a kind may appear, and UTERM-075 M1's source key |

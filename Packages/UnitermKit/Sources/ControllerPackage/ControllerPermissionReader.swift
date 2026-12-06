@@ -101,8 +101,12 @@ public enum ControllerPermissionReader {
         throw ControllerPackageError.malformed("only path-read takes directories")
       }
 
-      guard permissionKind == "controller-commands" || fields["commands"] == nil else {
-        throw ControllerPackageError.malformed("only controller-commands takes commands")
+      guard
+        permissionKind == "controller-commands" || permissionKind == "menu-bar"
+          || fields["commands"] == nil
+      else {
+        throw ControllerPackageError.malformed(
+          "only controller-commands and menu-bar take commands")
       }
 
       if permissionKind != "capability", fields["name"] != nil {
@@ -121,6 +125,14 @@ public enum ControllerPermissionReader {
         permissionValue = .windowOpen
       case "window-placement":
         permissionValue = .windowPlacement
+
+      case "menu-bar":
+        if let commands = fields["commands"] {
+          permissionValue = .menuBar(
+            try ControllerCommandSet.read(commands, allowsKeys: false, wording: .menuBar))
+        } else {
+          permissionValue = .menuBarApproval
+        }
 
       case "clipboard-read":
         permissionValue = .clipboardRead

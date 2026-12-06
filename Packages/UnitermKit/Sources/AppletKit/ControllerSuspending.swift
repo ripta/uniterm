@@ -55,4 +55,10 @@ public enum SuspensionWording {
   public static func stoppedByShell(_ name: String) -> String {
     "\(name): Stopped by its shell. Resume it with fg in its terminal."
   }
+
+  /// The line for a local controller its shell stopped, without the name, for a surface whose header
+  /// already names the controller. The same line for a controller with no terminal follows.
+  public static let stoppedByShellUnnamed =
+    "Stopped by its shell. Resume it with fg in its terminal."
+  public static let stoppedNoTerminalUnnamed = "Stopped. It has no terminal to resume it in."
 }

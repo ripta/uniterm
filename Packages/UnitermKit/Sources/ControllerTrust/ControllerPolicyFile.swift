@@ -436,6 +436,9 @@ public enum ControllerPolicyFile {
     case "window-placement":
       permission = .windowPlacement
 
+    case "menu-bar":
+      permission = .menuBarApproval
+
     case "clipboard-read":
       permission = .clipboardRead
 
@@ -764,7 +767,8 @@ public enum ControllerPolicyFile {
     var members: [(String, JSONText)] = [("kind", .string(permission.kindName))]
 
     switch permission.kind {
-    case .paneControl, .paneZoom, .windowOpen, .windowPlacement, .clipboardRead, .clipboardWrite,
+    case .paneControl, .paneZoom, .windowOpen, .windowPlacement, .menuBar, .clipboardRead,
+      .clipboardWrite,
       .browserNavigation, .browserRead,
       .browserScript, .browserInput, .browserCookies, .paneCapture, .browserNetworkRead,
       .browserEmulation, .browserConsole, .browserNetworkControl, .browserDebug,

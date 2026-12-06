@@ -352,6 +352,26 @@ final class ExternalApprovalTests: XCTestCase {
     XCTAssertTrue(host.allControllerRuns().isEmpty)
   }
 
+  /// Catches a direct client that declares the menu bar. The icon is a script file's alone for now,
+  /// so the declaration is refused by name, with no review queued, and the error says that kind of
+  /// program cannot use the menu bar yet.
+  func testADirectClientCannotDeclareTheMenuBar() async throws {
+    let peer = try await open()
+
+    try peer.send(
+      ScriptHelperMessage.directDeclaration(
+        Self.declaration(permissions: #"[{"kind":"menu-bar"}]"#)
+      ).frame())
+
+    guard case .controllerRefused(let text) = try await ScriptFixtures.readMessage(peer) else {
+      return XCTFail("the menu bar was not refused")
+    }
+
+    XCTAssertTrue(text.contains("cannot use the menu bar yet"), text)
+    XCTAssertEqual(host.controllerReviews.count, 0)
+    XCTAssertTrue(host.allControllerRuns().isEmpty)
+  }
+
   /// Catches a declaration of no permissions waiting on a sheet that has nothing to show. It asks
   /// for no power, so it is admitted as a controller that asks for none is. It still cannot open a
   /// pane, since pane control is a power.

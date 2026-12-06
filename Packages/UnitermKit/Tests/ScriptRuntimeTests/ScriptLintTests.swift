@@ -542,6 +542,40 @@ final class ScriptLintTests: XCTestCase {
       idle.contains { $0.kind == .unusedPower && $0.message.contains("controller-commands") })
   }
 
+  /// Catches a menu-only file that the lint blames for reading its events. A file that declares the
+  /// menu bar and no palette kind counts the command functions as a use of the menu bar, so it has
+  /// no false finding, and a file that declares neither is still reported by the palette's name.
+  func testAMenuBarOnlyFileUsesItsKindWhenItReadsCommandEvents() {
+    let declared =
+      "(declare-permissions {:kind :menu-bar :commands [{:name :rerun :title \"Rerun\"}]})\n"
+      + "(import uniterm)\n(uniterm/set-menu-bar-icon {:symbol \"hammer\"})\n"
+
+    for call in [
+      "(uniterm/command-events)", "(uniterm/next-command nil)", "(uniterm/each-command nil {})",
+      "(uniterm/set-menu-bar-menu [])",
+    ] {
+      XCTAssertEqual(summary(findings(declared + call)), [], call)
+    }
+
+    let neither = findings(
+      "(declare-permissions {:kind :pane-control})\n(import uniterm)\n(uniterm/command-events)")
+
+    XCTAssertTrue(
+      neither.contains { $0.kind == .undeclaredPower && $0.message.contains("controller-commands") }
+    )
+  }
+
+  /// Catches the committed menu bar example drifting from what the lint accepts. The example is the
+  /// file the user is told to run, so it declares what it uses and leaves nothing unused.
+  func testTheCommittedMenuBarExampleLintsClean() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let example = root.appendingPathComponent("examples/menu-bar/menu-bar-icon.janet")
+
+    XCTAssertEqual(summary(findings(try String(contentsOf: example, encoding: .utf8))), [])
+  }
+
   // MARK: The input file
 
   /// Catches an input function that counts as no use. A call to either counts as a use of

@@ -287,6 +287,12 @@ public final class ScriptHost {
   /// Where `uniterm open` sends the paths the user allowed. Without it, every open is refused.
   public var fileOpener: (any ScriptFileOpening)?
 
+  /// The icons controllers keep in the menu bar. Without them, the menu bar calls are refused.
+  public internal(set) var menuBar: MenuBarIcons?
+
+  /// Runs with the name of a controller whose menu bar icon macOS hid.
+  public var onMenuBarIconHidden: ((_ controller: String) -> Void)?
+
   /// The terminal sessions the user allowed to open files. Memory only, so no restore brings one
   /// back. It ends with the session root, the window, or the host.
   var openGrants: Set<OpenSessionGrant> = []
@@ -380,6 +386,8 @@ public final class ScriptHost {
     for connection in forms.connections { endForms(of: connection) }
 
     for connection in Array(commandRuns.keys) { endCommands(of: connection) }
+
+    menuBar?.removeAll()
 
     listener.stop()
     task?.cancel()
@@ -639,6 +647,15 @@ public final class ScriptHost {
 
     case .listWindows:
       return answer { try requireWindows().listWindows(caller: try requireCaller(connection)) }
+
+    case .setMenuBarIcon(let symbol, let tint):
+      return answer { try setMenuBarIcon(symbol: symbol, tint: tint, on: connection) }
+
+    case .setMenuBarMenu(let layout):
+      return answer { try setMenuBarMenu(layout: layout, on: connection) }
+
+    case .removeMenuBarIcon:
+      return answer { try removeMenuBarIcon(on: connection) }
 
     case .zoomPane(let target), .unzoomPane(let target):
       return answer {
@@ -903,6 +920,7 @@ public final class ScriptHost {
         stoppedPeers.remove(id)
       }
 
+      noteMenuBarStop(of: id, stopped: stopped)
       controllersChanged()
     }
 
@@ -988,7 +1006,7 @@ public final class ScriptHost {
     return paneKey(for: binding) != nil
   }
 
-  private func requireCaller(_ connection: ScriptConnection) throws -> ScriptCaller {
+  func requireCaller(_ connection: ScriptConnection) throws -> ScriptCaller {
     guard let caller = caller(for: connection) else {
       throw ScriptCallError.refused("uniterm cannot tell which pane this program acts for.")
     }
@@ -1005,6 +1023,7 @@ public final class ScriptHost {
   func authorityEnded(_ id: UInt64) {
     endForms(of: id)
     endCommands(of: id)
+    menuBar?.end(run: id)
     clipboardGrants[id] = nil
     permissionRequests.end(.connection(id))
     permissionRequests.end(.unboundOpen(id))
@@ -1084,6 +1103,11 @@ public final class ScriptHost {
   /// inside uniterm or not. Only an external program with no such identity, a direct client or an
   /// undeclared run, is named by its claim alone.
   public func controllerName(_ id: UInt64) -> String? {
+    controllerNameParts(id)?.full
+  }
+
+  /// The same name in parts, so a surface that has little width can bound each part on its own.
+  public func controllerNameParts(_ id: UInt64) -> ControllerNameParts? {
     guard let connection = findConnection(id), !connection.isClosed else { return nil }
 
     let name = sessions[id]?.name ?? "script"
@@ -1091,18 +1115,21 @@ public final class ScriptHost {
 
     if isExternalProgram(id) {
       guard let run = controllerRuns[id], !run.isDirectClient else {
-        return "\(controllerRuns[id]?.name ?? name), external (PID \(pid))"
+        return ControllerNameParts(
+          name: controllerRuns[id]?.name ?? name, kind: "external", pid: pid)
       }
 
-      return
-        "\(run.name), external \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
+      return ControllerNameParts(
+        name: run.name, kind: "external \(Self.kindName(of: run))",
+        id: run.identity.controllerID, pid: pid)
     }
 
     if let run = controllerRuns[id] {
-      return "\(name), \(Self.kindName(of: run)) \(run.identity.controllerID) (PID \(pid))"
+      return ControllerNameParts(
+        name: name, kind: Self.kindName(of: run), id: run.identity.controllerID, pid: pid)
     }
 
-    return "\(name) (PID \(pid))"
+    return ControllerNameParts(name: name, pid: pid)
   }
 
   private static func kindName(of run: ControllerRun) -> String {
@@ -1337,7 +1364,10 @@ public final class ScriptHost {
   /// applets report their own sessions ending as the window closes. This also covers a session
   /// whose end was never reported.
   public func windowClosed(_ window: UInt64) {
-    for run in controllerRuns.values where run.window == window { endCommands(of: run.connection) }
+    for run in controllerRuns.values where run.window == window {
+      endCommands(of: run.connection)
+      menuBar?.end(run: run.connection)
+    }
 
     for (key, roots) in paneRoots where key.window == window {
       roots.forEach(sessionRoots.remove)

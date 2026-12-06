@@ -515,7 +515,7 @@ extension MainWindowController {
   /// window. A driver always has an attachment while it owns a group or a grant, so the type-less
   /// wording is only a guard.
   func revocationReach(of owner: GroupOwner, from pane: NodeID) -> String {
-    guard owner.kind == .driver else { return "Its grant ends in every window." }
+    guard owner.kind == .driver else { return PaneControlMark.connectionRevocationReach }
 
     let attachment = execAttachments.first { $0.value.owner == owner }
     let type = attachment.flatMap { paneArea.applet(for: $0.key) }.flatMap { applet in
@@ -527,7 +527,7 @@ extension MainWindowController {
       return "\(place) Ends its groups and grants. It keeps driving this pane."
     }
 
-    return "\(place) Its grant ends in every window."
+    return "\(place) \(PaneControlMark.connectionRevocationReach)"
   }
 
   /// What pane chrome calls an owner: a connection's script and PID, or a driver's program.

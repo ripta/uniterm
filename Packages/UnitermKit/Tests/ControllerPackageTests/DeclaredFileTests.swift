@@ -49,7 +49,7 @@ final class DeclaredFileTests: XCTestCase {
   func testScreenPowersCanBeDeclaredInAFileAndNotInAPackage() throws {
     let files = #"{"main.janet": "sha256:\#(String(repeating: "a", count: 64))"}"#
 
-    for permission in [ControllerPermission.paneZoom, .windowOpen, .windowPlacement] {
+    for permission in [ControllerPermission.paneZoom, .windowOpen, .windowPlacement, .menuBar] {
       let kind = permission.kindName
       let declaration = try parse(#"{"kind":"\#(kind)"}"#)
       XCTAssertEqual(try declaration.requested(inputFolder: nil), [permission])
@@ -61,6 +61,76 @@ final class DeclaredFileTests: XCTestCase {
         XCTAssertTrue("\(error)".contains("a controller package cannot declare \(kind)"))
       }
     }
+  }
+
+  /// Catches a menu bar declaration that needs pane control, or one that a package or a driver may
+  /// hold. A script file declares it alone, and the refusal for any other program says that kind of
+  /// program cannot use the menu bar yet.
+  func testMenuBarNeedsNoPaneControlAndNoPackageOrDriverMayDeclareIt() throws {
+    let declaration = try parse(#"{"kind":"menu-bar"}"#)
+
+    XCTAssertEqual(try declaration.requested(inputFolder: nil), [.menuBar])
+    XCTAssertEqual(ControllerPermissionPlacement.places(of: "menu-bar"), [.file, .store])
+
+    for place in [PermissionPlace.package, .driver, .driverStore] {
+      XCTAssertTrue(
+        ControllerPermissionPlacement.refusal(of: "menu-bar", in: place)?
+          .contains("cannot use the menu bar yet") == true,
+        "\(place)")
+    }
+
+    XCTAssertThrowsError(try parse(#"{"kind":"menu-bar","commands":[]}"#))
+  }
+
+  /// Catches the menu bar's commands read as the palette's, with keys, or past the bounds. A
+  /// declaration lists its clickable commands under the kind, in the palette's entry shape with no
+  /// keys. It needs no pane control, and the commands keep their order.
+  func testMenuBarCommandsAreReadInTheEntryShapeWithNoKeysAndWithinTheBounds() throws {
+    let declaration = try parse(
+      #"{"kind":"menu-bar","commands":[{"name":"rerun","title":"Rerun"},{"name":"mode","title":"Watch Mode"}]}"#
+    )
+    let requested = try declaration.requested(inputFolder: nil)
+
+    XCTAssertEqual(
+      requested,
+      [
+        .menuBar([
+          DeclaredCommand(name: "rerun", title: "Rerun"),
+          DeclaredCommand(name: "mode", title: "Watch Mode"),
+        ])
+      ])
+    XCTAssertFalse(declaration.declaresCommands, "the palette's check must not see these")
+    XCTAssertTrue(
+      refusal(#"{"kind":"menu-bar","commands":[{"name":"a","title":"A","keys":["right"]}]}"#)
+        .contains("keys"))
+
+    let many = (0...ControllerCommandSet.maxCommands).map { #"{"name":"c\#($0)","title":"C"}"# }
+      .joined(separator: ",")
+
+    XCTAssertTrue(
+      refusal(#"{"kind":"menu-bar","commands":[\#(many)]}"#).contains("the most it takes is"))
+    XCTAssertTrue(
+      refusal(
+        #"{"kind":"menu-bar","commands":[{"name":"a","title":"A"},{"name":"a","title":"B"}]}"#
+      )
+      .contains("declared twice"))
+  }
+
+  /// Catches a name that one kind refuses across both kinds, or a repeat inside the menu bar that
+  /// passes. A name may sit under both kinds with its own title, and a name repeated within one
+  /// kind is refused.
+  func testANameMayBeDeclaredUnderBothKindsAndNotTwiceWithinOne() throws {
+    let declaration = try parse(
+      #"{"kind":"pane-control"},{"kind":"controller-commands","commands":[{"name":"next","title":"Next Slide","keys":["right"]}]},{"kind":"menu-bar","commands":[{"name":"next","title":"Next"}]}"#
+    )
+    let requested = try declaration.requested(inputFolder: nil)
+
+    XCTAssertEqual(requested.count, 3)
+    XCTAssertEqual(
+      CommandDeclarers.current.declaredCommands(requested, in: .menuBar).map(\.title), ["Next"])
+    XCTAssertEqual(
+      CommandDeclarers.current.declaredCommands(requested, in: .palette).map(\.title),
+      ["Next Slide"])
   }
 
   // MARK: The input file

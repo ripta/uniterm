@@ -737,6 +737,25 @@ Fixed by: "Wait for the form's focus before typing its answers" and "Give the Qu
   `testAnUnsafeReviewOffersThreeChoicesAndNoTrust` failed at `ControllerConsentUITests.swift:147`, clicking the Window
   menu's "Pending Requests…" item, with "Invalid parameter not satisfying: point.x != INFINITY". The menu never
   opened. The other 288 tests passed, and the class passed 11 of 11 alone right after, on the final tree.
+- Seen again: 2026-12-05, twice, locally, in the selection `MenuBarUITests ControllerRunUITests
+  ControllerConsentUITests` during the UTERM-076 M1 work-queue run. Each run failed in a different shared step before
+  any menu bar assertion. The first failed `testAPlainScriptsQuestionNamesItsRun` at the terminal click, with "no
+  longer valid after interruption handling". The second failed `testAPaneCallQuestionShowsTheRunsPID` ("the window
+  never showed the review"), plus two `MenuBarUITests` tests in the same review helpers: a `point.x != INFINITY`
+  assertion in `answerFirstReview`, and "the review's row cannot take a click". Each class passed alone, and the same
+  three-class selection passed whole on the next run. Another session was landing PRs on the same machine at the
+  time. Whether it held the screen is not known.
+- Tracing added 2026-12-05 for the `point.x != INFINITY` and "the review's row cannot take a click" sightings.
+  `answerFirstReview` now attaches a `click-target-window-menu`, `click-target-pending-requests-item`, and
+  `click-target-review-row` text attachment before each click, and the row's failure message carries the same report.
+  The report gives the element's frame and whether it is hittable, the review window's frame, whether it is on a screen,
+  whether it holds the keyboard, whether it is hittable, the frontmost app, and the windows on screen at the click
+  point, front first, with their owners and layers. The next sighting reads it in the failed test's attachments in the
+  `.xcresult` (`xcrun xcresulttool export attachments`), or in the failure message for the row. An element with a
+  frame of zero or infinite size or off every screen says the menu or panel never laid out. A hittable element with
+  another app's window first among the windows at the point says that window covered the click, and names its owner.
+  A frontmost app that is not uniterm says the app lost the screen to another session or a system window. A review
+  window that is not key with a normal frame points at activation, not layout.
 - Status: unresolved. The sightings name several different failures. For the 2026-12-01 crash, "Wait for each
   Window menu item before clicking it" makes the consent tests wait until the item can take a click. A menu that
   opens late then passes. A menu that never opens now fails with "the Window menu never showed", not with XCUITest's

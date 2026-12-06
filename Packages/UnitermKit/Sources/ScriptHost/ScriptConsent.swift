@@ -355,7 +355,7 @@ extension ScriptHost {
       let standing =
         choice == .allowOnce && !asksOnly
         ? waiting.requested.filter {
-          $0.capabilityName != nil || $0.isInputFolder || $0.commandSet != nil
+          $0.capabilityName != nil || $0.isInputFolder || $0.commandSet != nil || $0.isMenuBar
         }
         : waiting.requested
 
@@ -825,6 +825,7 @@ extension ScriptHost {
     case .paneZoom: return .paneZoom
     case .windowOpen: return .windowOpen
     case .windowPlacement: return .windowPlacement
+    case .menuBar: return .menuBar
     case .askUser: return .askUser
     case .controllerCommands: return nil
     }
@@ -851,9 +852,18 @@ extension ScriptHost {
 
     let power = Self.power(for: call)
 
-    let fileOnly = power == .paneZoom || power == .windowOpen || power == .windowPlacement
+    let fileOnly =
+      power == .paneZoom || power == .windowOpen || power == .windowPlacement || power == .menuBar
 
     guard let run = controllerRuns[connection.id] else {
+      if power == .menuBar {
+        return .refused(
+          .failure(
+            .refused,
+            "Only an approved script file that declares :menu-bar can use the menu bar. Declare "
+              + "{:kind :menu-bar} in its (declare-permissions ...) form."))
+      }
+
       if fileOnly, let power {
         return .refused(
           .failure(.refused, "Only an approved script file can use \(power.kindName)."))
@@ -876,9 +886,17 @@ extension ScriptHost {
     guard let power else { return .allowed }
 
     guard !fileOnly || (run.identity.artifact == .file && !run.isDirectClient),
-      run.scopes.contains(power)
+      run.scopes.holdsGrant(power)
     else {
       let isFile = run.identity.artifact == .file && !run.isDirectClient
+
+      if power == .menuBar, !isFile {
+        return .refused(
+          .failure(
+            .refused,
+            "This \(run.isDirectClient ? "program" : "controller") cannot use the menu bar yet. "
+              + "Only a script file can."))
+      }
       let subject = run.isDirectClient ? "program" : isFile ? "script" : "controller"
       let place =
         run.isDirectClient
@@ -891,7 +909,9 @@ extension ScriptHost {
             + "cannot \(Self.verb(for: power))."))
     }
 
-    guard once.contains(power) || run.standing.contains(power) else { return .needsApproval(power) }
+    guard once.holdsGrant(power) || run.standing.holdsGrant(power) else {
+      return .needsApproval(power)
+    }
 
     return checkExtraPower(call, on: connection, run: run, once: once)
   }
@@ -981,6 +1001,7 @@ extension ScriptHost {
     case .paneZoom: return "hide other panes"
     case .windowOpen: return "open a window"
     case .windowPlacement: return "move the source window"
+    case .menuBar: return "show a menu bar icon"
     case .askUser: return "ask you questions"
     case .clipboardRead: return "read the clipboard"
     default: return "replace the clipboard"
@@ -1090,8 +1111,14 @@ extension ScriptHost {
 
   /// Keeps a power the user allowed for the session.
   private func grantStanding(_ power: ControllerPermission, to id: UInt64) {
-    if controllerRuns[id] != nil {
-      controllerRuns[id]?.standing.insert(power)
+    if let run = controllerRuns[id] {
+      if power.isMenuBar, let declared = run.scopes.first(where: \.isMenuBar) {
+        controllerRuns[id]?.standing.insert(declared)
+        registerCommands(for: controllerRuns[id] ?? run)
+      } else {
+        controllerRuns[id]?.standing.insert(power)
+      }
+
       controllersChanged()
     } else if !(listener.findConnection(id)?.isClosed ?? true) {
       clipboardGrants[id, default: []].insert(power)

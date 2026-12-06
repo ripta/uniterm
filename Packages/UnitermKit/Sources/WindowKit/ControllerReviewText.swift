@@ -260,6 +260,13 @@ enum ControllerReviewText {
       return lines
     }
 
+    if let set = permission.menuBarCommands, !set.commands.isEmpty {
+      let indent = String(repeating: " ", count: prefix.count + 2)
+
+      return lines
+        + set.commands.map { indent + LaunchApprovalText.escaped($0.title) + " (:\($0.name))" }
+    }
+
     guard case .pathRead(let scope) = permission.kind else { return lines }
 
     let indent = String(repeating: " ", count: prefix.count + 2)

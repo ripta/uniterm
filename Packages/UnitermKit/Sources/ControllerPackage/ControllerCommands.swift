@@ -94,6 +94,9 @@ public struct ControllerCommandSet: Hashable, Sendable {
       subject: "controller-commands", nameKind: "a keyword", sigil: ":")
 
     public static let exec = Wording(subject: "a declaration", nameKind: "a string", sigil: "")
+
+    /// The commands under `:menu-bar`, spelled as a Janet declaration spells them.
+    public static let menuBar = Wording(subject: "menu-bar", nameKind: "a keyword", sigil: ":")
   }
 
   /// Checks a declaration's commands as a whole. The first broken rule throws `malformed`.
@@ -160,12 +163,17 @@ public struct ControllerCommandSet: Hashable, Sendable {
 
   /// Reads the `commands` field of a declaration: a list of structs with a name, a title, and
   /// optionally keys.
-  static func read(_ value: StrictJSON) throws -> ControllerCommandSet {
+  ///
+  /// `allowsKeys` is false for the menu bar, whose commands the user picks from a drop-down and no
+  /// key invokes.
+  static func read(
+    _ value: StrictJSON, allowsKeys: Bool = true, wording: Wording = .janet
+  ) throws -> ControllerCommandSet {
     var commands: [DeclaredCommand] = []
 
     for element in try value.array("the commands") {
       let fields = try element.members(
-        of: "a command", required: ["name", "title"], optional: ["keys"])
+        of: "a command", required: ["name", "title"], optional: allowsKeys ? ["keys"] : [])
       let name = try fields["name"]!.string("a command's name")
       let title = try fields["title"]!.string("a command's title")
       var keys: [ControllerKey] = []
@@ -185,7 +193,7 @@ public struct ControllerCommandSet: Hashable, Sendable {
       commands.append(DeclaredCommand(name: name, title: title, keys: keys))
     }
 
-    try check(commands)
+    try check(commands, wording: wording)
 
     return ControllerCommandSet(commands: commands)
   }
@@ -220,49 +228,95 @@ public struct ControllerCommandSet: Hashable, Sendable {
 /// The permission kinds that let a controller declare commands, and what each one declares.
 ///
 /// The power to read the command events and the set of names `each-command` accepts both come from
-/// here, so a second kind that declares commands joins both by joining this list.
+/// here, so a second kind that declares commands joins both by joining this list. Each kind also
+/// names the place its commands show. Only the palette's commands reach the palette and the keys.
 public struct CommandDeclarers: Sendable {
+  /// Where a kind's commands show.
+  public enum Place: Sendable {
+    /// The command palette, and the keys that invoke commands.
+    case palette
+
+    /// The drop-down of the controller's menu bar icon.
+    case menuBar
+  }
+
   /// What one kind declares, or nil for a permission of another kind.
   public typealias Declaration = @Sendable (ControllerPermission) -> [DeclaredCommand]?
 
-  private let declarations: [Declaration]
+  private let declarations: [(place: Place, declare: Declaration)]
 
   public init(_ declarations: [Declaration]) {
+    self.declarations = declarations.map { (.palette, $0) }
+  }
+
+  private init(places declarations: [(place: Place, declare: Declaration)]) {
     self.declarations = declarations
   }
 
   /// The same list with one more kind that declares commands. This is the seam a new declaring kind
   /// joins through.
-  public func adding(_ declaration: @escaping Declaration) -> CommandDeclarers {
-    CommandDeclarers(declarations + [declaration])
+  public func adding(
+    place: Place = .palette, _ declaration: @escaping Declaration
+  ) -> CommandDeclarers {
+    CommandDeclarers(places: declarations + [(place, declaration)])
   }
 
-  /// The kinds this build knows. Only the main kind declares commands today.
-  public static let current = CommandDeclarers([
-    { permission in
-      guard case .controllerCommands(let set) = permission.kind else { return nil }
+  /// The kinds this build knows: the main kind, whose commands show in the palette, and the menu
+  /// bar's, whose commands show in the drop-down.
+  public static let current = CommandDeclarers(places: [
+    (
+      .palette,
+      { permission in
+        guard case .controllerCommands(let set) = permission.kind else { return nil }
 
-      return set.commands
-    }
+        return set.commands
+      }
+    ),
+    (
+      .menuBar,
+      { permission in permission.menuBarCommands?.commands }
+    ),
   ])
 
   /// True when any permission declares commands.
   public func holdsPower<S: Sequence>(_ permissions: S) -> Bool
   where S.Element == ControllerPermission {
-    permissions.contains { permission in declarations.contains { $0(permission) != nil } }
+    permissions.contains { permission in declarations.contains { $0.declare(permission) != nil } }
   }
 
-  /// The commands the permissions declare, in a stable order.
+  /// The commands the permissions declare for one place, in a stable order.
+  public func declaredCommands<S: Sequence>(_ permissions: S, in place: Place) -> [DeclaredCommand]
+  where S.Element == ControllerPermission {
+    var commands: [DeclaredCommand] = []
+
+    for permission in permissions.sorted() {
+      for declaration in declarations where declaration.place == place {
+        if let declared = declaration.declare(permission) { commands += declared }
+      }
+    }
+
+    return commands
+  }
+
+  /// The commands the permissions declare for every place, in a stable order.
   public func declaredCommands<S: Sequence>(_ permissions: S) -> [DeclaredCommand]
   where S.Element == ControllerPermission {
     var commands: [DeclaredCommand] = []
 
     for permission in permissions.sorted() {
       for declaration in declarations {
-        if let declared = declaration(permission) { commands += declared }
+        if let declared = declaration.declare(permission) { commands += declared }
       }
     }
 
     return commands
+  }
+}
+
+extension Sequence where Element == ControllerPermission {
+  /// True when the sequence holds `power`. A menu-bar power is held whatever commands the held
+  /// permission carries, since the grant is the kind alone.
+  public func holdsGrant(_ power: ControllerPermission) -> Bool {
+    contains { $0 == power || ($0.isMenuBar && power.isMenuBar && $0.edition == power.edition) }
   }
 }

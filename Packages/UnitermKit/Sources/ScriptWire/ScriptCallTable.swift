@@ -7,6 +7,7 @@ public enum ScriptCallPower: String, CaseIterable, Sendable {
   case paneZoom = "pane-zoom"
   case windowOpen = "window-open"
   case windowPlacement = "window-placement"
+  case menuBar = "menu-bar"
   case clipboardRead = "clipboard-read"
   case clipboardWrite = "clipboard-write"
   case askUser = "ask-user"
@@ -25,6 +26,9 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case unzoomPane
   case openWindow
   case placeWindow
+  case setMenuBarIcon
+  case removeMenuBarIcon
+  case setMenuBarMenu
   case listPanes
   case openPane
   case openTab
@@ -51,6 +55,9 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .unzoomPane: return "unzoom-pane"
     case .openWindow: return "open-window"
     case .placeWindow: return "place-window"
+    case .setMenuBarIcon: return "set-menu-bar-icon"
+    case .removeMenuBarIcon: return "remove-menu-bar-icon"
+    case .setMenuBarMenu: return "set-menu-bar-menu"
     case .listPanes: return "list-panes"
     case .openPane: return "open-pane"
     case .openTab: return "open-tab"
@@ -78,6 +85,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .zoomPane, .unzoomPane: return .paneZoom
     case .openWindow: return .windowOpen
     case .placeWindow: return .windowPlacement
+    case .setMenuBarIcon, .removeMenuBarIcon, .setMenuBarMenu: return .menuBar
     case .writeClipboard: return .clipboardWrite
     case .openForm, .waitForm, .discardForm: return .askUser
     case .readCommandEvents: return .controllerCommands
@@ -95,6 +103,8 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .openPane, .openTab, .requestLayout, .openWindow, .placeWindow: return .opening
     case .zoomPane, .unzoomPane: return .selection
     case .openForm: return .asking
+    case .setMenuBarIcon, .removeMenuBarIcon, .setMenuBarMenu:
+      return .nothing
     case .postStatus, .listWindows, .listPanes, .send,
       .readClipboard, .writeClipboard, .waitForm, .discardForm, .find, .capture, .readCapture,
       .discardCapture, .readCommandEvents:
@@ -117,6 +127,9 @@ extension ScriptCall {
     case .unzoomPane: return .unzoomPane
     case .openWindow: return .openWindow
     case .placeWindow: return .placeWindow
+    case .setMenuBarIcon: return .setMenuBarIcon
+    case .removeMenuBarIcon: return .removeMenuBarIcon
+    case .setMenuBarMenu: return .setMenuBarMenu
     case .listPanes: return .listPanes
     case .openPane: return .openPane
     case .openTab: return .openTab

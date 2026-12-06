@@ -101,6 +101,98 @@ second record follows. It is `{:window-id :opened true}`, with `:title` and `:zo
 present only while a pane of that window is zoomed. It is `{:window-id :pane-id :origin}`, and the origin is `user`,
 `this-run`, or `another-controller`.
 
+## The Menu Bar Icon
+
+A script file that declares `{:kind :menu-bar}` can put an icon in the macOS menu bar, beside the clock. It needs no pane
+control. A program that talks to the socket directly, and a controller package, cannot use the menu bar yet.
+
+```janet
+(declare-permissions {:id "dev.example.watcher" :name "Build Watcher"}
+  {:kind :menu-bar})
+
+(uniterm/set-menu-bar-icon {:symbol "hammer.fill" :tint :red})
+(uniterm/remove-menu-bar-icon)
+```
+
+- `set-menu-bar-icon` puts the icon up, or changes it in place. The `:symbol` is an SF Symbol name. The `:tint` is
+  `:red`, `:orange`, `:yellow`, `:green`, `:blue`, or `:purple`. An omitted `:tint` means none, and an untinted icon
+  follows the menu bar's own color. A symbol the running macOS lacks, and a tint that is not named, are refused.
+- The icon's tooltip and accessibility label name the script by its kind and verified ID. A script that was started
+  outside uniterm is named as external. The accessibility value names the tint.
+- The icon leaves at once when the run ends, the user revokes it, or its source window closes. A restored layout never
+  brings it back.
+- A source holds at most 3 icons, and uniterm holds at most 10. A call past either is refused, and the error names the
+  limit. A held put-up counts from the call.
+- Putting an icon up and each change spend one turn from the source's own bucket of 6 turns, which refills one every 10
+  seconds. A change past the budget succeeds and waits. The icon then shows its newest state at the next refill.
+  `remove-menu-bar-icon` spends nothing and cancels a waiting put-up.
+- When macOS hides the icon, such as in a crowded menu bar, uniterm posts a status line that names the script.
+
+## The Menu Bar Drop-Down
+
+The icon opens a drop-down. uniterm draws a header that names the script at the top and a "Revoke" line at the bottom.
+The script cannot style or remove either one. The script sets everything between them.
+
+The file declares only what can be clicked, as `:commands` under `:menu-bar`. They take the entry shape of
+`:controller-commands`, with no `:keys`. A file declares at most 32. A name may appear under both kinds, each with its
+own title. A name repeated within one kind is refused.
+
+```janet
+(declare-permissions {:id "dev.example.watcher" :name "Build Watcher"}
+  {:kind :menu-bar
+   :commands [{:name :rerun :title "Rerun"}
+              {:name :mode :title "Watch Mode"}
+              {:name :open-build :title "Recent Builds"}]})
+
+(uniterm/set-menu-bar-menu
+  [{:title "Build Watcher" :value "Failing"}
+   {:status "Last run: 2 minutes ago"}
+   :separator
+   {:action :rerun}
+   :separator
+   {:heading "Watch Mode"}
+   {:choices :mode :selected "save"
+    :entries [{:title "On Save" :symbol "square.and.arrow.down" :value "save"}
+              {:title "On Commit" :symbol "arrow.triangle.branch" :value "commit"}]}
+   :separator
+   {:heading "Recent Builds"}
+   {:list :open-build :entries [{:title "#41 passed" :value "41"} {:title "#40 failed" :value "40"}]}])
+
+(def reader (uniterm/command-events))
+(uniterm/each-command reader {:rerun rerun :mode set-mode :open-build open-build})
+```
+
+| Element                                           | Draws                                                          |
+| ------------------------------------------------- | -------------------------------------------------------------- |
+| `{:title text :value text}`                       | The script's title with a value on the right. At most one, shown first |
+| `{:status text}`                                  | A grey line that cannot be chosen                              |
+| `{:heading text}`                                 | A section heading                                              |
+| `:separator`                                      | A separator                                                    |
+| `{:action :name}`                                 | A row titled as the file declared the command                  |
+| `{:choices :name :selected value :entries [...]}` | A pick-one group. The selected entry has a checkmark           |
+| `{:list :name :entries [...]}`                    | A list                                                         |
+
+- An entry is `{:title text :value string}` and may carry a `:symbol`, an SF Symbol name. It never has a subtitle.
+- `set-menu-bar-menu` replaces the script's whole part of the drop-down, while it is closed and while it is open. It
+  spends no turns. A layout that breaks a rule is refused whole, and the drop-down stays as it was. The newest layout
+  shows at most once for each run-loop turn.
+- An element's kind comes from its key. A struct with two kind keys, and any bare keyword but `:separator`, are refused.
+  So is an action, group, or list that names a command the file did not declare under `:menu-bar`.
+- A layout holds at most 64 rows. Each element counts for one, except a group or list, which counts one for each entry.
+  Text is at most 256 bytes. It is refused past that, and shown neutralized and cut to 120 characters. A `:value` and a
+  `:selected` are strings of at most 256 bytes, never cut. The layout as JSON is at most 32 KiB, and an SF Symbol name at most 128 bytes.
+- Before the first call, the drop-down holds only uniterm's lines. The layout belongs to the run. `remove-menu-bar-icon`
+  keeps it, and the next icon shows it. It goes when the run's authority ends.
+- Choosing a row records a command event, read through `command-events` and `each-command`. Its `:input` is
+  `:menu-bar`. It has no `:pane` and no `:window`. An entry's event also has a `:value`, the string the script set. An
+  action's event has none.
+- Choosing a row brings nothing forward, and the drop-down works while another app is in front. Choosing an entry moves
+  no checkmark. The checkmark moves when the next layout selects the entry.
+- A stopped script keeps its icon, dimmed. Its drop-down shows uniterm's header, a line that says it is stopped, and
+  Revoke. The script's part steps aside until it continues. The line names `fg` only for a script that has a terminal.
+- A file that declares only `:menu-bar` can read events and use `each-command`. Its commands never reach the command
+  palette or the keys.
+
 ## Zoom and Windows
 
 A program that holds `:pane-zoom` can zoom a pane it controls. A program that holds `:window-open` can open one window.
@@ -516,6 +608,9 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `unzoom-pane`        | A pane identity                       | The outcome                                      |
 | `open-window`        | A layout                              | The outcome, and the new window with its panes   |
 | `place-window`       | Nothing                               | The outcome                                      |
+| `set-menu-bar-icon`  | A struct of `:symbol`, and `:tint`    | The outcome: `shown` or `held`                   |
+| `remove-menu-bar-icon` | Nothing                             | The outcome: `removed` or `none`                 |
+| `set-menu-bar-menu`  | A list of elements                    | The outcome: `replaced`                          |
 | `find-tabs`          | An optional query                     | Tab results                                      |
 | `find-panes`         | An optional query                     | Pane results                                     |
 | `open-pane`          | A kind, and a pane identity or `:own-window` | The new pane and its first tab           |
@@ -638,8 +733,9 @@ holds its own cursor, so two readers never take each other's events.
   `{:name :next-slide :pane id :window id :input :palette}`, or nil when the timeout passes. `:window` is the identity of
   the window the user invoked the command in. A command from a key or the palette of a second window names that window,
   so a program that opened one can tell which window the user was in. `:input` is `:palette`, or the canonical spelling
-  of the key that triggered it, such as `:right` or `:cmd-shift-g`. The timeout is in milliseconds. With none, it waits
-  for an event.
+  of the key that triggered it, such as `:right` or `:cmd-shift-g`, or `:menu-bar` for a choice in the menu bar
+  drop-down. A menu bar event has no `:pane` and no `:window`, and a choice of a group or list entry has a `:value`. The
+  timeout is in milliseconds. With none, it waits for an event.
 - `(uniterm/each-command reader handlers &opt stop)` calls the handler for each event until it stops. The handlers are a
   struct from a command name to a function of the event. An event with no handler is skipped. A handler key that names
   no declared command raises `:bad-argument` before anything is read. The loop stops after a handler returns `:stop`,

@@ -136,6 +136,53 @@ final class FilePolicyTests: XCTestCase {
     XCTAssertTrue(text.contains("\"versionOf\": \"/Users/someone/tidy.janet\""), text)
   }
 
+  /// Catches a menu bar approval that stores rows or fields, or one a later identity version could
+  /// not reuse. The stored permission is the bare kind, so it equals the kind a new version asks
+  /// for, and an identity approval of it covers that request.
+  func testAMenuBarApprovalIsTheBareKindAndSurvivesTheFile() throws {
+    let policy = ControllerPolicy(
+      selector: .fileIdentity(fileID: "dev.example.watcher", keyFingerprint: Self.key),
+      name: "Watcher", scopes: [.menuBar], approved: "2026-11-11T10:00:00Z")
+
+    let bytes = ControllerPolicyFile.encode([policy])
+    let text = String(decoding: bytes, as: UTF8.self)
+
+    XCTAssertEqual(try ControllerPolicyFile.decode(bytes), [policy])
+    XCTAssertTrue(text.contains("\"kind\": \"menu-bar\""), text)
+    XCTAssertFalse(text.contains("commands"), text)
+    XCTAssertEqual(policy.uncovered([.menuBar]), [])
+    XCTAssertEqual(policy.uncovered([.menuBar, .paneControl]), [.paneControl])
+  }
+
+  /// Catches a trusted identity that asks again when a signed version adds, removes, or retitles
+  /// menu bar commands, or that stores them. The approval is the bare kind, so every version's
+  /// declaration of the kind is covered, and a version without the kind asks for it again.
+  func testATrustedIdentityCoversEveryVersionsMenuBarCommandsAndStoresNone() throws {
+    let rerun = DeclaredCommand(name: "rerun", title: "Rerun")
+    let retitled = DeclaredCommand(name: "rerun", title: "Run Again")
+    let more = DeclaredCommand(name: "open-log", title: "Open Log")
+    let approved = ControllerPermission.menuBar([rerun]).approvedForm
+
+    XCTAssertEqual(approved, .menuBar)
+
+    let policy = ControllerPolicy(
+      selector: .fileIdentity(fileID: "dev.example.watcher", keyFingerprint: Self.key),
+      name: "Watcher", scopes: [approved], approved: "2026-11-11T10:00:00Z")
+
+    XCTAssertEqual(policy.uncovered([.menuBar([rerun])]), [])
+    XCTAssertEqual(policy.uncovered([.menuBar([retitled])]), [])
+    XCTAssertEqual(policy.uncovered([.menuBar([rerun, more])]), [])
+    XCTAssertEqual(policy.uncovered([.menuBar([])]), [])
+
+    let without = ControllerPolicy(
+      selector: .fileIdentity(fileID: "dev.example.watcher", keyFingerprint: Self.key),
+      name: "Watcher", scopes: [.paneControl], approved: "2026-11-11T10:00:00Z")
+
+    XCTAssertEqual(without.uncovered([.menuBar([rerun])]), [.menuBar([rerun])])
+    XCTAssertFalse(
+      String(decoding: ControllerPolicyFile.encode([policy]), as: UTF8.self).contains("rerun"))
+  }
+
   /// Catches a version-of name on an identity approval, or a version-of that is no plain text. An
   /// identity approval is of no one version, and a control character could fake a line in a
   /// review. Either makes only that entry unreadable.

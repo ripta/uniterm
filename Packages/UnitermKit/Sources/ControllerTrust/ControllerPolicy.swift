@@ -315,11 +315,19 @@ public enum PermissionContainment {
 
 extension ControllerPermission {
   /// The permission as an approval keeps it. A command's name and title are data, so a
-  /// controller-commands permission keeps its keys alone.
+  /// controller-commands permission keeps its keys alone, and a menu-bar permission keeps the bare
+  /// kind.
   public var approvedForm: ControllerPermission {
-    guard case .controllerCommands(let set) = kind else { return self }
+    switch kind {
+    case .controllerCommands(let set):
+      return ControllerPermission(.controllerCommands(set.approvedForm), edition: edition)
 
-    return ControllerPermission(.controllerCommands(set.approvedForm), edition: edition)
+    case .menuBar:
+      return ControllerPermission(.menuBarApproval, edition: edition)
+
+    default:
+      return self
+    }
   }
 
   /// True when this permission asks for no more than `approved` allows.
@@ -349,6 +357,9 @@ extension ControllerPermission {
     case (.controllerCommands(let wanted), .controllerCommands(let held)):
       return wanted.isCovered(by: held)
 
+    case (.menuBar, .menuBar):
+      return true
+
     default:
       return kind == approved.kind
     }
@@ -370,6 +381,9 @@ extension ControllerPermission {
 
     case .windowPlacement:
       text = "Move your window, which holds your own panes, to another display"
+
+    case .menuBar:
+      text = "Show an icon and a drop-down in the menu bar, over every app"
 
     case .capability(let name):
       text = "Janet capability \(name)"
