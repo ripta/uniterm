@@ -1560,6 +1560,37 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
     that message to clear.
   - A message the label draws over the slots with would be a layout bug in the message area.
 
+### `BrowserNetworkControlTests.testAControllerContinuesMocksAndFailsHeldRequests`
+
+- Seen: 2026-12-06, once, in CI `package` attempt 1 of #201, run 47627867431. That PR adds body transfer progress and
+  an input method trace, and touches no interception code. It failed at `BrowserNetworkControlTests.swift:231` with
+  the fourth fetch nil where "200:server-x" was expected, and at line 232 with 4 intercept events where 3 were
+  expected. The test took 34 s. Locally it takes 0.5 s, and `make test-package-select` on the same head passed it.
+- Checked: `InspectorNetworkControl.removeRule` drops the rule from the host's table and returns at once. The removal
+  reaches WebKit later, through the control queue, and nothing reports when WebKit has applied it. Adding a rule has a
+  ready notice, but removing one has none. So the fetch the test sends right after `remove-interception` can still be
+  intercepted under the old rule. The host then holds a request that no rule of its own owns, nothing answers it, and
+  the fetch never settles. The fourth intercept event and the nil fetch both fit this.
+- Cause: a race between a rule's removal and the next request. It is not reproduced. Fixing it is a design call. The
+  host could continue a request held under a rule it already removed, or `remove-interception` could answer only once
+  WebKit confirms the removal.
+- Status: unresolved, waiting on the design call.
+
+### `InspectorContractTests` reopened-window tests
+
+- Seen: 2026-12-06, once, in the same CI `package` job of #201, run 47627867431. Two tests in a row failed.
+  `testASecondConnectDuringTheCloseOfAReopenedWindowFindsTheConnectionBusy` failed at
+  `InspectorContractTests.swift:419` with "the user's Web Inspector is open on this tab" for both connects.
+  `testAWindowRightAfterTheHostsOwnCloseIsClosedAgainAndTheConnectGoesOn` failed with "InvalidTransition", phase idle,
+  target phase failed(deinit). `make test-package-select` on the same head passed both.
+- Checked: the connection tells a window the host just closed and reopened from the user's own by the
+  `closeSettle` window, measured on the real `ContinuousClock`. On a loaded runner, a reopen that lands after that
+  window reads as the user's, which is the refusal the first test saw.
+- Suspected cause: the tests run the close settle window on the real clock, so a slow runner moves the reopen past it.
+  It is not confirmed. The next step is to inject a clock into these tests, or to wait on the reopen itself rather
+  than on time.
+- Status: unresolved.
+
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 
 - Seen: 2026-12-05, once, in CI on main, run 47476422624. It failed at `ImageViewerUITests.swift:1271` with the reply
