@@ -1662,7 +1662,30 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   app at that moment. A test that kept a review screenshot keeps `frontmost-record.txt` when it passes. At the next
   covered screenshot, read that attachment in the run's `.xcresult`. A capture line that names another app says that
   app took the front. A line that names uniterm says a window covered it without becoming frontmost.
+- Lead, not a cause: the covering window looked like a terminal's. In a full local run on 2026-12-06, the frontmost
+  app at a test's start was WezTerm for 39 of the 331 tests and Chrome for the other 292. Whatever app the desktop
+  last had in front is in front again between tests.
 - Status: unresolved, with tracing.
+
+### `MenuBarUITests.testChoosingARowWorksFromAnotherAppAndBringsNothingForward`
+
+- Seen: 2026-12-06, once, in a full local `make test-app` run of 331 tests, mid-class. The change under test added
+  the review capture line to `keepForReview`. This test never calls it. It failed at `MenuBarUITests.swift:646` with
+  "the drop-down never opened over Finder". The other 330 tests passed.
+- Evidence: the test's `frontmost-record.txt` shows Finder come forward as the test asks. uniterm came forward 4.9 s
+  later, before the test's first click, and Chrome 2.3 s after that. XCTest brought Finder forward again for the
+  click. uniterm came forward 3.5 s later, then Chrome 1.5 s after that, and Chrome stayed in front.
+- Evidence: the kept log has four `type=flagsChanged` records with `source_pid=0` in this test, at 00:34:45.748,
+  45.789, 55.622, and 55.795. Each pair came about 0.25 s after uniterm's window became key. Every modifier the run
+  synthesized carries `testmanagerd`'s pid, 17272, on 1,975 records. The whole run holds two other `source_pid=0`
+  modifier records.
+- Suspected cause: keys pressed outside the run switched apps twice, as Command-Tab would. Not confirmed. The records
+  give no key code that names Tab, and nothing says what pressed them.
+- Checked: `make test-app-select UI_TESTS='MenuBarUITests PlaceholderPaneReviewUITests'` on the same tree passed all
+  11 tests. That is one run, and it proves nothing about the cause.
+- Status: unresolved. The evidence above was enough to name outside input, so no tracing was added. A sighting
+  without `source_pid=0` modifier records would point at uniterm coming forward by itself, which is what this test
+  exists to catch.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`, now split by flood
 

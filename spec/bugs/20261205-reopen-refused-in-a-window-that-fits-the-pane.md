@@ -1,14 +1,15 @@
 # Reopen Closed Pane is refused in a window that has room for the pane
 
 **Status:** open
+**Validation:** confirmed in the pane model, with the probe under "Repro". In the app, only the UI test's planted layout was driven, and it did not read the message.
 **Estimate:** small; one non-trivial decision, which weights the reopened pane and its neighbors take (see "Fix")
 **Observed:** 2026-12-05, in `PlaceholderPaneReviewUITests`, while adding a reopen step to it
 
 ## Observed
 
 A window holds three panes side by side and is exactly as wide as three minimum panes need. Close one pane, then
-press Cmd-Shift-T. Nothing reopens. The status bar says the pane "does not fit in the window. Make the window larger,
-then try again."
+press Cmd-Shift-T. Nothing reopens. `MainWindowController.reopenClosed()` posts one message for a refused pane: it
+"does not fit in the window. Make the window larger, then try again."
 
 The window is as wide as it was when it held all three, so the pane fits. The reopen works when the three panes had
 exactly equal weights, and fails when they did not.
@@ -38,8 +39,9 @@ closed the middle pane and asked `canInsert` for its placement at 610 by 400.
 
 Expected: true for all three, since three panes of 200 points and two dividers of 5 need 610.
 
-The last row is what a user gets by dragging a divider and then narrowing the window to its minimum. The window
-clamps each pane to 200 points on screen, and the weights stay uneven.
+The app's own commands make uneven weights. `PanePlacementTests` splits, closes, and reopens panes and ends with
+0.46875, 0.25, and 0.28125. Whether a window resize rewrites weights was not checked, so the last row stands for any
+uneven row, not for one traced gesture.
 
 The UI test plants a layout with the middle row's weights and narrows the window to its minimum. Its reopen brought
 nothing back there, and worked once the window was widened first. The test did not read the status bar's message, so
