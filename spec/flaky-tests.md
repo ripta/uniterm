@@ -631,7 +631,8 @@ fixed ones.
   second of the test's two reloads, failed, and the pane then replaced the page. "Load failed" is WebKit's message for
   a JavaScript `fetch` that failed, so the viewer's own fetch of the content failed. Two reloads in a row would fit,
   if the second cancels the request the first started and the page's fetch sees the cancel.
-- Cause: each show loads the page again, and `ready` was the one page message the host took from any load. The first
+- Likely cause, not reproduced in timing: the local probes above never hit it, and CI's report fits it. Each show loads
+  the page again, and `ready` was the one page message the host took from any load. The first
   page could say it was ready after the second show began. The host then started the newer document's render in that
   page, the navigation cancelled its fetch, and the newer document failed with "Load failed". A test that hands the
   view a ready from an earlier load started a second render before the fix.
