@@ -105,3 +105,4 @@
 | [20261205-environment-test-crashes-ghostty-under-make](20261205-environment-test-crashes-ghostty-under-make.md) | The scrubbed environment test crashes the test process when a scrubbed variable was set at launch | proposed |
 | [20261205-terminal-questions-outlive-their-tab](20261205-terminal-questions-outlive-their-tab.md) | The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone | fixed |
 | [20261205-close-tab-question-names-the-tab-twice](20261205-close-tab-question-names-the-tab-twice.md) | The terminal's close-tab question names the selected tab twice | fixed |
+| [20261205-slide-alt-text-box-keeps-an-old-type-size](20261205-slide-alt-text-box-keeps-an-old-type-size.md) | A slide's alt-text box keeps the type size it was first measured at | fixed |

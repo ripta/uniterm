@@ -91,23 +91,6 @@ fixed ones.
   test pins the fix, not the bug.
 - Status: fixed in #188. It moves to Fixed once its clean CI runs count.
 
-### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
-
-- Seen: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which
-  carries the test's commands, but no browser code. The class passed 14 of 14 locally on the same tree.
-- Evidence: `BrowserNetworkTests.swift:433`, "timed out waiting until the handle h1 finishes". Handles count from h1,
-  so the first of the two body reads stayed pending for the whole 15 s wait. The test then sent the third read while
-  the first two still held the budget, which was refused as busy. An `InvalidTransition { phase: idle targetPhase:
-  failed(deinit) }` error followed at teardown. A local probe that cut the wait to zero shows the same error whenever
-  the test ends with transfers still running, so it is a side effect, not a cause.
-- Suspected cause: not traced. The same CI day saw a starved runner hold the main thread for 3 s in the iframe flood
-  test, and each body read takes chunk round trips through the inspector.
-- Tracing: "Name each body transfer's state when a stalled read's wait runs out". The failure now prints the handle's
-  last reply, whether each tab's transfer was still running, and when the earlier bodies finished.
-  - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
-  - A transfer done while its handle stays pending points at a lost completion in the applet.
-- Status: unresolved.
-
 ### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
 
 - Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the
@@ -171,7 +154,24 @@ fixed ones.
   The two sightings differ in which images are odd, which fits a race between the failures and the fit. A probe that
   changes a slide's font size after an image fails, then measures it, settles the lead. If it holds, the fix is a
   product change to how a failed image is measured, which is a design call.
-- Status: unresolved.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-04, once, in CI `package` attempt 1 of #174, run
+  47420097000. `SlideImageTests.swift:294`, `../escape/secret.png` at 51 by 47 and `bad.png` at 52 by 47, against 55
+  by 50. That makes three CI sightings. In two of them the odd images were the same pair.
+- Cause found, 2026-12-05: the lead holds. A temporary probe showed a slide with two unshowable images, then set
+  `--um-slide-size` by hand to 20, 60, and 34.56 px. Both boxes stayed 64 by 59, the size from the 46.8 px they
+  settled at, also 50 ms later. A new `img` with no source measured 49 by 44 at 34.56 px. Setting `alt` again changed
+  nothing. Hiding an image, laying the page out, and showing it again measured it afresh, at 49 by 44. So WebKit
+  sizes an alt-text box once for each renderer.
+- How that fails the test: each image's failure schedules a fit for the next turn. On a slow runner the failures
+  span turns, a fit runs between them, and the later boxes are measured at another type size. Locally every failure
+  lands in one turn.
+- This is a product bug, not only a test race. A pane resize refits the type and leaves every alt-text box at its old
+  size. See `spec/bugs/20261205-slide-alt-text-box-keeps-an-old-type-size.md`, which lists the options.
+- Fix: "Measure a slide's alt-text boxes again at each type size the fit tries". The fit builds each alt-text
+  image's renderer again whenever it sets a size, so every box follows the type. The new
+  `testAnAltTextBoxFollowsTheTypeThroughARefit` forces a fit between two images and failed before the fix, with
+  boxes of 56 and 35 points at one type size. The CI order itself, failures that span turns, was not forced.
+- Status: fixed, awaiting clean CI runs. It was seen 3 times in CI.
 
 ### `PresentationUITests` slide pane never takes the keyboard
 
@@ -249,22 +249,6 @@ fixed ones.
   decision spent, and the decisions before it name that one.
 - If the lead holds, a real user on a loaded machine meets it too. Their click is counted as the page's, and enough of
   them bring the question. The fix is then a design call on the gate's bound, not a test change.
-- Status: unresolved.
-
-### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
-
-- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
-  no package test runs.
-- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
-  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
-  8.4 s. Locally it takes 1.7 s.
-- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
-  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
-  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
-  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
-- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
-  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
-  "releasing request N threw ...", or the bridge's own answer to `dispose`.
 - Status: unresolved.
 
 ### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
@@ -397,7 +381,30 @@ fixed ones.
   or the page. A transfer that ended with "failed: timedOut" took about 15 s. That is the host's own per-message wait,
   so a message from the frontend never arrived. A transfer that ended with bytes, yet a handle still pending, points at
   the result store. No tab with a watch means the watch ended first.
-- Status: unresolved. Moves to Fixed only with a cause and its fix.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-04, once, in CI `package` attempt 1 of run
+  47285727590, on the inspector bridge's landing branch. `BrowserNetworkTests.swift:419`, "timed out waiting until
+  the handle h3 finishes", in 40.2 s. It was the job's only failure. Here h1 finished and the third body stalled, so
+  the stall is not tied to the first transfer.
+- Seen again: 2026-12-05, once, in CI `package` of run 47474946001, the closed experiment that ran the package tests
+  in parallel. `BrowserNetworkTests.swift:433`, `441`, and `448`: h1 and h3 timed out and the `.busy` refusal was
+  missing, the same three failures as the local sighting. That run overloaded its runner, and its head predates the
+  tracing.
+- Seen again: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which
+  carries the test's commands, but no browser code. The class passed 14 of 14 locally on the same tree.
+- Evidence: `BrowserNetworkTests.swift:433`, "timed out waiting until the handle h1 finishes". Handles count from h1,
+  so the first of the two body reads stayed pending for the whole 15 s wait. The test then sent the third read while
+  the first two still held the budget, which was refused as busy. An `InvalidTransition { phase: idle targetPhase:
+  failed(deinit) }` error followed at teardown. A local probe that cut the wait to zero shows the same error whenever
+  the test ends with transfers still running, so it is a side effect, not a cause.
+- Suspected cause: not traced. The same CI day saw a starved runner hold the main thread for 3 s in the iframe flood
+  test, and each body read takes chunk round trips through the inspector.
+- Tracing: "Name each body transfer's state when a stalled read's wait runs out". The failure now prints the handle's
+  last reply, whether each tab's transfer was still running, and when the earlier bodies finished. That commit came
+  25 minutes after run 47532311735 failed, so no sighting carries it yet.
+  - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
+  - A transfer done while its handle stays pending points at a lost completion in the applet.
+- Status: unresolved. Moves to Fixed only with a cause and its fix. It waits on the next CI sighting, the first that
+  will carry either trace.
 
 ### `BrowserInspectorTests.InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure`
 
@@ -484,6 +491,11 @@ fixed ones.
   - More keyups than keydowns means the tail's keydowns alone went missing. The input method swallowing them fits that.
   - Equal counts mean the tail's keys never reached the page at all.
   - No package run has failed this test since that change, as of 2026-12-05.
+  - Checked on 2026-12-05 in the kept CI logs: the test was the only failure in 4 of its 5 failed jobs, runs
+    46713127908, 47366038227, 47373524856, and 47410042329 attempt 1. Only attempt 2 of 47410042329 failed another
+    test with it, the image viewer scroll test. So this is its own cause, not one of a starved runner's cluster.
+  - Six pull request runs finished between 2026-12-05 19:08 UTC and 2026-12-06 05:00 UTC. Five passed on the first
+    try and one was cancelled, so no sighting carries the keyup count yet.
   - `type-text` hands the web view every key event of the burst in one main-actor turn. Pacing the burst, one stroke
     per turn or per input method completion, would change how the command delivers keys. That is a design call, and
     it waits on this evidence.
@@ -558,6 +570,17 @@ fixed ones.
     first one rendered, and the second reload's render never came. The view drops a render from an older load before
     reporting it, so such a render cannot show up here.
   - A content process end means WebKit lost the page.
+- Seen earlier, found on 2026-12-05 in the kept CI logs: 2026-12-05, once, in CI `package` of #180, run 47499962075,
+  at `TextAsideLoadTests.swift:406`, `410`, and `411`, in 20.5 s. That is the first sighting's stall again. #180's
+  head did not hold the new wait or the report, so the failure names nothing more.
+- All three CI sightings ran the old test. None has the report yet.
+- Checked: 2026-12-05, locally, with two temporary probes in one test process each.
+  - Two `show` calls on one page, 0 to 120 ms apart in 13 steps, 12 times each. The page rendered the second
+    document in 156 of 156, within 4 s.
+  - The test's own steps, 60 times, each with a new pane. A third of them held the failed render back by up to 30 ms.
+    The page reached generation 3 and rendered once in 60 of 60, about 10 ms after the load beside the pane ended.
+  - So two loads in a row do not lose a render locally. The stall needs something the runner adds.
+- Waiting on: the next CI sighting, which is the first that will carry the report.
 
 ### `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`
 
@@ -1067,6 +1090,11 @@ Earlier fix: "Wait for the reference scroll view to move in the image viewer scr
   either way.
   - A move soon after the bound means the scroll view's later pass ran late on a loaded runner.
   - No move at all, with no screen or a sleeping display, points to a scroll that waits on the display.
+- Checked: 2026-12-05, locally. Every earlier loop ran the test alone, and every local sighting came inside a larger
+  run. So the whole `ImageViewerAppletTests` target ran 10 times in a row, 202 tests each, under `caffeinate`. All 10
+  passed. The class's own order does not produce it.
+- The 2026-12-04 CI failure printed the plain "no oracle" message, so its head predates the report above. No sighting
+  carries the report yet. It waits on the next one.
 
 ### `ShortcutOwnershipUITests.testARemapOntoAnAppletKeyWinsAndWarnsOnce`
 

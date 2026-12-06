@@ -827,6 +827,48 @@
     root.classList.toggle('um-slide-more', slide.overflow && !atEnd);
   }
 
+  // The slide's images that show as alt text: no source of their own, and none chosen from a
+  // picture's sources.
+  function slideAltImages() {
+    const found = [];
+
+    for (const image of state.root.querySelectorAll('img:not([src])')) {
+      if (image.currentSrc === '') found.push(image);
+
+      if (found.length === SLIDE_CHECKED_ELEMENTS) break;
+    }
+
+    return found;
+  }
+
+  // WebKit sizes an alt-text box once, from the type at the moment it builds the image's renderer.
+  // The box never follows a later change of type. Without this, a box keeps the size of whatever
+  // type was set when its image failed, and two images that failed either side of a fit differ.
+  //
+  // Hiding an image, laying the page out, and showing it again builds a new renderer, which
+  // measures the box at the type set now. Setting alt again does not.
+  function remeasureAltText(images) {
+    if (images.length === 0) return;
+
+    const held = images.map(function (image) {
+      const display = [image.style.getPropertyValue('display'), image.style.getPropertyPriority('display')];
+
+      image.style.setProperty('display', 'none', 'important');
+
+      return display;
+    });
+
+    void document.documentElement.offsetHeight;
+
+    images.forEach(function (image, index) {
+      if (held[index][0] === '') {
+        image.style.removeProperty('display');
+      } else {
+        image.style.setProperty('display', held[index][0], held[index][1]);
+      }
+    });
+  }
+
   function fitSlide() {
     if (!slide.on) return;
 
@@ -845,12 +887,15 @@
     slide.ideal = ideal;
     slide.floor = floor;
 
+    const altImages = slideAltImages();
+
     // An image's height bound shrinks with the type, so a tall image and the text around it
     // settle together instead of the image holding its size while the type drops to the floor.
     function use(size) {
       slide.size = size;
       root.style.setProperty(SLIDE_PROPERTY, size + 'px');
       root.style.setProperty(SLIDE_SCALE_PROPERTY, String(size / ideal));
+      remeasureAltText(altImages);
     }
 
     use(ideal);
