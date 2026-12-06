@@ -1653,6 +1653,16 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the first in the same way. The pause stays in the test.
 - Fix: "Read only the script's finished reply lines in the image pane test" takes only lines that end in a newline.
 - Status: fixed, awaiting clean CI runs.
+- Seen: a second symptom, once, in the review screenshots a tester judged on 2026-12-06. The test passed, and its
+  `09-last` screenshot showed another app's window over most of uniterm's window. The other twelve were clean. A
+  retake on 2026-12-05 was clean in all thirteen.
+- Cause: unknown. A capture is of the screen, and no assertion reads it. A passing test dropped its
+  `frontmost-record.txt`, so nothing says which app was in front.
+- Tracing added 2026-12-06: `keepForReview` adds a "Review capture" line to the frontmost record, with the frontmost
+  app at that moment. A test that kept a review screenshot keeps `frontmost-record.txt` when it passes. At the next
+  covered screenshot, read that attachment in the run's `.xcresult`. A capture line that names another app says that
+  app took the front. A line that names uniterm says a window covered it without becoming frontmost.
+- Status: unresolved, with tracing.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`, now split by flood
 

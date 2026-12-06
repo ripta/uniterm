@@ -42,6 +42,10 @@ class UnitermUITestCase: XCTestCase {
   /// The frontmost record for attaching to failing tests.
   private let frontmostRecord = FrontmostRecord()
 
+  /// Whether this test kept a review screenshot. A passing test that did keeps its frontmost
+  /// record too, since a covered capture fails no assertion.
+  private var keptAReview = false
+
   override func invokeTest() {
     // Log the test's start before setup and its end after teardown, so the marks bracket every
     // gesture.
@@ -73,7 +77,7 @@ class UnitermUITestCase: XCTestCase {
     if !record.isEmpty {
       let attachment = XCTAttachment(string: record.joined(separator: "\n"))
       attachment.name = "frontmost-record.txt"
-      attachment.lifetime = .deleteOnSuccess
+      attachment.lifetime = keptAReview ? .keepAlways : .deleteOnSuccess
       add(attachment)
     }
 
@@ -230,7 +234,16 @@ class UnitermUITestCase: XCTestCase {
   /// Keeps a screenshot of uniterm's own element for a person to judge. The hand-check bundle's
   /// `collect-reviews.py` finds it by name, so `check` is a screenshot review's check id and `name`
   /// is one of the screenshot names that review lists. The test makes no judgment of the look.
+  ///
+  /// A capture is of the screen, so another app's window in front lands in the picture. One review
+  /// screenshot came back mostly covered by another app, with nothing to say which. The frontmost
+  /// record now gets a line for each capture, and it outlives a passing test.
   func keepForReview(_ element: XCUIElement, check: String, name: String) {
+    let timestamp = Date().timeIntervalSinceReferenceDate
+    frontmostRecord.append(
+      "Review capture \(check)--\(name) at \(timestamp): \(Self.describeFrontmost())")
+    keptAReview = true
+
     let attachment = XCTAttachment(screenshot: element.screenshot())
     attachment.name = "review--\(check)--\(name)"
     attachment.lifetime = .keepAlways
