@@ -1597,7 +1597,8 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
 - Suspected cause: a slow runner moves WebKit's reopen past the two-settle window. It is not reproduced. Fixing it is
   a design call, since a longer window is only a longer wait. The host would need a signal that tells WebKit's reopen
   of its own frontend from a window the user opened.
-- Status: unresolved, waiting on the design call.
+- Status: unresolved. The user chose WebKit's reload signal over the time window. The bug file
+  `20261206-reopened-inspector-window-read-as-the-users` holds the fix.
 
 ### `ImageViewerUITests.testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`
 
