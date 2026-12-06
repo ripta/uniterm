@@ -102,6 +102,7 @@ public struct GeoFileLayerBuilder {
   public static let maxLabelLength = 256
   public static let accentKey = "uniterm:accent"
   public static let glyphKey = "uniterm:glyph"
+  public static let idKey = "uniterm:id"
   public static let colorKey = "marker-color"
   public static let symbolKey = "marker-symbol"
   public static let labelKeys = ["name", "title", "label"]

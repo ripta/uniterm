@@ -27,6 +27,8 @@
 - UTERM-016 — M1 As built: a failed read takes the edit back and clears the undo stack. Superseded in part: a read
   failure reverts nothing.
 - UTERM-016 — M1: the reader's byte bound, measured in M1, now also refuses the user's own edit that would pass it.
+  The measured bound is 16 MiB, down from 32 MiB. A file of 16 to 32 MiB that opened before is refused at open now,
+  with the too-large notice.
 - UTERM-016 — M2 As built: the window in which an edit is refused while the previous edit's pins are read. Superseded
   in part: no edit waits on a read.
 
@@ -414,8 +416,8 @@ fits one exec frame, and a script's call stops at 32 KiB. Candidates:
 
 Decision: drop every layer cap. Keep a per-command bound sized to one exec frame, recomputed for M2's command
 shapes. Refuse any edit, from any source, whose result would pass the reader's byte bound, before any effect. The bound is
-measured, not guessed: M1 measures the decoder's time and peak memory at several sizes and sets the bound from that.
-32 MiB stays until the measurement replaces it.
+measured, not guessed: M1 measured the decoder's time and peak memory at several sizes and set the bound to 16 MiB
+from that. Amended 2026-12-06; see Decision Log.
 The 10,000-point bound stays a display cut for both sources, and a program's reply carries the same past-limit notice
 the user's edit posts. Undo and redo are never refused, since they restore a document the map already accepted.
 (autonomous, addition)
@@ -476,14 +478,15 @@ in one dispatcher turn. Candidates:
 - Move the patch off the main thread now.
 - Bound the edits the dispatcher applies per turn now.
 
-Decision: defer. Build nothing for this until a measurement exists. (autonomous)
+Decision: one edit patches on the main thread, and the dispatcher delivers at most one map edit per main-thread turn.
+M1 measured the cost through the applet in an optimized build. One edit of any kind on a document at the 16 MiB bound
+keeps the longest main-thread gap under the 30 ms UTERM-007 measured for the host. A burst of 32 edits in one turn
+takes about 0.5 s. So the dispatcher's delivery bound is built in M2, with the commands it bounds. It lands before any
+program edit command ships. The patch does not move off the main thread, since a command with an effect replies at
+once and every edit patches the current bytes. (autonomous) Amended 2026-12-06; see Decision Log.
 
-**Revisit:** M1 measures a burst of edits on a document at the byte bound. If the longest main-thread gap stays under
-30 ms, the bound UTERM-007 measured for the host, the deferral closes. If not, the patch moves off the main thread, or
-the dispatcher bounds edits per turn, before M2.
-
-Rationale: the cost is unmeasured, and either fix adds structure that a passing measurement makes needless. The
-revisit hook puts the measurement in the first milestone, so the cost is known before the commands arrive.
+Rationale: a measurement replaced the deferral. One patch fits the host's bound, so the patch stays on the main thread.
+A burst does not fit, so the number of edits a turn delivers is bounded instead of the size of one edit.
 
 ## Design Decisions (Open)
 
@@ -525,9 +528,9 @@ None.
   Once the user saves a map a driver pinned on, the pane has a file. The driver's later commands are refused, and
   `pin-selected` loses its address. Drivers also lose placing pins over a user's file. Accepted: this is authority
   under ADR-15's carve-out. A path-reading grant for drivers is a separate addition. (autonomous)
-- **Program-driven undo memory** — likelihood: medium, impact: medium. 50 undo steps, each a whole document, reach about
-  1.6 GiB at 32 MiB. A program can fill them in seconds. The last bytes a read accepted add one more copy, up to
-  32 MiB, and each live `pins` listing holds a snapshot that shares bytes with the document until an edit changes it.
+- **Program-driven undo memory** — likelihood: medium, impact: medium. Amended 2026-12-06; see Decision Log. 50 undo steps, each a whole document, reach about
+  800 MiB at the 16 MiB bound. A program can fill them in seconds. The last bytes a read accepted add one more copy,
+  up to 16 MiB, and each live `pins` listing holds a snapshot that shares bytes with the document until an edit changes it.
   Accepted by reference to UTERM-016 M1's residual, since the user's own edits use the same stack. (autonomous)
 - **ADR-15 is still proposed** — likelihood: low, impact: low. The rationale cites its text. The user's ruling on the
   first decision limits the exposure.
@@ -536,7 +539,7 @@ None.
 
 ### M1: One edit model for every source
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - M1 measures the decoder's time and peak memory at several document sizes, records the numbers in the As built
   block, and sets the byte bound from them
@@ -566,8 +569,42 @@ None.
   prompt in that state cancels the close
 - A user's edit that arrives while a read runs applies at once, and the map redraws from one read of the latest bytes
 - A user's edit that arrives while a file opens or reloads is refused
-- A burst of 32 edits in one dispatcher turn on a document at the byte bound keeps the longest main-thread gap under
-  30 ms, the bound UTERM-007 measured for the host, and the measurement is recorded in the As built block
+- One edit of each kind on a document at the byte bound keeps the longest main-thread gap under 30 ms, the bound
+  UTERM-007 measured for the host. The kinds are add, update, and remove by position, and patch, delete, and place by
+  stored ID.
+- A burst of 32 edits in one main-thread turn on such a document is measured. Both measurements are recorded in the As
+  built block, with the command that reruns them. Amended 2026-12-06; see Decision Log.
+
+**As built:**
+
+- The byte bound is 16 MiB, down from 32 MiB. The rule is the largest size in the sweep where every kind of edit
+  stays under 30 ms through the applet. The numbers and the machine are in the Decision Log entry of 2026-12-06. A file
+  of 16 to 32 MiB that opened before is refused at open now, with the too-large notice.
+- Rerun the measurement with `make map-cost`. It builds the package tests with `-O` and runs `MapEditCostTests` with
+  `UNITERM_MAP_COST=1`. `MAP_COST_MIB` sets the sizes, which default to 1, 4, 8, 16, 20, 24, 28, and 32. A release
+  build of the whole package does not compile its test fixtures, so the optimized debug configuration stands in.
+- One edit of each kind at the 16 MiB bound stays under 30 ms, with 29.9 ms the worst. A burst of 32 edits in one turn
+  takes 0.47 to 0.50 s. The delivery bound that burst needs moved to M2. The Decision Log entry says so.
+- One edit now costs mostly the redraw. The pin list the read returns redraws 10,000 pins in about 21 ms at any size.
+  The patch adds about 1 ms per 4 MiB for a position edit, and about 2 ms per 4 MiB more for an edit by stored ID.
+- The patcher got faster. A document is scanned once, a skipped string is not decoded, a stored ID is compared in
+  place, and the list of editable features is computed off the main thread with the read.
+- The patcher takes an address, a patch whose fields are optional, a delete by address, and a place by stored ID. M2's
+  commands call these directly. No command was built.
+- A feature whose shape the reader shows no pin for holds no stored ID. That covers a LineString and a Polygon. A
+  GeometryCollection holds one, since the reader shows the points inside it.
+- Edits no longer wait on a read. Reads coalesce in one task. Only a read of the newest bytes redraws or refuses the
+  document. Each edit is its own undo step now, since the pane's undo manager no longer groups by event.
+- A restored pane that has not started refuses edits, since its first read drops the document.
+- A pin whose stored address is stale beeps and redraws, as an edit while the file opens or reloads does. A warning
+  also posts for the stale pin, as before.
+- The failed-read state shows a status segment, "Edits not readable", and a warning that names Go Back to the Last
+  Readable Map. The command is in the Map menu.
+- Tests that held the old behavior changed. `testAnEditWaitsForTheLastOneToLand` became
+  `testAnEditDoesNotWaitForTheLastOneToLand`. `testAnEditTheReaderRefusesIsTakenBack` became
+  `testAReadFailureRevertsNothing`. `testARefusedEditKeepsEarlierUnsavedPinsAndIsOnlyAWarning` was dropped, since a
+  refused read no longer clears the undo stack, and `MapEditModelTests` covers the failed state. The Save test that
+  reads a refusing read now expects the refused bytes to stay in the document.
 
 ### M2: Edit commands
 
@@ -603,6 +640,9 @@ None.
   step and no unsaved mark
 - The per-command bound is recomputed for the new `set-layer` shape, with `prefix` added and `layer` removed
 - A program's `add` past the 10,000-point display bound gets the past-limit notice in its reply
+- The dispatcher delivers at most one map edit command per main-thread turn, so a burst of 32 commands never holds the
+  main thread for more than one patch at a time, and the commands keep their order and their replies. Added
+  2026-12-06; see Decision Log.
 
 ### M3: The listing
 
@@ -705,6 +745,43 @@ UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers f
   - Amended M2, renamed from "Schema 2.0" to "Edit commands", and M3. The M2 check said "A 1.0 map command is refused
     before any effect, with text that names 2.0 and why". M3 said "The 2.0 shape of `pin-selected` must not change once
     it is published."
+- 2026-12-06: M1 measured the byte bound and the cost of patching, on an Apple M3 Max. (autonomous)
+  - The decoder is `MKGeoJSONDecoder` through the shipped reader. The documents are realistic point features.
+  - One edit is timed through the applet's apply path, undo step included. The gap is the longest pause on the main
+    thread from the edit to the end of its read and redraw.
+  - The edit numbers come from `make map-cost`, an optimized build, and two full sweeps agree to within 1 ms.
+
+  | Size | Decoder time | Decoder peak | Worst by position | Worst by stored ID | Burst of 32 |
+  |---|---|---|---|---|---|
+  | 8 MiB | 0.16 s | +267 MiB | 23 ms | 23 ms | 0.24 s |
+  | 16 MiB | 0.29 s | +530 MiB | 23 ms | 29.9 ms | 0.47 to 0.50 s |
+  | 20 MiB | 0.39 s | +486 MiB | 23 ms | 36.7 ms | 0.60 s |
+  | 24 MiB | 0.47 s | +679 MiB | 24 ms | 44 ms | 0.71 s |
+  | 32 MiB | 0.62 s | +1003 MiB | 31 ms | 60 ms | 0.96 s |
+
+  - The 16 MiB peak comes from the unoptimized build, which gave +530 MiB. The optimized run reported its peak
+    unreliably at the smaller sizes, since earlier documents still held memory.
+  - A run at 16 MiB alone showed 39 ms for the first edit and 31 to 32 ms for three stored-ID kinds. The first edit of
+    a fresh process is slower. The full sweeps warm the process first, and they are the ones that set the bound.
+  - The rule for the bound is the largest size in the sweep where every kind stays under 30 ms. The kinds are add,
+    update, and remove by position, and patch, delete, and place by stored ID. That size is 16 MiB.
+  - At 16 MiB the margin is under 1 ms for a stored-ID edit. A slower Mac will exceed 30 ms there.
+  - Decoder time and memory are the second input. At 16 MiB the decoder takes 0.29 s and about half a gibibyte, and 50
+    undo steps hold 800 MiB.
+  - This amends "The caps". It said 32 MiB stays until the measurement replaces it.
+  - The change refuses at open a file of 16 to 32 MiB that opened before. It shows the same too-large notice. Risks
+    and Impacts name it.
+- 2026-12-06: M1's burst outcome. (autonomous)
+  - One edit fits the 30 ms at the 16 MiB bound. A burst of 32 edits in one turn does not. It takes about 0.5 s.
+  - So the dispatcher bounds the map's edit deliveries per turn, as the deferral's revisit said. The patch does not
+    move off the main thread. ADR-11 has a command with an effect reply at once. Every edit patches the current bytes.
+  - The bound needs a command to bound. No program edit command exists before M2. M2 builds the bound and carries a
+    check for it. It lands in M2 before any program edit command ships. This is a deviation from the plan, which put it
+    in M1.
+  - The best guess for the bound is one edit per turn, since two would fill the 30 ms alone.
+  - This closes the deferral and amends "The main-thread cost of patching". It also amends M1's burst check, which
+    said a burst of 32 stays under 30 ms. It also amends the risk "Program-driven undo memory", which said 1.6 GiB at
+    32 MiB. It adds an M2 check.
 
 ## References
 

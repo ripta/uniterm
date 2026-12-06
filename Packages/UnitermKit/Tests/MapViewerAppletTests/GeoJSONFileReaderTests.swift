@@ -57,4 +57,20 @@ final class GeoJSONFileReaderTests: XCTestCase {
       XCTAssertFalse(error.errorDescription?.lowercased().contains("corrupt") ?? true)
     }
   }
+
+  /// Pins the fact the patcher's stored-ID count rests on. The reader shows no pin for a LineString
+  /// or a Polygon, and shows the points inside a GeometryCollection, whatever ID the feature
+  /// carries.
+  func testOnlyPointShapesShowAPinWhateverTheirStoredID() throws {
+    let result = try layer(
+      GeoFixtures.collection([
+        GeoFixtures.line.replacingOccurrences(
+          of: #""name":"Road""#, with: #""name":"Road","uniterm:id":"a""#),
+        GeoFixtures.polygon.replacingOccurrences(
+          of: #""properties":{}"#, with: #""properties":{"uniterm:id":"b"}"#),
+        #"{"type":"Feature","properties":{"uniterm:id":"c"},"geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]}]}}"#,
+      ]))
+
+    XCTAssertEqual(result.pins.map(\.id), ["2:0"])
+  }
 }

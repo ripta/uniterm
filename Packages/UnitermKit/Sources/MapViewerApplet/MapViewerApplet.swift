@@ -50,7 +50,9 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   }
 
   private static let untitled = "Map"
-  private static let limits = GeoJSONLimits()
+  /// The bounds on a file the map reads and on a document the user edits. Tests replace it to reach
+  /// a bound without building a file that size.
+  var limits = GeoJSONLimits()
 
   let content = MapViewerView()
   let places: PlaceNamer
@@ -116,25 +118,56 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// The pane's own undo stack, for pin edits. Cmd-Z reaches it while the map has focus. Each step
   /// keeps a whole document, so the stack is bounded.
+  ///
+  /// Each edit is its own step, since events do not group them. Several edits in one main-thread
+  /// turn then undo one at a time.
   let undoManager: UndoManager = {
     let manager = UndoManager()
     manager.levelsOfUndo = 50
+    manager.groupsByEvent = false
     return manager
   }()
 
-  /// The read of an edited document's pins, while it runs.
+  /// The reads of the document's pins, while one runs. At most one runs. When it ends on bytes that
+  /// changed since, the same task reads the latest bytes once more. No edit waits on it.
   private(set) var editing: Task<Void, Never>?
-  private var editGeneration = 0
 
-  /// The read of the newest edit's bytes. Save waits on it, so it never writes bytes the reader
-  /// has not accepted. It is a separate task from `editing`, so a later edit that supersedes the
-  /// read does not lose its verdict.
-  private var pendingRead: PendingRead?
+  /// Counts the document's replacements. A read, a Save, and the last accepted bytes name the
+  /// document they belong to by it.
+  private var revision = 0
 
-  private struct PendingRead {
-    let bytes: Data
-    let generation: Int
-    let read: Task<Result<GeoFileLayer, GeoJSONFileError>, Never>
+  /// Ends the reads of a document the pane has dropped.
+  private var readEpoch = 0
+
+  /// The read that runs now, so a Save of the same bytes awaits it instead of starting another.
+  private var inFlight: InFlightRead?
+
+  /// The last bytes a read accepted, kept outside the undo stack. Nil stands for a map with no
+  /// document. Go Back puts these bytes back.
+  private var accepted: AcceptedBytes?
+
+  /// Why the latest read refused the document, while it does. Every new edit is refused until a
+  /// read accepts the document again.
+  private(set) var readRefusal: String?
+  private var refusalCount = 0
+
+  /// What the next read of the latest bytes shows about them.
+  private var readOrigin = LoadOrigin.user
+  private var announcesTruncation = false
+
+  struct ReadOutcome: Sendable {
+    let result: Result<GeoFileLayer, GeoJSONFileError>
+    let editable: Set<Int>
+  }
+
+  private struct InFlightRead {
+    let revision: Int
+    let read: Task<ReadOutcome, Never>
+  }
+
+  private struct AcceptedBytes {
+    let bytes: Data?
+    let revision: Int
   }
   private var watcher: FileWatcher?
   private var changedOnDisk = false
@@ -484,10 +517,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
     let read: (layer: GeoFileLayer, bytes: Data)
 
-    switch await readDocument(source.file, Self.limits) {
+    switch await readDocument(source.file, limits) {
     case .failure(let error): throw error
     case .success(let parsed): read = parsed
     }
+
+    let editable = await Self.editableOrdinals(of: read.bytes)
 
     try requireCurrentAside(generation)
 
@@ -502,12 +537,13 @@ public final class MapViewerApplet: Applet, SourceReplacing {
       guard confirmed else { throw CancellationError() }
     }
 
-    commitAside(file, startDirectory: startDirectory, source: source, read: read)
+    commitAside(
+      file, startDirectory: startDirectory, source: source, read: read, editable: editable)
   }
 
   private func commitAside(
     _ file: URL, startDirectory: String, source: ResolvedSource,
-    read: (layer: GeoFileLayer, bytes: Data)
+    read: (layer: GeoFileLayer, bytes: Data), editable: Set<Int>
   ) {
     dropUnsavedFromUndo()
     opening?.cancel()
@@ -528,7 +564,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
     openingFile = nil
 
-    adopt(read, from: source, path: file.path, fitsPins: true, origin: .user)
+    adopt(read, editable: editable, from: source, path: file.path, fitsPins: true, origin: .user)
   }
 
   private func load(_ file: URL, startDirectory: String) {
@@ -548,7 +584,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     forgetDocument()
 
     let generation = openGeneration
-    let limits = Self.limits
+    let limits = self.limits
     let read = readDocument
 
     opening = Task { [weak self] in
@@ -579,7 +615,13 @@ public final class MapViewerApplet: Applet, SourceReplacing {
           self.finishOpen(failure: error.errorDescription, origin: origin)
 
         case .success(let read):
-          self.adopt(read, from: source, path: path, fitsPins: fitsPins, origin: origin)
+          let editable = await Self.editableOrdinals(of: read.bytes)
+
+          guard generation == self.openGeneration, !self.closed else { return }
+
+          self.adopt(
+            read, editable: editable, from: source, path: path, fitsPins: fitsPins,
+            origin: origin)
         }
       }
     }
@@ -603,12 +645,14 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// Takes a parsed file as the document and shows its pins.
   private func adopt(
-    _ read: (layer: GeoFileLayer, bytes: Data), from source: ResolvedSource, path: String,
-    fitsPins: Bool, origin: LoadOrigin
+    _ read: (layer: GeoFileLayer, bytes: Data), editable: Set<Int>, from source: ResolvedSource,
+    path: String, fitsPins: Bool, origin: LoadOrigin
   ) {
     document = read.bytes
     savedDocument = read.bytes
-    editableOrdinals = GeoJSONPatcher.editableOrdinals(in: read.bytes)
+    revision += 1
+    accepted = AcceptedBytes(bytes: read.bytes, revision: revision)
+    editableOrdinals = editable
     watch(source.file)
     finishOpen(layer: read.layer, fitsPins: fitsPins, origin: origin)
 
@@ -637,7 +681,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     opening = nil
     fileNoticeOrigin = origin
     filePins = layer.pins
-    fileNotices = layer.notices(limit: Self.limits.maxPoints)
+    fileNotices = layer.notices(limit: limits.maxPoints)
     count(layer)
 
     if layer.pins.isEmpty && layer.skippedShapes == 0 && layer.invalidCoordinates == 0 {
@@ -682,6 +726,16 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     if let resolvedNotice { notices.append(AppletNotice(.info, resolvedNotice)) }
 
     if changedOnDisk { notices.append(AppletNotice(.warning, Self.changedOnDiskNotice)) }
+
+    if let readRefusal {
+      notices.append(
+        AppletNotice(
+          .warning,
+          "The map cannot read the pins as edited, so edits and Save are off. "
+            + "Choose Go Back to the Last Readable Map in the Map menu to continue. "
+            + "The reader said: \(readRefusal)",
+          key: "read-refusal-\(refusalCount)"))
+    }
 
     return notices
   }
@@ -904,6 +958,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
           symbolName: "exclamationmark.triangle", text: "Changed on disk", style: .warning))
     }
 
+    if readRefusal != nil {
+      newSegments.append(
+        AppletSegment(
+          symbolName: "exclamationmark.triangle", text: "Edits not readable", style: .warning))
+    }
+
     if fileFailure != nil {
       newSegments.append(
         AppletSegment(
@@ -1022,9 +1082,16 @@ extension MapViewerApplet {
     await save()
   }
 
-  /// True when no read of an edit is still running. An edit names pins by the IDs the last read
-  /// gave them, and a removal or a split renumbers them, so a second edit waits for the first.
-  var canEdit: Bool { editing == nil && opening == nil }
+  /// True when the pane takes an edit now.
+  ///
+  /// A file that opens or reloads leaves the document unsettled. So does a restored pane that has
+  /// not started, since its first read drops whatever the document holds. A document the reader refuses
+  /// takes no further edit until Go Back or an undo brings back one it accepts. A read of an
+  /// earlier edit never makes an edit wait.
+  var canEdit: Bool { opening == nil && !restoreWaitsForStart && readRefusal == nil }
+
+  /// True when Go Back to the Last Readable Map has work: the latest read refused the document.
+  var canGoBack: Bool { readRefusal != nil }
 
   // MARK: Edits
 
@@ -1070,7 +1137,12 @@ extension MapViewerApplet {
 
   var hasSelectedPin: Bool { content.selectedFilePin != nil }
 
-  private func apply(_ edit: PinEdit, named action: String) {
+  /// Patches the current bytes at once.
+  ///
+  /// Four cases leave the document as it is. The edit names a pin the file no longer holds that
+  /// way. The file is opening. The reader refuses the document. The result would pass the byte
+  /// bound.
+  func apply(_ edit: PinEdit, named action: String) {
     guard canEdit else {
       NSSound.beep()
       showFilePins()
@@ -1078,11 +1150,22 @@ extension MapViewerApplet {
     }
 
     do {
-      let next = try GeoJSONPatcher.apply(edit, to: document ?? GeoJSONPatcher.emptyDocument)
+      let current = document ?? GeoJSONPatcher.emptyDocument
+      let next = try GeoJSONPatcher.apply(edit, to: current)
 
-      undoManager.setActionName(action)
+      guard next.count <= limits.maxBytes else {
+        NSSound.beep()
+        showFilePins()
+        alerts.deliver(.warning, Self.pastTheBound(limits.maxBytes), from: self, to: host)
+        return
+      }
+
+      guard next != current else { return }
+
       replaceDocument(with: next, registeringUndo: true, actionName: action)
     } catch {
+      if case PinEditError.notFound = error { NSSound.beep() }
+
       showFilePins()
       alerts.deliver(
         .warning, (error as? LocalizedError)?.errorDescription ?? error.localizedDescription,
@@ -1090,84 +1173,184 @@ extension MapViewerApplet {
     }
   }
 
+  static func pastTheBound(_ limit: Int) -> String {
+    let cap = ByteCountFormatter.string(fromByteCount: Int64(limit), countStyle: .file)
+
+    return "That edit would make the map larger than the \(cap) it reads, so it was not made."
+  }
+
   /// Makes `next` the document and reads its pins off the main thread. Undo puts back the document
   /// as it was, and redo puts back `next`, through this same path.
+  ///
+  /// A read that refuses the new document takes nothing back. The map keeps the last bytes a read
+  /// accepted, outside the undo stack, and Go Back returns to them.
   func replaceDocument(
     with next: Data?, registeringUndo: Bool, actionName: String = "", origin: LoadOrigin = .user
   ) {
     let previous = document
 
     if registeringUndo {
+      let opensGroup = !undoManager.isUndoing && !undoManager.isRedoing
+
+      if opensGroup { undoManager.beginUndoGrouping() }
+
       undoManager.registerUndo(withTarget: self) { applet in
         applet.replaceDocument(with: previous, registeringUndo: true, actionName: actionName)
       }
       undoManager.setActionName(actionName)
+
+      if opensGroup { undoManager.endUndoGrouping() }
     }
 
     document = next
-    editGeneration += 1
+    revision += 1
+    readOrigin = origin
 
-    let generation = editGeneration
-    let path = record.path ?? "Untitled"
-    let bytes = next ?? GeoJSONPatcher.emptyDocument
+    if actionName == "Add Pin" { announcesTruncation = true }
 
-    let reader = readLayer
-    let read = Task { await reader(bytes, path) }
+    scheduleRead()
+    refresh()
+  }
 
-    pendingRead = PendingRead(bytes: bytes, generation: generation, read: read)
+  /// Starts the one task that reads the document's pins, unless it already runs. It reads the
+  /// newest bytes each time round, so a burst of edits costs one read.
+  private func scheduleRead() {
+    guard editing == nil else { return }
+
+    let epoch = readEpoch
 
     editing = Task { [weak self] in
-      let result = await read.value
+      await self?.readUntilCurrent(epoch: epoch)
+    }
+  }
 
-      guard let self, generation == self.editGeneration, !self.closed else { return }
+  private func readUntilCurrent(epoch: Int) async {
+    while !closed, epoch == readEpoch {
+      let revision = revision
+      let bytes = document ?? GeoJSONPatcher.emptyDocument
+      let read = startRead(of: bytes, revision: revision)
 
-      self.editing = nil
-      self.pendingRead = nil
+      inFlight = InFlightRead(revision: revision, read: read)
 
-      switch result {
-      case .failure(let error):
-        // The edit made bytes the reader refuses. Keeping them would let Save write a broken
-        // file, so the document goes back and the undo stack, which now points at them, goes.
-        self.document = previous
-        self.undoManager.removeAllActions()
+      let outcome = await read.value
 
-        let reason = error.errorDescription ?? "the file could not be read back"
+      guard !closed, epoch == readEpoch else { return }
 
-        self.alerts.deliver(
-          .warning, "The edit was not applied, since it made the file unreadable: \(reason)",
-          from: self, to: self.host)
+      inFlight = nil
+      finishRead(outcome, of: bytes, revision: revision)
 
-      case .success(let layer):
-        self.fileNoticeOrigin = origin
-        self.filePins = layer.pins
-        self.fileNotices = layer.notices(limit: Self.limits.maxPoints)
-        self.count(layer)
-        self.editableOrdinals = GeoJSONPatcher.editableOrdinals(in: bytes)
-        self.showFilePins()
+      if revision == self.revision { break }
+    }
 
-        if actionName == "Add Pin", layer.truncated {
-          self.alerts.deliver(
-            .warning,
-            "The pin is in the file, past the map's \(Self.limits.maxPoints.formatted())-point limit, "
-              + "so it does not show.",
-            from: self, to: self.host)
-        }
+    if epoch == readEpoch { editing = nil }
+  }
+
+  /// Reads `bytes` off the main thread, and finds which features the patcher can change.
+  private func startRead(of bytes: Data, revision: Int) -> Task<ReadOutcome, Never> {
+    let path = record.path ?? "Untitled"
+    let reader = readLayer
+
+    return Task { await Self.readBack(bytes, path: path, using: reader) }
+  }
+
+  @concurrent
+  private static func readBack(
+    _ bytes: Data, path: String,
+    using reader: @Sendable (Data, String) async -> Result<GeoFileLayer, GeoJSONFileError>
+  ) async -> ReadOutcome {
+    let result = await reader(bytes, path)
+
+    guard case .success = result else { return ReadOutcome(result: result, editable: []) }
+
+    return ReadOutcome(result: result, editable: GeoJSONPatcher.editableOrdinals(in: bytes))
+  }
+
+  @concurrent
+  static func editableOrdinals(of bytes: Data) async -> Set<Int> {
+    GeoJSONPatcher.editableOrdinals(in: bytes)
+  }
+
+  /// Takes a read's verdict. Only a read of the latest bytes redraws the map or refuses the
+  /// document, since a read of older bytes describes a document the pane has moved past. Bytes a
+  /// read accepts are kept as the last readable ones when they are newer than those kept.
+  private func finishRead(_ outcome: ReadOutcome, of bytes: Data, revision: Int) {
+    let isLatest = revision == self.revision
+
+    switch outcome.result {
+    case .failure(let error):
+      if isLatest {
+        refuse(error.errorDescription ?? "the file could not be read back")
       }
 
-      self.refresh()
-      self.host?.appletDidChange(self)
+    case .success(let layer):
+      keepAccepted(bytes, revision: revision)
+
+      guard isLatest else { return }
+
+      readRefusal = nil
+      fileNoticeOrigin = readOrigin
+      filePins = layer.pins
+      fileNotices = layer.notices(limit: limits.maxPoints)
+      count(layer)
+      editableOrdinals = outcome.editable
+      showFilePins()
+
+      if announcesTruncation, layer.truncated {
+        alerts.deliver(
+          .warning,
+          "The pin is in the file, past the map's \(limits.maxPoints.formatted())-point limit, "
+            + "so it does not show.",
+          from: self, to: host)
+      }
+
+      announcesTruncation = false
     }
 
     refresh()
+    host?.appletDidChange(self)
+  }
+
+  private func keepAccepted(_ bytes: Data, revision: Int) {
+    guard revision > (accepted?.revision ?? -1) else { return }
+
+    accepted = AcceptedBytes(bytes: bytes, revision: revision)
+  }
+
+  private func refuse(_ reason: String) {
+    guard readRefusal != reason else { return }
+
+    if readRefusal == nil { refusalCount += 1 }
+
+    readRefusal = reason
+  }
+
+  /// Puts back the last bytes a read accepted, as one undo step. They count as accepted, so edits
+  /// open again at once, and the read that follows draws them.
+  func goBackToLastReadableMap() {
+    guard canGoBack else { return }
+
+    let target = accepted?.bytes
+    replaceDocument(
+      with: target, registeringUndo: true, actionName: "Go Back to the Last Readable Map")
+
+    readRefusal = nil
+    accepted = AcceptedBytes(bytes: target, revision: revision)
+    refresh()
+    host?.appletDidChange(self)
   }
 
   /// Drops the document and its undo stack, as when another file loads.
   private func forgetDocument() {
     editing?.cancel()
     editing = nil
-    editGeneration += 1
+    inFlight = nil
+    readEpoch += 1
+    revision += 1
     document = nil
     savedDocument = nil
+    accepted = nil
+    readRefusal = nil
+    announcesTruncation = false
     changedOnDisk = false
     watcher?.stop()
     watcher = nil
@@ -1196,7 +1379,9 @@ extension MapViewerApplet {
 
     guard let document else { return true }
 
-    guard await readAccepts(document) else { return false }
+    let revision = revision
+
+    guard await readAccepts(document, revision: revision) else { return false }
 
     let generation = openGeneration
     let (url, onDisk) = await readOnDisk(path)
@@ -1230,9 +1415,10 @@ extension MapViewerApplet {
     }
 
     let captured = document
+    let revision = revision
     let bytes = captured ?? GeoJSONPatcher.emptyDocument
 
-    guard await readAccepts(captured) else { return false }
+    guard await readAccepts(captured, revision: revision) else { return false }
     guard await write(bytes, to: url, recordingFor: nil) else { return false }
 
     record.path = url.path
@@ -1250,15 +1436,48 @@ extension MapViewerApplet {
     return true
   }
 
-  /// Whether the reader accepts `bytes`. A read of exactly these bytes may still be running, and
-  /// this waits for it off the main thread. A refused edit is reverted and warned about by the
-  /// read's own completion, so a refusal here only keeps Save from writing it.
-  private func readAccepts(_ bytes: Data?) async -> Bool {
-    guard let bytes, let pending = pendingRead, pending.bytes == bytes else { return true }
+  /// Whether a read accepts the snapshot `bytes` of revision `revision`. Save writes nothing a read
+  /// has not accepted. A read of exactly these bytes may be running, and this waits for it off the
+  /// main thread. With none running, it reads the snapshot on its own, and never waits on a read
+  /// of other bytes, so a stream of edits cannot hold Save back. A refusal is reported, and it
+  /// stops the write.
+  private func readAccepts(_ bytes: Data?, revision: Int) async -> Bool {
+    guard let bytes else { return true }
 
-    if case .failure = await pending.read.value { return false }
+    if accepted?.revision == revision || accepted?.bytes == bytes { return true }
 
-    return true
+    let read: Task<ReadOutcome, Never>
+
+    if let inFlight, inFlight.revision == revision {
+      read = inFlight.read
+    } else {
+      read = startRead(of: bytes, revision: revision)
+    }
+
+    let outcome = await read.value
+
+    guard !closed else { return false }
+
+    switch outcome.result {
+    case .success:
+      keepAccepted(bytes, revision: revision)
+      return true
+
+    case .failure(let error):
+      let reason = error.errorDescription ?? "the file could not be read back"
+
+      if revision == self.revision {
+        refuse(reason)
+        refresh()
+        host?.appletDidChange(self)
+      }
+
+      alerts.deliver(
+        .warning, "Nothing was saved, since the map cannot read these edits: \(reason)", from: self,
+        to: host)
+
+      return false
+    }
   }
 
   /// Writes `bytes` to `url`. They become what the map last saved when the pane still shows `path`,

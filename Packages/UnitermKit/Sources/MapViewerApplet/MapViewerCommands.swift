@@ -73,6 +73,11 @@ extension MapViewerApplet {
         isAvailable: { ($0 as? MapViewerApplet)?.hasSelectedPin ?? false },
         run: { ($0 as? MapViewerApplet)?.editSelectedPin() }),
       AppletCommand(
+        name: "go-back-to-last-readable-map", title: "Go Back to the Last Readable Map",
+        home: .applet, section: 0,
+        isAvailable: { ($0 as? MapViewerApplet)?.canGoBack ?? false },
+        run: { ($0 as? MapViewerApplet)?.goBackToLastReadableMap() }),
+      AppletCommand(
         name: "remove-pin", title: "Remove Pin", key: KeyChord("\u{8}"), home: .applet, section: 0,
         isAvailable: { applet in
           guard let map = applet as? MapViewerApplet else { return false }

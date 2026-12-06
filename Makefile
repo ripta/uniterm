@@ -22,6 +22,8 @@ SWIFTPM_PREPARED_CACHE ?=
 CONFIGURATION ?= Debug
 # Where `make fuzz` keeps its address-sanitized package build, apart from the ordinary one.
 FUZZ_SCRATCH ?= .build/swiftpm-fuzz
+# Where `make map-cost` keeps its optimized package build.
+MAP_COST_SCRATCH ?= .build/swiftpm-release
 # How many mutated inputs each fuzz test of `make fuzz` tries. `make test-package` runs the same
 # fuzzers at a small count.
 FUZZ_ITERATIONS ?= 5000
@@ -148,13 +150,24 @@ test-helper-sandbox: build ## Run each helper's sandbox probe and samples, and t
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter HelperSandboxTests
 
 .PHONY: fuzz
-fuzz: ghostty ## Fuzz the table, GeoJSON, wire, exec frame, controller, policy, declaration, form spec, and PDF readers under ASan. Slow, so make ci skips it
+fuzz: ghostty ## Fuzz the table, GeoJSON reader, GeoJSON patcher, wire, exec frame, controller, policy, declaration, form spec, and PDF readers under ASan. Slow, so make ci skips it
 	cd $(PACKAGE_DIR) && UNITERM_FUZZ_ITERATIONS=$(FUZZ_ITERATIONS) \
 		swift test --sanitize=address --scratch-path ../../$(FUZZ_SCRATCH) \
-		--filter TableFuzzTests --filter GeoJSONFuzzTests --filter ImageWireFuzzTests \
+		--filter TableFuzzTests --filter GeoJSONFuzzTests --filter GeoJSONPatcherFuzzTests --filter ImageWireFuzzTests \
 		--filter DocumentWireFuzzTests --filter PDFFuzzTests --filter ScriptWireFuzzTests \
 		--filter ExecFrameFuzzTests --filter ControllerFormatFuzzTests --filter ControllerPolicyFuzzTests \
 		--filter DeclaredScriptFuzzTests --filter FormSpecFuzzTests
+
+# An unoptimized build patches a map document about 40 times slower than an optimized one, so the map's
+# byte bound rests on this run. It builds the package tests with -O, since the test fixtures need the
+# debug configuration. It prints the decoder's cost and the main-thread gap of one edit of each
+# kind through the applet, at each size in MAP_COST_MIB.
+MAP_COST_MIB ?= 1,4,8,16,20,24,28,32
+.PHONY: map-cost
+map-cost: ghostty ## Measure the map's decoder and edit costs in an optimized build. Prints numbers and asserts almost nothing
+	cd $(PACKAGE_DIR) && UNITERM_MAP_COST=1 UNITERM_MAP_COST_MIB=$(MAP_COST_MIB) \
+		swift test -Xswiftc -O --scratch-path ../../$(MAP_COST_SCRATCH) \
+		--filter MapEditCostTests
 
 # A failing UI test would otherwise attach a recording of the whole screen, with whatever else is
 # on it. The tests keep screenshots of uniterm's own elements instead. The scheme also keeps no

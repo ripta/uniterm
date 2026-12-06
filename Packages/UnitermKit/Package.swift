@@ -392,6 +392,7 @@ let package = Package(
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
+        "BrowserTestSupport",
       ]),
     .testTarget(name: "BrowserModelTests", dependencies: ["BrowserModel"]),
     // Generates image files in code for the image tests, and finds the unsandboxed helper that

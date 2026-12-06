@@ -30,46 +30,76 @@ struct JSONSpans {
     self.bytes = bytes
   }
 
-  /// The span of the document's one top-level value, after any byte order mark and whitespace.
-  func root() throws -> Range<Int> {
-    var at = 0
+  /// The document's top-level object and its members, from one pass over the bytes. The text
+  /// after the object must be blank. The elements of the array under `splitting` come back too,
+  /// so a large array is scanned once and not once to skip it and once to list it.
+  func rootMembers(splitting key: String? = nil) throws -> (
+    root: Range<Int>, members: [JSONMember], elements: [Range<Int>]?
+  ) {
+    var start = 0
 
-    if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { at = 3 }
+    if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { start = 3 }
 
-    at = skipWhitespace(from: at)
-    let span = try skipValue(at: at, depth: 0)
-    let rest = skipWhitespace(from: span.upperBound)
+    start = skipWhitespace(from: start)
+
+    let (members, end, elements) = try parseMembers(startingAt: start, splitting: key)
+    let rest = skipWhitespace(from: end)
 
     guard rest == bytes.count else { throw fail(rest, "text follows the document") }
 
-    return span
+    return (start..<end, members, elements)
   }
 
   /// The members of the object whose span is `span`, in file order.
   func members(of span: Range<Int>) throws -> [JSONMember] {
-    guard span.lowerBound < bytes.count, bytes[span.lowerBound] == UInt8(ascii: "{") else {
-      throw fail(span.lowerBound, "expected an object")
+    try parseMembers(startingAt: span.lowerBound, splitting: nil).members
+  }
+
+  /// The members of the object that opens at `start`, and the offset just past its closing brace.
+  private func parseMembers(startingAt start: Int, splitting key: String?) throws -> (
+    members: [JSONMember], end: Int, elements: [Range<Int>]?
+  ) {
+    guard start < bytes.count, bytes[start] == UInt8(ascii: "{") else {
+      throw fail(start, "expected an object")
     }
 
     var members: [JSONMember] = []
-    var at = skipWhitespace(from: span.lowerBound + 1)
+    var at = skipWhitespace(from: start + 1)
 
-    if at < bytes.count, bytes[at] == UInt8(ascii: "}") { return [] }
+    var split: [Range<Int>]?
+    var sawKey = false
+
+    if at < bytes.count, bytes[at] == UInt8(ascii: "}") { return ([], at + 1, nil) }
 
     while true {
-      let (key, keySpan) = try string(at: at)
+      let (name, keySpan) = try string(at: at)
       at = skipWhitespace(from: keySpan.upperBound)
 
       guard at < bytes.count, bytes[at] == UInt8(ascii: ":") else { throw fail(at, "expected :") }
 
       at = skipWhitespace(from: at + 1)
-      let value = try skipValue(at: at, depth: 1)
-      members.append(JSONMember(key: key, keySpan: keySpan, valueSpan: value))
+
+      let value: Range<Int>
+
+      let isFirstOfKey = name == key && !sawKey
+
+      if isFirstOfKey { sawKey = true }
+
+      if isFirstOfKey, at < bytes.count, bytes[at] == UInt8(ascii: "[") {
+        let (elements, end) = try parseElements(startingAt: at)
+
+        split = elements
+        value = at..<end
+      } else {
+        value = try skipValue(at: at, depth: 1)
+      }
+
+      members.append(JSONMember(key: name, keySpan: keySpan, valueSpan: value))
       at = skipWhitespace(from: value.upperBound)
 
       guard at < bytes.count else { throw fail(at, "the object is not closed") }
 
-      if bytes[at] == UInt8(ascii: "}") { return members }
+      if bytes[at] == UInt8(ascii: "}") { return (members, at + 1, split) }
 
       guard bytes[at] == UInt8(ascii: ",") else { throw fail(at, "expected , or }") }
 
@@ -79,14 +109,21 @@ struct JSONSpans {
 
   /// The spans of the elements of the array whose span is `span`, in file order.
   func elements(of span: Range<Int>) throws -> [Range<Int>] {
-    guard span.lowerBound < bytes.count, bytes[span.lowerBound] == UInt8(ascii: "[") else {
-      throw fail(span.lowerBound, "expected an array")
+    try parseElements(startingAt: span.lowerBound).elements
+  }
+
+  /// The elements of the array that opens at `start`, and the offset just past its closing bracket.
+  private func parseElements(startingAt start: Int) throws -> (
+    elements: [Range<Int>], end: Int
+  ) {
+    guard start < bytes.count, bytes[start] == UInt8(ascii: "[") else {
+      throw fail(start, "expected an array")
     }
 
     var elements: [Range<Int>] = []
-    var at = skipWhitespace(from: span.lowerBound + 1)
+    var at = skipWhitespace(from: start + 1)
 
-    if at < bytes.count, bytes[at] == UInt8(ascii: "]") { return [] }
+    if at < bytes.count, bytes[at] == UInt8(ascii: "]") { return ([], at + 1) }
 
     while true {
       let value = try skipValue(at: at, depth: 1)
@@ -95,12 +132,86 @@ struct JSONSpans {
 
       guard at < bytes.count else { throw fail(at, "the array is not closed") }
 
-      if bytes[at] == UInt8(ascii: "]") { return elements }
+      if bytes[at] == UInt8(ascii: "]") { return (elements, at + 1) }
 
       guard bytes[at] == UInt8(ascii: ",") else { throw fail(at, "expected , or ]") }
 
       at = skipWhitespace(from: at + 1)
     }
+  }
+
+  /// The value of the first member of the object at `object` that is named `key`, or nil when it
+  /// has none.
+  func value(named key: String, in object: Range<Int>) throws -> Range<Int>? {
+    try value(named: Array(key.utf8), in: object)
+  }
+
+  /// The same, for a key already as UTF-8, so a scan of many objects allocates nothing per object.
+  /// It builds no key text for a key without escapes.
+  func value(named wanted: [UInt8], in object: Range<Int>) throws -> Range<Int>? {
+    guard object.lowerBound < bytes.count, bytes[object.lowerBound] == UInt8(ascii: "{") else {
+      throw fail(object.lowerBound, "expected an object")
+    }
+
+    var at = skipWhitespace(from: object.lowerBound + 1)
+
+    if at < bytes.count, bytes[at] == UInt8(ascii: "}") { return nil }
+
+    while true {
+      let keySpan = try skipString(at: at)
+      let matches = isString(keySpan, equalTo: wanted)
+
+      at = skipWhitespace(from: keySpan.upperBound)
+
+      guard at < bytes.count, bytes[at] == UInt8(ascii: ":") else { throw fail(at, "expected :") }
+
+      at = skipWhitespace(from: at + 1)
+
+      let value = try skipValue(at: at, depth: 1)
+
+      if matches { return value }
+
+      at = skipWhitespace(from: value.upperBound)
+
+      guard at < bytes.count else { throw fail(at, "the object is not closed") }
+
+      if bytes[at] == UInt8(ascii: "}") { return nil }
+
+      guard bytes[at] == UInt8(ascii: ",") else { throw fail(at, "expected , or }") }
+
+      at = skipWhitespace(from: at + 1)
+    }
+  }
+
+  /// True when the string at `span`, quotes included, reads as `wanted`. A string with no escape
+  /// and no byte past ASCII is compared in place. Any other goes through the decoder.
+  func isString(_ span: Range<Int>, equalTo wanted: [UInt8]) -> Bool {
+    let inner = (span.lowerBound + 1)..<(span.upperBound - 1)
+
+    guard inner.count == wanted.count || bytes[inner].contains(where: { $0 == 0x5C || $0 >= 0x80 })
+    else { return false }
+
+    var plain = true
+    var index = inner.lowerBound
+    var offset = 0
+
+    while index < inner.upperBound {
+      let byte = bytes[index]
+
+      if byte == 0x5C || byte >= 0x80 {
+        plain = false
+        break
+      }
+
+      if offset >= wanted.count || wanted[offset] != byte { return false }
+
+      index += 1
+      offset += 1
+    }
+
+    if plain { return offset == wanted.count }
+
+    return stringValue(span) == String(decoding: wanted, as: UTF8.self)
   }
 
   /// The string value at `span`, or nil when the value there is not a string.
@@ -149,7 +260,7 @@ struct JSONSpans {
       if at < bytes.count, bytes[at] == UInt8(ascii: "}") { return start..<(at + 1) }
 
       while true {
-        at = try string(at: at).1.upperBound
+        at = try skipString(at: at).upperBound
         at = skipWhitespace(from: at)
 
         guard at < bytes.count, bytes[at] == UInt8(ascii: ":") else { throw fail(at, "expected :") }
@@ -185,7 +296,7 @@ struct JSONSpans {
       }
 
     case UInt8(ascii: "\""):
-      return try string(at: start).1
+      return try skipString(at: start)
 
     case UInt8(ascii: "t"):
       return try literal("true", at: start)
@@ -243,6 +354,31 @@ struct JSONSpans {
     }
 
     return start..<at
+  }
+
+  /// The span of the string whose opening quote is at `start`, without building its text. A string
+  /// that holds a byte past ASCII goes through `string(at:)`, which checks it is UTF-8. Most of a
+  /// large document is skipped, so this is the loop that sets the cost of an edit.
+  private func skipString(at start: Int) throws -> Range<Int> {
+    guard start < bytes.count, bytes[start] == UInt8(ascii: "\"") else {
+      throw fail(start, "expected a string")
+    }
+
+    var at = start + 1
+
+    while at < bytes.count {
+      let byte = bytes[at]
+
+      if byte == UInt8(ascii: "\"") { return start..<(at + 1) }
+
+      if byte == UInt8(ascii: "\\") || byte >= 0x80 { return try string(at: start).1 }
+
+      if byte < 0x20 { throw fail(at, "the string holds a control character") }
+
+      at += 1
+    }
+
+    throw fail(at, "the string is not closed")
   }
 
   /// Reads the string whose opening quote is at `start`, and returns its text and its span.

@@ -7,9 +7,15 @@ import SourceAccess
 /// The most a GeoJSON file may hold, as the file layer's own bounds. Command layers get their own
 /// caps, so the two never share a number.
 struct GeoJSONLimits: Sendable, Equatable {
-  /// The largest file the map reads. `MKGeoJSONDecoder` builds the whole document in memory, and
-  /// it cannot stop part way, so the bound is on the bytes before the decoder sees them.
-  var maxBytes = 32 << 20
+  /// The largest document the map reads or lets an edit make. `MKGeoJSONDecoder` builds the whole
+  /// document in memory, and it cannot stop part way, so the bound is on the bytes before the
+  /// decoder sees them.
+  ///
+  /// The bound comes from measurement. `make map-cost` times one edit of each kind through the applet.
+  /// The bound is the largest size where every kind keeps the main thread under 30 ms.
+  ///
+  /// On an M3 Max that size is 16 MiB. The decoder takes 0.3 s and about 530 MiB there.
+  var maxBytes = 16 << 20
 
   /// The most pins a file layer takes. A file past it loads its first points and says so.
   var maxPoints = 10_000
