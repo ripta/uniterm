@@ -3043,7 +3043,7 @@ static const char browser_helper_source[] =
     "(defn remove-interception\n"
     "  \"(browser/remove-interception tab rule)\n"
     "\n"
-    "Removes a rule that add-interception returned. A request the rule already holds stays held until it is answered or its time runs out. Needs browser network control.\"\n"
+    "Removes a rule that add-interception returned. A request the rule already holds stays held until it is answered or its time runs out. A request sent after the removal is never held by it. Needs browser network control.\"\n"
     "  [tab rule]\n"
     "  (send-command tab :browser [0 0] :remove-interception {:rule rule}))\n"
     "\n"
