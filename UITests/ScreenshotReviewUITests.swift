@@ -156,11 +156,14 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
   /// Plants a window that holds one pane, wide enough for an image viewer to open beside it.
   ///
   /// A file opens beside a pane that is at least as wide as it is tall, and below one that is
-  /// taller. So a test whose source pane shares the window with another asks for more width.
-  private func plantPane(_ applet: String, width: Int = 1300) throws {
+  /// taller. So a test whose source pane shares the window with another asks for less height.
+  ///
+  /// More width does not help. CI's display is 1024 points wide, and a wider window is cut to it.
+  private func plantPane(_ applet: String, width: Int = 1300, height: Int = 640) throws {
     try plantLayout(
       """
-      {"version":1,"windows":[{"frame":{"x":40,"y":80,"width":\(width),"height":640},"highWaterMark":1,
+      {"version":1,"windows":[{"frame":{"x":40,"y":80,"width":\(width),"height":\(height)},\
+      "highWaterMark":1,
       "tree":{"kind":"pane","id":1,"applet":\(applet)}}]}
       """)
   }
@@ -493,7 +496,7 @@ final class ScreenshotReviewUITests: UnitermUITestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: requests) }
 
     try writeSyntheticPrompt()
-    try plantPane(Self.shell, width: 1400)
+    try plantPane(Self.shell, width: 980, height: 500)
 
     let app = launchApp(environment: ["UNITERM_TEST_QUESTIONS_DIR": requests.path])
     let window = mainWindow(in: app)
