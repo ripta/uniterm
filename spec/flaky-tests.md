@@ -91,23 +91,6 @@ fixed ones.
   test pins the fix, not the bug.
 - Status: fixed in #188. It moves to Fixed once its clean CI runs count.
 
-### `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget`
-
-- Seen: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which
-  carries the test's commands, but no browser code. The class passed 14 of 14 locally on the same tree.
-- Evidence: `BrowserNetworkTests.swift:433`, "timed out waiting until the handle h1 finishes". Handles count from h1,
-  so the first of the two body reads stayed pending for the whole 15 s wait. The test then sent the third read while
-  the first two still held the budget, which was refused as busy. An `InvalidTransition { phase: idle targetPhase:
-  failed(deinit) }` error followed at teardown. A local probe that cut the wait to zero shows the same error whenever
-  the test ends with transfers still running, so it is a side effect, not a cause.
-- Suspected cause: not traced. The same CI day saw a starved runner hold the main thread for 3 s in the iframe flood
-  test, and each body read takes chunk round trips through the inspector.
-- Tracing: "Name each body transfer's state when a stalled read's wait runs out". The failure now prints the handle's
-  last reply, whether each tab's transfer was still running, and when the earlier bodies finished.
-  - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
-  - A transfer done while its handle stays pending points at a lost completion in the applet.
-- Status: unresolved.
-
 ### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
 
 - Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the
@@ -280,22 +263,6 @@ fixed ones.
   "releasing request N threw ...", or the bridge's own answer to `dispose`.
 - Status: unresolved.
 
-### `InspectorHandoffTests.testUserOpeningInspectorStopsAdmissionBeforeCleanupAndLateRepliesCannotReviveIt`
-
-- Seen: 2026-12-05, once, in CI `package` attempt 2 of #182, run 47480789131. #182 changes only a UI-test helper, which
-  no package test runs.
-- Evidence: `InspectorHandoffTests.swift:56`, the cleanup ended `.failed`, not `.confirmed`. Line 77 then counted 2
-  `inactive` rejections where 1 was expected, and line 80 found the connection ended as cleanup-failed. The test took
-  8.4 s. Locally it takes 1.7 s.
-- Checked: locally the cleanup's `release` and `dispose` take about 2 ms after the user's inspector opens, against a
-  3-second limit. The extra `inactive` rejection fits the page's 600 ms busy reply reaching the host before `release`
-  ran, so the frontend answered late. That points to the cleanup's time limit or to a delivery that threw. The log
-  cannot tell the two apart, since a thrown delivery and a timeout both read as `.failed`.
-- Tracing: "Name why an inspector cleanup failed". The connection records the reason, and every assertion on a
-  confirmed cleanup prints it. The next sighting shows one of "no answer within 3.0 seconds", "dispose threw ...",
-  "releasing request N threw ...", or the bridge's own answer to `dispose`.
-- Status: unresolved.
-
 ### `PlaceIdentitiesTests.testAPlaceKeepsOneIdentityAndNoIdentityHoldsANumber`
 
 - Seen: 2026-12-04, once in CI `package` of #165, run 47354977274, after #165 was rebased onto the revoke test fix.
@@ -410,7 +377,26 @@ fixed ones.
   or the page. A transfer that ended with "failed: timedOut" took about 15 s. That is the host's own per-message wait,
   so a message from the frontend never arrived. A transfer that ended with bytes, yet a handle still pending, points at
   the result store. No tab with a watch means the watch ended first.
-- Status: unresolved. Moves to Fixed only with a cause and its fix.
+- Seen again: 2026-12-05, once, in CI `package` of run 47474946001, the closed experiment that ran the package tests
+  in parallel. `BrowserNetworkTests.swift:433`, `441`, and `448`: h1 and h3 timed out and the `.busy` refusal was
+  missing, the same three failures as the local sighting. That run overloaded its runner, and its head predates the
+  tracing.
+- Seen again: 2026-12-05, once, in CI `package` of #188, run 47532311735. #188 changes the controller dispatcher, which
+  carries the test's commands, but no browser code. The class passed 14 of 14 locally on the same tree.
+- Evidence: `BrowserNetworkTests.swift:433`, "timed out waiting until the handle h1 finishes". Handles count from h1,
+  so the first of the two body reads stayed pending for the whole 15 s wait. The test then sent the third read while
+  the first two still held the budget, which was refused as busy. An `InvalidTransition { phase: idle targetPhase:
+  failed(deinit) }` error followed at teardown. A local probe that cut the wait to zero shows the same error whenever
+  the test ends with transfers still running, so it is a side effect, not a cause.
+- Suspected cause: not traced. The same CI day saw a starved runner hold the main thread for 3 s in the iframe flood
+  test, and each body read takes chunk round trips through the inspector.
+- Tracing: "Name each body transfer's state when a stalled read's wait runs out". The failure now prints the handle's
+  last reply, whether each tab's transfer was still running, and when the earlier bodies finished. That commit came
+  25 minutes after run 47532311735 failed, so no sighting carries it yet.
+  - Both transfers running, with the first body never finishing, points at a stalled or starved inspector read.
+  - A transfer done while its handle stays pending points at a lost completion in the applet.
+- Status: unresolved. Moves to Fixed only with a cause and its fix. It waits on the next CI sighting, the first that
+  will carry either trace.
 
 ### `BrowserInspectorTests.InspectorContractTests.testAConnectThatFailsBeforeAnySessionClosesTheFrontendAndNamesTheFailure`
 
