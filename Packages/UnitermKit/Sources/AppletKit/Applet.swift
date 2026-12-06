@@ -103,8 +103,12 @@ public protocol AppletHost: AnyObject {
   /// report.
   func appletTabsDidChange(_ applet: any Applet)
 
-  /// Asks the user. Nothing happens until the user answers.
-  func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool
+  /// Asks the user. Nothing happens until the user answers. The question ends as a cancel when the
+  /// lifetime does, so an answer never reaches an asker that moved on. A question that carries a
+  /// lifetime also waits its turn behind the window's other such questions, and never shows when
+  /// its lifetime ended while it waited. Without a lifetime the question shows at once.
+  func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
+    async -> Bool
 
   /// Asks the user for a permission. Nothing happens until the user answers. A host that cannot
   /// ask answers deny.
@@ -160,6 +164,11 @@ public protocol AppletHost: AnyObject {
 }
 
 extension AppletHost {
+  /// Asks a question that nothing can end but the user's answer.
+  public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+    await self.applet(applet, confirm: request, lifetime: nil)
+  }
+
   /// A turn on the status bar, an entry in the history, and the unseen signal of the level.
   public func applet(_ applet: any Applet, post level: StatusLevel, text: String) {
     self.applet(applet, send: .message, level: level, text: text)

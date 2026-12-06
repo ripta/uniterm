@@ -60,10 +60,12 @@ final class PaneStatusHost: AppletHost {
     window?.appletTabsDidChange(applet)
   }
 
-  func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+  func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
+    async -> Bool
+  {
     guard let window else { return false }
 
-    return await window.applet(applet, confirm: request)
+    return await window.applet(applet, confirm: request, lifetime: lifetime)
   }
 
   func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async

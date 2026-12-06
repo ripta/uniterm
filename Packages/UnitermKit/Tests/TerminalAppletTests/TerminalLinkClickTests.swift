@@ -498,7 +498,9 @@ private final class BareHost: AppletHost {
   func appletDidExit(_ applet: any Applet) {}
   func appletDidChange(_ applet: any Applet) {}
   func appletTabsDidChange(_ applet: any Applet) {}
-  func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool { false }
+  func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
+    async -> Bool
+  { false }
   func issueCloseStamp() -> UInt64 { 0 }
   func applet(
     _ applet: any Applet, take kind: ProgramBudgetKind, for source: ProgramBudgetSource?,

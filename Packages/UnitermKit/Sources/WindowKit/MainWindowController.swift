@@ -258,6 +258,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Asks the user before something is ended that undo cannot bring back. Tests replace it.
   var confirmer: CloseConfirmer = CloseDialog.present
 
+  /// Asks a question that carries a lifetime, and ends it as a cancel when the lifetime ends.
+  var endingConfirmer: HandoffConfirmer = CloseDialog.presentEnding
+
+  /// Lets one such question at a time show. AppKit would queue a second sheet where its asker
+  /// could not end it, so a second question waits here and never shows once its lifetime ended.
+  private let lifetimeQuestions = HandoffQueue()
+
   /// Asks before a close would lose unsaved work. Tests replace it.
   var unsavedConfirmer: UnsavedConfirmer = UnsavedDialog.present
 
@@ -1844,14 +1851,22 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// The question names what asked: the subject the applet gives, such as a background tab, or
   /// else the applet's title.
-  public func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+  public func applet(
+    _ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime? = nil
+  ) async -> Bool {
     let name = request.subject ?? applet.title
 
     let question = CloseConfirmation(
       title: request.title, detail: "Pane \u{201C}\(name)\u{201D}. \(request.detail)",
       confirmTitle: request.confirmTitle, cancelTitle: request.cancelTitle)
 
-    return await confirmer(question, window)
+    guard let lifetime else { return await confirmer(question, window) }
+
+    guard await lifetimeQuestions.acquire(lifetime: lifetime) else { return false }
+
+    defer { lifetimeQuestions.release() }
+
+    return await endingConfirmer(question, window, lifetime)
   }
 
   public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async

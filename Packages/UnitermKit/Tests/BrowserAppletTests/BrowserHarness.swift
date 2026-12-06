@@ -45,10 +45,12 @@ final class EventHost: AppletHost {
     events.continuation.yield()
   }
 
-  func applet(_ applet: any Applet, confirm request: AppletConfirmation) async -> Bool {
+  func applet(_ applet: any Applet, confirm request: AppletConfirmation, lifetime: LinkLifetime?)
+    async -> Bool
+  {
     Task { @MainActor [events] in events.continuation.yield() }
 
-    return await recording.applet(applet, confirm: request)
+    return await recording.applet(applet, confirm: request, lifetime: lifetime)
   }
 
   func issueCloseStamp() -> UInt64 { recording.issueCloseStamp() }

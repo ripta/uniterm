@@ -72,6 +72,9 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   private var aside: AsideLoad?
   private var asideGeneration = 0
 
+  /// The lifetime of the discard question the pane has up. A later choice and a close end it.
+  private var question: LinkLifetime?
+
   /// The file the aside load is opening, while it runs. The status bar names it.
   private var openingFile: URL?
   private var restoreWaitsForStart = false
@@ -403,6 +406,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// edits, and a later choice makes its answer do nothing. A failure throws and changes nothing.
   public func beginAsideLoad(of file: URL, startDirectory: String) -> AsideLoad {
     aside?.cancel()
+    endQuestion()
     asideGeneration += 1
 
     guard !closed else { return Task { throw CancellationError() } }
@@ -426,8 +430,26 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     return task
   }
 
+  /// Starts the lifetime of the pane's one discard question. A question already up ends first, so
+  /// the window takes its sheet down and an answer to it never reaches a choice that replaced it.
+  private func beginQuestion() -> LinkLifetime {
+    endQuestion()
+
+    let lifetime = LinkLifetime()
+
+    question = lifetime
+
+    return lifetime
+  }
+
+  private func endQuestion() {
+    question?.end()
+    question = nil
+  }
+
   private func supersedeAside() {
     aside?.cancel()
+    endQuestion()
     asideGeneration += 1
 
     guard openingFile != nil else { return }
@@ -471,8 +493,9 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
     if isDirty {
       let confirmed =
-        await host?.applet(self, confirm: discardQuestion(name: displayName, opening: file))
-        == true
+        await host?.applet(
+          self, confirm: discardQuestion(name: displayName, opening: file),
+          lifetime: beginQuestion()) == true
 
       try requireCurrentAside(generation)
 
@@ -712,6 +735,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     }
 
     let name = displayName
+    let lifetime = beginQuestion()
 
     asking = Task { [weak self] in
       guard let self else { return }
@@ -723,7 +747,9 @@ public final class MapViewerApplet: Applet, SourceReplacing {
         detail: "Clearing the file's pins also drops the pins you have not saved.",
         confirmTitle: "Discard and Clear", cancelTitle: "Cancel")
 
-      guard await host?.applet(self, confirm: request) == true, !closed else { return }
+      guard await host?.applet(self, confirm: request, lifetime: lifetime) == true, !closed else {
+        return
+      }
 
       clearFileNow()
     }
@@ -781,6 +807,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   public func close() {
     closed = true
+    endQuestion()
     sourceSwap.cancel()
     aside?.cancel()
     openingFile = nil

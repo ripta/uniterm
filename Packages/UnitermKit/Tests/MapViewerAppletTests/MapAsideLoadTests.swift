@@ -262,6 +262,90 @@ final class MapAsideLoadTests: XCTestCase {
     XCTAssertEqual(pane.host.confirmations.count, 2)
   }
 
+  /// Catches a superseded discard question that stays on the window. The earlier choice's question
+  /// carries a lifetime, and a later choice ends it, so the host takes the sheet down. Without the
+  /// lifetime the user answers a question that no longer means anything.
+  func testASecondChoiceEndsTheEarlierQuestionAndTheNewOneStaysLive() async throws {
+    let pane = try await pane()
+    let first = try write(pane, "b.geojson", label: "B")
+    let second = try write(pane, "c.geojson", label: "C")
+
+    pane.applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
+    await pane.applet.editing?.value
+    pane.host.holdsQuestions = true
+
+    var questions = pane.host.questions.stream.makeAsyncIterator()
+
+    let earlier = pane.applet.replaceSource(withDropped: first)
+    await questions.next()
+
+    let earlierLifetime = try XCTUnwrap(
+      pane.host.confirmLifetimes.first ?? nil, "the first question carried no lifetime")
+
+    XCTAssertFalse(earlierLifetime.hasEnded)
+
+    let later = pane.applet.replaceSource(withDropped: second)
+    await questions.next()
+
+    XCTAssertTrue(earlierLifetime.hasEnded, "the later choice left the earlier question up")
+
+    let laterLifetime = try XCTUnwrap(pane.host.confirmLifetimes.last ?? nil)
+
+    XCTAssertFalse(laterLifetime.hasEnded, "the current question was ended too")
+
+    pane.host.pendingAnswer?.resume(returning: false)
+    pane.host.pendingAnswer = nil
+    await later.value
+    await earlier.value
+  }
+
+  /// Catches a discard question for Clear File Pins that outlives the pane or a later choice. The
+  /// question carries a lifetime that closing the pane ends. A file chosen meanwhile ends it too,
+  /// so a late Discard cannot clear the file that replaced it.
+  func testTheClearFileQuestionEndsWhenThePaneClosesOrAFileIsChosen() async throws {
+    let pane = try await pane()
+    let next = try write(pane, "b.geojson", label: "B")
+
+    pane.applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
+    await pane.applet.editing?.value
+    pane.host.holdsQuestions = true
+
+    var questions = pane.host.questions.stream.makeAsyncIterator()
+
+    pane.applet.clearFile()
+    await questions.next()
+
+    let clearing = try XCTUnwrap(
+      pane.host.confirmLifetimes.first ?? nil, "the clear question carried no lifetime")
+
+    XCTAssertFalse(clearing.hasEnded)
+
+    let swap = pane.applet.replaceSource(withDropped: next)
+
+    await questions.next()
+
+    XCTAssertTrue(clearing.hasEnded, "a chosen file left the clear question up")
+
+    pane.host.pendingAnswer?.resume(returning: false)
+    pane.host.pendingAnswer = nil
+    await swap.value
+    await pane.applet.asking?.value
+
+    pane.applet.clearFile()
+    await questions.next()
+
+    let closing = try XCTUnwrap(pane.host.confirmLifetimes.last ?? nil)
+
+    XCTAssertFalse(closing.hasEnded)
+
+    pane.applet.close()
+
+    XCTAssertTrue(closing.hasEnded, "closing the pane left the clear question up")
+
+    pane.host.pendingAnswer?.resume(returning: false)
+    pane.host.pendingAnswer = nil
+  }
+
   // MARK: While the file loads
 
   /// Catches an aside load that drops the old pins while it parses, and a status bar that does not
