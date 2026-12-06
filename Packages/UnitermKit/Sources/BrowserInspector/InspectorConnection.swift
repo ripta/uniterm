@@ -143,6 +143,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   /// on different connections, so the times are dates both can compare. A test hands both
   /// connections one source, so the window after a close does not depend on how fast it runs.
   let now: () -> Date
+
+  /// Where the last body transfer that failed stood when it failed.
+  var lastFailedBodyProgress: String?
   private let makeLink: LinkFactory
   private let eventSink: AsyncStream<InspectorEvent>.Continuation
   private let stateSink: AsyncStream<State>.Continuation

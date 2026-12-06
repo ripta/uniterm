@@ -2,6 +2,8 @@ version: 1
 restrict:
   - glob: "/private/tmp/claude-501/-Users-ripta-projects-uniterm/*"
     message: "scratchpad executables may not take arguments"
+  - glob: "/private/tmp/claude-501/s/*"
+    message: "scratchpad executables may not take arguments"
 allow:
   - exact: [./scripts/check-sandbox-off.sh]
   - exact: [./scripts/check-sandbox-off.sh, .build/DerivedData/Build/Products/Debug/uniterm.app]
@@ -16,6 +18,7 @@ allow:
   - prefix: [/usr/bin/swift, format]
   - prefix: [/usr/bin/tar, -xzOf, .cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
   - prefix: [/usr/bin/tar, -xzf, /Users/ripta/projects/uniterm/.cache/ghostty/dl/83fb95624b0439ee660c2679b43b38c8b63769cd.tar.gz]
+  - regex: '^/private/tmp/claude-501/s/[^ ]+$'
   - regex: '^/private/tmp/claude-501/-Users-ripta-projects-uniterm/[^ ]+$'
   - prefix: [actionlint]
   - wrapper: [caffeinate, -dimsu]

@@ -239,6 +239,11 @@ final class BrowserInputTests: XCTestCase {
 
     let text = "Hello, wörld! 1+1=2?"
 
+    // On CI the last few keys of the burst sometimes never reach the page. The trace counts each
+    // key at the input method, which sits between the web view and the page's process.
+    let trace = InputMethodTrace()
+    defer { trace.remove() }
+
     _ = try driver.fields(driver.send("type-text", ["text": .string(text)], on: tab))
 
     await harness.eventuallyAsync("the field shows the text") {
@@ -249,9 +254,9 @@ final class BrowserInputTests: XCTestCase {
     let keys = rows.filter { $0[0] as? String == "keydown" }
     let ups = rows.filter { $0[0] as? String == "keyup" }
 
-    // On CI the last few keys of the burst sometimes never reach the page. The keyup count tells a
-    // key stuck before its keydown apart from one whose keydown alone went missing.
-    XCTAssertEqual(keys.count, text.count, "the page saw \(ups.count) keyups")
+    // The keyup count tells a key stuck before its keydown apart from one whose keydown alone went
+    // missing.
+    XCTAssertEqual(keys.count, text.count, "the page saw \(ups.count) keyups. \(trace.report)")
     XCTAssertTrue(keys.allSatisfy { $0[1] as? Bool == true }, "every key is trusted")
     XCTAssertTrue(keys.allSatisfy { $0[2] as? Bool == true }, "every key carries activation")
     XCTAssertEqual(keys.compactMap { $0[3] as? String }.joined(), text)

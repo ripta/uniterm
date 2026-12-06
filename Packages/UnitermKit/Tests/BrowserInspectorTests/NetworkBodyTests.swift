@@ -456,6 +456,9 @@ final class NetworkBodyTests: XCTestCase {
     try await Task.sleep(for: .milliseconds(250))
 
     XCTAssertNotNil(rig.session.live?.session?.body, "the slot was freed before the timeout")
+    XCTAssertTrue(
+      rig.watch.bodyProgress?.contains("on the ready message, after 0 chunks") == true,
+      "a stalled read does not name what it waits on: \(rig.watch.bodyProgress ?? "nil")")
 
     switch await read.result {
     case .success: XCTFail("a read that never answered succeeded")
@@ -466,6 +469,10 @@ final class NetworkBodyTests: XCTestCase {
 
     XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.55)
     XCTAssertNil(rig.session.live?.session?.body, "the slot stays taken after the timeout")
+    XCTAssertTrue(
+      rig.watch.bodyProgress?.contains("on the ready message") == true
+        && rig.watch.bodyProgress?.contains("then failed: timed-out") == true,
+      "a failed read does not keep where it stopped: \(rig.watch.bodyProgress ?? "nil")")
 
     link.cannedAnswers = [:]
 
