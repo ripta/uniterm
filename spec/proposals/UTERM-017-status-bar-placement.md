@@ -56,6 +56,8 @@ lasts, a segment shows while it holds. When the pane has nothing else to show, t
 - A notice posts once per load. A refresh that works out the same notice again posts nothing. A new load posts again.
 - Every admitted notice enters the bounded history, so it can be read after clearing until retention evicts it.
 - A failure that leaves the pane empty, and the wait while something opens, stay in the pane.
+- A drop the pane refuses whole also raises the pane's banner, with the status bar's words. Amended 2026-12-06; see
+  Decision Log.
 
 Rationale: the user chose this for the map and the data viewer at review, after the map's notices covered its
 attribution. The status bar exists to carry this kind of information. A pane that has nothing to show has room to
@@ -610,6 +612,12 @@ None.
   they were real events. Held errors stay held, because they report lost user work. Alerts no load produced stay held.
   A notice of the load carries that fact when it is delivered, and the applet calls `replaceLoad` where it resets its
   posted notices.
+- 2026-12-06: A refused drop also shows in the pane (the user's choice). A tester passed the map's drop hand check and
+  found the status bar's warning not prominent enough. Asked how it should become more visible, the user chose an
+  in-pane banner over a stronger status bar, a proposal first, and keeping the rule as it was. The banner is the one
+  UTERM-070 added for a chosen file that did not load. It carries the refusal's sentence in the map, data, and text
+  viewers, and the next file that loads takes it down. The status bar still posts the warning as the record. Every
+  other notice keeps the placement rule, the skipped-shapes notice included.
 
 ## References
 
