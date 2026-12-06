@@ -26,7 +26,8 @@
 # the module's own sources, so a selector added there is covered at once.
 #
 # The module's own tests and its smoke tests may name private selectors. Two older test helpers read
-# the content process id and are exempt by path. The pinned Janet amalgamation is exempt too. It is
+# the content process id and are exempt by path. So is the input method trace, a test helper that
+# swaps two methods to count typed keys. The pinned Janet amalgamation is exempt too. It is
 # a vendored C file that scripts/vendor-janet.sh verifies against janet.pin, it never touches
 # Objective-C, and its character literals confuse a comment scanner. The code uniterm wrote beside it
 # is scanned. Each exemption names its reason below.
@@ -56,9 +57,14 @@ vendored_files=(
 
 # These two tests read the content process id of a web view they build. They kill or sample that
 # process, and the module's public read would need a dependency on the module in their targets.
+#
+# The input method trace swaps two methods for one test's length, to count each typed key on its
+# way to the page. It checks both type encodings itself and names no private WebKit selector. The
+# swap is test-only, so it has no place in the module.
 exempt_files=(
   "Packages/UnitermKit/Tests/TextViewerAppletTests/MarkdownRig.swift"
   "Packages/UnitermKit/Tests/BrowserAppletTests/BrowserRecoveryTests.swift"
+  "Packages/UnitermKit/Tests/BrowserAppletTests/InputMethodTrace.swift"
 )
 
 # Prints the underscore selector names in the module's selector table, one for each line.
