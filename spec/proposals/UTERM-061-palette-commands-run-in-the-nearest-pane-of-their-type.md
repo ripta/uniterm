@@ -1,6 +1,6 @@
 # UTERM-061: Palette Commands Run in the Nearest Pane of Their Type
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-26
 **Updated:** 2026-12-05
 
@@ -455,11 +455,19 @@ it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean
 
 ### M2: The user's check
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The user runs foreign commands from the palette in the running app, and confirms the rows read clearly and each
   command lands where expected
 - With a browser pane open, the pointer still selects palette rows. Amended 2026-12-05; see Decision Log.
+
+**As built:**
+
+- M2 needs no code. Both of its checks are left to the user, in the running app.
+- M1's UI tests cover what a test can reach. `CommandPaletteUITests` and `DockedPaletteUITests` run foreign rows,
+  check the outline and the target, and select by hover and click on layouts without a web view.
+- Still waiting for the user: whether hover selection works with a browser pane open, and how the rows read by eye
+  and to VoiceOver.
 
 ## Decision Log
 

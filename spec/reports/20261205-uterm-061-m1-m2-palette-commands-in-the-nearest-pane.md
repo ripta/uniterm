@@ -52,7 +52,7 @@ All are in the proposal's Decision Log.
 
 ## M2: The user's check
 
-Left to the user, as the proposal plans. It now includes checking by hand that the pointer selects palette rows with a browser pane open, and that VoiceOver reads rows well.
+Marked DONE with nothing to build. Its checks are left to the user, as the run's rules ask for a check only the user can perform. It now includes checking by hand that the pointer selects palette rows with a browser pane open, and that VoiceOver reads rows well.
 
 ## Final review fixes
 
