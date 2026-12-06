@@ -15,6 +15,10 @@ struct TabMenuChoice {
     /// is found gone when the item is chosen.
     case revoke(GroupOwner)
 
+    /// Stops or continues one controller uniterm started, by its target. A controller that changed
+    /// state since the menu was built is found out when the item is chosen.
+    case suspension(SuspendTarget, resuming: Bool)
+
     case goTo(GoToLink)
   }
 
@@ -68,13 +72,25 @@ extension MainWindowController {
 
     var revokable = Set<GroupOwner>()
 
-    func addRevoke(_ owner: GroupOwner, identifier: String) {
+    func addRevoke(_ owner: GroupOwner, section: String, index: Int) {
       guard revokable.insert(owner).inserted else { return }
 
       let item = add(
-        "Revoke \(controllerName(owner))", .revoke(owner), identifier: identifier)
+        "Revoke \(controllerName(owner))", .revoke(owner),
+        identifier: "tab-menu-revoke-\(section)-\(index)")
 
       item.subtitle = revocationReach(of: owner, from: pane)
+
+      guard let target = suspendTarget(of: owner), let state = suspension(of: target) else {
+        return
+      }
+
+      let resuming = state.isSuspended || state.canResume
+
+      add(
+        "\(resuming ? "Resume" : "Suspend") \(controllerName(owner))",
+        .suspension(target, resuming: resuming),
+        identifier: "tab-menu-\(resuming ? "resume" : "suspend")-\(section)-\(index)")
     }
 
     func addControlledTabs(of owner: GroupOwner, from origin: PaletteTabKey, index: Int) {
@@ -122,7 +138,7 @@ extension MainWindowController {
           }
         }
 
-        addRevoke(owner, identifier: "tab-menu-revoke-authority-\(index)")
+        addRevoke(owner, section: "authority", index: index)
       }
 
       sections += 1
@@ -135,7 +151,7 @@ extension MainWindowController {
 
       for (index, owner) in controlling.enumerated() {
         addControlledTabs(of: owner, from: origin, index: index)
-        addRevoke(owner, identifier: "tab-menu-revoke-chip-\(index)")
+        addRevoke(owner, section: "chip", index: index)
       }
 
       sections += 1
@@ -223,6 +239,13 @@ extension MainWindowController {
     case .revoke(let owner):
       return revokeController(owner: owner, of: choice.pane)
 
+    case .suspension(let target, let resuming):
+      guard offersSuspension(of: target, resuming: resuming) else {
+        return postSuspensionChanged()
+      }
+
+      return resuming ? resume(target) : suspend(target)
+
     case .goTo(let link):
       return perform(link)
 
@@ -253,7 +276,7 @@ extension MainWindowController {
           text: "\u{201C}\(choice.title)\u{201D} cannot do \(action.title) now.")
       }
 
-    case .revoke, .goTo:
+    case .revoke, .suspension, .goTo:
       break
     }
   }

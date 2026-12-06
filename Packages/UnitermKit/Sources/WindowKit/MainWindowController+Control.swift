@@ -398,6 +398,11 @@ extension MainWindowController {
     dispatcher.revalidatePending()
     programCapturesEnded(owner: owner)
     refreshControlMarks()
+
+    // Ownership decides which panes a foreign row may walk to. Only a change of ownership updates
+    // the rows here, since the mark refresh also runs while a tab exits and would retitle its row
+    // before the tab closes.
+    updateCommandPaletteInPlace()
   }
 
   /// Hands the pane's applet its new control. Every change of an existing pane's control issues a
@@ -503,9 +508,15 @@ extension MainWindowController {
   /// One revoke entry per controller of the pane, in the order the badge lists them. The badge's
   /// items and the palette's entries both come from this, so they name the same controllers.
   func revocations(for pane: NodeID) -> [PaneControlMark.Revocation] {
-    controllers(of: pane).sorted().map {
-      PaneControlMark.Revocation(
-        owner: $0, name: controllerName($0), reach: revocationReach(of: $0, from: pane))
+    let lines = controllerLines(for: pane)
+
+    return controllers(of: pane).sorted().map { owner in
+      let target = suspendTarget(of: owner)
+
+      return PaneControlMark.Revocation(
+        owner: owner, name: controllerName(owner),
+        reach: revocationReach(of: owner, from: pane),
+        suspend: target.flatMap { target in lines.first { $0.target == target } })
     }
   }
 

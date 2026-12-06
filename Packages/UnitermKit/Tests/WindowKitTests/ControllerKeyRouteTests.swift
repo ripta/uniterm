@@ -13,6 +13,9 @@ import XCTest
 @MainActor
 private final class KeyAuthority: ControllerAuthority {
   var commands: [UInt64: [DeclaredCommand]] = [:]
+
+  /// The connections whose process reads as stopped.
+  var stopped: Set<UInt64> = []
   private(set) var recorded:
     [(command: String, pane: String, window: String, input: CommandInput)] = []
   private(set) var dropsTold: Set<ControllerKey> = []
@@ -26,6 +29,10 @@ private final class KeyAuthority: ControllerAuthority {
   }
 
   func controllerName(_ id: UInt64) -> String? { "Presenter, declared file (PID \(id))" }
+
+  func controllerProcessState(_ id: UInt64) -> ControllerProcessState {
+    .other(stopped: stopped.contains(id))
+  }
 
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { commands[connection] ?? [] }
 
@@ -555,6 +562,38 @@ final class ControllerKeyRouteTests: XCTestCase {
     rig.press(try rig.arrow(0xF703))
 
     XCTAssertEqual(rig.authority.recorded.count, 0)
+    XCTAssertEqual(rig.body.content.received.count, 1)
+  }
+
+  /// Catches a stopped controller whose keys still go to it, or whose indicator still shows. While
+  /// the process is stopped, its keys reach the pane's view as if unbound, nothing is recorded for
+  /// it, and the badge's key line goes away. When the process runs again, the keys and the line
+  /// return, with no focus change between.
+  func testAStoppedControllersKeysReachThePaneAndComeBackWhenItRuns() async throws {
+    let rig = try await makeRig()
+    let view = try XCTUnwrap(rig.window.paneArea.paneView(for: rig.member))
+
+    rig.window.refreshKeyIndicator()
+    XCTAssertNotNil(view.controlMark?.keys)
+
+    rig.authority.stopped = [1]
+    rig.window.refreshControlMarks()
+
+    XCTAssertNil(view.controlMark?.keys, "a stopped controller's keys stayed on the badge")
+
+    rig.press(try rig.arrow(0xF703))
+
+    XCTAssertEqual(rig.authority.recorded.count, 0, "a stopped controller was handed a key")
+    XCTAssertEqual(rig.body.content.received.count, 1, "the key did not reach the pane")
+
+    rig.authority.stopped = []
+    rig.window.refreshControlMarks()
+
+    XCTAssertNotNil(view.controlMark?.keys)
+
+    rig.press(try rig.arrow(0xF703))
+
+    XCTAssertEqual(rig.recordedCommands, ["next-slide"])
     XCTAssertEqual(rig.body.content.received.count, 1)
   }
 

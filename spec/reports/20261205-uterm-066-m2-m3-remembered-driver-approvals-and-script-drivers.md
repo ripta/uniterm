@@ -251,3 +251,21 @@ The coordinator took `BrowserNetworkTests.testFourTabsStayInsideTheRunBudget` af
 - `spec/flaky-tests.md` has the entry, status unresolved.
 - Stage tracing inside the inspector was tried and reverted, since any edit there moves the adapter digest. With that edit in place, `make test-webkit-smoke` recorded `browser/debugger` as failing. The coordinator reran the smoke test on the clean tree: every result matched the committed record, and `browser/debugger` passed. Only measured numbers moved, so the record was left unchanged.
 - During that reverted edit, `NetworkControlTests.testARegexRuleAndARemovedRule` failed once and then passed in the final full run. The edit sat in the body path, so it may have caused that failure. It is not logged as a flake.
+
+## Run end
+
+The user extended the run with UTERM-043 M2 and UTERM-061 M1-M2, and asked for a snip after UTERM-076's row-review fixes. It sits after "Close the gaps the menu bar row review found".
+
+The final review over the whole run found one stale queue row, now fixed. It found no cross-row defect, and every ADR it touched was consistent.
+
+Final checks:
+- `make fuzz` passed.
+- The full `make test-package` passed.
+- The full `make test-app` ran 331 tests and failed 2, both in `CommandPaletteUITests`, both from UTERM-061. They were fixed in "Keep a closing tab's palette row and bring the app forward before typing". The Browser and palette classes then passed, run in the full suite's order.
+- No crash report landed during the full run.
+
+Left for the user:
+- UTERM-076 M3, real-screen checks.
+- UTERM-061 M2, the user's palette check.
+- Pending overrides on UTERM-039, UTERM-076, and UTERM-061.
+- The run's best guesses that the final report asks about.

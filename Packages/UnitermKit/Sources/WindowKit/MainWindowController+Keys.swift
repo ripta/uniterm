@@ -30,8 +30,12 @@ enum ControllerKeyWinner: Equatable {
 
 extension MainWindowController {
   /// The commands a controller has live. A connection's are what its live run declared. A driver's
-  /// are what the user allowed for its run, until the run ends or the user revokes it.
+  /// are what the user allowed for its run, until the run ends or the user revokes it. A stopped
+  /// controller has none, so its rows leave the palette, its keys reach the pane as if unbound, and
+  /// its key indicator goes away. They return when its process runs again.
   func liveCommands(of owner: GroupOwner) -> [DeclaredCommand] {
+    guard !isStopped(owner) else { return [] }
+
     switch owner.kind {
     case .connection:
       return controllerAuthority?.controllerCommands(of: owner.id) ?? []
@@ -43,6 +47,35 @@ extension MainWindowController {
 
       return attachment.grantedCommands ?? []
     }
+  }
+
+  /// True while the controller's process is stopped, by its observed state. A connection reads the
+  /// host's state, which the menu bar reads too. A driver reads its channel's.
+  func isStopped(_ owner: GroupOwner) -> Bool {
+    switch owner.kind {
+    case .connection:
+      return controllerAuthority?.controllerProcessState(owner.id).isStopped ?? false
+
+    case .driver:
+      return execAttachments.values.first(where: { $0.owner == owner })?.channel?.suspension
+        .isSuspended ?? false
+    }
+  }
+
+  /// The controllers of this window that read as stopped now: those with authority over a pane, and
+  /// the drivers attached to a pane.
+  func stoppedControllerOwners() -> Set<GroupOwner> {
+    var stopped = Set<GroupOwner>()
+
+    for pane in paneIDs {
+      for owner in controllers(of: pane) where isStopped(owner) { stopped.insert(owner) }
+    }
+
+    for attachment in execAttachments.values {
+      if let owner = attachment.owner, isStopped(owner) { stopped.insert(owner) }
+    }
+
+    return stopped
   }
 
   /// The driver attached to the pane while its run holds the commands grant. The pane counts
@@ -90,7 +123,8 @@ extension MainWindowController {
 
   /// The one controller whose keys are live in the pane. A driver attached to the pane is the
   /// more specific claim, so it takes the keys alone while it holds the grant. The group owner's
-  /// keys return the moment that grant ends.
+  /// keys return the moment that grant ends. A suspended driver still holds the grant, so it stays
+  /// the owner and takes no key. Its group owner's keys do not stand in for it.
   func keyOwner(of pane: NodeID) -> GroupOwner? {
     anchorDriver(of: pane) ?? groupCommandOwner(of: pane)
   }

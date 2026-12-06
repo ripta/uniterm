@@ -245,7 +245,16 @@ final class CommandPaletteUITests: UnitermUITestCase {
 
   /// Saves a picture of the window when the run names a folder for it, so a person can read the
   /// palette in light mode. It proves nothing by itself.
+  ///
+  /// A window screenshot shows whatever is on screen over the window's rectangle, so the app must be
+  /// in front first. When it cannot be, the test fails and keeps nothing, rather than keep pixels
+  /// that belong to other applications.
   private func keepScreenshot(_ name: String, of app: XCUIApplication) {
+    guard waitForForeground(app, activating: true) else {
+      XCTFail("uniterm was not frontmost, so no screenshot was taken: \(name)")
+      return
+    }
+
     let shot = mainWindow(in: app).screenshot()
     let attachment = XCTAttachment(screenshot: shot)
     attachment.name = name
@@ -283,7 +292,12 @@ final class CommandPaletteUITests: UnitermUITestCase {
     XCTAssertTrue(rows(in: app).firstMatch.appears(timeout: 5))
 
     for index in 0..<rows(in: app).count {
-      XCTAssertEqual(rows(in: app).element(boundBy: index).value as? String, "Terminal, enabled")
+      let value = rows(in: app).element(boundBy: index).value as? String
+
+      XCTAssertTrue(
+        value?.hasPrefix("Terminal tab, ") == true
+          || value?.hasPrefix("Terminal command, ") == true,
+        "a row of another type got through the chip: \(String(describing: value))")
     }
 
     keepScreenshot("3-chip", of: app)
@@ -336,7 +350,7 @@ final class CommandPaletteUITests: UnitermUITestCase {
 
     let entry = row("zzq-title", in: app)
     XCTAssertTrue(entry.appears(timeout: 10), "the background tab was not listed")
-    XCTAssertEqual(entry.value as? String, "Terminal, enabled")
+    XCTAssertEqual(entry.value as? String, "Terminal tab, enabled")
 
     app.typeKey(.return, modifierFlags: [])
 
@@ -366,7 +380,7 @@ final class CommandPaletteUITests: UnitermUITestCase {
 
     let entry = row("New Window", in: app)
     XCTAssertTrue(entry.appears(timeout: 10), "the title was not neutralized")
-    XCTAssertEqual(entry.value as? String, "Terminal, enabled")
+    XCTAssertEqual(entry.value as? String, "Terminal tab, enabled")
     XCTAssertTrue(
       row("New Window", kind: "Command", in: app).exists,
       "the command and the tab of the same name are not told apart")
@@ -430,5 +444,326 @@ final class CommandPaletteUITests: UnitermUITestCase {
     app.typeKey(.return, modifierFlags: [])
 
     XCTAssertTrue(waitUntilGone(tab(1, in: app)), "Close Other Tabs left a tab")
+  }
+
+  // MARK: Foreign commands
+
+  private let shell =
+    #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+  private let emptyTextViewer = #"{"type":"text-viewer","version":1,"payload":{}}"#
+  private let blankBrowser =
+    #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+  /// A text viewer that holds a small Markdown file, so its Reload can run.
+  private func loadedTextViewer() throws -> String {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-palette-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let file = folder.appendingPathComponent("notes.md")
+    try Data("# Notes\n\nA line.\n".utf8).write(to: file)
+
+    return
+      #"{"type":"text-viewer","version":1,"payload":{"startDirectory":"\#(folder.path)","path":"\#(file.path)"}}"#
+  }
+
+  /// A data viewer that holds a small CSV file, so its Find can run. It has no web content.
+  private func loadedDataViewer() throws -> String {
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-palette-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let file = folder.appendingPathComponent("sales.csv")
+    try Data("region,amount\neast,3\nwest,5\n".utf8).write(to: file)
+
+    return
+      #"{"type":"data-viewer","version":1,"payload":{"startDirectory":"\#(folder.path)","path":"\#(file.path)"}}"#
+  }
+
+  /// Plants a window of the given panes in one split. Pane IDs run from 1 in the order given, and
+  /// the split takes the next ID.
+  private func plantPanes(_ panes: [String], axis: String = "row", focused: Int = 1) throws {
+    let weight = String(format: "%.4f", 1.0 / Double(panes.count))
+
+    let children = panes.enumerated().map { index, applet in
+      #"{"weight":\#(weight),"node":{"kind":"pane","id":\#(index + 1),"applet":\#(applet)}}"#
+    }.joined(separator: ",")
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},\
+      "highWaterMark":\(panes.count + 1),"focusedPane":\(focused),
+      "tree":{"kind":"split","id":\(panes.count + 1),"axis":"\(axis)","children":[\(children)]}}]}
+      """)
+  }
+
+  private func pane(_ id: Int, in app: XCUIApplication) -> XCUIElement {
+    mainWindow(in: app).groups["pane-\(id)"]
+  }
+
+  /// Waits until the pane's frame says it is the palette's target, or says it is not.
+  private func waitForOutline(
+    _ id: Int, _ expected: Bool, in app: XCUIApplication, file: StaticString = #filePath,
+    line: UInt = #line
+  ) {
+    XCTAssertTrue(
+      waitFor(pane(id, in: app), timeout: 10) { $0.contains("palette target") == expected },
+      "pane \(id) \(expected ? "never showed" : "kept") the outline: "
+        + "\(String(describing: pane(id, in: app).value))", file: file, line: line)
+  }
+
+  private func isSelected(_ element: XCUIElement) -> Bool {
+    pollUntil(timeout: 5) { element.exists && element.isSelected }
+  }
+
+  /// Presses Down until the row is the selected one.
+  private func arrow(to row: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<12 {
+      if row.exists && row.isSelected { return }
+
+      app.typeKey(.downArrow, modifierFlags: [])
+    }
+
+    XCTAssertTrue(isSelected(row), "Down never reached \(row)")
+  }
+
+  /// Catches a walk that outlines nothing, outlines the wrong pane, or leaves the outline up after
+  /// the selection leaves the foreign row or the palette hides. With a terminal focused and a text
+  /// viewer and a browser beside it, the Reload rows are both foreign. The first choice is the
+  /// nearer one, Down moves to the other, and Escape clears the outline.
+  func testAForeignRowOutlinesItsPane() throws {
+    try plantPanes([shell, try loadedTextViewer(), blankBrowser])
+
+    let app = launchApp(settings: ["appearance": "light"])
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("reload")
+
+    let viewerReload = row("Reload", kind: "Text Viewer command", in: app)
+    let browserReload = row("Reload", kind: "Browser command", in: app)
+
+    XCTAssertTrue(viewerReload.appears(timeout: 5))
+    XCTAssertTrue(browserReload.appears(timeout: 5))
+    XCTAssertTrue(
+      (viewerReload.value as? String ?? "").contains("runs in Text Viewer 1 of 1"),
+      "the row does not name its pane: \(String(describing: viewerReload.value))")
+
+    arrow(to: viewerReload, in: app)
+    waitForOutline(2, true, in: app)
+    waitForOutline(3, false, in: app)
+    XCTAssertEqual(pane(1, in: app).value as? String, "focused")
+    keepScreenshot("1-floating-foreign-row-outlined", of: app)
+
+    app.typeKey(.downArrow, modifierFlags: [])
+    waitForOutline(3, true, in: app)
+    waitForOutline(2, false, in: app)
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(palette(in: app)))
+    waitForOutline(3, false, in: app)
+    XCTAssertEqual(pane(1, in: app).value as? String, "focused")
+  }
+
+  /// Catches an outline that the floating palette's results panel hides. The text viewer sits above
+  /// the terminal, so the panel opens over its top edge, and its outline still shows.
+  func testTheOutlineShowsOnAPaneUnderTheFloatingPalette() throws {
+    try plantPanes([try loadedTextViewer(), shell], axis: "column", focused: 2)
+
+    let app = launchApp(settings: ["appearance": "light"])
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("reload")
+
+    let viewerReload = row("Reload", kind: "Text Viewer command", in: app)
+
+    XCTAssertTrue(viewerReload.appears(timeout: 5))
+    arrow(to: viewerReload, in: app)
+    waitForOutline(1, true, in: app)
+
+    let covered = pane(1, in: app).frame.intersection(
+      app.descendants(matching: .any)["command-palette-results"].frame)
+
+    XCTAssertFalse(covered.isEmpty, "the results panel does not cover the outlined pane")
+    keepScreenshot("3-outlined-pane-partly-under-the-palette", of: app)
+  }
+
+  /// Catches a list that does not tell a foreign row, an own-type row, and a row with no pane
+  /// apart. The text viewer is focused, so its Reload is the own row. The browser's Reload is the
+  /// foreign row, and the image viewer's Reload Folder has no pane, so it says why. Both
+  /// appearances are kept for a person.
+  func testForeignOwnAndNoPaneRowsReadClearlyInLightAndDark() throws {
+    for appearance in ["light", "dark"] {
+      try plantPanes([try loadedTextViewer(), shell, blankBrowser])
+
+      let app = launchApp(settings: ["appearance": appearance])
+      _ = waitForTerminal(in: app)
+
+      showPalette(in: app)
+      app.typeText("reload")
+
+      let own = row("Reload", kind: "Text Viewer command", in: app)
+      let foreign = row("Reload", kind: "Browser command", in: app)
+
+      XCTAssertTrue(own.appears(timeout: 5))
+      XCTAssertTrue(foreign.appears(timeout: 5))
+
+      let dimmed = rows(in: app).matching(
+        NSPredicate(format: "value CONTAINS 'No ' AND value CONTAINS 'pane in this window'")
+      ).firstMatch
+
+      XCTAssertTrue(dimmed.appears(timeout: 5), "no row says why it cannot run")
+      XCTAssertTrue((dimmed.value as? String ?? "").hasSuffix(", disabled"))
+      keepScreenshot("4-rows-\(appearance)", of: app)
+
+      app.terminate()
+    }
+  }
+
+  /// The rows that can run, top to bottom.
+  private func enabledRows(in app: XCUIApplication) -> XCUIElementQuery {
+    rows(in: app).matching(NSPredicate(format: "value ENDSWITH ', enabled'"))
+  }
+
+  /// A point on the screen over the window, which stays put while the list moves under it.
+  private func point(over element: XCUIElement, in app: XCUIApplication) -> XCUICoordinate {
+    let window = mainWindow(in: app)
+
+    return window.coordinate(withNormalizedOffset: .zero).withOffset(
+      CGVector(
+        dx: element.frame.midX - window.frame.minX, dy: element.frame.midY - window.frame.minY))
+  }
+
+  /// Catches a click that runs a row the user never saw selected. The pointer rests over an enabled
+  /// row that is not the first, then typing sorts the list afresh under it. The row there is not the
+  /// selected one, so a click on it only selects it and runs nothing. The test never runs a row.
+  ///
+  /// This layout has no web view on purpose. In earlier runs with a browser or a loaded text viewer
+  /// in the window, the pointer's move events went to a `SPRoundedWindow` from
+  /// `SafariPlatformSupport.framework` at level 101, and the palette's list never saw them. It is
+  /// not yet known whether this happens only under test. M2 asks the user to check it by hand.
+  func testAClickRunsOnlyTheSelectedRow() throws {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("c")
+    XCTAssertTrue(pollUntil(timeout: 5) { enabledRows(in: app).count >= 3 })
+
+    let target = enabledRows(in: app).element(boundBy: 1)
+    let spot = CGPoint(x: target.frame.midX, y: target.frame.midY)
+    let resting = point(over: target, in: app)
+
+    resting.hover()
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { enabledRows(in: app).element(boundBy: 1).isSelected },
+      "the pointer did not select the row under it")
+
+    app.typeText("l")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { enabledRows(in: app).element(boundBy: 0).isSelected },
+      "typing did not select the first choice")
+
+    let under = rows(in: app).allElementsBoundByIndex.first { $0.frame.contains(spot) }
+
+    XCTAssertNotNil(under, "no row sits under the pointer")
+    XCTAssertFalse(under?.isSelected ?? true, "the row under the pointer is the selected one")
+
+    resting.click()
+
+    XCTAssertTrue(palette(in: app).exists, "the click ran a row that was never selected")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { under?.isSelected == true },
+      "the click did not select the row under the pointer")
+    XCTAssertTrue(palette(in: app).exists)
+  }
+
+  /// Catches a pointer that does not select a foreign row, or leaves its outline up when it moves
+  /// off. With a terminal focused beside a data viewer, the pointer over Focus Filter selects it and
+  /// outlines the viewer. The pointer over the first row selects that row and clears the outline.
+  ///
+  /// This layout has no web view on purpose. In earlier runs with a browser or a loaded text viewer
+  /// in the window, the pointer's move events went to a `SPRoundedWindow` from
+  /// `SafariPlatformSupport.framework` at level 101, and the palette's list never saw them. It is
+  /// not yet known whether this happens only under test. M2 asks the user to check it by hand.
+  func testHoveringAForeignRowSelectsAndOutlinesItAndMovingOffClearsIt() throws {
+    try plantPanes([shell, try loadedDataViewer()])
+
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    showPalette(in: app)
+    app.typeText("focus")
+
+    let filter = row("Focus Filter", kind: "Data Viewer command", in: app)
+    XCTAssertTrue(filter.appears(timeout: 5))
+    XCTAssertFalse(
+      filter.isSelected, "the foreign row is the first choice, so the test proves nothing")
+
+    filter.hover()
+
+    XCTAssertTrue(isSelected(filter), "the pointer did not select the row")
+    waitForOutline(2, true, in: app)
+
+    let first = enabledRows(in: app).element(boundBy: 0)
+    first.hover()
+
+    XCTAssertTrue(isSelected(first), "the pointer did not select the first row")
+    XCTAssertFalse(filter.isSelected)
+    waitForOutline(2, false, in: app)
+    XCTAssertTrue(palette(in: app).exists)
+  }
+
+  /// Catches Clear Screen that clears the wrong terminal, or none. With a browser focused and a
+  /// terminal on each side, Clear Screen from the palette clears the outlined one, the nearer.
+  func testClearScreenFromABrowserClearsTheOutlinedTerminal() throws {
+    try plantPanes([shell, shell, blankBrowser])
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    let terminals = window.textViews.matching(identifier: "terminal")
+
+    XCTAssertTrue(terminals.element(boundBy: 1).appears(timeout: 20))
+    XCTAssertTrue(waitFor(terminals.element(boundBy: 0), timeout: 40) { $0.contains("% ") })
+    XCTAssertTrue(waitFor(terminals.element(boundBy: 1), timeout: 40) { $0.contains("% ") })
+
+    // A synthesized key goes nowhere while the app is in the background. This test sees the
+    // prompts with its own waits, so it activates the app as `waitForTerminal` does.
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    pane(1, in: app).click()
+    app.typeText("echo far-marker\n")
+    XCTAssertTrue(
+      waitFor(terminals.element(boundBy: 0), timeout: 20) { $0.contains("\nfar-marker") })
+
+    pane(2, in: app).click()
+    app.typeText("echo near-marker\n")
+    XCTAssertTrue(
+      waitFor(terminals.element(boundBy: 1), timeout: 20) { $0.contains("\nnear-marker") })
+
+    pane(3, in: app).click()
+    showPalette(in: app)
+    app.typeText("clear screen")
+
+    let clear = row("Clear Screen", kind: "Terminal command", in: app)
+    XCTAssertTrue(clear.appears(timeout: 5))
+    XCTAssertTrue(isSelected(clear))
+    waitForOutline(2, true, in: app)
+    waitForOutline(1, false, in: app)
+
+    app.typeKey(.return, modifierFlags: [])
+
+    XCTAssertTrue(waitUntilGone(palette(in: app)))
+    XCTAssertTrue(
+      waitFor(terminals.element(boundBy: 1), timeout: 10) { !$0.contains("near-marker") },
+      "the outlined terminal was not cleared")
+    XCTAssertTrue(
+      terminals.element(boundBy: 0).value.map { "\($0)".contains("far-marker") } ?? false,
+      "the farther terminal was cleared")
   }
 }

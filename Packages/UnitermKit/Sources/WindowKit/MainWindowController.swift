@@ -77,6 +77,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   var isPaletteVisible: Bool { paletteTarget != nil }
 
+  /// The applet type of the pane the palette opened from, recorded as it opened. A command of this
+  /// type runs in that pane. It outlives the pane, so a closed origin keeps its own type's rows
+  /// from counting as foreign.
+  var paletteTargetTypeID: String?
+
+  /// The origin pane's name from the layout, such as "Browser 1 of 2", read while the pane lives.
+  /// The gone-pane message names the pane by it.
+  var paletteTargetName: String?
+
+  /// The pane that wears the walk's outline now, while a foreign command's row is selected.
+  var paletteOutlined: NodeID?
+
   /// True when keyboard focus was in the content of the target pane as the palette opened, and not
   /// in a field such as the find bar. A controller's commands list only then, since a find field
   /// or a sheet keeps what its user types. The palette moves focus out of the pane as it opens, so

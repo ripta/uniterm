@@ -120,6 +120,81 @@ final class ReplUITests: UnitermUITestCase {
     XCTAssertFalse((terminal.value as? String ?? "").contains("typedwhilesuspended"))
   }
 
+  /// Catches a Suspend item that sits apart from the REPL helper's Revoke item, or that does nothing
+  /// from the tab menu. With remote control on in the REPL's pane, the helper acts from it, so the
+  /// badge's menu and the tab's menu both name it. Each lists Suspend right after Revoke. Choosing
+  /// Suspend from the tab menu suspends the helper, and the badge then offers Resume beside Revoke.
+  /// Choosing that resumes it.
+  func testTheReplHelpersSuspendItemSitsBesideItsRevokeInTheBadgeAndTheTabMenu() throws {
+    let app = launchApp()
+    let (window, terminal) = openRepl(in: app)
+
+    enableRemoteControl(pane: 2, in: app)
+    terminal.click()
+    app.typeText("(+ 1 1)\n")
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 20) { self.hasLine("2", in: $0) }, "the REPL never answered")
+
+    let badge = window.buttons["pane-control-2"]
+
+    XCTAssertTrue(badge.appears(timeout: 20), "the REPL pane showed no control badge")
+    badge.click()
+
+    let suspend = app.menuItems["pane-control-suspend-0"]
+    let menu = app.menus.containing(.menuItem, identifier: "pane-control-suspend-0").firstMatch
+
+    XCTAssertTrue(suspend.appears(timeout: 10), "the badge's menu offered no Suspend")
+
+    let titles = menu.menuItems.allElementsBoundByIndex.map(\.title)
+    let revoke = try XCTUnwrap(
+      titles.firstIndex { $0.hasPrefix("Revoke ") && $0 != "Revoke All Controllers" })
+
+    XCTAssertTrue(
+      titles[revoke + 1].hasPrefix("Suspend "), "Suspend is not beside Revoke: \(titles)")
+    keepElementScreenshot(menu, named: "badge-menu-suspend-beside-revoke")
+    app.typeKey(.escape, modifierFlags: [])
+
+    let pane = window.groups["pane-2"]
+    let marker = pane.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'pane-marker-' OR identifier ENDSWITH '-marker-authority'")
+    ).firstMatch
+
+    XCTAssertTrue(
+      marker.appears(timeout: 10), "the REPL's tab shows no marker to open its menu from")
+    marker.rightClick()
+
+    let tabSuspend = app.menuItems.matching(
+      NSPredicate(format: "identifier BEGINSWITH 'tab-menu-suspend'")
+    ).firstMatch
+
+    XCTAssertTrue(tabSuspend.appears(timeout: 10), "the tab's menu offered no Suspend")
+
+    let tabMenu = app.menus.containing(.menuItem, identifier: tabSuspend.identifier).firstMatch
+    let tabTitles = tabMenu.menuItems.allElementsBoundByIndex.map(\.title)
+    let tabRevoke = try XCTUnwrap(tabTitles.firstIndex { $0.hasPrefix("Revoke ") })
+
+    XCTAssertTrue(
+      tabTitles[tabRevoke + 1].hasPrefix("Suspend "), "Suspend is not beside Revoke: \(tabTitles)")
+    keepElementScreenshot(tabMenu, named: "tab-menu-suspend-beside-revoke")
+
+    tabSuspend.click()
+
+    let message = window.staticTexts["repl-suspended-message"]
+
+    XCTAssertTrue(
+      message.appears(timeout: 20), "Suspend in the tab's menu did not suspend the REPL")
+
+    badge.click()
+
+    let resume = app.menuItems["pane-control-resume-0"]
+
+    XCTAssertTrue(resume.appears(timeout: 10), "the badge offered no Resume")
+    resume.click()
+
+    XCTAssertTrue(waitUntilGone(message, timeout: 20), "Resume in the badge did not resume it")
+  }
+
   /// Catches a REPL that does not evaluate what is typed, one whose host calls do not reach the
   /// app, and one whose results never reach the screen. A sum prints, a status post reaches the
   /// status bar, and a listing through the host API counts the one pane the REPL may control: its

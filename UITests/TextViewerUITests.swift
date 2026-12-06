@@ -1429,4 +1429,64 @@ final class TextViewerUITests: UnitermUITestCase {
   private func errorText(_ run: ScriptRun) -> String {
     (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
   }
+
+  /// Catches a pane-local Open chosen from another pane's type that opens nothing, opens a panel
+  /// for the wrong pane, or lands the file in the focused pane. With a data viewer focused and an
+  /// empty text viewer beside it, the text viewer's "Open in This Pane" opens the panel, and the
+  /// PDF lands in the text viewer.
+  func testPaletteOpenFromADataViewerOpensInTheTextViewer() throws {
+    let folder = try makeFolder()
+    let pdf = try writePDF("paper.pdf", pages: ["one", "two"], in: folder)
+    let csv = folder.appendingPathComponent("sales.csv")
+    try Data("region,amount\neast,3\nwest,5\n".utf8).write(to: csv)
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"data-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)","path":"\(csv.path)"}}}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"text-viewer","version":1,
+      "payload":{"startDirectory":"\(folder.path)"}}}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(window.tables["data-viewer-table"].appears(timeout: 20), "no table")
+    XCTAssertTrue(waitForForeground(app, activating: true))
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("open in this pane")
+
+    let rows = app.descendants(matching: .any).matching(identifier: "command-palette-row")
+    let own = rows.element(matching: NSPredicate(format: "value BEGINSWITH 'Data Viewer command'"))
+    let foreign = rows.element(
+      matching: NSPredicate(format: "value BEGINSWITH 'Text Viewer command'"))
+
+    XCTAssertTrue(own.appears(timeout: 5), "the data viewer's own Open was not listed")
+    XCTAssertTrue(foreign.appears(timeout: 5), "the text viewer's Open was not listed")
+    XCTAssertTrue(pollUntil(timeout: 5) { own.isSelected }, "the focused type's row is not first")
+
+    app.typeKey(.downArrow, modifierFlags: [])
+    XCTAssertTrue(pollUntil(timeout: 5) { foreign.isSelected })
+
+    let target = window.groups["pane-2"]
+    XCTAssertTrue(
+      waitFor(target, timeout: 10) { $0.contains("palette target") }, "the pane was not outlined")
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(palette))
+
+    let ask = answerOpenPanel(choosing: [pdf])
+    XCTAssertEqual(ask?.hangsFromWindow, true)
+
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "Page 1 of 2" },
+      "the PDF never landed in the text viewer")
+    XCTAssertTrue(window.tables["data-viewer-table"].exists, "the data viewer lost its file")
+    XCTAssertEqual(window.groups["pane-2"].value as? String, "focused")
+  }
 }

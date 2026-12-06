@@ -346,4 +346,55 @@ final class BrowserUITests: UnitermUITestCase {
 
     app.typeKey(.escape, modifierFlags: [])
   }
+
+  /// Catches a walked Open Location that moves focus after the run, so the page's web view takes
+  /// the keyboard from the address bar. With a terminal focused beside a loaded browser page, the
+  /// palette's Open Location focuses the browser first and then focuses the bar, so typed text
+  /// lands in the address field.
+  func testAWalkedOpenLocationLeavesTheKeyboardInTheAddressBar() throws {
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+    let page =
+      #"{"type":"browser","version":1,"payload":{"tabs":[{"url":"about:blank","title":"Notes"}],"selected":0}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1200,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(page)}}]}}]}
+      """)
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+    XCTAssertTrue(browser(in: window).appears(timeout: 15), "no browser pane restored")
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+    app.typeKey("k", modifierFlags: .command)
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("open location")
+
+    let row = app.descendants(matching: .any).matching(identifier: "command-palette-row")
+      .element(
+        matching: NSPredicate(
+          format: "label == 'Open Location' AND value BEGINSWITH 'Browser command'"))
+
+    XCTAssertTrue(row.appears(timeout: 5), "the browser's Open Location was not listed")
+    XCTAssertTrue(pollUntil(timeout: 5) { row.isSelected })
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(palette))
+    XCTAssertTrue(
+      waitFor(window.groups["pane-2"], timeout: 10) { $0 == "focused" },
+      "the browser was not focused"
+    )
+
+    app.typeText("zq-typed")
+
+    XCTAssertTrue(
+      waitFor(addressField(in: window), timeout: 10) { $0.contains("zq-typed") },
+      "the typed text did not reach the address bar: "
+        + "\(String(describing: addressField(in: window).value))")
+  }
 }

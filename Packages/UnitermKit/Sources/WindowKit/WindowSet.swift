@@ -569,6 +569,41 @@ public final class WindowSet {
     for controller in controllers { controller.resumeAllControllers() }
   }
 
+  /// A controller's identity across windows. A driver's owner number is unique only within its
+  /// window, so the window names it too.
+  private struct StoppedOwner: Hashable {
+    let window: UInt64
+    let owner: GroupOwner
+  }
+
+  private var lastStoppedOwners: Set<StoppedOwner> = []
+
+  /// How many times a change in what is stopped reached the other windows.
+  private(set) var stoppedSurfaceRefreshes = 0
+
+  /// A controller can hold groups and a grant in a window other than the one its process is shown
+  /// in. Those windows drop a stopped controller's key indicator and palette rows too. They do it
+  /// only when the set of stopped controllers changed, since every layout change calls here.
+  func refreshStoppedControllerSurfaces(except origin: MainWindowController?) {
+    var now: Set<StoppedOwner> = []
+
+    for controller in controllers {
+      for owner in controller.stoppedControllerOwners() {
+        now.insert(StoppedOwner(window: controller.scriptWindowID, owner: owner))
+      }
+    }
+
+    guard now != lastStoppedOwners else { return }
+
+    lastStoppedOwners = now
+    stoppedSurfaceRefreshes += 1
+
+    for controller in controllers where controller !== origin {
+      controller.refreshKeyIndicator()
+      controller.dropStaleControllerRows()
+    }
+  }
+
   /// Shows the slot in every window while uniterm has suspended any controller, and clears it when
   /// none is left.
   func refreshSuspendedSlot() {
@@ -724,7 +759,10 @@ public final class WindowSet {
     controller.onSessionEnded = { [weak self] windowID, pane, tab, pid, started in
       self?.onSessionEnded?(windowID, pane, tab, pid, started)
     }
-    controller.onSuspensionChange = { [weak self] in self?.refreshSuspendedSlot() }
+    controller.onSuspensionChange = { [weak self, weak controller] in
+      self?.refreshSuspendedSlot()
+      self?.refreshStoppedControllerSurfaces(except: controller)
+    }
     controller.visibleFrameProvider = visibleFrame
     controller.windowStates = windowStates
     controller.refreshMinimumSize()

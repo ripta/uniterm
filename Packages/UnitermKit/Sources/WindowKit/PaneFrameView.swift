@@ -30,6 +30,10 @@ struct PaneControlMark: Equatable {
     let owner: GroupOwner
     let name: String
     let reach: String
+
+    /// What the controller's process is doing, when uniterm started it. Its Suspend or Resume item
+    /// sits beside its revoke item.
+    var suspend: ControllerLine?
   }
 
   /// The controllers with authority over the pane, one per revoke item beside Revoke All
@@ -259,6 +263,49 @@ final class PaneMarkerCluster: NSView {
   }
 }
 
+/// The dashed outline over a pane that the palette's selected command will run in. It is visibly
+/// unlike the focus marker's solid blue border, takes no click, and is no accessibility element.
+@MainActor
+final class PaneTargetOutlineView: NSView {
+  static let lineWidth: CGFloat = 3
+
+  private let shape = CAShapeLayer()
+
+  override var isFlipped: Bool { true }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+
+    wantsLayer = true
+    shape.fillColor = nil
+    shape.lineWidth = Self.lineWidth
+    shape.lineDashPattern = [8, 5]
+    layer?.addSublayer(shape)
+
+    setAccessibilityElement(false)
+    apply(.latte)
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) is not supported")
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  func apply(_ palette: ThemePalette) {
+    shape.strokeColor = palette[.peach].cgColor
+  }
+
+  override func layout() {
+    super.layout()
+
+    shape.frame = bounds
+    shape.path = CGPath(
+      rect: bounds.insetBy(dx: Self.lineWidth / 2, dy: Self.lineWidth / 2), transform: nil)
+  }
+}
+
 /// Hosts one applet's view inside a pane. A gutter around the applet holds the focus marker.
 @MainActor
 final class PaneFrameView: NSView {
@@ -400,6 +447,20 @@ final class PaneFrameView: NSView {
     didSet { refresh() }
   }
 
+  /// True while the palette's selected command will run in this pane. The pane then wears a dashed
+  /// outline that differs from the focus marker, and its accessibility value says so.
+  var isPaletteTarget = false {
+    didSet {
+      guard isPaletteTarget != oldValue else { return }
+
+      targetOutline.isHidden = !isPaletteTarget
+      refresh()
+    }
+  }
+
+  /// The outline over the applet. It never takes a click.
+  let targetOutline = PaneTargetOutlineView()
+
   /// A lone pane has no neighbor to tell apart from, so it shows no marker.
   var showsFocusMarker = false {
     didSet { refresh() }
@@ -441,6 +502,10 @@ final class PaneFrameView: NSView {
     wantsLayer = true
     applet.view.frame = innerFrame
     addSubview(applet.view)
+
+    targetOutline.isHidden = true
+    targetOutline.frame = bounds
+    addSubview(targetOutline)
 
     controlBadge.isBordered = false
     controlBadge.bezelStyle = .regularSquare
@@ -568,6 +633,7 @@ final class PaneFrameView: NSView {
 
   override func resizeSubviews(withOldSize oldSize: NSSize) {
     applet.view.frame = innerFrame
+    targetOutline.frame = bounds
     layoutBadges()
     layoutExecStrip()
     layoutLoadFailureStrip()
@@ -969,6 +1035,25 @@ final class PaneFrameView: NSView {
     }
 
     let revocations = mark?.revocations ?? []
+    let suspendable = (mark?.controllerLines ?? []).filter { $0.target != nil }
+
+    func addSuspend(_ line: PaneControlMark.ControllerLine) {
+      guard let target = line.target,
+        let index = suspendable.firstIndex(where: { $0.target == target })
+      else { return }
+
+      let resuming = line.state == .suspended || line.canResume
+      let item = NSMenuItem(
+        title: "\(resuming ? "Resume" : "Suspend") \(line.name)",
+        action: #selector(runControlAction(_:)), keyEquivalent: "")
+
+      item.setAccessibilityIdentifier("pane-control-\(resuming ? "resume" : "suspend")-\(index)")
+      item.target = self
+      item.representedObject = resuming ? PaneControlAction.resume(target) : .suspend(target)
+      menu.addItem(item)
+    }
+
+    var placed = Set<SuspendTarget>()
 
     for (index, revocation) in revocations.enumerated() {
       let item = NSMenuItem(
@@ -980,24 +1065,14 @@ final class PaneFrameView: NSView {
       item.target = self
       item.representedObject = PaneControlAction.revokeOne(revocation.owner)
       menu.addItem(item)
+
+      if let line = revocation.suspend, let target = line.target, placed.insert(target).inserted {
+        addSuspend(line)
+      }
     }
 
-    let suspendable = (mark?.controllerLines ?? []).filter { $0.target != nil }
-
-    if !suspendable.isEmpty { menu.addItem(.separator()) }
-
-    for (index, line) in suspendable.enumerated() {
-      guard let target = line.target else { continue }
-
-      let resuming = line.state == .suspended || line.canResume
-      let item = NSMenuItem(
-        title: "\(resuming ? "Resume" : "Suspend") \(line.name)",
-        action: #selector(runControlAction(_:)), keyEquivalent: "")
-
-      item.setAccessibilityIdentifier("pane-control-\(resuming ? "resume" : "suspend")-\(index)")
-      item.target = self
-      item.representedObject = resuming ? PaneControlAction.resume(target) : .suspend(target)
-      menu.addItem(item)
+    for line in suspendable where line.target.map({ !placed.contains($0) }) == true {
+      addSuspend(line)
     }
 
     let adoptions = mark?.adoptions ?? []
@@ -1032,6 +1107,7 @@ final class PaneFrameView: NSView {
   func apply(_ palette: ThemePalette) {
     self.palette = palette
     applet.apply(palette)
+    targetOutline.apply(palette)
     refresh()
     refreshBadge()
     refreshAskingBadge()
@@ -1042,7 +1118,8 @@ final class PaneFrameView: NSView {
   }
 
   private func refresh() {
-    setAccessibilityValue(isFocused ? "focused" : "unfocused")
+    setAccessibilityValue(
+      (isFocused ? "focused" : "unfocused") + (isPaletteTarget ? ", palette target" : ""))
     needsDisplay = true
   }
 

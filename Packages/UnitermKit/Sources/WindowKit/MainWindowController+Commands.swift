@@ -120,6 +120,14 @@ extension MainWindowController {
     paneArea.focus(zoom.pane)
   }
 
+  /// A sheet takes the keyboard and blocks the window, so the palette hides rather than leave its
+  /// outline on a pane under it. The sheet keeps the keyboard.
+  public func windowWillBeginSheet(_ notification: Notification) {
+    guard isPaletteVisible else { return }
+
+    hideCommandPalette(restoringFocus: false)
+  }
+
   public func windowDidEndSheet(_ notification: Notification) {
     restoreZoomKeyboardFocus()
   }

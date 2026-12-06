@@ -1748,8 +1748,17 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   the shard. uniterm does not define it, so it is a system window shown in the app's process when the launcher's
   field takes focus. Its owner is not identified: it is not in the text input or Spotlight frameworks a probe could
   load, and a web search found nothing.
+- Seen again: 2026-12-05, in a local run of `CommandPaletteUITests` for the palette walk, not a flake. The recorder's
+  kept log names the owner: class `SPRoundedWindow`, bundle `SafariPlatformSupport.framework`, level 101, frame
+  312 by 237. It turned key in every test with a web view in the layout, such as a browser pane or a loaded text
+  viewer. In two hover tests with a browser pane, the pointer's `mouseMoved` events carried that window as
+  `event_window` while the main window stayed key, so the palette's list never saw them. The same hover tests passed
+  on layouts with no web content. It is not known whether this is test-only. A real user with a browser pane open may
+  meet it too. The palette walk's M2 hand check asks the user to confirm that the pointer still selects rows with a
+  browser pane open.
 - Status: unresolved. "Record the bundle of each window that takes the keyboard" logs the bundle, level, and frame of
-  each window that turns key. The next sighting names the framework that owns `SPRoundedWindow`.
+  each window that turns key. The bundle is now known to be `SafariPlatformSupport.framework`. What shows it and when is
+  not yet known.
 
 ### `PaneTreeUITests.testVerticalFocusKeysReachUnitermFromAFocusedTerminal`
 

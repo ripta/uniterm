@@ -114,6 +114,58 @@ final class SuspensionWindowTests: XCTestCase {
     controller.execAttachments[pane]?.channel?.suspension
   }
 
+  /// Catches a cross-window refresh that runs on every layout change. Each window's refresh calls
+  /// the window set, so only a change in which controllers are stopped may reach the other windows.
+  /// A refresh with no stop change leaves the count alone. A stop and a continue each add one.
+  func testOtherWindowsRefreshOnlyWhenWhatIsStoppedChanges() async throws {
+    let fixture = try makeFixture()
+    let first = try fixture.openWindow()
+    let pane = try await startDriver(fixture, in: first)
+
+    _ = try fixture.openWindow()
+
+    let before = fixture.windows.stoppedSurfaceRefreshes
+
+    first.refreshControlMarks()
+    first.refreshControlMarks()
+
+    XCTAssertEqual(fixture.windows.stoppedSurfaceRefreshes, before, "a plain refresh fanned out")
+
+    first.suspend(.driver(pane))
+
+    await waitUntil("the driver reads as stopped") { suspension(first, pane)?.isSuspended == true }
+
+    XCTAssertEqual(fixture.windows.stoppedSurfaceRefreshes, before + 1)
+
+    first.refreshControlMarks()
+
+    XCTAssertEqual(fixture.windows.stoppedSurfaceRefreshes, before + 1)
+
+    first.resume(.driver(pane))
+
+    await waitUntil("the driver runs again") { suspension(first, pane)?.isSuspended == false }
+
+    XCTAssertEqual(fixture.windows.stoppedSurfaceRefreshes, before + 2)
+  }
+
+  /// Catches a suspension line that names a revoke or leaving the page as what stops page code. A
+  /// revoke spares tabs that hold unsent input or a post-result page, and injected code runs again in
+  /// each new page, so only closing the tab stops it. The note, the line for a suspended controller,
+  /// and the slot's text all say so.
+  func testEveryPlaceASuspensionShowsNamesClosingTheTabAsWhatStopsPageCode() {
+    let lines = [
+      SuspensionWording.pageCodeNote, SuspensionWording.suspended("The REPL"),
+      SuspensionWording.suspended("perl (driver 1, PID 9)"),
+    ]
+
+    for line in lines {
+      XCTAssertTrue(line.contains("Page code it loaded keeps running."), line)
+      XCTAssertTrue(line.contains("Closing the tab stops it."), line)
+      XCTAssertFalse(line.lowercased().contains("revok"), line)
+      XCTAssertFalse(line.lowercased().contains("leaving"), line)
+    }
+  }
+
   /// Catches a suspension that shows nowhere, or a strip that offers no way back. The palette's
   /// Suspend stops the focused pane's driver. Its strip then says so, says page code keeps
   /// running, and offers Resume. The badge lists the driver with Resume, and says it too.

@@ -21,9 +21,8 @@
 
 ## ADR Deviations
 
-- ADR-14 P15, no carve-out: a controller's tab opens carry no bound on how often they act. The tabs live only in panes
-  the controller opened, and revoking it stops further opens. The user accepted the remaining risk of a runaway loop on
-  2026-11-21, and deferred a rate bound, per "Defer a rate bound on a controller's opens".
+None. UTERM-075's Opening budget bounds how often a controller opens tabs, so ADR-14 P15 holds. Amended 2026-12-05;
+see Decision Log.
 
 ## Summary
 
@@ -78,15 +77,9 @@ Rationale: authority decides who may act, not how many times. This rests on ADR-
 
 ### Defer a rate bound on a controller's opens
 
-Decision: no bound on how many tabs a controller may open in a period of time. A cap on the total count is the wrong
-bound, since the user's New Tab has none. A rate bound on one controller's opens would leave the user's own tabs
-unbounded, and it is deferred, not rejected. Amended 2026-11-21; see Decision Log.
-
-**Revisit:** when a controller is seen opening tabs in a loop, or when the browser gains unloading of background tabs;
-file a follow-up proposal for a per-controller rate on opens.
-**Pending override:** close this deferral. UTERM-075 M2 built the per-controller rate on opens that the revisit hook
-asks for: its opening kind bounds how often a controller opens tabs, keyed by source, with a named refusal. Remove the
-hook, and mark the ADR-14 P15 deviation closed. Recommended by UTERM-075 M2's implementer (autonomous).
+Decision: no cap on how many tabs a controller may open in total, since the user's New Tab has none. How often a
+controller opens tabs is bounded by UTERM-075's Opening budget, keyed by source, with a named `rate-limited` refusal.
+That budget leaves the user's own tabs unbounded. Amended 2026-11-21 and 2026-12-05; see Decision Log.
 
 ## Design Decisions (Open)
 
@@ -103,8 +96,8 @@ None.
   and take no effect. Page content runs out of process, per UTERM-005 "Web content failure", so a page's crash or memory
   growth ends its own content process, not the app. After a revoke the tabs remain, and closing the pane removes them.
   Accepted: the safety is authority and this recovery path, per ADR-15. A pane-wide cap would apply to the user's New
-  Tab too. A rate bound on one controller's opens would not, and it is deferred, per "Defer a rate bound on a
-  controller's opens". This is a deviation from ADR-14 P15. Amended 2026-11-21; see Decision Log.
+  Tab too. A rate bound on one controller's opens would not, and UTERM-075's Opening budget is that bound. Amended
+  2026-11-21 and 2026-12-05; see Decision Log.
 - **ADR-15 is still proposed** — likelihood: low, impact: low. The rationale cites its text, which may change before it
   is accepted. Accepted: the decision also rests on the user's ruling of 2026-11-21, so only the rationale's wording is
   exposed.
@@ -167,6 +160,10 @@ is needed.
   user answers. The question for the user: remove the hook and mark the deviation closed, or keep them. UTERM-075 M2
   names this closing, and records the open question. A **Pending override:** line under the decision recommends closing
   it. (autonomous, override pending)
+- 2026-12-05: The user accepted the Pending override on "Defer a rate bound on a controller's opens", and its line is
+  removed. Before, the decision deferred a rate bound on a controller's opens, with a revisit hook, and the proposal
+  deviated from ADR-14 P15. UTERM-075 M2's Opening budget now bounds how often a controller opens tabs. The decision
+  now says so, the revisit hook is removed, and the ADR-14 P15 deviation is closed.
 
 ## References
 

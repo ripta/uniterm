@@ -166,5 +166,6 @@ extension MainWindowController {
     guard paneArea.adopt(group.id, by: owner) else { return }
 
     refreshControlMarks()
+    updateCommandPaletteInPlace()
   }
 }

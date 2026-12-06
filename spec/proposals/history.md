@@ -75,3 +75,6 @@
 | UTERM-066 M2-M3 | UTERM-066 M1, UTERM-067 M2, UTERM-028 M1, UTERM-055 M1, UTERM-065 M2 | Split from M1: M2 remembers the command, capture, and read-scope powers those rows build, and stores driver approvals in UTERM-067 M2's one store. M3's verified scripts keep remembered approvals, so M3 follows M2 |
 | UTERM-075 M1-M2 | None | Placed ahead of UTERM-039, UTERM-062, UTERM-018 M3-M5, and UTERM-049, whose tab opens it bounds and amends in place. Before UTERM-076, which keys its icon bucket on this source key |
 | UTERM-076 M1-M2 | UTERM-024 M2, UTERM-032, UTERM-075 M1 | Needs UTERM-024 M2's read, events, and keys, UTERM-032's rule on where a kind may appear, and UTERM-075 M1's source key |
+| UTERM-043 M2 | UTERM-019 M6, UTERM-024, UTERM-028, UTERM-041, UTERM-042 | Split from M1: each check runs when the feature it names has landed. UTERM-019 M3 precedes M6 in its rows |
+| UTERM-061 M1 | None | Reuses the shared nearest-pane metric and tie rule that UTERM-018 M1 builds |
+| UTERM-061 M2 | UTERM-061 M1 | Split from M1-M2: M1 landed. M2 is the user's own check in the running app, including hover-select with a browser pane open |

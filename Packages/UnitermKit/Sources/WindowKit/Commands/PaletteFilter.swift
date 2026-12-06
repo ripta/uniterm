@@ -17,7 +17,7 @@ struct PaletteAppletType: Hashable, Sendable {
 /// What the palette's chip narrows the list to. The field holds at most one, and choosing another
 /// replaces it.
 enum PaletteFilter: Hashable, Sendable {
-  /// The tabs of one applet type. Its commands stay out, so the list holds only its tabs.
+  /// The tabs and the commands of one applet type.
   case applet(PaletteAppletType)
 
   case tabs
@@ -58,7 +58,7 @@ enum PaletteFilter: Hashable, Sendable {
   /// What the empty field says while the chip is in it.
   var placeholder: String {
     switch self {
-    case .applet(let type): "Search \(type.name) tabs"
+    case .applet(let type): "Search \(type.name)"
     case .tabs: "Search tabs"
     case .commands: "Search commands"
     }
@@ -66,7 +66,8 @@ enum PaletteFilter: Hashable, Sendable {
 
   func admits(_ entry: PaletteEntry) -> Bool {
     switch self {
-    case .applet(let type): entry.kind == .tab && entry.appletTypeID == type.typeID
+    case .applet(let type):
+      (entry.kind == .tab || entry.kind == .command) && entry.appletTypeID == type.typeID
     case .tabs: entry.kind == .tab
     case .commands: entry.kind == .command || entry.kind == .controller
     }
@@ -76,7 +77,8 @@ enum PaletteFilter: Hashable, Sendable {
   func emptyNotice(queryIsEmpty: Bool) -> String {
     switch self {
     case .applet(let type):
-      queryIsEmpty ? "No \(type.name) tabs in this window" : "No \(type.name) tabs match"
+      queryIsEmpty
+        ? "Nothing from \(type.name) in this window" : "Nothing from \(type.name) matches"
     case .tabs: "No tabs match"
     case .commands: "No commands match"
     }
