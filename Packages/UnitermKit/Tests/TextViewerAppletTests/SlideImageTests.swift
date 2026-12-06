@@ -351,21 +351,27 @@ final class SlideImageTests: XCTestCase {
 
     rig.resize(to: NSSize(width: 640, height: 360))
 
+    // The refit follows the page's resize event and a timer, in another process. Nothing signals
+    // it to the host, so the page is asked until it reports the smaller type.
     var narrow = wide
+    let deadline = ContinuousClock.now + .seconds(10)
 
-    for _ in 0..<500 where narrow.size >= wide.size {
-      await Task.yield()
+    while narrow.size >= wide.size, ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(20))
 
       narrow = try await needFit(rig)
     }
 
-    XCTAssertLessThan(narrow.size, wide.size, "the smaller pane never refit the slide")
+    guard narrow.size < wide.size else {
+      return XCTFail("the smaller pane never refit the slide: \(narrow)")
+    }
 
     reads.open()
 
     let images = await settled(rig)
 
-    XCTAssertEqual(images.count, 2)
+    guard images.count == 2 else { return XCTFail("the page gave \(images.count) images") }
+
     XCTAssertFalse(images[0].hasSource)
     XCTAssertFalse(images[1].hasSource)
     XCTAssertLessThan(
