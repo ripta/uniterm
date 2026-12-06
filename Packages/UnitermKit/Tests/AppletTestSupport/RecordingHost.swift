@@ -88,12 +88,16 @@ public final class RecordingHost: AppletHost {
 
   /// The permissions asked for, and the answer each gets.
   public var permissions: [AppletPermissionRequest] = []
+
+  /// The lifetime each permission question carried, in the same order.
+  public var permissionLifetimes: [LinkLifetime?] = []
   public var permissionAnswer = AppletPermissionAnswer.deny
 
-  public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
-    -> AppletPermissionAnswer
-  {
+  public func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer {
     permissions.append(request)
+    permissionLifetimes.append(lifetime)
 
     return permissionAnswer
   }

@@ -1,6 +1,8 @@
 # The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone
 
-**Status:** open
+**Status:** fixed 2026-12-05
+**Fixed:** 2026-12-05
+**Estimate:** medium; one non-trivial decision, whether the controlled-session permission question joins the fix. The lifetime on `confirm` now exists, so the plain close-tab and clipboard questions take it directly.
 **Observed:** 2026-12-05, traced in code during a bug sweep, then reproduced on screen for the close-tab question
 
 ## Observed
@@ -46,3 +48,7 @@ question.
 A shell exit is a real path while a sheet is up. `.exited` calls `end(tab)` in `TerminalApplet.swift` near line 1015.
 That path needs no input from the user, so the sheet does not block it. When the tab is the pane's last, `end` closes
 the whole pane instead. That case was not tried.
+
+## Fix
+
+Each terminal tab now owns a lifetime that ends when the tab is removed or the pane closes. The clipboard question and the controlled-session permission question carry it, so they end with their tab. The close-tabs question carries its own lifetime, which ends when none of the tabs it names is left. It then answers nothing to close. `askPermission` takes an optional lifetime, as `confirm` does, and the window withdraws the waiting row with no denial recorded.

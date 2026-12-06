@@ -111,9 +111,11 @@ public protocol AppletHost: AnyObject {
     async -> Bool
 
   /// Asks the user for a permission. Nothing happens until the user answers. A host that cannot
-  /// ask answers deny.
-  func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
-    -> AppletPermissionAnswer
+  /// ask answers deny. The question ends as a deny when the lifetime does. Every question that
+  /// shares a scope must share a lifetime, since the host ends them together.
+  func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer
 
   /// Makes a move that takes something from the user for a program, under the budget of its kind.
   /// The host checks the source's budget, runs `move`, and spends a turn only when `move` returns
@@ -193,9 +195,16 @@ extension AppletHost {
   public func applet(_ applet: any Applet, menuForTab tab: AppletTabID) -> NSMenu? { nil }
 
   /// A host that has no way to ask denies, so a permission is never granted by omission.
+  public func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest, lifetime: LinkLifetime?
+  ) async -> AppletPermissionAnswer { .deny }
+
+  /// Asks a permission that nothing can end but the user's answer.
   public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
     -> AppletPermissionAnswer
-  { .deny }
+  {
+    await self.applet(applet, askPermission: request, lifetime: nil)
+  }
 }
 
 /// What built an applet that is about to start.

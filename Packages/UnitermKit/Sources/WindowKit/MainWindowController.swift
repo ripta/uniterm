@@ -1869,9 +1869,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     return await endingConfirmer(question, window, lifetime)
   }
 
-  public func applet(_ applet: any Applet, askPermission request: AppletPermissionRequest) async
-    -> AppletPermissionAnswer
-  {
+  public func applet(
+    _ applet: any Applet, askPermission request: AppletPermissionRequest,
+    lifetime: LinkLifetime? = nil
+  ) async -> AppletPermissionAnswer {
+    if lifetime?.hasEnded == true { return .deny }
+
     let name = request.subject ?? applet.title
 
     var named = request
@@ -1886,6 +1889,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     let key = PermissionRequests.Key(
       requester: requester, power: named.scope ?? "question \(lastPermissionScope)")
+
+    let handler = lifetime?.onEnd { [permissionRequests] in permissionRequests.end(key: key) }
+
+    defer { lifetime?.removeHandler(handler) }
 
     return await withCheckedContinuation { continuation in
       let outcome = permissionRequests.ask(
