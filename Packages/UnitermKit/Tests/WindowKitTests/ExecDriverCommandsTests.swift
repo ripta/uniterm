@@ -1036,6 +1036,91 @@ final class ExecDriverCommandsTests: XCTestCase {
       "Presenter, declared file (PID 1)")
   }
 
+  /// Catches a suspended driver that still lists, takes keys, or lets its group owner's keys stand
+  /// in for it. While the driver's process is stopped, its rows leave the palette and its choice
+  /// stands for nothing, its key `j` reaches the pane, its indicator goes, and the group owner's
+  /// own key `k` stays off, since the driver still holds the grant. The group owner's rows keep
+  /// listing. The badge still offers Revoke and Resume. When the driver runs again, all of it is
+  /// back.
+  func testASuspendedDriversRowsAndKeysStepAsideAndTheGroupOwnerDoesNotTakeThemOver() async throws {
+    let shared = try await makeShared(covers: true, declaration: Self.sharedDeclaration)
+
+    await waitUntil("the declaration reaches the panel") { !shared.permissions.rows.isEmpty }
+
+    shared.permissions.decide(
+      try XCTUnwrap(shared.permissions.rows.first?.id), .allowForSession)
+
+    await waitUntil("the driver hears yes") { history(shared.controller).contains("got reply") }
+
+    let channel = try XCTUnwrap(shared.attachment.channel)
+    let driver = try XCTUnwrap(shared.attachment.owner)
+    let pid = try XCTUnwrap(channel.pid)
+
+    defer { killpg(pid, SIGCONT) }
+
+    shared.controller.paneArea.focus(shared.member)
+    XCTAssertEqual(shared.controller.window?.makeFirstResponder(shared.body.content), true)
+
+    XCTAssertEqual(
+      shared.controller.controllerKeyTarget(for: try keyEvent("j", in: shared.controller))?.owner,
+      driver)
+
+    openPalette(shared.controller, on: shared.member, focus: shared.body.content)
+
+    XCTAssertEqual(rows(shared.controller).map(\.title), ["Rerun", "Step", "Next Slide", "Kay"])
+    XCTAssertTrue(shared.controller.commandStands(owner: driver, name: "step", in: shared.member))
+
+    let stale = try XCTUnwrap(rows(shared.controller).first { $0.title == "Step" })
+
+    channel.suspend()
+
+    await waitUntil("the driver reads as stopped") { channel.suspension.isSuspended }
+
+    XCTAssertEqual(
+      rows(shared.controller).map(\.title), ["Next Slide", "Kay"],
+      "the suspended driver's rows stayed in the open palette")
+    XCTAssertFalse(shared.controller.commandStands(owner: driver, name: "step", in: shared.member))
+
+    shared.controller.contentController.commandPalette.onChoose?(stale)
+
+    XCTAssertEqual(history(shared.controller).filter { $0.hasPrefix("got invocation") }, [])
+
+    shared.controller.hideCommandPalette(restoringFocus: false)
+    shared.controller.paneArea.focus(shared.member)
+    XCTAssertEqual(shared.controller.window?.makeFirstResponder(shared.body.content), true)
+
+    XCTAssertNil(
+      shared.controller.controllerKeyTarget(for: try keyEvent("j", in: shared.controller)),
+      "a suspended driver took a key")
+    XCTAssertNil(
+      shared.controller.controllerKeyTarget(for: try keyEvent("k", in: shared.controller)),
+      "the group owner's key took the suspended driver's place")
+    XCTAssertEqual(shared.controller.keyOwner(of: shared.member), driver)
+    XCTAssertNil(shared.controller.controlMark(for: shared.member).keys)
+
+    let view = try XCTUnwrap(shared.controller.paneArea.paneView(for: shared.member))
+
+    view.controlMark = shared.controller.controlMark(for: shared.member)
+
+    let menu = view.controlMenu().items.map(\.title)
+    let name = driverName(shared.attachment)
+
+    XCTAssertEqual(
+      menu.filter { $0.hasSuffix(name) && !$0.hasPrefix("Controller:") },
+      ["Revoke \(name)", "Resume \(name)"],
+      "Revoke and Resume left the suspended driver's badge: \(menu)")
+
+    channel.resume()
+
+    await waitUntil("the driver runs again") { !channel.suspension.isSuspended }
+
+    XCTAssertEqual(
+      shared.controller.controllerKeyTarget(for: try keyEvent("j", in: shared.controller))?.owner,
+      driver)
+    XCTAssertTrue(shared.controller.commandStands(owner: driver, name: "step", in: shared.member))
+    XCTAssertEqual(shared.controller.controlMark(for: shared.member).keys?.controller, name)
+  }
+
   /// Catches an indicator that advertises a key that is not live in the pane. The indicator lists
   /// the connection's commands until the driver holds the grant. While it does, the list is the
   /// driver's alone, and the connection's commands and its `k` are in none of it. When the

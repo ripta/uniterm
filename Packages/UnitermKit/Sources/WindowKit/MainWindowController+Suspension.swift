@@ -116,24 +116,46 @@ extension MainWindowController {
     if suspension(of: .driver(pane)) != nil { targets.append(.driver(pane)) }
 
     for owner in controllers(of: pane).sorted() {
-      switch owner.kind {
-      case .connection:
-        if case .spawned? = controllerAuthority?.controllerProcessState(owner.id) {
-          targets.append(.connection(owner.id))
-        }
-
-      case .driver:
-        if let attachment = execAttachments.values.first(where: { $0.owner == owner }),
-          let driverPane = attachment.pane, suspension(of: .driver(driverPane)) != nil
-        {
-          targets.append(.driver(driverPane))
-        }
-      }
+      if let target = suspendTarget(of: owner) { targets.append(target) }
     }
 
     var seen = Set<SuspendTarget>()
 
     return targets.filter { seen.insert($0).inserted }
+  }
+
+  /// The process uniterm started for this owner, or nil when it started none. A connection is a
+  /// REPL helper only when uniterm spawned it. A driver is reached through the pane it runs in.
+  func suspendTarget(of owner: GroupOwner) -> SuspendTarget? {
+    switch owner.kind {
+    case .connection:
+      guard case .spawned? = controllerAuthority?.controllerProcessState(owner.id) else {
+        return nil
+      }
+
+      return .connection(owner.id)
+
+    case .driver:
+      guard let attachment = execAttachments.values.first(where: { $0.owner == owner }),
+        let pane = attachment.pane, suspension(of: .driver(pane)) != nil
+      else { return nil }
+
+      return .driver(pane)
+    }
+  }
+
+  /// True while the controller still offers the action a menu item or palette row names. A
+  /// controller that was stopped or continued since the item was built offers the other one.
+  func offersSuspension(of target: SuspendTarget, resuming: Bool) -> Bool {
+    guard let state = suspension(of: target) else { return false }
+
+    return resuming ? (state.isSuspended || state.canResume) : !state.isSuspended
+  }
+
+  func postSuspensionChanged() {
+    statusCenter.post(
+      level: .warning,
+      text: "That controller is not in the state its item named. Nothing was changed.")
   }
 
   func canSuspendControllers(of pane: NodeID?) -> Bool {

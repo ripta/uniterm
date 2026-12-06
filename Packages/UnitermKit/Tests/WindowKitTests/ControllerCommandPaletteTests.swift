@@ -15,6 +15,9 @@ import XCTest
 private final class CommandAuthority: ControllerAuthority {
   var commands: [UInt64: [DeclaredCommand]] = [:]
   var acting: Set<UInt64> = []
+
+  /// The connections whose process reads as stopped.
+  var stopped: Set<UInt64> = []
   private(set) var recorded: [(connection: UInt64, command: String, pane: String, window: String)] =
     []
   private(set) var inputs: [CommandInput] = []
@@ -28,6 +31,10 @@ private final class CommandAuthority: ControllerAuthority {
   }
 
   func controllerName(_ id: UInt64) -> String? { "Presenter, declared file (PID \(id))" }
+
+  func controllerProcessState(_ id: UInt64) -> ControllerProcessState {
+    .other(stopped: stopped.contains(id))
+  }
 
   func controllerCommands(of connection: UInt64) -> [DeclaredCommand] { commands[connection] ?? [] }
 
@@ -297,6 +304,38 @@ final class ControllerCommandPaletteTests: XCTestCase {
     XCTAssertEqual(rig.authority.recorded.count, 0)
     XCTAssertTrue(
       rig.window.statusCenter.history.last?.text.contains("controller that has ended") == true)
+  }
+
+  /// Catches a stopped controller whose rows stay in the palette, or a stale row that sends. While
+  /// the process is stopped its rows leave an open palette on the same turn, a choice captured
+  /// before the stop records nothing, and a palette opened meanwhile lists none. When the process
+  /// runs again, the rows list again.
+  func testAStoppedControllersRowsLeaveThePaletteAndReturnWhenItRuns() async throws {
+    let rig = try await makeRig()
+
+    openPalette(rig, on: rig.member, focus: rig.content)
+
+    let stale = try XCTUnwrap(rig.rows.first)
+
+    rig.authority.stopped = [1]
+    rig.window.refreshControlMarks()
+
+    XCTAssertEqual(rig.rows, [], "a stopped controller's rows stayed")
+
+    rig.palette.onChoose?(stale)
+
+    XCTAssertEqual(rig.authority.recorded.count, 0, "a stopped controller was handed a command")
+
+    rig.window.hideCommandPalette(restoringFocus: false)
+    openPalette(rig, on: rig.member, focus: rig.content)
+
+    XCTAssertEqual(rig.rows, [])
+
+    rig.authority.stopped = []
+    rig.window.hideCommandPalette(restoringFocus: false)
+    openPalette(rig, on: rig.member, focus: rig.content)
+
+    XCTAssertEqual(rig.rows.map(\.title), ["Next Slide", "Previous Slide"])
   }
 
   /// Catches a row that stays when only some of the controller's commands go, and a row that

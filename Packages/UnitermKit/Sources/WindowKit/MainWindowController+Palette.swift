@@ -197,6 +197,17 @@ extension MainWindowController {
         detail: revocation.reach, isEnabled: true)
 
       candidates.append(PaletteCandidate(entry: entry, recencyRank: nil, order: candidates.count))
+
+      if let line = revocation.suspend, let suspendTarget = line.target {
+        let resuming = line.state == .suspended || line.canResume
+        let entry = PaletteEntry(
+          id: .suspension(pane: target, target: suspendTarget, resuming: resuming),
+          kind: .command, title: "\(resuming ? "Resume" : "Suspend") \(revocation.name)",
+          symbolName: PaletteEntry.commandSymbol, detail: nil, isEnabled: true)
+
+        candidates.append(
+          PaletteCandidate(entry: entry, recencyRank: nil, order: candidates.count))
+      }
     }
 
     candidates.append(contentsOf: goToCandidates(target: target, startingAt: candidates.count))
@@ -355,6 +366,16 @@ extension MainWindowController {
 
       hideCommandPalette(restoringFocus: true)
       revokeController(owner: owner, of: pane)
+
+    case .suspension(_, let suspendTarget, let resuming):
+      guard offersSuspension(of: suspendTarget, resuming: resuming) else {
+        updateCommandPaletteInPlace()
+        return postSuspensionChanged()
+      }
+
+      hideCommandPalette(restoringFocus: true)
+
+      if resuming { resume(suspendTarget) } else { suspend(suspendTarget) }
 
     case .goTo(let link):
       guard goToStands(link) else {

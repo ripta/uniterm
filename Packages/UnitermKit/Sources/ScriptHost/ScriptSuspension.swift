@@ -9,6 +9,15 @@ public enum ControllerProcessState: Equatable, Sendable {
   /// A program started elsewhere, such as a `uniterm run` in a shell. uniterm only shows when it
   /// is stopped. The shell's own job control resumes it.
   case other(stopped: Bool)
+
+  /// True while the process is stopped, whoever stopped it. This is the one check the palette, the
+  /// keys, and the menu bar ask, so a controller's surfaces never disagree about it.
+  public var isStopped: Bool {
+    switch self {
+    case .spawned(let state): return state.isSuspended
+    case .other(let stopped): return stopped
+    }
+  }
 }
 
 extension ScriptHost {

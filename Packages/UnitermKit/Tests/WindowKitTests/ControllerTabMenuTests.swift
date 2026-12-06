@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import PaneModel
+import ProcessInspection
 import ScriptHost
 import ScriptWire
 import XCTest
@@ -20,6 +21,28 @@ private final class MenuAuthority: ControllerAuthority {
   var acting: [Place: Set<UInt64>] = [:]
   var roots: [UInt64: ProcessIdentity] = [:]
   private(set) var revoked: Set<UInt64> = []
+
+  /// The connections that stand for a REPL helper uniterm started, with what their process does.
+  /// Every other connection reads as a program a shell started and nothing stopped.
+  var spawned: [UInt64: SuspensionState] = [:]
+  private(set) var suspendCalls: [UInt64] = []
+  private(set) var resumeCalls: [UInt64] = []
+
+  func controllerProcessState(_ id: UInt64) -> ControllerProcessState {
+    spawned[id].map { .spawned($0) } ?? .other(stopped: false)
+  }
+
+  func suspendController(_ id: UInt64) {
+    suspendCalls.append(id)
+    spawned[id]?.stopSent()
+    spawned[id]?.observe(stopped: true)
+  }
+
+  func resumeController(_ id: UInt64) {
+    resumeCalls.append(id)
+    spawned[id]?.continueSent()
+    spawned[id]?.observe(stopped: false)
+  }
 
   func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> {
     (acting[Place(window: window, pane: pane)] ?? []).subtracting(revoked)
@@ -191,6 +214,140 @@ final class ControllerTabMenuTests: XCTestCase {
     rig.window.runTabMenuAction(submenu.items[1])
 
     XCTAssertEqual(rig.window.focusedPane, rig.member)
+  }
+
+  // MARK: Suspend beside Revoke
+
+  /// Catches a Suspend item that sits apart from the controller's Revoke, is missing from a menu,
+  /// or is offered for a program uniterm did not start. A REPL helper uniterm started gets Suspend
+  /// right after its own Revoke in the tab menu and in the badge's menu, and a row after its
+  /// revoke row in the palette. Once it is stopped, each says Resume, and a program a shell
+  /// started gets neither.
+  func testASpawnedControllersSuspendItemSitsBesideItsRevokeInEveryMenu() async throws {
+    let rig = try await makeRig()
+
+    XCTAssertEqual(
+      titles(try menu(rig.window, pane: rig.member)).filter { $0.contains("script 1") },
+      ["Go to script 1\u{2019}s Tab", "Revoke script 1"], "a shell's program got a Suspend item")
+
+    rig.authority.spawned[1] = SuspensionState()
+    rig.window.refreshControlMarks()
+
+    XCTAssertEqual(
+      titles(try menu(rig.window, pane: rig.member)),
+      [
+        AppletMarkerKind.authority.meaning, "Go to script 1\u{2019}s Tab", "Revoke script 1",
+        "Suspend script 1", "Close Tab", "Close Other Tabs", "Close Tabs to the Right",
+      ])
+    XCTAssertEqual(
+      titles(try menu(rig.window, pane: rig.home)),
+      [
+        AppletMarkerKind.authority.meaning, "Revoke script 1", "Suspend script 1",
+        AppletMarkerKind.chip.meaning, "Go to Tabs script 1 Controls", "Close Tab",
+        "Close Other Tabs", "Close Tabs to the Right",
+      ])
+
+    let view = try XCTUnwrap(rig.window.paneArea.paneView(for: rig.member))
+
+    view.controlMark = rig.window.controlMark(for: rig.member)
+
+    let badge = titles(view.controlMenu()).filter {
+      $0 == "Revoke All Controllers" || $0.hasSuffix("script 1") && !$0.hasPrefix("Owner:")
+    }
+
+    XCTAssertEqual(badge, ["Revoke All Controllers", "Revoke script 1", "Suspend script 1"])
+
+    rig.window.paneArea.focus(rig.member)
+    rig.window.showCommandPalette()
+
+    let entries = rig.window.contentController.commandPalette.entries.map(\.title)
+
+    rig.window.hideCommandPalette(restoringFocus: false)
+
+    let at = try XCTUnwrap(entries.firstIndex(of: "Revoke script 1"))
+
+    XCTAssertEqual(entries[at + 1], "Suspend script 1")
+
+    rig.window.runTabMenuAction(
+      try item("Suspend script 1", in: try menu(rig.window, pane: rig.member)))
+
+    XCTAssertEqual(rig.authority.suspendCalls, [1])
+    XCTAssertEqual(
+      titles(try menu(rig.window, pane: rig.member)).filter { $0.hasSuffix("script 1") },
+      ["Revoke script 1", "Resume script 1"])
+
+    view.controlMark = rig.window.controlMark(for: rig.member)
+
+    XCTAssertEqual(
+      titles(view.controlMenu()).filter { $0.hasSuffix("script 1") && !$0.hasPrefix("Owner:") },
+      ["Revoke script 1", "Resume script 1"])
+
+    rig.window.runTabMenuAction(
+      try item("Resume script 1", in: try menu(rig.window, pane: rig.member)))
+
+    XCTAssertEqual(rig.authority.resumeCalls, [1])
+  }
+
+  /// Catches a marker that changes when a controller stops. The grant stands while the process is
+  /// stopped, so the authority marker on the member's tab, the chip on the controller's own tab, and
+  /// the pane's marker strip read the same stopped as running, and the same again once it runs.
+  func testAStoppedControllersMarkersDoNotChange() async throws {
+    let rig = try await makeRig()
+
+    rig.authority.spawned[1] = SuspensionState()
+    rig.window.refreshControlMarks()
+
+    func markers() -> (Set<AppletCaller>, [AppletMarkerKind], [AppletMarkerKind]) {
+      (
+        rig.memberApplet.authority.owners,
+        rig.window.paneArea.paneView(for: rig.member)?.paneMarkers.map(\.kind) ?? [],
+        rig.window.paneArea.paneView(for: rig.home)?.paneMarkers.map(\.kind) ?? []
+      )
+    }
+
+    let running = markers()
+    let runningTabs = rig.memberApplet.publishedTabs.first.markers[.authority]?.owners
+    let runningChip = rig.homeApplet.publishedTabs.first.markers[.chip]?.owners
+
+    XCTAssertFalse(running.0.isEmpty, "the fixture never marked the member")
+    XCTAssertNotNil(runningChip)
+
+    rig.authority.suspendController(1)
+    rig.window.refreshControlMarks()
+
+    XCTAssertTrue(rig.authority.spawned[1]?.isSuspended == true)
+
+    let stopped = markers()
+
+    XCTAssertEqual(stopped.0, running.0)
+    XCTAssertEqual(stopped.1, running.1)
+    XCTAssertEqual(stopped.2, running.2)
+    XCTAssertEqual(rig.memberApplet.publishedTabs.first.markers[.authority]?.owners, runningTabs)
+    XCTAssertEqual(rig.homeApplet.publishedTabs.first.markers[.chip]?.owners, runningChip)
+
+    rig.authority.resumeController(1)
+    rig.window.refreshControlMarks()
+
+    XCTAssertEqual(markers().0, running.0)
+  }
+
+  /// Catches a stale Suspend that acts on a controller that changed since the menu was built. An item
+  /// built while the helper ran, chosen after it was stopped, signals nothing and says so.
+  func testAStaleSuspendItemSignalsNothing() async throws {
+    let rig = try await makeRig()
+
+    rig.authority.spawned[1] = SuspensionState()
+    rig.window.refreshControlMarks()
+
+    let stale = try item("Suspend script 1", in: try menu(rig.window, pane: rig.member))
+
+    rig.authority.suspendController(1)
+    rig.window.runTabMenuAction(stale)
+
+    XCTAssertEqual(rig.authority.suspendCalls, [1], "the stale item signalled again")
+    XCTAssertTrue(
+      notice(rig.window)?.contains("Nothing was changed") == true,
+      "\(String(describing: notice(rig.window)))")
   }
 
   /// Catches a tab with no marker that names a controller, and a menu that names one the user

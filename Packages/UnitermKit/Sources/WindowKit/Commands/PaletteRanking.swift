@@ -16,6 +16,10 @@ enum PaletteEntryID: Hashable, Sendable {
   /// one name stay apart and a controller that ended is found gone.
   case revoke(pane: NodeID, owner: GroupOwner)
 
+  /// Suspends or resumes one controller uniterm started. It holds the target and which of the two
+  /// the row offered, so a controller that changed state since is found out when the row is chosen.
+  case suspension(pane: NodeID, target: SuspendTarget, resuming: Bool)
+
   /// Goes to a tab a controller runs in, or a tab it can act on. The link holds the controller and
   /// the tab the offer was made on, so a controller that ended is found gone when chosen.
   case goTo(GoToLink)

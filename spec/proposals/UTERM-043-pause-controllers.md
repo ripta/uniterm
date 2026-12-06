@@ -1,6 +1,6 @@
 # UTERM-043: Pause Controllers
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-11-30
 
@@ -415,7 +415,7 @@ M2 places them beside UTERM-042's revoke items once those land.
 
 ### M2: Suspension beside newer control features
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Each check runs when the feature it names has landed, against that feature as built. A check whose feature has not
 landed waits for it.
@@ -434,6 +434,47 @@ landed waits for it.
 - When UTERM-076 has landed: a stopped controller's menu bar icon greys out, following its observed state. Its
   drop-down shows only uniterm's header, the stopped line, and Revoke, so none of the script's entries can be chosen.
   The script's part returns when it runs again
+
+**As built:**
+
+- Built: one check of whether a controller's process is stopped, used by the palette, the keys, the key indicator, and
+  the menu bar. A connection reads the host's observed state, and a driver reads its channel's. The menu bar's own
+  copy of the check now calls it. A stopped controller has no live commands, so its rows leave an open palette, a row
+  chosen after the stop is refused, its keys reach the pane as if unbound, and its badge's key line goes away. A change
+  in a shell-stopped program reaches the window through the host's change notice, which already refreshed the badge.
+  A controller with groups in another window clears there too, and the other windows refresh only when the set of
+  stopped controllers changes.
+- The suspended driver stays the owner of the keys in its own pane. The group owner's keys do not return while it is
+  suspended. See the Decision Log entry "M2: keys of a pane shared by a suspended driver".
+- Each controller's Suspend or Resume now sits right after its own Revoke in the badge's menu, the tab menu, and the
+  palette. The tab menu had none. No pane-wide Suspend item was added beside Revoke All Controllers. See the Decision
+  Log entry "M2: Suspend beside Revoke".
+- Markers do not change while a controller is stopped. `testAStoppedControllersMarkersDoNotChange` proves it.
+- The wording check is `testEveryPlaceASuspensionShowsNamesClosingTheTabAsWhatStopsPageCode`. The one sentence was
+  already shared, and it names closing the tab, never a revoke or leaving the page.
+- UTERM-019's dialogs are a page's own, which the controller answers. A suspended controller answers none, and the user
+  sees the dialog as today. It raises no dialog of its own, since a stopped process sends nothing. The proof is an OS
+  rule and the typed-text test below, not product code. The injected scripts keep running in WebKit's processes, which
+  the wording says.
+- `testASuspendedHelpersTypedTextArrivesOnlyAfterItResumes` runs a real REPL helper under the group-leading wrapper
+  against a recording host. A form scrolls a tab, then sends `type-text`. The host holds the scroll's reply. The helper
+  is suspended while it waits, and the reply is released while it is stopped. Nothing arrives until the resume, and the
+  host records that the resume was sent before the one typing arrived. It needs no sleep and no clock. It covers
+  UTERM-019 M6's input through the REPL, and it did not extend the exec UI test. A UI test that drives a browser tab's
+  input would need a browser fixture and the input grant, which no existing UI test sets up.
+- UTERM-076's dim and stopped drop-down were built and tested there, in `MenuBarDropDownTests`,
+  `MenuBarMenuIconsTests`, `ScriptCommandEventTests`, and `MenuBarUITests`. They now follow the shared check.
+  `ControllerProcessStateTests` proves its answer for each kind of controller.
+- The regression tests for the palette, the keys, and the driver failed with the guard removed from the command list,
+  and pass with it.
+- UI test: `ReplUITests.testTheReplHelpersSuspendItemSitsBesideItsRevokeInTheBadgeAndTheTabMenu` opens both menus in
+  the real app, checks Suspend follows Revoke, suspends from the tab menu, and resumes from the badge. Its two captures
+  were viewed. The two UI tests M1 left unrun now pass.
+- Found: a palette row id had no case for a per-controller suspension, so `TabSearchTests` needed a new case in its
+  exhaustive switch.
+- Checks with no automated proof of the real thing: a shell-stopped peer reaching the palette and the keys in a real
+  app. `ScriptBindingTests.testAPeerStoppedFromOutsideReadsAsStoppedAndUnitermNeverSignalsIt` proves the notice, and
+  the window tests prove the surfaces from a stopped state. A person can confirm the two together with `kill -STOP`.
 
 ## Decision Log
 
@@ -593,6 +634,17 @@ landed waits for it.
   resumed. A driver that opens panes can be checked once UTERM-064 gives the hello its pane identity.
 - 2026-11-30: At the user's direction, M2 gained a check for UTERM-076's menu bar icon and drop-down while a controller
   is stopped. UTERM-076 lists this proposal under Impacts.
+- 2026-12-05: M2: keys of a pane shared by a suspended driver (run best guess). The decision "A suspended controller's
+  palette commands and keys" says a driver's own pane takes no driver keys while it is suspended. It does not say
+  whether the pane's group owner's keys come back then. They do not. The driver still holds the grant, so it stays the
+  pane's key owner, and its keys fall to the pane. The group owner's keys return only when the grant ends, as
+  UTERM-028 already says. This reads the user's decision as written and does not change it. If the owner's keys should
+  stand in for a suspended driver, only `keyOwner` changes.
+- 2026-12-05: M2: Suspend beside Revoke (run best guess). The check says each Suspend item sits beside its revoke item
+  and "Revoke All Controllers". Each controller's Suspend or Resume now follows its own Revoke in the badge's menu, the
+  tab menu, and the palette, which UTERM-042's per-controller items made possible. In the badge, Revoke All
+  Controllers, each Revoke, and each Suspend sit in one group, which meets the plain reading of the check. No
+  pane-wide Suspend was asked for.
 
 ## References
 

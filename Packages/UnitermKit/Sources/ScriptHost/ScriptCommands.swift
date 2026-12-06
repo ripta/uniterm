@@ -224,10 +224,7 @@ extension ScriptHost {
 
   /// True while the run's process is stopped, by the same observed state the palette reads.
   func isStopped(_ id: UInt64) -> Bool {
-    switch controllerProcessState(id) {
-    case .other(let stopped): return stopped
-    case .spawned(let state): return state.isSuspended
-    }
+    controllerProcessState(id).isStopped
   }
 
   /// The most bytes of an entry's value. A longer value is refused where the layout is set, and

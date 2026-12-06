@@ -435,6 +435,67 @@ final class ScriptReplLimitsTests: XCTestCase {
     channel.end()
   }
 
+  /// Catches a suspended controller whose synthesized input still arrives. A form scrolls a browser
+  /// tab, then types into it. The app holds the scroll's reply. The helper is suspended while it
+  /// waits on that reply, and the reply is released while it is stopped. A stopped process cannot
+  /// read it, so nothing more reaches the app until the resume, and then exactly one typing
+  /// arrives. The app records whether the resume had been sent when the typing arrived, so the
+  /// order needs no clock and no sleep.
+  ///
+  /// The app's side of trusted input, such as which tab may take it, is proven by the browser's
+  /// own tests. This proves only that a stopped controller sends nothing.
+  func testASuspendedHelpersTypedTextArrivesOnlyAfterItResumes() async throws {
+    final class Arrivals {
+      var resumeSent = false
+      var resumeSentAtArrival: [Bool] = []
+    }
+
+    let arrivals = Arrivals()
+    let windows = FakeWindowAPI()
+    let release = AsyncStream.makeStream(of: Void.self)
+
+    windows.commandReplies["scroll"] = .record(["events": .integer(1)])
+    windows.commandReplies["type-text"] = .record(["events": .integer(5)])
+    windows.commandHold = { command, _ in
+      if command == "scroll" {
+        for await _ in release.stream { return }
+      }
+
+      if command == "type-text" { arrivals.resumeSentAtArrival.append(arrivals.resumeSent) }
+    }
+
+    let host = try makeHost(windows: windows)
+    let channel = openTestRepl(host: host, history: [])
+    let events = ReplEvents(channel)
+    let repl = try start(channel, wrapped: true)
+
+    expect(await attached(events))
+
+    repl.write("(import uniterm/browser)\n")
+    repl.write("(do (browser/scroll \"t:3\" 1 1) (browser/type-text \"t:3\" \"hello\"))\n")
+
+    expect(await waitUntil { (windows.commandCounts["scroll"] ?? 0) == 1 })
+
+    channel.suspend()
+
+    expect(await waitUntil { channel.suspension.isSuspendedByUniterm })
+
+    release.continuation.yield()
+
+    XCTAssertEqual(
+      windows.commandCounts["type-text"] ?? 0, 0, "a suspended controller typed into a tab")
+
+    arrivals.resumeSent = true
+    channel.resume()
+
+    expect(
+      await waitUntil { (windows.commandCounts["type-text"] ?? 0) == 1 },
+      "the typing never arrived after the resume")
+    XCTAssertEqual(arrivals.resumeSentAtArrival, [true], "the typing arrived before the resume")
+
+    channel.end()
+  }
+
   /// Catches a suspend sent to a helper that shares the caller's process group, which would stop
   /// the app or the test run with it. The helper has no group of its own, so nothing is sent.
   func testASuspendNeverSignalsAHelperThatSharesTheCallersGroup() async throws {

@@ -30,6 +30,10 @@ struct PaneControlMark: Equatable {
     let owner: GroupOwner
     let name: String
     let reach: String
+
+    /// What the controller's process is doing, when uniterm started it. Its Suspend or Resume item
+    /// sits beside its revoke item.
+    var suspend: ControllerLine?
   }
 
   /// The controllers with authority over the pane, one per revoke item beside Revoke All
@@ -969,6 +973,25 @@ final class PaneFrameView: NSView {
     }
 
     let revocations = mark?.revocations ?? []
+    let suspendable = (mark?.controllerLines ?? []).filter { $0.target != nil }
+
+    func addSuspend(_ line: PaneControlMark.ControllerLine) {
+      guard let target = line.target,
+        let index = suspendable.firstIndex(where: { $0.target == target })
+      else { return }
+
+      let resuming = line.state == .suspended || line.canResume
+      let item = NSMenuItem(
+        title: "\(resuming ? "Resume" : "Suspend") \(line.name)",
+        action: #selector(runControlAction(_:)), keyEquivalent: "")
+
+      item.setAccessibilityIdentifier("pane-control-\(resuming ? "resume" : "suspend")-\(index)")
+      item.target = self
+      item.representedObject = resuming ? PaneControlAction.resume(target) : .suspend(target)
+      menu.addItem(item)
+    }
+
+    var placed = Set<SuspendTarget>()
 
     for (index, revocation) in revocations.enumerated() {
       let item = NSMenuItem(
@@ -980,24 +1003,14 @@ final class PaneFrameView: NSView {
       item.target = self
       item.representedObject = PaneControlAction.revokeOne(revocation.owner)
       menu.addItem(item)
+
+      if let line = revocation.suspend, let target = line.target, placed.insert(target).inserted {
+        addSuspend(line)
+      }
     }
 
-    let suspendable = (mark?.controllerLines ?? []).filter { $0.target != nil }
-
-    if !suspendable.isEmpty { menu.addItem(.separator()) }
-
-    for (index, line) in suspendable.enumerated() {
-      guard let target = line.target else { continue }
-
-      let resuming = line.state == .suspended || line.canResume
-      let item = NSMenuItem(
-        title: "\(resuming ? "Resume" : "Suspend") \(line.name)",
-        action: #selector(runControlAction(_:)), keyEquivalent: "")
-
-      item.setAccessibilityIdentifier("pane-control-\(resuming ? "resume" : "suspend")-\(index)")
-      item.target = self
-      item.representedObject = resuming ? PaneControlAction.resume(target) : .suspend(target)
-      menu.addItem(item)
+    for line in suspendable where line.target.map({ !placed.contains($0) }) == true {
+      addSuspend(line)
     }
 
     let adoptions = mark?.adoptions ?? []
