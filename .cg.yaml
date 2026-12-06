@@ -11,6 +11,7 @@ allow:
   - prefix: [./scripts/run-ui-tests.sh]
   - prefix: [./scripts/swiftpm-offline-check.sh]
   - exact: [/opt/homebrew/bin/python3, /private/tmp/claude-501/s/526827517240/scratchpad/split-proof.py]
+  - exact: [/private/tmp/claude-501/s/584198724780/scratchpad/loop-image-viewer.sh]
   - prefix: [/usr/bin/lldb, --batch]
   - prefix: [/usr/bin/sed]
   - prefix: [/usr/bin/swift, format]
