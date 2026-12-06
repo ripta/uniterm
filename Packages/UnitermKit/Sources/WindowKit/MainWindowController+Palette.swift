@@ -16,6 +16,7 @@ extension MainWindowController {
 
     palette.onQueryChange = { [weak self] _ in self?.refreshCommandPalette() }
     palette.onChoose = { [weak self] entry in self?.choose(entry) }
+    palette.onSelectionChange = { [weak self] entry in self?.showPaletteOutline(for: entry) }
     palette.onDismiss = { [weak self] in self?.hideCommandPalette(restoringFocus: true) }
     palette.onActivate = { [weak self] in self?.showCommandPalette() }
     refreshPaletteHotkeyHint()
@@ -33,6 +34,8 @@ extension MainWindowController {
     let palette = contentController.commandPalette
 
     paletteTarget = paneArea.focusedPane
+    paletteTargetTypeID = paneArea.applet(for: paneArea.focusedPane)?.typeID
+    paletteTargetName = layoutName(of: paneArea.focusedPane)
     paletteOpenedFromContent =
       paneArea.applet(for: paneArea.focusedPane).map {
         PaletteFocus.isContent(window.firstResponder, of: $0.view)
@@ -62,7 +65,10 @@ extension MainWindowController {
     let palette = contentController.commandPalette
     let holdsKeyboard = Self.holdsKeyboard(palette, in: window)
 
+    showPaletteOutline(for: nil)
     paletteTarget = nil
+    paletteTargetTypeID = nil
+    paletteTargetName = nil
     paletteOpenedFromContent = false
 
     if holdsKeyboard {
@@ -112,6 +118,8 @@ extension MainWindowController {
 
     let palette = contentController.commandPalette
     let current = paletteCandidates(target: target).map(\.entry)
+
+    if let name = layoutName(of: target) { paletteTargetName = name }
 
     palette.updateEntriesInPlace(PaletteListing.updatedInPlace(palette.entries, from: current))
     dropStaleControllerRows()
@@ -170,24 +178,49 @@ extension MainWindowController {
 
     candidates += controllerCandidates(target: target, startingAt: candidates.count)
 
+    let walker = paletteWalker(from: target)
+
     for command in commands.commands where command.listedInPalette {
-      var appletName: String?
+      var entry = PaletteEntry(
+        id: .command(command.id), kind: .command, title: command.title,
+        symbolName: PaletteEntry.commandSymbol, detail: nil, isEnabled: false)
+
+      var walk = PaletteWalk.own
       var isFocusedApplet = false
 
       if case .applet(let typeID) = command.owner {
-        appletName = appletTypes.first { $0.typeID == typeID }?.displayName
+        entry.appletName = appletTypes.first { $0.typeID == typeID }?.displayName
+        entry.appletTypeID = typeID
         isFocusedApplet = typeID == focusedTypeID
+        walk = walker.walk(toType: typeID)
       }
 
-      let entry = PaletteEntry(
-        id: .command(command.id), kind: .command, title: command.title, appletName: appletName,
-        symbolName: PaletteEntry.commandSymbol, detail: nil,
-        isEnabled: commands.isAvailable(command.id, in: context))
+      var distance = Int.max
+
+      switch walk {
+      case .own:
+        entry.isEnabled = commands.isAvailable(command.id, in: context)
+        distance = 0
+
+      case .originGone:
+        entry.isEnabled = commands.isAvailable(command.id, in: context)
+
+      case .walked(let pane, let edges):
+        entry.isEnabled = commands.isAvailable(
+          command.id, in: CommandContext(controller: self, pane: pane))
+        entry.walkTarget = pane
+        entry.targetName = layoutName(of: pane)
+        distance = edges
+
+      case .noPane, .allControllerOwned:
+        entry.reason = Self.noPaneReason(walk, typeName: entry.appletName ?? "applet")
+      }
 
       candidates.append(
         PaletteCandidate(
           entry: entry, recencyRank: commands.recency.firstIndex(of: command.id),
-          order: candidates.count, isFocusedApplet: isFocusedApplet))
+          order: candidates.count, isFocusedApplet: isFocusedApplet, isForeign: walk != .own,
+          distance: distance))
     }
 
     for revocation in revocations(for: target) {
@@ -336,21 +369,7 @@ extension MainWindowController {
 
     switch entry.id {
     case .command(let id):
-      let context = CommandContext(controller: self, pane: target)
-
-      guard commands.isAvailable(id, in: context) else {
-        updateCommandPaletteInPlace()
-        postCommandUnavailable(for: entry.title)
-        return
-      }
-
-      hideCommandPalette(restoringFocus: true)
-
-      // Giving the keyboard back moves focus, which a command's check may read. A refusal here is
-      // rare, but it is never silent.
-      if commands.attempt(id, in: context) == .unavailable {
-        postCommandUnavailable(for: entry.title)
-      }
+      chooseCommand(id, entry: entry, origin: target)
 
     case .tab(let pane, let tab):
       chooseTab(pane: pane, tab: tab, title: entry.title)
@@ -393,6 +412,77 @@ extension MainWindowController {
     // The palette view acts on its own filter rows, and a notice does nothing.
     case .filterKeyword, .filter, .notice:
       break
+    }
+  }
+
+  /// Runs a command row. A command of the origin pane's own type, or one of uniterm's, runs in the
+  /// origin. A command of another type is resolved again here, and runs only in the pane the row
+  /// showed outlined. When the walk now names another pane, the row takes it in place and nothing
+  /// runs, so a command never lands where the user did not see it.
+  ///
+  /// A foreign command checks its own availability on the walked pane, then focuses that pane,
+  /// then runs, so it behaves as the user's own "focus that pane, then run".
+  private func chooseCommand(_ id: CommandID, entry: PaletteEntry, origin: NodeID) {
+    let walk: PaletteWalk
+
+    if case .applet(let typeID) = commands.command(id)?.owner {
+      walk = paletteWalker(from: origin).walk(toType: typeID)
+    } else {
+      walk = .own
+    }
+
+    switch walk {
+    case .own:
+      let context = CommandContext(controller: self, pane: origin)
+
+      guard commands.isAvailable(id, in: context) else {
+        updateCommandPaletteInPlace()
+        postCommandUnavailable(for: entry.title)
+        return
+      }
+
+      hideCommandPalette(restoringFocus: true)
+
+      // Giving the keyboard back moves focus, which a command's check may read. A refusal here is
+      // rare, but it is never silent.
+      if commands.attempt(id, in: context) == .unavailable {
+        postCommandUnavailable(for: entry.title)
+      }
+
+    case .originGone:
+      let name = paletteTargetName
+
+      hideCommandPalette(restoringFocus: true)
+      postOriginGone(for: entry.title, origin: name)
+
+    case .noPane, .allControllerOwned:
+      updateCommandPaletteInPlace()
+      postNoPane(
+        for: entry.title,
+        reason: Self.noPaneReason(walk, typeName: entry.appletName ?? "applet")
+          ?? "No pane of its type is available")
+
+    case .walked(let pane, _):
+      let context = CommandContext(controller: self, pane: pane)
+
+      guard pane == entry.walkTarget else {
+        updateCommandPaletteInPlace()
+        postWalkMoved(for: entry.title, to: layoutName(of: pane) ?? "another pane")
+        return
+      }
+
+      guard commands.isAvailable(id, in: context) else {
+        updateCommandPaletteInPlace()
+        postCommandUnavailable(for: entry.title)
+        return
+      }
+
+      hideCommandPalette(restoringFocus: false)
+      paneArea.focus(pane)
+
+      if commands.attempt(id, in: context) == .unavailable {
+        postCommandUnavailable(for: entry.title)
+      }
     }
   }
 

@@ -465,7 +465,7 @@ extension MainWindowController {
 
     keysLivePane = liveKeysPane()
     onSuspensionChange?()
-    dropStaleControllerRows()
+    updateCommandPaletteInPlace()
   }
 
   /// The badge's mark for a pane, from the control table, the tree, and the live controllers.

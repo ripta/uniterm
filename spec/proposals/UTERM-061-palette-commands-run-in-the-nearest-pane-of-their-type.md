@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-26
-**Updated:** 2026-11-26
+**Updated:** 2026-12-05
 
 ## Dependencies
 
@@ -54,7 +54,8 @@ while it shows: a change the user did not cause updates rows in place and never 
 
 The user typed "open" in the palette with a data viewer focused. The palette showed "Open File or Folder", "Open File or
 Folder With", four rows titled "Open…", "Open Location", and "Reopen Closed Tab or Pane". Three of the "Open…" rows and
-"Open Location" were dimmed. Nothing said which applet each row belonged to, or why most could not run. The rows are the
+"Open Location" were dimmed. The pane-local Open reads "Open in This Pane…" today, since "Title the viewers'
+pane-local Open 'Open in This Pane…'". The "Open…" below is that command. Nothing said which applet each row belonged to, or why most could not run. The rows are the
 pane-local Open that the data, text, image, and map viewers each declare, and the browser's Open Location.
 
 Dimming came from a run's best guess on 2026-11-01, recorded in that run's report as "An unavailable command is shown
@@ -321,6 +322,10 @@ command walks" rests on a cue a VoiceOver user does not get. Naming the target r
 icon description adds a symbol name, a weaker cue than "Browser command". Announcing the selection, if the palette does
 not today, fixes an existing palette gap that this proposal exposes. (autonomous, addition)
 
+**Pending override:** do not announce a selection change that typing causes, since VoiceOver echoes each typed character
+and the announcement interrupts it. Arrow keys, the pointer, and a click would still announce. Recommended by the M1
+implementer (autonomous).
+
 ## Design Decisions (Open)
 
 None.
@@ -354,7 +359,10 @@ None.
 
 ### M1: Palette commands run in the nearest pane of their type
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Note: the pane-local Open that these checks call "Open…" now reads "Open in This Pane…". An earlier change retitled
+it, "Title the viewers' pane-local Open 'Open in This Pane…'". The checks mean that command.
 
 - Each applet command's row shows its applet type's declared name, and uniterm's own commands show "Command"
 - With a data viewer focused and a text viewer elsewhere in the window, choosing the text viewer's Open in the palette
@@ -430,12 +438,32 @@ None.
   and the query never matches it
 - VoiceOver hears the selected row's label, value, and target as the selection moves, checked with VoiceOver first
 
+**As built:**
+
+- The resolver walks `PaneTree.nearestOrder` and filters through the window's user candidate rule, the same two calls
+  the routed open uses. UTERM-018 M1 and UTERM-064 M1 had already built the shared function and pointed the scripts'
+  find query at it, so this milestone built no second copy. The scripts' tie checks were met before it started, and
+  `NearestOrderTests` pins the rule on trees where it parts from reading order. No script test changed.
+- The pane-local Open now reads "Open in This Pane…", by an earlier rename. The "Open…" in the checks and the
+  Motivation is that command. A row's wording is otherwise as the checks say.
+- The query-time focused-type tier in the ranking was removed. See the Decision Log entry of 2026-12-05. The empty-query
+  order keeps it. Two image viewer UI tests and one ranking unit test that pinned the tier were rewritten to the "open"
+  check: uniterm's Open File or Folder first, then the viewer's own row, then other applets' rows.
+- A pane hidden by a zoom stays a candidate. The outline cannot show on it while the zoom hides it. Choosing the row
+  focuses the pane, which ends the zoom, as every focus does, and then runs the command. See the Decision Log.
+- A sheet that begins while the palette shows now hides the palette without restoring focus. See the Decision Log.
+- Screenshots of the outline, in both placements, partly under the floating palette, and of the list in light and dark,
+  are kept by the UI tests for a person to review. The look of the outline is the person's to judge.
+- Left to the user: VoiceOver read by ear. The tests prove the announced text and each row's value, and a hand check
+  proves how VoiceOver speaks them. M2 is the user's own check in the running app.
+
 ### M2: The user's check
 
 **Status:** NOT STARTED
 
 - The user runs foreign commands from the palette in the running app, and confirms the rows read clearly and each
   command lands where expected
+- With a browser pane open, the pointer still selects palette rows. Amended 2026-12-05; see Decision Log.
 
 ## Decision Log
 
@@ -536,6 +564,49 @@ None.
   UTERM-018" said "the scripts' nearest rule", and its Rationale named `{:nearest kind}`. UTERM-064 M1 retired that
   target, by the user's choice of 2026-11-26. Both now name the find query's nearest order, which calls the same
   shared function. The meaning is unchanged.
+- 2026-12-05: M1 built. Best guesses, all autonomous. Item 10 recommends against a decision the user kept, so it
+  carries an override pending:
+  1. The query-time focused-type tier in `PaletteRanking.rank` is removed. It came from "Put the focused pane's own
+     commands first in the palette, and wrap its arrow keys", made on 2026-11-29 after this proposal's ranking
+     decision. With the tier in place, a viewer's "Open in This Pane…" ranked above uniterm's "Open File or Folder"
+     for "open", and the check "typing 'open' still selects uniterm's Open File or Folder first" failed. The test
+     was written first and failed on the old code. The foreign penalty replaces the tier, and the empty-query order
+     keeps its focused-type group. What reverses: typing "open" over an image pane now lists the pane's own "Open in
+     This Pane…" below uniterm's "Open File or Folder". The earlier commit listed it first. The coordinator asks the
+     user at the end of the run.
+  2. The penalty is the largest recency boost plus one, and the sort keeps match quality first, so a stronger match
+     still beats a weaker one and recency still cannot lift a foreign row above the focused type's own match.
+  3. Zoom takes the plain behavior. A pane hidden by a zoom is a candidate like any other. Focusing it ends the zoom,
+     so choosing the row ends the zoom and then runs the command there. The outline cannot show on a hidden pane. No
+     rule was added.
+  4. After the origin pane closes, a row counts as foreign by the type recorded when the palette opened, so the closed
+     origin's own rows are not penalized.
+  5. The origin's layout name, such as "Fake 1 of 1", is read when the palette opens and read again on each in-place
+     update while the origin lives. The gone-pane message for a foreign row names the last name taken before the
+     origin closed. Other rows keep the generic message. A mismatch at choose says "“X” now runs in Terminal 1
+     of 2. Choose it again to run it there."
+  6. A layout name is the pane's place among all panes of its applet type in reading order, controller-owned panes
+     included. The no-pane reasons read "No Text Viewer pane in this window" and "Every Text Viewer pane in this window
+     belongs to a controller". A stale click on such a row says the reason in the status bar.
+  7. The outline is a dashed 3 point peach line drawn over the applet, which the pane frame's accessibility value
+     names as ", palette target". The focus marker stays a solid blue border.
+  8. A sheet that begins while the palette shows hides it without restoring focus, since nothing hid it before and the
+     outline would stay under the sheet.
+  9. Any change of group ownership, a controller's end, a revoke, a driver run's end, and an adoption, updates the
+     rows in place through the same pass that refreshes the control marks.
+  10. (override pending) "How a command row reads to VoiceOver" says "As the selection moves, VoiceOver hears the
+      selected row's label, value, and target", and the user kept it at the 2026-11-26 review gate. M1 builds it as
+      written, so every selection move announces, including a change that typing causes. An earlier edit of this run
+      narrowed the text to arrow keys, the pointer, and a click, and said typing announces nothing. It was restored,
+      and a `**Pending override:**` line recommends the narrowing, since announcements interrupt VoiceOver's echo of
+      the typed characters.
+  11. The chip placeholder reads "Search Text Viewer", and its notices read "Nothing from Text Viewer in this window" and
+      "Nothing from Text Viewer matches".
+  12. The pointer selects through a tracking area on the list. A point equal to the last one selects nothing, so a
+      re-sort, a scroll, or an in-place update under a resting pointer never moves the selection.
+  13. M2 gained a check that the pointer still selects palette rows with a browser pane open. In UI test runs, a
+      `SafariPlatformSupport` window of class `SPRoundedWindow` took the pointer's move events whenever a web view was in
+      the layout. It is not known whether this is test-only. See `spec/flaky-tests.md`.
 
 ## References
 

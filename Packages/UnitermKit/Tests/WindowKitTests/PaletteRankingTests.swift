@@ -75,53 +75,126 @@ final class PaletteRankingTests: XCTestCase {
     XCTAssertEqual(titles(ranked), ["C", "D", "B", "A"])
   }
 
-  /// The Open commands of a window with an image viewer pane focused. The window's Open and its
-  /// Open Recent come first in registration order, and the focused pane's own command last.
-  private func openCommands() -> [PaletteCandidate] {
-    func candidate(_ title: String, order: Int, recent: Int? = nil, focused: Bool = false)
-      -> PaletteCandidate
-    {
-      PaletteCandidate(
-        entry: entry(title), recencyRank: recent, order: order, isFocusedApplet: focused)
-    }
-
-    return [
-      candidate("Open\u{2026}", order: 0, recent: 0),
-      candidate("Open Recent", order: 1),
-      candidate("Open\u{2026}", order: 2),
-      candidate("Open in This Pane\u{2026}", order: 9, focused: true),
-    ]
+  /// A command candidate. The ID is its tag, so two rows with one title stay apart.
+  private func command(
+    _ tag: String, _ title: String, order: Int, recent: Int? = nil, foreign: Bool = false,
+    focused: Bool = false, distance: Int? = nil
+  ) -> PaletteCandidate {
+    PaletteCandidate(
+      entry: PaletteEntry(
+        id: .command(CommandID(tag)), kind: .command, title: title, detail: nil, isEnabled: true),
+      recencyRank: recent, order: order, isFocusedApplet: focused, isForeign: foreign,
+      distance: distance ?? (foreign ? 1 : 0))
   }
 
-  /// Catches the focused pane's own command sinking below equally good commands that registered
-  /// earlier or ran recently. "Open" matches all four titles by the same prefix.
-  func testAFocusedAppletCommandLeadsEquallyGoodMatches() {
-    for query in ["open", "open in"] {
-      let ranked = PaletteRanking.rank(openCommands(), query: query)
+  private func tags(_ ranked: [PaletteEntry]) -> [String] {
+    ranked.map { entry in
+      guard case .command(let id) = entry.id else { return "" }
 
-      XCTAssertEqual(titles(ranked).first, "Open in This Pane\u{2026}", query)
+      return id.rawValue
     }
+  }
+
+  /// Catches a focused-type tier in the query's sort. With a viewer focused and neither Open run
+  /// recently, its pane-local "Open\u{2026}" ties uniterm's "Open File or Folder" on every match
+  /// score, so registration order puts uniterm's row first. The foreign rows come after both.
+  func testTypingOpenWithAViewerFocusedStillListsUnitermsOpenFirst() {
+    let ranked = PaletteRanking.rank(
+      [
+        command("uniterm", "Open File or Folder", order: 0),
+        command("own", "Open\u{2026}", order: 5, focused: true),
+        command("far", "Open\u{2026}", order: 6, foreign: true, distance: 2),
+        command("near", "Open\u{2026}", order: 7, foreign: true, distance: 1),
+      ], query: "open")
+
+    XCTAssertEqual(tags(ranked), ["uniterm", "own", "near", "far"])
+  }
+
+  /// Catches a foreign row that recency lifts above the focused type's own match. With a text viewer
+  /// focused, the browser registered first, and "reload" typed, Return reloads the viewer. The
+  /// browser's run is the most recent, which is the largest boost, and it still ranks below.
+  func testAForeignRowRanksBelowItsMatchByMoreThanRecency() {
+    let ranked = PaletteRanking.rank(
+      [
+        command("browser", "Reload", order: 0, recent: 0, foreign: true),
+        command("viewer", "Reload", order: 1, focused: true),
+      ], query: "reload")
+
+    XCTAssertEqual(tags(ranked), ["viewer", "browser"])
+  }
+
+  /// Catches a ranking that lets Cmd-0 in a terminal win "actual" over the focused image viewer's
+  /// own Actual Size. Every run path records recency, so recency alone cannot keep the focused
+  /// type ahead.
+  func testARecentForeignRunDoesNotWinOverTheFocusedTypesOwnMatch() {
+    let ranked = PaletteRanking.rank(
+      [
+        command("terminal", "Actual Size", order: 0, recent: 0, foreign: true),
+        command("image", "Actual Size", order: 3, focused: true),
+      ], query: "actual")
+
+    XCTAssertEqual(tags(ranked), ["image", "terminal"])
+  }
+
+  /// Catches a "select tab 3" that picks a foreign type's command over the focused pane's own,
+  /// once UTERM-062 gives more types a Select Tab command.
+  func testSelectTabThreePicksTheFocusedPanesCommandFirst() {
+    let ranked = PaletteRanking.rank(
+      [
+        command("terminal", "Select Tab 3", order: 0, foreign: true),
+        command("browser", "Select Tab 3", order: 1, foreign: true),
+        command("viewer", "Select Tab 3", order: 2, focused: true),
+      ], query: "select tab 3")
+
+    XCTAssertEqual(tags(ranked).first, "viewer")
+  }
+
+  /// Catches foreign rows of equal score that fall back to registration order, when the nearer
+  /// pane should list first. A recent row still leads its equals, since recency comes before
+  /// distance.
+  func testAmongForeignRowsWhoseScoresTieTheNearerPaneListsFirst() {
+    let candidates = [
+      command("far", "Clear Screen", order: 0, foreign: true, distance: 3),
+      command("near", "Clear Screen", order: 1, foreign: true, distance: 1),
+      command("none", "Clear Screen", order: 2, foreign: true, distance: .max),
+    ]
+
+    XCTAssertEqual(tags(PaletteRanking.rank(candidates, query: "clear")), ["near", "far", "none"])
+    XCTAssertEqual(tags(PaletteRanking.rank(candidates, query: "")), ["far", "near", "none"])
+  }
+
+  /// Catches a foreign row that cannot stay behind an enabled own row when the own row ties it on
+  /// everything but the penalty, and the focused type's row is the only other candidate.
+  func testAForeignRowStillRanksWhenTheFocusedTypesRowIsAbsent() {
+    let ranked = PaletteRanking.rank(
+      [command("browser", "Reload", order: 0, foreign: true)], query: "reload")
+
+    XCTAssertEqual(tags(ranked), ["browser"])
   }
 
   /// Catches a scope tie-break that outranks match quality. A full title still finds its own row.
-  func testATypedTitleStillRanksItsOwnRowAboveAFocusedAppletCommand() {
-    let ranked = PaletteRanking.rank(openCommands(), query: "Open Recent")
+  func testATypedTitleStillRanksItsOwnRowAboveAForeignOne() {
+    let candidates = [
+      command("own", "Open Recent", order: 0),
+      command("foreign", "Open\u{2026}", order: 1, foreign: true),
+    ]
 
-    XCTAssertEqual(titles(ranked).first, "Open Recent")
-
-    let exact = PaletteRanking.rank(openCommands(), query: "open\u{2026}")
-
-    XCTAssertEqual(titles(exact).first, "Open\u{2026}")
+    XCTAssertEqual(tags(PaletteRanking.rank(candidates, query: "Open Recent")).first, "own")
+    XCTAssertEqual(tags(PaletteRanking.rank(candidates, query: "open\u{2026}")).first, "foreign")
   }
 
   /// Catches the empty query listing the focused pane's commands below the window's, among the
   /// commands never run.
   func testAnEmptyQueryListsFocusedAppletCommandsFirstAmongTheRest() {
-    let ranked = PaletteRanking.rank(openCommands(), query: "")
+    let ranked = PaletteRanking.rank(
+      [
+        command("recent", "Open\u{2026}", order: 0, recent: 0),
+        command("recentOpen", "Open Recent", order: 1),
+        command("foreign", "Open\u{2026}", order: 2, foreign: true),
+        command("focused", "Open in This Pane\u{2026}", order: 9, focused: true),
+      ], query: "")
 
-    XCTAssertEqual(
-      titles(ranked),
-      ["Open\u{2026}", "Open in This Pane\u{2026}", "Open Recent", "Open\u{2026}"])
+    XCTAssertEqual(tags(ranked), ["recent", "focused", "recentOpen", "foreign"])
   }
 
   /// Catches a ranking that keeps entries the query does not match.

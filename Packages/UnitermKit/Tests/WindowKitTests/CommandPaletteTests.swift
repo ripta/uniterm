@@ -518,8 +518,8 @@ final class CommandPaletteTests: XCTestCase {
   }
 
   /// Catches a suggestion that runs as a command, or a chip that keeps the text that found it or
-  /// lets commands through.
-  func testTabOrReturnTurnsASuggestionIntoAChipThatKeepsOnlyItsTabs() throws {
+  /// lets another type's rows through. The chip keeps the type's tabs and its commands.
+  func testTabOrReturnTurnsASuggestionIntoAChipThatKeepsOnlyItsTypeRows() throws {
     try applet(controller.focusedPane).title = "shell"
     controller.showCommandPalette()
 
@@ -530,7 +530,9 @@ final class CommandPaletteTests: XCTestCase {
     XCTAssertFalse(palette.chip.isHidden)
     XCTAssertEqual(palette.chip.text, "Fake")
     XCTAssertEqual(palette.query, "")
-    XCTAssertEqual(palette.entries.map(\.kind), [.tab])
+    XCTAssertEqual(palette.entries.first?.kind, .tab)
+    XCTAssertTrue(palette.entries.allSatisfy { $0.appletTypeID == "fake" }, "another type got in")
+    XCTAssertTrue(palette.entries.allSatisfy { $0.kind == .tab || $0.kind == .command })
     XCTAssertTrue(controller.isPaletteVisible)
 
     type("kind:co")

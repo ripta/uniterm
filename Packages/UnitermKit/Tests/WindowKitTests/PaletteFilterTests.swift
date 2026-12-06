@@ -82,11 +82,33 @@ final class PaletteFilterTests: XCTestCase {
     XCTAssertFalse(rows[0].isSelectable)
   }
 
-  /// Catches an applet chip that lets its commands or another applet's tabs through, or a chip
-  /// whose text no longer searches.
-  func testAnAppletChipKeepsOnlyThatAppletsTabs() {
-    XCTAssertEqual(list("", filter: .applet(browser)).map(\.title), ["Kagi Search", "gUM audio"])
-    XCTAssertEqual(list("kagi", filter: .applet(browser)).map(\.title), ["Kagi Search"])
+  private func appletCommand(_ title: String, type: String, number: Int) -> PaletteCandidate {
+    PaletteCandidate(
+      entry: PaletteEntry(
+        id: .command(CommandID("\(type).\(title)")), kind: .command, title: title,
+        appletName: type, appletTypeID: type, detail: nil, isEnabled: true),
+      recencyRank: nil, order: number)
+  }
+
+  /// Catches an applet chip that lets uniterm's commands or another applet's rows through, or one
+  /// that keeps out the applet's own commands, or a chip whose text no longer searches. The
+  /// placeholder and the empty notices name the applet, with no word "tabs".
+  func testTheAppletChipAdmitsItsCommandsAndTabs() {
+    let rows =
+      candidates + [
+        appletCommand("Reload", type: "browser", number: 5),
+        appletCommand("Reload", type: "text-viewer", number: 6),
+      ]
+
+    func titles(_ query: String) -> [String] {
+      PaletteListing.entries(rows, query: query, filter: .applet(browser), appletTypes: types)
+        .map(\.title)
+    }
+
+    XCTAssertEqual(titles(""), ["Kagi Search", "gUM audio", "Reload"])
+    XCTAssertEqual(titles("kagi"), ["Kagi Search"])
+    XCTAssertEqual(titles("reload"), ["Reload"])
+    XCTAssertEqual(PaletteFilter.applet(browser).placeholder, "Search Browser")
   }
 
   /// Catches a kind chip that keeps the other kind.
@@ -102,8 +124,9 @@ final class PaletteFilterTests: XCTestCase {
         typeID: "map-viewer", displayName: "Map Viewer", symbolName: "map", opens: []))
 
     XCTAssertEqual(
-      list("", filter: .applet(empty)).map(\.title), ["No Map Viewer tabs in this window"])
-    XCTAssertEqual(list("zzz", filter: .applet(browser)).map(\.title), ["No Browser tabs match"])
+      list("", filter: .applet(empty)).map(\.title), ["Nothing from Map Viewer in this window"])
+    XCTAssertEqual(
+      list("zzz", filter: .applet(browser)).map(\.title), ["Nothing from Browser matches"])
   }
 
   /// Catches a keyword typed with a chip in place that searches inside the chip instead of

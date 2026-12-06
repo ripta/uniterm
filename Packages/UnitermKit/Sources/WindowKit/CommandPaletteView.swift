@@ -93,8 +93,19 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   private(set) var selection: PaletteEntryID? {
     didSet {
       if selection != nil { dimmedSelection = nil }
+
+      onSelectionChange?(selectedEntry)
+
+      if let id = selection, id != lastAnnounced, let entry = selectedEntry {
+        lastAnnounced = id
+        announce("\(entry.title), \(entry.spokenValue)")
+      }
     }
   }
+
+  /// The row VoiceOver last heard announced. A selection that lands on it again, as a typed query
+  /// that keeps the same first choice does, says nothing new.
+  private var lastAnnounced: PaletteEntryID?
 
   /// The row that was selected when it dimmed in place. Nothing is selected then, and Up and Down
   /// move from where this row stands rather than from an end of the list.
@@ -108,6 +119,26 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
 
   /// Runs when the user chooses an enabled entry, with Return or a click.
   var onChoose: ((PaletteEntry) -> Void)?
+
+  /// Runs with the selected row, or nil, whenever the selection or the selected row's content
+  /// changes. The window outlines the pane a foreign command's row will run in.
+  var onSelectionChange: ((PaletteEntry?) -> Void)?
+
+  /// Says a line aloud to VoiceOver. A test replaces it to read what the user would hear.
+  var announce: (String) -> Void = { text in
+    guard let app = NSApp else { return }
+
+    NSAccessibility.post(
+      element: app, notification: .announcementRequested,
+      userInfo: [
+        .announcement: text,
+        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+  }
+
+  /// The window point of the last pointer event that moved the pointer. A re-sort, a scroll, or an
+  /// in-place update under a resting pointer repeats a point, and a repeat selects nothing.
+  private var lastPointer: NSPoint?
 
   /// Runs when the user asks to hide the palette with Escape.
   var onDismiss: (() -> Void)?
@@ -157,6 +188,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     table.delegate = self
     table.target = self
     table.action = #selector(rowClicked(_:))
+    table.onPointerMoved = { [weak self] point in self?.pointerMoved(toWindowPoint: point) }
     table.setAccessibilityIdentifier("command-palette-list")
 
     results.install(table)
@@ -377,6 +409,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
 
     showRows()
     scrollToSelection()
+    onSelectionChange?(selectedEntry)
   }
 
   /// Brings the rows on show up to date where they stand. The caller keeps every row in its
@@ -394,6 +427,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     }
 
     showRows()
+    onSelectionChange?(selectedEntry)
   }
 
   private func showRows() {
@@ -418,6 +452,7 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   func reset() {
     field.stringValue = ""
     selection = nil
+    lastAnnounced = nil
     dimmedSelection = nil
     filter = nil
     updateChip()
@@ -460,10 +495,28 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
     select(next.id)
   }
 
+  /// Moves the selection onto a row the user chose by key, pointer, or click. Any selection that
+  /// lands on another row announces it to VoiceOver, with what it is and where it will run, so a
+  /// selection a typed query moves announces too.
   private func select(_ id: PaletteEntryID) {
     selection = id
     table.reloadData()
     scrollToSelection()
+  }
+
+  /// Selects the row under a pointer that really moved. A dimmed row, a keyword hint, and a notice
+  /// leave the selection as it is.
+  func pointerMoved(toWindowPoint point: NSPoint) {
+    guard point != lastPointer else { return }
+
+    lastPointer = point
+
+    let row = table.row(at: table.convert(point, from: nil))
+
+    guard entries.indices.contains(row), entries[row].isSelectable, entries[row].id != selection
+    else { return }
+
+    select(entries[row].id)
   }
 
   private func scrollToSelection() {
@@ -484,8 +537,13 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
   }
 
   @objc private func rowClicked(_ sender: Any?) {
-    let row = table.clickedRow
+    click(row: table.clickedRow)
+  }
 
+  /// A click on the selected row runs it. A click on any other row only selects it, so a row the
+  /// user never saw selected never runs, even when the list moved under a resting pointer. A
+  /// keyword hint completes at once.
+  func click(row: Int) {
     guard entries.indices.contains(row) else { return }
 
     if case .filterKeyword(let category) = entries[row].id {
@@ -495,7 +553,11 @@ final class CommandPaletteView: NSView, NSTextFieldDelegate, NSTableViewDataSour
 
     guard entries[row].isSelectable else { return }
 
-    selection = entries[row].id
+    guard entries[row].id == selection else {
+      select(entries[row].id)
+      return
+    }
+
     chooseSelection()
   }
 
@@ -741,7 +803,29 @@ final class PaletteChipView: NSView {
 
 /// A table that never takes the keyboard, so the field keeps it while the user clicks a row.
 private final class PaletteTableView: NSTableView {
+  /// Runs with the window point of each pointer move over the list.
+  var onPointerMoved: ((NSPoint) -> Void)?
+
+  private var pointerArea: NSTrackingArea?
+
   override var acceptsFirstResponder: Bool { false }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+
+    if let pointerArea { removeTrackingArea(pointerArea) }
+
+    let area = NSTrackingArea(
+      rect: .zero, options: [.mouseMoved, .activeAlways, .inVisibleRect], owner: self,
+      userInfo: nil)
+
+    pointerArea = area
+    addTrackingArea(area)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    onPointerMoved?(event.locationInWindow)
+  }
 }
 
 /// One result row: an icon, the title, and on the right the applet's name or the kind.
@@ -839,6 +923,16 @@ private final class PaletteRowView: NSView {
         .paragraphStyle: truncating,
       ])
 
+    if let reason = entry.reason, !reason.isEmpty {
+      text.append(
+        NSAttributedString(
+          string: "  " + reason,
+          attributes: [
+            .foregroundColor: titleColor, .font: NSFont.systemFont(ofSize: 11),
+            .paragraphStyle: truncating,
+          ]))
+    }
+
     if let detail = entry.detail, !detail.isEmpty {
       text.append(
         NSAttributedString(
@@ -852,7 +946,7 @@ private final class PaletteRowView: NSView {
     title.attributedStringValue = text
 
     setAccessibilityLabel(entry.title)
-    setAccessibilityValue("\(entry.spokenLabel), \(entry.isEnabled ? "enabled" : "disabled")")
+    setAccessibilityValue(entry.spokenValue)
     setAccessibilityHelp(entry.detail)
     setAccessibilitySelected(selected)
   }

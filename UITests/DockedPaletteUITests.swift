@@ -329,4 +329,76 @@ final class DockedPaletteUITests: UnitermUITestCase {
     XCTAssertGreaterThan(
       field(in: app).frame.minY, mainWindow(in: app).frame.midY, "the palette did not move down")
   }
+
+  /// Catches a docked palette that selects a foreign row and outlines nothing, or outlines the
+  /// wrong pane. With a terminal focused beside a text viewer, the docked overlay selects the text
+  /// viewer's Reload, and the viewer's pane wears the outline while the terminal keeps the focus
+  /// marker.
+  func testADockedForeignRowOutlinesItsPane() throws {
+    let shell =
+      #"{"type":"terminal","version":1,"payload":{"mode":"shell","tabs":[{"workingDirectory":null}],"selectedTab":0}}"#
+    let folder = URL(fileURLWithPath: NSTemporaryDirectory())
+      .appendingPathComponent("uniterm-docked-\(UUID().uuidString)", isDirectory: true)
+      .resolvingSymlinksInPath()
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+
+    let file = folder.appendingPathComponent("notes.md")
+    try Data("# Notes\n\nA line.\n".utf8).write(to: file)
+
+    let viewer =
+      #"{"type":"text-viewer","version":1,"payload":{"startDirectory":"\#(folder.path)","path":"\#(file.path)"}}"#
+
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":1000,"height":700},"highWaterMark":3,
+      "focusedPane":1,"tree":{"kind":"split","id":3,"axis":"row","children":[
+      {"weight":0.5,"node":{"kind":"pane","id":1,"applet":\(shell)}},
+      {"weight":0.5,"node":{"kind":"pane","id":2,"applet":\(viewer)}}]}}]}
+      """)
+
+    let app = launchApp(settings: ["paletteMode": "docked", "appearance": "light"])
+    _ = waitForTerminal(in: app)
+
+    activate(in: app)
+    app.typeText("reload")
+
+    let reload = app.descendants(matching: .any).matching(identifier: "command-palette-row")
+      .element(
+        matching: NSPredicate(
+          format: "label == 'Reload' AND value BEGINSWITH 'Text Viewer command'"))
+
+    XCTAssertTrue(reload.appears(timeout: 5), "the viewer's Reload was not listed")
+    XCTAssertTrue(pollUntil(timeout: 5) { reload.isSelected }, "the row was not selected")
+
+    let target = mainWindow(in: app).groups["pane-2"]
+    let origin = mainWindow(in: app).groups["pane-1"]
+
+    XCTAssertTrue(
+      waitFor(target, timeout: 10) { $0.contains("palette target") },
+      "the docked palette did not outline the pane: \(String(describing: target.value))")
+    XCTAssertEqual(origin.value as? String, "focused")
+
+    guard waitForForeground(app, activating: true) else {
+      return XCTFail("uniterm was not frontmost, so no screenshot was taken")
+    }
+
+    let shot = mainWindow(in: app).screenshot()
+    let attachment = XCTAttachment(screenshot: shot)
+    attachment.name = "2-docked-foreign-row-outlined"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    if let folder = ProcessInfo.processInfo.environment["UNITERM_UI_SHOTS"] {
+      try? shot.pngRepresentation.write(
+        to: URL(fileURLWithPath: folder).appendingPathComponent("2-docked-foreign-row-outlined.png")
+      )
+    }
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(results(in: app)))
+    XCTAssertTrue(
+      waitFor(target, timeout: 10) { !$0.contains("palette target") },
+      "deactivating the docked palette left the outline")
+  }
 }

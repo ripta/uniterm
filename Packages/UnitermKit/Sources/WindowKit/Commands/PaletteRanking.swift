@@ -81,9 +81,21 @@ struct PaletteEntry: Equatable, Sendable {
   /// The SF Symbol the row shows before its title. Nil leaves the icon's place empty.
   var symbolName: String? = nil
 
-  /// The type of the applet a tab belongs to, which an applet filter matches. Nil for anything
-  /// but a tab.
+  /// The type of the applet a tab or an applet's command belongs to, which an applet filter
+  /// matches. Nil for uniterm's own rows.
   var appletTypeID: String? = nil
+
+  /// The pane an applet command of another type will run in, as the window resolved it. The palette
+  /// outlines it while the row is selected. Nil for every other row, and for a foreign row with no
+  /// pane to show.
+  var walkTarget: NodeID? = nil
+
+  /// The walked pane's name from the layout, such as "Terminal 2 of 2". It never comes from a tab
+  /// title or other program-set text, and the query never matches it.
+  var targetName: String? = nil
+
+  /// Why a foreign row cannot run, in uniterm's own words. The query never matches it.
+  var reason: String? = nil
 
   /// Extra text the query also searches, such as a working directory. A match in the title
   /// outranks a match only here.
@@ -100,8 +112,29 @@ struct PaletteEntry: Equatable, Sendable {
   /// when there is none.
   var label: String { appletName ?? kind.label }
 
-  /// The kind VoiceOver reads in the row's value. It is the label, except where the row shows none.
-  var spokenLabel: String { appletName ?? kind.spokenLabel }
+  /// The kind VoiceOver reads in the row's value, such as "Browser command" or "Browser tab". It
+  /// is the kind alone where the row names no applet.
+  var spokenLabel: String {
+    guard let appletName else { return kind.spokenLabel }
+
+    switch kind {
+    case .command, .controller, .tab: return "\(appletName) \(kind.spokenLabel.lowercased())"
+    case .filterKeyword, .filter, .notice: return kind.spokenLabel
+    }
+  }
+
+  /// What VoiceOver reads after the row's label: its kind, the pane a foreign command runs in, why
+  /// it cannot run, and whether it can.
+  var spokenValue: String {
+    var parts = [spokenLabel]
+
+    if let targetName { parts.append("runs in \(targetName)") }
+    if let reason { parts.append(reason) }
+
+    parts.append(isEnabled ? "enabled" : "disabled")
+
+    return parts.joined(separator: ", ")
+  }
 
   /// Whether the highlight can rest on the row. A keyword hint shows but never takes it, so
   /// Return keeps running the best result while Tab completes the hint.
@@ -127,17 +160,26 @@ struct PaletteCandidate: Sendable {
   /// entries with no recency.
   var order: Int
 
-  /// True for a command that the focused pane's own applet type declares. Among rows that match
-  /// equally well, these come before commands from the window or from other applet types.
+  /// True for a command that the focused pane's own applet type declares. With no query, these
+  /// come before the commands never run.
   var isFocusedApplet = false
+
+  /// True for an applet command whose type differs from the pane the palette opened from. A query
+  /// scores it lower than its match and recency would give it.
+  var isForeign = false
+
+  /// The edge distance from the origin pane to the row's walked pane. Zero for a row that is not
+  /// foreign, and the largest value for a foreign row with no pane, or with the origin gone.
+  var distance = 0
 }
 
 /// Orders the palette's entries for a query.
 ///
 /// Match quality comes first. A match in the title outranks any match found only in the detail.
 ///
-/// Among entries that match equally well, a command of the focused pane's applet comes next. Recency
-/// then breaks the tie, so it can never lift a weaker match or a command from elsewhere above them.
+/// A foreign applet command loses more than the largest recency boost, so recency can never lift it
+/// above the focused applet's own match. Among entries that match equally well, recency breaks the
+/// tie, then the distance to the pane a foreign row runs in, then registration order, then title.
 /// With no query, recently used entries come first, then the rest.
 enum PaletteRanking {
   /// The title tier sits above the detail tier by more than any quality score can reach.
@@ -147,6 +189,9 @@ enum PaletteRanking {
   /// The boost for the most recent entry, and how much each older rank loses.
   static let recencyBoost = 24
   static let recencyStep = 6
+
+  /// What a foreign applet command loses. It is more than the largest recency boost.
+  static let foreignPenalty = recencyBoost + 1
 
   /// A query of only spaces ranks and highlights as no query.
   static func isEmpty(_ query: String) -> Bool {
@@ -163,30 +208,28 @@ enum PaletteRanking {
     var scored: [(candidate: PaletteCandidate, quality: Int, score: Int)] = []
 
     for candidate in candidates {
+      let penalty = candidate.isForeign ? foreignPenalty : 0
+
       if let match = PaletteMatcher.match(query: trimmed, in: candidate.entry.title) {
-        let quality = titleTier + match.score
+        let quality = titleTier + match.score - penalty
         scored.append((candidate, quality, quality + boost(candidate)))
       } else if let detail = candidate.entry.detail,
         let match = PaletteMatcher.match(query: trimmed, in: detail)
       {
-        let quality = detailTier + match.score
+        let quality = detailTier + match.score - penalty
         scored.append((candidate, quality, quality + boost(candidate)))
       }
     }
 
-    // Match quality decides first. Scope comes next, so recency cannot lift a command from
-    // elsewhere above a focused-applet command that matches as well. A comparator that mixed the
-    // boost into quality for some pairs and not others would not be transitive.
+    // One total key: the match quality with the foreign penalty, then the same with recency, then
+    // the natural order with distance. Every term is a plain integer or a total order, so the sort
+    // stays a strict weak ordering when a uniterm row ties a foreign one.
     return scored.sorted { lhs, rhs in
       if lhs.quality != rhs.quality { return lhs.quality > rhs.quality }
 
-      if lhs.candidate.isFocusedApplet != rhs.candidate.isFocusedApplet {
-        return lhs.candidate.isFocusedApplet
-      }
-
       if lhs.score != rhs.score { return lhs.score > rhs.score }
 
-      return naturalOrder(lhs.candidate, rhs.candidate)
+      return naturalOrder(lhs.candidate, rhs.candidate, byDistance: true)
     }.map(\.candidate.entry)
   }
 
@@ -207,7 +250,7 @@ enum PaletteRanking {
 
       if lhs.isFocusedApplet != rhs.isFocusedApplet { return lhs.isFocusedApplet }
 
-      return naturalOrder(lhs, rhs)
+      return naturalOrder(lhs, rhs, byDistance: false)
     }.map(\.entry)
   }
 
@@ -222,8 +265,10 @@ enum PaletteRanking {
   }
 
   /// Recent entries first, newest first. Then the rest in their natural order, with titles
-  /// breaking a tie.
-  private static func naturalOrder(_ lhs: PaletteCandidate, _ rhs: PaletteCandidate) -> Bool {
+  /// breaking a tie. A query also puts the nearer walked pane first, ahead of registration order.
+  private static func naturalOrder(
+    _ lhs: PaletteCandidate, _ rhs: PaletteCandidate, byDistance: Bool
+  ) -> Bool {
     switch (lhs.recencyRank, rhs.recencyRank) {
     case (let left?, let right?) where left != right:
       return left < right
@@ -235,6 +280,8 @@ enum PaletteRanking {
       return false
 
     default:
+      if byDistance, lhs.distance != rhs.distance { return lhs.distance < rhs.distance }
+
       if lhs.order != rhs.order { return lhs.order < rhs.order }
 
       return lhs.entry.title.localizedCaseInsensitiveCompare(rhs.entry.title) == .orderedAscending

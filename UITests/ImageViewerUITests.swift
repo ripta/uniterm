@@ -369,17 +369,31 @@ final class ImageViewerUITests: UnitermUITestCase {
     return (app, window)
   }
 
-  /// Catches the focused viewer's own "Open in This Pane\u{2026}" sinking below the window's Open
-  /// commands and other applets' commands. Typing "open" must list it first, and the screenshot
-  /// shows the list for the person reading the run.
-  func testOpenInThisPaneLeadsThePaletteWhileTheImageViewerHasFocus() throws {
+  /// Catches a focused viewer's own "Open in This Pane\u{2026}" that outranks uniterm's Open File or
+  /// Folder, or that sinks below other applets' commands. Typing "open" lists uniterm's row first,
+  /// since neither ran recently and the two match equally. The viewer's own row comes before every
+  /// other applet's command, which carry a ranking penalty. The screenshot shows the list for the
+  /// person reading the run.
+  func testTypingOpenListsUnitermsOpenFirstThenTheImageViewersOwn() throws {
     let (app, window) = try showPaletteOverViewer(typing: "open")
     let rows = paletteRows(in: app)
 
     XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "no row matched open")
-    XCTAssertEqual(rows.element(boundBy: 0).label, "Open in This Pane\u{2026}")
+    XCTAssertEqual(rows.element(boundBy: 0).label, "Open File or Folder")
 
-    attachScreenshot("open-in-this-pane-first", of: window)
+    let visible = rows.allElementsBoundByIndex.sorted { $0.frame.minY < $1.frame.minY }
+    let values = visible.map { $0.value as? String ?? "" }
+
+    let own = try XCTUnwrap(
+      values.firstIndex { $0.hasPrefix("Image Viewer command") },
+      "the viewer's own Open was not listed: \(values)")
+    let other = values.firstIndex {
+      $0.hasSuffix("command, enabled") && !$0.hasPrefix("Image Viewer")
+    }
+
+    XCTAssertLessThan(own, other ?? Int.max, "another applet's Open ranks above the viewer's own")
+
+    attachScreenshot("open-in-this-pane-after-uniterms-open", of: window)
   }
 
   /// Catches a failed Open in This Pane that tells the user only on the status bar. The pane must
@@ -454,7 +468,7 @@ final class ImageViewerUITests: UnitermUITestCase {
 
     let first = rows.element(
       matching: NSPredicate(
-        format: "label == %@ AND value BEGINSWITH %@", "Open in This Pane\u{2026}", "Image Viewer"))
+        format: "label == %@ AND value BEGINSWITH %@", "Open File or Folder", "Command"))
     let selected = rows.matching(NSPredicate(format: "selected == true"))
 
     XCTAssertTrue(first.isSelected, "the first row was not selected")
@@ -472,7 +486,9 @@ final class ImageViewerUITests: UnitermUITestCase {
     let value = wrapped.value as? String
 
     XCTAssertTrue(value?.hasSuffix(", enabled") == true, "the wrapped row cannot run")
-    XCTAssertFalse(value?.hasPrefix("Image Viewer") == true, "Up stayed on the first row")
+    XCTAssertFalse(
+      wrapped.label == "Open File or Folder" && value?.hasPrefix("Command") == true,
+      "Up stayed on the first row")
     attachScreenshot("palette-wrapped-to-last", of: window)
 
     app.typeKey(.downArrow, modifierFlags: [])
