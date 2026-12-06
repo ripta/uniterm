@@ -1172,5 +1172,7 @@
 
   window.umViewer = api;
 
-  post({ kind: 'ready' });
+  // The host stamps each load of the page with the document it was loaded for. A page that a newer
+  // load is replacing says it is ready for its own document, and the host drops that.
+  post({ kind: 'ready', generation: Number(document.documentElement.dataset.load) });
 })();

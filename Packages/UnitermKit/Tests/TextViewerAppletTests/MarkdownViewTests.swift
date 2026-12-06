@@ -70,6 +70,32 @@ final class MarkdownViewTests: XCTestCase {
     XCTAssertEqual(rig.renders, renderCount)
   }
 
+  /// Catches a page that says it is ready for a document it was not loaded for. Two shows in a row
+  /// load the page twice, and the first page can say it is ready after the second show began. Its
+  /// ready then started the newer document's render in the page that was going away, whose fetch
+  /// the navigation cancelled, and the newer document failed with "Load failed" as CI saw. The test
+  /// hands the view a ready from the earlier load, and one that names no load at all.
+  func testAReadyFromAnEarlierLoadOfThePageStartsNoRender() async throws {
+    let rig = try await MarkdownRig.make()
+    defer { rig.close() }
+
+    let first = await rig.show("# First")
+    XCTAssertTrue(first)
+
+    let second = await rig.show("# Second")
+    XCTAssertTrue(second)
+
+    let renders = rig.renders
+
+    rig.view.receive(["kind": "ready", "generation": rig.view.generation - 1])
+    rig.view.receive(["kind": "ready"])
+
+    await rig.settle()
+
+    XCTAssertEqual(rig.renders, renders, "a stale ready started a render")
+    XCTAssertTrue(rig.failures.isEmpty, "\(rig.failures)")
+  }
+
   /// Catches a README construct that does not render: headings, lists, code blocks, tables, links,
   /// and emphasis from the parser, and a centered header, `<details>`, `<kbd>`, and `<picture>` from
   /// raw HTML on the allowlist.
