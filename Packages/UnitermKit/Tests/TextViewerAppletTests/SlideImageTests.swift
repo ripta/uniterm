@@ -202,6 +202,20 @@ final class SlideImageTests: XCTestCase {
     }
   }
 
+  /// Each image's box as the page lays it out now, with no wait for a load.
+  private func boxes(_ rig: RemoteRig) async -> [NSSize] {
+    let body = """
+      return Array.from(document.querySelectorAll('img')).map(function (image) {
+        const box = image.getBoundingClientRect();
+
+        return [box.width, box.height];
+      });
+      """
+    let rows = await rig.applet.content.markdownView?.run(body) as? [[NSNumber]] ?? []
+
+    return rows.map { NSSize(width: $0[0].doubleValue, height: $0[1].doubleValue) }
+  }
+
   private func fit(_ rig: RemoteRig) async -> (
     size: Double, ideal: Double, floor: Double, overflow: Bool
   )? {
@@ -309,6 +323,55 @@ final class SlideImageTests: XCTestCase {
     for (name, shown) in zip(names, images) { assertAltText(shown, like: missing, name) }
 
     XCTAssertEqual(images.last?.width, 5, "the deck's own image did not load")
+  }
+
+  /// Catches an alt-text box that keeps the type size it was first measured at. WebKit sizes the
+  /// box once, so an image with no source from the start and one that fails after a refit differ
+  /// unless the fit measures them again.
+  ///
+  /// The pane shrinks between the two, which forces the order a slow runner reaches by chance: a
+  /// fit that runs between two images' failures. It cannot show that every fit in the app measures
+  /// the boxes, only the one a resize starts.
+  func testAnAltTextBoxFollowsTheTypeThroughARefit() async throws {
+    let disk = try disk()
+    let reads = Reads(gated: true) { _ in nil }
+    let rig = rig(disk.input(reads: reads))
+    defer { rig.applet.close() }
+
+    await rig.showSlide(
+      "![pic](https://example.invalid/early.png)\n\n![pic](late.png)", base: disk.grant + "/deck")
+
+    let asked = await Harness.eventually { reads.names == ["late.png"] }
+
+    XCTAssertTrue(asked, "the held image was never asked for")
+
+    let wide = try await needFit(rig)
+    let before = await boxes(rig)
+    let early = try XCTUnwrap(before.first)
+
+    rig.resize(to: NSSize(width: 640, height: 360))
+
+    var narrow = wide
+
+    for _ in 0..<500 where narrow.size >= wide.size {
+      await Task.yield()
+
+      narrow = try await needFit(rig)
+    }
+
+    XCTAssertLessThan(narrow.size, wide.size, "the smaller pane never refit the slide")
+
+    reads.open()
+
+    let images = await settled(rig)
+
+    XCTAssertEqual(images.count, 2)
+    XCTAssertFalse(images[0].hasSource)
+    XCTAssertFalse(images[1].hasSource)
+    XCTAssertLessThan(
+      images[0].boxWidth, early.width,
+      "the box kept the size of the larger type: \(images[0].layout)")
+    assertAltText(images[1], like: images[0], "an image that failed after the refit")
   }
 
   /// Catches a protected place under the grant that serves an image, or one whose answer differs
