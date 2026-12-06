@@ -1,6 +1,6 @@
 # The scrubbed-environment terminal test crashes when the run's environment holds a variable it scrubs
 
-**Status:** open
+**Status:** proposed (see [UTERM-074](../proposals/UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md))
 **Estimate:** medium; one non-trivial decision, shared with UTERM-074. A test-only fix is small, but it has no single correct form. The engine-level fix belongs to that proposal.
 
 ## Observed
