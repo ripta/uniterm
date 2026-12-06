@@ -1,6 +1,6 @@
 # A terminal test ends the test process with no result under `make test-package-select`
 
-**Status:** open
+**Status:** proposed (see [UTERM-074](../proposals/UTERM-074-the-terminal-engine-leaves-the-apps-environment-alone.md))
 **Estimate:** medium; one non-trivial decision, shared with the terminal-engine environment bug. The engine either keeps editing the process environment or passes one to each child.
 **Triaged:** 2026-11-27 (still reproduces; cause narrowed to the scrub; fix waits on a trace and that decision)
 
