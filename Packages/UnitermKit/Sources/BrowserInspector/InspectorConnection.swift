@@ -138,6 +138,11 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   private weak var inspected: WKWebView?
   let clock: any Clock<Duration>
+
+  /// The time the close bookkeeping reads. A close and the next connect's check of it usually run
+  /// on different connections, so the times are dates both can compare. A test hands both
+  /// connections one source, so the window after a close does not depend on how fast it runs.
+  let now: () -> Date
   private let makeLink: LinkFactory
   private let eventSink: AsyncStream<InspectorEvent>.Continuation
   private let stateSink: AsyncStream<State>.Continuation
@@ -186,7 +191,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   init(
     webView: WKWebView, expectations: InspectorExpectations = .connectionProof,
     admission: InspectorAdmission = .established, timeouts: Timeouts = Timeouts(),
-    clock: any Clock<Duration> = ContinuousClock(),
+    clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = Date.init,
     makeLink: @escaping LinkFactory = {
       InspectorBridgeClient(frontend: $0, token: $1, generation: $2)
     }
@@ -201,6 +206,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     self.admission = admission
     self.timeouts = timeouts
     self.clock = clock
+    self.now = now
     self.makeLink = makeLink
     self.events = stream
     self.eventSink = sink
@@ -231,38 +237,40 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     if let previous = session?.cleanup { await previous.value }
 
-    try await letPreviousCloseFinish(of: inspected)
-
     switch state {
     case .connecting, .ready, .needsValidation: throw InspectorError.notReady
     case .idle, .handedOff, .ended: break
     }
 
-    let (inspector, previousExtras) = try PrivateInspector.attach(to: inspected)
+    // The connect claims its state before it waits, so a second connect in the wait finds the
+    // connection busy rather than reaching the frontend beside it.
+    let before = state
 
-    developerExtrasBaseline = developerExtrasBaseline ?? previousExtras
+    state = .connecting
 
-    if try inspector.isVisible() {
-      let before = state
+    let inspector: PrivateInspector
 
-      state = .connecting
+    do {
+      try await letPreviousCloseFinish(of: inspected)
 
-      let closedAgain: Bool
+      let (attached, previousExtras) = try PrivateInspector.attach(to: inspected)
 
-      do {
-        closedAgain = try await closeReopenedFrontend(of: inspector, inspected: inspected)
-      } catch {
-        state = before
+      inspector = attached
+      developerExtrasBaseline = developerExtrasBaseline ?? previousExtras
 
-        throw error
-      }
+      try await closeReshownFrontend(of: inspector, inspected: inspected)
 
-      if !closedAgain {
-        state = before
+      // Any window WebKit showed again after this host's close is closed by now, so a window
+      // visible now is the user's.
+      if try inspector.isVisible() {
         lastVisibleRefusal = visibleSnapshot(of: inspector, inspected: inspected)
 
         throw InspectorError.userInspectorOpen
       }
+    } catch {
+      state = before
+
+      throw error
     }
 
     session = nil
@@ -312,7 +320,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
       try inspector.close()
 
-      Self.lastClosed.setObject(Date() as NSDate, forKey: inspected)
+      Self.lastClosed.setObject(now() as NSDate, forKey: inspected)
 
       try await letPreviousCloseFinish(of: inspected)
       try inspector.connect()
@@ -396,39 +404,102 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
   private func letPreviousCloseFinish(of inspected: WKWebView) async throws {
     guard let closed = Self.lastClosed.object(forKey: inspected) else { return }
 
-    let remaining = timeouts.closeSettle.seconds - Date().timeIntervalSince(closed as Date)
+    let remaining = timeouts.closeSettle.seconds - now().timeIntervalSince(closed as Date)
 
     guard remaining > 0 else { return }
 
     try await clock.sleep(for: .seconds(remaining))
   }
 
-  /// Closes a frontend that WebKit showed again after this host closed it.
+  /// Records this host's close of `inspected`'s inspector, and watches whether the inspector
+  /// connects again right after it.
   ///
-  /// WebKit reloads a view's reused frontend after a close. A window can appear when that reload
-  /// finishes. The host cannot tell that window from one the user opened, so it goes by time. A
-  /// window seen within two settles of this host's own close counts as the host's.
+  /// After some closes, most often of a frontend still loading, WebKit connects the inspector
+  /// again by itself within a few milliseconds, reloads the reused frontend, and shows its window
+  /// when that reload finishes. The reconnect is prompt, but the reload can take any time on a
+  /// busy machine. So the guard holds only the reconnect to two settles after the close, and
+  /// leaves the reload unbounded.
   ///
-  /// Returns true when the inspector is closed afterwards. Returns false when the host did not
-  /// close this view's inspector lately, or when a window is still visible after the second
-  /// close. In both cases the window is not the host's to close.
-  private func closeReopenedFrontend(
-    of inspector: PrivateInspector, inspected: WKWebView
-  ) async throws -> Bool {
-    guard let closed = Self.lastClosed.object(forKey: inspected) else { return false }
+  /// The guard only watches. It never closes a window, so a user who opens Inspect Element right
+  /// after a watch ends keeps it. Only the host's next connect acts on what the guard saw. See
+  /// `closeReshownFrontend`.
+  private func noteHostClose(of inspector: PrivateInspector, inspected: WKWebView) {
+    let closed = now()
 
-    guard Date().timeIntervalSince(closed as Date) < 2 * timeouts.closeSettle.seconds else {
+    Self.lastClosed.setObject(closed as NSDate, forKey: inspected)
+
+    let now = now
+    let window = 2 * timeouts.closeSettle.seconds
+
+    let task = Task { @MainActor [weak inspected] () -> Bool in
+      while now().timeIntervalSince(closed) < window {
+        guard inspected != nil else { return false }
+
+        if (try? inspector.isConnected()) == true { return true }
+
+        try? await Task.sleep(for: .milliseconds(5))
+      }
+
       return false
+    }
+
+    Self.reshowGuards.setObject(ReshowGuard(task: task), forKey: inspected)
+  }
+
+  /// Waits for what the last host close's guard saw, and closes a frontend WebKit is showing
+  /// again because of that close. A connect calls this before it judges a visible window.
+  ///
+  /// When the inspector connected again inside the guard's window, the reload it started is the
+  /// host's, however long it runs. The connect waits for that reload to finish and closes the
+  /// window it shows. Closing a frontend mid-load is what makes WebKit show it again, so the close
+  /// waits for the load. A user who opened their own inspector inside that window has it closed
+  /// once, by this connect.
+  private func closeReshownFrontend(of inspector: PrivateInspector, inspected: WKWebView)
+    async throws
+  {
+    guard let guarded = Self.reshowGuards.object(forKey: inspected) else { return }
+
+    let reconnected = await guarded.task.value
+
+    if Self.reshowGuards.object(forKey: inspected) === guarded {
+      Self.reshowGuards.removeObject(forKey: inspected)
+    }
+
+    guard reconnected, try inspector.isConnected() else { return }
+
+    func reloaded() throws -> Bool {
+      if try inspector.isVisible() { return true }
+
+      guard let frontend = try inspector.frontendView() else { return false }
+
+      return !frontend.isLoading && frontend.url?.scheme == "inspector-resource"
+    }
+
+    // A failing connect may run with no load limit at all, and this reload is not that connect's.
+    // It gets the default limit.
+    let limit = Timeouts().frontendLoad
+    let started = ContinuousClock.now
+
+    while ContinuousClock.now - started < limit, try inspector.isConnected(), !(try reloaded()) {
+      try await Task.sleep(for: .milliseconds(10))
     }
 
     try inspector.close()
 
-    Self.lastClosed.setObject(Date() as NSDate, forKey: inspected)
+    Self.lastClosed.setObject(now() as NSDate, forKey: inspected)
 
     try await letPreviousCloseFinish(of: inspected)
-
-    return !(try inspector.isVisible())
   }
+
+  /// The watch that one host close started, kept per inspected view across connections. Its task
+  /// tells whether the inspector connected again inside the window after the close.
+  final class ReshowGuard {
+    let task: Task<Bool, Never>
+
+    init(task: Task<Bool, Never>) { self.task = task }
+  }
+
+  private static let reshowGuards = NSMapTable<WKWebView, ReshowGuard>.weakToStrongObjects()
 
   /// The state of a visible inspector at the moment a connect refused it. The time since this
   /// view's last close tells a window that WebKit showed late from one the user opened.
@@ -437,7 +508,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     let connected = (try? inspector.isConnected()).map(String.init) ?? "unknown"
     let sinceClose =
       Self.lastClosed.object(forKey: inspected)
-      .map { String(format: "%.3f s", Date().timeIntervalSince($0 as Date)) } ?? "never closed"
+      .map { String(format: "%.3f s", now().timeIntervalSince($0 as Date)) } ?? "never closed"
 
     var parts = ["connected \(connected)", "closed \(sinceClose) ago", "state \(state)"]
 
@@ -472,7 +543,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     if !inspectorIsVisible(inspector) {
       try? inspector.close()
 
-      if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
+      if let inspected { noteHostClose(of: inspector, inspected: inspected) }
 
       restoreDeveloperExtras()
     }
@@ -1238,7 +1309,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
     try? session.inspector.close()
 
-    if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
+    if let inspected { noteHostClose(of: session.inspector, inspected: inspected) }
   }
 
   /// Ends a session's host side: nothing more is admitted, nothing waits, no later message counts.
@@ -1352,7 +1423,7 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
     if let session, !userInspectorIsOpen(session) {
       try? session.inspector.close()
 
-      if let inspected { Self.lastClosed.setObject(Date() as NSDate, forKey: inspected) }
+      if let inspected { noteHostClose(of: session.inspector, inspected: inspected) }
 
       restoreDeveloperExtras()
     }
