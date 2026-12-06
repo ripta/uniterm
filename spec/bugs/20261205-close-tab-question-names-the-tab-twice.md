@@ -1,6 +1,9 @@
 # The terminal's close-tab question names the selected tab twice
 
-**Status:** open
+**Status:** fixed 2026-12-05
+**Fixed:** 2026-12-05
+**Estimate:** small; one non-trivial decision, which name the line keeps (see "Fix")
+**Resolution:** The user chose the third option. A tab-close question sets `namesItsAsker`, so the host adds no `Pane “…”.` prefix. Each reason sentence names its own tab. The browser's tab-close question gets the same change. `LifetimeQuestionTests` holds the regression test.
 **Observed:** 2026-12-05, in a UI test screenshot taken while confirming `20261205-terminal-questions-outlive-their-tab`
 
 ## Observed
