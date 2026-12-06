@@ -355,7 +355,9 @@ extension BrowserTab {
             "\(target.request) took \(milliseconds) ms, \(body.data.count) bytes")
 
         case .failure(let failure):
-          bodyTransferTrace.append("\(target.request) took \(milliseconds) ms, failed: \(failure)")
+          bodyTransferTrace.append(
+            "\(target.request) took \(milliseconds) ms, failed: \(failure). "
+              + (target.watch.bodyProgress ?? "The inspector kept no progress"))
         }
 
         if bodyTransferTrace.count > 16 { bodyTransferTrace.removeFirst() }

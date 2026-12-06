@@ -138,6 +138,9 @@ public final class InspectorConnection: NSObject, WKScriptMessageHandler {
 
   private weak var inspected: WKWebView?
   let clock: any Clock<Duration>
+
+  /// Where the last body transfer that failed stood when it failed.
+  var lastFailedBodyProgress: String?
   private let makeLink: LinkFactory
   private let eventSink: AsyncStream<InspectorEvent>.Continuation
   private let stateSink: AsyncStream<State>.Continuation

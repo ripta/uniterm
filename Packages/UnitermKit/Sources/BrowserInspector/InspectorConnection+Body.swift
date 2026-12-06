@@ -19,7 +19,49 @@ final class BodyTransfer {
   private var waiter: CheckedContinuation<Message, Never>?
   private var ended: Message?
 
+  /// What the transfer waits on now, when that wait began, and how many chunks have arrived. A
+  /// transfer that stalls names the one message that never came, which a timeout alone does not.
+  ///
+  /// The times come from the wall clock, not the connection's clock, since only a report reads them.
+  private var awaited = "its start"
+  private var awaitedSince = ContinuousClock.now
+  private var chunks = 0
+  private var slowest: (step: String, took: Duration)?
+
   init(id: Int) { self.id = id }
+
+  /// Notes that the transfer now waits on `step`, and how long the step before it took.
+  func waits(on step: String, chunkArrived: Bool = false) {
+    let now = ContinuousClock.now
+    let took = awaitedSince.duration(to: now)
+
+    if took > (slowest?.took ?? .zero) { slowest = (awaited, took) }
+
+    if chunkArrived { chunks += 1 }
+
+    awaited = step
+    awaitedSince = now
+  }
+
+  var progress: String {
+    var text =
+      "transfer \(id) has waited \(Self.milliseconds(awaitedSince.duration(to: .now))) ms on "
+      + "\(awaited), after \(chunks) chunks"
+
+    if let slowest {
+      text +=
+        ". Its slowest step before that was \(slowest.step), at "
+        + "\(Self.milliseconds(slowest.took)) ms"
+    }
+
+    return text
+  }
+
+  private static func milliseconds(_ duration: Duration) -> Int {
+    let parts = duration.components
+
+    return Int(parts.seconds) * 1000 + Int(parts.attoseconds / 1_000_000_000_000_000)
+  }
 
   func accept(_ message: Message) {
     let transfer: Int
@@ -96,10 +138,20 @@ extension InspectorConnection {
 
       return result
     } catch {
+      lastFailedBodyProgress = "\(transfer.progress), and then failed: \(error)"
+
       await release(session, transfer)
 
       throw error
     }
+  }
+
+  /// Where the running body transfer stands, or where the last one that failed stood. A test's
+  /// report of a read that never finishes prints it.
+  var bodyProgress: String? {
+    if let running = session?.body, !running.isRaw { return running.progress }
+
+    return lastFailedBodyProgress
   }
 
   /// A raw result that waits for its chunks gives way to a typed body or profile, which has no
@@ -115,6 +167,8 @@ extension InspectorConnection {
   /// another never finds the first one still held.
   func release(_ session: Session, _ transfer: BodyTransfer) async {
     if session.admitting {
+      transfer.waits(on: "the answer to body-release")
+
       _ = try? await session.client.deliver(["op": "body-release", "transfer": transfer.id])
     }
 
@@ -129,6 +183,8 @@ extension InspectorConnection {
       Int(retention.seconds) * 1000 + Int(retention.attoseconds / 1_000_000_000_000_000)
     let answer: [String: Any]
 
+    transfer.waits(on: "the answer to body-open")
+
     do {
       answer = try await session.client.deliver([
         "op": "body-open", "transfer": transfer.id, "ref": requestID,
@@ -140,6 +196,8 @@ extension InspectorConnection {
       throw Self.bodyError(
         answer["error"] as? String, size: (answer["size"] as? NSNumber)?.intValue)
     }
+
+    transfer.waits(on: "the ready message")
 
     let first = await wait(transfer)
 
@@ -164,6 +222,8 @@ extension InspectorConnection {
     while data.count < size {
       let offset = data.count
 
+      transfer.waits(on: "the answer to body-chunk at offset \(offset) of \(size)")
+
       do {
         let answer = try await session.client.deliver([
           "op": "body-chunk", "transfer": transfer.id, "offset": offset,
@@ -175,6 +235,8 @@ extension InspectorConnection {
       } catch let error as NetworkBodyError {
         throw error
       } catch { throw NetworkBodyError.bridgeEnded }
+
+      transfer.waits(on: "the chunk at offset \(offset) of \(size)")
 
       let message = await wait(transfer)
 
@@ -189,6 +251,7 @@ extension InspectorConnection {
       }
 
       data.append(chunk)
+      transfer.waits(on: "nothing, between chunks", chunkArrived: true)
     }
 
     return NetworkBody(data: data, isText: isText)
