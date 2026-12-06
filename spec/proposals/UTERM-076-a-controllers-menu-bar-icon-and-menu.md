@@ -455,6 +455,11 @@ system panel before the user reached uniterm's line. UTERM-022 keeps a form's ti
 reason. Converged in 1 pass.
 
 **Decided by:** user, 2026-11-30
+**Pending override:** bound the name in the header and the Revoke line. Pane chrome draws the full name in its Revoke
+lines, and a long script or file name made this drop-down about three times as wide as the Battery item's. The built
+bound cuts the script's name past 24 scalars and the verified ID past 52, in the middle, and never cuts the kind word or
+the PID. The full name is the tooltip and the accessibility label. Recommended by a work-queue run. The code keeps the
+bound until the user answers.
 
 ### While the controller is stopped
 
@@ -809,15 +814,16 @@ Amended 2026-12-05; see Decision Log.
 
 Amended 2026-12-05; see Decision Log.
 
-These checks need the user's own display and System Settings. No test can run them, and no test changes the system's
+These checks need the user's own display and System Settings. M3 needs M1 and M2, since its last step reads M2's
+open-menu captures. No test can run them, and no test changes the system's
 appearance or settings. Each result goes in the As built block. Steps 1 to 3 use the committed example
 `examples/menu-bar/menu-bar-icon.janet`. Run it from a uniterm tab at the root of the repository with `uniterm run
 examples/menu-bar/menu-bar-icon.janet`. The first run asks in Window > Pending Requests, so choose Allow for This Run.
 A red hammer shows in the menu bar until Control-C ends the script.
 
 - On a display with a notch, the user runs the example after filling the menu bar with other status items until the
-  hammer would sit under the notch. The user looks for the hammer, and for a status line that reads "macOS hid the menu
-  bar icon of Menu Bar Icon Example". The As built block records whether the hammer was hidden under the notch, and
+  hammer would sit under the notch. The user looks for the hammer, and for a status line that starts with "macOS hid the
+  menu bar icon of Menu Bar Icon Example". The line is longer, since it goes on to name the controller by kind and ID. The As built block records whether the hammer was hidden under the notch, and
   whether the line appeared. The user can also run `make test-app-select
   UI_TESTS='MenuBarUITests/testAnIconMacOSHidesPostsAStatusLineNamingTheController'` on that display and read its
   capture
@@ -830,6 +836,12 @@ A red hammer shows in the menu bar until Control-C ends the script.
   UI_TESTS='MenuBarUITests/testOnlyAPaletteSymbolShowsItsTintOnTheRealMenuBar'` and reads its captures. The As built
   block records the pixel counts it prints and whether the palette symbol's color reads clearly on that bar. The user
   repeats it with a light wallpaper and a dark wallpaper under the translucent bar
+- On the same appearance, the user runs `make test-app-select UI_TESTS='MenuBarUITests'` and reads three captures. From
+  `testATintedIconKeepsItsColorWhileTheDropDownIsOpen` the As built block records the red pixel counts it prints, closed
+  and open, and whether the icon's color reads clearly while its drop-down is open. From
+  `testTheDropDownRendersLikeASystemMenu` it records whether the drop-down reads like the Battery item's, beside that
+  capture, on this bar. From `testAStoppedControllersIconDimsAndItsMenuSaysSo` it records whether the dimmed icon and the
+  stopped drop-down read clearly on this bar
 
 ## Decision Log
 
@@ -984,8 +996,9 @@ A red hammer shows in the menu bar until Control-C ends the script.
   text had said the check would pick the route, and called the palette route "likely".
 - 2026-12-05 (work-queue run, best guess): M3 split from M1, and a check moved to M2. A check only the user can perform
   never holds a milestone. The notched display, the "Allow in the Menu Bar" setting, and the settings list's name for
-  the item need the user's hardware and settings. M3 depends on M1 alone, since its checks need only M1's icon, and it
-  names a committed example script to run. The dark menu bar and the wallpapers need a change of the system's
+  the item need the user's hardware and settings. M3 depended on M1 alone, since its checks needed only M1's icon, and it
+  names a committed example script to run. It now depends on M1 and M2, since the open-menu checks on the other appearance
+  moved into it. See the 2026-12-05 entry on M2's captures. The dark menu bar and the wallpapers need a change of the system's
   appearance. A test that changed it was refused by the run's permission check, and a test has no business changing a
   user's settings. M1's text had said the tint check "covers light and dark menu bars, and light and dark wallpapers",
   and the hidden-icon check covered all three cases. Both now cover what a test could capture. The "while the menu is
@@ -1015,6 +1028,23 @@ A red hammer shows in the menu bar until Control-C ends the script.
   image is not a template and the button's disabled look alone left it at full strength.
 - 2026-12-05 (work-queue run): UTERM-043 M2's check on the palette's use of the observed stop state, which waits on
   this proposal, is met here. UTERM-043 is not edited by this run.
+- 2026-12-05 (autonomous, override pending): the header and Revoke names are bounded in the drop-down. "How the menu
+  names its controller" says the header names the controller "as pane chrome does". Pane chrome was checked. The
+  badge's Revoke lines and the tab menu's Revoke line draw the full name, and only the tab menu's go-to lines cut it, at
+  the palette's 120 scalars. So the full name is what pane chrome draws, and the bound departs from the user's text.
+  The built bound keeps the width near a system menu's, and the full name stays as the tooltip and accessibility label.
+  The decision's text is unchanged, and a **Pending override:** line recommends the bound. The code keeps it until the
+  user answers.
+- 2026-12-05 (work-queue run, best guess): the stopped line in the drop-down omits the controller's name, since the
+  header directly above names it. The palette keeps the forms that carry it.
+- 2026-12-05 (work-queue run, best guess): a choice made during the 1 second a stop must hold before the icon dims is
+  dropped while the rows still show. It follows the observed stop state the palette uses, which the host reads at once.
+- 2026-12-05 (work-queue run, best guess): the string `"separator"` reads as `:separator`, since the JSON writer spells a
+  keyword as a string and the app cannot tell them apart.
+- 2026-12-05 (work-queue run, best guess): an SF Symbol name is at most 128 bytes, for the icon and for an entry. No
+  symbol name uniterm has met comes near it.
+- 2026-12-05 (work-queue run, best guess): M3 gains the open-menu checks on the other appearance, and depends on M1 and
+  M2. M2's captures are of the menu bar's look at the time of the run, and a test cannot change it.
 
 ## References
 

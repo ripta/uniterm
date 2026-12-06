@@ -903,6 +903,43 @@ final class DeclaredFileRunTests: XCTestCase {
     expect(await waitUntil { !started.process.isRunning }, "each-command did not stop")
   }
 
+  /// Catches the committed menu bar example drifting from what the app runs, and a Control-C that
+  /// cannot end it. The real file is declared, reviewed, and run. Its declaration parses to the
+  /// menu bar kind alone, its icon call reaches the presenter with the documented symbol and tint,
+  /// and one interrupt ends it, which takes the icon down. The run ends on the interrupt, so the
+  /// test does not wait out the example's ten minutes.
+  func testTheMenuBarExampleRunsPutsItsIconUpAndEndsOnOneInterrupt() async throws {
+    let presenter = RecordingMenuBar()
+
+    host.installMenuBar(presenter: presenter)
+
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    let example = root.appendingPathComponent("examples/menu-bar/menu-bar-icon.janet")
+    let started = try start(example)
+
+    defer { started.process.signal(SIGKILL) }
+
+    expect(
+      await waitUntil { started.output.text.contains("The icon is up") },
+      started.output.text + started.errors.text)
+
+    let run = try XCTUnwrap(host.allControllerRuns().first)
+
+    XCTAssertEqual(run.name, "Menu Bar Icon Example")
+    XCTAssertEqual(run.scopes, [.menuBar])
+    XCTAssertEqual(
+      presenter.shows.map(\.state), [MenuBarIconState(symbol: "hammer.fill", tint: .red)])
+
+    started.process.signal(SIGINT)
+
+    expect(await waitUntil { !started.process.isRunning }, "one interrupt did not end the example")
+    expect(
+      await waitUntil { presenter.events.last == .remove(run.connection) },
+      "the icon stayed after the example ended")
+  }
+
   /// Catches an identity approval of a package that covers a signed file with the same ID and key.
   /// The approval is written as the controller store writes it, and the file is still reviewed.
   func testAPackageIdentityApprovalDoesNotCoverASignedFile() async throws {

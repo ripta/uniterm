@@ -114,4 +114,19 @@ All are logged in the proposal's Decision Log.
 
 ## Row review
 
-Queued.
+Commit: "Close the gaps the menu bar row review found".
+
+A reviewer read the row's range as a whole. Findings and their outcomes:
+
+1. M3 left out the open-menu checks M2 handed to it: fixed. M3's dark-bar step now runs the open-tint, drop-down render, and stopped tests. M3 depends on M2.
+2. The example script ignored a single Control-C for up to 10 minutes, because `os/sleep` resumes after an interrupt: fixed with a loop of one-second sleeps. A test that runs the real file and sends one SIGINT failed on the old script and passes now.
+3. Nothing tested the example: added a run test and a lint test.
+4. The drop-down's header and Revoke lines bound the drawn name, while the user's decision "How the menu names its controller" says they name it as pane chrome does. Pane chrome draws the full name in its Revoke lines. The decision's text stays as the user wrote it. A **Pending override:** line under it recommends the bound, for the width against the system menus. The bound stays in code until the user answers. Four other M2 best guesses gained Decision Log entries.
+5. docs/scripting.md lacked the 32 KiB layout bound: added, with the 128-byte symbol bound.
+6. M3's status line text was only its start: reworded.
+7. An unused named stopped-line form: removed.
+8. The flaky-test sighting added no tracing: the shared UI helper now attaches a click report before each review click. It names the target's frame and hittable state, the window's state, and the windows under the click point. A failed run keeps it. The flaky-tests entry says what the next sighting will show.
+
+Checks: `make fmt-check` and `make lint` clean. Full `make test-package` exit 0. `make test-app-select` MenuBarUITests and ControllerConsentUITests passed. The shared UI helper changed, so the full `make test-app` at the end of the run covers it.
+
+The row's queue line moved to `history.md`. UTERM-076 stays accepted, since M3 is the user's.

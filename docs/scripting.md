@@ -180,7 +180,7 @@ own title. A name repeated within one kind is refused.
   So is an action, group, or list that names a command the file did not declare under `:menu-bar`.
 - A layout holds at most 64 rows. Each element counts for one, except a group or list, which counts one for each entry.
   Text is at most 256 bytes. It is refused past that, and shown neutralized and cut to 120 characters. A `:value` and a
-  `:selected` are strings of at most 256 bytes, never cut.
+  `:selected` are strings of at most 256 bytes, never cut. The layout as JSON is at most 32 KiB, and an SF Symbol name at most 128 bytes.
 - Before the first call, the drop-down holds only uniterm's lines. The layout belongs to the run. `remove-menu-bar-icon`
   keeps it, and the next icon shows it. It goes when the run's authority ends.
 - Choosing a row records a command event, read through `command-events` and `each-command`. Its `:input` is

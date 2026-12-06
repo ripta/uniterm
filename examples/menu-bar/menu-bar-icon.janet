@@ -15,4 +15,7 @@
 (uniterm/set-menu-bar-icon {:symbol "hammer.fill" :tint :red})
 (print "The icon is up. Press Control-C to take it down.")
 (flush)
-(os/sleep 600)
+
+# A single long sleep cannot be interrupted, since the system retries it after a signal. Short
+# sleeps let one Control-C reach the VM within a second.
+(for _ 0 600 (os/sleep 1))

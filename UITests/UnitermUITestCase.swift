@@ -328,8 +328,15 @@ class UnitermUITestCase: XCTestCase {
   /// closes after, so the terminal takes the keys again. A test that runs a declared script file
   /// calls it once the script is started, since the file runs no code until its powers are allowed.
   func answerFirstReview(in app: XCUIApplication, pressing identifier: String) {
-    app.menuBars.menuBarItems["Window"].click()
-    app.menuBars.menuItems["Pending Requests\u{2026}"].click()
+    let windowMenu = app.menuBars.menuBarItems["Window"]
+
+    recordClickTarget(windowMenu, named: "window-menu", in: app)
+    windowMenu.click()
+
+    let pending = app.menuBars.menuItems["Pending Requests\u{2026}"]
+
+    recordClickTarget(pending, named: "pending-requests-item", in: app)
+    pending.click()
 
     let panel = app.windows["pending-requests-window"]
 
@@ -339,7 +346,10 @@ class UnitermUITestCase: XCTestCase {
 
     XCTAssertTrue(row.appears(timeout: 30), "the review never reached the panel")
     XCTAssertTrue(
-      waitUntilHittable(row), "the review's row cannot take a click. \(focusReport(app))")
+      waitUntilHittable(row),
+      "the review's row cannot take a click. \(focusReport(app)) "
+        + clickReport(row, window: panel, in: app))
+    recordClickTarget(row, named: "review-row", window: panel, in: app)
     row.click()
 
     let button = panel.buttons[identifier]
@@ -636,6 +646,90 @@ class UnitermUITestCase: XCTestCase {
 
     return "The app is \(Self.describe(app.state)). The frontmost app is \(front ?? "none"). "
       + "In the app, \(holder) has keyboard focus."
+  }
+
+  /// What a click on `element` would meet, for a failure that names none of it: the element's frame
+  /// and whether it can take a click, the window's frame and whether it is on a screen and holds
+  /// the keyboard, the frontmost app, and the windows on screen at the click point, front first.
+  /// The numbers are screen points with the origin at the top left, as XCUITest reports them.
+  func clickReport(
+    _ element: XCUIElement, window: XCUIElement? = nil, in app: XCUIApplication
+  ) -> String {
+    var parts: [String] = []
+
+    guard element.exists else {
+      return "The element does not exist. " + focusReport(app)
+    }
+
+    let frame = element.frame
+    let point = CGPoint(x: frame.midX, y: frame.midY)
+
+    parts.append("Element frame \(Self.text(frame)), hittable \(element.isHittable).")
+
+    if let window {
+      if window.exists {
+        let onScreen = NSScreen.screens.contains { $0.frame.intersects(window.frame) }
+
+        let keyed =
+          app.windows.matching(NSPredicate(format: "hasKeyboardFocus == true"))
+          .matching(identifier: window.identifier).count > 0
+        let hittable = window.isHittable
+        let frame = Self.text(window.frame)
+
+        parts.append(
+          "Window frame \(frame), on a screen \(onScreen), key \(keyed), hittable \(hittable).")
+      } else {
+        parts.append("The window does not exist.")
+      }
+    }
+
+    let covering = Self.windows(at: point).prefix(4).joined(separator: "; ")
+
+    parts.append(
+      "Windows at the click point \(Int(point.x)),\(Int(point.y)), front first: "
+        + (covering.isEmpty ? "none" : covering) + ".")
+    parts.append(focusReport(app))
+
+    return parts.joined(separator: " ")
+  }
+
+  /// Keeps `clickReport` for a click as a text attachment. A passing test deletes it, and a failed
+  /// test keeps it, so the report is there when the click itself crashes the test, as XCUITest's
+  /// own "point.x != INFINITY" assertion does before any message of ours.
+  func recordClickTarget(
+    _ element: XCUIElement, named name: String, window: XCUIElement? = nil,
+    in app: XCUIApplication
+  ) {
+    let attachment = XCTAttachment(
+      string: clickReport(element, window: window, in: app))
+
+    attachment.name = "click-target-\(name)"
+    add(attachment)
+  }
+
+  private static func text(_ frame: CGRect) -> String {
+    "{\(Int(frame.minX)), \(Int(frame.minY)), \(Int(frame.width)) x \(Int(frame.height))}"
+  }
+
+  /// The windows on screen that hold `point`, front first, as owner, layer, and frame.
+  private static func windows(at point: CGPoint) -> [String] {
+    guard
+      let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+        as? [[String: Any]]
+    else { return [] }
+
+    return list.compactMap { info in
+      guard let bounds = info[kCGWindowBounds as String] as? [String: CGFloat],
+        let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"],
+        let height = bounds["Height"],
+        CGRect(x: x, y: y, width: width, height: height).contains(point)
+      else { return nil }
+
+      let owner = info[kCGWindowOwnerName as String] as? String ?? "unknown"
+      let layer = info[kCGWindowLayer as String] as? Int ?? 0
+
+      return "\(owner) layer \(layer) \(text(CGRect(x: x, y: y, width: width, height: height)))"
+    }
   }
 
   private static func describe(_ state: XCUIApplication.State) -> String {
