@@ -110,6 +110,165 @@ final class PaneTreeUITests: UnitermUITestCase {
     try expectKeyboardInTheZoomedPane(in: app, after: errors)
   }
 
+  /// Catches a controller zoom that lands under a sheet and never gives the zoomed pane the
+  /// keyboard once the sheet is answered, and a sheet whose answer goes missing when a zoom hides
+  /// the pane it asked about.
+  ///
+  /// A script opens two terminals and waits for a file. The second terminal runs a program, and
+  /// Cmd-W on it raises the close question as a sheet. The test writes the file only then, so the
+  /// zoom of the first terminal cannot land before the sheet is up. Close Pane closes the hidden
+  /// second terminal, the zoom stays, and a line typed afterwards runs in the first.
+  ///
+  /// A zoomed window hides its other panes from accessibility, so the close is read after the test
+  /// ends the zoom. It cannot prove the order of the sheet's end and the close.
+  func testAControllerZoomThatLandsUnderASheetGivesTheZoomedPaneTheKeyboard() throws {
+    let release = scratch + "-zoom-release"
+
+    addTeardownBlock { try? FileManager.default.removeItem(atPath: release) }
+
+    let app = launchApp()
+    let window = app.windows["main-window"]
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    // A declared file reads no disk without the capability. The loop is the script's poll for the
+    // test's signal, as `pollUntil` is the test's.
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Zoom Probe"}
+        {:kind :pane-control}
+        {:kind :pane-zoom}
+        {:kind :capability :name :fs-read})
+
+      (import uniterm)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :terminal :control :remote-controlled}
+                      {:open :terminal :control :remote-controlled}]}))
+
+      (def [_ zoomed _] (layout :panes))
+
+      (while (nil? (os/stat "\(release)")) (os/sleep 0.05))
+
+      (print (get (uniterm/zoom-pane (zoomed :pane-id)) :outcome))
+      """, named: "zoom-sheet", allowing: ["fs-read"], in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    func errors() -> String {
+      (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "no error output"
+    }
+
+    XCTAssertTrue(
+      waitForPaneCount(3, in: window), "the layout opened another number of panes. \(errors())")
+
+    let panes = panesInReadingOrder(in: window)
+    let zoomedID = panes[1].identifier
+    let closingID = panes[2].identifier
+    let closing = window.groups[closingID].textViews["terminal"]
+
+    XCTAssertTrue(
+      waitFor(closing, timeout: 40) { $0.contains("% ") }, "the second terminal has no prompt")
+    XCTAssertTrue(
+      waitFor(window.groups[zoomedID].textViews["terminal"], timeout: 40) { $0.contains("% ") },
+      "the first terminal has no prompt")
+
+    closing.click()
+    XCTAssertTrue(waitForValue("focused", of: window.groups[closingID]))
+
+    // The program prints the marker itself, so the marker shows only once it runs in the
+    // foreground, and the close has something to ask about.
+    app.typeText("sh -c \"echo ready-$((40+2)); exec sleep 300\"\n")
+    XCTAssertTrue(
+      waitFor(closing, timeout: 20) { $0.contains("ready-42") },
+      "the program never started. \(focusReport(app))")
+
+    app.typeKey("w", modifierFlags: .command)
+
+    let sheet = window.sheets.firstMatch
+
+    XCTAssertTrue(sheet.appears(timeout: 10), "closing a pane with a running program never asked")
+    XCTAssertTrue(sheet.buttons["Close Pane"].exists, "the sheet is not the close question")
+    XCTAssertFalse(
+      window.descendants(matching: .any)["status-other-panes-hidden"].exists,
+      "the zoom landed before the sheet was up")
+
+    try write("go\n", to: release)
+
+    let zoomMark = window.descendants(matching: .any)["status-other-panes-hidden"]
+
+    XCTAssertTrue(
+      zoomMark.appears(timeout: 20), "the zoom never landed under the sheet. \(errors())")
+    XCTAssertTrue(sheet.exists, "the zoom took the sheet down")
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errors())
+    XCTAssertEqual(
+      try String(contentsOfFile: run.output, encoding: .utf8)
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      "zoomed", errors())
+
+    sheet.buttons["Close Pane"].click()
+    XCTAssertTrue(waitForNoSheet(in: window), "the sheet stayed after its answer")
+
+    try expectKeyboardInTheZoomedPane(in: app, after: errors())
+    XCTAssertEqual(paneGroups(in: window).firstMatch.identifier, zoomedID)
+
+    app.menuBars.menuBarItems["View"].click()
+    app.menuBars.menuItems["Zoom Pane"].click()
+
+    XCTAssertTrue(waitUntilGone(zoomMark), "Zoom Pane did not end the zoom")
+    XCTAssertTrue(
+      waitForPaneCount(2, in: window),
+      "Close Pane did not close exactly the pane it asked about. The window holds "
+        + "\(paneGroups(in: window).allElementsBoundByIndex.map(\.identifier))")
+    XCTAssertFalse(window.groups[closingID].exists, "the pane the sheet asked about stayed open")
+    XCTAssertTrue(window.groups[zoomedID].exists, "the zoomed pane closed")
+    XCTAssertTrue(window.groups["pane-1"].exists, "the source pane closed")
+  }
+
+  /// Starts a declared script as the shared `startScript` does, with `--allow` for each capability
+  /// in `capabilities`. The file must declare each one.
+  private func startScript(
+    _ source: String, named name: String, allowing capabilities: [String], in app: XCUIApplication
+  ) throws -> ScriptRun {
+    let command = try bundledCommand()
+    let script = scratch + "-\(name).janet"
+    let shell = scratch + "-\(name).sh"
+    let run = ScriptRun(
+      status: scratch + "-\(name).status", output: scratch + "-\(name).out",
+      errors: scratch + "-\(name).err")
+    let flags = capabilities.map { "--allow \($0) " }.joined()
+
+    try write(source, to: script)
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        "\(command)" run \(flags)--socket "\(testSocket)" "\(script)" > "\(run.output)" 2> "\(run.errors)"
+        code=$?
+        [ $code -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      printf '\\033[H\\033[2J\\033[3J'
+      echo "exit=$code" > "\(run.status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [script, shell, run.status, run.output, run.errors] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    return run
+  }
+
   /// Catches a controller zoom that leaves the keyboard in a pane it hid, when the main window is
   /// key. A script opens a terminal and a text viewer and declares a key. The user clicks the
   /// viewer, so it holds the keyboard, and presses the key. The script zooms the terminal. The

@@ -528,6 +528,188 @@ final class ControllerConsentUITests: UnitermUITestCase {
     XCTAssertTrue(waitUntilGone(approval, timeout: 10), "the file approval stayed after Revoke")
   }
 
+  private static let browserPowers = "uterm-019-m6-browser-powers-review"
+
+  /// The entry each declared power gets under `Asks for:`. The review sorts them its own way.
+  private static let browserPowerEntries = [
+    "Control panes it may address",
+    "Open and navigate browser tabs, with network access signed in as you, whatever its "
+      + "sandbox allows, and change those tabs' user agent, zoom, and print-media rendering",
+    "Read the addresses and titles of the browser tabs it opened",
+    "Run JavaScript in the browser tabs it opened, answer their dialogs, and read and change "
+      + "anything their pages show, signed in as you. It also sees each dialog's message in the "
+      + "page events, and the frames a page embeds, with their origins, in the page events and "
+      + "the frame list, even with no browser read",
+    "Send mouse clicks, scrolling, and key presses to the browser tabs it opened, as if you "
+      + "made them, which lets a page open pop-ups, write the clipboard, enter fullscreen, and "
+      + "play sound. A click counts as yours for downloads and for links to other apps. With "
+      + "browser script it can also run script that the page treats as started by your own "
+      + "click or key press",
+    "Read and write the cookies of the sites its browser tabs have loaded, session cookies and "
+      + "HttpOnly ones included",
+    "Take an image of what a pane or tab it controls shows, including the tab it runs in with "
+      + "the output of earlier commands, and a file of yours only where it may read that file. "
+      + "Also write a browser tab it opened as a PDF, and find text in it",
+  ]
+
+  /// The paragraph the review adds for each browser power, in the order the review shows them.
+  /// They are written out here, so a change to the app's wording fails the test.
+  private static let browserPowerParagraphs = [
+    "Browser navigation is network access signed in as you. It reaches whatever the browser can, "
+      + "whatever this controller's own sandbox allows. It can also change a tab's user agent, "
+      + "which every site it loads there sees, its zoom, and whether the page renders as print "
+      + "media.",
+    "Browser read returns the addresses of tabs it opened, and follows what those tabs do: loads, "
+      + "redirects, failures, a page process that stopped, and the frames a page embeds, with "
+      + "their origins. An address may carry a token.",
+    "Browser script runs JavaScript in the tabs it opened. It can read and change anything a page "
+      + "shows, signed in as you. It answers a page's dialogs. It also sees each dialog's message, "
+      + "and the frames a page embeds with their origins, through page events and the frame list, "
+      + "even with no browser read. The page sees none of your activation from its scripts. On a "
+      + "build whose WebKit uniterm has not checked, running a script also needs browser input, "
+      + "since the page then sees your activation, and browser script alone is refused.",
+    "Browser input sends mouse clicks, scrolling, and key presses to the browser tabs it opened, "
+      + "as if you made them. A click moves keyboard focus to the tab. The page sees real input "
+      + "from you, which unlocks what pages allow only after a user's act: opening pop-up windows, "
+      + "writing to your clipboard, entering fullscreen, and playing sound. Text it types into a "
+      + "form field is entered as if you typed it. Held with browser script, it also runs script "
+      + "that the page treats as started by your own click or key press. A click it makes counts "
+      + "as yours for the browser's own checks, so a click on a download link saves the file with "
+      + "no question, and a click on a link to another app hands the link on as yours would. It "
+      + "sends no window or menu key.",
+    "Browser cookies returns session cookies, HttpOnly ones included, which work outside uniterm "
+      + "and sign in as you. It reaches only the sites that tabs it opened have loaded. Held with "
+      + "browser navigation, browser script, or browser input, it reaches every site, since those "
+      + "can load any site. It can also write cookies. A cookie it writes goes into the browser's "
+      + "own store and stays after the run ends. It also changes what your own tabs on that site "
+      + "send, including your sign-in.",
+    "Pane capture takes an image of what a pane or tab it controls shows. An image of the tab it "
+      + "runs in shows everything visible there, including the output of earlier commands. Any "
+      + "other tab must be one it opened. It never shows a file of yours outside the paths it may "
+      + "read. In a browser tab it opened it can also write the whole page as a PDF, and search "
+      + "the page for text, which selects and scrolls to a match. Searches reveal any text the "
+      + "page holds. Held with browser navigation, a capture or a PDF shows any site you are "
+      + "signed in to, since navigation can load any site.",
+  ]
+
+  /// Keeps the Pending Requests panel with the review of a script that asks for pane control and
+  /// every browser power, at the detail's top and at its end, for a person to judge how that much
+  /// text sits in the window.
+  ///
+  /// It also catches a review that drops a power's entry or its paragraph, one that words either
+  /// differently, one that shows the paragraphs out of order, and a detail that cannot scroll to
+  /// its last line. It makes no judgment of the wrapping.
+  func testAReviewOfEveryBrowserPowerForReviewLight() throws {
+    try reviewEveryBrowserPower(appearance: "light")
+  }
+
+  /// The same review in Dark. See `testAReviewOfEveryBrowserPowerForReviewLight`.
+  func testAReviewOfEveryBrowserPowerForReviewDark() throws {
+    try reviewEveryBrowserPower(appearance: "dark")
+  }
+
+  private func reviewEveryBrowserPower(appearance: String) throws {
+    let script = scratch + "-browser-powers.janet"
+
+    try write(
+      """
+      (declare-permissions {:name "Synthetic Browser Driver"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :browser-script}
+        {:kind :browser-input}
+        {:kind :browser-cookies}
+        {:kind :pane-capture})
+
+      (print "browser powers file ran")
+
+      """, to: script)
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+
+    defer { try? FileManager.default.removeItem(atPath: script) }
+
+    _ = waitForTerminal(in: app)
+
+    let run = try startRun(script, named: "browser-powers", in: app)
+    let indicator = window.descendants(matching: .any)["status-window-pending-permissions"]
+
+    XCTAssertTrue(
+      indicator.appears(timeout: 30),
+      "the window never showed the review. \(runReport(run))")
+
+    let panel = openPendingRequests(in: app)
+    let row = panel.tables["pending-requests-table"].tableRows.firstMatch
+
+    XCTAssertTrue(row.appears(timeout: 30), "the review never reached the panel")
+    row.click()
+
+    let detail = panel.staticTexts["pending-requests-detail"]
+
+    XCTAssertTrue(
+      waitFor(detail, timeout: 5) {
+        $0.contains("Script file: Synthetic Browser Driver") && $0.contains("Version: ")
+      }, "the panel does not show the file. \(panelReport(panel))")
+
+    let text = detail.value as? String ?? ""
+    let asks = try XCTUnwrap(text.range(of: "\nAsks for:\n"), "the review lists no powers")
+    var from = asks.upperBound
+
+    for entry in Self.browserPowerEntries {
+      XCTAssertNotNil(
+        text.range(of: "  " + entry + "\n", range: asks.upperBound..<text.endIndex),
+        "the review lists no entry \"\(entry)\". It reads: \(text)")
+    }
+
+    for paragraph in Self.browserPowerParagraphs {
+      let found = text.range(of: paragraph, range: from..<text.endIndex)
+
+      XCTAssertNotNil(found, "the review does not go on with \"\(paragraph)\". It reads: \(text)")
+      from = found?.upperBound ?? from
+    }
+
+    for title in ["Allow Once", "Allow for This Run", "Deny"] {
+      XCTAssertTrue(panel.buttons[title].isHittable, "the review hides \(title)")
+    }
+
+    keepForReview(panel, check: Self.browserPowers, name: "\(appearance)-top")
+
+    // The detail's frame is the whole text, and the scroll view's is the part that shows. So the
+    // text is at its end once its bottom edge is inside the scroll view.
+    let area = panel.scrollViews.containing(.staticText, identifier: "pending-requests-detail")
+      .firstMatch
+
+    func atEnd() -> Bool { detail.frame.maxY <= area.frame.maxY + 1 }
+
+    func report() -> String { "The detail is \(detail.frame), inside \(area.frame)." }
+
+    XCTAssertTrue(area.exists, "the detail sits in no scroll view")
+    XCTAssertGreaterThan(
+      detail.frame.height, area.frame.height, "the detail is no longer than its area. \(report())")
+    XCTAssertFalse(atEnd(), "the detail started at its end. \(report())")
+
+    // Which way a wheel turns the text follows the system's scroll direction, which the test does
+    // not read or change. A wheel the wrong way leaves the text at its top, and the other follows.
+    sendWheel(deltaY: -20000, at: area, in: panel, context: report())
+
+    if !pollUntil(timeout: 2, atEnd) {
+      sendWheel(deltaY: 20000, at: area, in: panel, context: report())
+    }
+
+    XCTAssertTrue(pollUntil(timeout: 5, atEnd), "the detail never scrolled to its end. \(report())")
+
+    for title in ["Allow Once", "Allow for This Run", "Deny"] {
+      XCTAssertTrue(panel.buttons[title].isHittable, "the scrolled review hides \(title)")
+    }
+
+    keepForReview(panel, check: Self.browserPowers, name: "\(appearance)-end")
+    panel.buttons["Deny"].click()
+
+    XCTAssertNotEqual(waitForFile(run), "exit=0\n", "a denied review still ran")
+  }
+
   /// Shows the review of a script file that declares reading paths under the home folder, which
   /// lies around protected locations. The test attaches the panel for a person to read and denies
   /// the review. It proves only that the review reaches the panel.

@@ -8,8 +8,8 @@ import XCTest
 /// The tab bar exposes each tab as `tab-N` with the value `selected` or `unselected`, as the
 /// terminal's does.
 ///
-/// No test loads a page from the network. A restored `about:blank` is the one address that loads
-/// without a server.
+/// No test loads a page from the network. A restored `about:blank` loads without a server, and
+/// the screenshot tests load their pages from `BrowserFixtureServer` on the loopback interface.
 @MainActor
 final class BrowserUITests: UnitermUITestCase {
   private func plantBrowser(payload: String, version: Int = 1) throws {
@@ -396,5 +396,174 @@ final class BrowserUITests: UnitermUITestCase {
       waitFor(addressField(in: window), timeout: 10) { $0.contains("zq-typed") },
       "the typed text did not reach the address bar: "
         + "\(String(describing: addressField(in: window).value))")
+  }
+
+  // MARK: Screenshots
+
+  private static let paintedPage = """
+    <!doctype html><title>Painted</title>
+    <body style="margin:0;background:#ffffff">
+    <p>Painted fixture</p>
+    <div style="height:120px;background:#2a6fdb"></div>
+    </body>
+    """
+
+  /// Taller than the 16384 pixels one side of a full page image may hold, at any display scale.
+  private static let longPage = """
+    <!doctype html><title>Long</title>
+    <body style="margin:0;background:#ffffff">
+    <p>Long fixture</p>
+    <div style="height:20000px;background:linear-gradient(#2a6fdb,#db6f2a)"></div>
+    </body>
+    """
+
+  /// Launches the app, starts the fixture server from its terminal, opens a browser pane, and
+  /// loads `html` there. Returns once the page shows `text`.
+  private func openBrowser(
+    showing html: String, text: String
+  ) throws -> (app: XCUIApplication, window: XCUIElement) {
+    let app = launchApp()
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    try server.write(page: "page.html", html)
+
+    let port = try server.start(in: self, app: app)
+    let window = openBrowser(in: app)
+
+    app.typeKey("l", modifierFlags: .command)
+    app.typeText("http://127.0.0.1:\(port)/page.html\n")
+
+    XCTAssertTrue(server.waitForRequest("GET /page.html"), "the page was never requested")
+    XCTAssertTrue(
+      window.webViews.firstMatch.staticTexts[text].appears(timeout: 15),
+      "the page never showed. \(focusReport(app))")
+
+    return (app, window)
+  }
+
+  /// Catches a Save Screenshot As that writes nothing for a browser tab, writes an image of another
+  /// size than the page area, or writes a blank one, as a view capture of a web view is. The panel
+  /// is answered through the debug hook. The test never runs Copy Screenshot, since that would
+  /// replace the developer's clipboard. It cannot prove the image shows the page as the screen did.
+  func testSaveScreenshotAsWritesAPNGOfThePage() throws {
+    let target = URL(fileURLWithPath: scratch + "-screenshot.png")
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    let (app, window) = try openBrowser(showing: Self.paintedPage, text: "Painted fixture")
+    let page = window.webViews.firstMatch.frame
+    let scale = pixelsPerPoint(of: window)
+
+    let saved = try saveScreenshot(
+      "Save Screenshot As\u{2026}", to: target, in: app, window: window)
+
+    XCTAssertEqual(CGFloat(saved.image.pixelsWide), page.width * scale, accuracy: 2)
+    XCTAssertEqual(CGFloat(saved.image.pixelsHigh), page.height * scale, accuracy: 2)
+    XCTAssertFalse(isOneFlatColor(saved.image), "the screenshot is one flat color")
+    XCTAssertFalse(saved.message.contains("too large"), "a page that fits was reported as cut")
+  }
+
+  /// Catches a full page image of a very long page that is saved as a plain success, with no word
+  /// that it was cut, and one that is not cut at the limits. The page is 20000 points tall, past
+  /// the 16384 pixels a side may hold. The message is a warning in the status bar, and the image
+  /// stops at the side limit or at the 50 million pixel area limit, whichever comes first. The test
+  /// cannot prove the message shows in the warning style.
+  func testSaveFullPageScreenshotAsOfAVeryLongPageSaysItWasCut() throws {
+    let target = URL(fileURLWithPath: scratch + "-full-page.png")
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    let (app, window) = try openBrowser(showing: Self.longPage, text: "Long fixture")
+
+    let saved = try saveScreenshot(
+      "Save Full Page Screenshot As\u{2026}", to: target, in: app, window: window)
+
+    XCTAssertTrue(
+      saved.message.contains(
+        "The page was too large to capture whole, so the image stops where the limit was reached."
+      ), "the message does not say the page was cut: \(saved.message)")
+    XCTAssertEqual(
+      saved.image.pixelsHigh, min(16384, 50_000_000 / saved.image.pixelsWide),
+      "the image is not cut at the limits")
+    XCTAssertGreaterThan(
+      CGFloat(saved.image.pixelsHigh), window.frame.height * pixelsPerPoint(of: window),
+      "the image holds no more than the window shows")
+    XCTAssertFalse(isOneFlatColor(saved.image), "the screenshot is one flat color")
+  }
+}
+
+/// What the screenshot tests of every applet share. `TextViewerUITests` uses these too.
+extension UnitermUITestCase {
+  /// Chooses `title` in the File menu, answers the save panel through the debug hook with `target`,
+  /// and returns the PNG the app wrote with the status bar's message about it. The system's panel
+  /// never shows. The app asks where to save only once the capture is done, and a capture has at
+  /// most 10 seconds.
+  func saveScreenshot(
+    _ title: String, to target: URL, in app: XCUIApplication, window: XCUIElement,
+    file: StaticString = #filePath, line: UInt = #line
+  ) throws -> (image: NSBitmapImageRep, message: String) {
+    app.menuBars.menuBarItems["File"].click()
+
+    let item = app.menuBars.menuItems[title]
+
+    XCTAssertTrue(item.appears(timeout: 5), "File has no \(title)", file: file, line: line)
+    XCTAssertTrue(item.isEnabled, "\(title) is disabled", file: file, line: line)
+    item.click()
+
+    let status = window.staticTexts["status-message"]
+    let asked = waitForFile(savePanelAnswer + ".asked", timeout: 15)
+
+    XCTAssertTrue(
+      asked?.hasPrefix("sheet ") ?? false,
+      "the save panel did not hang from the window. The app asked \(asked ?? "nothing"), and the "
+        + "status bar reads \(status.exists ? String(describing: status.value) : "nothing").",
+      file: file, line: line)
+    XCTAssertTrue(
+      asked?.hasSuffix(".png\n") ?? false, "the suggested name is not a PNG", file: file,
+      line: line)
+
+    try (target.path + "\n").write(toFile: savePanelAnswer, atomically: true, encoding: .utf8)
+
+    let saved = "Saved a screenshot as \u{201C}\(target.lastPathComponent)\u{201D}."
+
+    XCTAssertTrue(
+      waitFor(status, timeout: 20) { $0.contains(saved) },
+      "the status bar never said the screenshot was saved", file: file, line: line)
+
+    let bytes = try Data(contentsOf: target)
+
+    XCTAssertEqual(
+      Array(bytes.prefix(8)), [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+      "the file is not a PNG", file: file, line: line)
+
+    let image = try XCTUnwrap(
+      NSBitmapImageRep(data: bytes), "the PNG does not decode", file: file, line: line)
+
+    return (image, status.value as? String ?? "")
+  }
+
+  /// The display's pixels per point, read from a screenshot of the window.
+  func pixelsPerPoint(of window: XCUIElement) -> CGFloat {
+    guard
+      let image = window.screenshot().image.cgImage(
+        forProposedRect: nil, context: nil, hints: nil), window.frame.width > 0
+    else { return 0 }
+
+    return (CGFloat(image.width) / window.frame.width).rounded()
+  }
+
+  /// Whether every sampled pixel of the image has one color. The samples are a grid of 64 by 64, so
+  /// a mark thinner than a grid cell can go unseen.
+  func isOneFlatColor(_ image: NSBitmapImageRep) -> Bool {
+    let first = image.colorAt(x: 0, y: 0)
+
+    for y in stride(from: 0, to: image.pixelsHigh, by: max(1, image.pixelsHigh / 64)) {
+      for x in stride(from: 0, to: image.pixelsWide, by: max(1, image.pixelsWide / 64)) {
+        if image.colorAt(x: x, y: y) != first { return false }
+      }
+    }
+
+    return true
   }
 }

@@ -1010,6 +1010,24 @@ Log.
 - On 2026-11-28 the placeholder hand check became a screenshot review, taken by `PlaceholderPaneReviewUITests`. A click
   on a placeholder does not move the focus. That is filed as `spec/bugs/20261128-placeholder-pane-ignores-clicks.md` and
   held in the test as an expected failure.
+- On 2026-12-06 user03 ran the hand check `uterm-001-m8-unplugged-display` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, and it passed.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-001-m8-placeholder-pane-look`, taken on "Collect review
+  screenshots from tests that hold an expected failure" with 29 uncommitted files, and asked for changes. In a narrow
+  pane the heading is cut off at "This pane could not be res", and a long "Saved as" line is cut off too. The tester
+  also asked for a button under the message that closes the pane.
+- Both are built in "Wrap a placeholder pane's text and give it a Close Pane button". The heading and the "Saved as"
+  line wrap. The saved type stops at three lines and shows whole in a tooltip, since it is whatever the layout file
+  held. Close Pane closes the pane as Cmd-W does, so Cmd-Shift-T brings the saved pane back as a placeholder with its
+  bytes. The screenshots were taken again on that commit and wait for a second review. The UI test's reopen was
+  refused at the window's minimum width, which is filed as
+  `spec/bugs/20261205-reopen-refused-in-a-window-that-fits-the-pane.md`. The test widens the window first.
+- On 2026-12-06 the user reviewed the retaken screenshots, and the placeholder panes look right. The user found the
+  status bar's warning indicator out of place in some of them, such as `light-narrow.png`, where it floats partway
+  along an idle bar. The bar's layout did not say which segment takes its spare room, so the indicator sometimes
+  took it. "Give the status bar's spare room to the message area" fixes that. The indicator now sits at the trailing
+  edge with the other slots, idle or not. The screenshots were taken again on that commit.
+- On 2026-12-06 the user reviewed those screenshots, and they look right.
 
 ### M9: User visual check
 

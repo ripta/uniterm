@@ -189,6 +189,30 @@ final class ImageViewerUITests: UnitermUITestCase {
     attachScreenshot("image viewer, sRGB PNG", of: window)
   }
 
+  /// Catches a Save Screenshot As that writes no file for an image viewer, a PNG that is not the
+  /// pane's size, and one that holds the backdrop alone. The viewer draws its image in raw layers,
+  /// which a capture of the view hierarchy leaves out, so a flat PNG is that regression.
+  ///
+  /// It cannot prove the PNG shows the same picture as the pane. A person compares the two in the
+  /// screenshot review.
+  func testSaveScreenshotAsWritesAPNGOfTheImage() throws {
+    let file = try writePNG("shot.png", in: try makeFolder())
+    let target = try makeFolder().appendingPathComponent("saved.png")
+
+    try plantViewer(path: file.path, kind: "file", current: "shot.png")
+
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(viewer(in: window).appears(timeout: 20), "no image viewer pane")
+    XCTAssertTrue(
+      waitFor(segment(0, in: window), timeout: 20) { $0 == "400 \u{00D7} 200" },
+      "the image never showed")
+
+    try saveFocusedTabScreenshot(to: target, in: app, window: window)
+    try expectSavedScreenshot(at: target, toCover: viewer(in: window), in: window)
+  }
+
   /// Catches a layout that loses the folder or its current image over a relaunch, and a restore that
   /// shows the wrong picture. A planted folder pane restores on its second image at fit, and a
   /// quit saves a layout that holds the path and no pixels.

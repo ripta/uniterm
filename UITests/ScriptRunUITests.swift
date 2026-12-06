@@ -145,4 +145,226 @@ final class ScriptRunUITests: UnitermUITestCase {
     XCTAssertTrue(none.contains("no uniterm is reachable"), none)
     XCTAssertTrue(refused.contains("Reinstall"), refused)
   }
+
+  // MARK: Captures
+
+  private static let pngSignature: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+
+  /// Janet that reads the PNG behind a capture chunk by chunk, writes its bytes to standard output,
+  /// frees the handle, and returns how many bytes it read. A script's sandbox opens no file, so the
+  /// shell's redirect is what puts the image on disk.
+  private static let writePNG = """
+    (defn write-png [shot]
+      (var offset 0)
+      (var more true)
+
+      (while more
+        (def data ((uniterm/read-capture (shot :handle) offset) :data))
+
+        (if (empty? data)
+          (set more false)
+          (do
+            (file/write stdout data)
+            (+= offset (length data)))))
+
+      (file/flush stdout)
+      (uniterm/discard-capture (shot :handle))
+
+      offset)
+    """
+
+  /// Catches a script's capture of its own tab that is refused, that hands back a handle no read
+  /// answers, or whose chunks do not join into the PNG the reply sized. The package tests answer a
+  /// script's capture from a stand-in host, and the exec pane's test covers a driver. Only this
+  /// sends a script's capture through the real window to a real terminal.
+  ///
+  /// The test reads the PNG's signature and its length. It cannot prove the image shows the
+  /// terminal's text.
+  func testAScriptCapturesItsOwnTabAndReadsThePNG() throws {
+    let app = launchApp()
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Capture"}
+        {:kind :pane-control}
+        {:kind :pane-capture})
+
+      (import uniterm)
+
+      \(Self.writePNG)
+
+      (def shot (uniterm/capture :own-tab))
+
+      (eprint "size " (shot :size) " read " (write-png shot) " clamped " (shot :clamped))
+      """, named: "capture", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the script")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+
+    let image = try Data(contentsOf: URL(fileURLWithPath: run.output))
+
+    XCTAssertEqual(Array(image.prefix(8)), Self.pngSignature, "the script's output is not a PNG")
+    XCTAssertTrue(
+      errors.contains("size \(image.count) read \(image.count) clamped false"),
+      "the reply's size, the bytes read, and the \(image.count) bytes written disagree: \(errors)")
+  }
+
+  /// Catches a capture of a minimized window that gives a terminal no image, and one that draws a
+  /// viewer the user cannot see instead of refusing it by the published name. A terminal draws its
+  /// frame fresh from its cells, so its capture needs no window on screen. A text viewer draws its
+  /// own views, and its capture of a minimized window is refused with `window-minimized`.
+  ///
+  /// The script opens a text viewer beside its terminal and waits on its standard input. The test
+  /// minimizes the window with its minimize button and writes the file the shell waits for, which
+  /// lets the script go on. A script's own tab is always a terminal, so the viewer is a pane the
+  /// script opened, captured as a pane.
+  ///
+  /// The app shows a test nothing that says when a window has finished minimizing. The capture's
+  /// own refusal is the only signal, so the script captures the viewer until it is refused, at most
+  /// 100 times, and stops at the first failure of any kind. The terminal is captured after that
+  /// refusal, so the window is minimized when its image is taken. The test therefore cannot catch a
+  /// viewer capture that succeeds for a moment after the window has minimized.
+  func testAScriptCapturesItsTerminalInAMinimizedWindowAndAViewerIsRefused() throws {
+    let app = launchApp()
+    let window = mainWindow(in: app)
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+
+    let release = scratch + "-minimized.release"
+    let run = try startHeldScript(
+      """
+      (declare-permissions {:name "Synthetic Minimized Capture"}
+        {:kind :pane-control}
+        {:kind :pane-capture})
+
+      (import uniterm)
+
+      \(Self.writePNG)
+
+      (def me (get (uniterm/list-windows) 0))
+      (def layout
+        (uniterm/request-layout
+          (me :pane-id)
+          {:split :row
+           :children [{:pane-id (me :pane-id)}
+                      {:open :text-viewer :control :remote-controlled}]}))
+
+      (def [_ placed] (layout :panes))
+      (def viewer (placed :pane-id))
+
+      (file/read stdin :line)
+
+      (var refusal nil)
+      (var captures 0)
+
+      (while (and (nil? refusal) (< captures 100))
+        (def [ok result] (protect (uniterm/capture viewer :of :pane)))
+
+        (if ok
+          (do
+            (uniterm/discard-capture (result :handle))
+            (++ captures)
+            (os/sleep 0.1))
+          (set refusal
+               (if (struct? result)
+                 (string (result :kind) " " (result :message))
+                 (string "error " result)))))
+
+      (eprint "viewer " (or refusal "captured every time"))
+
+      (def shot (uniterm/capture :own-tab))
+
+      (eprint "terminal size " (shot :size) " read " (write-png shot))
+      """, named: "minimized", release: release, in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    XCTAssertTrue(
+      window.buttons["text-viewer-open"].appears(timeout: 30),
+      "the script never opened its viewer. Its standard error: "
+        + ((try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? "none"))
+
+    let minimize = window.buttons[XCUIIdentifierMinimizeWindow]
+
+    XCTAssertTrue(waitUntilHittable(minimize), "the window's minimize button cannot take a click")
+    minimize.click()
+
+    try write("go\n", to: release)
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the shell never finished the script")
+    let errors = (try? String(contentsOfFile: run.errors, encoding: .utf8)) ?? ""
+
+    XCTAssertEqual(result, "exit=0\n", errors)
+
+    let lines = errors.split(separator: "\n").map(String.init)
+
+    XCTAssertTrue(
+      lines.contains { $0.hasPrefix("viewer ") && $0.contains(" window-minimized: ") },
+      "the viewer's capture was not refused as window-minimized: \(errors)")
+
+    let image = try Data(contentsOf: URL(fileURLWithPath: run.output))
+
+    XCTAssertEqual(
+      Array(image.prefix(8)), Self.pngSignature,
+      "the terminal's capture in a minimized window is not a PNG: \(errors)")
+    XCTAssertTrue(
+      lines.contains("terminal size \(image.count) read \(image.count)"),
+      "the reply's size, the bytes read, and the \(image.count) bytes written disagree: \(errors)")
+  }
+
+  /// Starts a script as `startScript` does, with its standard input held closed to it until the
+  /// test writes the file at `release`. The script waits by reading a line, since its sandbox opens
+  /// no file.
+  ///
+  /// The feeder also stops when the command ends, so a command that found no uniterm yet is run
+  /// again instead of waiting on a line nobody reads. The command's status crosses the pipe's
+  /// subshell through a file.
+  private func startHeldScript(
+    _ source: String, named name: String, release: String, in app: XCUIApplication
+  ) throws -> ScriptRun {
+    let command = try bundledCommand()
+    let script = scratch + "-\(name).janet"
+    let shell = scratch + "-\(name).sh"
+    let ended = scratch + "-\(name).ended"
+    let code = scratch + "-\(name).code"
+    let run = ScriptRun(
+      status: scratch + "-\(name).status", output: scratch + "-\(name).out",
+      errors: scratch + "-\(name).err")
+
+    try write(source, to: script)
+    try write(
+      """
+      attempts=0
+      while [ $attempts -lt 100 ]; do
+        rm -f "\(ended)"
+        ( while [ ! -e "\(release)" ] && [ ! -e "\(ended)" ]; do sleep 0.1; done; echo released ) |
+          { "\(command)" run --socket "\(testSocket)" "\(script)" > "\(run.output)" 2> "\(run.errors)"
+            echo $? > "\(code)"
+            : > "\(ended)"; }
+        code=$(cat "\(code)")
+        [ "$code" -ne 69 ] && break
+        attempts=$((attempts + 1))
+        sleep 0.1
+      done
+      echo "exit=$code" > "\(run.status)"
+      """, to: shell)
+
+    addTeardownBlock {
+      for path in [script, shell, ended, code, release, run.status, run.output, run.errors] {
+        try? FileManager.default.removeItem(atPath: path)
+      }
+    }
+
+    runInTerminal(shell, in: app)
+
+    return run
+  }
 }

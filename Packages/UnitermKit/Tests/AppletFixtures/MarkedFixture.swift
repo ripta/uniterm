@@ -3,9 +3,13 @@ import AppletKit
 import Theme
 
 #if DEBUG
-  /// A pane that publishes the run-end marker, so a UI test can capture the slashed gears. Nothing
-  /// in the app publishes that kind yet. The fixture holds one tab, which carries the marker and
-  /// shows it at the pane level, or two tabs under a tab bar, the second of which carries it.
+  /// A pane that publishes the run-end marker, so a UI test can capture the slashed gears. The
+  /// browser publishes that kind only on a tab a finished run left spared, which takes a real
+  /// controller run to reach. The fixture holds one tab, which carries the marker and shows it at
+  /// the pane level, or two tabs under a tab bar, the second of which carries it.
+  ///
+  /// The first tab starts selected. A click on a tab selects it, so a UI test can capture the
+  /// marker on a selected tab too.
   ///
   /// "Rebuild Tab" on the marked tab drops its marker, so a UI test sees the action run. Nothing is
   /// rebuilt.
@@ -43,14 +47,31 @@ import Theme
 
       view = container
       container.bar = bar
-      bar.update(tabs: publishedTabs.all, selected: 0, canOpenTab: false)
+      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
       container.addSubview(bar)
+
+      bar.onSelect = { [weak self] index in self?.select(index) }
 
       bar.onMenu = { [weak self] id in
         guard let self else { return nil }
 
         return self.host?.applet(self, menuForTab: id)
       }
+    }
+
+    private var selectedIndex: Int {
+      publishedTabs.all.firstIndex { $0.id == publishedTabs.selected } ?? 0
+    }
+
+    private func select(_ index: Int) {
+      let tabs = publishedTabs.all
+
+      guard tabs.indices.contains(index), index != selectedIndex else { return }
+
+      publishedTabs = AppletTabList(
+        first: tabs[0], rest: Array(tabs.dropFirst()), selected: tabs[index].id)
+      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
+      host?.appletTabsDidChange(self)
     }
 
     public convenience init(restoring description: AppletDescription) throws {
@@ -96,7 +117,7 @@ import Theme
 
       publishedTabs = AppletTabList(
         first: tabs[0], rest: Array(tabs.dropFirst()), selected: publishedTabs.selected)
-      bar.update(tabs: publishedTabs.all, selected: 0, canOpenTab: false)
+      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
       host?.appletTabsDidChange(self)
       return true
     }

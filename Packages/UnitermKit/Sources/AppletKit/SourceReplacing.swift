@@ -115,6 +115,14 @@ extension SourceReplacing {
         fileName: file.lastPathComponent, reason: error.localizedDescription, keptName: keptName))
   }
 
+  /// Raises the pane's banner for a drop the pane refused whole, in the words of its warning. The
+  /// caller posts the warning. The user is looking at the pane they dropped on, so the pane says
+  /// it too. The banner comes down with the next file that loads.
+  public func raiseRefusedDropBanner(_ text: String) {
+    host?.applet(
+      self, loadFailure: LoadFailureNotice(refusing: text, keptName: shownSourceName))
+  }
+
   /// Takes the pane's banner down, since the pane has loaded a file since it failed.
   public func clearLoadFailure() {
     host?.applet(self, loadFailure: nil)

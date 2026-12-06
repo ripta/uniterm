@@ -318,6 +318,80 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(written.contains("Ferry Building"), written)
   }
 
+  /// Keeps the status bar's Opening segment for review in Light and Dark, while the discard
+  /// question holds the map between two files. Catches an Open in This Pane on an edited map that
+  /// asks nothing or asks about another file, a status bar that does not name the file being
+  /// opened while the question waits, and a Cancel that leaves the segment up or drops the edit.
+  ///
+  /// It cannot judge where the segment sits or how it reads beside the others.
+  func testTheOpeningSegmentShowsWhileTheDiscardQuestionWaitsForReview() throws {
+    let old = try makeGeoJSON(name: "a.geojson")
+    let next = try makeGeoJSON(name: "b.geojson")
+
+    try plantMap(
+      payload:
+        #"{"startDirectory":"\#(old.deletingLastPathComponent().path)","path":"\#(old.path)"}"#)
+
+    let app = launchApp(settings: ["appearance": "light"])
+    let window = mainWindow(in: app)
+
+    XCTAssertTrue(
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=3") }, "the pins did not load")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    window.descendants(matching: .any)["map-viewer-map"].rightClick()
+
+    let add = app.menuItems["Add Pin Here"]
+    XCTAssertTrue(add.appears(timeout: 5), "no Add Pin Here in the context menu")
+    add.click()
+
+    XCTAssertTrue(waitFor(map(in: window), timeout: 10) { $0.hasSuffix("pins=4 edited") })
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { self.statusTexts(in: window).contains("Edited") },
+      "the status bar never said Edited: \(statusTexts(in: window))")
+
+    let check = "uterm-070-m1-map-opening-segment"
+    let sheet = window.sheets.firstMatch
+    let question = sheet.staticTexts["Discard your changes to \u{201C}a.geojson\u{201D}?"]
+
+    let rounds: [(name: String, appearance: String?)] = [("light", nil), ("dark", "Dark")]
+
+    for (name, appearance) in rounds {
+      if let appearance {
+        setAppearance(appearance, flavor: "mocha", in: app, window: window)
+      }
+
+      let fileMenu = app.menuBars.menuBarItems["File"]
+      fileMenu.click()
+      fileMenu.menus.menuItems["Open in This Pane\u{2026}"].click()
+      choose(next, in: app, window: window)
+
+      XCTAssertTrue(
+        question.appears(timeout: 10),
+        "\(name): opening over an edited map did not ask to discard a.geojson's changes")
+      XCTAssertTrue(sheet.buttons["Discard and Open"].exists, "\(name): no Discard and Open")
+      XCTAssertTrue(
+        pollUntil(timeout: 5) { self.statusTexts(in: window).contains("Opening b.geojson") },
+        "\(name): the status bar does not name the file being opened: \(statusTexts(in: window))")
+      XCTAssertTrue(
+        statusTexts(in: window).contains("Edited"), "\(name): the question dropped the edit")
+
+      settleForScreenshot()
+      keepForReview(window, check: check, name: name)
+
+      sheet.buttons["Cancel"].click()
+
+      XCTAssertTrue(waitForNoSheet(in: window, timeout: 5), "\(name): Cancel left the question up")
+      XCTAssertTrue(
+        pollUntil(timeout: 5) {
+          !self.statusTexts(in: window).contains { $0.hasPrefix("Opening") }
+        }, "\(name): Cancel left the Opening segment up: \(statusTexts(in: window))")
+      XCTAssertTrue(
+        waitFor(map(in: window), timeout: 5) { $0.hasSuffix("pins=4 edited") },
+        "\(name): Cancel changed the map: \(map(in: window).value ?? "")")
+    }
+  }
+
   /// Catches a quit that drops unsaved pins when nothing is running. A map with a pin added by
   /// right-click sits beside no terminal activity, and Cmd-Q must ask whether to save. Cancel
   /// leaves the app running with the edit intact.

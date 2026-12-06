@@ -35,8 +35,12 @@ Rules:
 - When code and proposal disagree, do not pick one silently. Report it as a candidate bug.
 - If an item is obsolete or provably done, write no check for it, and report it with file and line evidence.
 - Split items into separate checks when they could pass or fail independently.
-- Anything that can be automated is automated. A hand check is only for what needs real hardware, VoiceOver, a real
-  account, a Keychain prompt, Finder or Spotlight, or the feel of a gesture. When an item's result is file contents,
+- You provide the test environment. Never tell a tester to find, pick, or bring a website, a page, or an account, and
+  never point a check at a third party's page. Ship synthetic pages and a helper that serves them on `127.0.0.1`. See
+  "The bundle provides the whole test environment" in the contract. An item written as "on a real site" still gets a
+  bundled site. When no bundled site can stand in for it, write no check, and report why.
+- Anything that can be automated is automated. A hand check is only for what needs real hardware, VoiceOver, a
+  Keychain prompt, Finder or Spotlight, or the feel of a gesture. When an item's result is file contents,
   process state, an exit status, or something accessibility can read, write no hand check for it. Report it as an
   item for an automated test, with the test you would write. A UI test's clicks and key presses go through the window
   server, so "a test can only build the event" is true of package tests, not of UI tests.

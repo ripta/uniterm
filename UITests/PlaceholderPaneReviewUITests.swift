@@ -19,7 +19,8 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
   /// Keeps both placeholders beside a shell in Light and Dark, wide and at the window's minimum
   /// width, for a person to judge. It also catches a placeholder that does not say why the pane
   /// could not be restored or what it was saved as, and one that passes typed keys to another
-  /// pane once it holds focus.
+  /// pane once it holds focus. Last, it catches a Close Pane button that leaves the pane open, and
+  /// a close that loses the saved pane, which Cmd-Shift-T must bring back as a placeholder.
   func testPlaceholdersBesideAShellForReview() throws {
     try plantLayout(
       """
@@ -101,6 +102,26 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     chooseAppearance("Light", in: app)
     settleForScreenshot()
     keepForReview(window, check: Self.check, name: "light-narrow")
+
+    // At the minimum width a reopen is refused when the panes' weights are uneven, as the planted
+    // ones are. The window gets its room back first.
+    resize(window, toWidth: 1200)
+
+    middle.buttons["placeholder-close"].click()
+    XCTAssertTrue(waitUntilGone(middle, timeout: 15), "Close Pane left the placeholder open")
+    XCTAssertTrue(left.exists, "Close Pane on one placeholder closed the other too")
+
+    app.typeKey("t", modifierFlags: [.command, .shift])
+
+    let panes = window.groups.matching(NSPredicate(format: "identifier MATCHES 'pane-[0-9]+'"))
+    let savedAs = window.staticTexts.matching(
+      NSPredicate(format: "value == %@", "Saved as \u{201C}synthetic-future-applet\u{201D}"))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { savedAs.count == 1 },
+      "Cmd-Shift-T never reopened the closed placeholder. The window holds "
+        + "\(panes.allElementsBoundByIndex.map(\.identifier)). \(focusReport(app))")
+    XCTAssertEqual(panes.count, 3)
   }
 
   /// The pane holds a placeholder with its heading, its reason, and the type it was saved as.
@@ -114,5 +135,7 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
         NSPredicate(format: "value == %@ OR label == %@", text, text))
       XCTAssertTrue(shown.firstMatch.exists, "\(pane) does not show '\(text)'")
     }
+
+    XCTAssertTrue(pane.buttons["placeholder-close"].exists, "\(pane) has no Close Pane button")
   }
 }

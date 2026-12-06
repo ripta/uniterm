@@ -228,6 +228,32 @@ final class QuestionsUITests: UnitermUITestCase {
     attachWindow(named: "questions-two-forms-\(mode)", in: app)
   }
 
+  /// Catches a Save Screenshot As that writes no file for a Questions pane, a PNG that is not the
+  /// form's size, and one that is one flat color. With one form the pane shows no tab bar, so the
+  /// form fills the pane and the PNG is the pane's size.
+  ///
+  /// It cannot prove the PNG shows the typed answer. A person reads that in the screenshot review.
+  func testSaveScreenshotAsWritesAPNGOfTheForm() throws {
+    let target = URL(fileURLWithPath: scratch + "-form.png")
+
+    addTeardownBlock { try? FileManager.default.removeItem(at: target) }
+
+    let app = launchQuestions()
+
+    try ask(branch)
+
+    let field = element("question-name", in: app)
+
+    XCTAssertTrue(field.appears(timeout: 10))
+    app.typeText("main")
+    XCTAssertTrue(waitFor(field, timeout: 5) { $0 == "main" }, "typing never reached the form")
+    XCTAssertFalse(element("tab-0", in: app).exists, "a single form showed the tab bar")
+
+    try saveFocusedTabScreenshot(to: target, in: app, window: mainWindow(in: app))
+    try expectSavedScreenshot(
+      at: target, toCover: element("questions-applet", in: app), in: mainWindow(in: app))
+  }
+
   /// Catches a form whose fields do not take keys at once. The form opens, and typing reaches the
   /// first field with no click, which "Focus when a form arrives" settles.
   func testANewFormTakesKeysAtOnce() throws {

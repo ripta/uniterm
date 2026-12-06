@@ -391,6 +391,16 @@ None.
 - On 2026-11-28 the pin look, the callout, and the cluster marker became screenshot reviews, and the callout's content
   became UI assertions. MapKit's merging of markers was dropped as a check. A package test now drives the map's
   drag-and-drop with a private pasteboard, so only the drag from Finder stays a hand check.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-008-m2-cluster-look-flavors`,
+  `uterm-008-m2-pin-callout-label`, and `uterm-008-m2-pin-look-flavors`, taken on "Clear a map's Edited segment from
+  the status bar when it saves" with 16 uncommitted files, and they look right.
+- On 2026-12-06 user03 ran the hand check `uterm-008-m2-drop-file-on-map` on "Give every command in a hand check a copy
+  button, and drop the duplicate launch box", with 23 uncommitted files, and it passed with a change asked for. Every
+  expected item was seen. The tester found the status bar's warnings for the skipped shapes and for a drop of two
+  files not prominent enough, and asked for a more visible way to show such messages. A drop of several files now also
+  raises the pane's banner with the same sentence, in the map, data, and text viewers. UTERM-017's Decision Log has the
+  choice. The skipped-shapes warning stays on the status bar alone. No one has dropped files on the built app since,
+  because a UI test cannot start a drag from Finder. Package tests cover each viewer's drop and the banner.
 
 ### M3: Pins from programs
 
@@ -493,6 +503,9 @@ None.
   "From an earlier run" callout look, and clustering across layers in a live map.
 - On 2026-11-28 the program pin look and the From an earlier run callout became screenshot reviews, and the relaunch
   notice's text became a UI assertion. Clustering across layers was dropped as MapKit's behavior.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-008-m3-earlier-run-callout` and
+  `uterm-008-m3-program-pin-look`, taken on "Clear a map's Edited segment from the status bar when it saves" with 16
+  uncommitted files, and they look right.
 
 ## Decision Log
 

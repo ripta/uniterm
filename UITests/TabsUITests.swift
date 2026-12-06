@@ -237,6 +237,34 @@ final class TabsUITests: UnitermUITestCase {
       "the tab the menu was on is not the one left")
   }
 
+  /// Catches a tab that takes a Control-click as a plain click: it would select the tab and open no
+  /// menu, so a user with no secondary click could not reach Close Other Tabs. Two tabs idle at a
+  /// prompt, with the second selected. A click on the first with Control held opens its menu and
+  /// leaves the second selected. XCTest sends the click with the modifier set, so this cannot prove
+  /// a trackpad's own secondary click.
+  func testAControlClickOnABackgroundTabOpensItsMenuWithoutSelectingIt() {
+    let app = launchApp()
+    _ = waitForTerminal(in: app)
+
+    _ = openTab(in: app)
+    XCTAssertTrue(waitForValue("selected", of: tab(1, in: app)))
+
+    let first = tab(0, in: app)
+
+    XCUIElement.perform(withKeyModifiers: .control) {
+      first.click()
+    }
+
+    XCTAssertTrue(
+      app.menuItems["Close Other Tabs"].appears(timeout: 5),
+      "a Control-click on a tab opened no menu")
+    XCTAssertEqual(
+      tab(1, in: app).value as? String, "selected", "the Control-click selected a tab")
+    XCTAssertEqual(first.value as? String, "unselected")
+
+    app.typeKey(.escape, modifierFlags: [])
+  }
+
   /// Catches program mode that grows tabs. A pane opened in program mode runs the program, has no
   /// tab bar, and the New Tab item is disabled while it has focus.
   func testProgramModeHasNoNewTab() {

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 /// A Janet controller drives a browser pane in the real app: a layout seeds the pane with a
@@ -453,5 +454,235 @@ final class BrowserRemoteUITests: UnitermUITestCase {
     XCTAssertTrue(marker.exists, "the marker left with the pause card")
 
     keepForReview(window, check: "browser-pause-marker", name: "light-background")
+  }
+
+  // MARK: A dialog in a controller's tab
+
+  private static let confirmMessage = "Delete the synthetic draft?"
+
+  /// The page asks only once the server serves `/go.txt`, which the test writes when it has made
+  /// its last accessibility query. It paints first, so the card sits over a page and not over a
+  /// blank tab.
+  private static let confirmPage = """
+    <!doctype html><title>Confirm</title><p>Confirm fixture</p>
+    <script>
+    function ask() {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { confirm('\(confirmMessage)'); });
+      });
+    }
+    function poll() {
+      fetch('/go.txt').then(function (answer) {
+        if (answer.ok) { ask(); } else { setTimeout(poll, 200); }
+      });
+    }
+    poll();
+    </script>
+    """
+
+  /// A browser pane beside the source pane, seeded with a loopback page, as Janet source that
+  /// binds the pane to `browser`.
+  private func browserLayoutSource(port: String) -> String {
+    """
+    (def me (get (uniterm/list-windows) 0))
+    (def layout
+      (uniterm/request-layout
+        (me :pane-id)
+        {:split :row
+         :children [{:pane-id (me :pane-id)}
+                    {:open :browser :control :remote-controlled
+                     :url "http://127.0.0.1:\(port)/seed.html"}]}))
+    (def [_ placed] (layout :panes))
+    (def browser (placed :pane-id))
+    """
+  }
+
+  private func text(of path: String) -> String {
+    (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+  }
+
+  /// Keeps a screenshot for the review of a controller's tab while its page waits on a
+  /// confirmation, with the controller holding browser script. That is the state in which the card
+  /// carries its controller note. Catches a dialog in such a tab that never reaches its controller,
+  /// or reaches it already answered, which the script reads from its `dialog-opened` event.
+  ///
+  /// The test cannot read the card. While a page waits in a dialog of its own, an accessibility
+  /// snapshot of the app never returns, so one query costs XCTest's whole 65 second wait. The test
+  /// makes its last query before the page asks, and the capture is the window's rectangle of a
+  /// screen capture, which needs no query. The package tests assert the note's text.
+  func testADialogInAControllersTabShowsTheControllerNoteLight() throws {
+    try checkTheControllerNote(appearance: "light")
+  }
+
+  /// Catches the same regressions as `testADialogInAControllersTabShowsTheControllerNoteLight`,
+  /// with the screenshot in Dark.
+  func testADialogInAControllersTabShowsTheControllerNoteDark() throws {
+    try checkTheControllerNote(appearance: "dark")
+  }
+
+  private func checkTheControllerNote(appearance: String) throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(settings: ["appearance": appearance])
+    let window = mainWindow(in: app)
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+    try server.write(page: "confirm.html", Self.confirmPage)
+
+    let port = try server.start(in: self, app: app)
+
+    // The note shows only while the tab's owner holds its powers, so the run outlives the test.
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Dialog Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-script})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      \(browserLayoutSource(port: port))
+
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/confirm.html"}))
+      (def reader (browser/events browser (opened :tab-id) :cursor (opened :cursor)))
+      (def dialog (browser/wait-for reader "dialog-opened" 60000))
+
+      (print "dialog " (dialog :type) " answered=" (dialog :answered) " " (dialog :message))
+      (flush)
+
+      (for i 0 120 (os/sleep 1))
+      """, named: "dialog", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    XCTAssertTrue(
+      server.waitForRequest("GET /go.txt"),
+      "the controller's tab never loaded its page. The script's status: "
+        + "\(text(of: run.status)) \(text(of: run.errors))")
+    XCTAssertTrue(waitForForeground(app, activating: true), "the app never became frontmost")
+
+    let frame = window.frame
+
+    try server.write(page: "go.txt", "go\n")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 35) { text(of: run.output).hasSuffix("\n") },
+      "the controller never saw the dialog open. The script's status: "
+        + "\(text(of: run.status)) \(text(of: run.errors))")
+    XCTAssertEqual(
+      text(of: run.output), "dialog confirm answered=false \(Self.confirmMessage)\n")
+
+    settleForScreenshot()
+
+    try keepScreenRegionForReview(
+      frame, check: "uterm-019-m3-dialog-controller-note", name: "\(appearance)-confirm")
+  }
+
+  /// Keeps the part of the main screen that `frame` covers, under the name a review screenshot
+  /// has. `frame` is a window's frame, read while the app still answered accessibility queries.
+  /// It stands in for `keepForReview` where no element can be resolved. The capture is of the
+  /// screen, as an element's is, so the app that was frontmost is kept beside it.
+  private func keepScreenRegionForReview(_ frame: CGRect, check: String, name: String) throws {
+    let screen = try XCTUnwrap(NSScreen.screens.first, "no screen").frame.size
+
+    XCTAssertTrue(
+      CGRect(origin: .zero, size: screen).contains(frame),
+      "the window \(frame) is not whole on the main screen, which is \(screen)")
+
+    let capture = try XCTUnwrap(
+      XCUIScreen.main.screenshot().image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+      "the screen capture could not be read")
+    let scale = CGFloat(capture.width) / screen.width
+    let region = CGRect(
+      x: frame.minX * scale, y: frame.minY * scale, width: frame.width * scale,
+      height: frame.height * scale
+    ).integral
+    let cropped = try XCTUnwrap(capture.cropping(to: region), "the capture holds no window")
+    let attachment = XCTAttachment(image: NSImage(cgImage: cropped, size: frame.size))
+
+    attachment.name = "review--\(check)--\(name)"
+    attachment.lifetime = .keepAlways
+    add(attachment)
+
+    let frontmost = NSWorkspace.shared.frontmostApplication?.localizedName ?? "none"
+    let record = XCTAttachment(string: "Review capture \(check)--\(name): frontmost \(frontmost)")
+
+    record.name = "review-frontmost--\(check)--\(name).txt"
+    record.lifetime = .keepAlways
+    add(record)
+  }
+
+  // MARK: Page output
+
+  private static let needlePage = """
+    <!doctype html><title>Needle</title>
+    <h1>Page output fixture</h1><p>The text uniterm-needle sits in this page.</p>
+    """
+
+  /// Catches a `pdf` whose bytes are not a PDF once they cross the script wire, and a `find` that
+  /// answers the same for text the page holds and text it does not. The package tests prove both
+  /// commands in a test host. Only the real app shows the bytes and the answer reaching a
+  /// controller's script. The test cannot prove what the PDF shows.
+  func testAControllerReadsAPagesPDFHeaderAndAFindResult() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp()
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+
+    _ = waitForTerminal(in: app)
+    enableRemoteControl(pane: 1, in: app)
+    try server.write(page: "seed.html", "<!doctype html><title>Seed</title><p>seed</p>")
+    try server.write(page: "needle.html", Self.needlePage)
+
+    let port = try server.start(in: self, app: app)
+    let run = try startScript(
+      """
+      (declare-permissions {:name "Synthetic Page Output Controller"}
+        {:kind :pane-control}
+        {:kind :browser-navigation}
+        {:kind :browser-read}
+        {:kind :pane-capture})
+
+      (import uniterm)
+      (import uniterm/browser)
+
+      \(browserLayoutSource(port: port))
+
+      (def opened
+        (uniterm/send-command browser :browser 0 :open {:url "http://127.0.0.1:\(port)/needle.html"}))
+      (def tab (opened :tab-id))
+      (def reader (browser/events browser tab :cursor (opened :cursor)))
+
+      (browser/wait-for reader "navigation-finished" 30000)
+
+      (def document (browser/await-bytes reader (browser/pdf tab) 30000))
+      (print "pdf-header " (string/slice document 0 (min 5 (length document))))
+
+      (def present (browser/await-find reader (browser/find-text tab "uniterm-needle") 30000))
+      (print "present " (get present "match-found"))
+
+      (def absent (browser/await-find reader (browser/find-text tab "uniterm-absent") 30000))
+      (print "absent " (get absent "match-found"))
+      """, named: "page-output", in: app)
+
+    answerFirstReview(in: app, pressing: "pending-requests-allow-session")
+
+    let result = try XCTUnwrap(waitForFile(run.status), "the script never ended")
+    let lines = text(of: run.output).split(separator: "\n").map(String.init)
+
+    XCTAssertEqual(result, "exit=0\n", "\(text(of: run.errors))\n\(lines)")
+    XCTAssertTrue(
+      lines.contains("pdf-header %PDF-"), "the PDF's bytes do not start a PDF: \(lines)")
+    XCTAssertTrue(lines.contains("present true"), "find missed text the page holds: \(lines)")
+    XCTAssertTrue(lines.contains("absent false"), "find matched text the page lacks: \(lines)")
   }
 }

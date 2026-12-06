@@ -106,3 +106,9 @@
 | [20261205-terminal-questions-outlive-their-tab](20261205-terminal-questions-outlive-their-tab.md) | The terminal's close-tabs and clipboard questions stay up after the tabs they ask about are gone | fixed |
 | [20261205-close-tab-question-names-the-tab-twice](20261205-close-tab-question-names-the-tab-twice.md) | The terminal's close-tab question names the selected tab twice | fixed |
 | [20261205-slide-alt-text-box-keeps-an-old-type-size](20261205-slide-alt-text-box-keeps-an-old-type-size.md) | A slide's alt-text box keeps the type size it was first measured at | fixed |
+| [20261205-reopen-refused-in-a-window-that-fits-the-pane](20261205-reopen-refused-in-a-window-that-fits-the-pane.md) | Reopen Closed Pane is refused in a window that has room for the pane | open |
+| [20261206-page-fullscreen-is-promised-and-never-enabled](20261206-page-fullscreen-is-promised-and-never-enabled.md) | The docs and the review text say a page may enter fullscreen, and no browser tab allows it | open |
+| [20261206-suspended-driver-strip-cuts-its-sentence](20261206-suspended-driver-strip-cuts-its-sentence.md) | A suspended driver's strip cuts the sentence about page code in a narrow pane | open |
+| [20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command](20261206-examples-say-uniterm-run-and-a-tab-has-no-such-command.md) | The examples say to run `uniterm run` from a tab, and a tab's `PATH` does not hold the command | open |
+| [20261206-accessibility-stalls-while-a-page-waits-in-a-dialog](20261206-accessibility-stalls-while-a-page-waits-in-a-dialog.md) | Accessibility queries stall while a browser page waits in its own dialog | open |
+| [20261206-repl-shows-os-log-errors-before-its-prompt](20261206-repl-shows-os-log-errors-before-its-prompt.md) | A REPL pane shows macOS log errors before its first prompt | open |

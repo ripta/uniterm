@@ -383,6 +383,10 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertEqual(host.posts.count, 1)
     XCTAssertEqual(host.posts.first?.level, .warning)
     XCTAssertTrue(host.posts.first?.text.contains("one file") ?? false)
+    XCTAssertEqual(
+      host.banners.last??.text,
+      "Drop one file at a time. The data viewer shows one file in a pane.")
+    XCTAssertEqual(host.banners.last??.keptLine, "Still showing a.csv.")
     XCTAssertEqual(applet.title, "a.csv")
     XCTAssertEqual(column(applet, 0), ["1"])
 

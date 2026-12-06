@@ -38,8 +38,9 @@ final class LoadFailureBannerTests: XCTestCase {
     await applet.replaceSource(withDropped: bad).value
 
     let notice = try XCTUnwrap(fixture.controller.loadFailure(of: pane))
-    XCTAssertEqual(notice.fileName, "broken.png")
-    XCTAssertEqual(notice.reason, "This PNG image has no usable size.")
+    XCTAssertEqual(
+      notice.cause,
+      .failed(fileName: "broken.png", reason: "This PNG image has no usable size."))
     XCTAssertEqual(notice.keptName, "good.png")
     XCTAssertEqual(
       notice.text,
@@ -102,6 +103,29 @@ final class LoadFailureBannerTests: XCTestCase {
     XCTAssertNil(fixture.controller.loadFailure(of: pane), "a program's success clears it")
   }
 
+  /// Catches a refused drop that reaches only the status bar, which a tester missed. The banner
+  /// carries the refusal's own sentence and the kept file, and the next file that loads clears it.
+  /// It cannot prove a viewer raises it, which each viewer's drop test does.
+  func testARefusedDropRaisesTheBannerInItsOwnWords() async throws {
+    let (fixture, applet, pane) = try rig()
+    defer { fixture.cleanUp() }
+
+    applet.raiseRefusedDropBanner("Drop one file at a time. The map shows one file in a pane.")
+
+    let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
+    XCTAssertFalse(view.loadFailureStrip.isHidden)
+    XCTAssertEqual(
+      view.loadFailureLabel.stringValue,
+      "Drop one file at a time. The map shows one file in a pane.")
+    XCTAssertEqual(view.loadFailureKept.stringValue, "Still showing good.png.")
+    XCTAssertEqual(view.loadFailureStrip.accessibilityLabel(), "Drop refused")
+
+    await applet.replaceSource(withDropped: good).value
+
+    XCTAssertNil(fixture.controller.loadFailure(of: pane))
+    XCTAssertTrue(view.loadFailureStrip.isHidden)
+  }
+
   /// Catches a banner with no way off the pane, or a dismiss that stays up.
   func testDismissClearsTheBanner() async throws {
     let (fixture, applet, pane) = try rig()
@@ -146,7 +170,9 @@ final class LoadFailureBannerTests: XCTestCase {
     await applet.replaceSource(withDropped: URL(fileURLWithPath: "/tmp/worse.png")).value
 
     let notice = try XCTUnwrap(fixture.controller.loadFailure(of: pane))
-    XCTAssertEqual(notice.fileName, "worse.png")
+    XCTAssertEqual(
+      notice.cause,
+      .failed(fileName: "worse.png", reason: "This PNG image has no usable size."))
 
     let view = try XCTUnwrap(fixture.controller.paneArea.paneView(for: pane))
     let banners = view.subviews.filter { $0 === view.loadFailureStrip }

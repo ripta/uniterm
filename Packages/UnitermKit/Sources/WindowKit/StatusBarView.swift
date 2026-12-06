@@ -319,6 +319,12 @@ private final class SegmentView: NSStackView {
       flexible ? NSLayoutConstraint.Priority(10) : keepsWidth, for: .horizontal)
     label.setContentHuggingPriority(flexible ? .defaultLow : .defaultHigh, for: .horizontal)
 
+    // A stack view has no content size of its own, so its content hugging decides nothing between
+    // two segments. Its own hugging does. Without it every segment hugs alike, the spare room has
+    // no one owner, and an indicator can take it and float partway along the bar.
+    setHuggingPriority(flexible ? NSLayoutConstraint.Priority(1) : .defaultHigh, for: .horizontal)
+    setHuggingPriority(.defaultHigh, for: .vertical)
+
     if flexible {
       widthAnchor.constraint(greaterThanOrEqualToConstant: StatusBarView.minimumMessageWidth)
         .isActive = true

@@ -99,8 +99,8 @@
   .verdict { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 26px; display: grid; gap: 12px; }
   .verdicts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
   .verdicts button { padding: 9px 6px; font-weight: 600; }
-  .verdicts button[aria-pressed=true].pass { background: var(--pass-bg); color: var(--pass); border-color: var(--pass); }
-  .verdicts button[aria-pressed=true].changes { background: var(--changes-bg); color: var(--changes); border-color: var(--changes); }
+  .verdicts button[aria-pressed=true].pass, .verdicts button[aria-pressed=true].up { background: var(--pass-bg); color: var(--pass); border-color: var(--pass); }
+  .verdicts button[aria-pressed=true].changes, .verdicts button[aria-pressed=true].down { background: var(--changes-bg); color: var(--changes); border-color: var(--changes); }
   .verdicts button[aria-pressed=true].fail { background: var(--fail-bg); color: var(--fail); border-color: var(--fail); }
   .verdicts button[aria-pressed=true].blocked { background: var(--blocked-bg); color: var(--blocked); border-color: var(--blocked); }
   .verdict textarea { width: 100%; min-height: 110px; resize: vertical; }
@@ -184,7 +184,7 @@
   var NEED_LABELS = {
     "network": "network", "second-display": "second display", "physical-mouse": "mouse with back/forward",
     "trackpad": "trackpad", "voiceover": "VoiceOver", "ssh-host": "ssh host", "docker": "Docker",
-    "web-account": "website account", "finder": "Finder", "keychain": "Keychain", "xcode": "Xcode app", "pages": "Pages"
+    "finder": "Finder", "keychain": "Keychain", "xcode": "Xcode app", "pages": "Pages"
   };
   var LAUNCH_LABELS = {
     "isolated": "fresh state each launch", "isolated-persistent": "state kept across launches",

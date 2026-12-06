@@ -29,7 +29,7 @@ STATUSES = {"no-record", "partial"}
 LAUNCHES = {"isolated", "isolated-persistent", "real", "none"}
 NEEDS = {
     "network", "second-display", "physical-mouse", "trackpad", "voiceover", "ssh-host", "docker",
-    "web-account", "finder", "keychain", "xcode", "pages",
+    "finder", "keychain", "xcode", "pages",
 }
 NEED_LABELS = {
     "network": "network access",
@@ -39,7 +39,6 @@ NEED_LABELS = {
     "voiceover": "VoiceOver",
     "ssh-host": "an ssh host",
     "docker": "Docker",
-    "web-account": "an account on a real website",
     "finder": "Finder",
     "keychain": "Keychain access",
     "xcode": "the Xcode app",

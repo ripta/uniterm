@@ -414,6 +414,10 @@ None.
 - Left to the person reading a run: the Display P3 and animation screenshots from the UI tests, compared with Preview.
   No UI test resizes the window, since package tests prove the rescale and the sharper decode on resize.
 - The launcher entry is last, after the browser, so the browser keeps Cmd-5 and the image viewer takes Cmd-6.
+- On 2026-12-06 user03 ran the hand checks `uterm-006-m1-animation-playback`, `uterm-006-m1-display-p3-colors`,
+  `uterm-006-m1-hdr-gain-map`, `uterm-006-m1-hdr-iso-gain-map`, and `uterm-006-m1-hdr-pq-image` on "Give every command
+  in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files, and they passed. The
+  three HDR images and the Display P3 image matched Preview.
 
 ### M2: Folder slideshow
 
@@ -578,6 +582,9 @@ None.
 - On 2026-11-28 the Actual Size detail check became
   `ImageViewerUITests/testActualSizeDrawsOneImagePixelToOneDevicePixel`, which compares device pixels with the source
   chart. Panning and pinching by trackpad stay hand checks.
+- On 2026-12-06 user03 ran the hand checks `uterm-006-m3-pan-zoomed-image` and `uterm-006-m3-pinch-zoom-feel` on "Give
+  every command in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files, and they
+  passed.
 
 ### M4: Control
 
@@ -633,6 +640,14 @@ Amended 2026-11-17; see Decision Log.
 - On 2026-11-28 the script-driven pane check became a screenshot review, taken by
   `ImageViewerUITests/testAScriptDrivenImagePaneShowsEachStepAndStaysUsableByHand`, which also asserts the replies and
   the hand input.
+- On 2026-12-06 user03 reviewed the screenshots of `uterm-006-m4-script-driven-pane`, taken on "Clear a map's Edited
+  segment from the status bar when it saves" with 16 uncommitted files, and asked for changes. The screenshot of the
+  `last` step shows another app's window over most of uniterm's, so it shows no slide. That is a fault of the capture,
+  not of the pane. The tester also asked why the slide's body text is tiny. The test draws it small on purpose, so it
+  reads only at actual size. The screenshots were taken again on "Wrap a placeholder pane's text and give it a Close
+  Pane button". The `last` step shows the third slide there, and the set waits for a second review. What put the other
+  window in front during the first run is not known.
+- On 2026-12-06 the user reviewed the retaken screenshot of the `last` step, and it looks right.
 
 ### M5: Exec driver reads
 

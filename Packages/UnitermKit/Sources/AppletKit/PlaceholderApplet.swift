@@ -31,6 +31,13 @@ public final class PlaceholderApplet: Applet {
     let panel = PlaceholderView(reason: reason, detail: Self.detail(of: kept))
     self.panel = panel
     view = panel
+
+    // The host closes the pane as it closes any other, so the kept bytes go on the reopen list.
+    panel.onClose = { [weak self] in
+      guard let self else { return }
+
+      host?.appletDidExit(self)
+    }
   }
 
   public func start(origin: StartOrigin) {}
@@ -55,9 +62,16 @@ public final class PlaceholderApplet: Applet {
 
 @MainActor
 private final class PlaceholderView: NSView {
-  private let heading = NSTextField(labelWithString: "This pane could not be restored")
+  /// The most lines the saved type may take. The type is whatever the layout file held, so a very
+  /// long one is cut here and never pushes the rest out of the pane.
+  private static let detailLineLimit = 3
+
+  var onClose: (() -> Void)?
+
+  private let heading = NSTextField(wrappingLabelWithString: "This pane could not be restored")
   private let reasonLabel: NSTextField
   private let detailLabel: NSTextField
+  private let closeButton = NSButton(title: "Close Pane", target: nil, action: nil)
   private let stack = NSStackView()
 
   override var isFlipped: Bool { true }
@@ -66,11 +80,16 @@ private final class PlaceholderView: NSView {
 
   init(reason: String, detail: String) {
     reasonLabel = NSTextField(wrappingLabelWithString: reason)
-    detailLabel = NSTextField(labelWithString: detail)
+    detailLabel = NSTextField(wrappingLabelWithString: detail)
 
     super.init(frame: .zero)
 
     wantsLayer = true
+
+    // A wrapping label is selectable as made. The heading and the detail stay unselectable, so a
+    // press on them still passes up to the pane and moves the keyboard there.
+    heading.isSelectable = false
+    detailLabel.isSelectable = false
 
     heading.font = .systemFont(ofSize: 13, weight: .semibold)
     heading.alignment = .center
@@ -78,6 +97,13 @@ private final class PlaceholderView: NSView {
     reasonLabel.alignment = .center
     detailLabel.font = .systemFont(ofSize: 11)
     detailLabel.alignment = .center
+    detailLabel.maximumNumberOfLines = Self.detailLineLimit
+    detailLabel.cell?.truncatesLastVisibleLine = true
+    detailLabel.toolTip = detail.isEmpty ? nil : detail
+
+    closeButton.target = self
+    closeButton.action = #selector(closeClicked)
+    closeButton.setAccessibilityIdentifier("placeholder-close")
 
     stack.orientation = .vertical
     stack.alignment = .centerX
@@ -86,6 +112,8 @@ private final class PlaceholderView: NSView {
     stack.addArrangedSubview(heading)
     stack.addArrangedSubview(reasonLabel)
     stack.addArrangedSubview(detailLabel)
+    stack.addArrangedSubview(closeButton)
+    stack.setCustomSpacing(14, after: detailLabel)
     addSubview(stack)
 
     NSLayoutConstraint.activate([
@@ -104,6 +132,10 @@ private final class PlaceholderView: NSView {
   @available(*, unavailable)
   required init?(coder: NSCoder) {
     fatalError("init(coder:) is not supported")
+  }
+
+  @objc private func closeClicked() {
+    onClose?()
   }
 
   func apply(_ palette: ThemePalette) {

@@ -1,12 +1,13 @@
 ---
 name: hand-checks
-description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware, VoiceOver, or a real account. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
+description: Regenerate the hand-check bundle. Find every check the reports and proposals left to the user that has no record of being done. Automate what a test can prove, turn looks into UI-test screenshots for a person to review, and write step-by-step guides, fixtures, and helper scripts only for what needs real hardware or VoiceOver. Builds an offline HTML runner that testers use to record verdicts. Also ingests results files that testers send back. Triggers: "regenerate the hand checks", "build the hand-check bundle", "what hand checks are outstanding", "ingest these hand-check results".
 ---
 
 # Hand checks
 
-A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a real account, a Keychain
-prompt, Finder or Spotlight, or judges the feel of a gesture. Runs and reports leave checks "to the user", and nothing
+A hand check is a check no automated test can make. A person uses real hardware, VoiceOver, a Keychain prompt, Finder
+or Spotlight, or judges the feel of a gesture. The bundle provides everything the check runs against. A tester never
+brings a website or an account. Runs and reports leave checks "to the user", and nothing
 else tracks them. This skill finds the open ones and sorts them three ways:
 
 - What a test can prove, a UI test or a package test proves. It never reaches a tester.
@@ -105,7 +106,9 @@ Writers read code but never run the app, so their reports carry claims to check:
 - Helper scripts that reach the app's socket: the listener is `<script folder>/<pid>.sock`. `launch.sh` exports
   `UHC_SOCKET_DIR` and writes the pid to `$UHC_STATE/app.pid`.
 - Anything a writer could not confirm in code stays hedged in the check's notes, so testers record what they see.
-- Grep the bundle for personal paths and names before copying it out.
+- Grep the bundle's fixtures and scripts for personal paths and names before copying it out.
+- Review screenshots may show the user's account name, machine name, and home paths. That is fine. Never flag it,
+  ask about it, or change the tests to hide it. Screenshots stay in the bundle and are never committed.
 
 ## 6. Build and test
 

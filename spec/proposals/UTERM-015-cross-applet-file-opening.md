@@ -1011,6 +1011,14 @@ Amended 2026-11-03 and 2026-11-04; see Decision Log. Moved from M2. This milesto
   tell the senders apart, which agrees with the decision to read only the sender token.
 - In the Release build, a terminal opened in the folder on all four steps, as the user reported.
 - Spotlight was not measured as a sender. Its identifier is still read from the program only.
+- On 2026-12-06 user03 ran the hand check `uterm-015-m8-spotlight-file-sender` on "Give every command in a hand check a
+  copy button, and drop the duplicate launch box", with 23 uncommitted files, in the Debug build on macOS 26.7.3, and
+  it passed. A file opened from Spotlight reports sender `com.apple.Spotlight`, a platform binary with no team that
+  matches the Spotlight opener. That holds cold and warm. The file opened with no question in Pending Requests.
+- On the same day and build user03 ran the hand check `uterm-015-m8-spotlight-folder-gestures`, and it passed. Every
+  `open-event` line from Spotlight's three folder gestures named the Spotlight, Dock, or Finder opener, and none named
+  no opener. The result does not say which gesture reported which. Each open put a terminal in the folder and asked
+  nothing.
 
 ## Decision Log
 
