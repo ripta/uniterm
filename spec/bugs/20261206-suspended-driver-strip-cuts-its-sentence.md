@@ -1,6 +1,8 @@
 # A suspended driver's strip cuts the sentence about page code in a narrow pane
 
-**Status:** open
+**Status:** fixed 2026-12-06
+**Fixed:** 2026-12-06, by "Wrap a pane's banner and exec strip instead of cutting their text". The strip wraps and
+grows as the REPL's does, and `PaneStripWrapTests` failed on the unfixed code.
 **Estimate:** small; no decision if the strip may grow to two lines as the REPL's does.
 **Observed:** 2026-12-06, traced in code while writing a screenshot review
 **Validation:** confirmed on screen on 2026-12-06. The narrow screenshots of the review
