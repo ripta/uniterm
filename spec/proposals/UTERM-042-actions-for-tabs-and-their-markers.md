@@ -225,6 +225,9 @@ menu's order. The palette's go-to entries carry the same window and applet type 
   program in one window read differently in the badge, the chip's tooltip, and every entry. A tab title cannot tell
   them apart, since a page or a program can set it and a fresh viewer's title is fixed. Amended 2026-11-21; see
   Decision Log.
+- In a menu item, the controller's name alone is the title, and what tells it apart sits on the item's second line:
+  its kind, file or ID, driver number, and PID. Two drivers of one program share a title, and the second line keeps
+  them apart. Amended 2026-12-06; see Decision Log.
 
 Rationale: the need is telling look-alike tabs apart, such as two "zsh" tabs in two windows. It is not a defense
 against a spoofed title. Every target in a controller's go-to list is already in that controller's reach, a go-to only
@@ -666,6 +669,10 @@ Builds on M2 and on UTERM-041 M2, for the chip.
   Window menu lists them. A controller under both markers gets one revoke item. A go-to to a controller's own tab is
   left out, since a controller that acts on the tab it runs in has nowhere to go. A palette go-to checks that the
   controller still stands behind the tab it was offered on, and posts a notice when it does not. (autonomous)
+- 2026-12-06: Amended "Going to a tab across windows" for menu items. A hand-check tester found the badge and tab menus
+  too wide to read. The user saw two-line items built in the app and kept them: a controller's menu items carry its
+  name alone, and its kind, file or ID, driver number, and PID move to the item's second line. The palette, the
+  chip's tooltip, and status lines keep the one-line name.
 
 ## References
 
