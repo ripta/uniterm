@@ -1,10 +1,8 @@
 # A leading braille blank lets a pane title read as uniterm on the status bar
 
 **Status:** open
-**Estimate:** small; one decision, how the host check tells which characters draw nothing.
+**Estimate:** small; no open design decisions. Treat a short, named set of blank-drawing scalars as whitespace in `readsAsHost`.
 **Observed:** 2026-11-29, as a "Left open" item of UTERM-047 M1
-**Validation:** confirmed by running a copy of `readsAsHost` with `swift` on 2026-12-07. `"\u{2800}uniterm"` returned
-false, while `"\u{3164}uniterm"`, with a Hangul filler, returned true.
 
 ## Observed
 
@@ -36,3 +34,23 @@ The check needs to treat a blank-drawing character as a separator. Options:
 
 Run `printf '\e]2;\xe2\xa0\x80uniterm\a'` in a terminal pane, then make the pane post a status message. Expected: the
 bar labels it `Terminal` or `Pane N`. Actual by the check: the bar labels it with the title, which reads as `uniterm`.
+
+## Triage
+
+Triage run on 2026-12-07. The bug still reproduces by trace. `readsAsHost` sends U+2800 through the `default` branch of the category switch, since it is an `otherSymbol` and is neither whitespace nor default-ignorable. It stays in the drawn text. `hasPrefix("uniterm")` then fails. A script source's name takes the same path, so one fix covers both callers.
+
+Existing tests: `testReadsAsHost` and `testReadsAsHostThroughBlankAndInvisibleCharacters` in `Packages/UnitermKit/Tests/StatusKitTests/StatusCenterTests.swift`. Neither has a braille blank case.
+
+Which scalars draw blank. A probe in the scratchpad measured the ink of every scalar from U+0020 to U+1FFFF with Core Text on Helvetica, with system font fallback. It skipped whitespace, default-ignorable scalars, marks, format scalars, controls, private use, and unassigned code points, since the check already handles or ignores those. Only two scalars drew nothing: U+2800 and U+FFFC, the object replacement character. Both are `otherSymbol`.
+
+Options, checked against the code:
+
+- Name the blank-drawing scalars and treat them as spaces. This follows the existing shape of the check, which already special-cases the default-ignorable `otherLetter` as a separator. It is deterministic and adds no dependency. The probe shows the set is two scalars. It changes no title that draws visible ink.
+- Skip every leading non-letter and non-number. It covers any blank glyph. It also changes the meaning for titles that draw ink, such as `> uniterm` or `/uniterm`, which would show as `Pane N`. That is an observable behavior change beyond this bug.
+- Measure ink with Core Text. `StatusKit` imports only Foundation, so this adds a framework. The answer also depends on the font and on fallback, so a title would read as the host on one machine and not on another.
+
+The first option is the complete fix. The second changes behavior beyond the bug. The third is not deterministic. No decision is left for the user.
+
+Fix: in `StatusSource.readsAsHost`, append a space for U+2800 and U+FFFC, beside the whitespace branch. Update the doc comment to name the two scalars.
+
+Regression test: add `"\u{2800}uniterm"`, `"\u{2800}\u{2800}uniterm: x"`, `"uniterm\u{2800}x"`, and `"\u{FFFC}uniterm"` to `testReadsAsHostThroughBlankAndInvisibleCharacters`. The leading cases fail on the current code. Add `"my\u{2800}uniterm"` to the false list in `testReadsAsHost`, which keeps the blank acting as a separator.
