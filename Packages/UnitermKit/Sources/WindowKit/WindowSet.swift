@@ -478,8 +478,9 @@ public final class WindowSet {
     return controller
   }
 
-  /// The identities programs name windows, panes, and tabs by, for every window.
-  let placeIdentities = PlaceIdentities()
+  /// The identities programs name windows, panes, and tabs by, for every window. A window takes
+  /// the table it finds here when it opens, so a test swaps it before opening one.
+  var placeIdentities = PlaceIdentities()
 
   /// The open window a script's ID names. An ID from another launch, or of a window that closed,
   /// names nothing.

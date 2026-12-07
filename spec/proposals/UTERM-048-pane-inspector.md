@@ -420,17 +420,45 @@ None.
 
 ### M1: The shared snapshot
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - One snapshot type holds a pane's window state, its contract fields, its description, and its tabs
-- `list-panes` builds its records from the snapshot, and its output is unchanged for every existing test and fixture
+- `list-panes` builds its records from the snapshot, and its output is unchanged for every existing test and fixture.
+  So do the member records that `adopt-group` returns, which UTERM-033 built as `list-panes` builds them. Amended
+  2026-12-06; see Decision Log
 - A test pins the exact field set of a `list-panes` pane record and tab record
 - `list-panes` performs no read its projection does not use, so a pane the caller is not shown gets no directory or
   controller read
 - Building a snapshot sends no lifecycle event and changes no applet state
-- The snapshot holds tab IDs, not script tab numbers. `list-panes` maps IDs to numbers when it projects, and a panel
-  read mints no script tab number
+- The snapshot holds applet-side tab IDs and node IDs. It mints no script identity for a window, a pane, or a tab. Only
+  the `list-panes` projection mints them, and a panel read mints none. Amended 2026-12-06; see Decision Log
 - `list-panes` reads no description and no applet section
+
+**As built:**
+
+- The snapshot is one value type with a field mask. A reader names the fields it wants, each is read once and only when
+  named, and asking for a field that was not read traps in debug builds and answers a safe default in release. It
+  holds the window and node IDs, the type, the window's state for the pane (focus, control, owning group,
+  controllers), every contract field the panel lists, the description with its undo-only and verbatim parts, and the
+  tabs with their applet-side IDs. The section members and the markers of M4 and M5 are not in it yet.
+- `list-panes` and the `adopt-group` member records now build from it through one projection, which names the fields a
+  script may see and is the only place that cleans and bounds untrusted text or mints a script identity. The projection
+  reads neither the description nor the controllers. A pane the caller is not shown is read for no title and no
+  directory. Output is unchanged, and the existing tests plus the new field-set, cleaning, read-count, and owner-word
+  tests pin it. That the snapshot mints no identity holds by construction, since it takes no identity table. A
+  `list-panes` test counts the draws the identity table makes and shows the listing issues identities for exactly
+  the panes and tabs it reports, and none for a pane the caller may not address.
+- The rulings behind these choices are in the Decision Log, as autonomous entries. Two flows are now explicit that were
+  hidden before. The snapshot holds each tab's owner as the raw grant its applet reports, and the read-scope check
+  stays in the projection, so the snapshot never decides what a caller may see. It also holds the controllers as raw
+  group owners, with no run identity, since identity rows belong to M2.
+- State M2 must decide, which M1 left out on purpose: UTERM-033 added per-pane state the window keeps beside the
+  applet. That is a group's saved controller record, a pending adoption request, and a saved control intent. None is
+  in the snapshot. The panel shows hidden state raw as a goal, so M2 decides whether each belongs in it.
+- Text this milestone did not touch is stale. The Risks entry on the directory-check bug says no proposal owns its
+  design call, and UTERM-050 now does. The "M2 waits on two bug fixes" dependency reads as before. M2 revisits both when
+  it starts.
+- Nothing was found that needed its own bug file.
 
 ### M2: The panel, following focus
 
@@ -617,6 +645,27 @@ None.
   identity". The M2 bullet said before: "A plain script or a driver is never labeled verified". The change follows
   UTERM-066, which the user accepted, and its Impacts say a verified driver is labeled with its identity. Added an M2
   check for the package's identity.
+- 2026-12-06 (autonomous): M1 built. Ruling 1: amended M1's tab check. It said before: "The snapshot holds tab IDs, not
+  script tab numbers. `list-panes` maps IDs to numbers when it projects, and a panel read mints no script tab number".
+  Script tab numbers no longer exist, since programs name places by opaque identities that the window mints on first
+  use. The check now says the snapshot holds applet-side tab IDs and node IDs and mints no identity, and only the
+  projection mints them.
+- 2026-12-06 (autonomous): M1 ruling 2: amended M1's output check. It said before: "`list-panes` builds its records
+  from the snapshot, and its output is unchanged for every existing test and fixture". The `adopt-group` member
+  records, which UTERM-033 built as `list-panes` builds them, now come from the same snapshot and projection, so there
+  is one builder. Their output is unchanged and a test pins their key set.
+- 2026-12-06 (autonomous, addition): M1 ruling 3: the snapshot holds tab owners raw, as the grant each applet reports.
+  The read-scope check that decides whether a caller is shown a pane's text stays in the projection's one gate
+  function. This makes a hidden flow explicit. The words `me`, `other`, and `user` are now mapped in the projection,
+  from the raw owners the snapshot holds.
+- 2026-12-06 (autonomous): M1 ruling 4: the snapshot holds controllers as raw sorted group owners behind its own field.
+  Identity rows are M2's.
+- 2026-12-06 (autonomous): M1 ruling 5: the per-pane state UTERM-033 added is left out of the snapshot and listed in M1's
+  As built for M2 to decide.
+- 2026-12-06 (autonomous): M1 ruling 6: stale proposal text is amended only where M1 touches it. The rest is noted in
+  M1's As built.
+- 2026-12-06 (autonomous): M1 ruling 7: an unread snapshot field traps in debug builds and answers a safe default in
+  release, for every accessor alike, so a forgotten field never crashes a release build.
 
 ## References
 

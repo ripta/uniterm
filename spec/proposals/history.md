@@ -82,3 +82,4 @@
 | UTERM-040 M1-M3 | None | |
 | UTERM-039 M1 | None | |
 | UTERM-033 M1 | None | |
+| UTERM-048 M1 | None | Split from M2-M5: the shared snapshot needs nothing from UTERM-041 or the open bugs |

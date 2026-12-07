@@ -3,7 +3,6 @@
 | Milestones | Depends on | Note |
 |------------|------------|------|
 | UTERM-029 M1-M3 | UTERM-024 M2, UTERM-025, UTERM-026, UTERM-030 M2, UTERM-032 M1 | Extends the presenter with UTERM-026's notes window, UTERM-030 M2's slide images, and UTERM-032 M1's input file |
-| UTERM-048 M1 | None | Split from M2-M5: the shared snapshot needs nothing from UTERM-041 or the open bugs |
 | UTERM-050 M1-M3 | None | Fixes `20261122-terminal-directory-check-blocks-main-thread.md`, which holds UTERM-048 M2 |
 | UTERM-048 M2-M5 | UTERM-041 M1 | Split from M1: M3's tab IDs and M5's markers need UTERM-041 M1. M2 is also blocked until `bugs/20261122-terminal-directory-check-blocks-main-thread.md` and `bugs/20261122-approval-text-leaves-zero-width-scalars-raw.md` are fixed. The directory-check fix still needs a design call |
 | UTERM-051 M1-M3 | None | |

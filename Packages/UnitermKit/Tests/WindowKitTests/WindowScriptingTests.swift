@@ -375,7 +375,7 @@ final class WindowScriptingTests: XCTestCase {
 
   /// Catches a pane listing that leaves out the applet type, the control, the title, the directory
   /// the applet reports, or a tab, and a directory that shows up for an applet that reports none. A
-  /// tab keeps its number from one listing to the next. A pane the user opened is not the
+  /// tab keeps its identity from one listing to the next. A pane the user opened is not the
   /// caller's, so it is left out.
   func testListPanesReportsTypeTitleDirectoryAndTabs() async throws {
     let fixture = makeFixture()
@@ -421,7 +421,7 @@ final class WindowScriptingTests: XCTestCase {
     let again = try array(try fixture.listPanes(window: pane.window))
     let againTabs = try array(try XCTUnwrap(try record(again[0])["tabs"]))
 
-    XCTAssertEqual(againTabs, tabs, "a tab changed its number between two listings")
+    XCTAssertEqual(againTabs, tabs, "a tab changed its identity between two listings")
   }
 
   /// Catches a listing of a window that is gone, or never was, that answers with panes. It must

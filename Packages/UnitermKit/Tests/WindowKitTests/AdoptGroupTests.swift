@@ -11,6 +11,12 @@ import XCTest
 
 @testable import WindowKit
 
+/// A member that shows a user's file, so a read scope can hide its title.
+@MainActor
+private final class SourcedApplet: FakeApplet, UserFileSourcing {
+  var userFileSource: String?
+}
+
 /// A relaunched controller asks to take back the group its earlier run left. Real windows restore a
 /// saved layout, a fake authority says which run acts where, and the calls go through the window
 /// side of the host API. The fake authority stands in for the verified run, so these tests prove the
@@ -107,13 +113,19 @@ final class AdoptGroupTests: XCTestCase {
 
   private func ask(
     _ rig: Rig, as who: ScriptCaller? = nil,
-    stillAllowed: @escaping @MainActor () throws -> Void = {}
+    stillAllowed: @escaping @MainActor () throws -> Void = {},
+    beforeReply: @escaping @MainActor () -> Void = {}
   ) -> Task<ScriptValue, any Error> {
     let caller = who ?? rig.caller
 
     return Task { @MainActor in
       try await rig.fixture.scripting.adoptGroup(
-        caller: caller, access: { .none }, stillAllowed: stillAllowed)
+        caller: caller,
+        access: {
+          beforeReply()
+          return .none
+        },
+        stillAllowed: stillAllowed)
     }
   }
 
@@ -220,7 +232,51 @@ final class AdoptGroupTests: XCTestCase {
 
     XCTAssertEqual(first["applet"], .string("fake"))
     XCTAssertEqual(first["mode"], .string("remote-controlled"))
+    XCTAssertEqual(first["title"], .string("Fake"))
+    XCTAssertEqual(Set(first.keys), ["window-id", "pane-id", "applet", "title", "mode"])
     XCTAssertNotNil(rig.fixture.pane(of: first["pane-id"]))
+  }
+
+  /// Catches an allowed reply that reads the title of a member the caller may not be shown. The
+  /// member is still listed, with an empty title. The counts are taken at the moment the reply
+  /// starts, after the window's own chrome has finished reading titles for the adoption. Across
+  /// building the member records the hidden member gains no read and the shown one gains one.
+  func testAMemberOutsideTheReadScopeIsListedWithoutReadingItsTitle() async throws {
+    let rig = try makeRig()
+    let hidden = SourcedApplet()
+    let hiddenPane = NodeID(rawValue: 2)
+
+    hidden.userFileSource = "/synthetic/outside/file.txt"
+
+    XCTAssertNotNil(rig.restored.paneArea.replace(hiddenPane, with: hidden))
+
+    let shownApplet = try XCTUnwrap(
+      rig.restored.paneArea.applet(for: NodeID(rawValue: 3)) as? FakeApplet)
+    var hiddenBefore: Int?
+    var shownBefore: Int?
+    let task = ask(
+      rig,
+      beforeReply: {
+        hiddenBefore = hidden.titleReads
+        shownBefore = shownApplet.titleReads
+      })
+    let request = try await waitForRequest(rig)
+
+    rig.requests.decide(request.id, .allow)
+
+    guard case .record(let fields) = try await task.value,
+      case .array(let members)? = fields["members"]
+    else { return XCTFail("no members") }
+
+    XCTAssertEqual(members.count, 2)
+    XCTAssertEqual(hidden.titleReads - (hiddenBefore ?? -1), 0, "a hidden title was read")
+    XCTAssertEqual(shownApplet.titleReads - (shownBefore ?? -1), 1, "the shown title is read once")
+
+    for case .record(let member) in members {
+      let isHidden = rig.fixture.pane(of: member["pane-id"]) == hiddenPane
+
+      XCTAssertEqual(member["title"], .string(isHidden ? "" : "Fake"))
+    }
   }
 
   /// Catches a deny that adopts anyway, or that blocks the run's later fresh layout. After Deny the
