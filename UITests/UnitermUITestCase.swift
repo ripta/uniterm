@@ -91,6 +91,7 @@ class UnitermUITestCase: XCTestCase {
     try? FileManager.default.removeItem(atPath: scratch + "-layout")
     try? FileManager.default.removeItem(atPath: scratch + "-browser")
     try? FileManager.default.removeItem(atPath: scratch + "-browser-hook")
+    try? FileManager.default.removeItem(atPath: scratch + "-scripts")
     try? FileManager.default.removeItem(at: downloadsDirectory)
     try? FileManager.default.removeItem(atPath: scratch + "-controller-policy")
     try? FileManager.default.removeItem(atPath: openPanelAnswer)
@@ -336,6 +337,17 @@ class UnitermUITestCase: XCTestCase {
     return nil
   }
 
+  /// The path of a Janet file named `name` in the test's own script folder. The file keeps the
+  /// plain name a user's script would have, so menus and labels that name the file read as they
+  /// would for a user, with no test ID in them.
+  func scriptFile(_ name: String) throws -> String {
+    let folder = scratch + "-scripts"
+
+    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+
+    return folder + "/\(name).janet"
+  }
+
   /// Ends the content process of the one web view on show in the window, through the app's debug
   /// hook, and returns the hook's answer. The app must launch with `UNITERM_TEST_BROWSER_DIR` set to
   /// `scratch + "-browser-hook"`. The runner cannot signal the app's processes.
@@ -404,7 +416,7 @@ class UnitermUITestCase: XCTestCase {
     _ source: String, named name: String, arguments: [String] = [], in app: XCUIApplication
   ) throws -> ScriptRun {
     let command = try bundledCommand()
-    let script = scratch + "-\(name).janet"
+    let script = try scriptFile(name)
     let shell = scratch + "-\(name).sh"
     let run = ScriptRun(
       status: scratch + "-\(name).status", output: scratch + "-\(name).out",
