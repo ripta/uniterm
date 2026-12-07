@@ -2398,7 +2398,7 @@ static const JanetReg uniterm_cfuns[] = {
      "none-waiting when no restored group on the script's own pane belongs to it, cannot-adopt "
      "when one does and cannot be adopted as it stands, denied-earlier when the user already "
      "denied that group, and otherwise the user's answer: allowed, denied, or withdrawn. An "
-     "allowed reply also holds :members, one struct of :pane-id, :applet, :title, and :mode for "
+     "allowed reply also holds :members, one struct of :pane-id, :window-id, :applet, :title, and :mode for "
      "each pane the script now owns. Place them with a later request-layout that names each one "
      "by :pane-id. The call waits for the user, who answers in Pending Requests. A script that "
      "did not declare (declare-permissions ...) with pane-control, a script whose own pane is "

@@ -17,7 +17,7 @@ import AppletKit
 /// anything is drawn. Leaving out the file's markers, pin list, and failed-file box would not be
 /// enough, since the map's region is fitted to the file's pins after a load. The image would still
 /// show the file's extent. A map with no file, or one the caller may read, captures whole, with the
-/// program's own pins.
+/// pins the pane holds.
 ///
 /// A marker that fails to draw fails the capture, since an image without a pin is not the screen.
 ///

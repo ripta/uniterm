@@ -97,6 +97,7 @@ Internal: only uniterm reads the version. These keep their own rules, and stay o
   bumps
 - The layout file's envelope version, and each applet's saved state inside it, under ADR-06
 - The map's command-pin snapshot and the browser's HSTS store
+  Superseded in part by UTERM-040; see Decision Log.
 - The controller policy file's format. uniterm writes it when the user approves a controller, and reads it back
 - Each permission kind's edition, which uniterm records with each approval. See "Permissions carry no version"
 
@@ -314,6 +315,7 @@ agree on every message.
 - The declared-stable list exists, empty, and the project's instructions name it
 - The check leaves every internal version alone: DocumentWire, ImageWire, the layout and payload versions, the
   command-pin snapshot, the HSTS store, and the policy file format
+  Superseded in part by UTERM-040; see Decision Log.
 - The version docs on ScriptWire, the exec wire, and the command schema version describe version 0 and 0.0
 - ADR-13 carries the amendment the user approved
 - ADR-13 says "external wire" where it said "outside wire", its title included, as a change of wording with no change of

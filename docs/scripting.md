@@ -856,7 +856,7 @@ beside its terminal. The app does not bundle it. Run it with
   bar, so each of them must be the program's own. A refusal for this carries the reason `outside-tab-scope`.
 - An image shows a file of the user's only where the program's read scope holds the file. Otherwise the capture is
   refused with `outside-read-scope`. That includes a map that shows such a file, since the map's region is fitted to the
-  file's pins and shows the file's extent. A map with no file captures with the program's own pins.
+  file's pins and shows the file's extent. A map with no file captures whole. It shows the pins the pane holds, the user's and any program's, since both edit the same unsaved document.
 - A failure raises a struct of `:kind` and `:message`. A failure of the capture itself begins its message with the
   reason, such as `outside-tab-scope:`, which is a published name that programs may switch on.
 - `read-capture` returns chunks of at most 48 KiB. A chunk may be shorter, so the next offset is the offset plus the
