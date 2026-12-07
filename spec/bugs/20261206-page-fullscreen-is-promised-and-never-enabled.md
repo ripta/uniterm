@@ -1,9 +1,8 @@
 # The docs and the review text say a page may enter fullscreen, and no browser tab allows it
 
 **Status:** open
-**Estimate:** small to enable; one decision, whether a page in a pane may take the whole screen at all.
+**Estimate:** small; no open design decisions. UTERM-019 settles that a page may enter fullscreen, so the fix restores that contract.
 **Observed:** 2026-12-06, traced in code while writing a hand check for trusted input
-**Validation:** not confirmed; traced in code only. Nothing was run in the app.
 
 ## Observed
 
@@ -19,7 +18,7 @@ page's `requestFullscreen()` should be refused in every tab. That would hold for
 
 ## Options
 
-This needs a design call.
+The proposal for browser automation already settles the question. It says a page may enter fullscreen on trusted input (UTERM-019 "Trusted input carries user activation" and its risk table). The first option below restores that contract. The second would withdraw it, so it is not an equal choice.
 
 - Turn element fullscreen on for browser tabs. A page then takes the whole screen from inside a pane. The proposal
   for the browser applet does not say how that should look or how the user leaves it.
@@ -30,3 +29,9 @@ This needs a design call.
 
 The hand check `uterm-019-m6-trusted-click-sound` in the hand-check bundle clicks a bundled page's **Enter
 fullscreen** button with trusted input. The page prints what the web view answered on its `fullscreen:` line.
+
+## Triage 2026-12-07
+
+Confirmed by a probe outside the repo: `WKWebViewConfiguration().preferences.isElementFullscreenEnabled` is `false` by default. A grep of `Packages/UnitermKit/Sources` finds no place that sets it. `BrowserTab.makeWebView()` in `BrowserTab.swift` builds every tab's configuration, including a pop-up's adopted one, and sets only `javaScriptCanOpenWindowsAutomatically`.
+
+Fix: set `configuration.preferences.isElementFullscreenEnabled = true` beside that line. WebKit then shows its own fullscreen window and Esc leaves it, so no uniterm look or exit design is needed. Files: `BrowserTab.swift` and a test in `BrowserPopupTests.swift` or a sibling that asserts a tab's web view has the preference on, for a fresh tab and a pop-up. The test pins the fix. Page-driven fullscreen needs a real user gesture and a window server, so the full behavior stays with the hand check `uterm-019-m6-trusted-click-sound`.
