@@ -349,7 +349,8 @@ final class AppletTabBarTests: XCTestCase {
 
   /// Catches a kind with no symbol on this machine, or a kind a tab can carry twice. Each kind
   /// resolves its symbol, a set keeps one marker of each kind in kind order, and a kind drops
-  /// actions it does not have. This cannot show the symbols exist on the app's minimum macOS.
+  /// actions it does not have. Whether the symbols exist on the app's minimum macOS is
+  /// `testEveryMarkerSymbolExistsOnTheAppsMinimumMacOS`'s to show.
   func testEachKindResolvesAndASetKeepsOneOfEachInOrder() {
     for kind in AppletMarkerKind.allCases {
       XCTAssertNotNil(
@@ -373,6 +374,69 @@ final class AppletTabBarTests: XCTestCase {
     XCTAssertFalse(AppletMarkerKind.authority.isSlashed)
     XCTAssertNotEqual(
       AppletMarkerKind.authority.accessibilityLabel, AppletMarkerKind.runEnded.accessibilityLabel)
+  }
+
+  /// The macOS release that introduced an SF Symbol, read from the system's own availability
+  /// table. Nil when the table does not list the name.
+  private func macOSRelease(introducing name: String) throws -> [Int]? {
+    let url = URL(
+      fileURLWithPath:
+        "/System/Library/CoreServices/CoreGlyphs.bundle/Contents/Resources/name_availability.plist")
+    let table = try XCTUnwrap(
+      PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+        as? [String: Any])
+    let symbols = try XCTUnwrap(table["symbols"] as? [String: String])
+    let releases = try XCTUnwrap(table["year_to_release"] as? [String: [String: String]])
+
+    guard let year = symbols[name] else { return nil }
+
+    let release = try XCTUnwrap(releases[year]?["macOS"], "no macOS release for \(year)")
+
+    return release.split(separator: ".").compactMap { Int($0) }
+  }
+
+  /// The app's minimum macOS, read from the Xcode project, so the test follows the setting.
+  private func minimumMacOS() throws -> [Int] {
+    let project = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("uniterm.xcodeproj/project.pbxproj")
+    let text = try String(contentsOf: project, encoding: .utf8)
+    let targets = Set(
+      text.split(separator: "\n").compactMap { line -> String? in
+        guard let range = line.range(of: "MACOSX_DEPLOYMENT_TARGET = ") else { return nil }
+
+        return line[range.upperBound...].trimmingCharacters(in: CharacterSet(charactersIn: "; "))
+      })
+
+    XCTAssertEqual(targets.count, 1, "the project sets more than one minimum: \(targets)")
+
+    let target = try XCTUnwrap(targets.first)
+
+    return target.split(separator: ".").compactMap { Int($0) }
+  }
+
+  /// Catches a marker whose symbol is newer than the app's minimum macOS, which would draw nothing
+  /// on an older Mac that the app still supports. No tester has a Mac on the minimum release, so
+  /// the test reads when each symbol was introduced from the system's own table instead of
+  /// resolving it there. A symbol from after the minimum must fail the same comparison, which
+  /// shows the table and the comparison work.
+  func testEveryMarkerSymbolExistsOnTheAppsMinimumMacOS() throws {
+    let minimum = try minimumMacOS()
+
+    for kind in AppletMarkerKind.allCases {
+      let release = try XCTUnwrap(
+        try macOSRelease(introducing: kind.symbolName),
+        "the system's table does not list \(kind.symbolName)")
+
+      XCTAssertTrue(
+        release.lexicographicallyPrecedes(minimum) || release == minimum,
+        "\(kind.symbolName) arrived in macOS \(release), after the minimum \(minimum)")
+    }
+
+    let newer = try XCTUnwrap(try macOSRelease(introducing: "air.conditioner"))
+
+    XCTAssertTrue(minimum.lexicographicallyPrecedes(newer), "the comparison never fails")
   }
 
   /// Catches a run-end marker that looks like the live one, or a slash that vanishes. The slashed

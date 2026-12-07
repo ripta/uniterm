@@ -586,6 +586,11 @@ None.
   hand-check reviews and the checks a test can read", and they look right.
 - On 2026-12-07 user28 could not run the hand check `uterm-041-m1-symbols-on-macos-26-0`, since the Mac runs macOS
   26.7.3 and the check needs 26.0. The package test it names passed there. The check stays outstanding.
+- On 2026-12-07 the check that each marker symbol resolves on macOS 26.0 became the package test
+  `AppletTabBarTests/testEveryMarkerSymbolExistsOnTheAppsMinimumMacOS`. No tester has a Mac on 26.0. The test reads when
+  each symbol was introduced from the system's own SF Symbols availability table, and compares it with the project's
+  minimum. `gearshape.2.fill` dates from 2020 and `pause.circle.fill` from 2019, both long before macOS 26.0. The hand
+  check `uterm-041-m1-symbols-on-macos-26-0` is retired.
 
 ### M2: The controlling chip
 
@@ -658,6 +663,8 @@ None.
 - The citations this milestone checked are corrected in place. See the Decision Log entry of 2026-11-27.
 - On 2026-12-07 user28 ran the hand check `uterm-041-m2-chip-names-voiceover` on "Record user28's hand-check results",
   in the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 the same package test covers `cpu`, the chip's symbol, which dates from 2020. No one needs to confirm it
+  on macOS 26.0 by hand.
 
 ## Decision Log
 
