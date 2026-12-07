@@ -1,7 +1,7 @@
 # Reopen Closed Pane is refused in a window that has room for the pane
 
 **Status:** open
-**Estimate:** small; no open design decisions. Triage resolved the weights call as trivial (see "Triage notes").
+**Estimate:** small to medium; one non-trivial decision: keep the stored weights and accept the clamped layout, or rewrite every split's weights from the clamped frames (see "Sweep critique"). Triage judged the weights call trivial, and the 2026-12-07 sweep's critic disputed it.
 **Observed:** 2026-12-05, in `PlaceholderPaneReviewUITests`, while adding a reopen step to it
 
 ## Observed
@@ -71,3 +71,22 @@ The weights call is trivial. Keeping the refusal breaks the contract that a wind
 Files the fix would touch: `Packages/UnitermKit/Sources/PaneModel/PaneTree.swift`, and the new test in `Packages/UnitermKit/Tests/PaneModelTests/PanePlacementTests.swift`. The doc comment on `insert(at:in:)` also changes.
 
 Regression test: a row of three panes with a 200 point minimum and a 5 point divider, weights 0.4, 0.3, 0.3. Close the middle pane, then `insert` at 610 by 400. Assert it succeeds and every pane is 200 points wide. Add the 0.3333, 0.3333, 0.3334 row. It fails on the current code with `belowMinimumSize`.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07 and disputed it.
+
+- The third candidate in "Triage notes" rewrites only the split the pane goes into. `fits` checks every pane of the
+  tree unclamped, so an uneven split elsewhere still fails. Example: a row `[A, B, column(C, D)]` with C/D at 0.6/0.4,
+  shrunk to the minimum height. Close B and reopen it. D lays out at 80 points against a 100 point minimum.
+- Weights read from the clamped frames fit only when every split is rewritten. That changes C/D to 0.5/0.5, so a later
+  widening no longer restores the user's proportions. That is behavior beyond the bug.
+- A second sound option was missing: accept the recorded-weight candidate when its `minimumSize` fits. The window
+  shows the clamped layout anyway, and no weight is lost.
+- The same unclamped `fits` refuses `layOut` with `noRoom` (`PaneTree.swift` near line 607), from `stageLayout` and
+  `PaneAreaView`. The new-window check `paneAreaHoldsItsPanes` calls `tree.fits(in:)` too. Covering those means
+  changing the shared `fits` or adding a shared helper. That makes the fix medium, still inside PaneModel.
+- Changing `fits` to judge the clamped layout breaks `testAWeightThatDoesNotFitFallsBackToAnEqualShare` in
+  `PanePlacementTests.swift`, which pins the equal-share fallback.
+- A regression test at exactly 610 points cannot tell the candidates apart. A test above the minimum should pin the
+  choice.
