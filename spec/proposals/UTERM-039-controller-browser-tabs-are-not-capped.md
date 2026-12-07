@@ -1,6 +1,6 @@
 # UTERM-039: A Controller's Browser Tabs Are Not Capped
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-12-06
 

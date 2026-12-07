@@ -49,6 +49,13 @@ the 17th open with `busy`, as the bug describes.
 - Reviewer: no findings above style. Two lines over width, in UTERM-005's marker and UTERM-039's M1 bullet. Fixed.
   UTERM-005's marker now sits on its own line.
 
+## Row review
+
+- Reviewer: no findings. The test change made after the milestone review is sound. The proposal was ready to freeze.
+- adr-impact: no conflicts, deviations, or uncovered decisions.
+- UTERM-039 is now `implemented`, the index says so, and the row moved to `history.md`, in "Mark UTERM-039
+  implemented and move its row to history". A snip marker follows it, so this row lands alone.
+
 ## Status
 
-In progress.
+M1 is DONE and UTERM-039 is implemented.
