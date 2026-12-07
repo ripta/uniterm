@@ -208,8 +208,8 @@ Decision: `list-panes` reports the path as held, with no check.
 Mechanism: the held path takes a new key in the `list-panes` reply, and `:directory` is retired from that reply. Nothing
 is checked or resolved before the reply. ScriptWire is at 0 under UTERM-063, so the reply changes in place after
 UTERM-063 M2. A changed meaning takes a new name, and the old name is retired. The field is also part of the scripting
-API, and `uniterm/api-version` stays at 0. The new key's name is chosen when M1 is built. Amended 2026-11-27; see
-Decision Log.
+API, and `uniterm/api-version` stays at 0. The new key is `held-directory`, which a Janet script reads as
+`:held-directory`. Amended 2026-12-07; see Decision Log.
 
 **Decided by:** proposal bookkeeping (run best guess), 2026-11-27
 
@@ -339,7 +339,7 @@ None.
 
 ### M1: The property does no file-system work
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The property returns the path as held. The Pane Inspector and `list-panes` stop freezing. Until M2 lands, a new pane
 or a panel still checks the same path on the main thread, as it does today.
@@ -348,7 +348,7 @@ or a panel still checks the same path on the main thread, as it does today.
 - The contract's doc comment on `currentDirectory` states the rule, and says the path may be gone or unreachable
 - A contract test over the built-in applet catalog builds each applet over a path that does not exist and expects
   `currentDirectory` to return the raw path or nil. Its table's keys equal the catalog's type IDs
-- ScriptWire stays at 0 and does not bump. `list-panes` reports the held path under a new key, and `:directory` is
+- ScriptWire stays at 0 and does not bump. `list-panes` reports the held path under `held-directory`, and `:directory` is
   retired from the reply, so no program reads a held path under the old meaning. Nothing is checked before the reply
 - `uniterm/api-version` stays at 0, and the `list-panes` doc and the scripting docs say the held path may be gone or
   unreachable
@@ -357,7 +357,24 @@ or a panel still checks the same path on the main thread, as it does today.
 - A new tab with no directory named still falls back to the starting directory, then home, when the reported one is
   gone. It never hands libghostty a raw path the property returned
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-07; see Decision Log.
+
+**As built:**
+
+- The five `currentDirectory` implementations return the held path after one string test, that it is absolute. A viewer
+  whose open file has no absolute folder falls to its start directory by the same string test. The test lives in one
+  helper in the applet contract's module, `AppletDirectory.absolute`.
+- A terminal's new tab with no directory named checks the reported directory itself, on the main thread, as the other
+  call sites do until M2. It falls back to the directory the tab started in, then to home. This changes today's
+  fallback, which went from the reported directory straight to home.
+- Script `open-tab` now passes no directory to the applet when the call names none. The terminal chooses its own start.
+  Before, the window passed the pane's reported directory, which the applet treated as checked.
+- The catalog contract test builds the terminal over a fake engine kept in the catalog test target. It was not moved
+  into `AppletTestSupport`, since that target does not reach the terminal's module and the move would widen the access of
+  the fake session across the terminal's tests.
+- The terminal's own `init(workingDirectory:)`, restore, reopen, and the open panel's start folder still check on the
+  main thread. That is M2.
+- No bugs found.
 
 ### M2: One resolver checks a directory off the main thread before use
 
@@ -548,6 +565,10 @@ gone.
   script passes nil and the pane opens in the caller's directory. Now the field is present, and `open-pane` refuses a
   directory that does not exist." M1's checks and the Summary changed to match. The Summary said "with a bump of
   `uniterm/api-version`." M1 said "ScriptWire's version is bumped" and "`uniterm/api-version` is bumped".
+- 2026-12-07 (run best guess): Built M1. The new `list-panes` key is `held-directory`, in Janet `:held-directory`. The
+  scripting docs had no earlier name for the field, and the other multi-word keys in the reply are hyphenated. The
+  text said before: "The new key's name is chosen when M1 is built." The M1 bullet about the new key now names it, and
+  the Amended marker moved to this date.
 
 ## References
 

@@ -295,6 +295,7 @@ let package = Package(
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "Preferences",
         "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet", "MapViewerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
+        "TerminalSurface", "Theme",
       ]),
     // Ends a test process whose `swift test` is gone, so a hung test cannot outlive a cancelled
     // run. Every test target links into one bundle, so one test target's dependency guards all.

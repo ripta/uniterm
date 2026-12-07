@@ -146,7 +146,7 @@ final class PaneSnapshotTests: XCTestCase {
         "window-id", "pane-id", "applet", "control", "owner", "title", "focused", "tabs",
       ]
 
-      XCTAssertEqual(Set(fields.keys), shown ? expected.union(["directory"]) : expected)
+      XCTAssertEqual(Set(fields.keys), shown ? expected.union(["held-directory"]) : expected)
       XCTAssertEqual(fields["title"], .string(shown ? "Synthetic" : ""))
     }
 

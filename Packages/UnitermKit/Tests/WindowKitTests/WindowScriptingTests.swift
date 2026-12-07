@@ -406,7 +406,8 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(first["applet"], .string("fake"))
     XCTAssertEqual(first["control"], .string("remote-controlled"))
     XCTAssertEqual(first["title"], .string("Synthetic title"))
-    XCTAssertEqual(first["directory"], .string("/synthetic/here"))
+    XCTAssertEqual(first["held-directory"], .string("/synthetic/here"))
+    XCTAssertNil(first["directory"], "the old key is retired")
 
     let tabs = try array(try XCTUnwrap(first["tabs"]))
 
@@ -414,7 +415,7 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try record(tabs[0])["selected"], .bool(true))
     XCTAssertEqual(try record(tabs[1])["selected"], .bool(false))
 
-    XCTAssertNil(try record(panes[1])["directory"])
+    XCTAssertNil(try record(panes[1])["held-directory"])
     XCTAssertEqual(fixture.pane(of: try record(panes[1])["pane-id"]), second)
     XCTAssertEqual(try record(panes[1])["owner"], .string("me"))
 
@@ -1042,6 +1043,36 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(fixture.choices.last, .terminalShell)
   }
 
+  /// Catches a script that reads the retired `directory` key off a `list-panes` reply and hands
+  /// the answer back. The reply holds no such key, so the script passes nil, and the pane opens in
+  /// the caller's own directory, as it did when a gone folder was left out.
+  func testAScriptThatReadsTheRetiredDirectoryKeyOpensThePaneInTheCallersDirectory() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.currentDirectory = "/synthetic/neighbour"
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+
+    fixture.make = { FakeApplet() }
+
+    let panes = try array(try fixture.listPanes(window: pane.window))
+    let listed = try record(try XCTUnwrap(panes.first))
+
+    var passedBack: String?
+
+    if case .string(let value)? = listed["directory"] { passedBack = value }
+
+    XCTAssertNil(passedBack)
+
+    _ = try await fixture.openPane(
+      kind: "terminal", beside: pane, axis: nil, directory: passedBack)
+
+    XCTAssertEqual(fixture.requested.last, "/synthetic/neighbour")
+  }
+
   /// Catches a neighbour that reports no directory being replaced by the app's own working
   /// directory. No directory flows in, and the factory picks the start.
   func testANeighbourWithNoDirectoryLeavesTheStartToTheFactory() async throws {
@@ -1212,7 +1243,7 @@ final class WindowScriptingTests: XCTestCase {
       try await fixture.openTab(pane: pane, directory: "/synthetic/tab"))
     let plain = try record(try await fixture.openTab(pane: pane, directory: nil))
 
-    XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/tab", "/synthetic/pane"])
+    XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/tab", nil])
     XCTAssertEqual(applet.tabCount, 3)
     XCTAssertEqual(named["window-id"], .string(fixture.windowIdentity(pane.window)))
     XCTAssertEqual(fixture.pane(of: named["pane-id"]), NodeID(rawValue: pane.pane))
@@ -1227,14 +1258,15 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertNil(named["tab"], "a number rides under a key that now names an identity")
   }
 
-  /// Catches a tab whose start is left to the applet while the pane reports a directory. The host
-  /// passes the pane's reported directory itself, as open-pane does. When the pane reports none, the
-  /// host passes none, and the applet's own default applies. A terminal's is the home directory.
-  func testOpenTabPassesNoDirectoryWhenThePaneReportsNone() async throws {
+  /// Catches a host that hands an applet the pane's reported directory as if it were checked. The
+  /// reported directory is only a hint, so a call that names no directory passes none, and the
+  /// applet resolves its own start. A terminal's falls back to the tab's start, then home.
+  func testOpenTabPassesNoDirectoryWhenTheCallNamesNone() async throws {
     let fixture = makeFixture()
     fixture.make = {
       let applet = FakeApplet()
       applet.canOpenTab = true
+      applet.currentDirectory = "/synthetic/pane"
       return applet
     }
 

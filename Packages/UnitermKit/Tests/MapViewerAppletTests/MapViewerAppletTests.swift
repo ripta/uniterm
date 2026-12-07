@@ -380,9 +380,9 @@ final class MapViewerAppletTests: XCTestCase {
 
   // MARK: Directory
 
-  /// Catches an empty pane that loses its start directory, a start directory that no longer
-  /// exists being reported, and an open file's folder losing to it.
-  func testTheCurrentDirectoryIsTheFileFolderThenTheStartDirectory() throws {
+  /// Catches an empty pane that loses its start directory, a start directory that no longer exists
+  /// being filtered out, and an open file's folder losing to it. Nothing checks the file system.
+  func testTheCurrentDirectoryIsTheFileFolderThenTheStartDirectoryAndChecksNothing() throws {
     let folder = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("uniterm-map-\(UUID().uuidString)", isDirectory: true)
       .resolvingSymlinksInPath()
@@ -390,7 +390,9 @@ final class MapViewerAppletTests: XCTestCase {
     addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
 
     XCTAssertEqual(MapViewerApplet(startDirectory: folder.path).currentDirectory, folder.path)
-    XCTAssertNil(MapViewerApplet(startDirectory: folder.path + "/gone").currentDirectory)
+    XCTAssertEqual(
+      MapViewerApplet(startDirectory: folder.path + "/gone").currentDirectory, folder.path + "/gone"
+    )
     XCTAssertNil(MapViewerApplet(startDirectory: nil).currentDirectory)
 
     let reopened = try restore(MapViewerDescription(startDirectory: folder.path))

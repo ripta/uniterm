@@ -92,7 +92,11 @@ lay out from it.
 `:first` or `:last` instead. A nearest order never picks a place when a later call arrives. The program gets
 identities, then names them.
 
-`list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner.
+`list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner. A pane
+whose applet reports a directory carries it under `:held-directory`. The path is as the applet holds it. It may be gone,
+unreachable, or from another machine whose shell reported `localhost`, and nothing checks it before the reply. A script
+that needs a folder that exists checks it itself. The reply has no `:directory` key. A script that still reads it gets
+nothing, and passing nothing to `open-pane` opens the pane in the caller's directory.
 
 `list-windows` answers the program's own window first. Its record is `{:window-id :pane-id :control}`, with `:title`,
 `:key`, and `:zoom` added while the program's pane is remote-controlled. A program whose pane is disconnected sees its

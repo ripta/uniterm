@@ -297,24 +297,16 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   public var view: NSView { content }
 
-  /// The open file's folder, or else the directory the pane started in.
+  /// The open file's folder, or else the directory the pane started in, as held. Nothing checks that
+  /// either exists.
   public var currentDirectory: String? {
-    if let path = record.path {
-      let folder = (path as NSString).deletingLastPathComponent
-
-      if Self.isDirectory(folder) { return folder }
+    if let path = record.path,
+      let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
+    {
+      return folder
     }
 
-    if let start = record.startDirectory, Self.isDirectory(start) { return start }
-
-    return nil
-  }
-
-  private static func isDirectory(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
+    return AppletDirectory.absolute(record.startDirectory)
   }
 
   private func wire() {

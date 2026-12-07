@@ -184,10 +184,10 @@ final class TerminalAppletTests: XCTestCase {
 
   // MARK: Directories
 
-  /// Catches an applet that reports a path it cannot start a terminal in, such as one from another
-  /// machine after an ssh login, or one that is gone. Only an absolute local directory is
-  /// reported, and it follows the shell.
-  func testCurrentDirectoryFollowsTheShellAndIsNilForPathsThatAreNotUsableHere() {
+  /// Catches a property that checks the file system. The main thread would wait on a mount that
+  /// stopped answering. Any absolute path the shell reported is returned as held, even one that is
+  /// gone, and a path that is not absolute, such as one from an ssh login, is not.
+  func testCurrentDirectoryFollowsTheShellAndChecksNothing() {
     let engine = FakeEngine()
     let applet = TerminalApplet(engine: engine, workingDirectory: "/tmp", home: "/home-x")
     retained.append(applet)
@@ -199,10 +199,43 @@ final class TerminalAppletTests: XCTestCase {
     session.onEvent?(.workingDirectoryChanged("/private/var"))
     XCTAssertEqual(applet.currentDirectory, "/private/var")
 
-    for path in ["me@host:/srv", "relative/dir", "/no/such/uniterm-directory", "/etc/hosts"] {
+    for path in ["/no/such/uniterm-directory", "/etc/hosts"] {
+      session.onEvent?(.workingDirectoryChanged(path))
+      XCTAssertEqual(applet.currentDirectory, path)
+    }
+
+    for path in ["me@host:/srv", "relative/dir"] {
       session.onEvent?(.workingDirectoryChanged(path))
       XCTAssertNil(applet.currentDirectory, path)
     }
+  }
+
+  /// Catches a new tab that hands the engine the reported directory unchecked. The property no
+  /// longer filters, so the tab checks it. A reported directory that is gone falls back to the
+  /// directory the tab started in, then to home.
+  func testANewTabNeverStartsInAReportedDirectoryThatIsGone() {
+    let engine = FakeEngine()
+    var existing: Set<String> = ["/start", "/live"]
+
+    let applet = TerminalApplet(
+      engine: engine, workingDirectory: "/start", directoryExists: { existing.contains($0) },
+      home: "/home-x")
+    retained.append(applet)
+    applet.start(origin: .user)
+
+    engine.sessions[0].onEvent?(.workingDirectoryChanged("/gone"))
+    applet.openTab()
+    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/start")
+
+    engine.sessions[1].onEvent?(.workingDirectoryChanged("/live"))
+    applet.openTab()
+    XCTAssertEqual(engine.sessions[2].launch.workingDirectory, "/live")
+
+    existing.remove("/live")
+    existing.remove("/start")
+    engine.sessions[2].onEvent?(.workingDirectoryChanged("/gone"))
+    applet.openTab()
+    XCTAssertEqual(engine.sessions[3].launch.workingDirectory, "/home-x")
   }
 
   /// Catches a terminal that leaves its start to the engine. A given directory that is usable is
@@ -232,8 +265,8 @@ final class TerminalAppletTests: XCTestCase {
   }
 
   /// Catches a new tab that carries a path from another machine into the engine. It falls back to
-  /// the home directory instead.
-  func testANewTabFromARemotePathStartsInHome() {
+  /// the directory the tab started in instead, and to home when that is gone too.
+  func testANewTabFromARemotePathStartsInTheTabsStartDirectory() {
     let engine = FakeEngine()
     let applet = TerminalApplet(engine: engine, workingDirectory: "/tmp", home: "/home-x")
     retained.append(applet)
@@ -242,7 +275,7 @@ final class TerminalAppletTests: XCTestCase {
     engine.sessions[0].onEvent?(.workingDirectoryChanged("me@host:/srv"))
     applet.openTab()
 
-    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/home-x")
+    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/tmp")
   }
 
   /// Waits for the applet's confirmation task, which hops through the main actor.

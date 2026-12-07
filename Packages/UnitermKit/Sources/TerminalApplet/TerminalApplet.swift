@@ -363,10 +363,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   public var title: String { selectedTab?.title ?? Self.defaultTitle }
 
   /// The directory the selected tab's shell last reported through OSC 7, when it is an absolute
-  /// path that is still a directory here. A path from another machine after an ssh login, or one
-  /// that is gone, is not reported.
+  /// path. It is not checked. It may be gone, or from another machine after an ssh login whose
+  /// shell reported `localhost`.
   public var currentDirectory: String? {
-    RestoreDirectory.local(selectedTab?.workingDirectory, exists: directoryExists)
+    AppletDirectory.absolute(selectedTab?.workingDirectory)
   }
 
   /// Each tab with its title and the directory its shell last reported. The directory is shown as
@@ -631,18 +631,27 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     openTab(startingIn: nil, for: nil)
   }
 
+  /// Where a new tab starts when the caller names no directory. The check runs on the main thread
+  /// until the app has one resolver for it, and it never hands the engine an unchecked path.
+  private func startingDirectory() -> String {
+    RestoreDirectory.resolve(
+      reported: currentDirectory, starting: selectedTab?.launch.workingDirectory, home: home,
+      exists: directoryExists)
+  }
+
   /// Opens a shell right after the selected tab and selects it. The shell starts in the directory
-  /// the caller names, which the caller has checked. With none named, it starts in the directory
-  /// the selected tab last reported. A directory that does not exist locally, as after an ssh
-  /// login, is not reported, so the shell starts in the home directory then. The tab's ID is nil
-  /// when the applet cannot open a tab, or its session did not start. A program's tab is owned by
-  /// that program.
+  /// the caller names. The caller checks it first, as script `open-tab` does off the main thread,
+  /// and this method does not check it again. With none named, it starts in the directory
+  /// the selected tab last reported, else the directory the tab started in, else the home directory.
+  /// Each is checked here, since the reported one may be gone, as after an ssh login. The tab's ID
+  /// is nil when the applet cannot open a tab, or its session did not start. A program's tab is
+  /// owned by that program.
   @discardableResult
   public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
     guard canOpenTab else { return nil }
 
     let launch = TerminalLaunch.loginShell(
-      workingDirectory: directory ?? currentDirectory ?? home, environment: shellEnvironment)
+      workingDirectory: directory ?? startingDirectory(), environment: shellEnvironment)
     let tab = Tab(launch: launch, title: Self.defaultTitle)
 
     if started {

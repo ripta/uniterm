@@ -615,10 +615,10 @@ final class DataViewerAppletTests: XCTestCase {
 
   // MARK: Directories and lifecycle
 
-  /// Catches a split that starts nowhere useful. An empty pane reports the start directory, a pane
-  /// with a file reports the file's folder, and a folder that is gone falls back to the start
-  /// directory, then to nil.
-  func testCurrentDirectoryFollowsTheFileThenTheStartDirectory() throws {
+  /// Catches a split that starts nowhere useful, and a property that checks the file system. An
+  /// empty pane reports the start directory, and a pane with a file reports the file's folder. Both
+  /// are returned as held, so a folder that is gone is still reported.
+  func testCurrentDirectoryFollowsTheFileThenTheStartDirectoryAndChecksNothing() throws {
     let scratch = try Scratch(self)
     let start = scratch.url.appendingPathComponent("start", isDirectory: true)
     let other = scratch.url.appendingPathComponent("other", isDirectory: true)
@@ -633,10 +633,9 @@ final class DataViewerAppletTests: XCTestCase {
     XCTAssertEqual(withFile.currentDirectory, other.path)
 
     try FileManager.default.removeItem(at: other)
-    XCTAssertEqual(withFile.currentDirectory, start.path)
-
     try FileManager.default.removeItem(at: start)
-    XCTAssertNil(withFile.currentDirectory)
+    XCTAssertEqual(withFile.currentDirectory, other.path)
+    XCTAssertEqual(empty.currentDirectory, start.path)
     XCTAssertNil(DataViewerApplet(startDirectory: nil, budget: makeBudget()).currentDirectory)
   }
 

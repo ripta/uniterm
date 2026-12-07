@@ -2291,9 +2291,11 @@ static const JanetReg uniterm_cfuns[] = {
     {"list-panes", cfun_list_panes,
      "(uniterm/list-panes window-id)\n\nReturns the panes the script may control in its own "
      "window, or in the window it opened, as an array of structs with :window-id, :pane-id, "
-     ":applet, :control, :owner, :title, :focused, :tabs, and :directory when the applet reports "
-     "one. Each tab is a struct of :window-id, :pane-id, :tab-id, :title, :owner, and :selected. "
-     "Returns nil for any other window."},
+     ":applet, :control, :owner, :title, :focused, :tabs, and :held-directory when the applet "
+     "reports one. The held directory is the path as the applet holds it. It may be gone, "
+     "unreachable, or from another machine whose shell reported localhost, so check it before "
+     "relying on it. Each tab is a struct of :window-id, :pane-id, :tab-id, :title, :owner, and "
+     ":selected. Returns nil for any other window."},
     {"find-tabs", cfun_find_tabs,
      "(uniterm/find-tabs &opt query)\n\nReturns the tabs the script may act on, as an array of "
      "structs with :window-id, :pane-id, :tab-id, :applet, :title, :owner, and :selected. The "

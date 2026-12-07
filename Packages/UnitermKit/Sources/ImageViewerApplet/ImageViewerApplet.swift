@@ -280,23 +280,17 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
 
   public var openPanelContentTypes: [UTType]? { types.openPanelTypes }
 
+  /// The open file's folder, a folder source's own path, else the directory the pane started in, as
+  /// held. Nothing checks that any of them exists.
   public var currentDirectory: String? {
-    if let path = record.path {
-      let folder = record.kind == .folder ? path : (path as NSString).deletingLastPathComponent
-
-      if Self.isDirectory(folder) { return folder }
+    if let path = record.path,
+      let folder = AppletDirectory.absolute(
+        record.kind == .folder ? path : (path as NSString).deletingLastPathComponent)
+    {
+      return folder
     }
 
-    if let start = record.startDirectory, Self.isDirectory(start) { return start }
-
-    return nil
-  }
-
-  private static func isDirectory(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
+    return AppletDirectory.absolute(record.startDirectory)
   }
 
   private func wire() {

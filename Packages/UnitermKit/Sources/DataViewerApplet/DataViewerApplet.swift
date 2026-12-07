@@ -171,23 +171,16 @@ public final class DataViewerApplet: Applet, SourceReplacing {
 
   public var view: NSView { content }
 
+  /// The open file's folder, else the directory the pane started in, as held. Nothing checks that
+  /// either exists.
   public var currentDirectory: String? {
-    if let path = displayed.path {
-      let folder = (path as NSString).deletingLastPathComponent
-
-      if Self.isDirectory(folder) { return folder }
+    if let path = displayed.path,
+      let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
+    {
+      return folder
     }
 
-    if let start = displayed.startDirectory, Self.isDirectory(start) { return start }
-
-    return nil
-  }
-
-  private static func isDirectory(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
+    return AppletDirectory.absolute(displayed.startDirectory)
   }
 
   private func wire() {

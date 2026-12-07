@@ -305,9 +305,14 @@ public protocol Applet: AnyObject {
 
   var host: (any AppletHost)? { get set }
 
-  /// The directory the applet's current work is in, as an absolute local path. A new pane opened
-  /// from this one starts there. An applet with no such concept, or with no usable directory right
-  /// now, returns nil and says nothing.
+  /// The directory the applet's current work is in, as an absolute path, as the applet holds it. A
+  /// new pane opened from this one starts there once the caller has checked it. An applet with no
+  /// such concept returns nil and says nothing.
+  ///
+  /// The property does no file-system work, because it runs on the main thread. The path may be
+  /// gone, unreachable, or from another machine whose shell reported `localhost`. A caller that
+  /// uses it as a place resolves it off the main thread first. Only a string test, such as that the
+  /// path is absolute, belongs here.
   var currentDirectory: String? { get }
 
   /// The applet is in a pane and on screen. It begins its work.

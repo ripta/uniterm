@@ -858,7 +858,7 @@ public final class WindowScripting: ScriptWindowAPI {
     guard
       let tab = try windows.spend(
         .opening, for: budget,
-        { opener.openTab(startingIn: directory ?? applet.currentDirectory, for: owner) })
+        { opener.openTab(startingIn: directory, for: owner) })
     else {
       throw ScriptCallError.refused("the tab did not open")
     }
