@@ -6,11 +6,13 @@ import ControllerTestSupport
 import ControllerTrust
 import ExecDriver
 import ExecTestSupport
+import GeoData
 import PaneModel
 import ScriptTestSupport
 import SourceAccess
 import XCTest
 
+@testable import MapViewerApplet
 @testable import ScriptHost
 @testable import WindowKit
 
@@ -445,6 +447,87 @@ final class ExecDriverTrustTests: XCTestCase {
     XCTAssertNotNil(otherPane)
 
     fixture.windows.permissionRequests.decide(try XCTUnwrap(rows.first?.id), .deny)
+  }
+
+  /// Catches a revoke of a remembered read grant that leaves the driver's pin listing, and the
+  /// snapshot of the map's document it holds, in the pane for the rest of the run. This path ends
+  /// the grant without a new control generation. The driver lists its map with the grant, the
+  /// listing answers, and after the approval is forgotten the same handle is not found.
+  func testRevokingARememberedReadGrantFreesTheDriversListing() async throws {
+    let key = try ControllerFixtures.signingKey()
+    let first = fixture.scratch.appendingPathComponent("first").path
+
+    try FileManager.default.createDirectory(atPath: first, withIntermediateDirectories: true)
+
+    let package = try fixture.makePackage(
+      permissions: [#"{"kind": "path-read", "directories": ["\#(first)"]}"#], signedWith: key)
+
+    try await trustIdentity(of: package)
+
+    fixture.nextApplet = { MapViewerApplet(startDirectory: nil) }
+
+    let (controller, pane) = try start(
+      package, mode: "declare",
+      [
+        #"request:{"type":"request-read","directories":["\#(first)"]}"#,
+        #"command:{"name":"pins","arguments":{}}"#,
+      ], type: MapViewerDescription.typeID)
+
+    try await allowOnce()
+
+    let attachment = try XCTUnwrap(controller.execAttachments[pane])
+    let map = try XCTUnwrap(controller.paneArea.applet(for: pane) as? MapViewerApplet)
+
+    await waitUntil("the read is granted") { attachment.readGrant != nil }
+
+    XCTAssertTrue(attachment.readRemembered)
+
+    let grant = ExecDriverChannel.caller(
+      paneIdentity: controller.placeIdentities.pane(pane, in: controller.scriptWindowID))
+
+    func read() async -> Result<JSONValue, AppletCommandError>? {
+      final class Box { var result: Result<JSONValue, AppletCommandError>? }
+
+      let box = Box()
+
+      controller.dispatcher.submit(
+        AppletCommandSubmission(
+          appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
+          name: "read-pins", arguments: .object(["handle": .string("p1")])),
+        to: map, authority: { nil }, reads: CommandReads(access: { .none }),
+        caller: { CommandCaller(identity: grant, kind: .driver) }, reply: { box.result = $0 })
+
+      let deadline = Date().addingTimeInterval(5)
+
+      while box.result == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+
+      return box.result
+    }
+
+    var before: Result<JSONValue, AppletCommandError>?
+
+    for _ in 0..<500 {
+      before = await read()
+
+      if case .success? = before { break }
+
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    guard case .success? = before else {
+      return XCTFail("the driver's listing never answered: \(String(describing: before))")
+    }
+
+    let failure = await host.forgetPolicy(try rememberedSelector)
+
+    XCTAssertNil(failure)
+    XCTAssertNil(attachment.readGrant)
+
+    guard case .failure(let error)? = await read() else {
+      return XCTFail("the listing outlived the read grant")
+    }
+
+    XCTAssertEqual(error.code, .notFound)
   }
 
   /// Catches a remembered capture that asks, and a revoke that leaves a pending capture running.

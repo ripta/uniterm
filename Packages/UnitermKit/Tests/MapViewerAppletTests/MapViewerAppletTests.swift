@@ -361,8 +361,7 @@ final class MapViewerAppletTests: XCTestCase {
   /// its description, and the new pane describes itself the same way.
   func testARestoredPaneDescribesItselfAsItWasSaved() throws {
     let original = MapViewerDescription(
-      startDirectory: "/work", region: region(51.5, -0.12, 0.3), style: .satellite,
-      commandLayerCount: 3)
+      startDirectory: "/work", region: region(51.5, -0.12, 0.3), style: .satellite)
     let applet = try restore(original)
 
     XCTAssertEqual(try MapViewerDescription.decode(applet.describe()), original)

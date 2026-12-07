@@ -557,17 +557,18 @@ final class MapViewerUITests: UnitermUITestCase {
     window.descendants(matching: .any).matching(identifier: "status-applet-\(index)").firstMatch
   }
 
-  /// Catches a driver whose set-layer never reaches a real map pane, and a restored exec map that
-  /// runs by itself. The layout plants a map that declares the fixture driver. Run asks for approval
-  /// in the Pending Requests panel, and the map's accessibility value then counts the program's
-  /// pins. The pins draw as MapKit draws them, which this test cannot judge.
+  /// Catches a driver whose set-pins never reaches a real map pane's document, and a restored exec
+  /// map that runs by itself. The layout plants a map that declares the fixture driver. Run asks for
+  /// approval in the Pending Requests panel, and the map's accessibility value then counts the
+  /// pins and says the map is edited, since a driver's pins are unsaved edits. The pins draw as
+  /// MapKit draws them, which this test cannot judge.
   func testADriverRunFromAnExecMapPlacesPins() throws {
     let pins =
-      #"[{"id":"a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"},"#
-      + #"{"id":"b","coordinate":{"latitude":37.80,"longitude":-122.27},"label":"B"}]"#
+      #"[{"id":"trucks/a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"},"#
+      + #"{"id":"trucks/b","coordinate":{"latitude":37.80,"longitude":-122.27},"label":"B"}]"#
 
     try plantExecMap(commands: [
-      #"{"name":"set-layer","arguments":{"layer":"trucks","pins":\#(pins)}}"#,
+      #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":\#(pins)}}"#,
       #"{"name":"set-region","arguments":{"center":{"latitude":37.78,"longitude":-122.35},"span":{"latitude-delta":0.4,"longitude-delta":0.4}}}"#,
     ])
 
@@ -579,14 +580,14 @@ final class MapViewerUITests: UnitermUITestCase {
 
     XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
     XCTAssertFalse(
-      (map(in: window).value as? String)?.contains("program-pins") == true,
+      (map(in: window).value as? String)?.contains("pins=") == true,
       "the restored map ran its driver")
 
     approveRun(of: run, in: app, window: window)
 
     XCTAssertTrue(
-      waitFor(map(in: window), timeout: 20) { $0.contains("program-pins=2") },
-      "the driver's pins never reached the map")
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=2 edited") },
+      "the driver's pins never reached the map's document")
 
     let capture = XCTAttachment(screenshot: window.screenshot())
     capture.name = "driver-pins"
@@ -594,19 +595,18 @@ final class MapViewerUITests: UnitermUITestCase {
     add(capture)
   }
 
-  /// Catches program pins that a reopen loses, a reopen that shows them as live, and a relaunch that
-  /// either shows them or drops the news. A driver places two pins. Closing the map and pressing
-  /// Cmd-Shift-T brings them back with the earlier-run segment. A quit and relaunch then shows no
-  /// pins, and the history holds the one notice that program layers held pins last session. The
-  /// pins draw as MapKit draws them, which this test cannot judge.
-  func testProgramPinsReturnOnReopenAndAreAnnouncedAfterARelaunch() throws {
+  /// Catches a driver's pins that the user could lose without being asked, and a relaunch that
+  /// says anything about them. A driver's pins are unsaved edits. Closing the map pane asks, and
+  /// Cancel keeps the pins. Quitting asks too, and Don't Save lets the app quit. The relaunched map
+  /// shows no pins, and the history holds no notice about program layers, since none exist.
+  func testADriversPinsAreUnsavedEditsThatCloseAndQuitAskAbout() throws {
     let pins =
-      #"[{"id":"a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"},"#
-      + #"{"id":"b","coordinate":{"latitude":37.80,"longitude":-122.27},"label":"B"}]"#
+      #"[{"id":"trucks/a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"},"#
+      + #"{"id":"trucks/b","coordinate":{"latitude":37.80,"longitude":-122.27},"label":"B"}]"#
 
     try plantExecMap(
       commands: [
-        #"{"name":"set-layer","arguments":{"layer":"trucks","pins":\#(pins)}}"#,
+        #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":\#(pins)}}"#,
         #"{"name":"set-region","arguments":{"center":{"latitude":37.78,"longitude":-122.35},"span":{"latitude-delta":0.4,"longitude-delta":0.4}}}"#,
       ], beside: true)
 
@@ -621,31 +621,39 @@ final class MapViewerUITests: UnitermUITestCase {
     approveRun(of: run, in: first, window: firstWindow)
 
     XCTAssertTrue(
-      waitFor(map(in: firstWindow), timeout: 20) { $0.contains("program-pins=2") },
+      waitFor(map(in: firstWindow), timeout: 20) { $0.hasSuffix("pins=2 edited") },
       "the driver's pins never reached the map")
-    XCTAssertFalse(
-      statusSegment(1, in: firstWindow).exists, "a live run shows the earlier-run segment")
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { self.statusTexts(in: firstWindow).contains("Edited") },
+      "the status bar never said Edited: \(statusTexts(in: firstWindow))")
+
+    func question(in app: XCUIApplication, window: XCUIElement) -> XCUIElement {
+      app.dialogs["unsaved-confirmation"].exists
+        ? app.dialogs["unsaved-confirmation"] : window.sheets.firstMatch
+    }
 
     firstWindow.groups["pane-1"].click()
     first.typeKey("w", modifierFlags: .command)
     XCTAssertTrue(
-      waitUntilGone(map(in: firstWindow), timeout: 15), "Cmd-W did not close the map pane")
+      question(in: first, window: firstWindow).appears(timeout: 5),
+      "closing a map holding a driver's pins asked nothing")
+    first.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(waitForNoSheet(in: firstWindow, timeout: 5))
+    XCTAssertTrue(
+      waitFor(map(in: firstWindow), timeout: 10) { $0.hasSuffix("pins=2 edited") },
+      "Cancel dropped the driver's pins")
 
-    first.typeKey("t", modifierFlags: [.command, .shift])
-    XCTAssertTrue(map(in: firstWindow).appears(timeout: 15), "Cmd-Shift-T brought no map")
-    XCTAssertTrue(
-      waitFor(map(in: firstWindow), timeout: 20) { $0.contains("program-pins=2") },
-      "the reopened map lost the program pins")
-    XCTAssertTrue(
-      waitFor(statusSegment(1, in: firstWindow), timeout: 10) { $0 == "From an earlier run" },
-      "the reopened map does not say its pins are from an earlier run")
+    first.typeKey("q", modifierFlags: .command)
+
+    let quitting = question(in: first, window: firstWindow)
+    XCTAssertTrue(quitting.appears(timeout: 5), "quitting asked nothing about the driver's pins")
 
     let reopened = XCTAttachment(screenshot: firstWindow.screenshot())
-    reopened.name = "reopened-earlier-run"
+    reopened.name = "driver-pins-quit-question"
     reopened.lifetime = .keepAlways
     add(reopened)
 
-    first.typeKey("q", modifierFlags: .command)
+    quitting.buttons["Don\u{2019}t Save"].click()
     XCTAssertTrue(first.wait(for: .notRunning, timeout: 15))
 
     let second = launchApp()
@@ -657,42 +665,20 @@ final class MapViewerUITests: UnitermUITestCase {
         .firstMatch.appears(timeout: 20),
       "the relaunched map shows no Run")
     XCTAssertFalse(
-      (map(in: secondWindow).value as? String)?.contains("program-pins") == true,
-      "the relaunched map shows program pins")
+      (map(in: secondWindow).value as? String)?.contains("pins=") == true,
+      "the relaunched map shows the driver's pins")
 
     secondWindow.groups["status-bar"].click()
 
-    let rows = secondWindow.staticTexts.matching(identifier: "history-row")
-    XCTAssertTrue(rows.firstMatch.appears(timeout: 5), "the history never opened")
+    let history = historyRows(in: secondWindow, timeout: 3) { _ in false }
 
-    let notice = "held pins last session"
-    let history = historyRows(in: secondWindow) { $0.filter { $0.contains(notice) }.count >= 1 }
-
-    XCTAssertEqual(
-      history.values.filter { $0.contains(notice) }.count, 1,
-      "the history should hold one restore notice. The rows were: "
+    XCTAssertFalse(
+      history.values.contains { $0.contains("held pins last session") },
+      "the relaunch spoke of program layers. The rows were: "
         + history.values.joined(separator: " | "))
-
-    // The driver placed one layer, so the notice is the singular sentence a person reads.
-    let sentence =
-      "1 program layer held pins last session. Restore does not run programs, so it is not shown."
-    XCTAssertTrue(
-      history.values.contains { $0.contains(sentence) },
-      "the restore notice does not read as written. The rows were: "
-        + history.values.joined(separator: " | "))
-
     XCTAssertFalse(
       statusTexts(in: secondWindow).contains("From an earlier run"),
       "the relaunched map says its pins are from an earlier run")
-
-    XCTAssertFalse(
-      history.values.contains { $0.contains("could not be restored") },
-      "a saved pane failed to restore. The rows were: " + history.values.joined(separator: " | "))
-
-    let relaunched = XCTAttachment(screenshot: secondWindow.screenshot())
-    relaunched.name = "relaunched-notice"
-    relaunched.lifetime = .keepAlways
-    add(relaunched)
   }
 
   /// Catches a click on the empty map that never reaches the driver as a map-clicked event, such
@@ -700,10 +686,10 @@ final class MapViewerUITests: UnitermUITestCase {
   /// stderr, and the history shows it. The click lands where no pin, control, or label is.
   func testAClickOnTheEmptyMapReachesTheDriver() throws {
     let pin =
-      #"[{"id":"a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"}]"#
+      #"[{"id":"trucks/a","coordinate":{"latitude":37.77,"longitude":-122.42},"label":"A"}]"#
 
     try plantExecMap(commands: [
-      #"{"name":"set-layer","arguments":{"layer":"trucks","pins":\#(pin)}}"#,
+      #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":\#(pin)}}"#,
       #"{"name":"set-region","arguments":{"center":{"latitude":37.78,"longitude":-122.35},"span":{"latitude-delta":0.4,"longitude-delta":0.4}}}"#,
     ])
 
@@ -717,10 +703,10 @@ final class MapViewerUITests: UnitermUITestCase {
 
     approveRun(of: run, in: app, window: window)
 
-    // The map drops events until the driver's hello is accepted. A pin from its set-layer proves
+    // The map drops events until the driver's hello is accepted. A pin from its set-pins proves
     // the driver is connected, so the click cannot land before it.
     XCTAssertTrue(
-      waitFor(map(in: window), timeout: 20) { $0.contains("program-pins=1") },
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=1 edited") },
       "the driver never connected")
 
     map(in: window).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).click()
@@ -1110,8 +1096,8 @@ final class MapViewerUITests: UnitermUITestCase {
     XCTAssertTrue(calloutLines(in: window).isEmpty, "a click on a cluster opened a callout")
   }
 
-  /// The program layers of the review fixtures: two named layers and one pin in the default
-  /// layer, so they take peach, green, and mauve in that order. One truck names sky.
+  /// The program pins of the review fixtures: two ID prefixes and one pin of its own. Every pin
+  /// takes the file's default accent, since a pin belongs to no layer. One truck names sky.
   private static let programPinCommands: [String] = {
     func pin(_ id: String, _ latitude: Double, _ longitude: Double, _ extra: String = "") -> String
     {
@@ -1119,23 +1105,23 @@ final class MapViewerUITests: UnitermUITestCase {
     }
 
     let trucks = [
-      pin("t1", 37.7990, -122.4370, #","label":"Truck Alder""#),
-      pin("t2", 37.7700, -122.4400, #","label":"Truck Birch","glyph":"car.fill""#),
-      pin("t3", 37.7620, -122.4150, #","label":"Truck Cedar","glyph":"T""#),
-      pin("t4", 37.8050, -122.4100, #","label":"Truck Dogwood","accent":"sky""#),
-      pin("t5", 37.7860, -122.4520),
+      pin("trucks/t1", 37.7990, -122.4370, #","label":"Truck Alder""#),
+      pin("trucks/t2", 37.7700, -122.4400, #","label":"Truck Birch","glyph":"car.fill""#),
+      pin("trucks/t3", 37.7620, -122.4150, #","label":"Truck Cedar","glyph":"T""#),
+      pin("trucks/t4", 37.8050, -122.4100, #","label":"Truck Dogwood","accent":"sky""#),
+      pin("trucks/t5", 37.7860, -122.4520),
     ]
     let drones = [
-      pin("d1", 37.7930, -122.3990, #","label":"Drone Echo""#),
-      pin("d2", 37.7780, -122.3950, #","label":"Drone Fir","glyph":"airplane""#),
-      pin("d3", 37.7660, -122.4000, #","label":"Drone Gale","glyph":"7""#),
-      pin("d4", 37.8080, -122.4300, #","label":"Drone Holly""#),
+      pin("drones/d1", 37.7930, -122.3990, #","label":"Drone Echo""#),
+      pin("drones/d2", 37.7780, -122.3950, #","label":"Drone Fir","glyph":"airplane""#),
+      pin("drones/d3", 37.7660, -122.4000, #","label":"Drone Gale","glyph":"7""#),
+      pin("drones/d4", 37.8080, -122.4300, #","label":"Drone Holly""#),
     ]
 
     return [
-      #"{"name":"set-layer","arguments":{"layer":"trucks","pins":[\#(trucks.joined(separator: ","))]}}"#,
-      #"{"name":"set-layer","arguments":{"layer":"drones","pins":[\#(drones.joined(separator: ","))]}}"#,
-      #"{"name":"add","arguments":\#(pin("beacon", 37.7840, -122.4220, #","label":"Beacon Iris","glyph":"star.fill""#))}"#,
+      #"{"name":"set-pins","arguments":{"prefix":"trucks","pins":[\#(trucks.joined(separator: ","))]}}"#,
+      #"{"name":"set-pins","arguments":{"prefix":"drones","pins":[\#(drones.joined(separator: ","))]}}"#,
+      #"{"name":"add-pin","arguments":\#(pin("beacon/1", 37.7840, -122.4220, #","label":"Beacon Iris","glyph":"star.fill""#))}"#,
       #"{"name":"set-region","arguments":{"center":{"latitude":37.785,"longitude":-122.42},"span":{"latitude-delta":0.07,"longitude-delta":0.07}}}"#,
     ]
   }()
@@ -1149,7 +1135,8 @@ final class MapViewerUITests: UnitermUITestCase {
 
   /// Keeps a driver's pins and a program pin's callout for review in Light and Dark. Catches a
   /// program pin missing from the map, a callout with another label, an unlabeled program pin whose
-  /// callout is not its coordinate, and a program pin's callout that offers Edit.
+  /// callout is not its coordinate, and a program pin's callout that lacks Edit, since a program's
+  /// pin is one of the document's pins.
   func testProgramPinsAndTheirCalloutsInBothFlavors() throws {
     try plantExecMap(
       commands: Self.programPinCommands, payload: Self.programRegion, fromFile: true)
@@ -1164,7 +1151,7 @@ final class MapViewerUITests: UnitermUITestCase {
     approveRun(of: run, in: app, window: window)
 
     XCTAssertTrue(
-      waitFor(map(in: window), timeout: 20) { $0.contains("program-pins=10") },
+      waitFor(map(in: window), timeout: 20) { $0.hasSuffix("pins=10 edited") },
       "the driver's pins never reached the map")
 
     let unlabeled = "37.78600, -122.45200"
@@ -1176,11 +1163,12 @@ final class MapViewerUITests: UnitermUITestCase {
       XCTAssertTrue(marker(label, in: window).appears(timeout: 10), "no pin labeled \(label)")
     }
 
-    let check = "uterm-008-m3-program-pin-look"
+    let check = "uterm-040-m2-program-pin-look"
     keepForReview(window, check: check, name: "light")
 
     select("Truck Birch", in: window)
-    XCTAssertFalse(calloutEdit(in: window).exists, "a program pin's callout offers Edit")
+    XCTAssertTrue(
+      waitUntilHittable(calloutEdit(in: window)), "a program pin's callout offers no Edit")
     keepForReview(window, check: check, name: "light-callout")
     clickEmptyMap(in: window)
 
@@ -1192,70 +1180,6 @@ final class MapViewerUITests: UnitermUITestCase {
 
     select("Truck Birch", in: window)
     keepForReview(window, check: check, name: "dark-callout")
-  }
-
-  /// Keeps the "From an earlier run" callout for review in Light and Dark. Catches a live run's
-  /// callout that carries the mark, a reopened map whose callout lacks it, and a new run that
-  /// leaves it. The planted region holds the pins, since a program's own region is not saved.
-  func testTheEarlierRunCalloutComesWithAReopenAndGoesWithANewRun() throws {
-    try plantExecMap(
-      commands: Self.programPinCommands, beside: true, payload: Self.programRegion,
-      fromFile: true)
-
-    let app = launchApp(settings: ["appearance": "light"])
-    XCTAssertTrue(waitForForeground(app, activating: true))
-
-    let window = mainWindow(in: app)
-    let run = window.buttons["pane-exec-run-1"]
-    XCTAssertTrue(run.appears(timeout: 20), "the restored pane shows no Run")
-
-    approveRun(of: run, in: app, window: window)
-    XCTAssertTrue(
-      waitFor(map(in: window), timeout: 20) { $0.contains("program-pins=10") },
-      "the driver's pins never reached the map")
-
-    select("Truck Alder", in: window)
-    XCTAssertFalse(
-      calloutLines(in: window).contains("From an earlier run"), "a live pin's callout has the mark")
-
-    window.groups["pane-1"].click()
-    app.typeKey("w", modifierFlags: .command)
-    XCTAssertTrue(waitUntilGone(map(in: window), timeout: 15), "Cmd-W did not close the map pane")
-
-    app.typeKey("t", modifierFlags: [.command, .shift])
-    XCTAssertTrue(
-      waitFor(map(in: window), timeout: 20) { $0.contains("program-pins=10") },
-      "the reopened map lost the program pins")
-
-    let check = "uterm-008-m3-earlier-run-callout"
-    let earlier = "From an earlier run"
-
-    select("Truck Alder", in: window)
-    XCTAssertTrue(calloutLines(in: window).contains(earlier), "the reopened callout lacks the mark")
-    keepForReview(window, check: check, name: "light")
-    clickEmptyMap(in: window)
-
-    setAppearance("Dark", flavor: "mocha", in: app, window: window)
-
-    select("Truck Alder", in: window)
-    XCTAssertTrue(calloutLines(in: window).contains(earlier), "the Dark callout lacks the mark")
-    keepForReview(window, check: check, name: "dark")
-    clickEmptyMap(in: window)
-
-    let again = window.buttons.matching(
-      NSPredicate(format: "identifier BEGINSWITH 'pane-exec-run-'")
-    ).firstMatch
-    XCTAssertTrue(again.appears(timeout: 10), "the reopened map shows no Run")
-
-    let pane = again.identifier.replacingOccurrences(of: "pane-exec-run-", with: "")
-    approveRun(of: again, in: app, window: window, pane: pane)
-
-    XCTAssertTrue(
-      pollUntil(timeout: 20) { !self.statusTexts(in: window).contains(earlier) },
-      "a new run left the earlier-run segment")
-
-    select("Truck Alder", in: window)
-    XCTAssertFalse(calloutLines(in: window).contains(earlier), "a new run left the mark")
   }
 
   // MARK: Editing pins on the live map

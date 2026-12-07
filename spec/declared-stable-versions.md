@@ -14,7 +14,7 @@ from 0 and is not listed here. It reads these constants and nothing else:
 - `ControllerDescriptor.format`, the controller descriptor format
 
 Internal versions are outside the check: DocumentWire, ImageWire, the layout file and each applet's saved state,
-the map's command-pin snapshot, the browser's HSTS store, the policy file's format, and each permission kind's
+the browser's HSTS store, the policy file's format, and each permission kind's
 edition.
 
 ## Who adds to the list

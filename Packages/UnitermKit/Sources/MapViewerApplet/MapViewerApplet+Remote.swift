@@ -6,13 +6,13 @@ import Theme
 /// The map's side of the applet command hook. Shared dispatch has already checked the caller's
 /// authority, the schema version, and the shape of every argument by the time `perform` runs.
 ///
-/// Every command acts on the command layers or the camera and answers at once, so no reply
-/// pends. A command that throws changes nothing. The file layer is outside the commands: a
-/// command naming it as its source is refused, and no layer name reaches it.
+/// A pin command edits the document the way the user's pin actions do. It is one undo step, marks
+/// the map unsaved, and reaches the file only through the user's Save. Every command answers at
+/// once, except that `read-pins` may hold its reply until its listing is built. A command that
+/// throws changes nothing.
 ///
-/// Pins that programs place are program output, so they stay off the layout file. The description
-/// holds one number about them, the count of layers that held pins in this launch. The layers
-/// themselves ride in the description's undo-only part, so a reopen brings them back.
+/// A caller must hold the path-reading power over the pane's file, checked here at the effect so a
+/// command that waited for its turn is checked as it runs. A refusal names no path.
 extension MapViewerApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
@@ -23,137 +23,260 @@ extension MapViewerApplet: AppletCommandHandling {
 
     let arguments = command.arguments
 
+    if Self.editCommands.contains(command.name) {
+      guard command.access.mayShow(source: record.path) else {
+        throw ControlDispatcher.unreadable
+      }
+    }
+
     switch command.name {
-    case "add":
-      try requireCommandSource(arguments)
+    case "add-pin":
+      return .immediate(try addPin(arguments))
 
-      let layer = try Self.layerName(arguments)
-      let pin = try Self.pin(from: arguments, at: "the pin")
+    case "remove-pin":
+      return .immediate(try removePin(arguments))
 
-      return .immediate(try add(pin, to: layer))
+    case "clear-pins":
+      return .immediate(try clearPins(arguments))
 
-    case "remove":
-      try requireCommandSource(arguments)
-
-      let layer = try Self.layerName(arguments)
-      let id = try Self.translated { () throws(CommandPinError) in
-        try CommandPins.pinID(Self.text(arguments["id"]) ?? "")
-      }
-
-      return .immediate(remove(id: id, from: layer))
-
-    case "clear":
-      try requireCommandSource(arguments)
-
-      return .immediate(clear(layer: try Self.layerName(arguments)))
-
-    case "set-layer":
-      try requireCommandSource(arguments)
-
-      let layer = try Self.layerName(arguments)
-
-      guard case .array(let values)? = arguments["pins"] else {
-        throw AppletCommandError(.badArgument, "the pins are missing")
-      }
-
-      var pins: [GeoPin] = []
-
-      for (index, value) in values.enumerated() {
-        guard case .object(let fields) = value else {
-          throw AppletCommandError(.badArgument, "pins[\(index)] must be an object")
-        }
-
-        pins.append(try Self.pin(from: fields, at: "pins[\(index)]"))
-      }
-
-      return .immediate(try replace(layer: layer, with: pins))
+    case "set-pins":
+      return .immediate(try setPins(arguments))
 
     case "set-region":
       return .immediate(try setRegion(arguments))
+
+    case "pins":
+      return .immediate(try startListing(command))
+
+    case "read-pins":
+      return try readListing(command)
 
     default:
       throw AppletCommandError(.unknownCommand, "the map has no such command")
     }
   }
 
+  static let editCommands: Set<String> = ["add-pin", "remove-pin", "clear-pins", "set-pins"]
+
   // MARK: Commands
 
-  private func requireCommandSource(_ arguments: [String: JSONValue]) throws(AppletCommandError) {
-    guard case .string("file")? = arguments["source"] else { return }
+  /// Snapshots the document for the caller's listing and answers at once with its handle. The
+  /// listing builds off the main thread, and `read-pins` reads it a page at a time. The command
+  /// replaces the listing the caller held, which is its effect.
+  private func startListing(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> JSONValue
+  {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.refused, "a listing belongs to a program's grant")
+    }
 
-    throw AppletCommandError(
-      .refused, "commands cannot change the file layer. Name the command source, or none")
+    guard command.access.mayShow(source: record.path) else { throw ControlDispatcher.unreadable }
+
+    if editBlock == .opening { throw Self.error(for: .blocked(.opening)) }
+
+    let handle = listings.begin(
+      for: caller, snapshot: document ?? GeoJSONPatcher.emptyDocument, path: record.path)
+
+    return .object(["handle": .string(handle)])
   }
 
-  private func add(_ pin: GeoPin, to layer: String) throws(AppletCommandError) -> JSONValue {
-    let change = try Self.translated { () throws(CommandPinError) in
-      try commandLayers.add(pin, to: layer)
+  /// Reads one page of the caller's listing. The gate runs again on every read, and again when a
+  /// read that waited is answered, so a Save As to a place the caller may not read ends the reads.
+  private func readListing(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    guard case .string(let handle)? = command.arguments["handle"] else {
+      throw AppletCommandError(.badArgument, "the handle is missing")
     }
 
-    guard let shown = commandLayers.layer(named: layer) else {
-      throw AppletCommandError(.failed, "the layer is missing after the pin was placed")
+    let offset = Self.number(command.arguments["offset"]).map { Int($0) } ?? 0
+    let access = command.access
+
+    return try listings.read(
+      handle: handle, offset: offset, for: command.caller, mayShow: { access.mayShow(source: $0) })
+  }
+
+  /// Puts a pin on the map, or changes one. A stored ID names the pin, and a pin with that ID is
+  /// patched in place, or added when none holds it. A position with the coordinate the caller
+  /// expects there names a pin the file already holds, with an optional ID to store on it.
+  private func addPin(_ arguments: [String: JSONValue]) throws(AppletCommandError) -> JSONValue {
+    let id = try Self.optionalID(arguments["id"])
+    let address = try Self.position(arguments["at"])
+
+    guard id != nil || address != nil else {
+      throw AppletCommandError(.badArgument, "name the pin with an id, or with at")
     }
 
-    if change.clearedEarlierRun {
-      showCommandLayer(shown)
+    let patch = try Self.patch(from: arguments, storedID: address == nil ? nil : id, at: "the pin")
+    let edit: PinEdit
+
+    if let address {
+      edit = .patch(address, patch)
+    } else if let id {
+      edit = .place(id: id, patch)
     } else {
-      content.upsert(pin: pin, layer: .command(layer), defaultAccent: shown.accent)
+      throw AppletCommandError(.badArgument, "name the pin with an id, or with at")
     }
 
-    settled(change)
+    let outcome = try edited(edit) { outcome in
+      if outcome.added > 0 { return "Add Pin" }
 
-    return .object(["layer": .string(layer), "pins": .number(Double(shown.pins.count))])
+      return patch.coordinate == nil ? "Edit Pin" : "Move Pin"
+    }
+
+    var reply: [String: JSONValue] = ["created": .bool(outcome.added > 0)]
+
+    if outcome.addsPastLimit { reply["notice"] = .string(Self.pastTheLimit(limits.maxPoints)) }
+
+    return .object(reply)
   }
 
-  private func remove(id: String, from layer: String) -> JSONValue {
-    guard let change = commandLayers.remove(id: id, from: layer),
-      let shown = commandLayers.layer(named: layer)
-    else {
-      let held = commandLayers.layer(named: layer)?.pins.count ?? 0
+  private func removePin(_ arguments: [String: JSONValue]) throws(AppletCommandError) -> JSONValue {
+    let id = try Self.optionalID(arguments["id"])
+    let address = try Self.position(arguments["at"])
 
-      return .object([
-        "layer": .string(layer), "removed": .bool(false), "pins": .number(Double(held)),
-      ])
+    switch (id, address) {
+    case (let id?, nil):
+      switch applyEdit(.delete(.stored(id)), named: "Remove Pin") {
+      case .success:
+        return .object(["removed": .bool(true)])
+
+      case .failure(.patch(.notFound)):
+        return .object(["removed": .bool(false)])
+
+      case .failure(let refusal):
+        throw Self.error(for: refusal)
+      }
+
+    case (nil, let address?):
+      _ = try edited(.delete(address)) { _ in "Remove Pin" }
+
+      return .object(["removed": .bool(true)])
+
+    default:
+      throw AppletCommandError(.badArgument, "name the pin with an id, or with at, and not both")
     }
-
-    if change.clearedEarlierRun {
-      showCommandLayer(shown)
-    } else {
-      content.removePin(id: id, layer: .command(layer))
-    }
-
-    settled(change)
-
-    return .object([
-      "layer": .string(layer), "removed": .bool(true), "pins": .number(Double(shown.pins.count)),
-    ])
   }
 
-  private func clear(layer: String) -> JSONValue {
-    let removed = commandLayers.layer(named: layer)?.pins.count ?? 0
-
-    if let change = commandLayers.clear(layer: layer) {
-      content.removePins(layer: .command(layer))
-      settled(change)
+  private func clearPins(_ arguments: [String: JSONValue]) throws(AppletCommandError) -> JSONValue {
+    let scope = try Self.translated { () throws(CommandPinError) in
+      try CommandPins.scope(Self.text(arguments["prefix"]) ?? "")
     }
 
-    return .object([
-      "layer": .string(layer), "removed": .number(Double(removed)), "pins": .number(0),
-    ])
+    let outcome = try edited(.clearScope(scope)) { _ in "Clear Pins" }
+
+    return .object(["removed": .number(Double(outcome.removed))])
   }
 
-  /// Validates the whole layer, then swaps it in with one replacement, so a partial layer is never
-  /// drawn.
-  private func replace(layer: String, with pins: [GeoPin]) throws(AppletCommandError) -> JSONValue {
-    let change = try Self.translated { () throws(CommandPinError) in
-      try commandLayers.replace(layer: layer, with: pins)
+  /// Makes the pins under a prefix exactly the listed ones, as one document replacement.
+  private func setPins(_ arguments: [String: JSONValue]) throws(AppletCommandError) -> JSONValue {
+    let scope = try Self.translated { () throws(CommandPinError) in
+      try CommandPins.scope(Self.text(arguments["prefix"]) ?? "")
     }
 
-    if let shown = commandLayers.layer(named: layer) { showCommandLayer(shown) }
+    guard case .array(let values)? = arguments["pins"] else {
+      throw AppletCommandError(.badArgument, "the pins are missing")
+    }
 
-    settled(change)
+    var pins: [ScopedPin] = []
+    var seen = Set<[UInt8]>()
 
-    return .object(["layer": .string(layer), "pins": .number(Double(pins.count))])
+    for (index, value) in values.enumerated() {
+      guard case .object(let fields) = value else {
+        throw AppletCommandError(.badArgument, "pins[\(index)] must be an object")
+      }
+
+      let id = try Self.storedID(Self.text(fields["id"]) ?? "", at: "pins[\(index)]")
+
+      guard scope.matches(id) else {
+        throw AppletCommandError(
+          .badArgument, "pins[\(index)]: the ID must start with \"\(scope.scope)\"")
+      }
+
+      guard seen.insert(Array(id.utf8)).inserted else {
+        throw AppletCommandError(.badArgument, "pins[\(index)]: the ID is used twice")
+      }
+
+      pins.append(ScopedPin(id: id, patch: try Self.patch(from: fields, at: "pins[\(index)]")))
+    }
+
+    let outcome = try edited(.setScope(scope, pins)) { _ in "Replace Pins" }
+    var reply: [String: JSONValue] = [
+      "added": .number(Double(outcome.added)), "changed": .number(Double(outcome.changed)),
+      "removed": .number(Double(outcome.removed)),
+    ]
+
+    if outcome.addsPastLimit { reply["notice"] = .string(Self.pastTheLimit(limits.maxPoints)) }
+
+    return .object(reply)
+  }
+
+  /// Applies an edit for a program, and turns a refusal into the error it gets.
+  private func edited(
+    _ edit: PinEdit, naming name: (GeoJSONPatcher.Outcome) -> String
+  ) throws(AppletCommandError) -> GeoJSONPatcher.Outcome {
+    switch applyEdit(edit, naming: name) {
+    case .success(let made): return made.patch
+    case .failure(let refusal): throw Self.error(for: refusal)
+    }
+  }
+
+  /// The error a program gets for an edit the pane did not make. The pane's failed-read state is
+  /// `failed`, since only the user's Go Back clears it. An edit refused while a file opens is
+  /// `refused`, and says to retry. Neither names a path or anything the file holds.
+  static func error(for refusal: EditRefusal) -> AppletCommandError {
+    switch refusal {
+    case .blocked(.opening):
+      return AppletCommandError(.refused, "the map is opening its file. Try again once it opens")
+
+    case .blocked(.unreadable):
+      return AppletCommandError(
+        .failed,
+        "the map cannot read its pins as edited, so edits are off. The user can choose Go Back to "
+          + "the Last Readable Map in the Map menu to continue")
+
+    case .pastTheBound(let limit):
+      return AppletCommandError(.refused, pastTheBound(limit))
+
+    case .patch(let error):
+      return Self.error(for: error)
+    }
+  }
+
+  private static func error(for error: PinEditError) -> AppletCommandError {
+    switch error {
+    case .notFound:
+      return AppletCommandError(
+        .refused, "no pin matches that address, or the pin there is not at the coordinate given")
+
+    case .notEditable(let id):
+      return AppletCommandError(
+        .refused,
+        "the pin \"\(id.prefix(32))\" is part of a MultiPoint or a geometry collection. The map "
+          + "does not rewrite those shapes, so nothing changed")
+
+    case .idNotUnique(let id):
+      return AppletCommandError(
+        .refused,
+        "more than one pin holds the ID \"\(id.prefix(32))\", so it names no single pin. Nothing "
+          + "changed")
+
+    case .outsideScope(let id):
+      return AppletCommandError(
+        .badArgument, "the ID \"\(id.prefix(32))\" does not start with the prefix and a slash")
+
+    case .invalidCoordinate:
+      return AppletCommandError(.badArgument, "a coordinate must be a finite number")
+
+    case .missingCoordinate:
+      return AppletCommandError(.badArgument, "a pin that is new needs a coordinate")
+
+    case .unreadable(let failure):
+      return AppletCommandError(
+        .failed,
+        "the map's document could not be read for editing: \(failure.reason) at byte "
+          + "\(failure.offset)")
+    }
   }
 
   private func setRegion(_ arguments: [String: JSONValue]) throws(AppletCommandError) -> JSONValue {
@@ -180,78 +303,6 @@ extension MapViewerApplet: AppletCommandHandling {
     return .object([:])
   }
 
-  // MARK: Display
-
-  static let earlierRunNote = "From an earlier run"
-
-  /// Draws every pin of `layer` in place of what the map shows for it.
-  func showCommandLayer(_ layer: CommandLayer) {
-    content.replacePins(
-      layer: .command(layer.name), pins: layer.pins, defaultAccent: layer.accent,
-      subtitle: layer.isFromEarlierRun ? Self.earlierRunNote : nil)
-  }
-
-  func showAllCommandLayers() {
-    for layer in commandLayers.layers { showCommandLayer(layer) }
-  }
-
-  /// Takes in a change: counts a layer that held pins for the first time, and tells the host when
-  /// the saved description or the status bar changed. Only those two tell the host, so a stream of
-  /// pins does not.
-  private func settled(_ change: CommandLayerChange) {
-    refresh()
-
-    guard change.becameCounted || change.clearedEarlierRun else { return }
-
-    if change.becameCounted { record.commandLayerCount += 1 }
-
-    host?.appletDidChange(self)
-  }
-
-  // MARK: The user's clear
-
-  /// True when a command layer holds a pin for Clear Program Pins to remove.
-  var canClearProgramPins: Bool { commandLayers.totalPins > 0 }
-
-  /// Clears the pins of every command layer. The layers and their accents stay.
-  func clearProgramPins() {
-    for change in commandLayers.clearAll() {
-      content.removePins(layer: .command(change.layer))
-    }
-
-    refresh()
-    host?.appletDidChange(self)
-  }
-
-  // MARK: Restore
-
-  /// Says once that the layers of the last session were not restored, when this pane was rebuilt
-  /// from the saved layout and that layout counted some. A reopen carries the layers, so it says
-  /// nothing. The count then starts again from zero.
-  ///
-  /// The notice enters the history without a turn on the bar. It never claims pins were lost from
-  /// a layer the user cleared, since a counted layer held pins at some point and nothing more.
-  func forgetEarlierRunLayersIfLost() {
-    guard !restoredCommandLayers, commandLayers.isEmpty, record.commandLayerCount > 0
-    else { return }
-
-    let count = record.commandLayerCount
-
-    record.commandLayerCount = 0
-
-    let text =
-      count == 1
-      ? "1 program layer held pins last session. Restore does not run programs, so it is not shown."
-      : "\(count.formatted()) program layers held pins last session. Restore does not run "
-        + "programs, so they are not shown."
-
-    alerts.deliver(
-      AppletNotice(.info, text), origin: .restore, from: self, to: host)
-
-    refresh()
-    host?.appletDidChange(self)
-  }
-
   // MARK: Events
 
   func mapClicked(at coordinate: GeoCoordinate) {
@@ -267,23 +318,35 @@ extension MapViewerApplet: AppletCommandHandling {
       ]))
   }
 
-  /// Tells an attached driver which pin the user selected. A command pin names its layer and ID. A
-  /// file pin names only its source, so nothing from the user's file reaches the driver.
+  /// Tells an attached driver which pin the user selected. The event names the pin by the address
+  /// a listing gives, but only when the receiver may see the pane's file now. Otherwise it carries
+  /// the source marker alone, so nothing from the user's file reaches a driver that may not read it.
   func pinSelected(_ annotation: MapPinAnnotation) {
     guard events.isConnected else { return }
 
-    switch annotation.layer {
-    case .file:
-      events.emit("pin-selected", .object(["source": .string("file")]))
+    var fields: [String: JSONValue] = ["source": .string("file")]
 
-    case .command(let layer):
-      events.emit(
-        "pin-selected",
-        .object([
-          "source": .string("command"), "layer": .string(layer),
-          "id": .string(annotation.pin.id),
-        ]))
+    if events.access.mayShow(source: record.path), let address = selectedAddress(of: annotation) {
+      fields[address.key] = address.value
     }
+
+    events.emit("pin-selected", .object(fields))
+  }
+
+  /// The address of a selected pin: its stored ID when that alone names it, else its position with
+  /// the coordinate the map shows there.
+  private func selectedAddress(of annotation: MapPinAnnotation) -> (
+    key: String, value: JSONValue
+  )? {
+    let pin = annotation.pin
+
+    guard let ordinal = pin.id.split(separator: ":").first.flatMap({ Int($0) }) else { return nil }
+
+    if pin.id.hasSuffix(":0"), let id = addressIndex.uniqueIDs[ordinal] {
+      return ("id", .string(id))
+    }
+
+    return ("at", MapPinListings.address(position: pin.id, coordinate: pin.coordinate))
   }
 
   private static func wrapped(longitude: Double) -> Double {
@@ -308,25 +371,52 @@ extension MapViewerApplet: AppletCommandHandling {
     return nil
   }
 
-  private static func layerName(_ arguments: [String: JSONValue]) throws(AppletCommandError)
-    -> String
+  /// A pin ID the caller chose, checked for the shape every stored ID shares.
+  private static func storedID(_ raw: String, at place: String = "the pin")
+    throws(AppletCommandError) -> String
   {
-    try translated { () throws(CommandPinError) in
-      try CommandPins.layerName(text(arguments["layer"]))
+    do {
+      return try CommandPins.pinID(raw)
+    } catch {
+      throw AppletCommandError(.badArgument, "\(place): \(error.message)")
     }
   }
 
-  private static func pin(from fields: [String: JSONValue], at place: String)
-    throws(AppletCommandError) -> GeoPin
-  {
-    guard case .object(let coordinate)? = fields["coordinate"],
+  private static func optionalID(_ value: JSONValue?) throws(AppletCommandError) -> String? {
+    guard let raw = text(value) else { return nil }
+
+    return try storedID(raw)
+  }
+
+  /// The pin address an `at` argument names, or nil when there is none. The position is the pin's
+  /// place in the file, and the coordinate is where the caller expects the pin to sit.
+  private static func position(_ value: JSONValue?) throws(AppletCommandError) -> PinAddress? {
+    guard case .object(let fields)? = value else { return nil }
+
+    guard let position = text(fields["position"]),
+      case .object(let coordinate)? = fields["coordinate"],
       let latitude = number(coordinate["latitude"]), let longitude = number(coordinate["longitude"])
-    else { throw AppletCommandError(.badArgument, "\(place) needs a coordinate") }
+    else { throw AppletCommandError(.badArgument, "at needs a position and a coordinate") }
+
+    return .position(position, GeoCoordinate(latitude: latitude, longitude: longitude))
+  }
+
+  /// What a command's pin fields change. A field the command omits keeps the pin's value.
+  private static func patch(
+    from fields: [String: JSONValue], storedID: String? = nil, at place: String
+  ) throws(AppletCommandError) -> PinPatch {
+    var latitude: Double?
+    var longitude: Double?
+
+    if case .object(let coordinate)? = fields["coordinate"] {
+      latitude = number(coordinate["latitude"])
+      longitude = number(coordinate["longitude"])
+    }
 
     do {
-      return try CommandPins.pin(
-        id: text(fields["id"]) ?? "", latitude: latitude, longitude: longitude,
-        label: text(fields["label"]), accent: text(fields["accent"]), glyph: text(fields["glyph"]))
+      return try CommandPins.patch(
+        latitude: latitude, longitude: longitude, label: text(fields["label"]),
+        accent: text(fields["accent"]), glyph: text(fields["glyph"]), storedID: storedID)
     } catch {
       throw AppletCommandError(.badArgument, "\(place): \(error.message)")
     }
@@ -338,8 +428,7 @@ extension MapViewerApplet: AppletCommandHandling {
     do {
       return try body()
     } catch {
-      throw AppletCommandError(
-        error.kind == .capReached ? .refused : .badArgument, error.message)
+      throw AppletCommandError(.badArgument, error.message)
     }
   }
 }
@@ -349,26 +438,30 @@ extension MapViewerApplet: AppletCommandHandling {
 extension MapViewerApplet {
   private nonisolated static var accentNames: [String] { ThemeToken.accents.map(\.rawValue) }
 
-  private nonisolated static let layerFields: [String: AppletObjectSchema.Field] = [
-    "layer": .init(.string(maxBytes: CommandPinLimits.maxLayerNameBytes), required: false),
-    "source": .init(.choice(["command", "file"]), required: false),
-  ]
-
   private nonisolated static let coordinate = AppletValueSchema.object(
     AppletObjectSchema([
       "latitude": .init(.number(minimum: -90, maximum: 90)),
       "longitude": .init(.number(minimum: -180, maximum: 180)),
     ]))
 
-  private nonisolated static var pinFields: [String: AppletObjectSchema.Field] {
+  /// The fields that change a pin. Each is optional, and an omitted one keeps the pin's value. An
+  /// empty label, accent, or glyph sets that field back to its default.
+  private nonisolated static var patchFields: [String: AppletObjectSchema.Field] {
     [
-      "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes)),
-      "coordinate": .init(coordinate),
+      "coordinate": .init(coordinate, required: false),
       "label": .init(.string(maxBytes: CommandPinLimits.maxLabelBytes), required: false),
-      "accent": .init(.choice(accentNames), required: false),
+      "accent": .init(.choice([""] + accentNames), required: false),
       "glyph": .init(.string(maxBytes: CommandPinLimits.maxGlyphBytes), required: false),
     ]
   }
+
+  private nonisolated static let positionBytes = 32
+
+  private nonisolated static let at = AppletValueSchema.object(
+    AppletObjectSchema([
+      "position": .init(.string(maxBytes: positionBytes)),
+      "coordinate": .init(coordinate),
+    ]))
 
   private nonisolated static func example(
     id: String, latitude: Double, longitude: Double, label: String
@@ -380,63 +473,82 @@ extension MapViewerApplet {
     ])
   }
 
-  /// The map's remote commands and its two events, at schema 1.0.
+  /// The map's remote commands and its two events, at schema 0.0.
   ///
-  /// Every pin belongs to a named layer. A command that names none uses the layer `default`, for
-  /// every caller. A pin's ID is unique within its layer. The file layer is not a layer a command
-  /// can name: `source` takes `command`, and `file` is refused. Each pin command answers at once
-  /// with the layer's pin count.
-  ///
-  /// A restarted driver finds the previous driver's pins in the default layer until it sends
-  /// `set-layer`, which replaces the layer whole.
+  /// A pin command edits the map's document, as the user's pin actions do. One pin is addressed by
+  /// the `uniterm:id` the file stores, or by its place in the file with the coordinate the caller
+  /// expects there. A command that scopes many pins names an ID prefix, matched at a slash. Each
+  /// edit is one undo step, and the file changes only when the user saves.
   public nonisolated static let remoteSchema = AppletCommandSchema(
     appletType: MapViewerDescription.typeID, version: AppletSchemaVersion(0, 0),
     commands: [
       AppletMessageSchema(
-        name: "add",
+        name: "add-pin",
         summary:
-          "Places a pin in a layer. A pin with the same ID is replaced whole, so an omitted accent or glyph takes the default. The accent is a palette accent name, and the glyph is one or two characters or an SF Symbol name. Text is capped in UTF-8 bytes. Answers with the layer's pin count.",
-        arguments: AppletObjectSchema(layerFields.merging(pinFields) { first, _ in first }),
-        example: .object(
-          [
-            "layer": .string("trucks"),
-            "id": .string("truck-7"),
-            "coordinate": .object(["latitude": .number(37.7749), "longitude": .number(-122.4194)]),
-            "label": .string("Truck 7"), "accent": .string("peach"),
-          ])),
-      AppletMessageSchema(
-        name: "remove",
-        summary:
-          "Removes the pin with this ID from a layer. A layer with no such pin is left as it is, and the reply says removed is false.",
+          "Edits the map's document to place a pin, as the user's Add Pin does. Name the pin by id, the ID the file stores, or by at, its place in the file with the coordinate the caller expects there. An id that no pin holds adds a pin and needs a coordinate. An id that one pin holds changes that pin in place. With at, an id also stores that ID on the pin. An omitted label, accent, glyph, or coordinate keeps the pin's value, and an empty label, accent, or glyph sets it back to the default. The accent is a palette accent name, and the glyph is one or two characters or an SF Symbol name. Text is capped in UTF-8 bytes. A pin at a place the file does not hold, or at another coordinate, is refused. Answers with created, and a notice when the new pin is past the map's point limit and does not show. The edit is one undo step and leaves the map unsaved.",
         arguments: AppletObjectSchema(
-          layerFields.merging(["id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes))]) {
-            first, _ in first
-          }),
-        example: .object(["layer": .string("trucks"), "id": .string("truck-7")])),
-      AppletMessageSchema(
-        name: "clear",
-        summary:
-          "Removes every pin of a layer. The layer stays and keeps its color. Other layers are not touched.",
-        arguments: AppletObjectSchema(layerFields),
-        example: .object(["layer": .string("trucks")])),
-      AppletMessageSchema(
-        name: "set-layer",
-        summary:
-          "Replaces a layer's whole contents at once. A run again sends this to replace its own earlier pins, and no partial layer is ever drawn. A layer past the cap on pins per layer, pins per pane, or layers per pane is refused whole.",
-        arguments: AppletObjectSchema(
-          layerFields.merging([
-            "pins": .init(
-              .array(
-                of: .object(AppletObjectSchema(pinFields)),
-                maxCount: CommandPinLimits.maxPinsPerLayer))
+          patchFields.merging([
+            "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes), required: false),
+            "at": .init(at, required: false),
           ]) { first, _ in first }),
         example: .object([
-          "layer": .string("trucks"),
+          "id": .string("trucks/7"),
+          "coordinate": .object(["latitude": .number(37.7749), "longitude": .number(-122.4194)]),
+          "label": .string("Truck 7"), "accent": .string("peach"),
+        ]), onePerTurn: true),
+      AppletMessageSchema(
+        name: "remove-pin",
+        summary:
+          "Edits the map's document to remove one pin, named by id or by at, as add-pin names one. An id that no pin holds removes nothing, and the reply says removed is false. A place with another coordinate than the pin's is refused. The edit is one undo step.",
+        arguments: AppletObjectSchema([
+          "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes), required: false),
+          "at": .init(at, required: false),
+        ]),
+        example: .object(["id": .string("trucks/7")]), onePerTurn: true),
+      AppletMessageSchema(
+        name: "clear-pins",
+        summary:
+          "Edits the map's document to remove every pin whose stored ID starts with the prefix and a slash. The prefix trucks reaches trucks/7 and never trucks2/7 or trucks. A pin with no stored ID is never reached. A pin in a MultiPoint or a geometry collection in that set refuses the whole command. The edit is one undo step, and one that removes nothing leaves no step. Answers with the number of pins removed.",
+        arguments: AppletObjectSchema([
+          "prefix": .init(.string(maxBytes: CommandPinLimits.maxPrefixBytes))
+        ]),
+        example: .object(["prefix": .string("trucks")]), onePerTurn: true),
+      AppletMessageSchema(
+        name: "set-pins",
+        summary:
+          "Edits the map's document so the pins under a prefix are exactly the ones listed, as one edit. Each pin's id must start with the prefix and a slash. A pin the document already holds is changed in place and keeps its other properties. A new one needs a coordinate. A pin under the prefix that the list does not name is removed. A pin in a MultiPoint or a geometry collection under the prefix, or an id held by more than one pin, refuses the whole command before any change. Fields are as add-pin's. Answers with the numbers of pins added, changed, and removed. A run again sends this to replace its own earlier pins. The edit is one undo step.",
+        arguments: AppletObjectSchema([
+          "prefix": .init(.string(maxBytes: CommandPinLimits.maxPrefixBytes)),
+          "pins": .init(
+            .array(
+              of: .object(
+                AppletObjectSchema(
+                  patchFields.merging([
+                    "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes))
+                  ]) { first, _ in first })),
+              maxCount: CommandPinLimits.maxPinsPerCommand)),
+        ]),
+        example: .object([
+          "prefix": .string("trucks"),
           "pins": .array([
-            example(id: "truck-7", latitude: 37.7749, longitude: -122.4194, label: "Truck 7"),
-            example(id: "truck-9", latitude: 37.8044, longitude: -122.2712, label: "Truck 9"),
+            example(id: "trucks/7", latitude: 37.7749, longitude: -122.4194, label: "Truck 7"),
+            example(id: "trucks/9", latitude: 37.8044, longitude: -122.2712, label: "Truck 9"),
           ]),
-        ])),
+        ]), onePerTurn: true),
+      AppletMessageSchema(
+        name: "pins",
+        summary:
+          "Takes a snapshot of the map's document as it is now, which reflects every edit already answered, and answers at once with a handle. Read the listing with read-pins. A caller holds one listing, and a new pins call replaces it. The listing ends when the run ends, the grant is revoked, the pane's control changes, the pane closes, or the map loads another file or clears its file. Lists every pin the file holds, including the ones past the map's point limit, and the points in a geometry collection with editable false. Needs the path-reading power over the pane's file, like the pin edits. A pane that is opening its file refuses. A pane whose edited document the reader refuses still lists its current bytes.",
+        example: .object([:])),
+      AppletMessageSchema(
+        name: "read-pins",
+        summary:
+          "Reads one page of the listing a pins call made, from the snapshot that call took, whatever edits landed since. Answers with pins, offset, and total. Read again at offset plus the number of pins returned until the offset reaches total. Each entry has an id when the pin's stored ID alone names it, else an at address of its position and coordinate. It always has label, coordinate, and editable. Pass id or at straight to add-pin or remove-pin. A page holds at most 1,024 pins and fits 56 KiB, and a label is cut to 1,024 bytes. May wait until the listing is built. The gate runs on every read against the snapshot's file and the pane's file now, and a refusal keeps the listing. An unknown handle, or one a newer pins call replaced, is not found.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "offset": .init(.integer(minimum: 0, maximum: Int(Int32.max)), required: false),
+        ]),
+        example: .object(["handle": .string("p1"), "offset": .number(0)]), mayWait: true),
       AppletMessageSchema(
         name: "set-region",
         summary:
@@ -459,7 +571,7 @@ extension MapViewerApplet {
       AppletMessageSchema(
         name: "map-clicked",
         summary:
-          "The user pressed and released the primary button on the empty map, without dragging. A click on a pin, a cluster, or a file pin does not send this event.",
+          "The user pressed and released the primary button on the empty map, without dragging. A click on a pin or a cluster does not send this event.",
         arguments: AppletObjectSchema([
           "latitude": .init(.number(minimum: -90, maximum: 90)),
           "longitude": .init(.number(minimum: -180, maximum: 180)),
@@ -468,14 +580,28 @@ extension MapViewerApplet {
       AppletMessageSchema(
         name: "pin-selected",
         summary:
-          "The user selected one pin. A command pin carries its layer and ID. A pin from the user's file carries only source file, and no ID, coordinate, or other value from the file. Selecting a cluster sends no event.",
+          "The user selected one pin. The event carries source file. It also carries the pin's address, an id or an at, when the receiver may read the pane's file now, checked as the event is sent. The address is the one pins gives and add-pin and remove-pin take. A receiver that may not read the file gets source alone, and no value from the file. Selecting a cluster sends no event.",
         arguments: AppletObjectSchema([
-          "source": .init(.choice(["command", "file"])),
-          "layer": .init(.string(maxBytes: CommandPinLimits.maxLayerNameBytes), required: false),
+          "source": .init(.choice(["file"])),
           "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes), required: false),
+          "at": .init(at, required: false),
         ]),
         example: .object([
-          "source": .string("command"), "layer": .string("trucks"), "id": .string("truck-7"),
+          "source": .string("file"),
+          "at": .object([
+            "position": .string("3:0"),
+            "coordinate": .object(["latitude": .number(37.77), "longitude": .number(-122.42)]),
+          ]),
         ])),
+    ],
+    retired: [
+      AppletRetiredCommand(
+        name: "add", replacement: "add-pin, which edits the map's document, or set-pins"),
+      AppletRetiredCommand(
+        name: "remove", replacement: "remove-pin, which edits the map's document"),
+      AppletRetiredCommand(
+        name: "clear", replacement: "clear-pins, which edits the map's document"),
+      AppletRetiredCommand(
+        name: "set-layer", replacement: "set-pins, which edits the map's document"),
     ])
 }

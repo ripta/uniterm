@@ -13,7 +13,7 @@ final class MapViewerDescriptionTests: XCTestCase {
   private var full: MapViewerDescription {
     MapViewerDescription(
       startDirectory: "/work", region: region, style: .hybrid, fileAccent: "mauve",
-      path: "/work/places.geojson", bookmark: Data([1, 2, 3]), commandLayerCount: 2)
+      path: "/work/places.geojson", bookmark: Data([1, 2, 3]))
   }
 
   /// Catches a payload that loses a field on the way to the layout file. The round trip keeps
@@ -39,13 +39,9 @@ final class MapViewerDescriptionTests: XCTestCase {
 
     XCTAssertEqual(
       Set(fields.keys),
-      [
-        "startDirectory", "region", "style", "fileAccent", "path", "bookmark",
-        "commandLayerCount",
-      ])
+      ["startDirectory", "region", "style", "fileAccent", "path", "bookmark"])
 
     XCTAssertEqual(fields["style"], .string("hybrid"))
-    XCTAssertEqual(fields["commandLayerCount"], .number(2))
 
     guard case .object(let stored)? = fields["region"],
       case .object(let center)? = stored["center"], case .object(let span)? = stored["span"]
@@ -57,13 +53,13 @@ final class MapViewerDescriptionTests: XCTestCase {
   }
 
   /// Catches an empty pane that forgets where it started, and a fresh pane whose payload holds a
-  /// pin source it never had. The style and the count are always written.
+  /// pin source it never had. The style is always written.
   func testAnEmptyPaneStoresItsStartDirectoryAndNothingElse() throws {
     let empty = try MapViewerDescription(startDirectory: "/work").appletDescription()
 
     guard case .object(let fields) = empty.payload else { return XCTFail("not an object") }
 
-    XCTAssertEqual(Set(fields.keys), ["startDirectory", "style", "commandLayerCount"])
+    XCTAssertEqual(Set(fields.keys), ["startDirectory", "style"])
     XCTAssertEqual(try MapViewerDescription.decode(empty).startDirectory, "/work")
     XCTAssertEqual(try MapViewerDescription.decode(empty).style, .standard)
   }
@@ -104,8 +100,30 @@ final class MapViewerDescriptionTests: XCTestCase {
     }
   }
 
-  /// Catches a damaged payload that restores. A wrong shape, a relative path, an out-of-range
-  /// region, and a negative count are all corrupt.
+  /// Catches a payload from a build that kept command layers being refused or read for a count. A
+  /// version 1 payload that still holds the retired count decodes, whatever the count, and the
+  /// writer omits it.
+  func testAPayloadHoldingTheRetiredLayerCountDecodesAndTheWriterOmitsIt() throws {
+    for count in [0, 2, -1] {
+      let old = AppletDescription(
+        type: "map-viewer", version: 1,
+        payload: .object([
+          "startDirectory": .string("/work"), "commandLayerCount": .number(Double(count)),
+        ]))
+      let decoded = try MapViewerDescription.decode(old)
+
+      XCTAssertEqual(decoded.startDirectory, "/work", "count \(count)")
+
+      guard case .object(let fields) = try decoded.appletDescription().payload else {
+        return XCTFail("not an object")
+      }
+
+      XCTAssertNil(fields["commandLayerCount"], "count \(count)")
+    }
+  }
+
+  /// Catches a damaged payload that restores. A wrong shape, a relative path, and an out-of-range
+  /// region are all corrupt.
   func testADamagedPayloadIsCorrupt() {
     let badRegion = JSONValue.object([
       "center": .object(["latitude": .number(95), "longitude": .number(0)]),
@@ -115,7 +133,7 @@ final class MapViewerDescriptionTests: XCTestCase {
     for payload in [
       JSONValue.string("x"), .object(["path": .number(3)]), .object(["path": .string("rel.json")]),
       .object(["startDirectory": .string("rel")]), .object(["region": badRegion]),
-      .object(["style": .number(3)]), .object(["commandLayerCount": .number(-1)]),
+      .object(["style": .number(3)]),
     ] {
       let description = AppletDescription(type: "map-viewer", version: 1, payload: payload)
 

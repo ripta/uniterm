@@ -4,6 +4,7 @@ import AppletTestSupport
 import Foundation
 import GeoData
 import MapKit
+import SourceAccess
 import XCTest
 
 @testable import MapViewerApplet
@@ -12,6 +13,9 @@ import XCTest
 @MainActor
 private final class EventRecorder: AppletEventSink {
   private(set) var events: [(name: String, data: JSONValue)] = []
+
+  /// What the receiver may be told about the pane's file right now.
+  var readAccess = ReadAccess.none
 
   func deliver(event name: String, data: JSONValue) { events.append((name, data)) }
 
@@ -74,10 +78,10 @@ final class MapRemoteTests: XCTestCase {
     return call
   }
 
-  private func pin(
+  private func addPin(
     _ id: String, _ latitude: Double = 10, _ longitude: Double = 20, label: String? = nil,
-    accent: String? = nil, glyph: String? = nil
-  ) -> JSONValue {
+    to applet: MapViewerApplet
+  ) -> Call {
     var fields: [String: JSONValue] = [
       "id": .string(id),
       "coordinate": .object(["latitude": .number(latitude), "longitude": .number(longitude)]),
@@ -85,28 +89,7 @@ final class MapRemoteTests: XCTestCase {
 
     if let label { fields["label"] = .string(label) }
 
-    if let accent { fields["accent"] = .string(accent) }
-
-    if let glyph { fields["glyph"] = .string(glyph) }
-
-    return .object(fields)
-  }
-
-  private func add(
-    _ id: String, layer: String? = nil, to applet: MapViewerApplet, label: String? = nil,
-    accent: String? = nil, glyph: String? = nil
-  ) -> Call {
-    guard case .object(var fields) = pin(id, label: label, accent: accent, glyph: glyph) else {
-      preconditionFailure("not an object")
-    }
-
-    if let layer { fields["layer"] = .string(layer) }
-
-    return send("add", fields, to: applet)
-  }
-
-  private func ids(_ applet: MapViewerApplet, _ layer: String = "default") -> [String] {
-    applet.content.pins(layer: .command(layer)).map(\.id).sorted()
+    return send("add-pin", fields, to: applet)
   }
 
   private func pane(
@@ -125,148 +108,53 @@ final class MapRemoteTests: XCTestCase {
     return (applet, host, recorder)
   }
 
-  // MARK: Commands
+  // MARK: Retired names
 
-  /// Catches a command that never reaches the map, a default layer that differs by caller, and a
-  /// remove or clear that spills into another layer. A command naming no layer uses `default`.
-  func testCommandsActOnTheNamedLayerAndTheDefaultLayerOtherwise() {
+  /// Catches a retired command that still runs, one that falls through to the generic unknown reply,
+  /// and one that reads its arguments first. Each old name is refused by name, whatever its
+  /// arguments, with text that names its replacement. Nothing changes, and a driver written for the
+  /// layers is never read under the new meaning.
+  func testEachRetiredNameIsRefusedByNameBeforeAnyEffect() {
     let (applet, _, _) = pane()
-
-    XCTAssertNil(add("a", to: applet).code)
-    XCTAssertNil(add("b", layer: "other", to: applet).code)
-    XCTAssertNil(add("a", layer: "other", to: applet).code)
-
-    XCTAssertEqual(ids(applet), ["a"])
-    XCTAssertEqual(ids(applet, "other"), ["a", "b"])
-
-    let removed = send("remove", ["id": .string("a"), "layer": .string("other")], to: applet)
-
-    XCTAssertEqual(removed.fields["removed"], .bool(true))
-    XCTAssertEqual(ids(applet), ["a"])
-    XCTAssertEqual(ids(applet, "other"), ["b"])
-
-    let missing = send("remove", ["id": .string("zzz")], to: applet)
-
-    XCTAssertEqual(missing.fields["removed"], .bool(false))
-    XCTAssertNil(applet.commandLayers.layer(named: "zzz"))
-
-    _ = send("clear", [:], to: applet)
-
-    XCTAssertEqual(ids(applet), [])
-    XCTAssertEqual(ids(applet, "other"), ["b"])
-  }
-
-  /// Catches an add that keeps the earlier pin's accent or glyph, and one that adds a second pin.
-  func testAddWithAnExistingIDReplacesThePinWhole() throws {
-    let (applet, _, _) = pane()
-
-    _ = add("a", to: applet, label: "one", accent: "red", glyph: "x")
-    _ = add("a", to: applet, label: "two")
-
-    let shown = applet.content.pins(layer: .command("default"))
-
-    XCTAssertEqual(shown.count, 1)
-    XCTAssertEqual(shown.first?.label, "two")
-    XCTAssertNil(shown.first?.accent)
-    XCTAssertNil(shown.first?.glyph)
-  }
-
-  /// Catches an unknown accent that changes the map, and a missing SF Symbol that is refused. The
-  /// accent is a schema error. The symbol name is well formed, so the pin takes it and the marker
-  /// draws the default glyph.
-  func testAnUnknownAccentChangesNothingAndAMissingSymbolIsKept() {
-    let (applet, _, _) = pane()
-
-    let refused = add("a", to: applet, accent: "chartreuse")
-
-    XCTAssertEqual(refused.code, .badArgument)
-    XCTAssertTrue(applet.commandLayers.isEmpty)
-    XCTAssertEqual(ids(applet), [])
-
-    XCTAssertNil(add("b", to: applet, glyph: "no.such.symbol.name").code)
-    XCTAssertEqual(
-      applet.content.pins(layer: .command("default")).first?.glyph?.text, "no.such.symbol.name")
-  }
-
-  /// Catches a set-layer that draws part of a layer. One bad pin refuses the whole command, and
-  /// the layer's earlier pins stay. A good one swaps the whole layer at once.
-  func testSetLayerIsWholeOrNothing() {
-    let (applet, _, _) = pane()
-
-    XCTAssertNil(send("set-layer", ["pins": .array([pin("a"), pin("b")])], to: applet).code)
-    XCTAssertEqual(ids(applet), ["a", "b"])
-
-    let bad = send(
-      "set-layer", ["pins": .array([pin("c"), pin("d"), pin("e", glyph: "no way")])], to: applet)
-
-    XCTAssertEqual(bad.code, .badArgument)
-    XCTAssertEqual(ids(applet), ["a", "b"])
-
-    let repeated = send("set-layer", ["pins": .array([pin("c"), pin("c")])], to: applet)
-
-    XCTAssertEqual(repeated.code, .badArgument)
-    XCTAssertEqual(ids(applet), ["a", "b"])
-
-    XCTAssertNil(send("set-layer", ["pins": .array([pin("c")])], to: applet).code)
-    XCTAssertEqual(ids(applet), ["c"])
-  }
-
-  /// Catches a layer cap that forgets empty layers, and a refused layer that is made anyway.
-  func testALayerPastTheCapIsRefusedWholeAndEmptyLayersCount() {
-    let (applet, _, _) = pane()
-
-    for index in 0..<CommandPinLimits.maxLayersPerPane {
-      XCTAssertNil(
-        send("set-layer", ["layer": .string("l\(index)"), "pins": .array([])], to: applet).code)
-    }
-
-    let refused = send(
-      "set-layer", ["layer": .string("extra"), "pins": .array([pin("a")])], to: applet)
-
-    XCTAssertEqual(refused.code, .refused)
-    XCTAssertEqual(add("a", layer: "extra", to: applet).code, .refused)
-    XCTAssertNil(applet.commandLayers.layer(named: "extra"))
-    XCTAssertEqual(ids(applet, "extra"), [])
-  }
-
-  /// Catches a layer past the per-layer cap being drawn in part, by the schema or by the model.
-  func testALayerPastThePerLayerCapIsRefusedWhole() {
-    let (applet, _, _) = pane()
-    let tooMany = (0...CommandPinLimits.maxPinsPerLayer).map { pin("p\($0)") }
-
-    XCTAssertEqual(send("set-layer", ["pins": .array(tooMany)], to: applet).code, .badArgument)
-    XCTAssertEqual(ids(applet), [])
-  }
-
-  /// Catches a command that reaches the file layer. Every pin command that names the file as its
-  /// source is refused with a structured error and changes nothing, and no layer name does it.
-  func testACommandNamingTheFileSourceIsRefusedAndChangesNothing() {
-    let (applet, _, _) = pane()
-
-    _ = add("a", to: applet)
-
-    let before = applet.commandLayers
-
-    let attempts: [(String, [String: JSONValue])] = [
-      (
-        "add",
-        [
-          "id": .string("b"), "coordinate": pin("b").objectField("coordinate"),
-          "source": .string("file"),
-        ]
-      ),
-      ("remove", ["id": .string("a"), "source": .string("file")]),
-      ("clear", ["source": .string("file")]),
-      ("set-layer", ["pins": .array([]), "source": .string("file")]),
+    let replacements = [
+      "add": "add-pin", "remove": "remove-pin", "clear": "clear-pins", "set-layer": "set-pins",
     ]
 
-    for (name, arguments) in attempts {
-      XCTAssertEqual(send(name, arguments, to: applet).code, .refused, name)
+    for (name, replacement) in replacements {
+      for arguments: [String: JSONValue] in [
+        [:], ["layer": .string("trucks"), "pins": .string("junk")], ["id": .number(7)],
+      ] {
+        let call = send(name, arguments, to: applet)
+
+        XCTAssertEqual(call.code, .unknownCommand, name)
+
+        guard case .failure(let error)? = call.result else { return XCTFail("no failure") }
+
+        XCTAssertEqual(error.reason, "retired", name)
+        XCTAssertTrue(error.message.contains("retired the command \"\(name)\""), error.message)
+        XCTAssertTrue(error.message.contains(replacement), error.message)
+      }
     }
 
-    XCTAssertEqual(applet.commandLayers, before)
-    XCTAssertEqual(applet.content.pins(layer: .file), [])
-    XCTAssertEqual(send("clear", ["source": .string("other")], to: applet).code, .badArgument)
+    XCTAssertNil(applet.document)
+    XCTAssertFalse(applet.isDirty)
+  }
+
+  /// Catches a retired name that is read as a version problem or an unknown command. A caller
+  /// written for the pre-reset 1.0 still fails at the version check first, and a name that was never
+  /// a command keeps the generic unknown reply.
+  func testTheVersionCheckComesFirstAndAnUnknownNameStaysUnknown() {
+    let (applet, _, _) = pane()
+
+    XCTAssertEqual(
+      send("add", [:], to: applet, version: AppletSchemaVersion(1, 0)).code, .unsupportedVersion)
+
+    guard case .failure(let error)? = send("nonesuch", [:], to: applet).result else {
+      return XCTFail("no failure")
+    }
+
+    XCTAssertEqual(error.code, .unknownCommand)
+    XCTAssertNil(error.reason)
   }
 
   /// Catches a region the map cannot take reaching MapKit, which raises on it, and a program's
@@ -317,243 +205,74 @@ final class MapRemoteTests: XCTestCase {
 
     applet.close()
 
-    XCTAssertNotNil(add("a", to: applet).code)
+    XCTAssertNotNil(addPin("a/1", to: applet).code)
   }
 
-  // MARK: Accents and the user's clear
+  // MARK: The layout
 
-  /// Catches a layer that takes a new accent after a clear, and one that takes the file layer's.
-  /// The accent a layer's pins draw with is the layer's, and a reopen keeps it.
-  func testALayerKeepsItsAccentAcrossAClearAndAReopen() throws {
-    let (applet, _, _) = pane()
-
-    _ = add("a", layer: "one", to: applet)
-    _ = add("a", layer: "two", to: applet)
-
-    let accents = applet.commandLayers.layers.map(\.accent)
-
-    XCTAssertNotEqual(accents[0], applet.fileAccent)
-
-    _ = send("clear", ["layer": .string("one")], to: applet)
-    _ = add("b", layer: "one", to: applet)
-
-    XCTAssertEqual(applet.commandLayers.layer(named: "one")?.accent, accents[0])
-
-    let reopened = try MapViewerApplet(restoring: applet.describe())
-
-    XCTAssertEqual(reopened.commandLayers.layers.map(\.accent), accents)
-
-    _ = send("add", ["layer": .string("three")].merging(pin("a").objectFields) { $1 }, to: reopened)
-
-    XCTAssertEqual(
-      reopened.commandLayers.layer(named: "three")?.accent, PinAccents.layerDefault(at: 3))
-  }
-
-  /// Catches a user clear that removes the file's pins, and one that forgets a layer's accent.
-  func testClearProgramPinsClearsEveryCommandLayerAndNothingElse() {
-    let (applet, _, _) = pane()
-
-    XCTAssertFalse(applet.canClearProgramPins)
-
-    _ = add("a", layer: "one", to: applet)
-    _ = add("a", layer: "two", to: applet)
-
-    XCTAssertTrue(applet.canClearProgramPins)
-
-    let accent = applet.commandLayers.layer(named: "two")?.accent
-
-    applet.clearProgramPins()
-
-    XCTAssertEqual(applet.commandLayers.totalPins, 0)
-    XCTAssertEqual(ids(applet, "one"), [])
-    XCTAssertEqual(ids(applet, "two"), [])
-    XCTAssertEqual(applet.commandLayers.layer(named: "two")?.accent, accent)
-    XCTAssertFalse(applet.canClearProgramPins)
-
-    let declared = MapViewerApplet.commandSet.commands.map(\.name)
-
-    XCTAssertTrue(declared.contains("clear-program-pins"))
-  }
-
-  // MARK: Reopen, restore, and the count
-
-  /// Catches a layout file that carries a layer name, a label, or a pin from a program. Only the
-  /// count of layers is in the payload. The undo-only part holds the rest.
+  /// Catches a layout file that carries a program's pin. A program's pin is an edit to the document,
+  /// so it is unsaved work in the undo-only part and never in the layout payload.
   func testNothingFromAProgramIsInTheLayoutPayload() throws {
     let (applet, _, _) = pane()
 
-    _ = add("secret-id", layer: "secret-layer", to: applet, label: "secret-label", accent: "red")
+    _ = addPin("secret/id", label: "secret-label", to: applet)
 
     let description = applet.describe()
     let payload = String(decoding: try JSONEncoder().encode(description.payload), as: UTF8.self)
 
-    for word in ["secret-id", "secret-layer", "secret-label", "red"] {
+    for word in ["secret", "secret-label"] {
       XCTAssertFalse(payload.contains(word), word)
     }
 
-    XCTAssertEqual(try MapViewerDescription.decode(description).commandLayerCount, 1)
     XCTAssertNotNil(description.undoState)
+    XCTAssertTrue(applet.isDirty)
   }
 
-  /// Catches a reopen that loses the layers, shows them as fresh, or says something. A reopen
-  /// brings the pins back marked as from an earlier run, with a status segment, and no notice. A
-  /// source writing the layer clears the mark.
-  func testReopenBringsBackLayersMarkedUntilASourceWritesThem() throws {
+  /// Catches a payload that still writes the retired layer count, and one that refuses a payload
+  /// from a build that did. The writer omits the key, and a version 1 payload that holds it
+  /// decodes with it ignored.
+  func testThePayloadOmitsTheLayerCountAndReadsOneThatHoldsIt() throws {
+    let (applet, _, _) = pane()
+    let written = String(
+      decoding: try JSONEncoder().encode(applet.describe().payload), as: UTF8.self)
+
+    XCTAssertFalse(written.contains("commandLayerCount"))
+
+    for count in [2, -1] {
+      let old = AppletDescription(
+        type: MapViewerDescription.typeID, version: MapViewerDescription.currentVersion,
+        payload: .object([
+          "style": .string("standard"), "commandLayerCount": .number(Double(count)),
+        ]))
+
+      XCTAssertNoThrow(try MapViewerDescription.decode(old), "count \(count)")
+      XCTAssertNoThrow(try MapViewerApplet(restoring: old))
+    }
+  }
+
+  /// Catches an old description whose undo-only part still holds command layers. The layers are
+  /// ignored, the unsaved pins in the same part come back, and no layer is shown.
+  func testAnOldUndoPartWithCommandLayersRestoresItsPinsAndIgnoresTheLayers() throws {
     let (applet, _, _) = pane()
 
-    _ = add("a", layer: "one", to: applet, label: "A")
-    _ = add("b", layer: "two", to: applet, label: "B")
-
-    let reopened = try MapViewerApplet(restoring: applet.describe())
-    let host = RecordingHost()
-
-    reopened.host = host
-    reopened.start(origin: .user)
-
-    func subtitles(_ layer: String) -> [String?] {
-      reopened.content.mapView.annotations.compactMap { $0 as? MapPinAnnotation }
-        .filter { $0.layer == .command(layer) }.map(\.subtitle)
-    }
-
-    XCTAssertEqual(ids(reopened, "one"), ["a"])
-    XCTAssertEqual(subtitles("one"), ["From an earlier run"])
-    XCTAssertEqual(subtitles("two"), ["From an earlier run"])
-    XCTAssertTrue(reopened.segments.map(\.text).contains("From an earlier run"))
-    XCTAssertTrue(host.sent.isEmpty, "a reopen said \(host.sent)")
-    XCTAssertEqual(reopened.record.commandLayerCount, 2)
-
-    XCTAssertNil(add("c", layer: "one", to: reopened).code)
-
-    XCTAssertEqual(subtitles("one"), [nil, nil])
-    XCTAssertEqual(subtitles("two"), ["From an earlier run"])
-    XCTAssertTrue(reopened.segments.map(\.text).contains("From an earlier run"))
-
-    _ = send("clear", ["layer": .string("two")], to: reopened)
-
-    XCTAssertFalse(reopened.segments.map(\.text).contains("From an earlier run"))
-  }
-
-  /// Catches a layer counted twice, and a layout rewritten for every pin. A name first holding pins
-  /// raises the count and tells the host once. A rerun, an add, or a reopen and rerun does not.
-  func testTheCountRisesOncePerLayerPerLaunch() throws {
-    let (applet, host, _) = pane()
-
-    func changes(_ body: () -> Void) -> Int {
-      let before = host.changes
-
-      body()
-
-      return host.changes - before
-    }
-
-    XCTAssertEqual(changes { _ = self.add("a", layer: "one", to: applet) }, 1)
-    XCTAssertEqual(changes { _ = self.add("b", layer: "one", to: applet) }, 0)
-    XCTAssertEqual(
-      changes {
-        _ = self.send(
-          "set-layer", ["layer": .string("one"), "pins": .array([self.pin("z")])], to: applet)
-      }, 0)
-    XCTAssertEqual(changes { _ = self.send("clear", ["layer": .string("one")], to: applet) }, 0)
-    XCTAssertEqual(changes { _ = self.add("a", layer: "one", to: applet) }, 0)
-    XCTAssertEqual(
-      changes {
-        _ = self.send("set-layer", ["layer": .string("empty"), "pins": .array([])], to: applet)
-      }, 0)
-    XCTAssertEqual(applet.record.commandLayerCount, 1)
-
-    let reopened = try MapViewerApplet(restoring: applet.describe())
-    let reopenedHost = RecordingHost()
-
-    reopened.host = reopenedHost
-    reopened.start(origin: .user)
-
-    let saved = reopened.describe().payload
-
-    _ = send("set-layer", ["layer": .string("one"), "pins": .array([pin("q")])], to: reopened)
-
-    XCTAssertEqual(reopened.describe().payload, saved, "a rerun changed the saved description")
-    XCTAssertEqual(reopened.record.commandLayerCount, 1)
-
-    let before = reopenedHost.changes
-
-    _ = add("a", layer: "two", to: reopened)
-
-    XCTAssertEqual(reopened.record.commandLayerCount, 2)
-    XCTAssertNotEqual(reopened.describe().payload, saved)
-    XCTAssertEqual(reopenedHost.changes, before + 1)
-  }
-
-  /// Catches a relaunch that says nothing, one that says it twice, a notice that takes a turn on
-  /// the bar, and one that claims pins were lost. A rebuild from the layout alone posts one info
-  /// notice to the history, resets the count with one rewrite, and shows nothing on the map.
-  func testARelaunchSaysHowManyLayersWereNotRestoredOnceAndResetsTheCount() throws {
-    let (applet, _, _) = pane()
-
-    _ = add("a", layer: "one", to: applet)
-    _ = add("a", layer: "two", to: applet)
-    _ = send("clear", ["layer": .string("two")], to: applet)
+    _ = addPin("trucks/1", to: applet)
 
     let described = applet.describe()
-    let layoutOnly = AppletDescription(
-      type: described.type, version: described.version, payload: described.payload)
-    let relaunched = try MapViewerApplet(restoring: layoutOnly)
-    let host = RecordingHost()
+    guard case .object(var fields)? = described.undoState?.value(as: JSONValue.self) else {
+      return XCTFail("no undo part")
+    }
 
-    relaunched.host = host
-    relaunched.start(origin: .restore)
+    fields["commandLayers"] = .object([
+      "version": .number(1), "counted": .array([]), "layers": .array([]),
+    ])
 
-    let text =
-      "2 program layers held pins last session. Restore does not run programs, so they are not shown."
+    let old = AppletDescription(
+      type: described.type, version: described.version, payload: described.payload,
+      undoState: AppletUndoState(JSONValue.object(fields)))
+    let reopened = try MapViewerApplet(restoring: old)
 
-    XCTAssertEqual(host.records.map(\.text), [text])
-    XCTAssertEqual(host.records.map(\.level), [.info])
-    XCTAssertTrue(host.posts.isEmpty)
-    XCTAssertTrue(host.attentions.isEmpty)
-    XCTAssertEqual(host.changes, 1)
-    XCTAssertEqual(relaunched.record.commandLayerCount, 0)
-    XCTAssertTrue(relaunched.commandLayers.isEmpty)
-    XCTAssertEqual(relaunched.content.explanationLines, [])
-
-    relaunched.start(origin: .restore)
-
-    XCTAssertEqual(host.records.count, 1)
-
-    let again = try MapViewerApplet(restoring: relaunched.describe())
-    let quiet = RecordingHost()
-
-    again.host = quiet
-    again.start(origin: .restore)
-
-    XCTAssertTrue(quiet.sent.isEmpty)
-  }
-
-  /// Catches a one-layer notice that reads as a plural, and a fresh pane that says anything.
-  func testTheRelaunchNoticeNamesOneLayerInTheSingularAndAFreshPaneIsQuiet() throws {
-    let (applet, _, _) = pane()
-
-    _ = add("a", to: applet)
-
-    let described = applet.describe()
-    let relaunched = try MapViewerApplet(
-      restoring: AppletDescription(
-        type: described.type, version: described.version, payload: described.payload))
-    let host = RecordingHost()
-
-    relaunched.host = host
-    relaunched.start(origin: .restore)
-
-    XCTAssertEqual(
-      host.records.map(\.text),
-      ["1 program layer held pins last session. Restore does not run programs, so it is not shown."]
-    )
-
-    let fresh = MapViewerApplet(startDirectory: nil)
-    let quiet = RecordingHost()
-
-    fresh.host = quiet
-    fresh.start(origin: .user)
-
-    XCTAssertTrue(quiet.sent.isEmpty)
+    XCTAssertTrue(reopened.isDirty)
+    XCTAssertEqual(reopened.document, applet.document)
   }
 
   // MARK: Versions
@@ -568,13 +287,13 @@ final class MapRemoteTests: XCTestCase {
     ] {
       var fields: [String: JSONValue] = [:]
 
-      if case .object(let pinFields) = pin("a") { fields = pinFields }
+      fields = ["id": .string("a/1")]
 
-      XCTAssertEqual(send("add", fields, to: applet, version: version).code, .unsupportedVersion)
+      XCTAssertEqual(
+        send("add-pin", fields, to: applet, version: version).code, .unsupportedVersion)
     }
 
-    XCTAssertTrue(applet.commandLayers.isEmpty)
-    XCTAssertEqual(applet.record.commandLayerCount, 0)
+    XCTAssertNil(applet.document)
   }
 
   // MARK: The published schema
@@ -588,28 +307,34 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(schema.appletType, "map-viewer")
     XCTAssertEqual(schema.version, AppletSchemaVersion(0, 0))
     XCTAssertEqual(
-      schema.commands.map(\.name), ["add", "remove", "clear", "set-layer", "set-region"])
+      schema.commands.map(\.name),
+      ["add-pin", "remove-pin", "clear-pins", "set-pins", "pins", "read-pins", "set-region"])
+    XCTAssertEqual(schema.retired.map(\.name), ["add", "remove", "clear", "set-layer"])
+    XCTAssertEqual(
+      Set(schema.commands.filter(\.onePerTurn).map(\.name)),
+      ["add-pin", "remove-pin", "clear-pins", "set-pins"])
     XCTAssertEqual(schema.events.map(\.name), ["map-clicked", "pin-selected"])
 
     for message in schema.commands + schema.events {
       XCTAssertFalse(message.summary.isEmpty, message.name)
-      XCTAssertNotEqual(message.example, .object([:]), message.name)
+      XCTAssertTrue(message.example != .object([:]) || message.name == "pins", message.name)
       XCTAssertNoThrow(
         try AppletValueSchema.object(message.arguments).validate(message.example, at: message.name))
     }
 
     let (applet, _, recorder) = pane()
 
-    for command in schema.commands {
+    // `pins` refuses a call with no grant, and `read-pins` needs the handle a `pins` call made.
+    // MapPinListingTests runs both through a grant.
+    for command in schema.commands where !["pins", "read-pins"].contains(command.name) {
       guard case .object(let arguments) = command.example else { return XCTFail("not an object") }
 
       XCTAssertNil(send(command.name, arguments, to: applet).code, command.name)
     }
 
-    _ = add("a", layer: "x", to: applet)
-
-    let annotation = try XCTUnwrap(
-      applet.content.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first)
+    let annotation = MapPinAnnotation(
+      pin: GeoPin(id: "0:0", coordinate: GeoCoordinate(latitude: 1, longitude: 1), label: "A"),
+      layer: .file, layerAccent: .blue)
     let view = MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse)
 
     applet.content.mapView(applet.content.mapView, didSelect: view)
@@ -686,39 +411,35 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(recorder.events.count, 1, "a click off the empty map was reported")
   }
 
-  /// Catches a command pin that is not named by layer and ID, a file pin that tells the driver
-  /// anything from the file, and a cluster that reports a pin. Selecting a cluster zooms to its
-  /// members.
-  func testSelectionNamesACommandPinMarksAFilePinAndExpandsAClusterSilently() throws {
+  /// Catches a pin that tells the driver its label or any other value from the file, and a cluster
+  /// that reports a pin. A pin carries its source and its address, and never its label. Selecting a
+  /// cluster zooms to its members.
+  func testSelectionMarksAPinAndExpandsAClusterSilently() throws {
     let (applet, _, recorder) = pane()
     let view = applet.content
+    let secret = GeoPin(
+      id: "3:0", coordinate: GeoCoordinate(latitude: 12.5, longitude: 99.5), label: "Secret home")
+    let other = GeoPin(
+      id: "4:0", coordinate: GeoCoordinate(latitude: 12.6, longitude: 99.6), label: "Other")
+    let annotations = [secret, other].map {
+      MapPinAnnotation(pin: $0, layer: .file, layerAccent: .blue)
+    }
 
-    _ = add("truck-7", layer: "trucks", to: applet)
-    _ = add("truck-8", layer: "trucks", to: applet)
-
-    let annotations = view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }
-    let first = try XCTUnwrap(annotations.first { $0.pin.id == "truck-7" })
-
+    view.mapView.addAnnotations(annotations)
     view.mapView(
       view.mapView,
-      didSelect: MapMarkerView(annotation: first, reuseIdentifier: MapMarkerView.pinReuse))
+      didSelect: MapMarkerView(annotation: annotations[0], reuseIdentifier: MapMarkerView.pinReuse))
 
     XCTAssertEqual(
       recorder.events.last?.data,
       .object([
-        "source": .string("command"), "layer": .string("trucks"), "id": .string("truck-7"),
-      ]))
-
-    let secret = GeoPin(
-      id: "3:0", coordinate: GeoCoordinate(latitude: 12.5, longitude: 99.5), label: "Secret home")
-    let filePin = MapPinAnnotation(pin: secret, layer: .file, layerAccent: .blue)
-
-    view.mapView(
-      view.mapView,
-      didSelect: MapMarkerView(annotation: filePin, reuseIdentifier: MapMarkerView.pinReuse))
-
-    XCTAssertEqual(recorder.events.last?.data, .object(["source": .string("file")]))
-    XCTAssertEqual(recorder.events.count, 2)
+        "source": .string("file"),
+        "at": .object([
+          "position": .string("3:0"),
+          "coordinate": .object(["latitude": .number(12.5), "longitude": .number(99.5)]),
+        ]),
+      ]), "a map with no file shows nothing of a user's file, so the address is allowed")
+    XCTAssertEqual(recorder.events.count, 1)
 
     let before = view.mapView.region.span.latitudeDelta
     let cluster = MKClusterAnnotation(memberAnnotations: annotations)
@@ -727,17 +448,92 @@ final class MapRemoteTests: XCTestCase {
       view.mapView,
       didSelect: MapMarkerView(annotation: cluster, reuseIdentifier: MapMarkerView.clusterReuse))
 
-    XCTAssertEqual(recorder.events.count, 2, "a cluster reported a pin")
+    XCTAssertEqual(recorder.events.count, 1, "a cluster reported a pin")
     XCTAssertLessThan(view.mapView.region.span.latitudeDelta, before)
   }
 
-  /// Catches a selection restored after a replaced layer that reports itself as the user's, and
-  /// events queued for a driver that is not attached.
-  func testARedrawnSelectionIsNotReportedAndNoDriverMeansNoEvents() throws {
+  /// Catches an address sent to a receiver that may not read the file, one fixed when the driver
+  /// attached instead of at each event, a unique ID that goes out as a position, and a MultiPoint
+  /// member that goes out as an ID. The access is asked at each select. A pin a stored ID alone
+  /// names carries the ID, and any other carries its position and the coordinate shown there.
+  func testPinSelectedCarriesTheAddressOnlyWhileTheReceiverMayReadTheFile() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "places.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Truck", 10, 20, extra: #""uniterm:id":"trucks/7""#),
+        GeoFixtures.multiPoint,
+        GeoFixtures.point("Plain", 30, 40),
+      ]))
+    let (applet, _, recorder) = pane()
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+
+    func select(_ id: String, _ latitude: Double, _ longitude: Double) {
+      let annotation = MapPinAnnotation(
+        pin: GeoPin(
+          id: id, coordinate: GeoCoordinate(latitude: latitude, longitude: longitude), label: "L"),
+        layer: .file, layerAccent: .blue)
+
+      applet.content.mapView(
+        applet.content.mapView,
+        didSelect: MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse))
+    }
+
+    let marker: JSONValue = .object(["source": .string("file")])
+
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(recorder.events.last?.data, marker, "no access, no address")
+
+    recorder.readAccess = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(
+      recorder.events.last?.data, .object(["source": .string("file"), "id": .string("trucks/7")]))
+
+    select("1:1", 21, 11)
+
+    XCTAssertEqual(
+      recorder.events.last?.data,
+      .object([
+        "source": .string("file"),
+        "at": .object([
+          "position": .string("1:1"),
+          "coordinate": .object(["latitude": .number(21), "longitude": .number(11)]),
+        ]),
+      ]))
+
+    select("2:0", 40, 30)
+
+    guard case .object(let plain)? = recorder.events.last?.data else { return XCTFail("no event") }
+
+    XCTAssertNil(plain["id"])
+    XCTAssertNotNil(plain["at"])
+
+    recorder.readAccess = .none
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(recorder.events.last?.data, marker, "the access is asked at each event")
+
+    for event in recorder.events {
+      let declared = try XCTUnwrap(MapViewerApplet.remoteSchema.event(named: event.name))
+
+      guard case .object(let fields) = event.data else { return XCTFail("not an object") }
+
+      XCTAssertNoThrow(try declared.arguments.validate(fields, at: event.name), "\(event)")
+    }
+  }
+
+  /// Catches a selection restored after an edit redraws the pins that reports itself as the user's,
+  /// and events queued for a driver that is not attached.
+  func testARedrawnSelectionIsNotReportedAndNoDriverMeansNoEvents() async throws {
     let (applet, _, recorder) = pane()
     let view = applet.content
 
-    _ = add("a", layer: "x", to: applet)
+    _ = addPin("a/1", to: applet)
+    await applet.editing?.value
 
     let annotation = try XCTUnwrap(
       view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first)
@@ -745,9 +541,11 @@ final class MapRemoteTests: XCTestCase {
     view.mapView.selectAnnotation(annotation, animated: false)
     recorder.reset()
 
-    _ = send("set-layer", ["layer": .string("x"), "pins": .array([pin("a")])], to: applet)
+    _ = addPin("a/2", 11, 21, to: applet)
+    await applet.editing?.value
 
-    let again = try XCTUnwrap(view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first)
+    let again = try XCTUnwrap(
+      view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first { $0.pin.id == "0:0" })
 
     XCTAssertTrue(view.mapView.selectedAnnotations.contains { $0 === again })
     XCTAssertTrue(recorder.events.isEmpty, "\(recorder.events)")
@@ -806,11 +604,9 @@ final class MapRemoteTests: XCTestCase {
   func testADeselectClearsARestoredSelectionMarkSoTheNextSelectIsReported() throws {
     let (applet, _, recorder) = pane()
     let view = applet.content
-
-    _ = add("a", layer: "x", to: applet)
-
-    let annotation = try XCTUnwrap(
-      view.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first)
+    let annotation = MapPinAnnotation(
+      pin: GeoPin(id: "0:0", coordinate: GeoCoordinate(latitude: 1, longitude: 1), label: "A"),
+      layer: .file, layerAccent: .blue)
     let marker = MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse)
 
     view.markSelectionRestored(annotation)
@@ -827,17 +623,5 @@ final class MapRemoteTests: XCTestCase {
     applet.close()
 
     XCTAssertTrue(applet.events.isClosed)
-  }
-}
-
-extension JSONValue {
-  fileprivate var objectFields: [String: JSONValue] {
-    if case .object(let fields) = self { return fields }
-
-    return [:]
-  }
-
-  fileprivate func objectField(_ name: String) -> JSONValue {
-    objectFields[name] ?? .null
   }
 }

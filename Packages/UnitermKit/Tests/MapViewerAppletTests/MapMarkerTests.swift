@@ -189,21 +189,17 @@ final class MapMarkerTests: XCTestCase {
 
   // MARK: Clusters and labels
 
-  /// Catches pins of two layers that can share a cluster, and a pin whose label never shows. The
-  /// clustering identifier is the layer name, so MapKit never merges two layers. The title is the
+  /// Catches a pin whose label never shows, and one with no clustering identifier. The title is the
   /// label MapKit shows in the callout on selection.
-  func testPinsClusterByLayerAndShowTheirLabel() throws {
+  func testPinsClusterTogetherAndShowTheirLabel() throws {
     let content = MapViewerView()
     let pin = GeoPin(id: "p", coordinate: GeoCoordinate(latitude: 1, longitude: 1), label: "Cafe")
 
     let first = MapPinAnnotation(pin: pin, layer: .file, layerAccent: .blue)
-    let second = MapPinAnnotation(pin: pin, layer: .command("file"), layerAccent: .peach)
 
     let firstView = try marker(first, in: content)
-    let secondView = try marker(second, in: content)
 
     XCTAssertEqual(firstView.clusteringIdentifier, "file")
-    XCTAssertEqual(secondView.clusteringIdentifier, "command:file")
     XCTAssertTrue(firstView.canShowCallout)
     XCTAssertEqual(first.title, "Cafe")
   }

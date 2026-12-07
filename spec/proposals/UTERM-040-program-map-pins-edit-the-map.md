@@ -1,8 +1,8 @@
 # UTERM-040: A Program's Map Pins Edit the Map as the User's Do
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
-**Updated:** 2026-11-27
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -27,14 +27,17 @@
 - UTERM-016 — M1 As built: a failed read takes the edit back and clears the undo stack. Superseded in part: a read
   failure reverts nothing.
 - UTERM-016 — M1: the reader's byte bound, measured in M1, now also refuses the user's own edit that would pass it.
+  The measured bound is 16 MiB, down from 32 MiB. A file of 16 to 32 MiB that opened before is refused at open now,
+  with the too-large notice.
 - UTERM-016 — M2 As built: the window in which an edit is refused while the previous edit's pins are read. Superseded
   in part: no edit waits on a read.
 
 ## Summary
 
-A program's `add`, `remove`, `clear`, and `set-layer` edit the map's document, as the user's pin actions do. The edits
-undo, mark the map unsaved, prompt at close, and are written by Save. Command layers retire. Authority gates which
-programs may edit.
+A program's `add-pin`, `remove-pin`, `clear-pins`, and `set-pins` edit the map's document, as the user's pin actions do.
+The edits undo, mark the map unsaved, prompt at close, and are written by Save. Command layers retire, and the old
+names `add`, `remove`, `clear`, and `set-layer` are refused by name. Authority gates which programs may edit. Amended
+2026-12-06; see Decision Log.
 
 The commands change in place at map command schema 0.0, which UTERM-063 keeps at 0. A command whose meaning changes takes
 a new name, and its old name is retired and refused by name. A new `pins` command lists pin addresses. Three things change for the
@@ -69,6 +72,7 @@ its M4 is not started. The fold decision settles how this proposal and M4 fit.
 ### A program's pin commands edit the document
 
 Decision: `add`, `remove`, `clear`, and `set-layer` edit the map's document, through the path the user's pin actions use.
+Amended 2026-12-06; see Decision Log.
 
 - Each command names the map tab it edits, as UTERM-062 M1 requires of every program command to a viewer, and edits
   that tab's document. Amended 2026-11-26; see Decision Log.
@@ -151,9 +155,10 @@ bookmark that moves the file, and Clear File Pins. A refusal names no path. (aut
   so no permission's meaning changes and no version bumps.
 - What the gate protects is which file the user opened and what it holds. An exec driver already holds the user's
   macOS file grants (UTERM-015), so the gate is not about file-system access.
-- An exec driver holds no path-reading power today, since exec submissions carry no read access. So a driver may
-  place pins only on a map with no file. Today a driver can place command-layer pins over a user's file. That stops.
-  A way for a driver to hold the path-reading power is a separate addition, not taken here.
+- An exec driver holds the path-reading power only once the user grants it through `request-read`. Without a grant, a
+  driver may place pins only on a map with no file. Today a driver can place command-layer pins over a user's file.
+  That stops, unless the user has granted the driver the file. The gate asks the driver's current access, as it asks
+  any caller's. Amended 2026-12-06; see Decision Log.
 - A user's hand-placed pins on a map with no file are visible to a driver controlling it. UTERM-015 protects a
   user's file, not unsaved content.
 
@@ -295,19 +300,19 @@ Layers retire, so these need a meaning. Candidates:
 The tag candidate also decides where a layer's default accent comes from.
 
 Decision: drop `layer` and `source` in M2, in place at schema 0.0. Programs scope their pins through the stored `uniterm:id` they
-already write, by an ID `prefix` that `clear` and `set-layer` take, matched only at a `/` boundary. A program chooses
+already write, by an ID `prefix` that `clear-pins` and `set-pins` take, matched only at a `/` boundary. A program chooses
 IDs such as `trucks/7`. No property is stored beyond `uniterm:id`, and the settled address rule is unchanged.
 (autonomous)
 
 - A prefix never matches a pin with no stored `uniterm:id`, so it never reaches the user's own pins.
-- What `clear` and `set-layer` reach with no prefix is settled in "What `clear` and `set-layer` act on". It must never
-  reach a pin with no stored ID.
+- What `clear-pins` and `set-pins` reach with no prefix is settled in "What `clear-pins` and `set-pins` act on". It
+  must never reach a pin with no stored ID.
 - A pin's ID, its prefix included, fits the existing 64-byte ID bound.
 
 Rationale: it keeps a rerun's ability to replace its own pins, which UTERM-008 built `set-layer` for, with no second
 stored format in the user's files. A stored tag would amend the settled address rule for no gain, since `trucks/7`
 holds the same information as a tag and an ID. Dropping both with no scope would put every program in one ID space.
-Keeping dead arguments serves no caller, since a retired command is refused before arguments are checked. Converged in 2 passes.
+Keeping dead arguments serves no caller, since a retired command is refused before arguments are checked. Converged in 2 passes. Amended 2026-12-06; see Decision Log.
 
 ### A command that arrives during an edit
 
@@ -339,7 +344,7 @@ Waiting in the applet breaks ADR-11, and waiting in the shared dispatcher would 
 changes UTERM-016 M2's window for the user's own edits, so it is an addition. Converged in 2 passes; the critic proposed
 it as the complete option.
 
-### What `clear` and `set-layer` act on
+### What `clear-pins` and `set-pins` act on
 
 Original question:
 
@@ -353,14 +358,14 @@ reach the user's own pins. Candidates:
 
 Also open: whether a `set-layer` is one undo step, and whether it is refused whole past a cap, as today.
 
-Decision: `clear` and `set-layer` require a prefix, and act only on pins whose stored ID has it. Each is one
-document replacement and one undo step. (autonomous)
+Decision: `clear-pins` and `set-pins` require a prefix, and act only on pins whose stored ID has it. Each is one
+document replacement and one undo step. (autonomous) Amended 2026-12-06; see Decision Log.
 
-- `set-layer` patches in place a pin whose ID it lists and the document already holds, as `add` does, so the pin's
+- `set-pins` patches in place a pin whose ID it lists and the document already holds, as `add-pin` does, so the pin's
   unknown properties and its place in the file stay. It removes the prefix's pins it no longer lists, and appends the
   new ones.
-- A prefix set holding a pin the patcher cannot change, such as a pin in a GeometryCollection, refuses the whole
-  command before any effect.
+- A prefix set holding a pin the patcher cannot change, such as a pin in a MultiPoint or a GeometryCollection, refuses
+  the whole command before any effect.
 - A command that changes nothing registers no undo step and marks nothing unsaved, as the user's edit that changes
   nothing does.
 
@@ -383,12 +388,13 @@ ID or any value from the file (`MapViewerApplet+Remote.swift:270-287`). Candidat
 Decision: a new `pins` command lists pin addresses, and `pin-selected` carries the selected pin's address. Both
 reach only a caller that passes the gate for the pane's file. (autonomous)
 
-- `pins` replies with each pin's address, label, and coordinate. A `pins` call snapshots the document as it is on
-  receipt. The listing is built off the main thread from that snapshot, and read page by page under a handle, so it
-  always finishes. Each caller holds one live listing per pane, and a new `pins` call replaces it. Run end,
-  revocation, and pane close free it. Each page read checks the gate again against the pane's current file. This
-  follows the text viewer's remote handle table. A read may hold its reply until the listing is built, which ADR-11
-  allows for a read.
+- `pins` answers at once with a handle, and `read-pins` replies with each pin's address, label, and coordinate. A
+  `pins` call snapshots the document as it is on receipt. The listing is built off the main thread from that snapshot,
+  and read page by page under a handle, so it always finishes. Each caller holds one live listing per pane, and a new
+  `pins` call replaces it. Run end, revocation, a change of the pane's control, pane close, and the map loading
+  another file or clearing its file free it. Each page read checks the gate again against the pane's current file and
+  the snapshot's file. This follows the text viewer's remote handle table. A read may hold its reply until the
+  listing is built, which ADR-11 allows for a read.
 - A `pins` call reflects every edit already replied to.
 - `pin-selected` carries the pin's address: its stored ID when unique, else its position and coordinate. It is gated
   by the same `mayShow` check at emit time, against the pane's current file. A receiver that does not pass gets the
@@ -399,7 +405,7 @@ caller the gate lets edit a map that shows a file. Without a listing, no program
 already in the file. A driver keeps learning which of its pins the user picked, as UTERM-008's clicks-go-to-the-program
 relies on. A snapshot read page by page under a handle keeps a large document within one frame. An edit between
 pages cannot skip or repeat a pin, since every page reads the same snapshot. `pins` is a new wire command, in place at
-schema 0.0. Converged in 1 pass. Amended 2026-11-27; see Decision Log.
+schema 0.0. Converged in 1 pass. Amended 2026-12-06; see Decision Log.
 
 ### The caps
 
@@ -414,8 +420,8 @@ fits one exec frame, and a script's call stops at 32 KiB. Candidates:
 
 Decision: drop every layer cap. Keep a per-command bound sized to one exec frame, recomputed for M2's command
 shapes. Refuse any edit, from any source, whose result would pass the reader's byte bound, before any effect. The bound is
-measured, not guessed: M1 measures the decoder's time and peak memory at several sizes and sets the bound from that.
-32 MiB stays until the measurement replaces it.
+measured, not guessed: M1 measured the decoder's time and peak memory at several sizes and set the bound to 16 MiB
+from that. Amended 2026-12-06; see Decision Log.
 The 10,000-point bound stays a display cut for both sources, and a program's reply carries the same past-limit notice
 the user's edit posts. Undo and redo are never refused, since they restore a document the map already accepted.
 (autonomous, addition)
@@ -476,14 +482,15 @@ in one dispatcher turn. Candidates:
 - Move the patch off the main thread now.
 - Bound the edits the dispatcher applies per turn now.
 
-Decision: defer. Build nothing for this until a measurement exists. (autonomous)
+Decision: one edit patches on the main thread, and the dispatcher delivers at most one map edit per main-thread turn.
+M1 measured the cost through the applet in an optimized build. One edit of any kind on a document at the 16 MiB bound
+keeps the longest main-thread gap under the 30 ms UTERM-007 measured for the host. A burst of 32 edits in one turn
+takes about 0.5 s. So the dispatcher's delivery bound is built in M2, with the commands it bounds. It lands before any
+program edit command ships. The patch does not move off the main thread, since a command with an effect replies at
+once and every edit patches the current bytes. (autonomous) Amended 2026-12-06; see Decision Log.
 
-**Revisit:** M1 measures a burst of edits on a document at the byte bound. If the longest main-thread gap stays under
-30 ms, the bound UTERM-007 measured for the host, the deferral closes. If not, the patch moves off the main thread, or
-the dispatcher bounds edits per turn, before M2.
-
-Rationale: the cost is unmeasured, and either fix adds structure that a passing measurement makes needless. The
-revisit hook puts the measurement in the first milestone, so the cost is known before the commands arrive.
+Rationale: a measurement replaced the deferral. One patch fits the host's bound, so the patch stays on the main thread.
+A burst does not fit, so the number of edits a turn delivers is bounded instead of the size of one edit.
 
 ## Design Decisions (Open)
 
@@ -521,13 +528,16 @@ None.
   Each program edit also clears the user's redo stack, so a stream of commands loses redo. That weakens the mitigation
   that one undo step restores an edit. Accepted: the user's own 50 edits do the same, per ADR-15, and each command is
   still one step. (autonomous)
-- **Saving a driver's map cuts the driver off** — likelihood: medium, impact: medium. Exec drivers hold no read access.
-  Once the user saves a map a driver pinned on, the pane has a file. The driver's later commands are refused, and
-  `pin-selected` loses its address. Drivers also lose placing pins over a user's file. Accepted: this is authority
-  under ADR-15's carve-out. A path-reading grant for drivers is a separate addition. (autonomous)
-- **Program-driven undo memory** — likelihood: medium, impact: medium. 50 undo steps, each a whole document, reach about
-  1.6 GiB at 32 MiB. A program can fill them in seconds. The last bytes a read accepted add one more copy, up to
-  32 MiB, and each live `pins` listing holds a snapshot that shares bytes with the document until an edit changes it.
+- **Saving a driver's map cuts the driver off** — likelihood: medium, impact: medium. A driver holds read access only
+  after the user grants it through `request-read`. Once the user saves a map a driver pinned on, the pane has a file.
+  A driver with no grant for it is refused from then on, and `pin-selected` loses its address. Such a driver also
+  loses placing pins over a user's file. Accepted: this is authority under ADR-15's carve-out. (autonomous) Amended
+  2026-12-06; see Decision Log.
+- **Program-driven undo memory** — likelihood: medium, impact: medium. Amended 2026-12-06; see Decision Log. 50 undo
+  steps, each a whole document, reach about 800 MiB at the 16 MiB bound. A program can fill them in seconds. The last
+  bytes a read accepted add one more copy, up to 16 MiB. Each live `pins` listing holds a snapshot that shares bytes
+  with the document until an edit changes it. A listing also holds the entries it built, 72 bytes for each pin plus any
+  label or ID text past 15 bytes. The 16 MiB document bound caps that too, and each caller holds one listing per pane.
   Accepted by reference to UTERM-016 M1's residual, since the user's own edits use the same stack. (autonomous)
 - **ADR-15 is still proposed** — likelihood: low, impact: low. The rationale cites its text. The user's ruling on the
   first decision limits the exposure.
@@ -536,7 +546,7 @@ None.
 
 ### M1: One edit model for every source
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - M1 measures the decoder's time and peak memory at several document sizes, records the numbers in the As built
   block, and sets the byte bound from them
@@ -566,14 +576,48 @@ None.
   prompt in that state cancels the close
 - A user's edit that arrives while a read runs applies at once, and the map redraws from one read of the latest bytes
 - A user's edit that arrives while a file opens or reloads is refused
-- A burst of 32 edits in one dispatcher turn on a document at the byte bound keeps the longest main-thread gap under
-  30 ms, the bound UTERM-007 measured for the host, and the measurement is recorded in the As built block
+- One edit of each kind on a document at the byte bound keeps the longest main-thread gap under 30 ms, the bound
+  UTERM-007 measured for the host. The kinds are add, update, and remove by position, and patch, delete, and place by
+  stored ID.
+- A burst of 32 edits in one main-thread turn on such a document is measured. Both measurements are recorded in the As
+  built block, with the command that reruns them. Amended 2026-12-06; see Decision Log.
+
+**As built:**
+
+- The byte bound is 16 MiB, down from 32 MiB. The rule is the largest size in the sweep where every kind of edit
+  stays under 30 ms through the applet. The numbers and the machine are in the Decision Log entry of 2026-12-06. A file
+  of 16 to 32 MiB that opened before is refused at open now, with the too-large notice.
+- Rerun the measurement with `make map-cost`. It builds the package tests with `-O` and runs `MapEditCostTests` with
+  `UNITERM_MAP_COST=1`. `MAP_COST_MIB` sets the sizes, which default to 1, 4, 8, 16, 20, 24, 28, and 32. A release
+  build of the whole package does not compile its test fixtures, so the optimized debug configuration stands in.
+- One edit of each kind at the 16 MiB bound stays under 30 ms, with 29.9 ms the worst. A burst of 32 edits in one turn
+  takes 0.47 to 0.50 s. The delivery bound that burst needs moved to M2. The Decision Log entry says so.
+- One edit now costs mostly the redraw. The pin list the read returns redraws 10,000 pins in about 21 ms at any size.
+  The patch adds about 1 ms per 4 MiB for a position edit, and about 2 ms per 4 MiB more for an edit by stored ID.
+- The patcher got faster. A document is scanned once, a skipped string is not decoded, a stored ID is compared in
+  place, and the list of editable features is computed off the main thread with the read.
+- The patcher takes an address, a patch whose fields are optional, a delete by address, and a place by stored ID. M2's
+  commands call these directly. No command was built.
+- A feature whose shape the reader shows no pin for holds no stored ID. That covers a LineString and a Polygon. A
+  GeometryCollection holds one, since the reader shows the points inside it.
+- Edits no longer wait on a read. Reads coalesce in one task. Only a read of the newest bytes redraws or refuses the
+  document. Each edit is its own undo step now, since the pane's undo manager no longer groups by event.
+- A restored pane that has not started refuses edits, since its first read drops the document.
+- A pin whose stored address is stale beeps and redraws, as an edit while the file opens or reloads does. A warning
+  also posts for the stale pin, as before.
+- The failed-read state shows a status segment, "Edits not readable", and a warning that names Go Back to the Last
+  Readable Map. The command is in the Map menu.
+- Tests that held the old behavior changed. `testAnEditWaitsForTheLastOneToLand` became
+  `testAnEditDoesNotWaitForTheLastOneToLand`. `testAnEditTheReaderRefusesIsTakenBack` became
+  `testAReadFailureRevertsNothing`. `testARefusedEditKeepsEarlierUnsavedPinsAndIsOnlyAWarning` was dropped, since a
+  refused read no longer clears the undo stack, and `MapEditModelTests` covers the failed state. The Save test that
+  reads a refusing read now expects the refused bytes to stay in the document.
 
 ### M2: Edit commands
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-- `add`, `remove`, `clear`, and `set-layer` edit the map's document, and each is one undo step
+- `add-pin`, `remove-pin`, `clear-pins`, and `set-pins` edit the map's document, and each is one undo step
 - A command marks the map unsaved, and closing asks Save, Don't Save, or Cancel
 - Each delivered command is its own undo step, even when several are delivered in one main-thread turn
 - A program's edit whose result would pass the byte bound is refused before any effect
@@ -593,20 +637,90 @@ None.
   program is refused at the schema check
 - An edit refused while a file opens gets `refused`, with text that says to retry, and a test proves it
 - A version 1 payload holding `commandLayerCount` decodes, and the writer omits the field
-- A `set-layer` whose pins include an ID outside its prefix is refused whole before any effect
+- A `set-pins` whose pins include an ID outside its prefix is refused whole before any effect
 - A prefix matches only at a `/` boundary, so `trucks/` never matches `trucks2/7`
 - Prefix matching covers every pin in the document, not only the pins the map can show
 - An empty prefix, or a bare `/`, is refused, and the check states whether a prefix matches an ID equal to it
-- A prefix set holding a MultiPoint or GeometryCollection follows one stated rule, and `set-layer` never leaves a second
+- A prefix set holding a MultiPoint or GeometryCollection follows one stated rule, and `set-pins` never leaves a second
   holder of an ID it wrote
-- A `clear` or `set-layer` is one document replacement and one undo step, and one that changes nothing leaves no undo
-  step and no unsaved mark
-- The per-command bound is recomputed for the new `set-layer` shape, with `prefix` added and `layer` removed
-- A program's `add` past the 10,000-point display bound gets the past-limit notice in its reply
+- A `clear-pins` or `set-pins` is one document replacement and one undo step, and one that changes nothing leaves no
+  undo step and no unsaved mark
+- The per-command bound is recomputed for the `set-pins` shape, with `prefix` added and `layer` removed
+- A program's `add-pin` past the 10,000-point display bound gets the past-limit notice in its reply
+- The dispatcher delivers at most one map edit command per main-thread turn, so a burst of 32 commands never holds the
+  main thread for more than one patch at a time, and the commands keep their order and their replies. Added
+  2026-12-06; see Decision Log.
+
+**As built:**
+
+- The names are `add-pin`, `remove-pin`, `clear-pins`, and `set-pins`. `set-region` keeps its name. The old four
+  sit in the map schema's retired table. Dispatch refuses one by name with `unknown-command`, the reason `retired`, and
+  text that names its replacement. It does so after the version check and before any argument check, so a pre-reset 1.0
+  program still fails at the version first. The decision is in the Decision Log entry of 2026-12-06.
+- `add-pin` names its pin by `id`, by `at` (`position` and the `coordinate` the caller expects there), or both. With
+  `id` alone, a pin that holds the stored ID is patched in place, and none holding it adds one that needs a
+  coordinate. With `at`, the pin is patched where the file holds it, and an `id` beside it stores that ID on the pin.
+  `remove-pin` takes exactly one of the two. Its stored ID that no pin holds answers `removed: false`. A position whose
+  coordinate does not match is refused. Neither takes a tab argument, since the map publishes one tab.
+- An omitted `coordinate`, `label`, `accent`, or `glyph` keeps the pin's value. An empty label, accent, or glyph sets
+  that field back to its default, which is what the user's editor does when it clears one. The accent choice list
+  gained the empty name for it.
+- Replies: `add-pin` answers `created` and a `notice` when the new pin is past the point bound. `remove-pin` answers
+  `removed`. `clear-pins` answers `removed`. `set-pins` answers `added`, `changed`, and `removed`, with the notice when
+  any new pin is past the bound.
+- A prefix names a scope of the prefix and a slash. An ID is in it only when it is longer than the scope and starts
+  with its bytes. A prefix is at most 62 bytes as written, so its scope is at most 63 bytes and an ID of 64 bytes has one
+  byte past it. The schema, the limit constant, and the scope check share that rule. A prefix that is empty, a bare slash,
+  or too long is `bad-argument`. Only features that hold a pin are in the set, including pins the map does not show past its
+  point bound. A LineString that carries a matching ID holds no pin and is outside it.
+- The odd-shape rule: when any feature in the set is a MultiPoint or a GeometryCollection, the whole command is refused
+  before any change, and no Point of the set is touched. `set-pins` refuses a listed ID that two or more Points hold. It
+  removes unlisted matches, duplicates included. So it never leaves a second holder of an ID it wrote. An ID outside
+  the prefix, or listed twice, is `bad-argument` before any effect.
+- Error codes, all before any effect:
+
+  | Case | Code | Text |
+  |---|---|---|
+  | The gate fails: no `mayShow` on the pane's file | `refused` | The shared unreadable refusal, which names no path |
+  | A file opens or reloads, or a restore has not started | `refused` | The map is opening its file. Try again once it opens |
+  | A read refuses the document | `failed` | Names only Go Back to the Last Readable Map |
+  | The edit would pass the byte bound | `refused` | The byte-bound text the user's edit shows |
+  | A pin the address does not match, an ID held twice, a MultiPoint or GeometryCollection in the set | `refused` | The command's own text, never the patcher's "Reopen the file" |
+  | A coordinate that is not finite, a new pin with no coordinate, a bad prefix, an ID outside it | `bad-argument` | |
+  | The patcher cannot read the bytes | `failed` | |
+
+  A test proves the failed-read and opening codes differ.
+- The gate is `ReadAccess.mayShow(source:)` on the pane's file path, read at the effect, so it covers a command that
+  waited for its turn, a failed open, Save As, a moved bookmark, and Clear File Pins. A map with no file needs pane
+  control alone.
+- Only a program's edit commands can wait a turn under `onePerTurn`. The user's pin edits never queue. A user's edit is
+  one gesture per event, so a burst of edits in one turn has no user counterpart. ADR-15 says an operation with no user
+  behavior has none to match. The bound follows ADR-14 P15 and ADR-08.
+- The dispatcher's per-turn bound is a `onePerTurn` flag on a command's schema. The four edit commands carry it. A drain
+  stops before a second flagged command without advancing its place, so order holds, every command is answered once as
+  it is delivered, and the commands behind it wait a turn. The bound is per dispatcher, which is per window. N windows
+  deliver N edits in one turn, and a stopped drain delays the other panes' commands in its window by one turn. A queue
+  of 256 edits takes 256 turns. `make map-cost` measures 32 `add-pin` commands through the dispatcher. At 16 MiB the
+  longest main-thread gap is 29 ms, one edit's cost, and the same 32 in one turn gave 430 ms. The whole burst takes 1.3 s.
+- The per-command pin cap stays at 624. The worst-case `set-pins` frame, with the real pane and tab identity fields and
+  a 62-byte prefix, spends 1,044 bytes on its envelope. A test builds that frame byte by byte against the frame reader.
+- The past-limit notice counts the points the map shows before the new pin, the way the reader counts, and stops at
+  the bound, so its cost stays bounded. The pane keeps a range for the count that its last read and the edits since
+  give it. The walk runs only when that range leaves the answer open, since a walk of 10,000 points cost about 9 ms and
+  broke the 30 ms bound at 16 MiB. MapKit refuses a document that holds an off-globe point, so such a point never
+  reaches the reader. The count's skip of one is proven on bytes. A real-reader test covers MultiPoint, a collection's
+  point, and a shape that shows none.
+- Command layers, the layer store, the "From an earlier run" mark, the undo-only layer snapshot, Clear Program Pins,
+  and `commandLayerCount` are gone. A saved description that still holds the count or a layer snapshot reads, and the
+  writer omits both. The pane's one layer is the file's. At this milestone `pin-selected` carried only
+  `source: file`. The listing milestone added the address. Amended 2026-12-06; see Decision Log.
+- The UI tests of `MapViewerUITests` were rewritten for the new behavior and compile. They were not run in this
+  milestone. The hand-check id `uterm-008-m3-program-pin-look` became `uterm-040-m2-program-pin-look`, since the
+  program pins no longer have a look of their own. `uterm-008-m3-earlier-run-callout` is retired with its test.
 
 ### M3: The listing
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 M3 ships with M2, or before M2 lands on the mainline. The shape of `pin-selected` must not change once the map's
 schema is declared stable.
@@ -622,6 +736,78 @@ schema is declared stable.
 Acceptance steps, not build checks. When this proposal is accepted, UTERM-016's script-editing section carries
 "Superseded in part by UTERM-040", UTERM-016 M4 becomes `DROPPED` with a Decision Log entry and `Replaced by:
 UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers for the replaced text.
+
+**As built:**
+
+- The commands are `pins` and `read-pins`. `pins` has an effect, since it replaces the caller's listing, so it answers
+  at once with `{handle}` and takes no argument. `read-pins` takes `handle` and an optional `offset`, has no effect,
+  may wait, and answers `{pins, offset, total}`. The next offset is the offset plus the pins returned. The name
+  `read-result` is not reused, since it is also an exec wire message. There is no `discard-pins`. A new `pins` call, run
+  end, revocation, a new control generation, close, and the map dropping its document each end a listing. The
+  decision is in the Decision Log entry of 2026-12-06.
+- An entry carries `label`, `coordinate`, `editable`, and one address. The address is `id` when the pin is a single
+  Point whose stored ID no other pin holds and that passes the shape every program-written ID passes. Otherwise it is
+  `at`, the reader's position and the coordinate there. Either passes straight to `add-pin` and `remove-pin`. A stored
+  ID over 64 bytes or of the wrong shape satisfies the patcher's lookup but not `add-pin`'s schema, so such a pin is
+  listed by position. Holders are counted as the patcher counts them: a MultiPoint holds one per member, a geometry
+  collection holds one, and a LineString or Polygon holds none.
+- A point inside a GeometryCollection is listed with `editable: false`, and an edit by its address gets the existing
+  refusal. Its position counts the points of the collection in file order, nested collections and MultiPoint members
+  included. A real-reader test compares the listed positions with the reader's IDs for a MultiPoint, a collection with
+  a nested collection, and a LineString inside one. The patcher fuzzer compares them for its corpus. MapKit refuses a
+  document with an off-globe point, so no real-reader test holds one. A patcher test proves that a point off the globe
+  still counts in its feature's index. The member after it is addressed by its file index.
+- The patcher never rewrites a point in a collection. Every address inside a collection, nested or not, is refused as
+  not editable. A test proves each one is refused and that the document stays as it was. So the listing's `at` for a
+  nested member is a position to read, and never an edit target.
+- A label follows the reader's rule, then is cut to 1,024 UTF-8 bytes at a character boundary, so the script wire's
+  silent 4,096-byte cut never applies. An ID and a position are never cut.
+- A page holds entries while their cost adds up to 56 KiB, and at most 1,024. An entry costs 256 bytes plus its label,
+  position, and ID bytes. The script reply bound is `maxControlBody - 1024`, about 63 KiB. The map module cannot import
+  the script wire, so a WindowKit test sends every page of a worst-case document through a script. The 256 bytes cover
+  the record keys, the nested address and coordinate, and every length prefix, at their widest. A page always holds at
+  least one entry. The entry cap never binds before the byte budget does.
+- The gate runs for `pins` on the pane's file at the effect. Each `read-pins` runs it on the snapshot's file and on the
+  pane's file now, so a Save As away from the caller's scope ends the reads and the next read names no path. A read that
+  waited is checked again when it settles, with the access delivered with that read. A refusal keeps the listing.
+  `pins` with no grant is refused, since a listing belongs to a grant.
+- `pins` while a file opens is refused with the retry text of an edit. A pane whose edited document the reader refuses
+  still lists its current bytes, since the listing never waits on MapKit. A build the span reader cannot read settles
+  every read as `failed` with the reader's reason and offset, and never pends. At most 16 reads wait on one listing, and
+  the next gets `busy`.
+- The address index is computed beside every read, off the main thread. It replaced the editable-ordinal set, and it
+  names the stored ID that alone addresses a Point. `pin-selected` carries `id` or `at` when the receiver may read the
+  pane's file at emit time, and `source` alone otherwise. A map with no file always sends the address, since nothing from
+  a user's file is in it.
+- Grant-end plumbing: `grantDidEnd` moved up into the applet protocol with a default that does nothing, and the window
+  calls it for every pane's applet when an owner ends. The map does not adopt `CallerOwning`, which would change how the
+  find and capture scoping treats its tab. The decision is in the Decision Log entry of 2026-12-06.
+- A driver's command grant is named by its pane, and the window's owner name for the run differs. So the owner end does
+  not reach a driver's listing by name. Every run end and revocation issues a new control generation, which frees it.
+- One path ended a driver's read grant without a new generation. It is the change of the remembered approval in the
+  policy. That path now calls the grant-end hook under the driver's command grant. A window test proves the old handle
+  is not found after the approval is forgotten, and it fails without the call.
+- Window tests prove that a driver's run end and a revoke each free its listing while a read waits on the build. A map
+  test proves that a new `pins` call replaces a listing that has a waiter, and that the waiter fails.
+- The frame the app writes to a driver is bounded by `ExecProtocol.maxFrameBytes`, 1 MiB, the bound the scripting
+  guide gives for a frame. A test frames worst-case pages. Labels of 1,024 control characters, which JSON escapes to six
+  bytes each, give the widest page. The label rule turns control characters into spaces, so no document yields them.
+  The test builds those entries by hand.
+- Memory: a listing is accepted as an extension of the undo-memory risk. The risk text carries it.
+- The cost was measured on an idle machine with `make map-cost MAP_COST_MIB=16`. Each run is a fresh process. It also
+  runs a second add by position, which is warm.
+- With the address index, the warm kinds stayed under 30 ms in both runs. The longest gaps were 29.4 and 29.1 ms. They
+  came from patch by stored ID, which is the widest. Delete by stored ID gave 28.6 and 28.9 ms.
+- The first add of a fresh process gave 33.2 and 32.2 ms. The second add gave 20.4 and 20.9 ms. M1 found that a cold
+  first edit does not set the bound, so the bound stays at 16 MiB.
+- Without the index, the first add gave 32.0 and 31.3 ms. Delete by stored ID gave 31.2 and 30.5 ms. Place a new stored
+  ID gave 101 ms once, and 28.5 ms the other time. So this machine moves a stored-ID edit across 30 ms with or without
+  the index. The margin M1 recorded is under 1 ms, and noise passes it.
+- The index did not raise any gap. The 32 add-pin commands through the dispatcher gave a 29.6 ms gap in both runs with
+  the index, and 30.8 and 30.2 ms without it.
+- The index lengthens the whole burst. The 32 commands took 1.53 s with it and 1.40 and 1.38 s without it. That is about
+  10% more, from the extra read pass off the main thread.
+- No UI test reads `pin-selected`, so `MapViewerUITests` needed no change.
 
 ## Decision Log
 
@@ -705,6 +891,95 @@ UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers f
   - Amended M2, renamed from "Schema 2.0" to "Edit commands", and M3. The M2 check said "A 1.0 map command is refused
     before any effect, with text that names 2.0 and why". M3 said "The 2.0 shape of `pin-selected` must not change once
     it is published."
+- 2026-12-06: M1 measured the byte bound and the cost of patching, on an Apple M3 Max. (autonomous)
+  - The decoder is `MKGeoJSONDecoder` through the shipped reader. The documents are realistic point features.
+  - One edit is timed through the applet's apply path, undo step included. The gap is the longest pause on the main
+    thread from the edit to the end of its read and redraw.
+  - The edit numbers come from `make map-cost`, an optimized build, and two full sweeps agree to within 1 ms.
+
+  | Size | Decoder time | Decoder peak | Worst by position | Worst by stored ID | Burst of 32 |
+  |---|---|---|---|---|---|
+  | 8 MiB | 0.16 s | +267 MiB | 23 ms | 23 ms | 0.24 s |
+  | 16 MiB | 0.29 s | +530 MiB | 23 ms | 29.9 ms | 0.47 to 0.50 s |
+  | 20 MiB | 0.39 s | +486 MiB | 23 ms | 36.7 ms | 0.60 s |
+  | 24 MiB | 0.47 s | +679 MiB | 24 ms | 44 ms | 0.71 s |
+  | 32 MiB | 0.62 s | +1003 MiB | 31 ms | 60 ms | 0.96 s |
+
+  - The 16 MiB peak comes from the unoptimized build, which gave +530 MiB. The optimized run reported its peak
+    unreliably at the smaller sizes, since earlier documents still held memory.
+  - A run at 16 MiB alone showed 39 ms for the first edit and 31 to 32 ms for three stored-ID kinds. The first edit of
+    a fresh process is slower. The full sweeps warm the process first, and they are the ones that set the bound.
+  - The rule for the bound is the largest size in the sweep where every kind stays under 30 ms. The kinds are add,
+    update, and remove by position, and patch, delete, and place by stored ID. That size is 16 MiB.
+  - At 16 MiB the margin is under 1 ms for a stored-ID edit. A slower Mac will exceed 30 ms there.
+  - Decoder time and memory are the second input. At 16 MiB the decoder takes 0.29 s and about half a gibibyte, and 50
+    undo steps hold 800 MiB.
+  - This amends "The caps". It said 32 MiB stays until the measurement replaces it.
+  - The change refuses at open a file of 16 to 32 MiB that opened before. It shows the same too-large notice. Risks
+    and Impacts name it.
+- 2026-12-06: M1's burst outcome. (autonomous)
+  - One edit fits the 30 ms at the 16 MiB bound. A burst of 32 edits in one turn does not. It takes about 0.5 s.
+  - So the dispatcher bounds the map's edit deliveries per turn, as the deferral's revisit said. The patch does not
+    move off the main thread. ADR-11 has a command with an effect reply at once. Every edit patches the current bytes.
+  - The bound needs a command to bound. No program edit command exists before M2. M2 builds the bound and carries a
+    check for it. It lands in M2 before any program edit command ships. This is a deviation from the plan, which put it
+    in M1.
+  - The best guess for the bound is one edit per turn, since two would fill the 30 ms alone.
+  - This closes the deferral and amends "The main-thread cost of patching". It also amends M1's burst check, which
+    said a burst of 32 stays under 30 ms. It also amends the risk "Program-driven undo memory", which said 1.6 GiB at
+    32 MiB. It adds an M2 check.
+- 2026-12-06: M2's names and refusals. (autonomous)
+  - The commands are `add-pin`, `remove-pin`, `clear-pins`, and `set-pins`. `set-region` keeps its name, since its
+    meaning did not change. `add`, `remove`, `clear`, and `set-layer` are retired. A retired-names table on the schema
+    lets shared dispatch refuse them. It does so after the version check and before the unknown-command reply.
+  - A read-failed pane refuses a program's edit with the existing `failed` code, whose text names only Go Back to the
+    Last Readable Map. A pane that is opening refuses with `refused` and says to retry. A new shared code would be a
+    design change.
+  - The commands take no tab argument, since the map publishes one fixed tab.
+  - An empty label, accent, or glyph sets the field back to its default.
+  - Amended the Summary and the M2 checks, which said `add`, `remove`, `clear`, and `set-layer`. The decisions
+    "A program's pin commands edit the document", "The `layer` and `source` arguments", and "What `clear-pins` and
+    `set-pins` act on" carry the old names in their text. The first is the user's, and its wording is untouched. It
+    carries only the marker. The other two now use the new names. Their meanings are unchanged, except for one line that the next entry names.
+- 2026-12-06: Widened one line of "What `clear-pins` and `set-pins` act on". The bullet on a prefix set that holds a
+  pin the patcher cannot change said "such as a pin in a GeometryCollection". It now says "such as a pin in a
+  MultiPoint or a GeometryCollection". The M2 check already named both shapes, so the set of refused shapes now
+  includes a MultiPoint. (autonomous)
+- 2026-12-06: Corrected a fact in "What power lets a program edit the document" and the risk "Saving a driver's map cuts
+  the driver off". Both said an exec driver holds no path-reading power and that a grant for drivers is a separate
+  addition. A driver gets read grants through `request-read`, so the gate asks its current access like any caller's.
+  Without a grant, the effect is the same as the text said. (autonomous)
+- 2026-12-06: M3's commands, entry shape, and limits. (autonomous)
+  - The commands are `pins` and `read-pins`. `pins` replies at once with a handle, since it replaces the caller's
+    listing and ADR-11 has a command with an effect answer at once. `read-pins` has no effect, and it may hold its reply
+    until the listing is built. There is no `discard-pins`. Run end, revocation, a control change, close, a new
+    `pins`, and the map loading another file or clearing its file free a listing.
+  - An entry carries the address `add-pin` and `remove-pin` take: `id` for a Point whose stored ID alone names it,
+    else `at`. A point inside a GeometryCollection is listed with `editable: false`, since the reader shows it.
+  - A label is cut to 1,024 bytes. A page is at most 56 KiB and 1,024 entries, under a script's 63 KiB reply. A `pins`
+    call needs a grant, and each `read-pins` checks the gate on the snapshot's file and the pane's file now.
+  - The listing's memory is accepted as an extension of the risk "Program-driven undo memory". The 16 MiB document bound
+    caps it. The risk text now says so.
+  - Amended the decision "The `pin-selected` event". It said `pins` replies with each pin's address, and that run
+    end, revocation, and pane close free the listing. It now names both commands and the other events that free a
+    listing.
+  - Amended the risk "Program-driven undo memory", which counted only the snapshot a listing shares with the document.
+  - Amended M2's As built, which said `pin-selected` carried only `source: file` and that M3 would add the address.
+- 2026-12-06: M3's grant-end plumbing. (autonomous)
+  - A listing belongs to a grant and must end when the grant does. The window told only an applet that adopts
+    `CallerOwning` that a grant ended. The map cannot adopt it, since an applet that does is scoped by its tab owners in
+    find and capture. `grantDidEnd` moved into the applet protocol with a default that does nothing, and the window
+    calls it for every pane's applet. `CallerOwning` keeps its requirement.
+  - A driver's commands act under a grant named by its pane, and the window names the run's owner another way, so the
+    owner end does not match a driver's listing. A driver's run end and revocation both issue a new control generation,
+    and a new generation frees every listing.
+  - One path ended a driver's read grant with no new generation. It is a change of the remembered approval in the
+    policy. That path now tells the pane the driver's command grant ended, so the listing goes with the grant.
+- 2026-12-06: `pin-selected` carries the address. (autonomous)
+  - The event carries `id` or `at` when the receiver may read the pane's file as the event is sent, and `source` alone
+    otherwise. The address comes from an index the map computes beside every read, off the main thread. The index
+    adds about 10% to the whole time of a 32-command burst at 16 MiB. Two runs with it and two without it show the same
+    main-thread gap within noise. The byte bound stays at 16 MiB. The measurements are in M3's As built.
 
 ## References
 

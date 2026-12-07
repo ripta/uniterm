@@ -45,10 +45,6 @@ extension MapViewerApplet {
         name: "clear-file", title: "Clear File Pins", home: .file, section: 1,
         isAvailable: { ($0 as? MapViewerApplet)?.canClearFile ?? false },
         run: { applet in (applet as? MapViewerApplet)?.clearFile() }),
-      AppletCommand(
-        name: "clear-program-pins", title: "Clear Program Pins", home: .file, section: 1,
-        isAvailable: { ($0 as? MapViewerApplet)?.canClearProgramPins ?? false },
-        run: { applet in (applet as? MapViewerApplet)?.clearProgramPins() }),
       .style(.standard, name: "style-standard", title: "Standard Map", key: KeyChord("1")),
       .style(.satellite, name: "style-satellite", title: "Satellite Map", key: KeyChord("2")),
       .style(.hybrid, name: "style-hybrid", title: "Hybrid Map", key: KeyChord("3")),
@@ -72,6 +68,11 @@ extension MapViewerApplet {
         name: "edit-pin", title: "Edit Pin\u{2026}", home: .applet, section: 0,
         isAvailable: { ($0 as? MapViewerApplet)?.hasSelectedPin ?? false },
         run: { ($0 as? MapViewerApplet)?.editSelectedPin() }),
+      AppletCommand(
+        name: "go-back-to-last-readable-map", title: "Go Back to the Last Readable Map",
+        home: .applet, section: 0,
+        isAvailable: { ($0 as? MapViewerApplet)?.canGoBack ?? false },
+        run: { ($0 as? MapViewerApplet)?.goBackToLastReadableMap() }),
       AppletCommand(
         name: "remove-pin", title: "Remove Pin", key: KeyChord("\u{8}"), home: .applet, section: 0,
         isAvailable: { applet in

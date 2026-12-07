@@ -35,6 +35,22 @@ final class GeoJSONFileReaderTests: XCTestCase {
     XCTAssertEqual(result.pins[1].coordinate.longitude, 10, accuracy: 1e-9)
   }
 
+  /// Pins the premise of the pane's known count of shown points. The decoder refuses a document that
+  /// holds a point off the globe, so a document the pane has read holds none, and a patch cannot
+  /// move a pin onto the globe from off it. If this decoder starts to accept such a point, the
+  /// count's range must widen by the pins an edit changes.
+  func testTheDecoderRefusesADocumentWithAPointOffTheGlobe() {
+    for (longitude, latitude) in [(5.0, 95.0), (200.0, 5.0), (5.0, -90.5), (-180.5, 5.0)] {
+      let text = GeoFixtures.collection([
+        GeoFixtures.point("ok", 1, 1), GeoFixtures.point("off", longitude, latitude),
+      ])
+
+      XCTAssertThrowsError(
+        try GeoJSONFileReader.layer(from: Data(text.utf8), path: "/x.geojson", limits: .init())
+          .get(), "\(longitude), \(latitude)")
+    }
+  }
+
   /// Catches a bare geometry that the decoder returns as a shape and the reader drops. A top-level
   /// Point is a pin with the coordinate text for a label.
   func testABareGeometryIsAnObject() throws {
@@ -56,5 +72,21 @@ final class GeoJSONFileReaderTests: XCTestCase {
       XCTAssertTrue(error.errorDescription?.contains("is not valid GeoJSON") ?? false, text)
       XCTAssertFalse(error.errorDescription?.lowercased().contains("corrupt") ?? true)
     }
+  }
+
+  /// Pins the fact the patcher's stored-ID count rests on. The reader shows no pin for a LineString
+  /// or a Polygon, and shows the points inside a GeometryCollection, whatever ID the feature
+  /// carries.
+  func testOnlyPointShapesShowAPinWhateverTheirStoredID() throws {
+    let result = try layer(
+      GeoFixtures.collection([
+        GeoFixtures.line.replacingOccurrences(
+          of: #""name":"Road""#, with: #""name":"Road","uniterm:id":"a""#),
+        GeoFixtures.polygon.replacingOccurrences(
+          of: #""properties":{}"#, with: #""properties":{"uniterm:id":"b"}"#),
+        #"{"type":"Feature","properties":{"uniterm:id":"c"},"geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]}]}}"#,
+      ]))
+
+    XCTAssertEqual(result.pins.map(\.id), ["2:0"])
   }
 }

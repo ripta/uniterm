@@ -6,7 +6,7 @@ import XCTest
 @testable import MapViewerApplet
 @testable import ScriptWire
 
-/// Proves the per-layer pin cap against the exec wire as shipped. The sizes here come from text
+/// Proves the per-command pin cap against the exec wire as shipped. The sizes here come from text
 /// the test builds byte by byte, not from the code that computes the cap.
 @MainActor
 final class MapFrameBudgetTests: XCTestCase {
@@ -17,7 +17,8 @@ final class MapFrameBudgetTests: XCTestCase {
     XCTAssertEqual(CommandFrameSizing.maxValues, ExecProtocol.maxValues)
     XCTAssertEqual(CommandFrameSizing.retainedBytes, ExecProtocol.maxRetainedBytes)
     XCTAssertEqual(CommandFrameSizing.requestIDBytes, ExecProtocol.maxRequestIDBytes)
-    XCTAssertEqual(CommandPinLimits.maxLayerNameBytes, ExecProtocol.maxNameBytes)
+    XCTAssertEqual(CommandFrameSizing.identityBytes, ExecProtocol.maxIdentityBytes)
+    XCTAssertLessThanOrEqual("set-pins".utf8.count, ExecProtocol.maxNameBytes)
   }
 
   /// JSON text for a string of `count` control bytes, every one escaped to six bytes.
@@ -25,7 +26,7 @@ final class MapFrameBudgetTests: XCTestCase {
     "\"" + String(repeating: "\\u0001", count: count) + "\""
   }
 
-  /// A worst-case command frame for `pins` pins: the longest request ID, layer name, and numbers,
+  /// A worst-case command frame for `pins` pins: the longest request ID, prefix, and numbers,
   /// and every byte of every text field escaped.
   private func frame(pins: Int) -> Data {
     let number = "-1.2345678901234567e-300"
@@ -36,17 +37,17 @@ final class MapFrameBudgetTests: XCTestCase {
     let list = Array(repeating: pin, count: pins).joined(separator: ",")
     let text =
       "{\"type\":\"command\",\"id\":\(escapedControls(64)),\"pane-id\":\"\(identity)\",\"tab-id\":\"\(identity)\","
-      + "\"applet\":\"map-viewer\",\"schema\":[2147483647,2147483647],\"name\":\"set-layer\","
-      + "\"arguments\":{\"layer\":\(escapedControls(64)),\"pins\":[\(list)]}}"
+      + "\"applet\":\"map-viewer\",\"schema\":[2147483647,2147483647],\"name\":\"set-pins\","
+      + "\"arguments\":{\"prefix\":\(escapedControls(CommandPinLimits.maxPrefixBytes)),\"pins\":[\(list)]}}"
 
     return Data(text.utf8)
   }
 
-  /// Catches a cap that lets a full layer past the frame, and one that leaves room unused. The
-  /// largest layer reads as one command through the real frame reader and decoder. One pin more
+  /// Catches a cap that lets a full command past the frame, and one that leaves room unused. The
+  /// largest command reads as one command through the real frame reader and decoder. One pin more
   /// is a frame the reader refuses.
   func testAFullWorstCaseLayerFitsOneFrameAndOnePinMoreDoesNot() throws {
-    let cap = CommandPinLimits.maxPinsPerLayer
+    let cap = CommandPinLimits.maxPinsPerCommand
     let full = frame(pins: cap)
 
     XCTAssertLessThanOrEqual(full.count, ExecProtocol.maxFrameBytes)
@@ -63,7 +64,7 @@ final class MapFrameBudgetTests: XCTestCase {
     else { return XCTFail("not a pane command") }
 
     XCTAssertEqual(type, "map-viewer")
-    XCTAssertEqual(name, "set-layer")
+    XCTAssertEqual(name, "set-pins")
 
     guard case .object(let fields) = arguments, case .array(let pins)? = fields["pins"] else {
       return XCTFail("no pins")
@@ -89,21 +90,21 @@ final class MapFrameBudgetTests: XCTestCase {
   /// Catches the value bound being the one that is spent first. The frame binds at the cap, with
   /// room to spare in the decoded-value count.
   func testTheValueBoundHoldsAtTheCap() throws {
-    let cap = CommandPinLimits.maxPinsPerLayer
+    let cap = CommandPinLimits.maxPinsPerCommand
 
     XCTAssertNoThrow(try ExecWire.checkBounds(frame(pins: cap)))
     XCTAssertLessThan(cap * 20 + 64, ExecProtocol.maxValues)
   }
 
-  /// Catches a claim that a script can send a full layer. A script call's arguments stop at 32 KiB,
-  /// and a full layer of even the shortest ordinary pins is larger. The window test owns the
+  /// Catches a claim that a script can send a full command. A script call's arguments stop at 32 KiB,
+  /// and a full command of even the shortest ordinary pins is larger. The window test owns the
   /// contract that an oversized call has no effect.
   func testAFullLayerOfOrdinaryPinsExceedsTheScriptBound() {
     func pin(_ index: Int) -> String {
       #"{"id":"p\#(index)","coordinate":{"latitude":1.5,"longitude":2.5},"label":"Pin \#(index)"}"#
     }
 
-    let full = (0..<CommandPinLimits.maxPinsPerLayer).map(pin).joined(separator: ",")
+    let full = (0..<CommandPinLimits.maxPinsPerCommand).map(pin).joined(separator: ",")
 
     XCTAssertGreaterThan(full.utf8.count, ScriptProtocol.maxCommandArgumentBytes)
   }

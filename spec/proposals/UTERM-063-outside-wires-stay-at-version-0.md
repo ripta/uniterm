@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-26
-**Updated:** 2026-11-27
+**Updated:** 2026-12-06
 
 ## Impacts
 
@@ -517,6 +517,9 @@ These guards are changes at version 0, so C1 covers them. No other in-place chan
   process, so `keptCodeDirectoryHash()` stays nil and the refusals for an unreadable command apply. The text said before
   that a failed read is not kept and the next call reads again, which could adopt a command that appeared later. If the
   guess is wrong, a native controller whose path lookup failed would be refused until it reconnects.
+- 2026-12-06: Superseded in part by UTERM-040. Its M2 removed the map's command-pin snapshot, so the internal
+  versions in "What the freeze covers" and the check's milestone item name a version that no longer exists. The
+  freeze and the check are unchanged. `spec/declared-stable-versions.md` no longer names the snapshot.
 
 ## References
 

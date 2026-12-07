@@ -98,21 +98,22 @@ final class MapPinEditingTests: XCTestCase {
     XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
   }
 
-  /// Catches a second edit that lands on stale pin IDs. While the first edit's pins are being
-  /// read, a second edit is refused, so a removal that renumbers pins cannot misdirect it.
-  func testAnEditWaitsForTheLastOneToLand() async throws {
+  /// Catches an edit that waits on the read of the last one. Both edits are in the document at
+  /// once, and the map redraws from the one read of the latest bytes.
+  func testAnEditDoesNotWaitForTheLastOneToLand() async throws {
     let scratch = try GeoScratch(self)
     let applet = MapViewerApplet(startDirectory: nil)
     await load(applet, try mixedFile(scratch))
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 2))
-    XCTAssertFalse(applet.canEdit)
+    XCTAssertTrue(applet.canEdit)
 
     let before = applet.document
     applet.addPin(at: GeoCoordinate(latitude: 3, longitude: 4))
-    XCTAssertEqual(applet.document, before)
+    XCTAssertNotEqual(applet.document, before)
 
     await settle(applet)
+    XCTAssertEqual(applet.filePinsShown.count, 4)
     XCTAssertTrue(applet.canEdit)
   }
 
@@ -196,9 +197,9 @@ final class MapPinEditingTests: XCTestCase {
   }
 
   /// Catches a Save that writes an edit's bytes while the read-back of them is still running. The
-  /// reader then refuses them, and the file on disk no longer opens. Save waits for the read, writes
-  /// nothing when it refuses, and leaves the revert to the read. It cannot prove the patcher itself
-  /// never makes such bytes.
+  /// reader then refuses them, and the file on disk no longer opens. Save waits for the read and
+  /// writes nothing when it refuses. The refused edit stays in the document, since a read failure
+  /// takes nothing back. It cannot prove the patcher itself never makes such bytes.
   func testSaveDuringAReadThatRefusesTheEditWritesNothing() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
@@ -229,7 +230,9 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertFalse(saved)
     XCTAssertEqual(try Data(contentsOf: file), original)
-    XCTAssertEqual(applet.document, original)
+    XCTAssertNotEqual(applet.document, original)
+    XCTAssertTrue(applet.isDirty)
+    XCTAssertNotNil(applet.readRefusal)
   }
 
   /// Catches a Save that waits on a read and then drops the write when the read accepts. The edit's
@@ -809,26 +812,6 @@ final class MapPinEditingTests: XCTestCase {
 
     XCTAssertNil(applet.content.editor, "Cancel left the editor open")
     XCTAssertFalse(applet.isDirty)
-
-    applet.content.replacePins(
-      layer: .command("trucks"),
-      pins: [
-        GeoPin(
-          id: "t", coordinate: GeoCoordinate(latitude: 37.79, longitude: -122.41),
-          label: "Truck Birch")
-      ], defaultAccent: .peach)
-
-    let truck = try XCTUnwrap(
-      applet.content.mapView.annotations.compactMap { $0 as? MapPinAnnotation }.first {
-        $0.layer == .command("trucks")
-      })
-    let truckMarker = try XCTUnwrap(
-      applet.content.mapView(applet.content.mapView, viewFor: truck) as? MapMarkerView)
-
-    XCTAssertTrue(truckMarker.canShowCallout)
-    XCTAssertEqual(truck.title, "Truck Birch")
-    XCTAssertNil(truckMarker.rightCalloutAccessoryView, "a program pin's callout offers Edit")
-    XCTAssertFalse(truckMarker.isDraggable, "a program pin can be dragged")
   }
 
   /// Catches a Map > Edit Pin that is offered with no pin selected, or that opens no editor or
@@ -955,41 +938,32 @@ final class PinEditSafetyTests: XCTestCase {
     return (applet, host, try Data(contentsOf: file))
   }
 
-  /// Catches an edit whose bytes the reader refuses, which would leave unreadable bytes for Save
-  /// to write. The document goes back, the pane stays clean, and the user is told.
-  func testAnEditTheReaderRefusesIsTakenBack() async throws {
+  /// Catches a read failure that takes the edit back. The reader refuses the new bytes, and the
+  /// document keeps them, the undo stack stays, and the pane says how to go back.
+  func testAReadFailureRevertsNothing() async throws {
     let (applet, host, original) = try await loaded(try GeoScratch(self))
+    let broken = Data("not geojson".utf8)
 
-    applet.replaceDocument(with: Data("not geojson".utf8), registeringUndo: true)
+    applet.replaceDocument(with: broken, registeringUndo: true)
+    await applet.editing?.value
+
+    XCTAssertEqual(applet.document, broken)
+    XCTAssertTrue(applet.isDirty)
+    XCTAssertTrue(applet.undoManager.canUndo)
+    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
+    XCTAssertFalse(applet.canEdit)
+    XCTAssertTrue(
+      host.posts.contains {
+        $0.level == .warning && $0.text.contains("Go Back to the Last Readable Map")
+      })
+    XCTAssertTrue(applet.segments.contains { $0.text == "Edits not readable" })
+
+    applet.undoManager.undo()
     await applet.editing?.value
 
     XCTAssertEqual(applet.document, original)
-    XCTAssertFalse(applet.isDirty)
-    XCTAssertFalse(applet.undoManager.canUndo)
-    XCTAssertEqual(applet.filePinsShown.map(\.label), ["A"])
-    XCTAssertTrue(host.posts.contains { $0.text.hasPrefix("The edit was not applied") })
-  }
-
-  /// Catches an edit refusal rated as lost work. A refused edit leaves the earlier unsaved pins
-  /// and the file untouched. Only the undo stack goes, which is history and not work. The notice is
-  /// a warning, because the requested change is what was not applied.
-  func testARefusedEditKeepsEarlierUnsavedPinsAndIsOnlyAWarning() async throws {
-    let (applet, host, _) = try await loaded(try GeoScratch(self))
-    applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
-    await applet.editing?.value
-
-    let edited = applet.document
-
-    applet.replaceDocument(with: Data("not geojson".utf8), registeringUndo: true)
-    await applet.editing?.value
-
-    XCTAssertEqual(applet.document, edited)
-    XCTAssertEqual(applet.filePinsShown.count, 2)
-    XCTAssertTrue(applet.isDirty)
-    XCTAssertFalse(applet.undoManager.canUndo)
-
-    let refused = host.posts.filter { $0.text.hasPrefix("The edit was not applied") }
-    XCTAssertEqual(refused.map(\.level), [.warning])
+    XCTAssertTrue(applet.canEdit)
+    XCTAssertFalse(applet.segments.contains { $0.text == "Edits not readable" })
   }
 
   /// Catches a failed save rated below the work it puts at risk. A save that cannot write leaves

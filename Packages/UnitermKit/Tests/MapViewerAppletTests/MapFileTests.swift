@@ -127,9 +127,8 @@ final class MapFileTests: XCTestCase {
     XCTAssertGreaterThan(host.changes, 0)
   }
 
-  /// Catches a second file that adds to the first, or one that touches another layer. The file
-  /// layer is replaced and a command's layer keeps its pins, even one that is named "file".
-  func testLoadingASecondFileReplacesOnlyTheFileLayer() async throws {
+  /// Catches a second file that adds to the first. The file layer is replaced.
+  func testLoadingASecondFileReplacesTheFileLayer() async throws {
     let scratch = try GeoScratch(self)
     let first = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
@@ -138,9 +137,6 @@ final class MapFileTests: XCTestCase {
       GeoFixtures.collection([GeoFixtures.point("B", 2, 2), GeoFixtures.point("C", 3, 3)]))
 
     let applet = MapViewerApplet(startDirectory: nil)
-    let other = GeoPin(id: "x", coordinate: GeoCoordinate(latitude: 5, longitude: 5), label: "X")
-
-    applet.content.replacePins(layer: .command("file"), pins: [other], defaultAccent: .green)
 
     try await load(applet, first)
     XCTAssertEqual(applet.content.pins(layer: .file).map(\.label), ["A"])
@@ -148,7 +144,6 @@ final class MapFileTests: XCTestCase {
     try await load(applet, second)
 
     XCTAssertEqual(applet.content.pins(layer: .file).map(\.label).sorted(), ["B", "C"])
-    XCTAssertEqual(applet.content.pins(layer: .command("file")), [other])
     XCTAssertEqual(applet.title, "b.geojson")
   }
 
@@ -731,25 +726,25 @@ final class MapNoticePlacementTests: XCTestCase {
     XCTAssertTrue(host.records[0].text.contains("is missing"))
   }
 
-  /// Catches a pane that explains a failure over a map that still has command pins. They are
-  /// content, so the failure goes to the bar instead.
-  func testCommandPinsKeepAFailureOffThePane() async throws {
+  /// Catches a pane that explains a failure over a map that has pins. A pin an edit places is
+  /// content, so the pane stops explaining once the pin shows.
+  func testPinsKeepAFailureOffThePane() async throws {
     let scratch = try GeoScratch(self)
     let applet = MapViewerApplet(startDirectory: nil)
     let host = RecordingHost()
     applet.host = host
-    let pin = GeoPin(id: "x", coordinate: GeoCoordinate(latitude: 5, longitude: 5), label: "X")
 
     applet.content.onTilesChanged?("The map could not load: offline.")
-    applet.content.replacePins(layer: .command("demo"), pins: [pin], defaultAccent: .green)
-
     applet.replaceSource(
       with: scratch.url.appendingPathComponent("missing.geojson"), startDirectory: scratch.url.path)
     await applet.opening?.value
 
+    XCTAssertTrue(applet.content.explanationLines.joined().contains("is missing"))
+
+    applet.addPin(at: GeoCoordinate(latitude: 5, longitude: 5))
+    await applet.editing?.value
+
     XCTAssertEqual(applet.content.explanationLines, [])
-    XCTAssertEqual(host.posts.filter { $0.text.contains("is missing") }.map(\.level), [.warning])
-    XCTAssertTrue(host.records.isEmpty)
   }
 
   /// Catches a stale failure that stays on the bar while the next file loads. A new load shows its

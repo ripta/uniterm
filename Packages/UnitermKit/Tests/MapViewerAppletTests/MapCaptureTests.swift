@@ -337,8 +337,8 @@ final class MapCaptureTests: XCTestCase {
       access: ReadAccess(scope: scope, resolvedDirectories: scope?.resolvedDirectories() ?? [:]))
   }
 
-  /// A blanked map that shows the user's file with a red pin, and a program's own layer with a blue
-  /// one, each as a live marker view.
+  /// A blanked map that shows the user's file with a red pin and a blue one, each as a live marker
+  /// view.
   private func withTwoLayers() async throws -> MapViewerApplet {
     let applet = shown()
     let painted = await blankedWithPaint(
@@ -347,9 +347,8 @@ final class MapCaptureTests: XCTestCase {
 
     applet.record.path = "/synthetic/user/places.geojson"
     applet.content.replacePins(
-      layer: .file, pins: [pin("mine", 37.36, .red)], defaultAccent: .green)
-    applet.content.replacePins(
-      layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
+      layer: .file, pins: [pin("mine", 37.36, .red), pin("own", 37.30, .blue)],
+      defaultAccent: .green)
 
     try await waitForShownMarkers(applet, count: 2)
 
@@ -359,7 +358,7 @@ final class MapCaptureTests: XCTestCase {
   /// Catches a capture that shows the user's file to a program that may not read it. The map's region
   /// is fitted to the file's pins, so any image of the map shows the file's extent. The capture is
   /// refused before anything is drawn, for the tab and the pane alike. The user's own capture and a
-  /// program whose scope holds the file get both layers, so the check is about the scope.
+  /// program whose scope holds the file get both pins, so the check is about the scope.
   func testAProgramThatMayNotReadTheMapsFileIsRefusedAndAReaderGetsTheFileLayer() async throws {
     let applet = try await withTwoLayers()
     let red = ThemePalette.latte[.red]
@@ -387,8 +386,8 @@ final class MapCaptureTests: XCTestCase {
     }
   }
 
-  /// Catches a refusal that reaches a map with no file. Its pins are the program's own, so a
-  /// program that reads nothing still gets them.
+  /// Catches a refusal that reaches a map with no file. Its pins are unsaved edits, not a user's
+  /// file, so a program that reads nothing still gets them.
   func testAMapWithNoFileStillCapturesAProgramsOwnPins() async throws {
     let applet = shown()
     let painted = await blankedWithPaint(
@@ -396,7 +395,7 @@ final class MapCaptureTests: XCTestCase {
     XCTAssertTrue(painted, "the overlay never painted")
 
     applet.content.replacePins(
-      layer: .command("own"), pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
+      layer: .file, pins: [pin("own", 37.30, .blue)], defaultAccent: .green)
 
     try await waitForShownMarkers(applet, count: 1)
 

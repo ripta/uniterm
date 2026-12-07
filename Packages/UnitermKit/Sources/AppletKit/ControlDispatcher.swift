@@ -57,7 +57,9 @@ public struct CommandReads {
 /// A submission is checked in a fixed order: the caller's authority, then the applet type and
 /// schema version, then the command and its arguments. Only then does it join the queue. The
 /// queue delivers in order, a bounded number per main-thread turn, so a flood of commands never
-/// holds the main thread. Authority is checked again as each command is delivered, so a grant
+/// holds the main thread. A command whose schema is one per turn is bounded further: at most one
+/// is delivered per turn. The bound is per dispatcher, which is per window, so each window
+/// delivers its own. Authority is checked again as each command is delivered, so a grant
 /// revoked after the checks leaves no effect.
 ///
 /// Every submission gets exactly one reply.
@@ -96,6 +98,9 @@ public final class ControlDispatcher {
 
     /// The base folder the command named, when its schema declares a granted folder.
     let baseFolder: String?
+
+    /// True when the command's schema says one such command is delivered per turn.
+    let onePerTurn: Bool
   }
 
   private struct PendingEntry {
@@ -202,7 +207,8 @@ public final class ControlDispatcher {
         Entry(
           applet: handler, command: command, opened: reads.opened, access: reads.access,
           grant: reads.grant, caller: caller, tab: tab, authority: authority, reply: reply,
-          baseFolder: baseFolder))
+          baseFolder: baseFolder,
+          onePerTurn: handler.commandSchema.command(named: command.name)?.onePerTurn ?? false))
       scheduleDrain()
     }
   }
@@ -280,6 +286,15 @@ public final class ControlDispatcher {
             + "uniterm."))
     }
 
+    if let gone = schema.retiredCommand(named: submission.name) {
+      return .failure(
+        AppletCommandError(
+          .unknownCommand,
+          "the \(schema.appletType) applet retired the command \"\(gone.name)\". Use "
+            + "\(gone.replacement)",
+          reason: "retired"))
+    }
+
     guard let declared = schema.command(named: submission.name) else {
       let names = schema.commands.map(\.name).joined(separator: ", ")
 
@@ -353,13 +368,24 @@ public final class ControlDispatcher {
   }
 
   /// Delivers up to `deliveriesPerTurn` commands, then leaves the rest for a later turn.
+  ///
+  /// A command that is one per turn ends the turn when one has already been delivered. The queue
+  /// stops before it and keeps its place, so order holds and the next turn delivers it.
   func drain() {
     drainScheduled = false
 
     var delivered = 0
+    var deliveredCostly = false
 
     while delivered < deliveriesPerTurn, head < queue.count {
       let entry = queue[head]
+
+      if entry.onePerTurn {
+        guard !deliveredCostly else { break }
+
+        deliveredCostly = true
+      }
+
       head += 1
       delivered += 1
 

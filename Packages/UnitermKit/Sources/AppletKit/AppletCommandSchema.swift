@@ -117,12 +117,18 @@ public struct AppletMessageSchema: Sendable, Equatable {
   /// first and spent only once the move succeeded. Nil for a command that takes none of these.
   public let takes: ProgramBudgetKind?
 
+  /// True for a command whose effect is costly enough that the dispatcher delivers at most one such
+  /// command to a window in one main-thread turn. The commands behind it keep their order and wait
+  /// for the next turn. Every command still gets its own reply when it is delivered.
+  public let onePerTurn: Bool
+
   public init(
     name: String, summary: String, arguments: AppletObjectSchema = .empty,
     example: JSONValue = .object([:]), mayWait: Bool = false,
     requires permission: AppletCommandPermission? = nil,
     orAny alternatePermissions: Set<AppletCommandPermission> = [], capability: String? = nil,
-    since minor: Int = 0, actsOnPane: Bool = false, takes: ProgramBudgetKind? = nil
+    since minor: Int = 0, actsOnPane: Bool = false, takes: ProgramBudgetKind? = nil,
+    onePerTurn: Bool = false
   ) {
     precondition(permission != nil || alternatePermissions.isEmpty, "alternates need a primary")
 
@@ -143,6 +149,7 @@ public struct AppletMessageSchema: Sendable, Equatable {
     addedInMinor = minor
     self.actsOnPane = actsOnPane
     self.takes = takes
+    self.onePerTurn = onePerTurn
   }
 
   /// The event `data` as a caller written for `version` may receive it. Nil when the event came
@@ -193,6 +200,23 @@ public struct AppletSchemaVersion: Sendable, Hashable, CustomStringConvertible {
   public var description: String { "\(major).\(minor)" }
 }
 
+/// A command name an applet no longer takes, and the commands that replaced it.
+///
+/// A changed meaning takes a new name, and the old name is refused by name before any effect, with
+/// text that says what to use instead. A caller written for the old meaning never acts under the
+/// new one.
+public struct AppletRetiredCommand: Sendable, Equatable {
+  public let name: String
+
+  /// What a caller uses now, as a sentence tail such as `add-pin, which edits the map's document`.
+  public let replacement: String
+
+  public init(name: String, replacement: String) {
+    self.name = name
+    self.replacement = replacement
+  }
+}
+
 /// The commands an applet type takes and the events it emits, under one schema version. A caller
 /// names the type and the version it was written for, and a version the applet does not accept is
 /// refused before any effect.
@@ -202,14 +226,26 @@ public struct AppletCommandSchema: Sendable, Equatable {
   public let commands: [AppletMessageSchema]
   public let events: [AppletMessageSchema]
 
+  /// The command names refused as retired. A retired name is never also a live command.
+  public let retired: [AppletRetiredCommand]
+
   public init(
     appletType: String, version: AppletSchemaVersion, commands: [AppletMessageSchema],
-    events: [AppletMessageSchema]
+    events: [AppletMessageSchema], retired: [AppletRetiredCommand] = []
   ) {
+    precondition(
+      retired.allSatisfy { gone in !commands.contains { $0.name == gone.name } },
+      "a retired command name cannot also be a live command")
+
     self.appletType = appletType
     self.version = version
     self.commands = commands
     self.events = events
+    self.retired = retired
+  }
+
+  public func retiredCommand(named name: String) -> AppletRetiredCommand? {
+    retired.first { $0.name == name }
   }
 
   public func command(named name: String) -> AppletMessageSchema? {
