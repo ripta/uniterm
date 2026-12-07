@@ -95,6 +95,16 @@ LayoutKit free of a new dependency.
   4. Proposal lines over width. Fixed.
   5. A long test literal. Split.
 
+## Row review
+
+- Reviewer: no findings. Every M1 check matches a test or the code. The bug file describes a limitation the proposal
+  leaves open, not an unmet check. The proposal was ready to freeze. A References line for ADR-18 was added.
+- adr-impact: no accepted-ADR conflict, deviation, or uncovered decision. ADVISORY under ADR-18, which is proposed,
+  for the dropped unreadable record, as the proposal records.
+- UTERM-033 is now `implemented`, the index says so, and the row moved to `history.md`, in "Mark UTERM-033
+  implemented and move its row to history".
+
 ## Status
 
-In progress.
+M1 is DONE and UTERM-033 is implemented. Open for the user: the filed bug on tab grants for adopted restored panes,
+and the ADR-18 tension if ADR-18 is accepted.

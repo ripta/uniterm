@@ -1,6 +1,6 @@
 # UTERM-033: Reclaim a Restored Group
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-16
 **Updated:** 2026-12-06
 
@@ -482,3 +482,4 @@ Amended 2026-12-06; see Decision Log.
 - ADR-03: restored state never runs a program
 - ADR-06: layout file versioning
 - ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
+- ADR-18 (proposed): unreadable stored data is kept; M1 drops an unreadable group record, per its As built
