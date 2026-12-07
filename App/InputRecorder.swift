@@ -82,6 +82,14 @@
         fields.append("flags=0x\(String(event.modifierFlags.rawValue, radix: 16))")
       }
 
+      // A wheel's modifiers and deltas say whether it arrived with Shift held and which way it
+      // went, which decides the path a tab bar's scroll takes. A wheel carries no character.
+      if event.type == .scrollWheel {
+        fields.append("flags=0x\(String(event.modifierFlags.rawValue, radix: 16))")
+        fields.append("delta=(\(event.scrollingDeltaX),\(event.scrollingDeltaY))")
+        fields.append("precise=\(event.hasPreciseScrollingDeltas)")
+      }
+
       if !Self.isKey(event.type), let window = event.window {
         let location = event.locationInWindow
         fields.append("event_window=\(window.windowNumber)")
