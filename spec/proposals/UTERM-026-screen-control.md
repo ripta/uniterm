@@ -658,7 +658,9 @@ tests cannot show them.
   `uterm-026-m5-zoom-slide-from-notes` on "Record the user's review of the reworked menus, strip, and history labels",
   in the Debug build on macOS 26.7.3, and they passed.
 - On 2026-12-07 user28 could not run the hand check `uterm-026-m5-three-displays`, since the tester has no third
-  display.
+  display. The user then retired the check. `WindowScriptingTests` proves that three displays choose no audience
+  display, and `PresenterExampleTests` proves the example then says why. Only the display list macOS reports on real
+  hardware stays untested.
 
 ## Decision Log
 
