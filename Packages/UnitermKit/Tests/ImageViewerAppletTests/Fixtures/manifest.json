@@ -1,0 +1,20 @@
+{
+  "com.adobe.photoshop-image" : "com.adobe.photoshop-image.psd",
+  "com.apple.icns" : "com.apple.icns.icns",
+  "com.compuserve.gif" : "com.compuserve.gif.gif",
+  "com.ilm.openexr-image" : "com.ilm.openexr-image.exr",
+  "com.microsoft.bmp" : "com.microsoft.bmp.bmp",
+  "com.microsoft.ico" : "com.microsoft.ico.ico",
+  "com.truevision.tga-image" : "com.truevision.tga-image.tga",
+  "org.khronos.astc" : "org.khronos.astc.astc",
+  "org.khronos.ktx" : "org.khronos.ktx.ktx",
+  "public.avif" : "public.avif.avif",
+  "public.heic" : "public.heic.heic",
+  "public.heics" : "public.heics.heics",
+  "public.jpeg" : "public.jpeg.jpeg",
+  "public.jpeg-2000" : "public.jpeg-2000.jp2",
+  "public.pbm" : "public.pbm.pbm",
+  "public.png" : "public.png.png",
+  "public.pvr" : "public.pvr.pvr",
+  "public.tiff" : "public.tiff.tiff"
+}

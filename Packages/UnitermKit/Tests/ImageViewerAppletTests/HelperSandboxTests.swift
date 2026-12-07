@@ -1,6 +1,5 @@
 import Foundation
 import HelperHost
-import ImageIO
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
@@ -77,9 +76,14 @@ final class HelperSandboxTests: XCTestCase {
   }
 
   /// Catches a type the helper reports but cannot decode under its sandbox, with no message that
-  /// names the format. A sample of every type with an encoder goes through the helper, and each
-  /// either decodes or fails with a message that names its format. Types with no encoder are
-  /// printed, since the test cannot sample them.
+  /// names the format. A committed 32 by 32 sample of every type goes through the helper, and each
+  /// either decodes or fails with a message that names its format. Types with no committed sample
+  /// are printed, since the test cannot sample them.
+  ///
+  /// The samples are committed because encoding them at test time can hang. On a macOS VM, the HEIF
+  /// encoder goes through a paravirtualized VideoToolbox path and `CGImageDestinationFinalize` never
+  /// returns. The test cannot prove a type that the helper gains later and that has no sample here.
+  /// Add one to `Fixtures`, with a line in its `manifest.json`.
   func testEverySampleableReportedTypeDecodesOrNamesItsFormat() async throws {
     let helper = shippedHelper ?? ImageFixtures.packageHelper()
     let client = ImageHelperClient(
@@ -93,38 +97,21 @@ final class HelperSandboxTests: XCTestCase {
     await expectEventually("no hello from \(helper.path)") { client.types != nil }
 
     let reported = SupportedImageTypes.imageIdentifiers(from: client.types ?? [])
-    let encodable = Set(
-      (CGImageDestinationCopyTypeIdentifiers() as? [String]) ?? [])
+    let samples = try Self.committedSamples()
 
     var unsampled: [String] = []
     var failures: [String] = []
 
     for identifier in reported {
-      guard encodable.contains(identifier), let type = UTType(identifier) else {
-        unsampled.append(identifier)
-        continue
-      }
-
-      let picture = ImageFixtures.quadrants(width: 32, height: 32)
-      let data = NSMutableData()
-
-      guard
-        let destination = CGImageDestinationCreateWithData(data, identifier as CFString, 1, nil)
-      else {
-        unsampled.append(identifier)
-        continue
-      }
-
-      CGImageDestinationAddImage(destination, picture, nil)
-
-      guard CGImageDestinationFinalize(destination), data.length > 0 else {
+      guard let sampleURL = samples[identifier], let type = UTType(identifier) else {
         unsampled.append(identifier)
         continue
       }
 
       let before = log.events.count
-      let ext = type.preferredFilenameExtension ?? "img"
-      let file = try openedFile(data as Data, named: "sample.\(ext)", in: folder)
+      let ext = sampleURL.pathExtension
+      let file = try openedFile(
+        try Data(contentsOf: sampleURL), named: "sample.\(ext)", in: folder)
 
       client.open(file)
       await expectEventually("\(identifier) never opened") {
@@ -175,9 +162,19 @@ final class HelperSandboxTests: XCTestCase {
     }
 
     print("image helper \(helper.path)")
-    print("types with no encoder, not sampled: \(unsampled.sorted().joined(separator: ", "))")
+    print(
+      "types with no committed sample, not sampled: \(unsampled.sorted().joined(separator: ", "))")
     print("types sampled: \(reported.count - unsampled.count) of \(reported.count)")
 
     XCTAssertEqual(failures, [], "types that fail without naming their format")
+  }
+
+  /// The committed sample for each type identifier, from `Fixtures/manifest.json`.
+  private static func committedSamples() throws -> [String: URL] {
+    let directory = Bundle.module.resourceURL!.appendingPathComponent("Fixtures", isDirectory: true)
+    let data = try Data(contentsOf: directory.appendingPathComponent("manifest.json"))
+    let manifest = try JSONDecoder().decode([String: String].self, from: data)
+
+    return manifest.mapValues { directory.appendingPathComponent($0) }
   }
 }
