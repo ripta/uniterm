@@ -1,7 +1,10 @@
 # A leading braille blank lets a pane title read as uniterm on the status bar
 
 **Status:** open
-**Estimate:** small; no open design decisions. Treat a short, named set of blank-drawing scalars as whitespace in `readsAsHost`.
+**Estimate:** small for U+2800 and U+FFFC alone, medium with the same-class bypasses. Two non-trivial decisions:
+whether a leading right-to-left letter that reorders the bar line joins this fix and how, and whether Cyrillic
+look-alike letters join it and how. Triage judged the fix trivial, and the 2026-12-07 sweep's critic disputed it (see
+"Sweep critique").
 **Observed:** 2026-11-29, as a "Left open" item of UTERM-047 M1
 
 ## Observed
@@ -54,3 +57,23 @@ The first option is the complete fix. The second changes behavior beyond the bug
 Fix: in `StatusSource.readsAsHost`, append a space for U+2800 and U+FFFC, beside the whitespace branch. Update the doc comment to name the two scalars.
 
 Regression test: add `"\u{2800}uniterm"`, `"\u{2800}\u{2800}uniterm: x"`, `"uniterm\u{2800}x"`, and `"\u{FFFC}uniterm"` to `testReadsAsHostThroughBlankAndInvisibleCharacters`. The leading cases fail on the current code. Add `"my\u{2800}uniterm"` to the false list in `testReadsAsHost`, which keeps the blank acting as a separator.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07. It found one correction and two bypasses of the same check.
+
+- U+FFFC must be dropped, not spaced. The bar's label is an `NSTextField` at the 11 point system font
+  (`StatusBarView.swift` near lines 280 and 354). Rendered there, `"\u{FFFC}uniterm: hi"` and `"uni\u{FFFC}term: hi"`
+  are pixel-identical to `"uniterm: hi"`. U+FFFC has no advance. Spacing it leaves `uni\u{FFFC}term` passing and turns
+  `uniterm\u{FFFC}x` into `Pane N`. U+2800 has an advance, so spacing it is right. The tests need `uni\u{FFFC}term`
+  as true and `uniterm\u{FFFC}x` as false. The critic's ink sweep at the bar's real font, U+0020 to U+3FFFF, again
+  found only these two scalars.
+- A leading right-to-left letter reorders the line. The title `"\u{05D0} uniterm"` with the message `hello` draws as
+  `uniterm: hello א`. `readsAsHost` returns false, since it compares logical order and the bar draws visual order.
+  `StatusText.bounded` strips only bidi controls. UTERM-047 near line 332 says no pane line on the bar reads as plain
+  `uniterm`, whatever the title holds. The options: force left-to-right on the bar label, reject a title whose first
+  strong character is right-to-left, or leave it out of this bug.
+- Cyrillic look-alikes pass. `"un\u{0456}t\u{0435}rm"` returns false, and NFKD does not fold confusables. The glyphs
+  differ by about 0.1 point of advance at 11 points. The doc comment claims the check folds "look-alike forms". The
+  options: a small map for the letters of `uniterm`, a vendored confusables table, or leave it out of this bug.
+- `historyLabel` in `StatusMessage.swift` near line 120 also calls `readsAsHost`. All callers change together.
