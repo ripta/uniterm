@@ -1,7 +1,7 @@
 # A JSON array of empty objects says it has no rows while the status bar counts them
 
 **Status:** open
-**Estimate:** small; no open design decisions. The message option is the complete fix, and the placeholder column is not.
+**Estimate:** small to medium; no open design decisions. The message option is the complete fix, and the placeholder column is not. The fix covers three places that make the same claim (see "Sweep critique").
 **Observed:** 2026-11-04, as a "Left open" item of the UTERM-009 M1-M4 report
 **Validation:** confirmed in code on 2026-12-07. Not run on screen.
 
@@ -45,3 +45,18 @@ Wording follows the neighbor lines, with the count from `session.snapshot.rowCou
 Fix would touch `DataViewerApplet.swift` (the `.loaded` case of `body()`).
 
 Regression test: in `Packages/UnitermKit/Tests/DataViewerAppletTests/`, load `[{}, {}]` through the applet and assert the body message mentions 2 rows and no columns, not "has no rows". It fails on the current code, which returns the "has no rows" text.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07. It did not dispute the message over the placeholder
+column. It found two more places that make the same false claim, and both join this fix.
+
+- A memory or budget stop with rows and no columns. `stoppedBeforeAnyRow` in `TableSession.swift` is true only with
+  no rows, so the table check in `body()` fails on the empty columns alone. The pane then says "so no rows are shown",
+  while `notices()` and the bar say "The first N rows". A large `[{}, {}, ...]` or JSONL of `{}` lines reaches it.
+- The nested-table popover in `NestedTable.swift` near lines 100 and 136 repeats the columns check. Opening the cell
+  of `[{"a": [{}, {}]}]` says the value "is empty", while the cell shows two objects.
+- The sheet message stays as it is. `SheetReader.finishRow` drops empty rows, so a sheet cannot reach the state. CSV
+  and TSV skip blank lines, so they cannot either. JSONL reaches it through the same `accept` path.
+- The neighbor messages put the title in curly quotes, such as "“data.json” has no rows." The new message follows
+  that form.
