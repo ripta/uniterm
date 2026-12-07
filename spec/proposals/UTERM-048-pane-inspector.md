@@ -1,6 +1,6 @@
 # UTERM-048: Pane Inspector
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
 **Updated:** 2026-12-07
 
