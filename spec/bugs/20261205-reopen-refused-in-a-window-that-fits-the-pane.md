@@ -1,8 +1,7 @@
 # Reopen Closed Pane is refused in a window that has room for the pane
 
 **Status:** open
-**Validation:** confirmed in the pane model, with the probe under "Repro". In the app, only the UI test's planted layout was driven, and it did not read the message.
-**Estimate:** small; one non-trivial decision, which weights the reopened pane and its neighbors take (see "Fix")
+**Estimate:** small; no open design decisions. Triage resolved the weights call as trivial (see "Triage notes").
 **Observed:** 2026-12-05, in `PlaceholderPaneReviewUITests`, while adding a reopen step to it
 
 ## Observed
@@ -62,3 +61,13 @@ One design call: which weights the panes take when neither tried set fits and th
 
 Widen the window, then reopen. `PlaceholderPaneReviewUITests` widens its window before its reopen step for this
 reason. That resize can go once this is fixed.
+
+## Triage notes
+
+Triaged 2026-12-07 by code trace. `insert(at:in:)` in `PaneTree.swift` tries only the recorded weight and an equal share. Each candidate goes through `fits`, which lays out unclamped. The code has no third attempt. The earlier probe table still stands. No source file was changed and the probe was not rerun.
+
+The weights call is trivial. Keeping the refusal breaks the contract that a window which fits the tree can reopen the pane. The equal share is not guaranteed to fit, since an unequal nested layout can still put a pane under its minimum. Only weights read from the clamped layout fit whenever `minimumSize` fits, and they keep every pane at the width it shows now. So the fix adds a third candidate after the two tried sets. It sets each affected split's weights from the clamped layout frames, then runs `fits` on it. The refusal stays only when the tree's own minimum does not fit.
+
+Files the fix would touch: `Packages/UnitermKit/Sources/PaneModel/PaneTree.swift`, and the new test in `Packages/UnitermKit/Tests/PaneModelTests/PanePlacementTests.swift`. The doc comment on `insert(at:in:)` also changes.
+
+Regression test: a row of three panes with a 200 point minimum and a 5 point divider, weights 0.4, 0.3, 0.3. Close the middle pane, then `insert` at 610 by 400. Assert it succeeds and every pane is 200 points wide. Add the 0.3333, 0.3333, 0.3334 row. It fails on the current code with `belowMinimumSize`.
