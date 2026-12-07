@@ -427,10 +427,15 @@ final class ControllingChipTests: XCTestCase {
 
     XCTAssertNotNil(items.first { $0.title == "Revoke All Controllers" })
 
-    let item = try XCTUnwrap(items.first { $0.title == "Revoke \(name("first"))" })
+    let menuName = rig.controller.controllerMenuName(revoked.owner)
+    let detail = try XCTUnwrap(menuName.detail, "the item says nothing to tell the two apart")
+    let item = try XCTUnwrap(
+      items.first {
+        $0.title == "Revoke \(menuName.title)" && $0.subtitle?.hasPrefix(detail) == true
+      })
 
     XCTAssertEqual(item.representedObject as? PaneControlAction, .revokeOne(revoked.owner))
-    XCTAssertEqual(item.subtitle, revoked.reach)
+    XCTAssertEqual(item.subtitle, "\(detail). \(revoked.reach)")
 
     rig.controller.revokeController(owner: revoked.owner, of: rig.pane)
 

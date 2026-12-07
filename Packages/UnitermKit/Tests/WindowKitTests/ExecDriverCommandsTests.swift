@@ -1102,12 +1102,16 @@ final class ExecDriverCommandsTests: XCTestCase {
 
     view.controlMark = shared.controller.controlMark(for: shared.member)
 
-    let menu = view.controlMenu().items.map(\.title)
+    let items = view.controlMenu().items
+    let menu = items.map(\.title)
     let name = driverName(shared.attachment)
+    let menuName = shared.controller.controllerMenuName(driver)
+    let detail = try XCTUnwrap(menuName.detail)
 
+    XCTAssertEqual(menuName.title, "perl")
     XCTAssertEqual(
-      menu.filter { $0.hasSuffix(name) && !$0.hasPrefix("Controller:") },
-      ["Revoke \(name)", "Resume \(name)"],
+      items.filter { $0.subtitle?.hasPrefix(detail) == true }.map(\.title),
+      ["Revoke perl", "Resume perl"],
       "Revoke and Resume left the suspended driver's badge: \(menu)")
 
     channel.resume()

@@ -225,17 +225,19 @@ extension MainWindowController {
     var lines: [PaneControlMark.ControllerLine] = []
     var seen = Set<SuspendTarget>()
 
-    func add(_ name: String, _ target: SuspendTarget) {
+    func add(_ name: String, _ target: SuspendTarget, menuName: ControllerMenuName? = nil) {
       guard let state = suspension(of: target), seen.insert(target).inserted else { return }
 
       lines.append(
         PaneControlMark.ControllerLine(
-          name: name, target: target, state: state.isSuspended ? .suspended : .running,
-          canResume: state.canResume))
+          name: name, menuName: menuName, target: target,
+          state: state.isSuspended ? .suspended : .running, canResume: state.canResume))
     }
 
     if let attachment = execAttachments[pane], attachment.channel != nil {
-      add(Self.driverName(of: attachment), .driver(pane))
+      add(
+        Self.driverName(of: attachment), .driver(pane),
+        menuName: attachment.owner.map(controllerMenuName))
     }
 
     for owner in controllers(of: pane).sorted() {
@@ -247,7 +249,7 @@ extension MainWindowController {
 
         switch authority.controllerProcessState(owner.id) {
         case .spawned:
-          add(name, .connection(owner.id))
+          add(name, .connection(owner.id), menuName: controllerMenuName(owner))
 
         case .other(let stopped):
           if stopped {
@@ -261,7 +263,7 @@ extension MainWindowController {
         if let attachment = execAttachments.values.first(where: { $0.owner == owner }),
           let driverPane = attachment.pane
         {
-          add(controllerName(owner), .driver(driverPane))
+          add(controllerName(owner), .driver(driverPane), menuName: controllerMenuName(owner))
         }
       }
     }

@@ -504,7 +504,7 @@ final class ExecLayoutTests: XCTestCase {
     for (window, ids) in [(first, one), (second, two)] {
       let tab = try XCTUnwrap(window.paneArea.applet(for: ids.pane)?.publishedTabs.first.id)
       let menu = try XCTUnwrap(window.tabMenu(for: ids.pane, tab: tab))
-      let name = window.controllerName(owner)
+      let name = window.controllerMenuName(owner).title
       let submenu = try XCTUnwrap(
         menu.items.first { $0.title == "Go to Tabs \(name) Controls" }?.submenu)
 
@@ -522,7 +522,7 @@ final class ExecLayoutTests: XCTestCase {
 
     let viewerTab = try XCTUnwrap(first.paneArea.applet(for: one.member)?.publishedTabs.first.id)
     let viewerMenu = try XCTUnwrap(first.tabMenu(for: one.member, tab: viewerTab))
-    let name = first.controllerName(owner)
+    let name = first.controllerMenuName(owner).title
     let goTo = try XCTUnwrap(viewerMenu.items.first { $0.title == "Go to \(name)\u{2019}s Tab" })
 
     first.paneArea.focus(one.member)
@@ -549,7 +549,7 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, member) = try await viewerBeside(fixture, controller)
     let applet = try XCTUnwrap(controller.paneArea.applet(for: pane) as? SlidesFixture)
     let owner = try XCTUnwrap(controller.execAttachments[pane]?.owner)
-    let name = controller.controllerName(owner)
+    let name = controller.controllerMenuName(owner).title
 
     XCTAssertNil(applet.publishedTabs.paneLevelTab, "the pane shows no bar")
 

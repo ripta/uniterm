@@ -24,11 +24,18 @@ struct PaneControlMark: Equatable {
   /// included. Revoke All Controllers ends all of them.
   var controllers: [String] = []
 
+  /// The owner's name split for the menu's owner line: the name, and the detail under it.
+  var ownerMenuName: ControllerMenuName?
+
   /// One controller the user may revoke alone, with what its revoke reaches. The reach is the
   /// item's subtitle, so the user sees what a revoke ends before choosing it.
   struct Revocation: Equatable {
     let owner: GroupOwner
     let name: String
+
+    /// The name split for the revoke item: the title, and the detail on its second line.
+    var menuName: ControllerMenuName? = nil
+
     let reach: String
 
     /// What the controller's process is doing, when uniterm started it. Its Suspend or Resume item
@@ -57,6 +64,10 @@ struct PaneControlMark: Equatable {
     }
 
     var name: String
+
+    /// The name split for the suspend or resume item, when the item has one.
+    var menuName: ControllerMenuName? = nil
+
     var target: SuspendTarget?
     var state: State
 
@@ -1087,9 +1098,17 @@ final class PaneFrameView: NSView {
     let menu = NSMenu()
     let mark = controlMark
 
+    let ownerLine = mark?.owner.map { "Owner: \($0)" }
+
     for line in mark?.summaryWithoutKeys ?? [] {
       let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
       item.isEnabled = false
+
+      if line == ownerLine, let name = mark?.ownerMenuName {
+        item.title = "Owner: \(name.title)"
+        item.subtitle = name.detail
+      }
+
       menu.addItem(item)
     }
 
@@ -1177,8 +1196,10 @@ final class PaneFrameView: NSView {
 
       let resuming = line.state == .suspended || line.canResume
       let item = NSMenuItem(
-        title: "\(resuming ? "Resume" : "Suspend") \(line.name)",
+        title: "\(resuming ? "Resume" : "Suspend") \(line.menuName?.title ?? line.name)",
         action: #selector(runControlAction(_:)), keyEquivalent: "")
+
+      item.subtitle = line.menuName?.detail
 
       item.setAccessibilityIdentifier("pane-control-\(resuming ? "resume" : "suspend")-\(index)")
       item.target = self
@@ -1190,10 +1211,10 @@ final class PaneFrameView: NSView {
 
     for (index, revocation) in revocations.enumerated() {
       let item = NSMenuItem(
-        title: "Revoke \(revocation.name)", action: #selector(runControlAction(_:)),
-        keyEquivalent: "")
+        title: "Revoke \(revocation.menuName?.title ?? revocation.name)",
+        action: #selector(runControlAction(_:)), keyEquivalent: "")
 
-      item.subtitle = revocation.reach
+      item.subtitle = ControllerMenuName.subtitle(revocation.menuName?.detail, revocation.reach)
       item.setAccessibilityIdentifier("pane-control-revoke-\(index)")
       item.target = self
       item.representedObject = PaneControlAction.revokeOne(revocation.owner)
@@ -1262,5 +1283,20 @@ final class PaneFrameView: NSView {
     layer.backgroundColor = palette[.base].cgColor
     layer.borderWidth = isFocused && showsFocusMarker ? Self.gutter : 0
     layer.borderColor = palette[.blue].cgColor
+  }
+}
+
+/// A controller's name as a menu item shows it: the name alone as the title, and what tells it
+/// apart from another of the same name, its kind, ID, driver number, and PID, as the detail on the
+/// item's second line.
+struct ControllerMenuName: Equatable {
+  var title: String
+  var detail: String?
+
+  /// The detail, then the item's own note, as one second line.
+  static func subtitle(_ detail: String?, _ note: String) -> String {
+    guard let detail else { return note }
+
+    return "\(detail). \(note)"
   }
 }

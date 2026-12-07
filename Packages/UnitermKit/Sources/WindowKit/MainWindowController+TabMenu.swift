@@ -75,11 +75,13 @@ extension MainWindowController {
     func addRevoke(_ owner: GroupOwner, section: String, index: Int) {
       guard revokable.insert(owner).inserted else { return }
 
+      let menuName = controllerMenuName(owner)
       let item = add(
-        "Revoke \(controllerName(owner))", .revoke(owner),
+        "Revoke \(menuName.title)", .revoke(owner),
         identifier: "tab-menu-revoke-\(section)-\(index)")
 
-      item.subtitle = revocationReach(of: owner, from: pane)
+      item.subtitle = ControllerMenuName.subtitle(
+        menuName.detail, revocationReach(of: owner, from: pane))
 
       guard let target = suspendTarget(of: owner), let state = suspension(of: target) else {
         return
@@ -87,14 +89,17 @@ extension MainWindowController {
 
       let resuming = state.isSuspended || state.canResume
 
-      add(
-        "\(resuming ? "Resume" : "Suspend") \(controllerName(owner))",
+      let suspendItem = add(
+        "\(resuming ? "Resume" : "Suspend") \(menuName.title)",
         .suspension(target, resuming: resuming),
         identifier: "tab-menu-\(resuming ? "resume" : "suspend")-\(section)-\(index)")
+
+      suspendItem.subtitle = menuName.detail
     }
 
     func addControlledTabs(of owner: GroupOwner, from origin: PaletteTabKey, index: Int) {
-      let name = PaletteText.neutralized(controllerName(owner))
+      let menuName = controllerMenuName(owner)
+      let name = PaletteText.neutralized(menuName.title)
       let links = controlledLinks(of: owner, from: origin)
 
       let item = NSMenuItem(
@@ -102,9 +107,10 @@ extension MainWindowController {
 
       item.setAccessibilityIdentifier("tab-menu-go-to-controlled-\(index)")
       item.isEnabled = !links.isEmpty && actionsEnabled
+      item.subtitle = menuName.detail.map(PaletteText.neutralized)
 
       if links.isEmpty {
-        item.subtitle = "It can act on no other tab."
+        item.subtitle = ControllerMenuName.subtitle(item.subtitle, "It can act on no other tab.")
       } else {
         item.submenu = controlledTabsMenu(links, pane: pane, tab: tab, title: title, index: index)
       }
@@ -129,13 +135,18 @@ extension MainWindowController {
 
       for (index, owner) in granted.enumerated() {
         if let link = controllingLink(of: owner, from: origin) {
-          let name = PaletteText.neutralized(controllerName(owner))
+          let menuName = controllerMenuName(owner)
+          let name = PaletteText.neutralized(menuName.title)
           let item = add(
             "Go to \(name)\u{2019}s Tab", .goTo(link), identifier: "tab-menu-go-to-tab-\(index)")
 
-          item.subtitle = targetInfo(link.target).flatMap { info in
+          let place = targetInfo(link.target).flatMap { info in
             windowLabel(of: info.window).map { "\($0) \u{00B7} \(info.subtitle)" }
           }
+
+          let lines = [menuName.detail.map(PaletteText.neutralized), place].compactMap { $0 }
+
+          item.subtitle = lines.isEmpty ? nil : lines.joined(separator: " \u{00B7} ")
         }
 
         addRevoke(owner, section: "authority", index: index)
