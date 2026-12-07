@@ -121,6 +121,8 @@ class FakeApplet: Applet {
       var tab = authority.applyingChip(
         to: AppletTab(id: id, title: title, details: tabDetails[index] ?? []))
 
+      for marker in tabMarkers[id] ?? [] { tab.markers.insert(marker) }
+
       if !tabOwners.isEmpty {
         if let marker = authority.marker(forTabOwnedBy: tabOwners[id]) {
           tab.markers.insert(marker)
@@ -359,6 +361,10 @@ class FakeApplet: Applet {
   var extraMarkers: [AppletMarker] = [] {
     didSet { host?.appletTabsDidChange(self) }
   }
+
+  /// Markers a tab carries whatever the tab count, set without telling the host, so a test shows
+  /// what a poll finds that no change announced.
+  var tabMarkers: [AppletTabID: [AppletMarker]] = [:]
 
   /// Every marker action the host asked the fake to perform, oldest first.
   var performedMarkerActions: [AppletMarkerAction] = []

@@ -299,3 +299,56 @@ These are tagged in the Decision Log:
 - adr-impact: consistent with ADR-02, ADR-03, ADR-05, ADR-08, ADR-13, and ADR-14, with no conflict.
   - The inspection contract cuts across every applet. The proposal's Decision Log covers it, so no ADR candidate was
     recorded.
+
+## M5: Markers
+
+Commit: "Show each tab's markers in the Pane Inspector as raw state".
+
+### What was built
+
+- Tab markers ride the tabs the snapshot already holds. Each tab section lists them after "Selected".
+- A new panel-only snapshot field holds the pane-level markers, the driver chip included. It is computed by
+  `paneLevelMarkers`, the same function the window draws from. It shows as "Markers beside the badge", after the
+  controllers.
+- Raw state only. Kind and action show as their raw words, and no marker view, symbol, or color is drawn. A test walks
+  the panel and finds no marker view.
+- Chip names show as one JSON array, labeled as claims, and are never joined to a controller row.
+- Authority grants show sorted. Under each grant a note gives the standing of the controller row holding that grant.
+  When no row holds it, the note reads "Not a controller of this pane now".
+- `list-panes` is unchanged. A new test lists a pane with and without all three marker kinds and finds equal records.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check`, `make build` | pass |
+| `make test-package-select PACKAGE_TESTS='WindowKitTests'` | pass, 203 s |
+| `make test-app-select UI_TESTS='PaneInspectorUITests MarkerUITests'` | 41 tests, pass, 319 s |
+| fix round: fmt, lint, check, marker, inspection, and listing classes | pass |
+
+Scope: as planned. `launchInspecting` took an `environment:` parameter instead of hoisting a shared helper, so no
+shared UI helper changed and the full suite was not needed.
+
+The implementer viewed the capture. A picked-up second tab lists "Marker: runEnded" and its actions. The pane-level
+section reads none, and no indicator appears.
+
+### Best guesses
+
+These are tagged in the Decision Log:
+
+- Tab markers need no new mask bit.
+- The pane-level markers get their own section. This one is tagged as an addition.
+- Raw words only, with no indicator.
+- Claims stay apart from verified identities. This one is tagged as an addition.
+- The actions field is shown only for kinds that can have actions.
+
+### Review
+
+- Reviewer: no blocking issues. Fixed:
+  - The pane-level section is now tagged as an addition, and M5's bullet covers it.
+  - The note "published earlier" claimed more than the join knows, and was removed.
+  - A test comment overstated what its test checks.
+  - Two amendment markers for one edit became one.
+- adr-impact: consistent with ADR-13 and ADR-14. It is also consistent with ADR-15 and ADR-17, which are proposed.
+  - ADVISORY, ADR-17: the panel shows a marker's raw kind word, not the badge's wording. That is deliberate, but if
+    ADR-17 is accepted, raw words become a second name for the same marker.

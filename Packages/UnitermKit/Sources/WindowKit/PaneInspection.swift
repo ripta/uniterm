@@ -109,6 +109,7 @@ extension PaneInspection {
     }
 
     sections.append(contentsOf: controllerSections(snapshot.controllerRows))
+    sections.append(paneMarkerSection(snapshot))
     sections.append(descriptionSection(snapshot))
     sections.append(
       contentsOf: tabSections(
@@ -313,6 +314,71 @@ extension PaneInspection {
     }
   }
 
+  /// The markers beside the pane's badge, as the window draws them. It lists raw state and draws
+  /// no indicator.
+  private static func paneMarkerSection(_ snapshot: PaneSnapshot) -> InspectorSection {
+    InspectorSection(
+      id: "pane-markers", heading: "Markers beside the badge",
+      fields: markerFields(
+        AppletMarkerSet(snapshot.paneMarkers), key: "pane-level", rows: snapshot.controllerRows))
+  }
+
+  /// A marker's raw state: its kind, its actions, and what it names. The kind and the actions are
+  /// the host's own words. The grants and the names are what the applet and the window published,
+  /// so each shows as a list the panel labels a claim, and a separator in a name cannot forge an
+  /// entry.
+  ///
+  /// A grant shows its standing beside it, joined by the host-minted grant string and never by a
+  /// name. A grant no controller of the pane holds now says so.
+  static func markerFields(_ markers: AppletMarkerSet, key: String, rows: [ControllerRow])
+    -> [InspectorField]
+  {
+    guard !markers.isEmpty else { return [note("\(key)-markers", "Markers", "none")] }
+
+    var fields: [InspectorField] = []
+
+    for marker in markers.ordered {
+      let base = "\(key)-marker-\(marker.kind.rawValue)"
+
+      fields.append(text(base, "Marker", marker.kind.rawValue))
+
+      if !marker.kind.possibleActions.isEmpty {
+        fields.append(
+          InspectorField(
+            id: "\(base)-actions", label: "Marker actions",
+            value: .json(.array(marker.actions.map { .string($0.rawValue) }))))
+      }
+
+      if marker.kind == .authority {
+        let grants = marker.owners.map(\.grant).sorted()
+
+        fields.append(
+          InspectorField(
+            id: "\(base)-grants", label: "Authority: grants (as the applet published them)",
+            value: .json(.array(grants.map(JSONValue.string)))))
+
+        for (index, grant) in grants.enumerated() {
+          let row = rows.first { $0.owner.description == grant }
+
+          fields.append(
+            note(
+              "\(base)-grant-\(index)-standing", "Grant \(index + 1) standing",
+              row.map(standing(of:)) ?? "Not a controller of this pane now"))
+        }
+      }
+
+      if marker.kind == .chip {
+        fields.append(
+          InspectorField(
+            id: "\(base)-names",
+            label: "Chip: controller names (claims, as the badge shows them)",
+            value: .json(.array(marker.controllers.map(JSONValue.string)))))
+      }
+    }
+
+    return fields
+  }
+
   private static func tabSections(_ snapshot: PaneSnapshot, expansion: TabExpansion)
     -> [InspectorSection]
   {
@@ -336,6 +402,8 @@ extension PaneInspection {
           value: .json(.array(tab.details.map(JSONValue.string)))),
         note("\(key)-selected", "Selected", yesNo(isSelected)),
       ]
+
+      fields += markerFields(tab.markers, key: key, rows: snapshot.controllerRows)
 
       for section in applet[tab.id] ?? [] {
         for field in section.fields {

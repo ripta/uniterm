@@ -48,9 +48,10 @@ final class PaneInspectorUITests: UnitermUITestCase {
   }
 
   private func launchInspecting(
-    pasteboard: NSPasteboard? = nil, arguments: [String] = []
+    pasteboard: NSPasteboard? = nil, arguments: [String] = [],
+    environment extra: [String: String] = [:]
   ) -> XCUIApplication {
-    var environment: [String: String] = [:]
+    var environment = extra
 
     if let pasteboard {
       environment["UNITERM_TEST_INSPECTOR_PASTEBOARD"] = pasteboard.name.rawValue
@@ -1036,5 +1037,81 @@ final class PaneInspectorUITests: UnitermUITestCase {
     XCTAssertTrue(
       pollUntil(timeout: 15) { self.appletValue("launcher-filter", tab: false, in: app) == "ima" },
       "the filter never showed: [\(appletValue("launcher-filter", tab: false, in: app))]")
+  }
+
+  // MARK: Markers
+
+  /// Plants a window whose one pane is the marked fixture, with `tabs` tabs, and opens it with the
+  /// panel showing. The fixture's second tab, or its only tab, carries the run-end marker.
+  private func openMarkedFixtureInspecting(tabs: Int) throws -> XCUIApplication {
+    try plantLayout(
+      """
+      {"version":1,"windows":[{"frame":{"x":100,"y":100,"width":900,"height":600},"highWaterMark":1,
+      "tree":{"kind":"pane","id":1,"applet":{"type":"fixture-marked","version":1,
+      "payload":{"tabs":\(tabs)}}}}]}
+      """)
+
+    let app = launchInspecting(environment: ["UNITERM_TEST_APPLETS": "1"])
+
+    XCTAssertTrue(
+      mainWindow(in: app).groups["pane-1"].waitForExistence(timeout: 15),
+      "the marked fixture never opened")
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    return app
+  }
+
+  private func markerCells(_ suffix: String, in app: XCUIApplication) -> XCUIElementQuery {
+    app.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH 'inspector-value-tab-' AND identifier ENDSWITH %@",
+        "-marker-\(suffix)"))
+  }
+
+  /// Catches a tab's markers that the panel does not list, list in the wrong tab, or keep after the
+  /// tab drops them. The second tab of the marked fixture carries the run-end kind. Its section
+  /// lists the kind and its action as raw words once expanded, and Rebuild Tab from the bar's menu
+  /// removes them without a poll's help. The capture shows the section.
+  func testATabsMarkersShowInItsSectionAndGoWhenTheTabDropsThem() throws {
+    let app = try openMarkedFixtureInspecting(tabs: 2)
+    let header = section(withPrefix: "Tab 2", in: app)
+
+    XCTAssertTrue(header.appears(timeout: 10))
+    XCTAssertEqual(header.value as? String, "collapsed")
+    XCTAssertEqual(markerCells("runEnded", in: app).count, 0, "a collapsed tab drew its markers")
+
+    header.click()
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.markerCells("runEnded", in: app).count == 1 },
+      "the marker never listed")
+    XCTAssertEqual(markerCells("runEnded", in: app).firstMatch.value as? String, "runEnded")
+    XCTAssertTrue(
+      (markerCells("runEnded-actions", in: app).firstMatch.value as? String ?? "")
+        .contains("rebuildTab"))
+
+    scrollPanelToEnd(in: app)
+    keepForReview(app.windows["pane-inspector"], check: "pane-inspector", name: "tab-markers")
+
+    anyElement("tab-1", in: app).rightClick()
+    app.menuItems["Rebuild Tab"].click()
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.markerCells("runEnded", in: app).count == 0 },
+      "the panel kept a marker the tab dropped")
+  }
+
+  /// Catches a one-tab pane whose pane-level markers the panel does not list. The marker beside the
+  /// badge shows in the "Markers beside the badge" section as raw state.
+  func testThePaneLevelMarkerShowsInItsOwnSection() throws {
+    let app = try openMarkedFixtureInspecting(tabs: 1)
+
+    XCTAssertTrue(
+      anyElement("inspector-value-pane-level-marker-runEnded", in: app).appears(timeout: 10),
+      "the pane-level marker never listed")
+    XCTAssertEqual(value("pane-level-marker-runEnded", in: app), "runEnded")
+    XCTAssertTrue(value("pane-level-marker-runEnded-actions", in: app).contains("rebuildTab"))
   }
 }

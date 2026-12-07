@@ -55,10 +55,14 @@ struct PaneSnapshot: Sendable, Equatable {
     /// What the applet publishes about each tab the reader opened. For the inspector only.
     static let tabSections = Fields(rawValue: 1 << 19)
 
+    /// The markers beside the pane's badge, as the window draws them. For the inspector only.
+    static let paneMarkers = Fields(rawValue: 1 << 20)
+
     static let all: Fields = [
       .focus, .control, .groupOwner, .controllers, .title, .segments, .running, .runningLabels,
       .unsavedWork, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
       .controllerRows, .groupRecord, .adoption, .controlIntent, .paneSections, .tabSections,
+      .paneMarkers,
     ]
   }
 
@@ -87,6 +91,7 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedControlIntent: SavedPaneControl?
   private var storedPaneSections: [AppletInspectionSection] = []
   private var storedTabSections: [AppletTabID: [AppletInspectionSection]] = [:]
+  private var storedPaneMarkers: [AppletMarker] = []
 
   var isFocused: Bool { require(.focus, storedIsFocused) }
 
@@ -116,7 +121,13 @@ struct PaneSnapshot: Sendable, Equatable {
   /// The description with its in-memory parts, which its Codable form drops.
   var description: AppletDescription? { require(.description, storedDescription) }
 
+  /// Each tab carries its markers, in `AppletTab.markers`. `list-panes` never projects them.
   var tabs: AppletTabList { require(.tabs, storedTabs ?? Self.noTabs) }
+
+  /// The markers the pane draws beside its badge, from the one `publishedTabs` read and the
+  /// window's driver names. A driver's chip shows here whatever the tab count, and is on no tab.
+  /// The names on a chip are the controllers' own claims.
+  var paneMarkers: [AppletMarker] { require(.paneMarkers, storedPaneMarkers) }
 
   /// The program that opened each tab, for the tabs of an applet that tracks it. It is the raw
   /// grant. Whether the grant is the reader's own is the reader's to decide.
@@ -215,11 +226,16 @@ struct PaneSnapshot: Sendable, Equatable {
       storedControlIntent = controller.paneControls.intent(of: pane)
     }
 
-    guard !fields.isDisjoint(with: [.tabs, .tabOwners, .tabSections]) else { return }
+    guard !fields.isDisjoint(with: [.tabs, .tabOwners, .tabSections, .paneMarkers]) else { return }
 
     let published = applet.publishedTabs
 
     if fields.contains(.tabs) { storedTabs = published }
+
+    if fields.contains(.paneMarkers) {
+      storedPaneMarkers = MainWindowController.paneLevelMarkers(
+        of: published, driverNames: controller.driverNames(for: pane))
+    }
 
     if fields.contains(.tabSections) {
       for tab in published.all where expanding.isOpen(tab.id, selected: published.selected) {

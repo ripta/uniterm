@@ -126,7 +126,11 @@ Pane level:
 Tab level:
 
 - ID, title, details, and whether it is selected
-- Markers, once UTERM-041 adds them (M5)
+- Markers: each marker's kind and actions as raw words, the grants an authority marker names, and the controller names
+  a chip carries
+
+Pane level, markers: the markers the pane draws beside its badge, in a section after the controllers. They include a
+driver's chip, which no tab carries. Amended 2026-12-07; see Decision Log
 
 Titles, details, directories, labels, segments, controller names, payloads, and applet sections are untrusted text,
 since a program may set them. How the panel draws them is open, per "Drawing untrusted text raw".
@@ -443,7 +447,8 @@ None.
   named, and asking for a field that was not read traps in debug builds and answers a safe default in release. It
   holds the window and node IDs, the type, the window's state for the pane (focus, control, owning group,
   controllers), every contract field the panel lists, the description with its undo-only and verbatim parts, and the
-  tabs with their applet-side IDs. The section members and the markers of M4 and M5 are not in it yet.
+  tabs with their applet-side IDs. Each tab carries its markers. The section members came in M4, and the pane-level
+  markers in M5.
 - `list-panes` and the `adopt-group` member records now build from it through one projection, which names the fields a
   script may see and is the only place that cleans and bounds untrusted text or mints a script identity. The projection
   reads neither the description nor the controllers. A pane the caller is not shown is read for no title and no
@@ -700,11 +705,41 @@ None.
 
 ### M5: Markers
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The snapshot carries each tab's markers, with their kind and actions, once UTERM-041 M1 adds them
-- The panel shows them in each tab's section
+- The panel shows them in each tab's section, and the pane's own beside its badge in a section of its own. Amended
+  2026-12-07; see Decision Log. It said before: "The panel shows them in each tab's section"
 - `list-panes` output does not change
+
+**As built:**
+
+- Each tab's markers were already in the snapshot, since it stores the tabs the applet publishes and each tab carries
+  its marker set. No field was added for them. A test pins that a tab's kinds, their order, and their actions come
+  through, and that another tab's are empty.
+- The snapshot gains one panel-only field, for the markers beside the pane's badge. It holds the list the window draws,
+  built from the same one read of the published tabs plus the window's driver names. A driver's chip is on no tab, so
+  this is the only place the snapshot holds it. A test holds it equal to the drawn list for a one-tab fake, and for a
+  real exec driver.
+- A tab's section lists its markers after "Selected", before the applet's own fields. Each marker gives its kind and its
+  actions as raw words, such as `runEnded` and `rebuildTab`. An authority marker adds the sorted grants it names, and a
+  chip adds the controller names in order. A tab with no markers says "none". The markers are host fields, so a
+  collapsed tab builds them and draws them only when it opens. A change in a collapsed tab's markers redraws once.
+- The pane gets a "Markers beside the badge" section after the controllers and before the description.
+- A marker is never drawn as an indicator. No marker view, symbol, color, or meaning text is in the panel.
+- Grants and names are claims. A chip's names show under "Chip: controller names (claims, as the badge shows them)",
+  and an authority marker's grants show under "Authority: grants (as the applet published them)". Under each grant, a
+  note says what the controller row with that same grant string is: the standing label the Controllers sections use,
+  or "Not a controller of this pane now" when no row holds it. The join is by the host-minted grant
+  string and never by a name.
+- `list-panes` is unchanged. A test lists a pane with and without all three marker kinds and finds equal records, with no
+  kind, grant, or name in the output. The panel-only field is added to the test that keeps such fields out of the
+  projections.
+- Tests: package tests for the snapshot, the section's exact IDs and values, the claim labels, the escaped, capped, and
+  copyable drawing, no marker view in the panel, and the announced and polled redraws. UI tests show a tab's markers in
+  its expanded section, their removal after Rebuild Tab, and the pane-level section. The review capture is of the tab's
+  marker fields.
+- The decisions are in the Decision Log as run best guesses.
 
 ## Decision Log
 
@@ -890,6 +925,19 @@ None.
   collapsed tab shows its values on the turn it opens. The M2 entry on collapsible tab sections is unchanged.
 - 2026-12-07 (run best guess): test fixtures keep the empty default for both members. The base fixture class declares them,
   so a fixture that publishes sections is reached through `any Applet`.
+- 2026-12-07 (run best guess, addition): M5 puts the pane-level markers in a panel-only snapshot field and a section of their own,
+  "Markers beside the badge". The proposal listed markers only at tab level. A driver's chip is on no tab, and a one-tab
+  pane draws its tab's markers at the pane, so a tab-only listing would leave the badge's chip out of the panel. "What
+  the panel shows" is amended to say so. Its tab-level bullet said before: "Markers, once UTERM-041 adds them (M5)", and
+  it had no pane-level markers. M5's second bullet is amended the same way.
+- 2026-12-07 (run best guess): a tab's markers ride the tabs the snapshot already holds, with no new mask bit.
+  `list-panes` names its fields one by one, so markers stay out of its output, and a test pins it.
+- 2026-12-07 (run best guess, addition): the panel shows more than a marker's kind and actions. It also shows the grants an
+  authority marker names and the controller names a chip carries, each under a label that says it is a claim. A grant
+  also shows the standing of the controller row with the same grant string. The markers carry these values, and the
+  panel shows hidden state raw as a goal. No name is ever joined to a row, since a name proves nothing.
+- 2026-12-07 (run best guess): markers show as raw words and never as indicators, as the Impacts entry on UTERM-041 says.
+  A marker's meaning text and symbol appear nowhere in the panel.
 - 2026-12-07: ADR candidate (cuts across the system): app-level input suppression happens only in the one
   `UnitermApplication` `sendEvent` gate, never in per-applet monitors. Undecided. Found in UTERM-048 M3.
 
