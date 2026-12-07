@@ -1,4 +1,6 @@
 import AppKit
+import DirectoryResolution
+import StatusKit
 import UniformTypeIdentifiers
 
 /// What an open panel is asked to show. The start directory is always explicit, so the panel never
@@ -17,27 +19,41 @@ public struct OpenPanelRequest: Sendable, Equatable {
     self.contentTypes = contentTypes
   }
 
-  /// The request for a pane that reports `currentDirectory`. A pane with none, or one whose folder
-  /// is gone, starts the panel in the home folder.
-  public init(
+  /// The request for a pane that reports `currentDirectory`. The folder is resolved off the main
+  /// thread, and the panel starts in home when the folder is missing or does not answer in time.
+  /// `didNotAnswer` names a folder that did not answer, so the caller can say so.
+  @MainActor
+  public static func resolving(
     startingIn currentDirectory: String?, allowsMultipleSelection: Bool,
-    contentTypes: [UTType]? = nil
-  ) {
-    self.init(
-      directory: Self.startDirectory(for: currentDirectory),
-      allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes)
+    contentTypes: [UTType]? = nil, resolver: DirectoryResolver,
+    wait: @escaping PanelWait = DirectoryResolver.twoSeconds
+  ) async -> (request: OpenPanelRequest, didNotAnswer: String?) {
+    let start = await resolver.panelStart(for: currentDirectory, wait: wait)
+
+    switch start {
+    case .folder(let directory):
+      return (
+        OpenPanelRequest(
+          directory: URL(fileURLWithPath: directory.path, isDirectory: true),
+          allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes), nil
+      )
+
+    case .home(let home, let folder):
+      return (
+        OpenPanelRequest(
+          directory: URL(fileURLWithPath: home.path, isDirectory: true),
+          allowsMultipleSelection: allowsMultipleSelection, contentTypes: contentTypes), folder
+      )
+    }
   }
 
-  static func startDirectory(for path: String?) -> URL {
-    var isDirectory: ObjCBool = false
+  /// What the status bar says when a panel opened in home because its folder did not answer. The
+  /// folder came from a program or a file, so it is cleaned as the status bar cleans such text.
+  public static func didNotAnswerNotice(_ folder: String) -> String {
+    let shown = StatusText.bounded(folder, maximumBytes: 120)
 
-    if let path, path.hasPrefix("/"),
-      FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue
-    {
-      return URL(fileURLWithPath: path, isDirectory: true)
-    }
-
-    return FileManager.default.homeDirectoryForCurrentUser
+    return "The folder \u{201C}\(shown)\u{201D} did not answer in 2 seconds. "
+      + "The panel opened in the home folder."
   }
 }
 

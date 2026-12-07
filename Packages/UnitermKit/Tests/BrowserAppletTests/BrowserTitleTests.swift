@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import XCTest
 
 @testable import BrowserApplet
@@ -86,7 +87,10 @@ final class BrowserTitleTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    guard case .reopened(let title) = harness.applet.reopenTab(stamp: stamp) else {
+    guard
+      case .reopened(let title) = harness.applet.reopenTab(
+        stamp: stamp, startingIn: nil, select: true)
+    else {
       return XCTFail("the closed tab did not reopen")
     }
 

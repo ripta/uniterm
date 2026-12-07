@@ -1,3 +1,4 @@
+import DirectoryTestSupport
 import XCTest
 
 @testable import TerminalSurface
@@ -117,7 +118,7 @@ final class ShellWordsTests: XCTestCase {
     ]
 
     for (words, expected) in cases {
-      let launch = TerminalLaunch.program(words)
+      let launch = TerminalLaunch.program(words, workingDirectory: .testing("/synthetic"))
       XCTAssertEqual(launch.environment["TERM"], expected, "\(words)")
       XCTAssertEqual(launch.program, words)
     }
@@ -126,7 +127,8 @@ final class ShellWordsTests: XCTestCase {
   /// Catches a fallback that replaces the caller's environment instead of adding to it.
   func testSshFallbackKeepsTheCallersEnvironment() {
     let launch = TerminalLaunch.program(
-      ["ssh", "host"], environment: ["LANG": "C"], version: "9.9")
+      ["ssh", "host"], workingDirectory: .testing("/synthetic"), environment: ["LANG": "C"],
+      version: "9.9")
 
     XCTAssertEqual(
       launch.environment,
@@ -139,15 +141,18 @@ final class ShellWordsTests: XCTestCase {
   /// Catches a launch that leaves libghostty's `TERM_PROGRAM=ghostty` in place. Both factories add
   /// uniterm's name and the given version, and a variable from the caller still replaces them.
   func testLaunchesReportUnitermAndItsVersion() {
-    let shell = TerminalLaunch.loginShell(version: "1.2.3")
-    let program = TerminalLaunch.program(["vim"], version: "1.2.3")
+    let shell = TerminalLaunch.loginShell(
+      workingDirectory: .testing("/synthetic"), version: "1.2.3")
+    let program = TerminalLaunch.program(
+      ["vim"], workingDirectory: .testing("/synthetic"), version: "1.2.3")
     let expected = ["TERM_PROGRAM": "uniterm", "TERM_PROGRAM_VERSION": "1.2.3"]
 
     XCTAssertEqual(shell.environment, expected)
     XCTAssertEqual(program.environment, expected)
 
     let overridden = TerminalLaunch.loginShell(
-      environment: ["TERM_PROGRAM": "other"], version: "1.2.3")
+      workingDirectory: .testing("/synthetic"), environment: ["TERM_PROGRAM": "other"],
+      version: "1.2.3")
     XCTAssertEqual(overridden.environment["TERM_PROGRAM"], "other")
   }
 }

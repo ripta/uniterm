@@ -93,9 +93,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalMenuActions, NS
       return pointer
     }
 
-    if let directory = launch.workingDirectory {
-      config.working_directory = UnsafePointer(copy(directory))
-    }
+    config.working_directory = UnsafePointer(copy(launch.workingDirectory.path))
 
     // libghostty runs a command through `/bin/sh -c` and has no call for an argument list. Every
     // word is quoted, so the shell sees the program and its arguments exactly as uniterm has them.

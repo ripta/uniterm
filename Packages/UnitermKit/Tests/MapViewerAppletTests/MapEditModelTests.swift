@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import AtomicFile
+import DirectoryTestSupport
 import Foundation
 import GeoData
 import XCTest
@@ -60,7 +61,7 @@ final class MapEditModelTests: XCTestCase {
   ) {
     let features = (0..<pins).map { GeoFixtures.point("P\($0)", Double($0), Double($0)) }
     let file = try scratch.write("places.geojson", GeoFixtures.collection(features))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -185,7 +186,8 @@ final class MapEditModelTests: XCTestCase {
   /// The edit is refused, and edits open once the file has loaded.
   func testAnEditOnARestoredPaneBeforeItStartsIsRefused() async throws {
     let (applet, _, original, _) = try await loaded(try GeoScratch(self))
-    let restored = try MapViewerApplet(restoring: applet.describe())
+    let restored = try MapViewerApplet(
+      restoring: applet.describe(), directories: DirectoryResolver.testing())
 
     XCTAssertFalse(restored.canEdit)
 
@@ -442,7 +444,8 @@ final class MapEditModelTests: XCTestCase {
 
     let edited = try XCTUnwrap(applet.document)
     let description = applet.describe()
-    let reopened = try MapViewerApplet(restoring: description)
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     reopened.host = host
 

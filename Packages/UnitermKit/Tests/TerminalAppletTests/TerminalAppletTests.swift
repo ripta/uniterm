@@ -1,7 +1,9 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import StatusKit
+import Synchronization
 import Theme
 import XCTest
 
@@ -133,7 +135,8 @@ final class TerminalAppletTests: XCTestCase {
   private func makeApplet() -> (TerminalApplet, FakeEngine, RecordingHost, FakeSession) {
     let engine = FakeEngine()
     let host = RecordingHost()
-    let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+    let applet = TerminalApplet(
+      engine: engine, directories: .testing(home: NSHomeDirectory()))
     applet.host = host
     applet.start(origin: .user)
     retained.append(applet)
@@ -151,16 +154,17 @@ final class TerminalAppletTests: XCTestCase {
   /// starts must name uniterm: the first shell, a program, a new tab, a restored shell, and a
   /// restored program once the user runs it. Undo restores through the same description, so it is
   /// the restored cases.
-  func testEveryLaunchKindReportsUnitermAsTheTerminalProgram() throws {
+  func testEveryLaunchKindReportsUnitermAsTheTerminalProgram() async throws {
     let (applet, engine, _, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
 
     let restoredShell = try TerminalApplet(
-      engine: engine, restoring: applet.describe(), directoryExists: { _ in true })
+      engine: engine, restoring: applet.describe(), directories: .testing())
     retained.append(restoredShell)
     restoredShell.start(origin: .user)
+    await restoredShell.settleStarts()
 
-    let program = try TerminalApplet(engine: engine, program: "vim")
+    let program = try TerminalApplet(engine: engine, program: "vim", directories: .testing())
     retained.append(program)
     program.start(origin: .user)
 
@@ -170,6 +174,7 @@ final class TerminalAppletTests: XCTestCase {
     let prompt = try XCTUnwrap(
       restoredProgram.view.subviews.compactMap { $0 as? TerminalRunPrompt }.first)
     prompt.run()
+    await restoredProgram.settleStarts()
 
     XCTAssertEqual(engine.sessions.count, 6)
 
@@ -189,7 +194,8 @@ final class TerminalAppletTests: XCTestCase {
   /// gone, and a path that is not absolute, such as one from an ssh login, is not.
   func testCurrentDirectoryFollowsTheShellAndChecksNothing() {
     let engine = FakeEngine()
-    let applet = TerminalApplet(engine: engine, workingDirectory: "/tmp", home: "/home-x")
+    let applet = TerminalApplet(
+      engine: engine, start: .resolved(.testing("/tmp")), directories: .testing(home: "/home-x"))
     retained.append(applet)
     applet.start(origin: .user)
 
@@ -210,37 +216,44 @@ final class TerminalAppletTests: XCTestCase {
     }
   }
 
-  /// Catches a new tab that hands the engine the reported directory unchecked. The property no
-  /// longer filters, so the tab checks it. A reported directory that is gone falls back to the
-  /// directory the tab started in, then to home.
-  func testANewTabNeverStartsInAReportedDirectoryThatIsGone() {
+  /// Catches a new tab that hands the engine the reported directory unchecked. The property does not
+  /// filter, so the tab is checked off the main thread. A reported directory that is gone falls
+  /// back to the directory the tab started in, then to home.
+  func testANewTabNeverStartsInAReportedDirectoryThatIsGone() async {
     let engine = FakeEngine()
-    var existing: Set<String> = ["/start", "/live"]
+    let existing = Mutex<Set<String>>(["/start", "/live"])
 
     let applet = TerminalApplet(
-      engine: engine, workingDirectory: "/start", directoryExists: { existing.contains($0) },
-      home: "/home-x")
+      engine: engine, start: .resolved(.testing("/start")),
+      directories: .testing(
+        home: "/home-x", exists: { path in existing.withLock { $0.contains(path) } }))
     retained.append(applet)
     applet.start(origin: .user)
 
     engine.sessions[0].onEvent?(.workingDirectoryChanged("/gone"))
     applet.openTab()
-    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/start")
+    await applet.settleStarts()
+    XCTAssertEqual(engine.sessions[1].launch.workingDirectory.path, "/start")
 
     engine.sessions[1].onEvent?(.workingDirectoryChanged("/live"))
     applet.openTab()
-    XCTAssertEqual(engine.sessions[2].launch.workingDirectory, "/live")
+    await applet.settleStarts()
+    XCTAssertEqual(engine.sessions[2].launch.workingDirectory.path, "/live")
 
-    existing.remove("/live")
-    existing.remove("/start")
+    existing.withLock {
+      $0.remove("/live")
+      $0.remove("/start")
+    }
+
     engine.sessions[2].onEvent?(.workingDirectoryChanged("/gone"))
     applet.openTab()
-    XCTAssertEqual(engine.sessions[3].launch.workingDirectory, "/home-x")
+    await applet.settleStarts()
+    XCTAssertEqual(engine.sessions[3].launch.workingDirectory.path, "/home-x")
   }
 
-  /// Catches a terminal that leaves its start to the engine. A given directory that is usable is
+  /// Catches a terminal that leaves its start to the engine. A held directory that is usable is
   /// passed on, and anything else starts in the home directory, for a shell and for a program.
-  func testATerminalAlwaysLaunchesWithAnExplicitDirectory() throws {
+  func testATerminalAlwaysLaunchesWithAnExplicitDirectory() async throws {
     let engine = FakeEngine()
 
     let cases: [(given: String?, expected: String)] = [
@@ -248,34 +261,41 @@ final class TerminalAppletTests: XCTestCase {
       ("me@host:/srv", "/home-x"),
     ]
 
+    let directories = DirectoryResolver.testing(home: "/home-x", exists: { $0 == "/tmp" })
+
     for (given, expected) in cases {
-      let shell = TerminalApplet(engine: engine, workingDirectory: given, home: "/home-x")
+      let start = given.map { StartDirectory.held($0) }
+      let shell = TerminalApplet(engine: engine, start: start, directories: directories)
       let program = try TerminalApplet(
-        engine: engine, program: "htop", workingDirectory: given, home: "/home-x")
+        engine: engine, program: "htop", start: start, directories: directories)
 
       for applet in [shell, program] {
         retained.append(applet)
         applet.start(origin: .user)
+        await applet.settleStarts()
       }
 
       XCTAssertEqual(
-        engine.sessions.suffix(2).map { $0.launch.workingDirectory }, [expected, expected],
+        engine.sessions.suffix(2).map { $0.launch.workingDirectory.path }, [expected, expected],
         "\(given ?? "nil")")
     }
   }
 
   /// Catches a new tab that carries a path from another machine into the engine. It falls back to
   /// the directory the tab started in instead, and to home when that is gone too.
-  func testANewTabFromARemotePathStartsInTheTabsStartDirectory() {
+  func testANewTabFromARemotePathStartsInTheTabsStartDirectory() async {
     let engine = FakeEngine()
-    let applet = TerminalApplet(engine: engine, workingDirectory: "/tmp", home: "/home-x")
+    let applet = TerminalApplet(
+      engine: engine, start: .resolved(.testing("/tmp")),
+      directories: .testing(home: "/home-x", exists: { $0 == "/tmp" }))
     retained.append(applet)
     applet.start(origin: .user)
 
     engine.sessions[0].onEvent?(.workingDirectoryChanged("me@host:/srv"))
     applet.openTab()
+    await applet.settleStarts()
 
-    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/tmp")
+    XCTAssertEqual(engine.sessions[1].launch.workingDirectory.path, "/tmp")
   }
 
   /// Waits for the applet's confirmation task, which hops through the main actor.
@@ -336,7 +356,7 @@ final class TerminalAppletTests: XCTestCase {
   /// leaves one row, and a second settle leaves none.
   func testAQuitRecordsEveryLiveTabsDropCountOnce() {
     let (applet, engine, host, first) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
 
     let second = engine.sessions[1]
     first.lostNotifications = 7
@@ -368,11 +388,11 @@ final class TerminalAppletTests: XCTestCase {
   /// Catches a start failure rated as lost work. A shell that cannot start loses nothing the user
   /// made. It leaves the requested content unshown, which is a warning, for the first shell and
   /// for a tab opened later.
-  func testASessionThatCannotStartIsAWarning() {
+  func testASessionThatCannotStartIsAWarning() async {
     let engine = FakeEngine()
     engine.failure = Refused()
     let host = RecordingHost()
-    let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+    let applet = TerminalApplet(engine: engine, directories: .testing())
     applet.host = host
     retained.append(applet)
 
@@ -384,7 +404,7 @@ final class TerminalAppletTests: XCTestCase {
 
     let (live, liveEngine, liveHost, _) = makeApplet()
     liveEngine.failure = Refused()
-    live.openTab()
+    live.openResolvedTab()
 
     XCTAssertEqual(liveHost.posts.map(\.0), [.warning])
     XCTAssertTrue(liveHost.posts[0].1.hasPrefix("The tab could not open"))
@@ -397,9 +417,10 @@ final class TerminalAppletTests: XCTestCase {
 
     let prompt = restored?.view.subviews.compactMap { $0 as? TerminalRunPrompt }.first
     prompt?.run()
+    await restored?.settleStarts()
 
     XCTAssertEqual(programHost.posts.map(\.0), [.warning])
-    XCTAssertTrue(programHost.posts.first?.1.hasPrefix("The program could not start") == true)
+    XCTAssertTrue(programHost.posts.first?.1.hasPrefix("The terminal could not start") == true)
   }
 
   /// Catches many restored terminals that fail to start and bury the bar. A start failure on a
@@ -410,7 +431,7 @@ final class TerminalAppletTests: XCTestCase {
       let engine = FakeEngine()
       engine.failure = Refused()
       let host = RecordingHost()
-      let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+      let applet = TerminalApplet(engine: engine, directories: .testing())
       applet.host = host
       retained.append(applet)
       applet.start(origin: origin)
@@ -499,18 +520,19 @@ final class TerminalAppletTests: XCTestCase {
 
   /// The description follows the shell's last reported directory, and restoring it starts a shell
   /// in that directory. Nothing else runs.
-  func testDescriptionTracksDirectoryAndRestores() throws {
+  func testDescriptionTracksDirectoryAndRestores() async throws {
     let (applet, engine, _, session) = makeApplet()
     session.onEvent?(.workingDirectoryChanged("/var/tmp"))
 
     let description = applet.describe()
     let restored = try TerminalApplet(
-      engine: engine, restoring: description, directoryExists: { _ in true })
+      engine: engine, restoring: description, directories: .testing())
     retained.append(restored)
     restored.start(origin: .user)
+    await restored.settleStarts()
 
     XCTAssertEqual(engine.sessions.count, 2)
-    XCTAssertEqual(engine.sessions[1].launch.workingDirectory, "/var/tmp")
+    XCTAssertEqual(engine.sessions[1].launch.workingDirectory.path, "/var/tmp")
   }
 
   /// Catches segments that go stale, or a change that does not tell the host.
@@ -556,7 +578,7 @@ final class TerminalAppletTests: XCTestCase {
     _ description: AppletDescription, engine: FakeEngine, host: RecordingHost
   ) throws -> TerminalApplet {
     let restored = try TerminalApplet(
-      engine: engine, restoring: description, directoryExists: { _ in true })
+      engine: engine, restoring: description, directories: .testing())
     restored.host = host
     retained.append(restored)
     restored.start(origin: .user)
@@ -585,7 +607,7 @@ final class TerminalAppletTests: XCTestCase {
 
   /// Catches a Run action that does not start the one program. Pressing Run makes exactly one
   /// session. It runs the saved words in the saved directory, in program mode, and hides the prompt.
-  func testRunStartsTheSavedProgramOnce() throws {
+  func testRunStartsTheSavedProgramOnce() async throws {
     let engine = FakeEngine()
     let host = RecordingHost()
     let restored = try restoreProgram(try programDescription(), engine: engine, host: host)
@@ -594,10 +616,11 @@ final class TerminalAppletTests: XCTestCase {
 
     prompt.run()
     prompt.run()
+    await restored.settleStarts()
 
     XCTAssertEqual(engine.sessions.count, 1)
     XCTAssertEqual(engine.sessions[0].launch.program, ["./deploy.sh", "--now"])
-    XCTAssertEqual(engine.sessions[0].launch.workingDirectory, "/work")
+    XCTAssertEqual(engine.sessions[0].launch.workingDirectory.path, "/work")
     XCTAssertTrue(prompt.isHidden)
     XCTAssertFalse(restored.isAwaitingRun)
     XCTAssertFalse(restored.canOpenTab)
@@ -638,7 +661,9 @@ final class TerminalAppletTests: XCTestCase {
     for command in ["echo 'open", nil] {
       let description = try programDescription(command)
 
-      XCTAssertThrowsError(try TerminalApplet(engine: engine, restoring: description)) { error in
+      XCTAssertThrowsError(
+        try TerminalApplet(engine: engine, restoring: description, directories: .testing())
+      ) { error in
         guard case .corrupt = error as? AppletRestoreError else {
           return XCTFail("expected a corrupt description, got \(error)")
         }
@@ -652,7 +677,7 @@ final class TerminalAppletTests: XCTestCase {
   /// tab's reported directory wins when it exists. Otherwise its starting directory is next, and
   /// the home directory is last. A path that is not absolute, such as one from a remote login, is
   /// skipped even when something by that name exists.
-  func testRestoredShellsFollowTheDirectoryRule() throws {
+  func testRestoredShellsFollowTheDirectoryRule() async throws {
     let engine = FakeEngine()
     let description = try TerminalDescription(
       mode: .shell, command: nil,
@@ -666,22 +691,27 @@ final class TerminalAppletTests: XCTestCase {
 
     let existing: Set<String> = ["/reported", "/start", "me@host:/srv"]
     let restored = try TerminalApplet(
-      engine: engine, restoring: description, directoryExists: { existing.contains($0) },
-      home: "/home/pat")
+      engine: engine, restoring: description,
+      directories: .testing(home: "/home/pat", exists: { existing.contains($0) }))
     retained.append(restored)
     restored.start(origin: .user)
+    await restored.settleStarts()
+
+    // The tabs resolve at once and may answer in any order, so each is read through its own tab.
+    let started = restored.tabs.compactMap { ($0.session as? FakeSession)?.launch }
 
     XCTAssertEqual(
-      engine.sessions.map { $0.launch.workingDirectory },
-      ["/reported", "/start", "/home/pat", "/home/pat"])
-    XCTAssertTrue(engine.sessions.allSatisfy { $0.launch.program == nil })
+      started.map { $0.workingDirectory.path }, ["/reported", "/start", "/home/pat", "/home/pat"])
+    XCTAssertTrue(started.allSatisfy { $0.program == nil })
   }
 
   /// Catches a description that drops the starting directory, so the fallback has nothing to use.
   /// A tab launched in /start that has since reported /elsewhere describes both.
   func testTheDescriptionCarriesTheStartingDirectory() throws {
     let engine = FakeEngine()
-    let applet = TerminalApplet(engine: engine, launch: .loginShell(workingDirectory: "/start"))
+    let applet = TerminalApplet(
+      engine: engine, launch: .loginShell(workingDirectory: .testing("/start")),
+      directories: .testing())
     retained.append(applet)
     applet.start(origin: .user)
     engine.sessions[0].onEvent?(.workingDirectoryChanged("/elsewhere"))
@@ -717,7 +747,7 @@ final class TerminalAppletTests: XCTestCase {
   func testTheNewTabButtonStaysClearOfTheControlBadge() throws {
     let (applet, _, _, _) = makeApplet()
     applet.view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-    applet.openTab()
+    applet.openResolvedTab()
 
     applet.hostBadgeReachDidChange(24)
     applet.view.layoutSubtreeIfNeeded()
@@ -743,7 +773,7 @@ final class TerminalAppletTests: XCTestCase {
     let (applet, _, _, _) = makeApplet()
     applet.view.frame = NSRect(x: 0, y: 0, width: 500, height: 300)
 
-    for _ in 0..<9 { applet.openTab() }
+    for _ in 0..<9 { applet.openResolvedTab() }
 
     applet.view.layoutSubtreeIfNeeded()
 
@@ -774,7 +804,7 @@ final class TerminalAppletTests: XCTestCase {
     let bar = try tabBar(of: applet)
     XCTAssertTrue(bar.isHidden)
 
-    applet.openTab()
+    applet.openResolvedTab()
     XCTAssertFalse(bar.isHidden)
 
     let closed = await applet.closeCurrentTab()
@@ -787,7 +817,7 @@ final class TerminalAppletTests: XCTestCase {
   func testATerminalTabNeverCarriesTheAuthorityMarker() throws {
     let (applet, _, _, _) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
     applet.authorityDidChange(PaneAuthority(owners: [AppletCaller(grant: "connection 1")]))
 
     XCTAssertTrue(applet.publishedTabs.all.allSatisfy { $0.markers.isEmpty })
@@ -804,7 +834,7 @@ final class TerminalAppletTests: XCTestCase {
   func testTheTerminalPublishesTheChipOnTheTabTheHostNames() throws {
     let (applet, _, host, _) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
 
     let tabs = applet.publishedTabs.all
     let before = host.tabChanges
@@ -832,7 +862,7 @@ final class TerminalAppletTests: XCTestCase {
   func testABarCloseClosesTheClickedTabAfterTheTabsShift() async throws {
     let (applet, engine, _, _) = makeApplet()
 
-    for _ in 0..<3 { applet.openTab() }
+    for _ in 0..<3 { applet.openResolvedTab() }
 
     let bar = try tabBar(of: applet)
     bar.onClose?(1)
@@ -856,7 +886,7 @@ final class TerminalAppletTests: XCTestCase {
   func testEachTabIsItsOwnSessionAndOnlyTheSelectedOneShows() {
     let (applet, engine, _, _) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
 
     XCTAssertEqual(engine.sessions.count, 2)
     XCTAssertFalse(engine.sessions[0] === engine.sessions[1])
@@ -881,7 +911,7 @@ final class TerminalAppletTests: XCTestCase {
   func testASwitchTouchesOnlyTheTabsThatChangeVisibility() async {
     let (applet, engine, _, _) = makeApplet()
 
-    for _ in 0..<4 { applet.openTab() }
+    for _ in 0..<4 { applet.openResolvedTab() }
 
     applet.selectTab(at: 2)
     for session in engine.sessions { session.focusAndVisibilityCalls = 0 }
@@ -916,7 +946,7 @@ final class TerminalAppletTests: XCTestCase {
     applet.view.frame = NSRect(x: 0, y: 0, width: 400, height: 300)
     XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 0, width: 400, height: 300))
 
-    applet.openTab()
+    applet.openResolvedTab()
     XCTAssertEqual(frame(of: engine.sessions[1]), NSRect(x: 0, y: 28, width: 400, height: 272))
     XCTAssertEqual(frame(of: engine.sessions[0]), NSRect(x: 0, y: 28, width: 400, height: 272))
 
@@ -931,16 +961,18 @@ final class TerminalAppletTests: XCTestCase {
 
   /// Catches a new tab that starts elsewhere than the tab it was opened from, or lands at the end.
   /// With tabs in /a and /b and the first selected, the new tab starts in /a and sits between them.
-  func testANewTabStartsInTheSelectedTabsDirectoryAndSitsRightAfterIt() throws {
+  func testANewTabStartsInTheSelectedTabsDirectoryAndSitsRightAfterIt() async throws {
     let (applet, engine, _, first) = makeApplet()
     first.onEvent?(.workingDirectoryChanged("/a"))
     applet.openTab()
+    await applet.settleStarts()
     engine.sessions[1].onEvent?(.workingDirectoryChanged("/b"))
     applet.selectTab(at: 0)
 
     applet.openTab()
+    await applet.settleStarts()
 
-    XCTAssertEqual(engine.sessions[2].launch.workingDirectory, "/a")
+    XCTAssertEqual(engine.sessions[2].launch.workingDirectory.path, "/a")
     XCTAssertNil(engine.sessions[2].launch.program)
     engine.sessions[2].onEvent?(.workingDirectoryChanged("/c"))
 
@@ -952,12 +984,13 @@ final class TerminalAppletTests: XCTestCase {
   /// Catches program mode that opens a second tab. The one tab is the one program.
   func testProgramModeRunsOneProgramAndOpensNoTab() throws {
     let engine = FakeEngine()
-    let applet = try TerminalApplet(engine: engine, program: "vim -u NONE -N 'my file'")
+    let applet = try TerminalApplet(
+      engine: engine, program: "vim -u NONE -N 'my file'", directories: .testing())
     retained.append(applet)
     applet.start(origin: .user)
 
     XCTAssertFalse(applet.canOpenTab)
-    applet.openTab()
+    applet.openResolvedTab()
 
     XCTAssertEqual(engine.sessions.count, 1)
     XCTAssertEqual(applet.tabCount, 1)
@@ -970,7 +1003,8 @@ final class TerminalAppletTests: XCTestCase {
   /// and describing it starts nothing beyond the one session the caller asked for.
   func testProgramDescriptionKeepsTheModeAndTheCommand() throws {
     let engine = FakeEngine()
-    let applet = try TerminalApplet(engine: engine, program: "./deploy.sh --dry-run")
+    let applet = try TerminalApplet(
+      engine: engine, program: "./deploy.sh --dry-run", directories: .testing())
 
     let description = try TerminalDescription.decode(applet.describe())
 
@@ -987,7 +1021,9 @@ final class TerminalAppletTests: XCTestCase {
     let lines = ["", "   ", "ls | less", "echo 'oops", "rm -rf ~", "echo $HOME", "a; b", "x \\"]
 
     for line in lines {
-      XCTAssertThrowsError(try TerminalApplet(engine: engine, program: line), "\(line)") {
+      XCTAssertThrowsError(
+        try TerminalApplet(engine: engine, program: line, directories: .testing()), "\(line)"
+      ) {
         XCTAssertTrue($0 is ShellWordsError, "\(line) threw \($0)")
       }
     }
@@ -1006,7 +1042,7 @@ final class TerminalAppletTests: XCTestCase {
       ("ssh-keygen -l", nil),
       ("mosh host", nil),
     ] as [(String, String?)] {
-      let applet = try TerminalApplet(engine: engine, program: line)
+      let applet = try TerminalApplet(engine: engine, program: line, directories: .testing())
       retained.append(applet)
       applet.start(origin: .user)
 
@@ -1018,7 +1054,7 @@ final class TerminalAppletTests: XCTestCase {
   /// running something asks, naming the tab by its title, and stays open when the user declines.
   func testClosingATabRunningSomethingAsksAndAnIdleTabDoesNot() async {
     let (applet, engine, host, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].onEvent?(.titleChanged("vim notes.txt"))
 
     let idleClosed = await applet.closeCurrentTab()
@@ -1027,7 +1063,7 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertTrue(engine.sessions[1].closed)
     XCTAssertEqual(applet.tabCount, 1)
 
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[2].onEvent?(.titleChanged("vim notes.txt"))
     engine.sessions[2].isRunningSomething = true
     host.answer = false
@@ -1053,7 +1089,7 @@ final class TerminalAppletTests: XCTestCase {
   /// says so. The answer is declined, so neither the tab nor the pane goes.
   func testADeclinedQuestionKeepsTheTabEvenWhenTheCountDropsToOne() async {
     let (applet, engine, host, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].isRunningSomething = true
     host.holdsQuestions = true
 
@@ -1082,7 +1118,7 @@ final class TerminalAppletTests: XCTestCase {
   private func openTabs(_ applet: TerminalApplet, _ engine: FakeEngine, count: Int)
     -> [AppletTabID]
   {
-    while applet.tabCount < count { applet.openTab() }
+    while applet.tabCount < count { applet.openResolvedTab() }
 
     for (index, session) in engine.sessions.enumerated() {
       session.onEvent?(.titleChanged("tab \(index)"))
@@ -1211,7 +1247,7 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertTrue(host.confirmations.isEmpty)
 
     for stamp in applet.closedTabStamps {
-      _ = applet.reopenTab(stamp: stamp)
+      _ = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
     }
 
     XCTAssertEqual(applet.tabCount, 4)
@@ -1239,7 +1275,7 @@ final class TerminalAppletTests: XCTestCase {
   /// close then, so the host's pane close asks again before ending the work.
   func testAnAgreedQuestionOnTheOnlyTabLeftAnswersNothingToClose() async {
     let (applet, engine, host, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].isRunningSomething = true
     host.holdsQuestions = true
 
@@ -1291,7 +1327,7 @@ final class TerminalAppletTests: XCTestCase {
   /// denied, whether the tab exits or the whole pane closes.
   func testAClipboardQuestionEndsWithItsTab() async throws {
     let (applet, engine, host, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     host.holdsQuestions = true
 
     let answers = Answers()
@@ -1327,7 +1363,7 @@ final class TerminalAppletTests: XCTestCase {
   /// Catches a controlled session's permission question that stays up after its tab is gone.
   func testAPermissionQuestionEndsWithItsTab() async throws {
     let (applet, engine, host, _) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
 
     let answers = Answers()
     let request = TerminalClipboardRequest(kind: .write, text: "w", offersSession: true) {
@@ -1367,7 +1403,7 @@ final class TerminalAppletTests: XCTestCase {
   func testAPaneIsRunningSomethingWhenAnyTabIs() {
     let (applet, engine, _, first) = makeApplet()
     first.onEvent?(.titleChanged("vim"))
-    applet.openTab()
+    applet.openResolvedTab()
     XCTAssertFalse(applet.isRunningSomething)
 
     first.isRunningSomething = true
@@ -1391,7 +1427,7 @@ final class TerminalAppletTests: XCTestCase {
     first.onEvent?(.workingDirectoryChanged("/var/tmp"))
     first.onEvent?(.commandFinished(exitCode: 2, duration: .seconds(1)))
 
-    applet.openTab()
+    applet.openResolvedTab(in: "/var/tmp")
     XCTAssertEqual(applet.segments, [AppletSegment(symbolName: "folder", text: "tmp")])
 
     engine.sessions[1].onEvent?(.workingDirectoryChanged("/Users/x/proj"))
@@ -1416,7 +1452,7 @@ final class TerminalAppletTests: XCTestCase {
   /// does.
   func testAShellExitClosesItsTabAndOnlyTheLastClosesThePane() {
     let (applet, engine, host, first) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     applet.selectTab(at: 0)
 
     engine.sessions[1].hasExited = true
@@ -1435,8 +1471,8 @@ final class TerminalAppletTests: XCTestCase {
   /// Catches a pane close that leaves a background tab's shell running.
   func testClosingTheAppletClosesEveryTab() {
     let (applet, engine, _, _) = makeApplet()
-    applet.openTab()
-    applet.openTab()
+    applet.openResolvedTab()
+    applet.openResolvedTab()
 
     applet.close()
 
@@ -1446,25 +1482,27 @@ final class TerminalAppletTests: XCTestCase {
 
   /// Catches a description that drops tabs or the selection. Restoring starts a fresh shell in each
   /// tab's directory, runs no program, and selects the same tab.
-  func testDescriptionKeepsEveryTabAndRestoresThem() throws {
+  func testDescriptionKeepsEveryTabAndRestoresThem() async throws {
     let (applet, engine, _, first) = makeApplet()
     first.onEvent?(.workingDirectoryChanged("/one"))
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].onEvent?(.workingDirectoryChanged("/two"))
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[2].onEvent?(.workingDirectoryChanged("/three"))
     applet.selectTab(at: 1)
 
     let description = applet.describe()
     let restored = try TerminalApplet(
-      engine: engine, restoring: description, directoryExists: { _ in true })
+      engine: engine, restoring: description, directories: .testing())
     retained.append(restored)
     restored.start(origin: .user)
+    await restored.settleStarts()
 
     XCTAssertEqual(engine.sessions.count, 6)
-    XCTAssertEqual(
-      engine.sessions[3...].map { $0.launch.workingDirectory }, ["/one", "/two", "/three"])
-    XCTAssertTrue(engine.sessions[3...].allSatisfy { $0.launch.program == nil })
+    let started = restored.tabs.compactMap { ($0.session as? FakeSession)?.launch }
+
+    XCTAssertEqual(started.map { $0.workingDirectory.path }, ["/one", "/two", "/three"])
+    XCTAssertTrue(started.allSatisfy { $0.program == nil })
     XCTAssertEqual(restored.tabCount, 3)
     XCTAssertEqual(restored.selectedTabIndex, 1)
   }
@@ -1477,7 +1515,7 @@ final class TerminalAppletTests: XCTestCase {
     let (applet, engine, _, first) = makeApplet()
     first.onEvent?(.titleChanged("vim notes"))
     first.onEvent?(.workingDirectoryChanged("/a"))
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].onEvent?(.workingDirectoryChanged("/b"))
 
     let list = applet.publishedTabs
@@ -1492,7 +1530,7 @@ final class TerminalAppletTests: XCTestCase {
   /// program in a background tab that retitles itself must still reach the palette.
   func testABackgroundTabsTitleAndDirectoryChangesSignal() {
     let (applet, engine, host, first) = makeApplet()
-    applet.openTab()
+    applet.openResolvedTab()
     host.tabChanges = 0
     host.changes = 0
 
@@ -1511,7 +1549,7 @@ final class TerminalAppletTests: XCTestCase {
     let (applet, _, host, _) = makeApplet()
     host.tabChanges = 0
 
-    applet.openTab()
+    applet.openResolvedTab()
     XCTAssertEqual(host.tabChanges, 1)
 
     applet.selectTab(at: 0)
@@ -1526,8 +1564,8 @@ final class TerminalAppletTests: XCTestCase {
   /// tab before it closed. A closed tab's ID selects nothing.
   func testSelectingByIDFollowsTheTabAndAClosedIDIsGone() async {
     let (applet, _, _, _) = makeApplet()
-    applet.openTab()
-    applet.openTab()
+    applet.openResolvedTab()
+    applet.openResolvedTab()
 
     let ids = applet.publishedTabs.all.map(\.id)
     XCTAssertEqual(ids.count, 3)
@@ -1550,7 +1588,7 @@ final class TerminalAppletTests: XCTestCase {
     let old = applet.publishedTabs.first.id
 
     let restored = try TerminalApplet(
-      engine: engine, restoring: applet.describe(), directoryExists: { _ in true })
+      engine: engine, restoring: applet.describe(), directories: .testing())
     retained.append(restored)
 
     XCTAssertNotEqual(restored.publishedTabs.first.id, old)

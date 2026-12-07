@@ -1,0 +1,242 @@
+import DirectoryTestSupport
+import Foundation
+import Synchronization
+import XCTest
+
+final class DirectoryResolverTests: XCTestCase {
+  /// Records the paths a check saw, and answers from a fixed set.
+  private final class Recorder: Sendable {
+    private let seen = Mutex<[String]>([])
+
+    func record(_ path: String) { seen.withLock { $0.append(path) } }
+
+    var paths: [String] { seen.withLock { $0 } }
+  }
+
+  func testTheReportedDirectoryWinsThenTheStartingOneThenHome() async {
+    let present: Set<String> = ["/a", "/b"]
+    let resolver = DirectoryResolver.testing(home: "/home", exists: { present.contains($0) })
+
+    let reported = await resolver.resolve(DirectoryHint(reported: "/a", starting: "/b"))
+    XCTAssertEqual(reported.path, "/a")
+
+    let starting = await resolver.resolve(DirectoryHint(reported: "/gone", starting: "/b"))
+    XCTAssertEqual(starting.path, "/b")
+
+    let neither = await resolver.resolve(DirectoryHint(reported: "/gone", starting: "/also-gone"))
+    XCTAssertEqual(neither, resolver.home)
+    XCTAssertEqual(neither.path, "/home")
+  }
+
+  func testAPathThatIsNotAbsoluteIsNeverChecked() async {
+    let recorder = Recorder()
+
+    let resolver = DirectoryResolver.testing(home: "/home") { path in
+      recorder.record(path)
+      return true
+    }
+
+    let resolved = await resolver.resolve(DirectoryHint(reported: "me@host:/srv", starting: "rel"))
+
+    XCTAssertEqual(resolved.path, "/home")
+    XCTAssertEqual(recorder.paths, [])
+
+    let named = await resolver.check("rel")
+    XCTAssertNil(named)
+    XCTAssertEqual(recorder.paths, [])
+  }
+
+  func testCheckRefusesAMissingDirectory() async {
+    let resolver = DirectoryResolver.testing(exists: { $0 == "/here" })
+
+    let here = await resolver.check("/here")
+    XCTAssertEqual(here?.path, "/here")
+
+    let gone = await resolver.check("/gone")
+    XCTAssertNil(gone)
+  }
+
+  func testTheCheckRunsOnTheResolversQueueNotTheMainThreadOrTheCooperativePool() async {
+    let key = DispatchSpecificKey<String>()
+    let queue = DispatchQueue(label: "test.resolver", attributes: .concurrent)
+    queue.setSpecific(key: key, value: "resolver")
+
+    let answers = Mutex<[(onQueue: Bool, onMain: Bool)]>([])
+
+    let resolver = DirectoryResolver(
+      exists: { _ in
+        let onQueue = DispatchQueue.getSpecific(key: key) == "resolver"
+        answers.withLock { $0.append((onQueue, Thread.isMainThread)) }
+        return true
+      }, home: "/home", queue: queue)
+
+    _ = await resolver.check("/anything")
+
+    let seen = answers.withLock { $0 }
+    XCTAssertEqual(seen.count, 1)
+    XCTAssertEqual(seen.first?.onQueue, true)
+    XCTAssertEqual(seen.first?.onMain, false)
+  }
+
+  func testChecksOfOnePathShareOneCheckInFlight() async {
+    let gate = DirectoryGate()
+    let resolver = gate.resolver()
+
+    async let first = resolver.check("/share")
+    async let second = resolver.check("/share")
+    async let third = resolver.check("/share")
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+
+    gate.open()
+
+    let answers = await [first, second, third]
+
+    XCTAssertEqual(answers.compactMap(\.?.path), ["/share", "/share", "/share"])
+    XCTAssertEqual(gate.checkedPaths, ["/share"])
+  }
+
+  func testALiveCheckAnswersWhileOtherPathsAreParked() async {
+    let gate = DirectoryGate(parking: { $0.hasPrefix("/dead") })
+
+    let resolver = DirectoryResolver(
+      exists: gate.check, home: "/home", maximumChecksInFlight: 3)
+
+    let deadOne = Task { await resolver.check("/dead1") }
+    let deadTwo = Task { await resolver.check("/dead2") }
+
+    for _ in 0..<2 {
+      let parked = await gate.waitForCheck()
+      XCTAssertTrue(parked)
+    }
+
+    let live = await resolver.check("/live")
+    XCTAssertEqual(live?.path, "/live")
+
+    gate.openAll()
+    _ = await (deadOne.value, deadTwo.value)
+  }
+
+  func testACheckBeyondTheCapWaitsForASlotAndIsNeverRefused() async {
+    let gate = DirectoryGate(parking: { $0 != "/late" })
+
+    let resolver = DirectoryResolver(
+      exists: gate.check, home: "/home", maximumChecksInFlight: 2)
+
+    let one = Task { await resolver.check("/one") }
+    let two = Task { await resolver.check("/two") }
+
+    for _ in 0..<2 {
+      let parked = await gate.waitForCheck()
+      XCTAssertTrue(parked)
+    }
+
+    let late = Task { await resolver.check("/late") }
+
+    // The late path has no slot, so the check has not run yet. Opening one parked check frees one.
+    XCTAssertFalse(gate.checkedPaths.contains("/late"))
+
+    gate.open()
+
+    let answered = await late.value
+    XCTAssertEqual(answered?.path, "/late")
+
+    gate.openAll()
+    _ = await (one.value, two.value)
+  }
+
+  // MARK: Panels
+
+  func testAPanelStartsInTheFolderWhenItAnswersInTime() async throws {
+    let resolver = DirectoryResolver.testing(home: "/home", exists: { $0 == "/work" })
+
+    let start = await resolver.panelStart(
+      for: "/work", wait: { try? await Task.sleep(for: .seconds(3600)) })
+
+    let work = await resolver.check("/work")
+
+    XCTAssertEqual(start, .folder(try XCTUnwrap(work)))
+  }
+
+  func testAPanelStartsInHomeAndNamesTheFolderWhenTheWaitEndsFirst() async {
+    let gate = DirectoryGate()
+    let resolver = gate.resolver(home: "/home")
+
+    let start = await resolver.panelStart(for: "/dead/share", wait: {})
+
+    XCTAssertEqual(start, .home(resolver.home, didNotAnswer: "/dead/share"))
+
+    gate.openAll()
+  }
+
+  func testALateAnswerNeitherMovesThePanelNorStartsAnother() async {
+    let gate = DirectoryGate()
+    let resolver = DirectoryResolver(exists: gate.check, home: "/home", maximumChecksInFlight: 1)
+
+    let start = await resolver.panelStart(for: "/dead/share", wait: {})
+    XCTAssertEqual(start, .home(resolver.home, didNotAnswer: "/dead/share"))
+
+    // The check is still parked, and it holds the only slot. A live path waits for it.
+    let live = Task { await resolver.check("/live") }
+    XCTAssertFalse(gate.checkedPaths.contains("/live"))
+
+    gate.openAll()
+
+    // The late answer lands in a finished race. It starts no second panel, and it frees the slot.
+    let found = await live.value
+    XCTAssertEqual(found?.path, "/live")
+    XCTAssertEqual(gate.checkedPaths, ["/dead/share", "/live"])
+  }
+
+  func testAPanelStartsInHomeWithNoMessageForAMissingFolder() async {
+    let resolver = DirectoryResolver.testing(home: "/home", exists: { _ in false })
+
+    let start = await resolver.panelStart(
+      for: "/gone", wait: { try? await Task.sleep(for: .seconds(3600)) })
+
+    XCTAssertEqual(start, .home(resolver.home, didNotAnswer: nil))
+  }
+
+  func testAPanelWithNoFolderNeverChecksAnything() async {
+    let recorder = Recorder()
+
+    let resolver = DirectoryResolver.testing { path in
+      recorder.record(path)
+      return true
+    }
+
+    let none = await resolver.panelStart(for: nil)
+    let relative = await resolver.panelStart(for: "relative")
+
+    XCTAssertEqual(none, .home(resolver.home, didNotAnswer: nil))
+    XCTAssertEqual(relative, .home(resolver.home, didNotAnswer: nil))
+    XCTAssertEqual(recorder.paths, [])
+  }
+
+  func testHomeNeedsNoCheck() {
+    let recorder = Recorder()
+
+    let resolver = DirectoryResolver.testing(home: "/home") { path in
+      recorder.record(path)
+      return false
+    }
+
+    XCTAssertEqual(resolver.home.path, "/home")
+    XCTAssertEqual(recorder.paths, [])
+  }
+
+  func testTheRealCheckSeesADirectoryAndAFile() throws {
+    let root = FileManager.default.temporaryDirectory.appending(
+      path: "resolver-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let file = root.appending(path: "file")
+    try Data().write(to: file)
+
+    XCTAssertTrue(DirectoryResolver.isLocalDirectory(root.path))
+    XCTAssertFalse(DirectoryResolver.isLocalDirectory(file.path))
+    XCTAssertFalse(DirectoryResolver.isLocalDirectory(root.appending(path: "gone").path))
+  }
+}

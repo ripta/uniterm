@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import StatusKit
@@ -32,7 +33,7 @@ final class MainWindowControllerTests: XCTestCase {
     reuse = nil
 
     let controller = try MainWindowController(
-      appearance: appearance, settings: store, commands: .testing()
+      appearance: appearance, settings: store, commands: .testing(), directories: .testing()
     ) {
       [unowned self] choice, _ in
       if case .terminalProgram = choice {
@@ -106,13 +107,13 @@ final class MainWindowControllerTests: XCTestCase {
 
   /// Catches a reopen with nothing closed that does nothing silently. The command is off, so the
   /// reserved key is consumed, and a direct request says there is nothing to reopen.
-  func testReopenWithNothingClosedIsOffAndSaysSo() throws {
+  func testReopenWithNothingClosedIsOffAndSaysSo() async throws {
     let controller = try makeController()
 
     XCTAssertFalse(controller.hasReopenableClose)
     XCTAssertFalse(controller.commands.isAvailable(.reopenClosed, in: controller.commandContext()))
 
-    controller.reopenClosed()
+    await controller.reopenClosed()
 
     XCTAssertEqual(controller.statusCenter.history.count, 1)
     XCTAssertEqual(

@@ -1,3 +1,4 @@
+import DirectoryResolution
 import Foundation
 
 /// An applet that opens another tab when the host asks. The terminal in shell mode and the browser
@@ -12,14 +13,19 @@ public protocol TabOpening: Applet {
   /// names is refused for it instead of dropped.
   var tabsStartInDirectory: Bool { get }
 
-  /// Opens a tab after the selected one and selects it. The directory is where the tab starts. Nil
-  /// leaves the choice to the applet, which uses the directory the selected tab reports. Returns
-  /// the new tab's ID, or nil when the tab did not open.
+  /// The directories a tab opened with none named starts from: the selected tab's reported
+  /// directory, then the one it started in. Nil for an applet whose tabs have no directory. A
+  /// caller resolves the hint off the main thread, then opens the tab in the answer.
+  var newTabHint: DirectoryHint? { get }
+
+  /// Opens a tab after the selected one and selects it. The directory is where the tab starts, and
+  /// the caller has resolved it, so the applet checks nothing. Returns the new tab's ID, or nil
+  /// when the tab did not open. The tab starts its session at once.
   ///
   /// The caller is the program that asked, or nil for the user. An applet that keeps tab owners
   /// records it as the new tab's owner.
   @discardableResult
-  func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID?
+  func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?) -> AppletTabID?
 
   /// Why a program may not open a tab through the generic tab open, or nil when it may. This is
   /// not the user's New Tab, which never consults it. An applet whose tabs need a power of their
@@ -30,9 +36,11 @@ public protocol TabOpening: Applet {
 extension TabOpening {
   public var programOpenRefusal: String? { nil }
 
+  public var newTabHint: DirectoryHint? { nil }
+
   /// The user's own tab open, which has no caller.
   @discardableResult
-  public func openTab(startingIn directory: String?) -> AppletTabID? {
+  public func openTab(startingIn directory: ResolvedDirectory?) -> AppletTabID? {
     openTab(startingIn: directory, for: nil)
   }
 }

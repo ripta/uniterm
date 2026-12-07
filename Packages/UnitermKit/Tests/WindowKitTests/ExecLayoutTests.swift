@@ -1,6 +1,7 @@
 import AppKit
 import AppletFixtures
 import AppletKit
+import DirectoryTestSupport
 import ExecDriver
 import ExecTestSupport
 import LayoutKit
@@ -759,7 +760,7 @@ final class ExecLayoutTests: XCTestCase {
     let (pane, members) = try await presented(fixture, controller, later: [relayout, fresh])
     let slides = try XCTUnwrap(fixture.slides(controller, pane))
 
-    controller.directoryExists = gate.check
+    controller.directories = gate.resolver()
     slides.button.performClick(nil)
 
     let waiting = await gate.waitForCheck()
@@ -798,7 +799,7 @@ final class ExecLayoutTests: XCTestCase {
       #"{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-notes","directory":"/synthetic"}]}"#
 
-    controller.directoryExists = gate.check
+    controller.directories = gate.resolver()
     controller.enableRemoteControl(pane)
     try startDriver(fixture, controller, pane, [layout])
 
@@ -847,7 +848,7 @@ final class ExecLayoutTests: XCTestCase {
       #"{"type":"layout","layout":{"split":"row","children":[{"pane-id":"@own"},"#
       + #"{"open":"fixture-notes","directory":"/synthetic"}]}}"#
 
-    controller.directoryExists = gate.check
+    controller.directories = gate.resolver()
     controller.enableRemoteControl(pane)
     try controller.declareExecDriver(fixture.declaration("script", [layout, layout]), for: pane)
     controller.runExecDriver(pane)

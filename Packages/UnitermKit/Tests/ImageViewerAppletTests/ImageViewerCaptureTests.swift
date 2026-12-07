@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import SourceAccess
@@ -85,7 +86,8 @@ final class ImageViewerCaptureTests: XCTestCase {
     let applet = ImageViewerApplet(
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-      bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20))
+      bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+      directories: DirectoryResolver.testing())
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
     applet.content.backingScaleSource = { 2 }
     applet.view.layoutSubtreeIfNeeded()
@@ -176,7 +178,8 @@ final class ImageViewerCaptureTests: XCTestCase {
     let applet = ImageViewerApplet(
       startDirectory: folder.path, settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-      bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20))
+      bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+      directories: DirectoryResolver.testing())
     applet.view.frame = NSRect(x: 0, y: 0, width: 300, height: 300)
     applets.append(applet)
 

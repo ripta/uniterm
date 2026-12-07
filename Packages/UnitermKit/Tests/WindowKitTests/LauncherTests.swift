@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import GeoData
 import LayoutKit
 import PaneModel
@@ -187,13 +188,13 @@ final class LauncherTests: XCTestCase {
   private var layoutChanges = 0
 
   /// The choice and directory each new applet was asked for, oldest first.
-  private var requests: [(choice: AppletChoice, directory: String?)] = []
+  private var requests: [(choice: AppletChoice, directory: StartDirectory?)] = []
 
   override func setUp() async throws {
     let store = SettingsStore(defaults: testDefaults.defaults)
 
     controller = try MainWindowController(
-      appearance: AppearanceController(store: store), settings: store
+      appearance: AppearanceController(store: store), settings: store, directories: .testing()
     ) { [unowned self] choice, directory in
       requests.append((choice, directory))
 
@@ -299,7 +300,7 @@ final class LauncherTests: XCTestCase {
     send(#selector(NSResponder.insertNewline(_:)), from: view.filterField, in: view)
 
     XCTAssertEqual(requests.last?.choice, .terminalShell)
-    XCTAssertEqual(requests.last?.directory, "/tmp")
+    XCTAssertEqual(requests.last?.directory, .held("/tmp"))
 
     made.last?.currentDirectory = "/tmp"
     (_, launcher) = try openLauncher()
@@ -309,7 +310,7 @@ final class LauncherTests: XCTestCase {
     send(#selector(NSResponder.insertNewline(_:)), from: view.commandField, in: view)
 
     XCTAssertEqual(requests.last?.choice, .terminalProgram(command: "htop"))
-    XCTAssertEqual(requests.last?.directory, "/tmp")
+    XCTAssertEqual(requests.last?.directory, .held("/tmp"))
   }
 
   /// Catches a launcher that invents a directory when the pane it was opened from has none.
@@ -373,7 +374,7 @@ final class LauncherTests: XCTestCase {
       restored.paneArea.applet(for: NodeID(rawValue: 2)) as? LauncherApplet)
     launcher.launcher.open()
 
-    XCTAssertEqual(requests.last?.directory, "/var")
+    XCTAssertEqual(requests.last?.directory, .held("/var"))
   }
 
   /// Catches a program that opens with no command, and a refusal that closes the launcher or
@@ -837,7 +838,8 @@ final class LauncherTests: XCTestCase {
 
     return try MainWindowController(
       appearance: AppearanceController(store: store), settings: store,
-      restoring: RestoredWindow(saved: saved), restoreApplet: restorer, makeApplet: factory)
+      restoring: RestoredWindow(saved: saved), restoreApplet: restorer, directories: .testing(),
+      makeApplet: factory)
   }
 
   /// Catches a restored launcher that nobody wired, so choosing in it does nothing. Only the

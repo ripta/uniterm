@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import SourceAccess
 import XCTest
 
@@ -13,7 +14,9 @@ final class DataViewerCaptureTests: XCTestCase {
   private func opened(_ csv: String, scratch: Scratch, name: String = "sales.csv") async throws
     -> DataViewerApplet
   {
-    let applet = DataViewerApplet(startDirectory: scratch.url.path, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: scratch.url.path, budget: makeBudget(),
+      directories: DirectoryResolver.testing())
     let file = try scratch.write(name, csv)
 
     applet.view.frame = NSRect(x: 0, y: 0, width: 420, height: 300)
@@ -93,7 +96,8 @@ final class DataViewerCaptureTests: XCTestCase {
 
   /// Catches an empty pane that returns nothing. Its message captures through the same route.
   func testAnEmptyPaneCapturesItsMessage() throws {
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     applet.view.frame = NSRect(x: 0, y: 0, width: 420, height: 300)
     applet.view.layoutSubtreeIfNeeded()
 

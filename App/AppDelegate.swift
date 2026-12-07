@@ -3,6 +3,7 @@ import AppletCatalog
 import AppletKit
 import BrowserApplet
 import DataViewerApplet
+import DirectoryResolution
 import FileRouting
 import ImageViewerApplet
 import MapViewerApplet
@@ -28,6 +29,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private let logger = Logger(subsystem: "dev.uniterm.app", category: "app")
   private let settings: SettingsStore
   private let defaults: UserDefaults
+
+  /// The one resolver of directories. Every terminal start, panel start folder, script, layout,
+  /// and reopen checks a directory through it, off the main thread.
+  private let directories: DirectoryResolver
   private var appearance: AppearanceController?
   private var appearanceToken: UUID?
   private var paletteSync: TerminalPaletteSync?
@@ -69,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let defaults = Self.makeDefaults(debugEnvironment)
     self.defaults = defaults
     self.settings = SettingsStore(defaults: defaults)
+    self.directories = Self.makeDirectoryResolver(debugEnvironment)
     super.init()
 
     #if DEBUG
@@ -114,6 +120,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return seed
     }
   #endif
+
+  /// The app's resolver. UI tests set `UNITERM_TEST_STALLED_DIRECTORY` to a folder whose checks
+  /// never answer, as a dead network mount's would. Only debug builds honor it.
+  private static func makeDirectoryResolver(_ environment: [String: String]) -> DirectoryResolver {
+    #if DEBUG
+      if let exists = StalledDirectoryTestHook.exists(environment: environment) {
+        return DirectoryResolver(exists: exists)
+      }
+    #endif
+
+    return DirectoryResolver()
+  }
 
   /// UI tests set `UNITERM_TERMINAL_DIR` so the generated terminal config stays out of the
   /// developer's Application Support folder. Only debug builds honor it, since a release build has
@@ -276,7 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         issueProducer: { [weak windows] request in
           windows?.requestProducer(for: request) ?? .noWindow
         },
-        windows: WindowScripting(windows: windows),
+        windows: WindowScripting(windows: windows, directories: directories),
         sentContent: makeSentContent(),
         onRefusal: { [weak self] refusal in
           self?.logger.error("a script connection was refused: \(refusal.text, privacy: .public)")
@@ -532,31 +550,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       ScrollbackStore(directory: $0.appending(path: "scrollback", directoryHint: .isDirectory))
     }
 
+    let directories = self.directories
+
     let restoreApplet: AppletRestorer = { description in
       switch description.type {
       case TerminalDescription.typeID:
         return try TerminalApplet(
-          engine: engine, restoring: description, scrollbackStore: scrollbackStore)
+          engine: engine, restoring: description, directories: directories,
+          scrollbackStore: scrollbackStore)
 
       case DataViewerDescription.typeID:
-        return try DataViewerApplet(restoring: description, picker: picker)
+        return try DataViewerApplet(
+          restoring: description, directories: directories, picker: picker)
 
       case MapViewerDescription.typeID:
         return try MapViewerApplet(
-          restoring: description, places: places, picker: picker)
+          restoring: description, places: places, directories: directories, picker: picker)
 
       case ImageViewerDescription.typeID:
-        return try ImageViewerApplet(restoring: description, picker: picker)
+        return try ImageViewerApplet(
+          restoring: description, directories: directories, picker: picker)
 
       case TextViewerDescription.typeID:
-        return try TextViewerApplet(restoring: description, picker: picker)
+        return try TextViewerApplet(
+          restoring: description, directories: directories, picker: picker)
 
       case BrowserApplet.descriptionTypeID:
         return try BrowserApplet(
           restoring: description, dataStore: websiteData.store, services: browserServices)
 
       case ReplDescription.typeID:
-        return try ReplApplet(engine: engine, services: replServices, restoring: description)
+        return try ReplApplet(
+          engine: engine, services: replServices, restoring: description, directories: directories)
 
       case QuestionsApplet.descriptionTypeID:
         return try QuestionsApplet(restoring: description)
@@ -576,17 +601,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       switch choice {
       case .terminalShell:
         return TerminalApplet(
-          engine: engine, workingDirectory: directory, scrollbackStore: scrollbackStore)
+          engine: engine, start: directory, directories: directories,
+          scrollbackStore: scrollbackStore)
 
       case .terminalProgram(let command):
-        return try TerminalApplet(engine: engine, program: command, workingDirectory: directory)
+        return try TerminalApplet(
+          engine: engine, program: command, start: directory, directories: directories)
 
       case .dataViewer:
-        return DataViewerApplet(startDirectory: directory, picker: picker)
+        return DataViewerApplet(
+          startDirectory: directory?.path, directories: directories, picker: picker)
 
       case .mapViewer(let region):
         return MapViewerApplet(
-          startDirectory: directory, region: region, places: places, picker: picker)
+          startDirectory: directory?.path, region: region, places: places,
+          directories: directories, picker: picker)
 
       case .browser:
         return BrowserApplet(dataStore: websiteData.store, services: browserServices)
@@ -596,13 +625,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           dataStore: websiteData.store, services: browserServices, seed: text)
 
       case .imageViewer:
-        return ImageViewerApplet(startDirectory: directory, picker: picker)
+        return ImageViewerApplet(
+          startDirectory: directory?.path, directories: directories, picker: picker)
 
       case .textViewer:
-        return TextViewerApplet(startDirectory: directory, picker: picker)
+        return TextViewerApplet(
+          startDirectory: directory?.path, directories: directories, picker: picker)
 
       case .repl:
-        return ReplApplet(engine: engine, services: replServices)
+        return ReplApplet(engine: engine, services: replServices, directories: directories)
 
       case .hosted(let typeID):
         #if DEBUG
@@ -619,35 +650,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, restoring: restored,
           restoreApplet: restoreApplet,
-          places: places, makeApplet: makeApplet)
+          places: places, directories: directories, makeApplet: makeApplet)
       },
       makeRoutedController: { identifier, applet in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, startingWith: applet,
           restoreApplet: restoreApplet,
-          places: places, makeApplet: makeApplet)
+          places: places, directories: directories, makeApplet: makeApplet)
       },
       makePreparedController: { identifier, panes in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, opening: panes,
           restoreApplet: restoreApplet,
-          places: places, makeApplet: makeApplet)
+          places: places, directories: directories, makeApplet: makeApplet)
       },
       makePoppedController: { identifier, pane, applet in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           commands: commands, appletTypes: declarations, startingWith: applet,
           preservingPane: pane, restoreApplet: restoreApplet,
-          places: places, makeApplet: makeApplet)
+          places: places, directories: directories, makeApplet: makeApplet)
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: settings, identifier: identifier,
           startingIn: directory, commands: commands, appletTypes: declarations,
           restoreApplet: restoreApplet,
-          places: places, makeApplet: makeApplet)
+          places: places, directories: directories, makeApplet: makeApplet)
       })
     windowSet = windows
 
@@ -672,20 +703,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     let sourceFactories: [String: AppletSourceFactory] = [
       TerminalDescription.typeID: { _, startDirectory in
-        try makeApplet(.terminalShell, startDirectory)
+        try makeApplet(.terminalShell, .held(startDirectory))
       },
       DataViewerDescription.typeID: { file, startDirectory in
-        try DataViewerApplet.opening(file, startDirectory: startDirectory, picker: picker)
+        try DataViewerApplet.opening(
+          file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
       MapViewerDescription.typeID: { file, startDirectory in
         MapViewerApplet.opening(
-          file, startDirectory: startDirectory, places: places, picker: picker)
+          file, startDirectory: startDirectory, places: places, directories: directories,
+          picker: picker)
       },
       ImageViewerDescription.typeID: { file, startDirectory in
-        try ImageViewerApplet.opening(file, startDirectory: startDirectory, picker: picker)
+        try ImageViewerApplet.opening(
+          file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
       TextViewerDescription.typeID: { file, startDirectory in
-        try TextViewerApplet.opening(file, startDirectory: startDirectory, picker: picker)
+        try TextViewerApplet.opening(
+          file, startDirectory: startDirectory, directories: directories, picker: picker)
       },
     ]
 
@@ -695,7 +730,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     if let routedOpener {
       windows.routedOpener = routedOpener
-      fileOpens = FileOpenCommands(opener: routedOpener, picker: picker)
+      fileOpens = FileOpenCommands(
+        opener: routedOpener, directories: directories, picker: picker)
 
       let coordinator = LaunchOpenCoordinator(
         windows: windows, opener: routedOpener,
@@ -788,7 +824,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     #if DEBUG
       guard let path = debugEnvironment["UNITERM_TEST_QUESTIONS_DIR"] else { return }
 
-      let hook = QuestionsTestHook(directory: URL(fileURLWithPath: path), windows: windows)
+      let hook = QuestionsTestHook(
+        directory: URL(fileURLWithPath: path), windows: windows, directories: directories)
 
       questionsTestHook = hook
       hook.start()

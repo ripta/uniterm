@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -24,7 +25,9 @@ final class DataViewerAppletTests: XCTestCase {
   }
 
   private func restore(_ description: DataViewerDescription) throws -> DataViewerApplet {
-    try DataViewerApplet(restoring: description.appletDescription(), budget: makeBudget())
+    try DataViewerApplet(
+      restoring: description.appletDescription(), budget: makeBudget(),
+      directories: DirectoryResolver.testing())
   }
 
   // MARK: Opening
@@ -34,7 +37,9 @@ final class DataViewerAppletTests: XCTestCase {
   func testOpeningAFileShowsItsTableTitleAndCount() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("sales.csv", "region,amount\neast,3\nwest,5\n")
-    let applet = DataViewerApplet(startDirectory: scratch.url.path, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: scratch.url.path, budget: makeBudget(),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -55,7 +60,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let first = try scratch.write("a.csv", "amount\n3\n1\n2\n")
     let second = try scratch.write("b.csv", "amount\n9\n8\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: first, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -81,7 +87,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let good = try scratch.write("a.csv", "amount\n3\n1\n2\n")
     let bad = try scratch.write("broken.json", #"{"rows": [{"amount": 1}, "#)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -106,7 +113,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testAMissingFileShowsAMessageInThePane() async throws {
     let scratch = try Scratch(self)
     let missing = scratch.url.appendingPathComponent("gone.csv")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: missing, startDirectory: scratch.url.path)
 
@@ -124,7 +132,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testAJSONFileOpensAsATable() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.json", #"[{"a":1,"b":{"c":"x"}},{"a":2}]"#)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
 
@@ -141,7 +150,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let scalar = try scratch.write("one.json", "42")
     let broken = try scratch.write("broken.json", "[1,\n2,,]")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     for (file, expected) in [(scalar, "holds only a number"), (broken, "line 2")] {
       try applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -201,7 +211,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testAFileOfEmptyObjectsSaysItsRowsHaveNoColumns() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("data.json", "[{}, {}]")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -216,7 +227,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testAFileOfOneEmptyObjectSaysOneRow() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("data.json", "[{}]")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -230,7 +242,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testAnEmptyArrayStillSaysItHasNoRows() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("data.json", "[]")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -261,7 +274,8 @@ final class DataViewerAppletTests: XCTestCase {
     let file = try scratch.write(
       "data.json", "[" + Array(repeating: "{}", count: 20_000).joined(separator: ",") + "]")
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000)
+      startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await eventually { applet.session.phase == .stoppedAtBudget }
@@ -279,7 +293,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let folder = scratch.url.appendingPathComponent("dir.csv")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: folder, startDirectory: scratch.url.path)
     _ = await eventually { applet.session.phase != .loading && applet.session.phase != .idle }
@@ -298,7 +313,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let big = String(repeating: "x", count: (1 << 20) + 10)
     let file = try scratch.write("big.csv", "note\n\(big)\nsmall\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -321,7 +337,9 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let big = String(repeating: "x", count: (1 << 20) + 10)
     let file = try scratch.write("big.csv", "note\n\(big)\n\(big)\n\(big)\nsmall\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget(), pageTarget: 1)
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), pageTarget: 1,
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -346,7 +364,9 @@ final class DataViewerAppletTests: XCTestCase {
       (name: "Costs", rows: [["note"], [big], ["b"]]),
     ]).write(to: file)
 
-    let applet = DataViewerApplet(startDirectory: scratch.url.path, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: scratch.url.path, budget: makeBudget(),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -376,7 +396,8 @@ final class DataViewerAppletTests: XCTestCase {
   /// warning, once, and the bar gets nothing, because the pane already says it.
   func testAFailureThatEmptiesThePaneIsRecordedOnceInTheHistoryOnly() async throws {
     let scratch = try Scratch(self)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -402,7 +423,8 @@ final class DataViewerAppletTests: XCTestCase {
     try makeWorkbook([("S", [["a", "b"], ["1", "2"]])]).write(to: file)
 
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: TableBudget(limit: 1, floor: 0), pageTarget: 2_000)
+      startDirectory: nil, budget: TableBudget(limit: 1, floor: 0), pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -422,7 +444,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "x\n1\n")
 
-    let original = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let original = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     try original.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(original)
 
@@ -430,7 +453,8 @@ final class DataViewerAppletTests: XCTestCase {
     let moved = scratch.url.appendingPathComponent("moved.csv")
     try FileManager.default.moveItem(at: file, to: moved)
 
-    let found = try DataViewerApplet(restoring: description, budget: makeBudget())
+    let found = try DataViewerApplet(
+      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     found.host = host
     found.start(origin: .user)
@@ -450,7 +474,8 @@ final class DataViewerAppletTests: XCTestCase {
     let first = try scratch.write("a.csv", "amount\n1\n")
     let second = try scratch.write("b.csv", "amount\n2\n")
     let third = try scratch.write("c.csv", "amount\n3\n4\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -482,7 +507,8 @@ final class DataViewerAppletTests: XCTestCase {
     let scratch = try Scratch(self)
     let first = try scratch.write("a.csv", "amount\n1\n2\n")
     let second = try scratch.write("b.csv", "amount\n9\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -625,7 +651,8 @@ final class DataViewerAppletTests: XCTestCase {
     try FileManager.default.createDirectory(at: start, withIntermediateDirectories: true)
     try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
 
-    let empty = DataViewerApplet(startDirectory: start.path, budget: makeBudget())
+    let empty = DataViewerApplet(
+      startDirectory: start.path, budget: makeBudget(), directories: DirectoryResolver.testing())
     XCTAssertEqual(empty.currentDirectory, start.path)
 
     let withFile = try restore(
@@ -636,7 +663,10 @@ final class DataViewerAppletTests: XCTestCase {
     try FileManager.default.removeItem(at: start)
     XCTAssertEqual(withFile.currentDirectory, other.path)
     XCTAssertEqual(empty.currentDirectory, start.path)
-    XCTAssertNil(DataViewerApplet(startDirectory: nil, budget: makeBudget()).currentDirectory)
+    XCTAssertNil(
+      DataViewerApplet(
+        startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing()
+      ).currentDirectory)
   }
 
   /// Catches a close that asks, or that keeps memory. A pane never counts as running something,
@@ -648,7 +678,8 @@ final class DataViewerAppletTests: XCTestCase {
 
     let file = try scratch.write("big.csv", text)
     let budget = makeBudget()
-    let applet = DataViewerApplet(startDirectory: nil, budget: budget)
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     let reserved = await eventually { budget.used > 0 }
@@ -670,8 +701,12 @@ final class DataViewerAppletTests: XCTestCase {
 
     let file = try scratch.write("big.csv", text)
     let budget = TableBudget(limit: 40_000, floor: 8_000)
-    let one = DataViewerApplet(startDirectory: nil, budget: budget, pageTarget: 2_000)
-    let two = DataViewerApplet(startDirectory: nil, budget: budget, pageTarget: 2_000)
+    let one = DataViewerApplet(
+      startDirectory: nil, budget: budget, pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
+    let two = DataViewerApplet(
+      startDirectory: nil, budget: budget, pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
 
     try one.replaceSource(with: file, startDirectory: scratch.url.path)
     try two.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -692,7 +727,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testClickingAHeaderCyclesTheSort() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "amount,other\n2,x\n1,y\n3,z\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -728,7 +764,9 @@ final class DataViewerAppletTests: XCTestCase {
   /// not change the table. The picker lists every sheet, and choosing one shows its rows.
   func testAWorkbookOffersASheetPickerThatSwitchesTheTable() async throws {
     let scratch = try Scratch(self)
-    let applet = DataViewerApplet(startDirectory: scratch.url.path, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: scratch.url.path, budget: makeBudget(),
+      directories: DirectoryResolver.testing())
 
     try applet.replaceSource(
       with: try workbook(scratch), startDirectory: scratch.url.path)
@@ -791,7 +829,9 @@ final class DataViewerAppletTests: XCTestCase {
     try Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1] + [UInt8](repeating: 0, count: 600))
       .write(to: file)
 
-    let applet = DataViewerApplet(startDirectory: scratch.url.path, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: scratch.url.path, budget: makeBudget(),
+      directories: DirectoryResolver.testing())
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
 
     let failed = await eventually {
@@ -844,7 +884,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testFindCommandsAreOffWithNoFileAndOnWithATable() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "name\nann\nbob\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     for name in findNames {
       XCTAssertFalse(command(name).isAvailable(applet), name)
@@ -864,7 +905,8 @@ final class DataViewerAppletTests: XCTestCase {
   func testFindMarksCellsAndStepsWithoutTouchingTheFilter() async throws {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "name,city\nann,rome\nbob,romeo\ncy,oslo\n")
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(applet)
@@ -898,7 +940,8 @@ final class DataViewerAppletTests: XCTestCase {
 
     let file = try scratch.write("big.csv", text)
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000)
+      startDirectory: nil, budget: TableBudget(limit: 40_000, floor: 8_000), pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await eventually { applet.session.phase == .stoppedAtBudget }
@@ -920,7 +963,8 @@ final class DataViewerAppletTests: XCTestCase {
     try makeWorkbook([("S", [["a", "b"], ["1", "2"]])]).write(to: file)
 
     let applet = DataViewerApplet(
-      startDirectory: nil, budget: TableBudget(limit: 1, floor: 0), pageTarget: 2_000)
+      startDirectory: nil, budget: TableBudget(limit: 1, floor: 0), pageTarget: 2_000,
+      directories: DirectoryResolver.testing())
 
     try applet.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await eventually { applet.session.phase != .loading && applet.session.phase != .idle }

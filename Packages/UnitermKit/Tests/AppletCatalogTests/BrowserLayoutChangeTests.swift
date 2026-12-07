@@ -3,6 +3,7 @@ import AppletKit
 import BrowserApplet
 import BrowserTestSupport
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import WebKit
 import XCTest
@@ -74,6 +75,7 @@ final class BrowserLayoutChangeTests: XCTestCase {
     let applet = BrowserApplet(dataStore: .nonPersistent(), services: services)
     let controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, startingWith: applet,
+      directories: .testing(),
       makeApplet: { _, _ in BrowserApplet(dataStore: .nonPersistent(), services: services) })
     defer {
       controller.window?.close()

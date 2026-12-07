@@ -378,7 +378,7 @@ Amended 2026-12-07; see Decision Log.
 
 ### M2: One resolver checks a directory off the main thread before use
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The terminal's two directory initializers, its restore, and `reopenTab` check no directory on the main thread
 - The open panel's start folder and the map's save panel resolve off the main thread. When the check has not answered
@@ -389,13 +389,14 @@ Amended 2026-12-07; see Decision Log.
 - A check reply that arrives after its tab or applet closed starts no session. The tab is looked up again by its ID
 - The resolver runs on a dispatch queue, not on Swift's cooperative pool, so checks parked on a dead mount do not stall
   other async work. It replaces the off-main check that script `open-pane` and layouts use, so the app has one resolver
-- Script `open-pane` with no directory and a layout's named directories are checked once, off the main thread
+- Script `open-pane` with no directory and a layout's named directories are checked once, off the main thread. A
+  layout's checks come before any applet is built, so a layout's shape errors show once the checks answer
 - Reopen Closed Tab checks the folder before it reopens. A closed-tab entry leaves the reopen list while its check
   waits, so pressing reopen twice reopens it once. A failed reopen keeps the entry and the walk goes on to the next
   older close, as today. On a dead mount, a status message says the reopen is waiting for its folder
 - Script `open-tab` checks the folder before it opens the tab, and a refused `open-tab` leaves no tab
-- A late session start takes first responder only when the waiting view still held it. A tab or pane a script opened
-  never takes focus
+- A late session start takes first responder only when the waiting view still held it. A tab a script opened takes the
+  keyboard only when its pane held it, and a pane a script opened is focused by the window as before
 - A waiting tab whose session fails to start is removed, and a pane whose last tab fails follows today's exit path
 - A waiting tab saves the directory its shell started in, and reports it as its `currentDirectory` once started. While
   it waits, it saves and reports the directory it was asked for
@@ -424,6 +425,38 @@ Amended 2026-12-07; see Decision Log.
 - The waiting view names its folder, bounded and cleaned as the status bar cleans program-chosen text
 - The waiting view's "Start in Home Folder" button starts the shell in home only on an explicit press. A typed key does
   not press it
+
+Amended 2026-12-07; see Decision Log.
+
+**As built:**
+
+- The resolver, its resolved-directory type, the start-directory and hint types, and the panel's start type live in a new
+  leaf module, `DirectoryResolution`, which every other module that needs them depends on. The app builds the one
+  resolver, and each consumer takes it by injection. `scripts/check-resolved-directory.sh` runs in `make check` and
+  `make build`. It fails when the resolved type gains an initializer outside its file or a `Codable` or literal
+  conformance, when the launch's directory is not that type, or when a second resolver is built outside the app delegate.
+- A tab holds a start state, waiting with its hint or ready with its launch. A restored tab, a held start, and the user's
+  New Tab wait. A script's `open-tab` and a reopen hand the terminal a resolved directory, so they start at once. The
+  waiting view takes the keyboard and drops every key. Its button asks for the resolver's home with no check, so a
+  parked path never blocks it.
+- Reopen Closed Tab is `async` in the window. The applet contract gained `beginReopen`,
+  `reopenTab(stamp:startingIn:select:)`, and `endReopen`. The held entry leaves `closedTabStamps`, stays in the saved
+  description, and survives the depth trim.
+- Tabs resolve at once and answer in any order, so the terminal's sessions start in an order the checks decide. Tests read
+  each tab's session through its tab.
+- A viewer's `startDirectory` is only stored, saved, and returned through `currentDirectory` after one string test. So
+  script `send`, which hands a viewer `currentDirectory` or the home folder, reaches no file-system call on the main
+  thread. The panel and Save As resolve that start folder when they run.
+- The debug-only hook `UNITERM_TEST_STALLED_DIRECTORY` parks the check of one folder on a semaphore that is never
+  signalled. `DirectoryWaitUITests` uses it to show the waiting view, the button, and the panel's fallback to home. It
+  keeps one review screenshot of the waiting view.
+- The existing layout tests that held a layout while its applets were staged now hold it before they are built. They
+  assert that nothing is built while the check waits.
+- The waiting view accepts first responder but stays out of the window's key loop. With it in the loop, AppKit picked it
+  as the first responder of a restored window. A viewer waiting for its document to take the keyboard then read the
+  waiting view's later hide as the user moving away, and left the keyboard on the terminal pane. The existing pop-out UI
+  test caught it. A late start also takes the keyboard only when the host asked the waiting view for it.
+- No other bugs found.
 
 ### M3: libghostty no longer touches the start directory on the main thread
 
@@ -569,6 +602,29 @@ gone.
   scripting docs had no earlier name for the field, and the other multi-word keys in the reply are hyphenated. The
   text said before: "The new key's name is chosen when M1 is built." The M1 bullet about the new key now names it, and
   the Amended marker moved to this date.
+
+- 2026-12-07 (run best guess): Built M2. The module is named `DirectoryResolution`. The text said before: "The type that
+  carries a resolved directory lives in a module both the terminal and the REPL use." The resolver bounds its distinct
+  parked paths at 8, and a check beyond the bound waits in arrival order for a slot. It never refuses, since a refusal
+  would send a shell to home with no press. The doc says so.
+- 2026-12-07 (run best guess): A reopen that waits more than 500 ms for its folder posts "Reopening the tab ... waits for
+  its folder." The grace is injected. The text said before only "a status message says the reopen is waiting for its
+  folder."
+- 2026-12-07 (run best guess): A layout, and `open-window`, check their named directories before they build any applet,
+  so each applet starts in a directory that was checked. A layout's shape errors now show after the directory checks
+  answer. Before, the layout was staged first, and the shape errors showed at once. M2's script bullet gained that
+  sentence.
+- 2026-12-07 (run best guess): A tab a script opens takes the keyboard only when its pane held it. A late session start
+  takes the keyboard only when the waiting view held it, whoever opened the tab. The text said before: "A tab or pane a
+  script opened never takes focus." Read literally, that left a script's pane with the waiting view as first responder
+  and nothing to take the keyboard at the start, and the window still focuses a script's pane as the user's own split
+  does. M2's focus bullet is amended to say so.
+- 2026-12-07 (run best guess): The waiting view's accessibility IDs are `terminal-waiting-view`,
+  `terminal-waiting-folder`, and `terminal-waiting-home-button`. The panel and Save As post "The folder ... did not answer
+  in 2 seconds. The panel opened in the home folder."
+- 2026-12-07 (run best guess): The user's New Tab with no named directory appears at once as a waiting tab. A script's
+  `open-tab` with none named resolves the applet's hint first, and passes the answer to the applet. A tab that cannot
+  start is refused with "the tab did not open" and leaves no tab.
 
 ## References
 

@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import StatusKit
 import WebKit
 import XCTest
@@ -365,7 +366,8 @@ final class BrowserTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .reopened(title: "B"))
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .reopened(title: "B"))
     XCTAssertEqual(harness.applet.selectedTabIndex, 1)
     XCTAssertEqual(harness.applet.tabCount, 3)
     XCTAssertTrue(harness.applet.closedTabStamps.isEmpty)
@@ -379,7 +381,7 @@ final class BrowserTabsTests: XCTestCase {
       harness.applet.title == "A" && !harness.tab.isLoading
     }
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .missing)
+    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .missing)
   }
 
   /// Catches a closed list that grows past 20, or drops the newest instead of the oldest.
@@ -546,7 +548,9 @@ final class BrowserTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .reopened(title: "Posted"))
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true),
+      .reopened(title: "Posted"))
 
     await harness.host.until("the reopened tab settles") {
       !harness.tab.isLoading && (!harness.posts.isEmpty || harness.applet.title == "Posted")
@@ -577,7 +581,9 @@ final class BrowserTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .reopened(title: "AFTER"))
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true),
+      .reopened(title: "AFTER"))
     await harness.host.until("the reopened page shows") {
       harness.applet.title == "AFTER" && harness.applet.canGoBack && !harness.tab.isLoading
     }
@@ -613,7 +619,9 @@ final class BrowserTabsTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .reopened(title: "Posted"))
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true),
+      .reopened(title: "Posted"))
     await harness.host.until("the reopened tab settles") {
       !harness.tab.isLoading && !harness.posts.isEmpty
     }

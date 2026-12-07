@@ -1,11 +1,15 @@
 import AppKit
 import Darwin
+import DirectoryResolution
 import ProcessInspection
 import Theme
 
 /// What a terminal session starts. The directory and environment are applied to the child process.
+///
+/// The directory is a resolved one, which only the app's directory resolver makes. A raw path
+/// cannot reach a session start, so libghostty never opens a directory nobody checked.
 public struct TerminalLaunch: Sendable, Equatable {
-  public var workingDirectory: String?
+  public var workingDirectory: ResolvedDirectory
   public var environment: [String: String]
 
   /// The program and its arguments, or nil for the user's login shell. libghostty starts a program
@@ -23,7 +27,7 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// Starts the user's default login shell, from `$SHELL` or the passwd entry. The launch reports
   /// uniterm as the terminal program. A variable in `environment` replaces that.
   public static func loginShell(
-    workingDirectory: String? = nil, environment: [String: String] = [:], replay: String? = nil,
+    workingDirectory: ResolvedDirectory, environment: [String: String] = [:], replay: String? = nil,
     version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     TerminalLaunch(
@@ -39,7 +43,7 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// `xterm-ghostty` terminfo entry would otherwise break the remote session. Other routes to a
   /// remote host, such as `mosh` or a wrapper script, are not covered.
   public static func program(
-    _ words: [String], workingDirectory: String? = nil, environment: [String: String] = [:],
+    _ words: [String], workingDirectory: ResolvedDirectory, environment: [String: String] = [:],
     version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     var environment = TerminalIdentity.environment(version: version).merging(environment) { $1 }

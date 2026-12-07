@@ -637,12 +637,12 @@ final class HistoryPanelTests: XCTestCase {
 
   /// Catches a reopened pane that inherits an old row. Undo reopen allocates a new ID, so the old
   /// row stays closed.
-  func testAReopenedPaneDoesNotReviveOldRows() throws {
+  func testAReopenedPaneDoesNotReviveOldRows() async throws {
     let fixture = try makeFixture()
     fixture.controller.openPane(.terminalShell, axis: .row)
     fixture.log.made[1].say(.info, "from two")
     fixture.controller.dispatch(.close)
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
     open(fixture)
 
     XCTAssertFalse(fixture.controller.contains(pane: NodeID(rawValue: 2)))

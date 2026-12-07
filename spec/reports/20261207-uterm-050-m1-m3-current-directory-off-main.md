@@ -12,7 +12,7 @@ row's report is `20261207-uterm-048-m2-m5-pane-inspector.md`.
 | Milestone | Run status |
 | --- | --- |
 | UTERM-050 M1 | DONE |
-| UTERM-050 M2 | QUEUED |
+| UTERM-050 M2 | DONE |
 | UTERM-050 M3 | QUEUED |
 | UTERM-048 M2 | QUEUED |
 | UTERM-048 M3 | QUEUED |
@@ -31,7 +31,7 @@ Planning notes:
 
 ## M1: The property does no file-system work
 
-Commits: "Return each applet's current directory as held, and list it under held-directory". A separate commit, "Match
+Commits: "Return current directories as held, and list them as held-directory". A separate commit, "Match
 the capitalized kind word in the external-sheet badge test", fixes a UI test another session's commit had left stale.
 
 ### What was built
@@ -97,3 +97,99 @@ trace. The fix lands as its own commit, and the class passes.
 
 `proposals.py freeze` reports hunks in UTERM-003, UTERM-017, and UTERM-042, all with origin `other`. This run did not
 make them, and left them alone. They are listed for the user.
+
+## M2: One resolver checks a directory off the main thread before use
+
+Commit: "Check every start directory off the main thread through one resolver".
+
+### What was built
+
+- A new leaf module, `DirectoryResolution`, holds:
+  - `DirectoryResolver`
+  - `ResolvedDirectory`, whose only initializer is fileprivate
+  - `DirectoryHint`, `StartDirectory`, and `PanelStart`
+- How the resolver works:
+  - Checks run on a private concurrent dispatch queue, with one check in flight per path.
+  - At most 8 distinct paths are checked at once. Beyond that, checks wait in FIFO order for a free slot.
+  - It tries the reported directory, then the starting one, then home.
+  - It replaces both old `@concurrent exists` helpers.
+  - `AppDelegate` builds the one instance and injects it.
+- A raw string cannot reach the session start.
+  - `TerminalLaunch.workingDirectory` is a non-optional `ResolvedDirectory`.
+  - `scripts/check-resolved-directory.sh` runs in `make check` and `make build`, and has a self-test. It scans whole
+    files, so a conformance or initializer split across lines, or placed in an extension, also fails it.
+- Terminal tabs wait on their folder. A waiting tab shows `TerminalWaitingView`.
+  - The view names the folder, cleaned, and has a "Start in Home Folder" button.
+  - It drops typed keys, and stays out of the key-view loop.
+  - A late start is found again by tab ID and generation. It takes the keyboard only when the host asked for it and
+    the waiting view still held it.
+- Reopen is split into begin, reopen, and end calls. An entry waiting on its check leaves the reopen list. It stays in
+  the saved layout, and the depth trim skips it. A failure puts it back.
+- Script `open-tab` and layouts check before they act. The open panel and the map's Save As wait at most 2 seconds on
+  an injected clock, then open in home and post a status message.
+- The REPL takes home from the resolver.
+- A debug-only `UNITERM_TEST_STALLED_DIRECTORY` hook stalls chosen paths for UI tests. `DirectoryWaitUITests` covers
+  the waiting view, "Start in Home Folder", and the panel's fallback to home.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check` | pass |
+| full `make test-package` | 5792 tests, 0 failures, 851 s |
+| full `make test-app` | 389 tests, 0 failures, 2958 s |
+| `make build` | pass, 25 s |
+| fix round: `make fmt-check lint check`, check-script self-test | pass |
+| fix round: `ReopenClosedTests TerminalReopenTests UndoCloseTests` | pass, 11 s |
+| fix round: `make test-app-select UI_TESTS='TabsUITests PaneTreeUITests'` | pass, 118 s |
+| `proposals.py check` | clean |
+
+The coordinator confirmed the exit codes of these runs in cg's run history. Scope: as planned, with the full package
+and UI suites. The reach check was skipped, because the planned scope was already the full suite.
+
+The first full runs found 6 package failures and 1 UI failure. All came from this change, and all were fixed before
+the passing runs above.
+
+The UI failure was `WindowsUITests.testPopOutPaneKeepsARenderedMarkdownPageItsScrollAndItsKeyboard`. AppKit chose the
+waiting view as a restored window's first responder. The text viewer then read the view's later hide as the user
+moving away. Two changes fix it:
+
+- The waiting view no longer becomes a key view.
+- A late start takes the keyboard only when the host asked for it.
+
+A regression test failed before that fix and passes after it.
+
+### Best guesses
+
+- The plan's approved guesses were kept:
+  - the module name
+  - the cap of 8, with FIFO beyond it
+  - the 500 ms grace before the reopen message
+  - the waiting view's accessibility IDs
+  - a non-optional `TerminalLaunch.workingDirectory`
+  - the begin, reopen, and end contract
+  - one resolver per app
+- A layout now checks its named directories before it builds applets. So a layout with a bad shape that also names a
+  dead mount reports the shape error only after the mount answers.
+- M2's bullet "A tab or pane a script opened never takes focus" was amended. It was an autonomous review line, not a
+  user decision.
+  - A script's tab takes the keyboard only when its pane held it.
+  - A pane a script opens is focused by the window, as it was before.
+  - The pane half reverses the original wording. The user should see it, so the final report raises it.
+- When a script's `open-tab` names no directory, it resolves the applet's hint first. A tab that cannot start is refused
+  with "the tab did not open", and leaves no tab.
+- `AppletSourceFactory` still takes a string. That string is a file's folder, not a current directory.
+- Script `send`: the viewers only store and report the start directory it hands them. Every place that uses it as a
+  location now goes through the resolver.
+
+### Review
+
+- Reviewer: no blocking issues.
+  - CONFIRMED, fixed: when the reopen walk ended mid-check, it dropped the failures it had already collected. A
+    regression test failed before the fix.
+  - PLAUSIBLE, confirmed, fixed: the check script missed multi-line and extension conformances and initializers.
+  - Informational: the layout order, and the focus-bullet amendment. The amendment's bookkeeping is correct.
+- adr-impact: consistent with ADR-03, ADR-04, ADR-05, ADR-07, and ADR-08. It found no conflict.
+  - ADVISORY: a parked `stat` outlives a closed pane. The cap of 8 bounds it, and it holds no applet resources.
+  - ADR candidate: "a folder a program reported never starts a shell in home without the user's press". It fails the
+    bar, because it binds one applet's behavior. It was not recorded.

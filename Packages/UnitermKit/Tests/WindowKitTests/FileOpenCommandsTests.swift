@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryTestSupport
 import FileRouting
 import XCTest
 
@@ -37,10 +38,15 @@ final class FileOpenCommandsTests: XCTestCase {
   private func makeCommands(
     _ fixture: RoutingFixture, script: PanelScript,
     present: @escaping OpenWithPresenter = { _, _ in .cancelled },
-    sleeper: @escaping FileOpenCommands.SheetSleeper = {}
+    sleeper: @escaping FileOpenCommands.SheetSleeper = {},
+    directories: DirectoryResolver? = nil,
+    panelWait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) -> FileOpenCommands {
     FileOpenCommands(
-      opener: fixture.opener, picker: script.picker, present: present, sleeper: sleeper)
+      opener: fixture.opener,
+      directories: directories
+        ?? DirectoryResolver(home: FileManager.default.homeDirectoryForCurrentUser.path),
+      picker: script.picker, present: present, sleeper: sleeper, panelWait: panelWait)
   }
 
   // MARK: Panel
@@ -331,5 +337,82 @@ final class FileOpenCommandsTests: XCTestCase {
     XCTAssertTrue(
       try XCTUnwrap(anchor.controller.statusCenter.history.last?.text).contains(
         "blob.uniterm-unknown"))
+  }
+
+  // MARK: Start folder
+
+  /// Catches a start folder checked on the main thread, or waited on without bound. The check parks,
+  /// the wait ends, and the panel opens in home while the window's status bar names the folder,
+  /// cleaned. The late answer opens no second panel.
+  func testAFolderThatDoesNotAnswerOpensThePanelInHomeAndSaysSo() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    try XCTUnwrap(fixture.log.made.last).currentDirectory = "/synthetic/dead\u{1B}[31m"
+
+    let gate = DirectoryGate()
+    let script = PanelScript()
+
+    await makeCommands(
+      fixture, script: script, directories: gate.resolver(home: "/synthetic/home"), panelWait: {}
+    ).open(from: anchor)
+
+    XCTAssertEqual(script.requests.map(\.directory.path), ["/synthetic/home"])
+
+    let message = try XCTUnwrap(anchor.controller.statusCenter.history.last?.text)
+    XCTAssertTrue(message.contains("/synthetic/dead"), message)
+    XCTAssertFalse(message.contains("\u{1B}"))
+
+    gate.openAll()
+
+    XCTAssertEqual(script.requests.count, 1, "the late answer opened another panel")
+    XCTAssertFalse(gate.checkedOnMainThread)
+  }
+
+  /// Catches a window that closed during the check and still gets a panel.
+  func testAWindowThatClosedDuringTheCheckGetsNoPanel() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    try XCTUnwrap(fixture.log.made.last).currentDirectory = "/synthetic/slow"
+
+    let gate = DirectoryGate()
+    let script = PanelScript()
+    let commands = makeCommands(fixture, script: script, directories: gate.resolver())
+
+    let call = Task { @MainActor in await commands.open(from: anchor) }
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+
+    anchor.controller.window?.close()
+    gate.openAll()
+    await call.value
+
+    XCTAssertTrue(script.requests.isEmpty, "a panel opened for a window that closed")
+  }
+
+  /// Catches a second Cmd-O during the wait that starts a second panel. One wait runs per window.
+  func testASecondOpenDuringTheWaitStartsNoSecondPanel() async throws {
+    let fixture = try makeFixture()
+    let anchor = try fixture.anchoredWindow()
+    try XCTUnwrap(fixture.log.made.last).currentDirectory = "/synthetic/slow"
+
+    let gate = DirectoryGate()
+    let script = PanelScript()
+    let commands = makeCommands(fixture, script: script, directories: gate.resolver())
+
+    let first = Task { @MainActor in await commands.open(from: anchor) }
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+
+    await commands.open(from: anchor)
+
+    XCTAssertTrue(script.requests.isEmpty, "the second request opened a panel")
+    XCTAssertEqual(gate.checkedPaths, ["/synthetic/slow"])
+
+    gate.openAll()
+    await first.value
+
+    XCTAssertEqual(script.requests.count, 1)
   }
 }

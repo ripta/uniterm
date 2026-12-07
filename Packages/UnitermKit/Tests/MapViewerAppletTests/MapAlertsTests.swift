@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import Foundation
 import GeoData
 import MapKit
@@ -22,7 +23,8 @@ final class MapAlertsTests: XCTestCase {
     path: URL, host: RecordingHost
   ) throws -> MapViewerApplet {
     let applet = try MapViewerApplet(
-      restoring: MapViewerDescription(path: path.path).appletDescription())
+      restoring: MapViewerDescription(path: path.path).appletDescription(),
+      directories: DirectoryResolver.testing())
 
     applet.host = host
 
@@ -60,7 +62,7 @@ final class MapAlertsTests: XCTestCase {
     let old = try scratch.write(
       "old.geojson", GeoFixtures.collection([GeoFixtures.point("Old", 1, 1)]))
 
-    let original = MapViewerApplet(startDirectory: nil)
+    let original = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     original.replaceSource(with: old, startDirectory: scratch.url.path)
     await original.opening?.value
 
@@ -69,7 +71,8 @@ final class MapAlertsTests: XCTestCase {
       at: old, to: scratch.url.appendingPathComponent("moved.geojson"))
 
     let host = RecordingHost()
-    let applet = try MapViewerApplet(restoring: description)
+    let applet = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     applet.host = host
     applet.start(origin: .restore)
     await applet.opening?.value
@@ -92,7 +95,8 @@ final class MapAlertsTests: XCTestCase {
         MapViewerApplet.undoState(document: unsaved, base: nil, path: missing)))
 
     let host = RecordingHost()
-    let applet = try MapViewerApplet(restoring: description)
+    let applet = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     applet.host = host
     applet.start(origin: .restore)
     await applet.opening?.value
@@ -258,7 +262,8 @@ final class MapAlertsTests: XCTestCase {
       undoState: AppletUndoState(
         MapViewerApplet.undoState(document: edited, base: base, path: file.path)))
 
-    let applet = try MapViewerApplet(restoring: description)
+    let applet = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     applet.host = host
     return applet
   }

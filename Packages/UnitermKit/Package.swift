@@ -41,6 +41,7 @@ let package = Package(
     .library(name: "BrowserModel", targets: ["BrowserModel"]),
     .library(name: "BrowserInspector", targets: ["BrowserInspector"]),
     .library(name: "BrowserApplet", targets: ["BrowserApplet"]),
+    .library(name: "DirectoryResolution", targets: ["DirectoryResolution"]),
     .library(name: "HelperWire", targets: ["HelperWire"]),
     .library(name: "HelperHost", targets: ["HelperHost"]),
     .library(name: "DocumentWire", targets: ["DocumentWire"]),
@@ -81,9 +82,22 @@ let package = Package(
     .target(name: "Theme", dependencies: ["ThemeCore"]),
     .target(name: "Preferences"),
     .target(name: "StatusKit"),
+    // The one resolver of directories: it checks a path off the main thread, and the type it hands
+    // back is the only one a terminal launch accepts. It has no dependencies.
+    .target(name: "DirectoryResolution"),
+    // What tests share to hand a resolver a check that blocks on a semaphore. It re-exports the
+    // resolver's module, so a test target names one dependency.
+    .target(
+      name: "DirectoryTestSupport", dependencies: ["DirectoryResolution"],
+      path: "Tests/DirectoryTestSupport"),
+    .testTarget(
+      name: "DirectoryResolutionTests",
+      dependencies: ["DirectoryResolution", "DirectoryTestSupport"]),
     .target(
       name: "AppletKit",
-      dependencies: ["ProcessInspection", "SourceAccess", "StatusKit", "Theme"]),
+      dependencies: [
+        "DirectoryResolution", "ProcessInspection", "SourceAccess", "StatusKit", "Theme",
+      ]),
     .target(name: "PaneModel"),
     .target(name: "LayoutKit", dependencies: ["AppletKit", "AtomicFile", "PaneModel"]),
     .target(name: "FileRouting", dependencies: ["AppletKit"]),
@@ -100,6 +114,7 @@ let package = Package(
     .target(
       name: "WindowKit",
       dependencies: [
+        "DirectoryResolution",
         "Theme", "Preferences", "AppletKit", "StatusKit", "PaneModel", "LayoutKit", "FileRouting",
         "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ExecDriver", "ControllerPackage",
         "ControllerTrust", "SourceAccess", "BrowserModel", "QuestionForm", "QuestionsApplet",
@@ -109,7 +124,7 @@ let package = Package(
     .binaryTarget(name: "GhosttyKit", path: ghosttyKitPath),
     .target(
       name: "TerminalSurface",
-      dependencies: ["GhosttyKit", "ProcessInspection", "Theme"],
+      dependencies: ["DirectoryResolution", "GhosttyKit", "ProcessInspection", "Theme"],
       // ghostty.h is an umbrella header that leaves out the headers beside it in the xcframework.
       // The artifact stays as Ghostty built it, so the warning is silenced here.
       swiftSettings: [.unsafeFlags(["-Xcc", "-Wno-incomplete-umbrella"])],
@@ -128,6 +143,7 @@ let package = Package(
     .target(
       name: "TerminalApplet",
       dependencies: [
+        "DirectoryResolution",
         "AppletKit", "ProcessInspection", "SourceAccess", "StatusKit", "TerminalCapture",
         "TerminalSurface", "Theme",
       ]),
@@ -146,7 +162,9 @@ let package = Package(
       dependencies: ["SourceAccess", .product(name: "ZIPFoundation", package: "ZIPFoundation")]),
     .target(
       name: "DataViewerApplet",
-      dependencies: ["AppletKit", "SourceAccess", "StatusKit", "TableData", "Theme"]),
+      dependencies: [
+        "DirectoryResolution", "AppletKit", "SourceAccess", "StatusKit", "TableData", "Theme",
+      ]),
     // The map's pure model. It has no AppKit and no MapKit, so the region and style rules test
     // without a map view.
     .target(name: "GeoData", dependencies: ["ThemeCore"]),
@@ -156,6 +174,7 @@ let package = Package(
     .target(
       name: "MapViewerApplet",
       dependencies: [
+        "DirectoryResolution",
         "AppletKit", "AtomicFile", "FileWatching", "GeoData", "PlaceSearch", "SourceAccess",
         "StatusKit", "Theme",
       ]),
@@ -178,7 +197,8 @@ let package = Package(
     .target(
       name: "BrowserApplet",
       dependencies: [
-        "AppletKit", "BrowserInspector", "BrowserModel", "Preferences", "ProcessInspection",
+        "DirectoryResolution", "AppletKit", "BrowserInspector", "BrowserModel", "Preferences",
+        "ProcessInspection",
         "StatusKit", "Theme",
       ]),
     // What every helper's wire shares: frame headers, the framed socket with descriptor passing,
@@ -202,6 +222,7 @@ let package = Package(
     .target(
       name: "ImageViewerApplet",
       dependencies: [
+        "DirectoryResolution",
         "AppletKit", "HelperHost", "ImageViewerModel", "ImageWire", "SourceAccess", "StatusKit",
         "Theme",
       ]),
@@ -219,6 +240,7 @@ let package = Package(
     .target(
       name: "TextViewerApplet",
       dependencies: [
+        "DirectoryResolution",
         "AppletKit", "BrowserApplet", "DocumentWire", "FileWatching", "HelperHost", "SourceAccess",
         "StatusKit", "TextViewerModel", "Theme",
       ],
@@ -270,6 +292,7 @@ let package = Package(
     .target(
       name: "ReplApplet",
       dependencies: [
+        "DirectoryResolution",
         "AppletKit", "ProcessInspection", "ScriptHost", "ScriptWire", "StatusKit",
         "TerminalCapture", "TerminalSurface",
         "Theme",
@@ -292,6 +315,7 @@ let package = Package(
     .testTarget(
       name: "AppletCatalogTests",
       dependencies: [
+        "DirectoryTestSupport",
         "AppletCatalog", "FileRouting", "AppletKit", "WindowKit", "BrowserApplet", "Preferences",
         "BrowserTestSupport", "TerminalApplet", "ReplApplet", "DataViewerApplet", "MapViewerApplet",
         "ImageViewerApplet", "TextViewerApplet", "QuestionsApplet", "DefaultsTestSupport",
@@ -379,6 +403,7 @@ let package = Package(
     .testTarget(
       name: "DataViewerAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "DataViewerApplet", "TableData", "AppletKit", "StatusKit", "Theme", "TableTestSupport",
         "AppletTestSupport",
       ]),
@@ -390,6 +415,7 @@ let package = Package(
     .testTarget(
       name: "MapViewerAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "MapViewerApplet", "AtomicFile", "FileWatching", "GeoData", "AppletKit", "PlaceSearch",
         "SourceAccess", "StatusKit",
         "Theme", "TableTestSupport", "AppletTestSupport", "ExecDriver", "ScriptWire",
@@ -411,6 +437,7 @@ let package = Package(
     .testTarget(
       name: "ImageViewerAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
         "StatusKit", "Theme", "SourceAccess", "AppletTestSupport", "ImageTestSupport",
@@ -420,7 +447,8 @@ let package = Package(
       name: "BrowserAppletTests",
       dependencies: [
         "BrowserApplet", "BrowserInspector", "BrowserModel", "AppletKit", "AppletFixtures",
-        "Preferences", "ProcessInspection", "ProcessTestSupport", "StatusKit", "Theme",
+        "DirectoryTestSupport", "Preferences", "ProcessInspection", "ProcessTestSupport",
+        "StatusKit", "Theme",
         "BrowserTestSupport", "AppletTestSupport", "LogTestSupport",
       ]),
     .testTarget(
@@ -444,6 +472,7 @@ let package = Package(
     .testTarget(
       name: "TextViewerAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "TextViewerApplet", "TextViewerModel", "DocumentWire", "DocumentDecoderHelper",
         "HelperHost", "SourceAccess", "FileWatching",
         "BrowserApplet", "AppletKit", "StatusKit", "Theme", "AppletTestSupport",
@@ -469,6 +498,7 @@ let package = Package(
     .testTarget(
       name: "ReplAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "ReplApplet", "AppletKit", "ScriptHost", "ScriptWire", "StatusKit", "TerminalSurface",
         "WindowKit", "Preferences", "AppletTestSupport", "ScriptTestSupport", "DefaultsTestSupport",
         "ProcessInspection", "ScriptHelper",
@@ -480,7 +510,9 @@ let package = Package(
       dependencies: ["ProcessTestSupport", "ProcessInspection"]),
     .testTarget(
       name: "AppletKitTests",
-      dependencies: ["AppletKit", "AppletTestSupport", "AppletFixtures", "SourceAccess"]),
+      dependencies: [
+        "DirectoryTestSupport", "AppletKit", "AppletTestSupport", "AppletFixtures", "SourceAccess",
+      ]),
     .testTarget(
       name: "ExecDriverTests",
       dependencies: [
@@ -492,6 +524,7 @@ let package = Package(
     .testTarget(
       name: "TerminalAppletTests",
       dependencies: [
+        "DirectoryTestSupport",
         "TerminalApplet", "AppletKit", "StatusKit", "TerminalSurface", "Theme", "WindowKit",
         "Preferences", "AppletTestSupport", "ScriptHost", "ScriptWire", "DefaultsTestSupport",
       ]),
@@ -501,10 +534,14 @@ let package = Package(
     .testTarget(name: "PreferencesTests", dependencies: ["Preferences", "DefaultsTestSupport"]),
     .testTarget(
       name: "TerminalSurfaceTests",
-      dependencies: ["TerminalSurface", "Theme", "ProcessInspection", "ProcessTestSupport"]),
+      dependencies: [
+        "DirectoryTestSupport", "TerminalSurface", "Theme", "ProcessInspection",
+        "ProcessTestSupport",
+      ]),
     .testTarget(
       name: "WindowKitTests",
       dependencies: [
+        "DirectoryTestSupport",
         "WindowKit", "Theme", "Preferences", "StatusKit", "AppletKit", "PaneModel", "LayoutKit",
         "FileRouting", "GeoData", "PlaceSearch", "ScriptHost", "ScriptWire", "ScriptTestSupport",
         "AppletFixtures", "ExecDriver", "ExecTestSupport", "ScriptHelper", "ControllerPackage",

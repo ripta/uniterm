@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import LayoutKit
 import PaneModel
 import Preferences
@@ -79,7 +80,7 @@ final class RestoreNoticeTests: XCTestCase {
 
         return applet
       },
-      makeApplet: { _, _ in LoadingApplet() })
+      directories: .testing(), makeApplet: { _, _ in LoadingApplet() })
   }
 
   /// Catches a launch whose many restored panes bury current activity. Twelve panes each load with
@@ -105,7 +106,7 @@ final class RestoreNoticeTests: XCTestCase {
 
   /// Catches a pane reopened by undo that is told it is a launch restore. Undo is a user action,
   /// so its notices post normally.
-  func testAPaneReopenedByUndoPostsNormally() throws {
+  func testAPaneReopenedByUndoPostsNormally() async throws {
     let restored = try controller(panes: 2)
     defer { restored.window?.close() }
 
@@ -115,7 +116,7 @@ final class RestoreNoticeTests: XCTestCase {
 
     restored.paneArea.focus(NodeID(rawValue: 2))
     restored.dispatch(.close)
-    restored.reopenClosed()
+    await restored.reopenClosed()
 
     XCTAssertEqual(restored.paneIDs.count, 2)
     XCTAssertEqual(restored.statusCenter.display?.message.level, .info)

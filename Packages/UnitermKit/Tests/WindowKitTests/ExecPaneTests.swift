@@ -5,6 +5,7 @@ import BrowserInspector
 import BrowserModel
 import ControllerPackage
 import DefaultsTestSupport
+import DirectoryTestSupport
 import ExecDriver
 import ExecTestSupport
 import LayoutKit
@@ -82,6 +83,7 @@ final class ExecPaneFixture {
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, restoring: restored,
           restoreApplet: { try AppletFixtures.restore($0) },
+          directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -89,6 +91,7 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: ExecPaneFixture.declarations, startingWith: applet, preservingPane: pane,
+          directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -96,11 +99,12 @@ final class ExecPaneFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
           appletTypes: ExecPaneFixture.declarations,
+          directories: .testing(),
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       })
 
-    scripting = WindowScripting(windows: windows)
+    scripting = WindowScripting(windows: windows, directories: .testing())
 
     // A hosted choice, as a layout makes, gets its own fixture. Any other gets a slides fixture.
     factory = { [unowned self] choice, directory in
@@ -108,7 +112,10 @@ final class ExecPaneFixture {
         return applet
       }
 
-      if case .textViewer = choice { return TextViewerApplet(startDirectory: directory) }
+      if case .textViewer = choice {
+        return TextViewerApplet(
+          startDirectory: directory?.path, directories: DirectoryResolver.testing())
+      }
 
       if opensRealBrowser, case .browser = choice {
         return BrowserApplet(dataStore: .nonPersistent(), services: Self.browserServices)
@@ -122,7 +129,9 @@ final class ExecPaneFixture {
 
       if nextIsNotes { return NotesFixture() }
 
-      if nextIsMap { return MapViewerApplet(startDirectory: directory) }
+      if nextIsMap {
+        return MapViewerApplet(startDirectory: directory?.path, directories: .testing())
+      }
 
       return nextIsFake ? FakeApplet() as any Applet : SlidesFixture()
     }

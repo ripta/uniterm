@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import XCTest
 
 @testable import TerminalApplet
@@ -44,20 +45,23 @@ final class TerminalScrollbackTests: XCTestCase {
   private func shell(tabs: Int, engine: FakeEngine) -> TerminalApplet {
     let applet = started(
       TerminalApplet(
-        engine: engine, workingDirectory: "/tmp", directoryExists: { _ in true },
+        engine: engine, start: .resolved(.testing("/tmp")), directories: .testing(),
         scrollbackStore: store))
 
-    for _ in 1..<max(tabs, 1) { applet.openTab() }
+    for _ in 1..<max(tabs, 1) { applet.openResolvedTab() }
     return applet
   }
 
-  private func restore(_ description: AppletDescription, engine: FakeEngine) throws
+  private func restore(_ description: AppletDescription, engine: FakeEngine) async throws
     -> TerminalApplet
   {
-    started(
+    let applet = started(
       try TerminalApplet(
-        engine: engine, restoring: description, directoryExists: { _ in true },
+        engine: engine, restoring: description, directories: .testing(),
         scrollbackStore: store))
+
+    await applet.settleStarts()
+    return applet
   }
 
   // MARK: Store
@@ -116,7 +120,7 @@ final class TerminalScrollbackTests: XCTestCase {
 
   /// Catches a relaunch that loses a tab's output, shows it in the wrong tab, or leaves it on
   /// disk. Two tabs save at quit. The restored tabs show their own text, and the files are gone.
-  func testEachTabShowsItsOwnOutputAfterARelaunch() throws {
+  func testEachTabShowsItsOwnOutputAfterARelaunch() async throws {
     let before = FakeEngine()
     let applet = shell(tabs: 2, engine: before)
     before.sessions[0].scrollback = "first tab\n"
@@ -127,9 +131,12 @@ final class TerminalScrollbackTests: XCTestCase {
     XCTAssertEqual(files().count, 2)
 
     let after = FakeEngine()
-    _ = try restore(description, engine: after)
+    let restored = try await restore(description, engine: after)
 
-    XCTAssertEqual(after.sessions.map(\.launch.replay), ["first tab\n", "second tab\n"])
+    // The tabs resolve at once and may answer in any order, so each is read through its own tab.
+    let replays = restored.tabs.compactMap { ($0.session as? FakeSession)?.launch.replay }
+
+    XCTAssertEqual(replays, ["first tab\n", "second tab\n"])
     XCTAssertEqual(files(), [])
   }
 
@@ -160,7 +167,7 @@ final class TerminalScrollbackTests: XCTestCase {
     XCTAssertNotNil(saved.tabs[1].scrollback)
     XCTAssertEqual(files().count, 1)
 
-    let bare = started(TerminalApplet(engine: engine, directoryExists: { _ in true }))
+    let bare = started(TerminalApplet(engine: engine, directories: .testing()))
     bare.willQuit()
     XCTAssertNil(try TerminalDescription.decode(bare.describe()).tabs[0].scrollback)
   }
@@ -174,7 +181,7 @@ final class TerminalScrollbackTests: XCTestCase {
     ).appletDescription()
 
     let applet = try TerminalApplet(
-      engine: FakeEngine(), restoring: description, directoryExists: { _ in true },
+      engine: FakeEngine(), restoring: description, directories: .testing(),
       scrollbackStore: store)
     retained.append(applet)
 
@@ -186,13 +193,13 @@ final class TerminalScrollbackTests: XCTestCase {
   }
 
   /// Catches a missing file that fails the restore. A tab whose file is gone starts with no text.
-  func testAMissingFileRestoresATabWithNoText() throws {
+  func testAMissingFileRestoresATabWithNoText() async throws {
     let description = try TerminalDescription(
       mode: .shell, tabs: [.init(workingDirectory: "/tmp", scrollback: UUID().uuidString)]
     ).appletDescription()
 
     let engine = FakeEngine()
-    _ = try restore(description, engine: engine)
+    _ = try await restore(description, engine: engine)
 
     XCTAssertEqual(engine.sessions.count, 1)
     XCTAssertNil(engine.sessions[0].launch.replay)
@@ -200,10 +207,10 @@ final class TerminalScrollbackTests: XCTestCase {
 
   /// Catches a program-mode terminal that saves output, or keeps a saved file it will never show.
   /// Its tab comes back waiting to run, so its file is deleted unread.
-  func testAProgramTerminalSavesNoneAndDropsAnySavedFile() throws {
+  func testAProgramTerminalSavesNoneAndDropsAnySavedFile() async throws {
     let engine = FakeEngine()
     let program = started(
-      try TerminalApplet(engine: engine, program: "/bin/sleep 30", directoryExists: { _ in true }))
+      try TerminalApplet(engine: engine, program: "/bin/sleep 30", directories: .testing()))
     engine.sessions[0].scrollback = "program output\n"
     program.willQuit()
     XCTAssertEqual(files(), [])
@@ -214,7 +221,7 @@ final class TerminalScrollbackTests: XCTestCase {
       tabs: [.init(workingDirectory: "/tmp", scrollback: id)]
     ).appletDescription()
 
-    let restored = try restore(description, engine: FakeEngine())
+    let restored = try await restore(description, engine: FakeEngine())
 
     XCTAssertTrue(restored.isAwaitingRun)
     XCTAssertEqual(files(), [])

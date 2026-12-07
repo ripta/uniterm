@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import StatusKit
@@ -30,7 +31,7 @@ private final class WindowSetFixture {
     self.appearance = appearance
 
     let makeApplet: AppletFactory = { _, directory in
-      log.requested.append(directory)
+      log.requested.append(directory?.path)
 
       let applet = FakeApplet()
       log.made.append(applet)
@@ -42,13 +43,13 @@ private final class WindowSetFixture {
       makePoppedController: { identifier, pane, applet in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingWith: applet,
-          preservingPane: pane, makeApplet: makeApplet
+          preservingPane: pane, directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          makeApplet: makeApplet
+          directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       })
   }
@@ -128,7 +129,7 @@ final class WindowSetTests: XCTestCase {
   /// session ends in the old window and starts in the new one under its own generation, and the
   /// old window keeps no tab entry for it. The script host hears of the move. A session that ends
   /// later reports from the new window.
-  func testPopOutKeepsThePaneIDAndMovesSessionAndUndoToTheNewWindow() throws {
+  func testPopOutKeepsThePaneIDAndMovesSessionAndUndoToTheNewWindow() async throws {
     let fixture = makeFixture()
     let source = try fixture.windows.open()
     let first = try XCTUnwrap(source.paneIDs.first)
@@ -171,7 +172,7 @@ final class WindowSetTests: XCTestCase {
     XCTAssertEqual(moves.map(\.1), [pane])
     XCTAssertEqual(moves.map(\.2), [destination.scriptWindowID])
 
-    destination.reopenClosed()
+    await destination.reopenClosed()
     XCTAssertEqual(moved.reopened, [16])
     try XCTUnwrap(moved.host).applet(moved, sessionEnded: tab, pid: 41, started: 1)
     XCTAssertEqual(ended, [source.scriptWindowID, destination.scriptWindowID])
@@ -894,7 +895,7 @@ final class WindowSetTests: XCTestCase {
 
       return try MainWindowController(
         appearance: fixture.appearance, settings: fixture.store, identifier: identifier,
-        makeApplet: { _, _ in FakeApplet() })
+        directories: .testing(), makeApplet: { _, _ in FakeApplet() })
     }
     addTeardownBlock { @MainActor in
       for controller in windows.controllers { controller.window?.close() }

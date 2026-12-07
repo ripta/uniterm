@@ -296,7 +296,7 @@ final class PathReadWindowTests: XCTestCase {
     let entered = DispatchSemaphore(value: 0)
 
     let scripting = WindowScripting(
-      windows: fixture.windows,
+      windows: fixture.windows, directories: .testing(),
       scopedOpener: { path, scope in
         entered.signal()
         _ = gate.wait(timeout: .now() + 5)

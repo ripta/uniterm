@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerPackage
+import DirectoryResolution
 import Foundation
 import PaneModel
 import QuestionForm
@@ -46,7 +47,7 @@ public final class WindowScripting: ScriptWindowAPI {
   private let windows: WindowSet
 
   private var identities: PlaceIdentities { windows.placeIdentities }
-  private let directoryExists: @Sendable (String) -> Bool
+  private let directories: DirectoryResolver
   private let scopedOpener: ScopedOpener
   private let maxWalksPerCaller: Int
   private let sheetSleeper: FileOpenCommands.SheetSleeper
@@ -66,12 +67,12 @@ public final class WindowScripting: ScriptWindowAPI {
   private var firstOpens: Set<UInt64> = []
   private var walksRunning: [UInt64: Int] = [:]
 
-  /// `directoryExists` decides whether a directory a script names is a folder here. It defaults to
-  /// a stat that follows links, and a test replaces it. It runs off the main actor, since a stat
-  /// on a hung network mount does not return.
+  /// `directories` is the app's resolver. It decides whether a directory a script names is a folder
+  /// here, off the main thread, since a stat on a hung network mount does not return. A test hands
+  /// it an existence check of its own.
   public init(
     windows: WindowSet,
-    directoryExists: @escaping @Sendable (String) -> Bool = WindowScripting.isDirectory,
+    directories: DirectoryResolver,
     scopedOpener: @escaping ScopedOpener = { ScopedOpen.open(path: $0, in: $1) },
     maxWalksPerCaller: Int = WindowScripting.defaultMaxWalksPerCaller,
     sheetSleeper: @escaping FileOpenCommands.SheetSleeper = FileOpenCommands.sheetPoll,
@@ -80,15 +81,9 @@ public final class WindowScripting: ScriptWindowAPI {
     self.sheetSleeper = sheetSleeper
     self.appIsActive = appIsActive
     self.windows = windows
-    self.directoryExists = directoryExists
+    self.directories = directories
     self.scopedOpener = scopedOpener
     self.maxWalksPerCaller = maxWalksPerCaller
-  }
-
-  public nonisolated static func isDirectory(_ path: String) -> Bool {
-    var info = stat()
-
-    return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
   }
 
   // MARK: Forms
@@ -303,10 +298,14 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.badArgument(String(describing: error))
     }
 
-    for directory in request.panes.compactMap(\.directory) {
-      guard await Self.exists(directory, by: directoryExists) else {
+    var resolved: [String: ResolvedDirectory] = [:]
+
+    for directory in request.panes.compactMap(\.directory) where resolved[directory] == nil {
+      guard let found = await directories.check(directory) else {
         throw ScriptCallError.badArgument("the directory \(directory) does not exist")
       }
+
+      resolved[directory] = found
     }
 
     try stillAllowed()
@@ -330,7 +329,8 @@ public final class WindowScripting: ScriptWindowAPI {
 
     do {
       for (id, pane) in zip(tree.paneIDs, request.panes) {
-        let applet = try factory(pane.choice, pane.directory)
+        let named = pane.directory.flatMap { resolved[$0] }.map { StartDirectory.resolved($0) }
+        let applet = try factory(pane.choice, named)
         applets[id] = applet
 
         guard
@@ -611,12 +611,14 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.refused("a \(kind) pane does not support \(combination) control")
     }
 
+    var named: ResolvedDirectory?
+
     if let directory {
       guard choice != .browser else {
         throw ScriptCallError.badArgument("a browser has no directory")
       }
 
-      try await checkDirectory(directory)
+      named = try await checkDirectory(directory)
     }
 
     try stillAllowed()
@@ -625,7 +627,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
     if caller.isExternal {
       return try await openExternalPane(
-        kind: kind, choice: choice, beside: beside, axis: requested, directory: directory,
+        kind: kind, choice: choice, beside: beside, axis: requested, directory: named,
         mode: mode, caller: caller, budget: budget, stillAllowed: stillAllowed,
         windowOpened: windowOpened)
     }
@@ -638,7 +640,8 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.refused("the pane has no room to split")
     }
 
-    let start = directory ?? controller.directory(of: pane)
+    let start =
+      named.map { StartDirectory.resolved($0) } ?? controller.directory(of: pane).map { .held($0) }
 
     guard
       let created = try windows.spend(
@@ -674,8 +677,9 @@ public final class WindowScripting: ScriptWindowAPI {
   /// does not resolve to one of those panes, whether it is unknown or out of reach, is refused with
   /// the same message, which points at the own-window form.
   private func openExternalPane(
-    kind: String, choice: AppletChoice, beside: ScriptTarget, axis: Axis?, directory: String?,
-    mode: PaneAccessMode, caller: ScriptCaller, budget: ProgramBudgetSource,
+    kind: String, choice: AppletChoice, beside: ScriptTarget, axis: Axis?,
+    directory: ResolvedDirectory?, mode: PaneAccessMode, caller: ScriptCaller,
+    budget: ProgramBudgetSource,
     stillAllowed: @MainActor () throws -> Void, windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
     let owner = owner(of: caller)
@@ -717,7 +721,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
   private func openInWindow(
     _ controller: MainWindowController, beside pane: NodeID, kind: String, choice: AppletChoice,
-    axis: Axis?, directory: String?, mode: PaneAccessMode, owner: GroupOwner,
+    axis: Axis?, directory: ResolvedDirectory?, mode: PaneAccessMode, owner: GroupOwner,
     budget: ProgramBudgetSource
   ) throws -> ScriptValue {
     guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
@@ -732,8 +736,9 @@ public final class WindowScripting: ScriptWindowAPI {
         {
           controller.openPane(
             choice, typeID: kind, axis: split, from: pane,
-            directory: directory ?? controller.directory(of: pane), owner: owner, access: mode,
-            sourceless: true)
+            directory: directory.map { .resolved($0) }
+              ?? controller.directory(of: pane).map { .held($0) },
+            owner: owner, access: mode, sourceless: true)
         })
     else { throw ScriptCallError.refused("the pane did not open. The status bar says why") }
 
@@ -748,8 +753,9 @@ public final class WindowScripting: ScriptWindowAPI {
   /// Nothing here activates uniterm. A new window is shown in front, and it is not made key while
   /// uniterm is in the background.
   private func openFirstPane(
-    kind: String, choice: AppletChoice, axis: Axis?, directory: String?, mode: PaneAccessMode,
-    owner: GroupOwner, budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void,
+    kind: String, choice: AppletChoice, axis: Axis?, directory: ResolvedDirectory?,
+    mode: PaneAccessMode, owner: GroupOwner, budget: ProgramBudgetSource,
+    stillAllowed: @MainActor () throws -> Void,
     windowOpened: @MainActor (UInt64) -> Void
   ) async throws -> ScriptValue {
     await waitForSheetToDetach(from: windows.launchAnchorController?.window)
@@ -769,15 +775,16 @@ public final class WindowScripting: ScriptWindowAPI {
   }
 
   private func openFirst(
-    kind: String, choice: AppletChoice, axis: Axis?, directory: String?, mode: PaneAccessMode,
-    owner: GroupOwner, windowOpened: @MainActor (UInt64) -> Void
+    kind: String, choice: AppletChoice, axis: Axis?, directory: ResolvedDirectory?,
+    mode: PaneAccessMode, owner: GroupOwner, windowOpened: @MainActor (UInt64) -> Void
   ) throws(ScriptCallError) -> ScriptValue {
     if let anchor = windows.launchAnchor(), anchor.controller.paneActionsEnabled,
       let split = anchor.controller.splitAxis(for: anchor.pane, requested: axis),
       let created = anchor.controller.openPane(
         choice, typeID: kind, axis: split, from: anchor.pane,
-        directory: directory ?? anchor.controller.directory(of: anchor.pane), owner: owner,
-        access: mode, sourceless: true)
+        directory: directory.map { .resolved($0) }
+          ?? anchor.controller.directory(of: anchor.pane).map { .held($0) },
+        owner: owner, access: mode, sourceless: true)
     {
       windowOpened(anchor.controller.scriptWindowID)
 
@@ -787,7 +794,9 @@ public final class WindowScripting: ScriptWindowAPI {
 
     guard let programPanes = windows.programPanes else { throw Self.noWindowToOpenIn }
 
-    let start = directory ?? windows.launchAnchor().flatMap { $0.controller.focusedDirectory }
+    let start: StartDirectory? =
+      directory.map { .resolved($0) }
+      ?? windows.launchAnchor().flatMap { $0.controller.focusedDirectory }.map { .held($0) }
 
     let applet: any Applet
 
@@ -831,7 +840,9 @@ public final class WindowScripting: ScriptWindowAPI {
     pane target: ScriptTarget, directory: String?, caller: ScriptCaller,
     budget: ProgramBudgetSource, stillAllowed: @MainActor () throws -> Void = {}
   ) async throws -> ScriptValue {
-    if let directory { try await checkDirectory(directory) }
+    var start: ResolvedDirectory?
+
+    if let directory { start = try await checkDirectory(directory) }
 
     try stillAllowed()
 
@@ -853,12 +864,28 @@ public final class WindowScripting: ScriptWindowAPI {
       throw ScriptCallError.badArgument("the pane's tabs have no directory")
     }
 
+    // A tab with no directory named starts where the selected tab is, checked off the main thread
+    // before the tab opens. The pane may have changed while the check ran, so it is resolved again.
+    if start == nil, opener.tabsStartInDirectory, let hint = opener.newTabHint {
+      start = await directories.resolve(hint)
+
+      try stillAllowed()
+
+      let (now, nowPane, nowApplet, _) = try resolve(target, for: caller, needing: .pane)
+
+      guard now === controller, nowPane == pane, nowApplet === applet else {
+        throw Self.noSuchPlace
+      }
+
+      guard controller.paneActionsEnabled else { throw Self.waitingForAnAnswer }
+    }
+
     let owner = AppletCaller(grant: GroupOwner(connection: caller.connection).description)
 
     guard
       let tab = try windows.spend(
         .opening, for: budget,
-        { opener.openTab(startingIn: directory, for: owner) })
+        { opener.openTab(startingIn: start, for: owner) })
     else {
       throw ScriptCallError.refused("the tab did not open")
     }
@@ -1300,8 +1327,7 @@ public final class WindowScripting: ScriptWindowAPI {
           (controller.scriptWindowID == caller.window && pane == caller.pane)
             || owns(pane, caller, in: controller)
         }
-      },
-      directoryExists: directoryExists)
+      })
 
     return .record([
       "window-id": .string(identities.window(controller.scriptWindowID)),
@@ -1796,25 +1822,19 @@ public final class WindowScripting: ScriptWindowAPI {
 
   /// A directory a script names must be an absolute path to a folder that exists. The helper checks
   /// the same, but the app trusts nothing a helper sends.
-  private func checkDirectory(_ directory: String) async throws {
+  @discardableResult
+  private func checkDirectory(_ directory: String) async throws -> ResolvedDirectory {
     let bytes = Array(directory.utf8)
 
     guard !bytes.isEmpty, bytes.count <= ScriptProtocol.maxDirectoryBytes, !bytes.contains(0),
       bytes[0] == UInt8(ascii: "/")
     else { throw ScriptCallError.badArgument("the directory must be an absolute path") }
 
-    guard await Self.exists(directory, by: directoryExists) else {
+    guard let resolved = await directories.check(directory) else {
       throw ScriptCallError.badArgument("the directory does not exist")
     }
-  }
 
-  /// Runs off the main actor. Callers resolve the pane again afterwards, since it may have closed
-  /// while the check ran.
-  @concurrent
-  private nonisolated static func exists(
-    _ path: String, by check: @Sendable (String) -> Bool
-  ) async -> Bool {
-    check(path)
+    return resolved
   }
 
   /// A sheet holds the window's attention, and a pane's source must not change under it.

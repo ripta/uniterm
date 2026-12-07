@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AtomicFile
+import DirectoryResolution
 import FileWatching
 import GeoData
 import PlaceSearch
@@ -41,6 +42,8 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// can.
   private var authority = PaneAuthority.none
   public let openPicker: OpenPicker
+
+  public let directoryResolver: DirectoryResolver
   public let sourceSwap = SourceSwap()
 
   public var shownSourceName: String? {
@@ -199,6 +202,13 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// the newest file on disk is the one the pane compares.
   private var diskChangedDuringCheck = false
 
+  /// How long Save As waits for its start folder to answer before the panel opens in home. Tests
+  /// replace it, so no test sleeps.
+  var panelWait: PanelWait = DirectoryResolver.twoSeconds
+
+  /// True while Save As waits for its start folder. A second Save As in that time starts nothing.
+  private var waitingForSaveFolder = false
+
   /// Asks where Save As writes, given a suggested name and a start folder. Tests replace it.
   var chooseSaveLocation: @MainActor (String, String?, NSWindow?) async -> URL? =
     MapViewerApplet.runSavePanel
@@ -236,9 +246,10 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// no one, shows no name, and offers no search.
   public init(
     startDirectory: String?, region: GeoRegion? = nil, places: PlaceServices = .none,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     openPicker = picker
+    directoryResolver = directories
     self.places = PlaceNamer(lookup: places.names)
     services = places
     record = MapViewerDescription(startDirectory: startDirectory)
@@ -258,9 +269,10 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// disk or the network. A description this build cannot read is refused.
   public init(
     restoring description: AppletDescription, places: PlaceServices = .none,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     openPicker = picker
+    directoryResolver = directories
     self.places = PlaceNamer(lookup: places.names)
     services = places
     record = try MapViewerDescription.decode(description)
@@ -287,9 +299,10 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// opens `file`.
   public static func opening(
     _ file: URL, startDirectory: String, places: PlaceServices = .none,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) -> MapViewerApplet {
-    let applet = MapViewerApplet(startDirectory: startDirectory, places: places, picker: picker)
+    let applet = MapViewerApplet(
+      startDirectory: startDirectory, places: places, directories: directories, picker: picker)
     applet.replaceSource(with: file, startDirectory: startDirectory)
 
     return applet
@@ -1484,7 +1497,32 @@ extension MapViewerApplet {
   func saveAs() async -> Bool {
     let suggested = record.path == nil ? "Pins.geojson" : displayName
 
-    guard let url = await chooseSaveLocation(suggested, currentDirectory, content.window) else {
+    guard !waitingForSaveFolder else { return false }
+
+    waitingForSaveFolder = true
+
+    let start = await directoryResolver.panelStart(for: currentDirectory, wait: panelWait)
+
+    waitingForSaveFolder = false
+
+    guard !closed else { return false }
+
+    let folder: String
+
+    switch start {
+    case .folder(let directory):
+      folder = directory.path
+
+    case .home(let home, let didNotAnswer):
+      folder = home.path
+
+      if let didNotAnswer {
+        alerts.deliver(
+          .info, OpenPanelRequest.didNotAnswerNotice(didNotAnswer), from: self, to: host)
+      }
+    }
+
+    guard let url = await chooseSaveLocation(suggested, folder, content.window) else {
       return false
     }
 

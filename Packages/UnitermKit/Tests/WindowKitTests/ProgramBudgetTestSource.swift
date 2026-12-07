@@ -90,11 +90,9 @@ extension WindowScripting {
 extension MainWindowController {
   func requestLayout(
     _ request: LayoutRequest, anchor: NodeID, owner: GroupOwner,
-    authorize: @MainActor () throws -> Void,
-    directoryExists: @escaping @Sendable (String) -> Bool
+    authorize: @MainActor () throws -> Void
   ) async throws -> [NodeID] {
     try await requestLayout(
-      request, anchor: anchor, owner: owner, budget: .testing, authorize: authorize,
-      directoryExists: directoryExists)
+      request, anchor: anchor, owner: owner, budget: .testing, authorize: authorize)
   }
 }

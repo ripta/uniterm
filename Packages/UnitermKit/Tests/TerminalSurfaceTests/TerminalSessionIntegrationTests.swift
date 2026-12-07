@@ -1,4 +1,5 @@
 import AppKit
+import DirectoryTestSupport
 import ProcessInspection
 import ProcessTestSupport
 import Theme
@@ -115,14 +116,14 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     in target: NSWindow? = nil
   ) throws -> any TerminalSession {
     let launch = TerminalLaunch.loginShell(
-      workingDirectory: sandbox.appending(path: "work").path,
+      workingDirectory: .testing(sandbox.appending(path: "work").path),
       environment: ["HOME": sandbox.appending(path: "home").path], replay: replay)
     return host(try engine.makeSession(launch: launch, clipboardPolicy: policy), in: target)
   }
 
   private func startProgram(_ words: [String]) throws -> any TerminalSession {
     let launch = TerminalLaunch.program(
-      words, workingDirectory: sandbox.appending(path: "work").path)
+      words, workingDirectory: .testing(sandbox.appending(path: "work").path))
     return host(try engine.makeSession(launch: launch, clipboardPolicy: .interactive))
   }
 

@@ -81,7 +81,7 @@ ghostty: ## Build the pinned GhosttyKit and link it into the package (needs Zig,
 	scripts/build-ghostty.sh
 
 .PHONY: build
-build: check-ghosttykit-imports check-private-webkit check-janet-isolation ghostty ## Build uniterm.app
+build: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory ghostty ## Build uniterm.app
 	$(XCODEBUILD) build
 
 # Runs the binary in the foreground, not through `open`, so the shell owns the process and sees its logs
@@ -241,7 +241,7 @@ lint: fmt-check ## Lint Swift sources and check the scripts parse
 	sh -n Support/ghostty-bin/ghostty
 
 .PHONY: check
-check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, and that the sandbox is off
+check: check-ghosttykit-imports check-private-webkit check-janet-isolation check-resolved-directory check-janet-vendor check-test-defaults check-test-pasteboards check-log-store-tests check-ui-wheel check-external-versions ## Check the Swift language mode, the GhosttyKit, private WebKit, and Janet boundaries, that no raw path reaches a terminal start, the vendored Janet, test defaults domains, test pasteboard names, log store tests, UI test wheels, external versions, and that the sandbox is off
 	scripts/check-swift-mode.sh
 	scripts/check-sandbox-off.sh
 
@@ -266,6 +266,11 @@ check-ui-wheel: ## Fail when a UI test sends an XCUI wheel outside the shared ca
 check-external-versions: ## Fail when an external version moves off 0 without being declared stable
 	scripts/check-external-versions.sh --self-test
 	scripts/check-external-versions.sh
+
+.PHONY: check-resolved-directory
+check-resolved-directory: ## Fail when a raw path could reach a terminal session start, or a second resolver is built
+	scripts/check-resolved-directory.sh --self-test
+	scripts/check-resolved-directory.sh
 
 .PHONY: check-ghosttykit-imports
 check-ghosttykit-imports: ## Fail when any module but TerminalSurface can reach GhosttyKit

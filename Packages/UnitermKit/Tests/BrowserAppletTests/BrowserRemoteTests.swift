@@ -3,6 +3,7 @@ import AppletKit
 import BrowserInspector
 import BrowserModel
 import BrowserTestSupport
+import DirectoryTestSupport
 import StatusKit
 import WebKit
 import XCTest
@@ -343,7 +344,8 @@ final class BrowserRemoteTests: XCTestCase {
 
     let stamp = try XCTUnwrap(harness.applet.closedTabStamps.first)
 
-    XCTAssertEqual(harness.applet.reopenTab(stamp: stamp), .reopened(title: "A"))
+    XCTAssertEqual(
+      harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true), .reopened(title: "A"))
     XCTAssertEqual(harness.applet.tabOwners.count, 0, "a reopened tab was owned")
     XCTAssertEqual(code(send(harness, "read", on: reference)), .notFound)
 

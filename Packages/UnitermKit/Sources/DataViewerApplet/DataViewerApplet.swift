@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import SourceAccess
 import StatusKit
 import TableData
@@ -34,6 +35,8 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   /// can.
   private var authority = PaneAuthority.none
   public let openPicker: OpenPicker
+
+  public let directoryResolver: DirectoryResolver
   public let sourceSwap = SourceSwap()
 
   public var shownSourceName: String? { fileName }
@@ -116,10 +119,12 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   public init(
     startDirectory: String?, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick, pasteboard: NSPasteboard = .general
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
   ) {
     record = DataViewerDescription(startDirectory: startDirectory)
     openPicker = picker
+    directoryResolver = directories
     self.pasteboard = pasteboard
     restoreWaitsForStart = false
     describesFromRecord = false
@@ -138,10 +143,12 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   public init(
     restoring description: AppletDescription, budget: TableBudget = .shared,
     pageTarget: Int = TableLoader.defaultPageTarget,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick, pasteboard: NSPasteboard = .general
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
   ) throws {
     record = try DataViewerDescription.decode(description)
     openPicker = picker
+    directoryResolver = directories
     self.pasteboard = pasteboard
     restoreWaitsForStart = record.path != nil
     describesFromRecord = true
@@ -160,10 +167,12 @@ public final class DataViewerApplet: Applet, SourceReplacing {
   /// opens `file`.
   public static func opening(
     _ file: URL, startDirectory: String, budget: TableBudget = .shared,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick, pasteboard: NSPasteboard = .general
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    pasteboard: NSPasteboard = .general
   ) throws -> DataViewerApplet {
     let applet = DataViewerApplet(
-      startDirectory: startDirectory, budget: budget, picker: picker, pasteboard: pasteboard)
+      startDirectory: startDirectory, budget: budget, directories: directories, picker: picker,
+      pasteboard: pasteboard)
     try applet.replaceSource(with: file, startDirectory: startDirectory)
 
     return applet

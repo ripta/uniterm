@@ -1,4 +1,5 @@
 import AppKit
+import DirectoryTestSupport
 import Theme
 import XCTest
 
@@ -83,7 +84,8 @@ final class TerminalFrameCaptureTests: XCTestCase {
   /// Runs a shell script in a session. The script ends in `exec sleep`, so closing the session
   /// leaves no process behind.
   private func start(script: String) throws -> any TerminalSession {
-    let launch = TerminalLaunch.program(["/bin/sh", "-c", script], workingDirectory: sandbox.path)
+    let launch = TerminalLaunch.program(
+      ["/bin/sh", "-c", script], workingDirectory: .testing(sandbox.path))
     let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
 
     sessions.append(session)

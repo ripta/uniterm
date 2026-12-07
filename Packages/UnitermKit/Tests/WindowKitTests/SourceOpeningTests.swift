@@ -1,5 +1,7 @@
 import AppKit
 import AppletKit
+import AppletTestSupport
+import DirectoryTestSupport
 import XCTest
 
 @testable import WindowKit
@@ -328,5 +330,101 @@ final class SourceOpeningTests: XCTestCase {
     }
 
     try await later.value
+  }
+
+  // MARK: Start folder
+
+  /// Catches a panel whose start folder is checked on the main thread, or that waits without bound.
+  /// The check parks, the wait ends, and the panel opens in the home folder with a status message
+  /// that names the folder, cleaned. The late answer starts no second panel.
+  func testAFolderThatDoesNotAnswerOpensThePanelInHomeAndSaysSo() async throws {
+    let gate = DirectoryGate()
+    let host = RecordingHost()
+    let applet = FakeApplet()
+    applet.host = host
+    applet.currentDirectory = "/synthetic/dead\u{1B}[31m"
+    applet.directoryResolver = gate.resolver(home: "/synthetic/home")
+
+    var requests: [OpenPanelRequest] = []
+
+    await SourceOpening.open(
+      applet, picker: scripted([], saw: { requests.append($0) }), wait: {})
+
+    XCTAssertEqual(requests.map(\.directory.path), ["/synthetic/home"])
+
+    let message = try XCTUnwrap(host.posts.last?.text)
+    XCTAssertTrue(message.contains("/synthetic/dead"), message)
+    XCTAssertFalse(message.contains("\u{1B}"), "the message kept a control character")
+
+    gate.openAll()
+
+    XCTAssertEqual(requests.count, 1, "a late answer opened a second panel")
+    XCTAssertFalse(gate.checkedOnMainThread)
+  }
+
+  /// Catches a pane that closed during the check and still gets a panel, or loses its source to a
+  /// file chosen for a pane that is gone. No panel opens, and no source is replaced.
+  func testAPaneThatClosedDuringTheCheckGetsNoPanelAndLosesNoSource() async throws {
+    let gate = DirectoryGate()
+    let host = RecordingHost()
+    let applet = FakeApplet()
+    applet.host = host
+    applet.currentDirectory = "/synthetic/slow"
+    applet.directoryResolver = gate.resolver()
+
+    var asked = 0
+    let file = URL(fileURLWithPath: "/tmp/a.txt")
+
+    let call = Task { @MainActor in
+      await SourceOpening.open(
+        applet,
+        picker: { _, _ in
+          asked += 1
+          return [file]
+        })
+    }
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+
+    applet.host = nil
+    gate.openAll()
+    await call.value
+
+    XCTAssertEqual(asked, 0, "a panel opened for a pane that closed")
+    XCTAssertTrue(applet.replacedSources.isEmpty)
+  }
+
+  /// Catches a second Open during the wait that starts a second wait and a second panel. One wait
+  /// runs per pane, and the second request starts nothing.
+  func testASecondOpenDuringTheWaitStartsNothing() async throws {
+    let gate = DirectoryGate()
+    let applet = FakeApplet()
+    applet.currentDirectory = "/synthetic/slow"
+    applet.directoryResolver = gate.resolver()
+
+    var asked = 0
+
+    let picker: OpenPicker = { _, _ in
+      asked += 1
+      return []
+    }
+
+    let first = Task { @MainActor in await SourceOpening.open(applet, picker: picker) }
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+    XCTAssertTrue(SourceOpening.isWaiting(applet))
+
+    await SourceOpening.open(applet, picker: picker)
+
+    XCTAssertEqual(asked, 0, "the second request opened a panel")
+    XCTAssertEqual(gate.checkedPaths, ["/synthetic/slow"], "the second request started a check")
+
+    gate.openAll()
+    await first.value
+
+    XCTAssertEqual(asked, 1)
+    XCTAssertFalse(SourceOpening.isWaiting(applet))
   }
 }

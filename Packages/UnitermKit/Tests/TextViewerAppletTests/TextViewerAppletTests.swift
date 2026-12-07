@@ -1,5 +1,6 @@
 import AppKit
 import AppletTestSupport
+import DirectoryTestSupport
 import DocumentTestSupport
 import PDFKit
 import XCTest
@@ -591,7 +592,8 @@ final class TextViewerAppletTests: XCTestCase {
       type: TextViewerDescription.typeID, version: TextViewerDescription.currentVersion + 1,
       payload: try TextViewerDescription(path: "/a.pdf").appletDescription().payload)
 
-    XCTAssertThrowsError(try TextViewerApplet(restoring: newer))
+    XCTAssertThrowsError(
+      try TextViewerApplet(restoring: newer, directories: DirectoryResolver.testing()))
   }
 
   // MARK: Lifecycle

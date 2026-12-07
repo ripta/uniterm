@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import ProcessInspection
@@ -47,13 +48,13 @@ final class ExternalSourceWindowTests: XCTestCase {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, startingWith: applet,
-          makeApplet: { _, _ in FakeApplet() }
+          directories: .testing(), makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          appletTypes: declarations, makeApplet: { _, _ in FakeApplet() }
+          appletTypes: declarations, directories: .testing(), makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       })
 
@@ -61,7 +62,7 @@ final class ExternalSourceWindowTests: XCTestCase {
       declarations: declarations, makeApplet: { _, _ in FakeApplet() })
 
     scripting = WindowScripting(
-      windows: windows, directoryExists: { _ in true },
+      windows: windows, directories: .testing(),
       sheetSleeper: { [unowned self] in
         sleeps += 1
         onSleep()

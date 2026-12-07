@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import StatusKit
 import XCTest
@@ -41,6 +42,15 @@ final class SplitDirectoryTests: XCTestCase {
   }
 
   /// Builds a window whose first pane is a `DirectoryApplet`. Later panes are terminals on `engine`.
+  private let directories = DirectoryResolver.testing(home: "/synthetic/home")
+
+  /// The terminals the window made, oldest first.
+  private var terminals: [TerminalApplet] = []
+
+  private func settled() async {
+    for terminal in terminals { await terminal.settleStarts() }
+  }
+
   private func window(
     reporting reported: String?, engine: FakeEngine
   ) throws -> MainWindowController {
@@ -48,7 +58,7 @@ final class SplitDirectoryTests: XCTestCase {
     var first = true
 
     let controller = try MainWindowController(
-      appearance: AppearanceController(store: store), settings: store
+      appearance: AppearanceController(store: store), settings: store, directories: .testing()
     ) { choice, requested in
       if first {
         first = false
@@ -57,10 +67,15 @@ final class SplitDirectoryTests: XCTestCase {
 
       switch choice {
       case .terminalShell:
-        return TerminalApplet(engine: engine, workingDirectory: requested)
+        let applet = TerminalApplet(engine: engine, start: requested, directories: self.directories)
+        self.terminals.append(applet)
+        return applet
 
       case .terminalProgram(let command):
-        return try TerminalApplet(engine: engine, program: command, workingDirectory: requested)
+        let applet = try TerminalApplet(
+          engine: engine, program: command, start: requested, directories: self.directories)
+        self.terminals.append(applet)
+        return applet
 
       case .dataViewer, .mapViewer, .browser, .browserPage, .imageViewer, .textViewer, .repl,
         .hosted:
@@ -83,29 +98,33 @@ final class SplitDirectoryTests: XCTestCase {
   /// Catches a split that depends on libghostty's own record of the last terminal. The focused
   /// pane is not a terminal and reports /tmp, so only the applet contract can carry the directory
   /// to the engine.
-  func testASplitFromAnyAppletStartsTheTerminalInItsDirectory() throws {
+  func testASplitFromAnyAppletStartsTheTerminalInItsDirectory() async throws {
     let engine = FakeEngine()
     let controller = try window(reporting: "/tmp", engine: engine)
     defer { controller.window?.close() }
 
     try chooseTerminal(in: controller)
 
-    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory }, ["/tmp"])
+    await settled()
+
+    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory.path }, ["/tmp"])
   }
 
   /// Catches a split from a pane with no directory that starts wherever the app was launched.
-  func testASplitFromAPaneWithNoDirectoryStartsInHome() throws {
+  func testASplitFromAPaneWithNoDirectoryStartsInHome() async throws {
     let engine = FakeEngine()
     let controller = try window(reporting: nil, engine: engine)
     defer { controller.window?.close() }
 
     try chooseTerminal(in: controller)
 
-    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory }, [NSHomeDirectory()])
+    await settled()
+
+    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory.path }, ["/synthetic/home"])
   }
 
   /// Catches program mode that skips the directory the shell gets.
-  func testProgramModeStartsInTheDirectoryToo() throws {
+  func testProgramModeStartsInTheDirectoryToo() async throws {
     let engine = FakeEngine()
     let controller = try window(reporting: "/tmp", engine: engine)
     defer { controller.window?.close() }
@@ -116,7 +135,9 @@ final class SplitDirectoryTests: XCTestCase {
     launcher.launcher.setCommand("htop")
     launcher.launcher.open()
 
-    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory }, ["/tmp"])
+    await settled()
+
+    XCTAssertEqual(engine.sessions.map { $0.launch.workingDirectory.path }, ["/tmp"])
     XCTAssertEqual(engine.sessions.first?.launch.program, ["htop"])
   }
 }

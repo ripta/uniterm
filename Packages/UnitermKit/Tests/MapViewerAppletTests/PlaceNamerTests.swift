@@ -1,5 +1,6 @@
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import GeoData
 import XCTest
 
@@ -49,7 +50,9 @@ final class PlaceNamerTests: XCTestCase {
   /// description holds no trace of it.
   func testTheNameIsATabDetailAndIsNeverSaved() async throws {
     let places = ScriptedPlaces()
-    let applet = MapViewerApplet(startDirectory: nil, places: PlaceServices(names: places.lookup))
+    let applet = MapViewerApplet(
+      startDirectory: nil, places: PlaceServices(names: places.lookup),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -69,7 +72,9 @@ final class PlaceNamerTests: XCTestCase {
   /// out to country scale, asks again, at the scale the view now shows.
   func testOnlyAMoveThatCanChangeTheNameAsks() async {
     let places = ScriptedPlaces()
-    let applet = MapViewerApplet(startDirectory: nil, places: PlaceServices(names: places.lookup))
+    let applet = MapViewerApplet(
+      startDirectory: nil, places: PlaceServices(names: places.lookup),
+      directories: DirectoryResolver.testing())
 
     await show(applet, region(48.85, 2.35, 0.2))
     await show(applet, region(48.86, 2.37, 0.2))
@@ -95,7 +100,9 @@ final class PlaceNamerTests: XCTestCase {
   func testAStaleAnswerIsDropped() async {
     let places = ScriptedPlaces()
     places.holds = true
-    let applet = MapViewerApplet(startDirectory: nil, places: PlaceServices(names: places.lookup))
+    let applet = MapViewerApplet(
+      startDirectory: nil, places: PlaceServices(names: places.lookup),
+      directories: DirectoryResolver.testing())
 
     applet.content.onRegionShown?(region(48.85, 2.35, 0.2))
     let first = applet.places.pending
@@ -119,7 +126,9 @@ final class PlaceNamerTests: XCTestCase {
   /// offline. An answer of nothing, or of blank text, clears the detail.
   func testNoAnswerClearsTheName() async {
     let places = ScriptedPlaces()
-    let applet = MapViewerApplet(startDirectory: nil, places: PlaceServices(names: places.lookup))
+    let applet = MapViewerApplet(
+      startDirectory: nil, places: PlaceServices(names: places.lookup),
+      directories: DirectoryResolver.testing())
 
     await show(applet, region(48.85, 2.35, 0.2))
     XCTAssertEqual(applet.publishedTabs.first.details, ["Paris, France"])
@@ -141,7 +150,7 @@ final class PlaceNamerTests: XCTestCase {
     let places = ScriptedPlaces()
     let applet = try MapViewerApplet(
       restoring: MapViewerDescription(region: region(48.85, 2.35, 0.2)).appletDescription(),
-      places: PlaceServices(names: places.lookup))
+      places: PlaceServices(names: places.lookup), directories: DirectoryResolver.testing())
 
     applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
     applet.content.layoutSubtreeIfNeeded()
@@ -155,7 +164,7 @@ final class PlaceNamerTests: XCTestCase {
   /// Catches a pane that asks with no lookup given, as every test and a tool would. Such a pane
   /// shows no name and makes no request.
   func testAPaneWithNoLookupAsksNothing() {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
 
     applet.content.onRegionShown?(region(48.85, 2.35, 0.2))
 
@@ -194,11 +203,14 @@ final class GoToPlaceTests: XCTestCase {
 
   /// Catches a Go to Place offered by a pane that has no way to search.
   func testGoToPlaceNeedsASearch() throws {
-    XCTAssertFalse(try command().isAvailable(MapViewerApplet(startDirectory: nil)))
+    XCTAssertFalse(
+      try command().isAvailable(
+        MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())))
 
     let search = FakeMapSearch()
     let applet = MapViewerApplet(
-      startDirectory: nil, places: PlaceServices(search: { search }))
+      startDirectory: nil, places: PlaceServices(search: { search }),
+      directories: DirectoryResolver.testing())
 
     XCTAssertTrue(try command().isAvailable(applet))
   }
@@ -208,7 +220,9 @@ final class GoToPlaceTests: XCTestCase {
   func testAPickMovesTheMapSavesItAndCloses() async throws {
     let search = FakeMapSearch()
     search.region = tokyo
-    let applet = MapViewerApplet(startDirectory: nil, places: PlaceServices(search: { search }))
+    let applet = MapViewerApplet(
+      startDirectory: nil, places: PlaceServices(search: { search }),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
@@ -233,7 +247,8 @@ final class GoToPlaceTests: XCTestCase {
   /// Catches a new map from the launcher that forgets the picked place. The region is shown and
   /// saved, since the user chose it.
   func testANewMapAtAPlaceStartsThereAndSavesIt() throws {
-    let applet = MapViewerApplet(startDirectory: nil, region: tokyo)
+    let applet = MapViewerApplet(
+      startDirectory: nil, region: tokyo, directories: DirectoryResolver.testing())
 
     XCTAssertEqual(try MapViewerDescription.decode(applet.describe()).region, tokyo)
   }

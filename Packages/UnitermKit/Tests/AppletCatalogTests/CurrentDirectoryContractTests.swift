@@ -3,6 +3,7 @@ import AppletCatalog
 import AppletKit
 import BrowserApplet
 import DataViewerApplet
+import DirectoryTestSupport
 import ImageViewerApplet
 import MapViewerApplet
 import QuestionsApplet
@@ -32,40 +33,51 @@ final class CurrentDirectoryContractTests: XCTestCase {
     return [
       "terminal": Entry(expected: gone) { test in
         let engine = CatalogFakeEngine()
-        let applet = TerminalApplet(engine: engine, workingDirectory: "/tmp", home: "/tmp")
+        let applet = TerminalApplet(
+          engine: engine, start: .resolved(.testing("/tmp")), directories: .testing(home: "/tmp"))
         applet.start(origin: .user)
         engine.sessions[0].onEvent?(.workingDirectoryChanged(gone))
 
-        return [applet]
+        // A tab that still waits for its directory check reports the directory it was asked for.
+        // The resolver answers nothing here, so no timing decides the value.
+        let waiting = try TerminalApplet(
+          engine: CatalogFakeEngine(),
+          restoring: TerminalDescription(
+            mode: .shell, tabs: [.init(workingDirectory: gone, startDirectory: "/tmp")]
+          )
+          .appletDescription(),
+          directories: .testing(home: "/tmp", exists: { _ in false }))
+
+        return [applet, waiting]
       },
       "data-viewer": Entry(expected: gone) { _ in
-        let empty = DataViewerApplet(startDirectory: gone)
+        let empty = DataViewerApplet(startDirectory: gone, directories: .testing())
         let withFile = try DataViewerApplet(
           restoring: DataViewerDescription(startDirectory: "/", path: gone + "/x.csv")
-            .appletDescription())
+            .appletDescription(), directories: .testing())
 
         return [empty, withFile]
       },
       "map-viewer": Entry(expected: gone) { _ in
-        let empty = MapViewerApplet(startDirectory: gone)
+        let empty = MapViewerApplet(startDirectory: gone, directories: .testing())
         let withFile = try MapViewerApplet(
           restoring: MapViewerDescription(startDirectory: "/", path: gone + "/x.geojson")
-            .appletDescription())
+            .appletDescription(), directories: .testing())
 
         return [empty, withFile]
       },
       "text-viewer": Entry(expected: gone) { _ in
-        [TextViewerApplet(startDirectory: gone)]
+        [TextViewerApplet(startDirectory: gone, directories: .testing())]
       },
       "image-viewer": Entry(expected: gone) { _ in
-        let empty = ImageViewerApplet(startDirectory: gone)
+        let empty = ImageViewerApplet(startDirectory: gone, directories: .testing())
         let withFile = try ImageViewerApplet(
           restoring: ImageViewerDescription(startDirectory: "/", path: gone + "/x.png")
-            .appletDescription())
+            .appletDescription(), directories: .testing())
 
         let folder = try ImageViewerApplet(
           restoring: ImageViewerDescription(startDirectory: "/", path: gone, kind: .folder)
-            .appletDescription())
+            .appletDescription(), directories: .testing())
 
         return [empty, withFile, folder]
       },
@@ -82,7 +94,7 @@ final class CurrentDirectoryContractTests: XCTestCase {
           ReplApplet(
             engine: CatalogFakeEngine(),
             services: ReplServices(helper: { nil }, openChannel: { _ in .refused(.scriptingOff) }),
-            home: gone)
+            directories: .testing(home: gone))
         ]
       },
       "questions": Entry(expected: nil) { _ in [QuestionsApplet()] },

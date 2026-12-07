@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import StatusKit
@@ -121,7 +122,7 @@ final class WindowFixture {
 
     controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, statusCenter: center,
-      commands: commands, appletTypes: appletTypes
+      commands: commands, appletTypes: appletTypes, directories: .testing()
     ) { _, _ in
       let applet = FakeApplet()
       log.made.append(applet)
