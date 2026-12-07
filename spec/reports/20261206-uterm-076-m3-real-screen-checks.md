@@ -18,7 +18,7 @@ the run state.
 | UTERM-040 M1-M3 | M1 One edit model for every source | DONE |
 | UTERM-040 M1-M3 | M2 Edit commands | DONE |
 | UTERM-040 M1-M3 | M3 The listing | DONE |
-| UTERM-039 M1 | M1 Drop the cap | QUEUED |
+| UTERM-039 M1 | M1 Drop the cap | DONE |
 | UTERM-033 M1 | M1 Adopt a restored group | QUEUED |
 | UTERM-048 M1 | M1 The shared snapshot | QUEUED |
 

@@ -1,8 +1,8 @@
 # UTERM-039: A Controller's Browser Tabs Are Not Capped
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
-**Updated:** 2026-11-22
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -36,7 +36,7 @@ UTERM-005 M8 added the cap as a work-queue best guess, tagged an addition. The u
 
 The cap is not authority. The review text for the browser permission never mentions it. The text reads "Open and
 navigate browser tabs, with network access signed in as you, whatever its sandbox allows"
-(`Packages/UnitermKit/Sources/ControllerTrust/ControllerPolicy.swift:237-239`). A user who approves that text learns of
+(`Packages/UnitermKit/Sources/ControllerTrust/ControllerPolicy.swift:407-409`). A user who approves that text learns of
 no limit. Each grant also gets its own 16, so the cap does not bound a pane.
 
 The cap is a behavior difference between a controller's `open` and the user's New Tab. ADR-15 says a program's
@@ -52,11 +52,11 @@ affected parts.
 Decision: a controller's `open` is the user's New Tab with an address typed into it, and nothing bounds how many it may
 make.
 
-- `controllerTabLimit` and its refusal are removed from `BrowserApplet+Remote.swift:83-104`.
+- `controllerTabLimit` and its refusal are removed from `BrowserApplet+Remote.swift`, near `open(_:)`.
 - The refusal was the one place the browser's remote commands replied `busy` for a tab count. The `busy` code stays in
-  the shared dispatcher for a full command queue (`ControlDispatcher.swift:156`) and for too many replies waiting in
-  one window (`:424`).
-- A page's own script-opened tabs keep their limit (`BrowserApplet.swift:1102`). That limit bounds a page, which no user
+  the shared dispatcher for a full command queue (`ControlDispatcher.swift:202`) and for too many replies waiting in
+  one window (`:602`).
+- A page's own script-opened tabs keep their limit (`BrowserApplet.swift:1320`). That limit bounds a page, which no user
   action matches, and it is not a controller's cap.
 - Ownership is unchanged. A controller still reaches only the tabs it opened, for its live grant.
 
@@ -106,14 +106,14 @@ None.
 
 ### M1: Drop the cap
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - `open` is never refused for the number of tabs the caller holds
 - `controllerTabLimit` and its refusal are gone
-- `testAGrantMayHoldOnlyAFixedNumberOfTabs` (`BrowserRemoteTests.swift:218-244`) is replaced by a test that opens at
-  least 17 tabs from one grant, using a literal count. The last open succeeds and adds a tab. Each open spends an
-  opening turn under UTERM-075, so the test advances the budget's clock before each open, or runs within the Opening
-  budget. Amended 2026-12-05; see Decision Log.
+- `testAGrantMayHoldOnlyAFixedNumberOfTabs` (`BrowserRemoteTests.swift`, "Opening" section) is replaced by a test that
+  opens at least 17 tabs from one grant, using a literal count. The last open succeeds and adds a tab. Each open
+  spends an opening turn under UTERM-075, so the test advances the budget's clock before each open, or runs within the
+  Opening budget. Amended 2026-12-05; see Decision Log.
 - The type's doc comment in `BrowserApplet+Remote.swift` no longer lists a tab cap among the checks before the user's
   action
 - Another grant's opens, tab ownership, and the permission check are unchanged
@@ -125,6 +125,21 @@ Version skew: a removed `busy` reply. A newer app accepts every open an older on
 open from one grant with `busy`, a code the dispatcher also sends for a full queue, so a controller that handles it for
 the queue handles it here. A controller that relied on that refusal as a limit sees none on a newer app. No deploy order
 is needed.
+
+**As built:**
+
+- The cap, its refusal, and its constant are gone from `open`. The doc comment on the browser's command handler lists
+  only the authority checks and the schemes no source may load.
+- `testAGrantMayOpenMoreThanSixteenTabs` replaces the old test. It opens 17 tabs from one grant, with a literal count,
+  and checks that each open adds a tab and answers a distinct reference. It refills the Opening budget with the
+  clock before each open. It also opens from another grant and leaves ownership to the existing ownership tests. The
+  test fails on the old code with the 17th open refused as `busy` ("open number 17 was refused"), and passes without
+  the cap.
+- The scripting guide no longer says a program holds at most 16 open tabs in a pane. The proposal's own list of places
+  missed that sentence.
+- UTERM-005 and UTERM-037 carry the markers and the 2026-12-06 Decision Log entries. The proposal's line citations are
+  amended to current lines.
+- Skew is as written above. Nothing beyond the checks.
 
 ## Decision Log
 

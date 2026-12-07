@@ -221,47 +221,52 @@ final class BrowserRemoteTests: XCTestCase {
     XCTAssertEqual(spy.urls.map(\.absoluteString), ["https://example.com/x"])
   }
 
-  /// Catches a loop of opens that builds a web view and a content process for each call. A grant
-  /// holds at most 16 tabs, the 17th is refused as busy before any effect, another grant is not
-  /// held to the first one's count, and a tab the user closes frees a place.
-  func testAGrantMayHoldOnlyAFixedNumberOfTabs() async throws {
+  /// Catches a count bound on a grant's tabs, which the user's own New Tab does not have. One
+  /// grant opens 17 tabs, every open adds a tab, another grant opens beside them, and a tab it
+  /// did not open stays out of its reach. It cannot prove how often opens are allowed, which the
+  /// Opening budget owns.
+  func testAGrantMayOpenMoreThanSixteenTabs() async throws {
     let harness = try await make()
     defer { harness.stop() }
 
-    var last = ""
-
-    // Sixteen opens spend more Opening turns than a burst holds, so the clock refills one before
-    // each. The count is the subject here, not the budget.
+    // Seventeen opens spend more Opening turns than a burst holds, so the clock refills one
+    // before each. The count is the subject here, not the budget.
     var now: TimeInterval = 1_000
 
     harness.host.recording.budgets.clock = { now }
 
-    for _ in 0..<BrowserApplet.controllerTabLimit {
+    var references: [String] = []
+
+    for index in 1...17 {
       now += 10
 
-      last = try open(harness, "/a").reference
+      let before = harness.applet.tabCount
+      let reply = send(harness, "open", ["url": url(harness, "/a")])
+
+      XCTAssertNil(code(reply), "open number \(index) was refused")
+
+      guard case .success(.object(let fields)) = reply, case .string(let reference)? = fields["tab"]
+      else { return }
+
+      references.append(reference)
+
+      XCTAssertEqual(harness.applet.tabCount, before + 1, "open number \(index) built no tab")
     }
 
+    XCTAssertEqual(Set(references).count, 17)
+
     now += 10
-
-    let count = harness.applet.tabCount
-    let served = harness.server.requests.count
-    let refused = send(harness, "open", ["url": url(harness, "/b")])
-
-    XCTAssertEqual(code(refused), .busy)
-    XCTAssertEqual(harness.applet.tabCount, count, "a refused open built a tab")
-    XCTAssertEqual(harness.count("GET", "/b"), 0)
-    XCTAssertGreaterThanOrEqual(harness.server.requests.count, served)
 
     XCTAssertNil(code(send(harness, "open", ["url": url(harness, "/c")], as: other)))
 
-    let closing = try XCTUnwrap(harness.applet.tabs.firstIndex { $0.id.replyText == last })
-
-    _ = await harness.applet.closeTab(at: closing)
-
     now += 10
 
-    XCTAssertNil(code(send(harness, "open", ["url": url(harness, "/d")])))
+    let userTabs = harness.applet.tabs.filter { tab in !references.contains(tab.id.replyText) }
+    let foreign = try XCTUnwrap(userTabs.first)
+
+    XCTAssertEqual(
+      code(send(harness, "navigate", ["url": url(harness, "/b")], on: foreign.id.replyText)),
+      .notOwned)
   }
 
   // MARK: Ownership

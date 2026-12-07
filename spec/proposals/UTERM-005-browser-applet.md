@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-11-28
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -1345,7 +1345,9 @@ Starts after UTERM-004 M6.
 - Not covered. The UI test compiles and the coordinator runs it, so the badge's clearance and a page loading in an
   unselected tab are unseen here. A grant may hold at most 16 open tabs in a pane, and the 17th open is refused as busy
   before any effect. Nothing else bounded it: the pop-up limit covers a page's script only, and the pane has no tab cap.
-  See Decision Log. ADR-12, which the plan cited for the keyboard rules, was retracted on 2026-11-20, and its
+  See Decision Log.
+  Superseded in part by UTERM-039; see Decision Log.
+  ADR-12, which the plan cited for the keyboard rules, was retracted on 2026-11-20, and its
   principle that a program's change behaves as the user's does not match the rule here that a controller's tab never
   takes the keyboard. The rules in this milestone stand as the proposal's own. Whether they should follow the
   retraction is the user's to rule on.
@@ -1763,6 +1765,10 @@ Starts after UTERM-004 M6.
   user's own act, so the free limit for a page's downloads does not apply. A link in a frame of another origin is not
   found, and the browser says so in a status message. The download sends no `Referer`. Download Image has the same flaw
   and is not changed.
+- 2026-12-06: Superseded in part by UTERM-039. A grant no longer holds at most 16 open tabs in a pane, and the 17th
+  open is no longer refused as busy. M8's note "A grant may hold at most 16 open tabs in a pane, and the 17th open is
+  refused as busy before any effect" and the 2026-11-20 entry "A grant holds at most 16 open tabs in a pane" no longer
+  hold. The 2026-11-20 entry is not edited. A page's own script-opened tabs keep their limit.
 
 ## References
 
