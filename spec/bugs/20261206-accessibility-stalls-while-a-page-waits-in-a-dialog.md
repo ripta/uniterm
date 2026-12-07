@@ -1,8 +1,9 @@
 # Accessibility queries stall while a browser page waits in its own dialog
 
 **Status:** open
-**Estimate:** small if hiding the page fixes it; no open design decision. Triage on 2026-12-07 judged what VoiceOver
-reaches while the card shows as trivial. See "Triage notes".
+**Estimate:** medium; two non-trivial decisions: whether the debugger pause view is covered too, and whether the page
+leaves the tree while a card shows or while its process is blocked. Both wait on a UI test that confirms the cause.
+Triage judged the fix trivial, and the 2026-12-07 sweep's critic disputed it (see "Sweep critique").
 **Observed:** 2026-12-06, in two UI test runs that read a page dialog's card
 **Validation:** not confirmed. Two UI tests hung at the same point, and the run's logs fit this cause. No other cause
 was ruled out, and VoiceOver was not tried.
@@ -68,3 +69,22 @@ is not enough.
 
 The error page and the pause view also cover the web view. A page stopped at a debugger pause may stall a snapshot the
 same way. Not confirmed.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07 and disputed it.
+
+- The cause is one observation. The doc comment in `BrowserRemoteUITests.swift` near line 509 came from the same
+  2026-12-06 runs as this bug. If the cause is wrong, hiding the page removes it from VoiceOver while sighted users
+  still see it through the 70% scrim (`PageDialogs.swift` near line 352), and the stall stays. Run the UI test that
+  queries the card while the page waits before choosing a fix.
+- The pause view is the same class. `BrowserTab.holdsDialog` already groups a debugger pause with a dialog
+  (`BrowserTab.swift` near line 1981), and the pause view covers the page the same way. The error page differs: a page
+  under it is not waiting.
+- The obvious API may not work. `BrowserView` is an accessibility group. Marking the web view as not an element
+  usually passes its children up, so WebKit's web area may stay in the tree. An `accessibilityChildren` override would
+  work. Hiding the web view changes what the pane draws.
+- A pop-up shares its opener's configuration and likely its content process. A background opener's `alert()` may
+  block the selected pop-up, which shows no card. That makes "card showing" and "process blocked" different rules.
+- Derive the hidden state from what `BrowserView` shows, not from a flag set in `syncDialog`. `syncDialog` has 11
+  callers, and the selected web view is swapped in through `show(page:)`.
