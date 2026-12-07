@@ -269,6 +269,36 @@ Scope: as planned, widened by WindowKit and ExecDriver tests, since the fix roun
   6. Test-only exports in `MapPinListings`. Removed.
   7. Proposal prose. Fixed.
 
+## Row review
+
+Range: from "Mark UTERM-076 implemented and move its row to history" to "List the map's pins for programs, and send the
+address with a selection".
+
+- Reviewer: no findings against the work. The single edit path, the address rules, the 16 MiB bound, the gate, and the
+  shared AppletKit and WindowKit changes agree across the three milestones. The proposal's markers each match a
+  Decision Log entry. One note: an unreachable final `else` in `addPin` in `MapViewerApplet+Remote.swift`. It is
+  harmless, and the final review's fixes take it.
+- adr-impact: no conflicts across the row. Two notes, recorded here for the user:
+  - ADVISORY under ADR-15, which is proposed: `clear-pins` and `set-pins` act only on pins whose stored ID has the
+    caller's prefix, while the user's Clear File Pins clears every pin. The proposal treats the prefix as a
+    program-only namespace operation with no user counterpart. Clear File Pins may be read as that counterpart.
+  - PLAUSIBLE under ADR-02 P6: a pin with no stored ID is addressed by position and coordinate, which the proposal
+    accepts. ADR-02 covers pane-tree nodes and tabs, so a pin may not be a place it governs.
+- `proposals.py freeze`: only UTERM-017's two hunks with origin `other`, which are not this run's work. They are left
+  for the user.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| full `make test-app`, coordinator | 383 tests, 0 failures, 48 minutes |
+| full `make test-package` | passed in M3's fix round on the committed tree |
+| crash reports during the UI run | none; the newest report predates the run |
+
+UTERM-040 is now `implemented`, the index says so, and the row moved to `history.md`, in "Mark UTERM-040
+implemented and move its row to history".
+
 ## Status
 
-In progress.
+All three milestones are DONE, and UTERM-040 is implemented. For the user's review: the 16 MiB bound, with a margin
+under 1 ms on warm stored-ID edits; the per-turn bound moving from M1 to M2; and the two adr-impact notes above.

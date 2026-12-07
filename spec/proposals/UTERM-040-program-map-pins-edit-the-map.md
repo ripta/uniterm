@@ -1,6 +1,6 @@
 # UTERM-040: A Program's Map Pins Edit the Map as the User's Do
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-21
 **Updated:** 2026-12-06
 
