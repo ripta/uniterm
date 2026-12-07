@@ -1114,6 +1114,9 @@ None.
 - On the same day and build user01 could not finish the hand check `uterm-005-m6-real-signin-popup`. The tester saw the
   pop-up open as a selected tab right after the site's tab, with no new window. The tester did not see the sign-in
   finish, and asked for a site to use. The check stays outstanding.
+- On 2026-12-07 user28 ran the hand check `uterm-005-m6-real-signin-popup` against the bundle's two synthetic sites, on
+  "Give every command in a hand check a copy button, and drop the duplicate launch box", with 23 uncommitted files, in
+  the Debug build on macOS 26.7.3, and it passed. The pop-up tab closed by itself, and the site's tab read signed in.
 
 ### M7: Web content failure
 
