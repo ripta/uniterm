@@ -329,7 +329,7 @@ Commit: "Show each tab's markers in the Pane Inspector as raw state".
 Scope: as planned. `launchInspecting` took an `environment:` parameter instead of hoisting a shared helper, so no
 shared UI helper changed and the full suite was not needed.
 
-The implementer viewed the capture. A picked-up second tab lists "Marker: runEnded" and its actions. The pane-level
+The implementer viewed the capture. An expanded second tab lists "Marker: runEnded" and its actions. The pane-level
 section reads none, and no indicator appears.
 
 ### Best guesses
@@ -352,3 +352,28 @@ These are tagged in the Decision Log:
 - adr-impact: consistent with ADR-13 and ADR-14. It is also consistent with ADR-15 and ADR-17, which are proposed.
   - ADVISORY, ADR-17: the panel shows a marker's raw kind word, not the badge's wording. That is deliberate, but if
     ADR-17 is accepted, raw words become a second name for the same marker.
+
+## Row review
+
+Commit: "Bring UTERM-048's notes in line with the built inspector".
+
+- Reviewer: no code defect, and every M2-M5 check is met. These proposal fixes were made:
+  - The queue note still said M2 waited on two bug fixes. Removed.
+  - The ADR candidate named its mechanism. It now names the invariant.
+  - The "Floating panel" decision is the user's, and its line says "Only pick mode installs an app-level key monitor,
+    and only for Esc". M3 built a `sendEvent` gate, not a monitor, and the gate also owns pick mode's mouse events.
+    The line stays as written. A `**Pending override:**` line beside it recommends "Only pick mode intercepts input
+    app-wide, and the only key it takes is Esc". The user rules on it.
+  - The closed Risks entry now quotes its original "event monitor".
+  - An over-long line was rewrapped.
+  - The overlay amendment now states the bullet's earlier conditional form.
+  - PLAUSIBLE, accepted: every read builds host fields for every tab, collapsed ones included, so the poll's work
+    grows with the tab count. Applet sections are read only for open tabs, and every field is capped. As built and the
+    Decision Log record this.
+- adr-impact over the row: consistent with ADR-02, ADR-03, ADR-04, ADR-05, ADR-06, ADR-07, ADR-08, ADR-13, ADR-14, and
+  ADR-18.
+  - ADVISORY, ADR-17, which is proposed: the panel's raw marker words. The proposal now records why they are raw on
+    purpose.
+  - ADR candidates are noted for the final report: the app-wide input gate, which is already recorded as Undecided,
+    and the inspection contract as display-only.
+- No code changed, so no tests ran.

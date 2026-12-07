@@ -75,6 +75,11 @@ Decision: the inspector is one app-wide floating panel, not an applet in a pane 
   watches focus reports, such as an editor that saves on focus loss, would then act.
 - Since the panel is never key, keys typed while it is in front still reach the key window. Cmd-C always copies the
   key window's selection. Only pick mode installs an app-level key monitor, and only for Esc.
+  **Pending override:** "Only pick mode intercepts input app-wide, and the only key it takes is Esc." The substance
+  holds: pick mode is the only thing that intercepts keys app-wide, and it takes only Esc. The mechanism is named
+  neutrally, since M3 built a gate in the application's event dispatch, not a monitor. Local monitors run in no stable
+  order, so the interception moved into `sendEvent`. The gate also swallows pick mode's mouse events, which "What a pick
+  click does" requires. Recommended by the M2-M5 row review (autonomous).
 - It opens from a Window menu item and a palette command, registered as an app-scoped command like Show Controllers
   (`StandardCommands.swift`, about lines 150-157).
 - AppDelegate owns it, as it owns the Controllers window (`AppDelegate.swift`, about lines 849-865).
@@ -121,7 +126,8 @@ Pane level:
   restored. `AppletDescription`'s Codable form drops the last two, so the panel encodes each part itself. The undo-only
   part is still stored as the applet's own value. `AppletUndoState` requires `Encodable` of every producer, so the
   compiler enforces that every part can be shown. Only the panel and Copy encode it, off the main thread. The panel's
-  encode is under the per-field cap. Copy's is the whole value. Chosen by the user on 2026-12-07. Amended 2026-12-07; see Decision Log
+  encode is under the per-field cap. Copy's is the whole value. Chosen by the user on 2026-12-07. Amended 2026-12-07;
+  see Decision Log
 
 Tab level:
 
@@ -414,7 +420,8 @@ None.
   Both are fixed. UTERM-050 made `currentDirectory` do no file-system work on the main thread, and the shared escape
   helper covers zero-width scalars. Amended 2026-12-07; see Decision Log.
 - **A pick click still raises or keys the window under it** — closed on 2026-12-07.
-  The design relied on an app-level filter dropping the click before the window handled it. M3's UI test showed that
+  The design relied on an app-level event monitor dropping the click before the window handled it. M3 later moved that
+  filter into the application's event dispatch. See the Decision Log. M3's UI test showed that
   the window server raises the window under a mouse-down before the app sees it. The window did not become key. M3
   built the mitigation: pick mode places a transparent window that never becomes key or activates just above each main
   window, and that window takes the click. Where two uniterm windows overlap, the click picks the front one. Amended
@@ -553,6 +560,9 @@ None.
   positive control. They also prove the menu and palette routes, following within and across windows, and the panel over
   a full-screen window. The review captures are of the panel beside a terminal pane and beside a browser pane with two
   tabs.
+- Accepted cost: each read builds the host fields (ID, title, details, markers) for every tab, collapsed ones included,
+  so the poll's main-thread work grows with the tab count. Applet sections are read only for open tabs, and every field
+  is capped. The Decision Log records the guess.
 - Residual: a verbatim value whose first 256 KB is UTF-8 and whose tail is not shows as text and copies as hex. The
   Decision Log records it.
 - Nothing was found that needed its own bug file.
@@ -890,19 +900,22 @@ None.
   reads "(selected, picked)". The follow toggle can only turn following on, and it is disabled while following.
 - 2026-12-07 (run best guess): while pick mode is on, every window but the panel has its motion, enter, exit, cursor
   update, and scroll dropped. Every key but an unmodified Esc passes to the focused applet.
-- 2026-12-07 (run best guess): the filter that drops pick-mode events sits in an `NSApplication` subclass ahead of
+- 2026-12-07 (run best guess, override pending): the filter that drops pick-mode events sits in an `NSApplication` subclass ahead of
   `super.sendEvent`, not in a local monitor. Evidence: local monitors run inside `sendEvent`, and a probe of two monitors
   ran the first-added one first in one run and the second-added one first in another. The map's monitor takes focus on a
   left press and opens a menu on a right press, so order decides whether a pick click edits the map. A shared filter
   means no applet can forget to yield. The work keeps Esc as the only key pick mode intercepts, as "A floating panel"
   says, and the gate does nothing outside pick mode. Only the mechanism changed. A monitor became a `sendEvent` gate,
-  because the order of local monitors is not stable. The user's line in "A floating panel" is left as written.
+  because the order of local monitors is not stable. The gate also owns pick mode's mouse events, which "What a pick
+  click does" requires. The user's line in "A floating panel" is left as written, and a `**Pending override:**` line
+  beside it recommends mechanism-neutral wording.
 - 2026-12-07 (run best guess, addition): the overlay fallback is built, since its trigger fired. With two overlapping
   windows and the second key, a pick click on the first window's bare strip came back with the first window in front,
   though no focus-out reached the second. A child overlay failed the same way, since a click on a child raises its parent.
   A separate transparent panel ordered just above each main window held. Its pixels carry an alpha of 0.01, since a pixel
   with no alpha lets the click through. "Takes clicks over its clear pixels" in the M3 check now reads "nearly clear". The
-  risk entry is closed. A window opened while pick mode runs gets no overlay.
+  risk entry is closed. A window opened while pick mode runs gets no overlay. The M3 overlay bullet was conditional
+  before: "If the overlay fallback is built, ...". The fallback is built, so the bullet now holds unconditionally.
 - 2026-12-07 (run best guess): pick mode ending from outside while the app stays active keeps draining a held press
   until its release arrives. Only the app deactivating forgets it, since the release may never come then.
 - 2026-12-07 (run best guess): the window-under-the-pointer ending counts only a main window pick mode covered. A menu's
@@ -930,6 +943,13 @@ None.
   pane draws its tab's markers at the pane, so a tab-only listing would leave the badge's chip out of the panel. "What
   the panel shows" is amended to say so. Its tab-level bullet said before: "Markers, once UTERM-041 adds them (M5)", and
   it had no pane-level markers. M5's second bullet is amended the same way.
+- 2026-12-07 (run best guess): the poll's reads build the host fields (ID, title, details, markers) for every tab,
+  collapsed ones included, so the main-thread work grows with the tab count. This is accepted. Applet sections are read
+  only for open tabs, and every field is capped. Skipping collapsed tabs' host fields would need a second read path, and
+  the cost is small next to the `describe()` call the host already makes at every applet change.
+- 2026-12-07 (run best guess): the panel shows a marker's raw kind and action words, such as `runEnded` and
+  `rebuildTab`, on purpose. They are diagnostic raw state, not uniterm's own wording for the marker. This bears on
+  proposed ADR-17 P1. An accepted ADR-17 would need to exempt this panel from it, or the panel would need to change.
 - 2026-12-07 (run best guess): a tab's markers ride the tabs the snapshot already holds, with no new mask bit.
   `list-panes` names its fields one by one, so markers stay out of its output, and a test pins it.
 - 2026-12-07 (run best guess, addition): the panel shows more than a marker's kind and actions. It also shows the grants an
@@ -938,8 +958,9 @@ None.
   panel shows hidden state raw as a goal. No name is ever joined to a row, since a name proves nothing.
 - 2026-12-07 (run best guess): markers show as raw words and never as indicators, as the Impacts entry on UTERM-041 says.
   A marker's meaning text and symbol appear nowhere in the panel.
-- 2026-12-07: ADR candidate (cuts across the system): app-level input suppression happens only in the one
-  `UnitermApplication` `sendEvent` gate, never in per-applet monitors. Undecided. Found in UTERM-048 M3.
+- 2026-12-07: ADR candidate (cuts across the system): app-level input suppression is enforced by uniterm
+  ahead of every applet and every applet's own monitor, so a pick click reaches no applet whatever monitor it installs.
+  Undecided. Found in UTERM-048 M3.
 
 ## References
 
