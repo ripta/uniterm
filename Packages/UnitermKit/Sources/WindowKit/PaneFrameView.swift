@@ -400,9 +400,10 @@ final class PaneFrameView: NSView {
   /// The host's strip at the pane's foot, for a pane that declares an exec driver. Its button is
   /// the only way to start the driver, so a run is always the user's own action.
   let execStrip = NSView()
-  private let execLabel = NSTextField(labelWithString: "")
+  let execLabel = NSTextField(labelWithString: "")
   private let execButton = NSButton(title: "Run", target: nil, action: nil)
 
+  /// The exec strip's height for one line. It grows when its text wraps in a narrow pane.
   static let execStripHeight: CGFloat = 28
 
   /// The host's banner across the pane's top, for a file the user chose that did not load, or a
@@ -415,8 +416,26 @@ final class PaneFrameView: NSView {
   let loadFailureChoose = NSButton(title: "Choose Another\u{2026}", target: nil, action: nil)
   let loadFailureDismiss = NSButton(title: "", target: nil, action: nil)
 
+  /// The banner's heights for one line of each. It grows when its text wraps in a narrow pane.
   static let loadFailureHeight: CGFloat = 52
   static let loadFailureHeightWithoutKept: CGFloat = 34
+
+  /// The height a wrapping label needs to show all of its text at `width`.
+  private static func wrappedHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
+    guard !label.stringValue.isEmpty, let cell = label.cell else { return 0 }
+
+    return ceil(
+      cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: max(1, width), height: 10_000)).height)
+  }
+
+  /// Makes a host strip's label wrap. A strip's text is the only place some of it shows, such as
+  /// the note that page code keeps running, so a narrow pane must not cut it.
+  private static func wrap(_ label: NSTextField) {
+    label.cell?.wraps = true
+    label.cell?.isScrollable = false
+    label.lineBreakMode = .byWordWrapping
+    label.maximumNumberOfLines = 0
+  }
 
   /// The failure the banner shows, or nil while it is hidden. Setting a new one replaces the old.
   var loadFailure: LoadFailureNotice? {
@@ -563,8 +582,8 @@ final class PaneFrameView: NSView {
     execStrip.setAccessibilityElement(true)
     execStrip.setAccessibilityRole(.group)
     execStrip.setAccessibilityIdentifier("pane-exec-\(paneID)")
-    execLabel.lineBreakMode = .byTruncatingTail
     execLabel.font = .systemFont(ofSize: 11)
+    Self.wrap(execLabel)
     execLabel.setAccessibilityIdentifier("pane-exec-status-\(paneID)")
     execButton.controlSize = .small
     execButton.bezelStyle = .push
@@ -626,7 +645,7 @@ final class PaneFrameView: NSView {
     var frame = Self.appletFrame(in: bounds)
 
     if execStatus != nil {
-      frame.size.height = max(0, frame.height - Self.execStripHeight)
+      frame.size.height = max(0, frame.height - execStripHeight)
     }
 
     let banner = loadFailureStripHeight
@@ -637,9 +656,66 @@ final class PaneFrameView: NSView {
   }
 
   private var loadFailureStripHeight: CGFloat {
-    guard let loadFailure else { return 0 }
+    guard loadFailure != nil else { return 0 }
 
-    return loadFailure.keptName == nil ? Self.loadFailureHeightWithoutKept : Self.loadFailureHeight
+    return loadFailureMetrics(width: Self.appletFrame(in: bounds).width).height
+  }
+
+  /// How the banner lays out at a strip `width`. A wide banner keeps Choose Another at its trailing
+  /// end beside the text. A narrow one gives the text the width and puts the button on a row
+  /// under it, since a column beside the text would leave a few words to a line.
+  private struct LoadFailureMetrics {
+    var stacked: Bool
+    var textWidth: CGFloat
+    var chooseWidth: CGFloat
+    var label: CGFloat
+    var kept: CGFloat
+    var height: CGFloat
+  }
+
+  private static let loadFailureTextX: CGFloat = 32
+  private static let loadFailureDismissSize: CGFloat = 22
+  private static let loadFailureChooseWidth: CGFloat = 130
+
+  /// The narrowest text column the banner keeps beside its button before it stacks them.
+  private static let loadFailureSideTextMinimum: CGFloat = 200
+
+  private func loadFailureMetrics(width: CGFloat) -> LoadFailureMetrics {
+    let dismiss = Self.loadFailureDismissSize
+    let sideText = width - Self.loadFailureTextX - dismiss - Self.loadFailureChooseWidth - 24
+    let stacked = sideText < Self.loadFailureSideTextMinimum
+    let textWidth = max(0, stacked ? width - Self.loadFailureTextX - dismiss - 14 : sideText)
+    let chooseWidth =
+      stacked
+      ? min(max(0, width - Self.loadFailureTextX - 8), loadFailureChoose.fittingSize.width)
+      : Self.loadFailureChooseWidth
+
+    let label = max(16, Self.wrappedHeight(loadFailureLabel, width: textWidth))
+    let hasKept = loadFailure?.keptName != nil
+    let kept = hasKept ? max(15, Self.wrappedHeight(loadFailureKept, width: textWidth)) : 0
+    let text = hasKept ? label + 4 + kept : label
+    let minimum = hasKept ? Self.loadFailureHeight : Self.loadFailureHeightWithoutKept
+    let needed = stacked ? 8 + text + 8 + 22 + 8 : (hasKept ? 8 + text + 9 : 9 + text + 9)
+
+    return LoadFailureMetrics(
+      stacked: stacked, textWidth: textWidth, chooseWidth: chooseWidth, label: label, kept: kept,
+      height: max(minimum, needed))
+  }
+
+  /// The exec strip's height at the pane's current width: one line, or as many as its text needs.
+  private var execStripHeight: CGFloat {
+    let width = Self.appletFrame(in: bounds).width
+    let label = max(16, Self.wrappedHeight(execLabel, width: execTextWidth(stripWidth: width)))
+
+    return max(Self.execStripHeight, label + 12)
+  }
+
+  private func execButtonWidth(stripWidth: CGFloat) -> CGFloat {
+    execButton.isHidden ? 0 : min(stripWidth / 3, 90)
+  }
+
+  private func execTextWidth(stripWidth: CGFloat) -> CGFloat {
+    max(0, stripWidth - execButtonWidth(stripWidth: stripWidth) - 20)
   }
 
   /// The applet's frame for a pane with these bounds: the bounds less the gutter on every side.
@@ -697,11 +773,11 @@ final class PaneFrameView: NSView {
     loadFailureIcon.setAccessibilityElement(false)
 
     loadFailureLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-    loadFailureLabel.lineBreakMode = .byTruncatingTail
+    Self.wrap(loadFailureLabel)
     loadFailureLabel.setAccessibilityIdentifier("pane-load-failure-text-\(paneID)")
 
     loadFailureKept.font = .systemFont(ofSize: 11)
-    loadFailureKept.lineBreakMode = .byTruncatingTail
+    Self.wrap(loadFailureKept)
     loadFailureKept.setAccessibilityIdentifier("pane-load-failure-kept-\(paneID)")
 
     loadFailureChoose.controlSize = .small
@@ -736,21 +812,39 @@ final class PaneFrameView: NSView {
       x: inner.minX, y: inner.minY, width: inner.width, height: height)
 
     let width = loadFailureStrip.bounds.width
-    let dismiss: CGFloat = 22
-    let choose = min(width / 3, 130)
-    let textX: CGFloat = 32
-    let textWidth = max(0, width - textX - dismiss - choose - 24)
+    let dismiss = Self.loadFailureDismissSize
+    let textX = Self.loadFailureTextX
+    let metrics = loadFailureMetrics(width: width)
     let hasKept = loadFailure?.keptName != nil
 
-    loadFailureIcon.frame = NSRect(x: 8, y: (height - 16) / 2, width: 18, height: 16)
-    loadFailureDismiss.frame = NSRect(
-      x: width - dismiss - 6, y: (height - dismiss) / 2, width: dismiss, height: dismiss)
-    loadFailureChoose.frame = NSRect(
-      x: width - dismiss - choose - 14, y: (height - 22) / 2, width: choose, height: 22)
     // The strip is not flipped, so its y axis runs up. Offsets below are measured from its top.
+    // A wide banner centers its icon and buttons. A stacked one lines the icon and the dismiss up
+    // with the first line, and puts Choose Another under the text.
+    if metrics.stacked {
+      let firstLine = height - 8 - 8
+
+      loadFailureIcon.frame = NSRect(x: 8, y: firstLine - 8, width: 18, height: 16)
+      loadFailureDismiss.frame = NSRect(
+        x: width - dismiss - 6, y: firstLine - dismiss / 2, width: dismiss, height: dismiss)
+      loadFailureChoose.frame = NSRect(
+        x: textX - 6, y: 8, width: metrics.chooseWidth, height: 22)
+    } else {
+      loadFailureIcon.frame = NSRect(x: 8, y: (height - 16) / 2, width: 18, height: 16)
+      loadFailureDismiss.frame = NSRect(
+        x: width - dismiss - 6, y: (height - dismiss) / 2, width: dismiss, height: dismiss)
+      loadFailureChoose.frame = NSRect(
+        x: width - dismiss - metrics.chooseWidth - 14, y: (height - 22) / 2,
+        width: metrics.chooseWidth, height: 22)
+    }
+
+    // Without a kept line a wide banner's one line sits in the middle.
+    let labelTop = hasKept || metrics.stacked ? height - 8 : (height + metrics.label) / 2
+
     loadFailureLabel.frame = NSRect(
-      x: textX, y: height - (hasKept ? 8 : 9) - 16, width: textWidth, height: 16)
-    loadFailureKept.frame = NSRect(x: textX, y: height - 28 - 15, width: textWidth, height: 15)
+      x: textX, y: labelTop - metrics.label, width: metrics.textWidth, height: metrics.label)
+    loadFailureKept.frame = NSRect(
+      x: textX, y: loadFailureLabel.frame.minY - 4 - metrics.kept, width: metrics.textWidth,
+      height: metrics.kept)
   }
 
   private func refreshLoadFailure(announce: Bool) {
@@ -809,16 +903,21 @@ final class PaneFrameView: NSView {
   private func layoutExecStrip() {
     let inner = Self.appletFrame(in: bounds)
 
-    execStrip.frame = NSRect(
-      x: inner.minX, y: max(inner.minY, inner.maxY - Self.execStripHeight), width: inner.width,
-      height: min(inner.height, Self.execStripHeight))
+    let height = execStripHeight
 
-    let button = execButton.isHidden ? 0 : min(execStrip.bounds.width / 3, 90)
+    execStrip.frame = NSRect(
+      x: inner.minX, y: max(inner.minY, inner.maxY - height), width: inner.width,
+      height: min(inner.height, height))
+
+    let stripHeight = execStrip.bounds.height
+    let button = execButtonWidth(stripWidth: inner.width)
+    let textWidth = execTextWidth(stripWidth: inner.width)
+    let label = min(stripHeight, max(16, Self.wrappedHeight(execLabel, width: textWidth)))
 
     execButton.frame = NSRect(
-      x: execStrip.bounds.width - button - 6, y: 3, width: button, height: 22)
+      x: execStrip.bounds.width - button - 6, y: (stripHeight - 22) / 2, width: button, height: 22)
     execLabel.frame = NSRect(
-      x: 8, y: 6, width: max(0, execStrip.bounds.width - button - 20), height: 16)
+      x: 8, y: (stripHeight - label) / 2, width: textWidth, height: label)
   }
 
   /// The pill sits at the pane's bottom trailing corner, above the exec strip when one shows.
