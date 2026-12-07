@@ -54,9 +54,6 @@ public final class PaneInspectorController {
   /// Reads the target now, as the poll does. A test drives it without a timer.
   func refreshNow() { model.read() }
 
-  /// The sections the user opened or closed by hand, over the selected tab's default.
-  private var expansion: [String: Bool] = [:]
-
   /// The undo-only part of each field, encoded off the main thread under the cap. A part is encoded
   /// once for as long as it stays equal, and a result for a part that changed meanwhile is dropped.
   /// A failed encode keeps its entry, so it is not tried again on every redraw. Everything here is
@@ -152,8 +149,6 @@ public final class PaneInspectorController {
   // MARK: Pick mode
 
   private func picked(_ pick: PanePick) {
-    if let tab = pick.tab { expansion[PaneInspection.tabSectionID(tab)] = nil }
-
     model.pick(window: pick.window, pane: pick.pane, tab: pick.tab)
     readAndShowTarget()
   }
@@ -415,7 +410,7 @@ public final class PaneInspectorController {
     body.alignment = .leading
     body.spacing = 4
 
-    let isOpen = !section.isCollapsible || (expansion[section.id] ?? section.startsExpanded)
+    let isOpen = !section.isCollapsible || section.isExpanded
 
     let header: NSView
 
@@ -461,14 +456,8 @@ public final class PaneInspectorController {
   @objc private func toggleSection(_ sender: NSButton) {
     guard let id = sender.identifier?.rawValue else { return }
 
-    let current = expansion[id] ?? inspectionStartsExpanded(id)
-
-    expansion[id] = !current
-    draw()
-  }
-
-  private func inspectionStartsExpanded(_ id: String) -> Bool {
-    model.inspection.sections.first { $0.id == id }?.startsExpanded ?? false
+    model.setExpanded(id, !model.isExpanded(id))
+    readAndShowTarget()
   }
 
   private func fieldRow(_ field: InspectorField) -> NSView {

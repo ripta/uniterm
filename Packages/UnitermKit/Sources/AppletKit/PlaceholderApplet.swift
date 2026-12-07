@@ -55,6 +55,22 @@ public final class PlaceholderApplet: Applet {
     panel.apply(palette)
   }
 
+  /// Why the pane could not be restored, and what it keeps. The reason is the only place the panel
+  /// shows it. The kept bytes are published as a count, since the description's own section
+  /// already shows them verbatim.
+  public func inspectionSections() -> [AppletInspectionSection] {
+    [
+      AppletInspectionSection(
+        id: "placeholder", heading: "Placeholder",
+        fields: [
+          .text("reason", "Why it was not restored", reason),
+          .text("kept-type", "Kept type", kept.type),
+          .number("kept-version", "Kept version", kept.version),
+          .number("kept-bytes", "Kept bytes", kept.verbatim?.count),
+        ])
+    ]
+  }
+
   private static func detail(of description: AppletDescription) -> String {
     description.type.isEmpty ? "" : "Saved as \u{201C}\(description.type)\u{201D}"
   }

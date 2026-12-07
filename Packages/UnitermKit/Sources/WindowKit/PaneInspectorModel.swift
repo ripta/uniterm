@@ -51,6 +51,10 @@ final class PaneInspectorModel {
   private let startTimer: StartTimer
 
   private(set) var target = Target.following
+
+  /// The tab sections the user opened or closed by hand, over the selected and picked tabs'
+  /// defaults. The model owns it, since it decides which tabs the snapshot reads.
+  private(set) var overrides: [String: Bool] = [:]
   private(set) var inspection = PaneInspection.empty
   private(set) var isActive = false
 
@@ -101,9 +105,22 @@ final class PaneInspectorModel {
     markDirty()
   }
 
+  /// A pick opens its tab, whatever the user did by hand before.
   func pick(window: UInt64, pane: NodeID, tab: AppletTabID? = nil) {
+    if let tab { overrides[PaneInspection.tabSectionID(tab)] = nil }
+
     target = .picked(window: window, pane: pane, tab: tab)
     markDirty()
+  }
+
+  /// Opens or closes one tab section by hand. The next read reads that tab's sections, or skips them.
+  func setExpanded(_ sectionID: String, _ open: Bool) {
+    overrides[sectionID] = open
+  }
+
+  /// Whether a tab section shows open in the current inspection.
+  func isExpanded(_ sectionID: String) -> Bool {
+    inspection.sections.first { $0.id == sectionID }?.isExpanded ?? false
   }
 
   /// Asks for a read at the end of this turn. Any number of calls in a turn make one read.
@@ -154,10 +171,15 @@ final class PaneInspectorModel {
   private func inspect(
     _ controller: MainWindowController, pane: NodeID, pickedTab: AppletTabID?
   ) -> PaneInspection {
-    guard let snapshot = controller.snapshot(of: pane, reading: PaneInspection.readFields) else {
+    let expansion = TabExpansion(overrides: overrides, picked: pickedTab)
+
+    guard
+      let snapshot = controller.snapshot(
+        of: pane, reading: PaneInspection.readFields, expanding: expansion)
+    else {
       return .gone(window: controller.scriptWindowID, pane: pane)
     }
 
-    return PaneInspection.build(from: snapshot, pickedTab: pickedTab)
+    return PaneInspection.build(from: snapshot, pickedTab: pickedTab, overrides: overrides)
   }
 }

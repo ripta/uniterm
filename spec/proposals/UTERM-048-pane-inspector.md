@@ -624,7 +624,7 @@ None.
 
 ### M4: Per-applet inspection
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The applet contract has a pane-level member and a per-tab member for inspection sections, each with an empty default
 - Every applet type publishes what it holds. The terminal shows each tab's PID, start time, OSC 7 directory, remote
@@ -642,6 +642,61 @@ None.
 - The panel never asks for the sections of a picked tab that is gone
 - Reading a section is synchronous and starts no outside work
 - `list-panes` output does not change
+
+**As built:**
+
+- The contract gains `inspectionSections()` and `inspectionSections(of:)`, declared in the `Applet` protocol so a
+  subclass override is reached through `any Applet`, with an empty default for each. A section is a heading and a list
+  of fields. Headings, field IDs, and labels are `StaticString`, so no program text can reach a label cell. A value is
+  text, JSON, a flag, or none. Both types are `Sendable` and `Equatable`. The panel draws a flag and a none as its own
+  notes, so they carry no Copy control, and text and JSON copy like any other field.
+- The snapshot has two panel-only fields for sections. The tab sections are read only for the tabs that draw open,
+  from the one `publishedTabs` read, so a collapsed tab and a gone picked tab are never asked. Expansion now has one
+  owner, the model. It decides both what the snapshot reads and what the inspection draws open, so the two cannot
+  disagree. A hand toggle reads and draws before the action returns. `list-panes` and `adopt-group` name neither field,
+  and tests pin it.
+- Pane-level sections draw right after the pane's own section under their own IDs. A tab's values draw inside its
+  section, after "Selected", each labeled "Heading: label".
+- Each applet's fields:
+  - Terminal, per tab, section "Terminal": process ID, process start time as the raw integer, the directory the shell
+    reported through OSC 7, the directory the tab started in, the remote source as "client: name" or "host: name", the
+    last failed exit code, whether it waits for its directory, whether it awaits its first run, whether its session
+    exited, and the grant that opened it. The OSC 7 value is none until the shell reports, and never shows the launch
+    directory. Pane level: the mode.
+  - Browser, per tab, section "Browser": current address, committed address, security warning, load state, stored
+    history size in bytes, loading now, load origin, error page as a record, whether the web view is built, content
+    generation, the owning grant, and the grant whose page opened the tab. The read touches stored properties only, and
+    a test shows a lazily restored background tab stays unbuilt and unloaded.
+  - Text viewer, pane level: the file, the stored position, the position waiting to apply, whether it is applied, the
+    watched path, whether the file moved or was deleted, and the load origin.
+  - Image viewer, pane level: the stored source, the stored current image, the stored sort, the zoom decode level, the
+    shown image and its real path, the phase, the position in the listing, how many images it lists, whether the
+    listing is complete, and the load origin. The listing itself is never published.
+  - Map viewer, pane level: the file, the stored region as a record, the stored style, the file failure, the tile
+    failure, how many pins the file gave, and the file notice origin. The pins are never published.
+  - Data viewer, pane level: the shown file, sheet, sort as a record, and filter, the file in the pane's own record, the
+    load origin, and the sort origin.
+  - REPL, pane level: the phase and why it ended, the helper's process ID and start time, its capabilities as a sorted
+    list, whether it is evaluating, whether the suspended view shows, and the history's line count. Phase, helper
+    process, and capabilities show nowhere else.
+  - Questions, pane level: open forms, tabs held, the cap, and the requester keys as one list. Per tab: the requester's
+    key and name, the line naming the pane that asked, and whether the form is open or resolved. The pane's empty tab
+    and an unknown ID answer nothing.
+  - Launcher, pane level: the filter, the selected entry, the typed command, why the last open was refused, whether it
+    offers a place search, and the directory it opens in. The typed text is not saved, so the panel is the one place it
+    shows.
+  - Placeholder, pane level: why it was not restored, the kept type, the kept version, and the kept bytes as a count.
+- Tests: one class per applet type pins its exact field IDs and values, that an unknown or closed tab answers nothing,
+  and that two reads are equal. The panel's tests show a collapsed tab's values draw on the turn it expands, that an
+  applet value draws escaped and capped with a Copy control, that the poll redraws a changed section and nothing else,
+  and that the panel never asks for a gone picked tab. UI tests show a terminal's process ID, its directory following a
+  `cd`, its failed exit code, a collapsed tab expanding, a browser tab's address and load state, Copy of an applet value
+  to the test's own pasteboard, and the launcher's filter. Review captures are of a terminal and a browser tab with
+  their sections. No test sleeps on the clock.
+- Copy's write is not asserted in a package test, since it lands on a task the controller does not expose. The UI test
+  covers it, and a package test covers the text Copy would write.
+- The decisions are in the Decision Log as run best guesses.
+- Nothing was found that needed its own bug file.
 
 ### M5: Markers
 
@@ -819,6 +874,22 @@ None.
   pop-up window closed under the pointer and ended pick mode, which the UI test found.
 - 2026-12-07 (run best guess): a controller's synthesized input is not blocked by pick mode. It does not pass through
   the event queue. A web page's pointer events are not covered by a UI test, since the same filter drops them.
+- 2026-12-07 (run best guess): M4's section labels are `StaticString`. The compiler then keeps a title, a path, or any
+  other program text out of a label cell, as "Drawing untrusted text raw" asks. A list, such as a book's requester keys or
+  a helper's capabilities, is one JSON field.
+- 2026-12-07 (run best guess): no raw-bytes value exists in a section. No field needs one. The browser's history is a byte
+  count, and the placeholder's verbatim bytes already show under Description.
+- 2026-12-07 (run best guess): a tab's applet fields draw inside the tab's section, after "Selected", each labeled
+  "Heading: label". A section needs no subheading row. The IDs carry the tab section's ID, so the selected tab and a picked
+  tab can publish the same keys without a clash.
+- 2026-12-07 (run best guess): each applet publishes its own owning grant, such as a terminal tab's opener and a browser
+  tab's owner. The host does not add one generic field from the snapshot's tab owners. An applet that tracks no owner
+  publishes none.
+- 2026-12-07 (run best guess): tab expansion moved from the panel's controller to the model. Which tabs draw open decides
+  which tabs the snapshot reads, so one owner holds it. A hand toggle then reads and draws at once, which is how a
+  collapsed tab shows its values on the turn it opens. The M2 entry on collapsible tab sections is unchanged.
+- 2026-12-07 (run best guess): test fixtures keep the empty default for both members. The base fixture class declares them,
+  so a fixture that publishes sections is reached through `any Applet`.
 - 2026-12-07: ADR candidate (cuts across the system): app-level input suppression happens only in the one
   `UnitermApplication` `sendEvent` gate, never in per-applet monitors. Undecided. Found in UTERM-048 M3.
 

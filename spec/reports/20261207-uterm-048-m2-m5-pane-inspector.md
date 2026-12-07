@@ -232,3 +232,70 @@ The pick pointer is a hand check. The UI test runner cannot read the cursor.
   - After a pick, the panel shows the picked pane and that pane is not focused.
   - A picked background tab shows "Showing the picked tab", while its pane's selected tab is unchanged.
   - The panel shows over a full-screen window.
+
+## M4: Per-applet inspection
+
+Commit: "Let each applet publish its own sections to the Pane Inspector".
+
+### What was built
+
+- The contract:
+  - The `Applet` protocol gains `inspectionSections()` and `inspectionSections(of:)`, each with an empty default.
+  - Both are synchronous, read only in-memory state, and start nothing.
+  - `AppletInspectionSection` and `AppletInspectionField` take `StaticString` IDs and labels, so program text can never
+    reach a label. A value is text, JSON, a flag, or none.
+- How the panel reads them:
+  - The snapshot reads pane sections, plus tab sections only for tabs that draw open. Both come from the one
+    `publishedTabs` read, so a gone picked tab is never asked for.
+  - Tab expansion moved into the model. Expanding a tab reads and draws its sections on the same turn.
+- What each applet publishes:
+  - Terminal, per tab: process ID, start time, OSC 7 directory, start directory, remote source, last failed exit
+    code, three state flags, and the owning grant. The OSC 7 value is none until the shell reports.
+  - Browser, per tab: current and committed address, security warning, load state, history size, loading, load
+    origin, error page, whether the web view is built, generation, and both grants. It never touches the web view.
+  - Viewers, at pane level: their file and their position in it, plus phase and failure state.
+  - REPL, Questions, launcher, and placeholder: each publishes at least one value shown nowhere else. These are the
+    REPL's phase, helper PID, and capabilities; the requester keys; the typed filter and command; and the placeholder's
+    reason.
+- `list-panes` and `adopt-group` are unchanged, and tests pin that.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check`, `make build` | pass |
+| the plan's inspection and inspector package classes | 170 tests, pass |
+| whole modules: AppletKit, WindowKit, Terminal, Browser, the four viewers, REPL, Questions | pass, 593 s |
+| `make test-app-select UI_TESTS='PaneInspectorUITests TabsUITests LauncherUITests'` | 37 tests, pass |
+| full `make test-app` | 410 tests, pass, 2970 s |
+| fix round: fmt, lint, check, `TerminalAppletTests`, `PaneInspectorUITests` | pass |
+
+Scope: as planned. The full UI suite ran, because the protocol change reaches every applet. The module runs excluded
+the browser's log-store class, which `make test-package` runs alone.
+
+The implementer viewed the captures. The terminal capture shows the process fields after `cd /tmp` and `false`. The
+browser capture shows the fixture page's address and load state. Captures now scroll the panel to the end first.
+
+### Best guesses
+
+These are tagged in the Decision Log:
+
+- Labels are `StaticString`.
+- There is no raw-bytes value case.
+- A tab's fields sit inside the tab's section, labeled "Heading: label".
+- Each applet publishes its own owning grant.
+- The test fixtures keep the empty default.
+- Expansion moved from the controller to the model.
+- The REPL and the image viewer publish their phase by name, not their problem message.
+- Questions publishes its requester keys as one list, which the book's cap bounds.
+
+### Review
+
+- Reviewer:
+  - CONFIRMED, fixed: the terminal's "Directory the shell reported" showed the launch directory before any report. A
+    new stored value now records only what the shell reports, and a test covers a fresh tab.
+  - Noted, no action: the expansion overrides are never cleared on a retarget. The old controller behaved the same
+    way.
+- adr-impact: consistent with ADR-02, ADR-03, ADR-05, ADR-08, ADR-13, and ADR-14, with no conflict.
+  - The inspection contract cuts across every applet. The proposal's Decision Log covers it, so no ADR candidate was
+    recorded.

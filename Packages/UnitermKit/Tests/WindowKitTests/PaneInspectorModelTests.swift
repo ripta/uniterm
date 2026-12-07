@@ -266,7 +266,7 @@ final class PaneInspectorModelTests: XCTestCase {
     let tabs = rig.model.inspection.sections.filter(\.isCollapsible)
 
     XCTAssertEqual(tabs.map(\.heading), ["Tab 1 (picked)", "Tab 2", "Tab 3 (selected)"])
-    XCTAssertEqual(tabs.map(\.startsExpanded), [true, false, true])
+    XCTAssertEqual(tabs.map(\.isExpanded), [true, false, true])
     XCTAssertEqual(applet.selectedTabIndex, 2, "the pick selected a tab")
   }
 

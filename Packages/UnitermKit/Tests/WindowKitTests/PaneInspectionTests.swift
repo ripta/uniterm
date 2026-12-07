@@ -211,6 +211,7 @@ final class PaneInspectionTests: XCTestCase {
   func testListPanesNamesNoPanelOnlyField() {
     let panelOnly: PaneSnapshot.Fields = [
       .controllerRows, .groupRecord, .adoption, .controlIntent, .description, .controllers,
+      .paneSections, .tabSections,
     ]
 
     for shown in [true, false] {

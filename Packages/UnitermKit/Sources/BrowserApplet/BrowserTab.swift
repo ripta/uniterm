@@ -1988,3 +1988,65 @@ extension BrowserTab: HangRecoveryOwner {
     return await delegate.tab(confirmReplacingUnresponsive: self)
   }
 }
+
+extension BrowserTab {
+  /// What the tab holds in memory, for the Pane Inspector. It reads stored properties only. It never
+  /// touches `webView`, whose getter builds the view, so a restored tab nobody looked at stays
+  /// without a web view and a content process.
+  var inspectionFields: [AppletInspectionField] {
+    let state: String
+
+    switch loadState {
+    case .idle: state = "idle"
+    case .stopped: state = "stopped"
+    case .loading: state = "loading"
+    }
+
+    return [
+      .text("url", "Current address", currentURL?.absoluteString),
+      .text("committed-url", "Committed address", committedURL?.absoluteString),
+      .flag("security-warning", "Security warning", showsSecurityWarning),
+      .text("load-state", "Load state", state),
+      .number("history-bytes", "Stored history bytes", loadState.history?.count),
+      .flag("loading", "Loading now", isLoading),
+      .text("load-origin", "Load origin", "\(loadOrigin)"),
+      AppletInspectionField("error-page", "Error page", errorPage.map(\.inspectionValue) ?? .none),
+      .flag("materialized", "Web view built", isMaterialized),
+      .number("generation", "Content generation", generation),
+    ]
+  }
+}
+
+extension LoadErrorPage {
+  /// The page as a record of its kind and the values it carries.
+  fileprivate var inspectionValue: AppletInspectionField.Value {
+    switch self {
+    case .offerHTTP(let host, let typed):
+      return .json(
+        .object([
+          "kind": .string("offer-http"), "host": .string(host), "typed": .string(typed),
+        ]))
+
+    case .certificate(let host, let reason):
+      return .json(
+        .object(["kind": .string("certificate"), "host": .string(host), "reason": .string(reason)]))
+
+    case .refusedStoredAddress(let address, let refusal):
+      return .json(
+        .object([
+          "kind": .string("refused-stored-address"), "address": .string(address),
+          "refusal": .string("\(refusal)"),
+        ]))
+
+    case .contentStopped(let address, let fromForm):
+      return .json(
+        .object([
+          "kind": .string("content-stopped"), "address": .string(address),
+          "fromForm": .bool(fromForm),
+        ]))
+
+    case .formNotSent(let address):
+      return .json(.object(["kind": .string("form-not-sent"), "address": .string(address)]))
+    }
+  }
+}

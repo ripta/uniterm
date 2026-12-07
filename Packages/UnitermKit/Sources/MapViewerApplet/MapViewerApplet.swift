@@ -1818,3 +1818,23 @@ extension MapViewerApplet {
 extension MapViewerApplet: UserFileSourcing {
   public var userFileSource: String? { record.path }
 }
+
+extension MapViewerApplet {
+  /// The file the pane shows and where it looks. Pins are never published, since their number is
+  /// not bounded. The count of the file's pins is.
+  public func inspectionSections() -> [AppletInspectionSection] {
+    [
+      AppletInspectionSection(
+        id: "map-viewer", heading: "Map viewer",
+        fields: [
+          .text("path", "File", record.path),
+          .encoded("region", "Stored region", record.region),
+          .text("style", "Stored style", "\(record.style)"),
+          .text("file-failure", "File failure", fileFailure),
+          .text("tile-failure", "Tile failure", tileFailure),
+          .number("file-pins", "Pins from the file", filePins.count),
+          .text("file-notice-origin", "File notice origin", "\(fileNoticeOrigin)"),
+        ])
+    ]
+  }
+}

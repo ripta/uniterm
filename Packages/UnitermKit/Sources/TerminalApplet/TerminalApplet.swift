@@ -48,6 +48,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var session: (any TerminalSession)?
     var title: String
     var workingDirectory: String?
+
+    /// What the shell itself last reported, such as through OSC 7. Unlike `workingDirectory`, it is
+    /// never seeded from the launch or a restored description, so it is nil until a report arrives.
+    var shellReportedDirectory: String?
     var failedExitCode: Int?
     var processIdentity: (pid: pid_t, started: Int)?
 
@@ -159,7 +163,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   let waitingView = TerminalWaitingView()
   let linkPreview = TerminalLinkPreview()
   private let engine: any TerminalEngine
-  private let mode: TerminalDescription.Mode
+  let mode: TerminalDescription.Mode
   private let commandLine: String?
   private let shellEnvironment: [String: String]
 
@@ -1251,6 +1255,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     case .workingDirectoryChanged(let path):
       tab.workingDirectory = path
+      tab.shellReportedDirectory = path
       host?.appletTabsDidChange(self)
 
       if isSelected {

@@ -232,6 +232,25 @@ final class ListPanesSnapshotTests: XCTestCase {
     XCTAssertEqual(authority.calls, 0)
   }
 
+  /// Catches a listing that reads what an applet publishes for the inspector. The sections are the
+  /// panel's alone, so listing a pane asks for none of them, at pane level or for a tab.
+  func testListingReadsNoInspectionSection() async throws {
+    let fixture = makeFixture()
+    let (controller, binding) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+
+    applet.tabCount = 2
+    applet.paneSectionCalls = 0
+    applet.tabSectionCalls = []
+
+    let panes = try list(fixture, window: binding.window)
+
+    XCTAssertFalse(panes.isEmpty)
+    XCTAssertEqual(applet.paneSectionCalls, 0)
+    XCTAssertEqual(applet.tabSectionCalls, [])
+    XCTAssertEqual(controller.paneIDs.count, 1)
+  }
+
   /// Catches a listing that issues an identity for a pane or tab it does not report. The draws are
   /// counted, and each identity takes two. A pane the caller may not address gets no identity, so
   /// the draws in the whole fixture equal two per distinct window, pane, and tab identity in the

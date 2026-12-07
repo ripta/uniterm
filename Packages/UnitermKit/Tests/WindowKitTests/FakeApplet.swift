@@ -326,6 +326,29 @@ class FakeApplet: Applet {
   var canFind = true
   var finds = 0
 
+  /// The sections the fake publishes, at pane level and for each tab. A test sets them.
+  var paneSections: [AppletInspectionSection] = []
+  var tabSections: [AppletTabID: [AppletInspectionSection]] = [:]
+
+  /// How the host read them. A read of a tab the applet does not publish now is an unpublished ask.
+  var paneSectionCalls = 0
+  var tabSectionCalls: [AppletTabID] = []
+  var unpublishedAsks = 0
+
+  func inspectionSections() -> [AppletInspectionSection] {
+    paneSectionCalls += 1
+
+    return paneSections
+  }
+
+  func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] {
+    tabSectionCalls.append(tab)
+
+    if !tabIDs.contains(tab) { unpublishedAsks += 1 }
+
+    return tabSections[tab] ?? []
+  }
+
   func start(origin: StartOrigin) {
     started = true
     startOrigin = origin

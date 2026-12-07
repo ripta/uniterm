@@ -44,18 +44,19 @@ struct InspectorSection: Equatable, Sendable, Identifiable {
   /// A tab section can collapse. The pane's own sections cannot.
   let isCollapsible: Bool
 
-  /// Whether a collapsible section starts open: the selected tab is.
-  let startsExpanded: Bool
+  /// Whether a collapsible section shows its fields now. The expansion rule decides it, so the
+  /// panel draws exactly the tabs whose sections the snapshot read.
+  let isExpanded: Bool
 
   init(
     id: String, heading: String, fields: [InspectorField], isCollapsible: Bool = false,
-    startsExpanded: Bool = true
+    isExpanded: Bool = true
   ) {
     self.id = id
     self.heading = heading
     self.fields = fields
     self.isCollapsible = isCollapsible
-    self.startsExpanded = startsExpanded
+    self.isExpanded = isExpanded
   }
 }
 
@@ -90,9 +91,15 @@ extension PaneInspection {
   /// Builds the inspection of a snapshot that read `readFields`.
   ///
   /// A picked tab starts expanded, whether or not it is selected. A picked tab the applet no longer
-  /// publishes adds a note that says so, and the pane's own sections still show.
-  static func build(from snapshot: PaneSnapshot, pickedTab: AppletTabID? = nil) -> PaneInspection {
+  /// publishes adds a note that says so, and the pane's own sections still show. `overrides` are
+  /// the tab sections the user opened or closed by hand. The snapshot must have read the tab
+  /// sections of the same expansion.
+  static func build(
+    from snapshot: PaneSnapshot, pickedTab: AppletTabID? = nil, overrides: [String: Bool] = [:]
+  ) -> PaneInspection {
     var sections = [paneSection(snapshot)]
+
+    sections.append(contentsOf: appletSections(snapshot.paneSections))
 
     if let pickedTab, !snapshot.tabs.all.contains(where: { $0.id == pickedTab }) {
       sections.append(
@@ -103,7 +110,13 @@ extension PaneInspection {
 
     sections.append(contentsOf: controllerSections(snapshot.controllerRows))
     sections.append(descriptionSection(snapshot))
-    sections.append(contentsOf: tabSections(snapshot, picked: pickedTab))
+    sections.append(
+      contentsOf: tabSections(
+        snapshot, expansion: TabExpansion(overrides: overrides, picked: pickedTab)))
+
+    assert(
+      Set(sections.flatMap(\.fields).map(\.id)).count == sections.flatMap(\.fields).count,
+      "two inspector fields share an ID")
 
     return PaneInspection(
       state: .shown(window: snapshot.window, pane: snapshot.pane), sections: sections)
@@ -277,29 +290,65 @@ extension PaneInspection {
   /// The ID of the section that shows a tab. The panel keeps a hand toggle under it.
   static func tabSectionID(_ tab: AppletTabID) -> String { "tab-\(tab)" }
 
-  private static func tabSections(_ snapshot: PaneSnapshot, picked: AppletTabID?)
+  /// The sections an applet publishes at pane level, each under its own ID so a field never shares
+  /// an ID with the host's.
+  private static func appletSections(_ sections: [AppletInspectionSection]) -> [InspectorSection] {
+    sections.map { section in
+      let key = "applet-\(section.id)"
+
+      return InspectorSection(
+        id: key, heading: section.heading,
+        fields: section.fields.map { appletField($0, id: "\(key)-\($0.id)", label: $0.label) })
+    }
+  }
+
+  private static func appletField(_ field: AppletInspectionField, id: String, label: String)
+    -> InspectorField
+  {
+    switch field.value {
+    case .text(let text): return InspectorField(id: id, label: label, value: .text(text))
+    case .json(let json): return InspectorField(id: id, label: label, value: .json(json))
+    case .flag(let flag): return note(id, label, yesNo(flag))
+    case .none: return note(id, label, "none")
+    }
+  }
+
+  private static func tabSections(_ snapshot: PaneSnapshot, expansion: TabExpansion)
     -> [InspectorSection]
   {
     let tabs = snapshot.tabs
+    let applet = snapshot.tabSections
 
     return tabs.all.enumerated().map { index, tab in
       let key = tabSectionID(tab.id)
       let isSelected = tab.id == tabs.selected
-      let isPicked = tab.id == picked
+      let isPicked = tab.id == expansion.picked
+      let isOpen = expansion.isOpen(tab.id, selected: tabs.selected)
 
       let marks = [isSelected ? "selected" : nil, isPicked ? "picked" : nil].compactMap { $0 }
       let suffix = marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))"
 
+      var fields = [
+        text("\(key)-id", "Tab ID", tab.id.description),
+        text("\(key)-title", "Title", tab.title),
+        InspectorField(
+          id: "\(key)-details", label: "Details",
+          value: .json(.array(tab.details.map(JSONValue.string)))),
+        note("\(key)-selected", "Selected", yesNo(isSelected)),
+      ]
+
+      for section in applet[tab.id] ?? [] {
+        for field in section.fields {
+          fields.append(
+            appletField(
+              field, id: "\(key)-applet-\(section.id)-\(field.id)",
+              label: "\(section.heading): \(field.label)"))
+        }
+      }
+
       return InspectorSection(
-        id: key, heading: "Tab \(index + 1)\(suffix)",
-        fields: [
-          text("\(key)-id", "Tab ID", tab.id.description),
-          text("\(key)-title", "Title", tab.title),
-          InspectorField(
-            id: "\(key)-details", label: "Details",
-            value: .json(.array(tab.details.map(JSONValue.string)))),
-          note("\(key)-selected", "Selected", yesNo(isSelected)),
-        ], isCollapsible: true, startsExpanded: isSelected || isPicked)
+        id: key, heading: "Tab \(index + 1)\(suffix)", fields: fields, isCollapsible: true,
+        isExpanded: isOpen)
     }
   }
 }

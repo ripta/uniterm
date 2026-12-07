@@ -93,6 +93,12 @@ import Theme
 
     public func start(origin: StartOrigin) {}
 
+    /// Declared here so a fixture that publishes sections is reached through `any Applet`. A
+    /// fixture publishes none by default.
+    public func inspectionSections() -> [AppletInspectionSection] { [] }
+
+    public func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] { [] }
+
     /// Closing the outlet ends an attached driver, as part of the applet's own cleanup.
     public func close() {
       events.close()

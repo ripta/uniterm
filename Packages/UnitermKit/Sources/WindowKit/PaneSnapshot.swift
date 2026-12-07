@@ -49,10 +49,16 @@ struct PaneSnapshot: Sendable, Equatable {
     /// the inspector only.
     static let controlIntent = Fields(rawValue: 1 << 17)
 
+    /// What the applet publishes about itself at pane level. For the inspector only.
+    static let paneSections = Fields(rawValue: 1 << 18)
+
+    /// What the applet publishes about each tab the reader opened. For the inspector only.
+    static let tabSections = Fields(rawValue: 1 << 19)
+
     static let all: Fields = [
       .focus, .control, .groupOwner, .controllers, .title, .segments, .running, .runningLabels,
       .unsavedWork, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
-      .controllerRows, .groupRecord, .adoption, .controlIntent,
+      .controllerRows, .groupRecord, .adoption, .controlIntent, .paneSections, .tabSections,
     ]
   }
 
@@ -79,6 +85,8 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedGroupRecord: SavedGroupRecord?
   private var storedAdoption: AdoptionRequests.Request?
   private var storedControlIntent: SavedPaneControl?
+  private var storedPaneSections: [AppletInspectionSection] = []
+  private var storedTabSections: [AppletTabID: [AppletInspectionSection]] = [:]
 
   var isFocused: Bool { require(.focus, storedIsFocused) }
 
@@ -128,6 +136,15 @@ struct PaneSnapshot: Sendable, Equatable {
   /// The control the pane had when its layout was saved. It is shown and never applied.
   var controlIntent: SavedPaneControl? { require(.controlIntent, storedControlIntent) }
 
+  /// What the applet publishes at pane level. Untrusted values. A program may set them.
+  var paneSections: [AppletInspectionSection] { require(.paneSections, storedPaneSections) }
+
+  /// What the applet publishes for each tab the reader opened, and only those. A tab the reader
+  /// left collapsed is absent, and so is a tab the applet no longer publishes.
+  var tabSections: [AppletTabID: [AppletInspectionSection]] {
+    require(.tabSections, storedTabSections)
+  }
+
   /// What `tabs` answers when it was not read. A list always holds one tab, so this is one blank
   /// tab with an ID no applet issues.
   private static let noTabs = AppletTabList(
@@ -141,10 +158,16 @@ struct PaneSnapshot: Sendable, Equatable {
 
   /// Reads the fields from the pane's applet and the window. Nil when the pane has no applet.
   ///
-  /// Only getters are called here, and `describe()`. Never add a call that changes the applet or
-  /// the window, and never touch the window's script identities.
+  /// Only getters are called here, and `describe()` and the two inspection members. Never add a
+  /// call that changes the applet or the window, and never touch the window's script identities.
+  ///
+  /// `expanding` names the tabs whose sections are read. A tab that stays collapsed is not asked,
+  /// which bounds the poll's work. Only IDs from the one `publishedTabs` read below are asked.
   @MainActor
-  init?(of pane: NodeID, in controller: MainWindowController, reading fields: Fields) {
+  init?(
+    of pane: NodeID, in controller: MainWindowController, reading fields: Fields,
+    expanding: TabExpansion = .selectedOnly
+  ) {
     guard let applet = controller.paneArea.applet(for: pane) else { return nil }
 
     window = controller.scriptWindowID
@@ -168,6 +191,7 @@ struct PaneSnapshot: Sendable, Equatable {
     if fields.contains(.directory) { storedDirectory = applet.currentDirectory }
     if fields.contains(.closedTabStamps) { storedClosedTabStamps = applet.closedTabStamps }
     if fields.contains(.description) { storedDescription = applet.describe() }
+    if fields.contains(.paneSections) { storedPaneSections = applet.inspectionSections() }
 
     if fields.contains(.controllerRows) {
       storedControllerRows = controller.controllerRows(of: pane)
@@ -191,11 +215,17 @@ struct PaneSnapshot: Sendable, Equatable {
       storedControlIntent = controller.paneControls.intent(of: pane)
     }
 
-    guard !fields.isDisjoint(with: [.tabs, .tabOwners]) else { return }
+    guard !fields.isDisjoint(with: [.tabs, .tabOwners, .tabSections]) else { return }
 
     let published = applet.publishedTabs
 
     if fields.contains(.tabs) { storedTabs = published }
+
+    if fields.contains(.tabSections) {
+      for tab in published.all where expanding.isOpen(tab.id, selected: published.selected) {
+        storedTabSections[tab.id] = applet.inspectionSections(of: tab.id)
+      }
+    }
 
     if fields.contains(.tabOwners), let owning = applet as? any CallerOwning {
       for tab in published.all {
@@ -207,7 +237,29 @@ struct PaneSnapshot: Sendable, Equatable {
 
 extension MainWindowController {
   /// A snapshot of the pane, or nil when it has no applet. See `PaneSnapshot`.
-  func snapshot(of pane: NodeID, reading fields: PaneSnapshot.Fields) -> PaneSnapshot? {
-    PaneSnapshot(of: pane, in: self, reading: fields)
+  func snapshot(
+    of pane: NodeID, reading fields: PaneSnapshot.Fields,
+    expanding: TabExpansion = .selectedOnly
+  ) -> PaneSnapshot? {
+    PaneSnapshot(of: pane, in: self, reading: fields, expanding: expanding)
+  }
+}
+
+/// Which tab sections the panel shows open. The selected tab and the picked tab start open, and a
+/// hand toggle overrides either default.
+///
+/// One value decides both what the snapshot reads and what the inspection draws open, so a tab
+/// that draws open always has its sections read.
+struct TabExpansion: Sendable, Equatable {
+  /// The sections the user opened or closed by hand, by section ID.
+  var overrides: [String: Bool] = [:]
+
+  /// The tab a pick landed on, when it landed on one.
+  var picked: AppletTabID?
+
+  static let selectedOnly = TabExpansion()
+
+  func isOpen(_ tab: AppletTabID, selected: AppletTabID) -> Bool {
+    overrides[PaneInspection.tabSectionID(tab)] ?? (tab == selected || tab == picked)
   }
 }

@@ -872,4 +872,169 @@ final class PaneInspectorUITests: UnitermUITestCase {
     XCTAssertEqual(gone.value as? String, "The picked tab is gone")
     XCTAssertEqual(value("type", in: app), "terminal", "the pane's fields went with the tab")
   }
+
+  // MARK: Applet sections
+
+  /// The cell of an applet's value. A tab-level value has the tab's section in its identifier, so
+  /// the test matches the end of it.
+  private func appletCell(_ suffix: String, tab: Bool, in app: XCUIApplication) -> XCUIElement {
+    let predicate =
+      tab
+      ? NSPredicate(
+        format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "inspector-value-tab-",
+        "-applet-\(suffix)")
+      : NSPredicate(format: "identifier == %@", "inspector-value-applet-\(suffix)")
+
+    return app.descendants(matching: .any).matching(predicate).firstMatch
+  }
+
+  private func appletValue(_ suffix: String, tab: Bool = true, in app: XCUIApplication) -> String {
+    let element = appletCell(suffix, tab: tab, in: app)
+
+    return element.exists ? (element.value as? String ?? element.label) : ""
+  }
+
+  /// Scrolls the panel to its end, where the tab sections are, so a capture shows them.
+  private func scrollPanelToEnd(in app: XCUIApplication) {
+    let shown = app.windows["pane-inspector"]
+    let scroller = shown.scrollViews.firstMatch
+
+    XCTAssertTrue(scroller.appears(timeout: 5))
+
+    for _ in 0..<4 { sendWheel(deltaY: -2000, at: scroller, in: shown) }
+  }
+
+  /// Catches a terminal tab whose process, directory, and failed exit code the panel does not show,
+  /// or shows once and never follows. The process ID shows, `cd` moves the directory the shell
+  /// reported, and a failed command shows its code within the poll. A review capture keeps the
+  /// look.
+  func testATerminalTabShowsItsProcessItsDirectoryAndItsFailedExitCode() {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { Int(self.appletValue("terminal-pid", in: app)) != nil },
+      "the panel shows no process ID: [\(appletValue("terminal-pid", in: app))]")
+
+    app.typeText("cd /tmp\n")
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { self.appletValue("terminal-osc7", in: app).hasSuffix("/tmp") },
+      "the shell's directory never reached the panel: [\(appletValue("terminal-osc7", in: app))]")
+
+    app.typeText("false\n")
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { self.appletValue("terminal-exit-code", in: app) == "1" },
+      "the failed exit code never showed: [\(appletValue("terminal-exit-code", in: app))]")
+
+    XCTAssertEqual(appletValue("terminal-mode", tab: false, in: app), "shell")
+
+    scrollPanelToEnd(in: app)
+    keepForReview(
+      app.windows["pane-inspector"], check: "pane-inspector", name: "terminal-applet-section")
+  }
+
+  /// Catches a collapsed tab whose values wait for the next poll. A second terminal tab is opened,
+  /// which leaves the first one collapsed. Expanding the first shows its process cell.
+  func testExpandingACollapsedTerminalTabShowsItsProcess() {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+
+    openTab(1, in: app)
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    let cells = app.descendants(matching: .any).matching(
+      NSPredicate(
+        format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "inspector-value-tab-",
+        "-applet-terminal-pid"))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { cells.count == 1 }, "only the selected tab shows its process")
+
+    let header = section(withPrefix: "Tab 1", in: app)
+
+    XCTAssertEqual(header.value as? String, "collapsed")
+    header.click()
+
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { cells.count == 2 }, "the expanded tab shows no process cell")
+  }
+
+  /// Catches a browser tab whose address and load state the panel does not show. A page loads from
+  /// the fixture server, and the current address names it. A review capture keeps the look.
+  func testABrowserTabShowsItsAddressAndLoadState() throws {
+    let server = BrowserFixtureServer(scratch: scratch)
+
+    addTeardownBlock { server.stop() }
+    try server.write(page: "inspect.html", "<!doctype html><title>Inspect</title><p>inspect</p>")
+
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    let port = try server.start(in: self, app: app)
+
+    app.typeKey("d", modifierFlags: .command)
+    XCTAssertTrue(launcher(in: window).appears(timeout: 5))
+    app.typeKey("5", modifierFlags: .command)
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(waitUntilGone(launcher(in: window)))
+
+    app.typeKey("l", modifierFlags: .command)
+    app.typeText("http://127.0.0.1:\(port)/inspect.html\n")
+    XCTAssertTrue(server.waitForRequest("GET /inspect.html"))
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) {
+        self.appletValue("browser-url", in: app).hasSuffix("/inspect.html")
+      }, "the address never showed: [\(appletValue("browser-url", in: app))]")
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.appletValue("browser-load-state", in: app) == "loading" })
+
+    scrollPanelToEnd(in: app)
+    keepForReview(
+      app.windows["pane-inspector"], check: "pane-inspector", name: "browser-applet-section")
+  }
+
+  /// Catches an applet value with no working Copy control. Copy puts the terminal's mode on the
+  /// test's own pasteboard.
+  func testCopyingAnAppletValueWritesItToThePasteboard() {
+    let board = makePasteboard()
+    let app = launchInspecting(pasteboard: board)
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    anyElement("inspector-copy-applet-terminal-mode", in: app).click()
+
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { board.string(forType: .string) == "shell" },
+      "Copy did not write the applet value to the test's pasteboard")
+  }
+
+  /// Catches a launcher whose typed filter the panel never shows. The filter is not saved, so the
+  /// panel is the only place it shows.
+  func testTheLauncherFilterShowsInThePanel() {
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    app.typeKey("d", modifierFlags: .command)
+    XCTAssertTrue(launcher(in: window).appears(timeout: 5))
+    app.typeText("ima")
+
+    XCTAssertTrue(
+      pollUntil(timeout: 15) { self.appletValue("launcher-filter", tab: false, in: app) == "ima" },
+      "the filter never showed: [\(appletValue("launcher-filter", tab: false, in: app))]")
+  }
 }

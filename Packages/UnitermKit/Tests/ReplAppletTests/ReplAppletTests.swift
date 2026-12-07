@@ -805,6 +805,50 @@ final class ReplAppletTests: XCTestCase {
     XCTAssertTrue(reaped)
   }
 
+  // MARK: Inspection
+
+  /// Catches a pane that publishes nothing the panel shows nowhere else: the helper's phase, its
+  /// process, and what it was started with. The values change with the helper, and the history is
+  /// published as its size. A tab ID answers nothing, and two reads of an unchanged pane are equal.
+  func testTheReplPublishesItsPhaseHelperProcessAndCapabilities() async throws {
+    let recorder = RecordingHost()
+    let applet = makeApplet(host: recorder)
+    let first = try XCTUnwrap(engine.sessions.first)
+
+    defer { withExtendedLifetime(recorder) {} }
+
+    func fields() -> [String: AppletInspectionField.Value] {
+      var found: [String: AppletInspectionField.Value] = [:]
+
+      for section in applet.inspectionSections() {
+        for field in section.fields { found[field.id] = field.value }
+      }
+
+      return found
+    }
+
+    XCTAssertEqual(fields()["phase"], .text("running"))
+    XCTAssertEqual(fields()["pid"], AppletInspectionField.Value.none)
+    XCTAssertEqual(fields()["capabilities"], .json(.array([])))
+    XCTAssertEqual(fields()["evaluating"], .flag(false))
+    XCTAssertEqual(applet.inspectionSections(), applet.inspectionSections())
+
+    first.onEvent?(
+      .processStarted(
+        TerminalProcessIdentity(pid: 4321, started: 8_000_002, sessionGeneration: 1)))
+
+    XCTAssertEqual(fields()["pid"], .text("4321"))
+    XCTAssertEqual(fields()["started"], .text("8000002"))
+
+    applet.restart(withCapabilities: ["net", "fs-read"])
+
+    XCTAssertEqual(
+      fields()["capabilities"], .json(.array([.string("fs-read"), .string("net")])))
+
+    XCTAssertEqual(applet.inspectionSections(of: applet.publishedTabs.selected), [])
+    XCTAssertEqual(applet.inspectionSections(of: AppletTabID(epoch: 0, serial: 0)), [])
+  }
+
   // MARK: Capabilities
 
   /// Catches a capability restart that widens the running helper, keeps its channel, or leaks the

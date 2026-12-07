@@ -562,3 +562,44 @@ public final class QuestionsApplet: Applet {
     if tabsChanged { host?.appletTabsDidChange(self) }
   }
 }
+
+extension QuestionsApplet {
+  /// How full the pane is. Each requester's key, in the bar's order, is one list, bounded by the
+  /// cap. The forms themselves, and the answers typed so far, are never published.
+  public func inspectionSections() -> [AppletInspectionSection] {
+    [
+      AppletInspectionSection(
+        id: "questions", heading: "Questions",
+        fields: [
+          .number("open-forms", "Open forms", book.openCount),
+          .number("entries", "Tabs held", book.entries.count),
+          .number("cap", "Tab cap", book.cap),
+          .list("requester-keys", "Requester keys", book.entries.map(\.requesterKey)),
+        ])
+    ]
+  }
+
+  /// A tab the book does not hold answers nothing. That covers the pane's empty tab, and a tab
+  /// that closed.
+  public func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] {
+    guard let entry = book.entry(tab), let held = tabs[tab] else { return [] }
+
+    let phase: String
+
+    switch entry.phase {
+    case .open: phase = "open"
+    case .resolved: phase = "resolved"
+    }
+
+    return [
+      AppletInspectionSection(
+        id: "questions", heading: "Questions",
+        fields: [
+          .text("requester-key", "Requester key", entry.requesterKey),
+          .text("requester-name", "Requester name", held.requester.name),
+          .text("asking-pane", "Pane that asked", held.requester.paneLine),
+          .text("entry-phase", "Form", phase),
+        ])
+    ]
+  }
+}

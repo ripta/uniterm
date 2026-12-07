@@ -434,6 +434,19 @@ public protocol Applet: AnyObject {
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID
   )
     -> Bool
+
+  /// What the applet publishes about itself for the Pane Inspector, at pane level. Nothing by
+  /// default.
+  ///
+  /// The read is synchronous and does not throw. It reads only what the applet already holds in
+  /// memory. It does no file-system, process, network, or web view work, and it changes no state, so
+  /// it sends no event and starts nothing. See `AppletInspectionSection` for what to publish.
+  func inspectionSections() -> [AppletInspectionSection]
+
+  /// What the applet publishes about one of its tabs. The host asks only for IDs it read from
+  /// `publishedTabs` in the same turn. An ID the applet does not hold answers nothing, and never
+  /// traps. The same rules as `inspectionSections()` hold.
+  func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection]
 }
 
 extension Applet {
@@ -452,6 +465,10 @@ extension Applet {
   public func performMarkerAction(
     _ action: AppletMarkerAction, kind: AppletMarkerKind, on tab: AppletTabID
   ) -> Bool { false }
+
+  public func inspectionSections() -> [AppletInspectionSection] { [] }
+
+  public func inspectionSections(of tab: AppletTabID) -> [AppletInspectionSection] { [] }
 
   public func closeCurrentTab() async -> TabCloseResult { .nothingToClose }
 
