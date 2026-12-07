@@ -887,6 +887,12 @@ A red hammer shows in the menu bar until Control-C ends the script.
     `testTheDropDownRendersLikeASystemMenu` the result is whether the drop-down reads like the Battery item's. The
     user reads it beside that capture. From `testAStoppedControllersIconDimsAndItsMenuSaysSo` the result is whether
     the dimmed icon reads clearly on this bar. It also says whether the stopped drop-down reads clearly.
+- On 2026-12-07 user28 ran the hand checks `uterm-076-m3-allow-in-menu-bar-switch` and `uterm-076-m3-notch-hides-icon`
+  and `uterm-076-m3-settings-list-name` on "Record the user's review of the reworked menus, strip, and history labels",
+  in the Debug build on macOS 26.7.3, and they passed. The settings list names the entry uniterm.
+- On 2026-12-07 user28 ran the helper checks `uterm-076-m3-drop-down-other-appearance` and
+  `uterm-076-m3-tint-other-appearance` on macOS 26.7.3, and they passed. The hammer stays red in a menu bar of the other
+  appearance, and its drop-down matches the system's.
 
 ## Decision Log
 

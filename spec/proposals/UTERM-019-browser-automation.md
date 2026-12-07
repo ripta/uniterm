@@ -1476,6 +1476,10 @@ Amended 2026-11-27; see Decision Log.
 - On 2026-12-07 user28 ran the hand check `uterm-019-m6-trusted-click-sound` on "Record user28's hand-check results", in
   the Debug build on macOS 26.7.3, and it failed. The tester saw none of the expected results. The helper script had
   never run against the app. The check stays outstanding.
+- On 2026-12-07 user28 ran the hand check `uterm-019-m6-trusted-click-sound` on "Record the user's review of the
+  reworked menus, strip, and history labels", in the Debug build on macOS 26.7.3, and it passed. The helper now waits
+  with `os/sleep`. The tone played, and the page recorded a trusted click for the tone, the clipboard write, and the
+  pop-up. The paste showed the written text.
 
 ## Decision Log
 

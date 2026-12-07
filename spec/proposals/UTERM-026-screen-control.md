@@ -651,6 +651,14 @@ tests cannot show them.
   the slide
 - The user pops a rendered Markdown viewer out through the menu and sees its page, scroll position, and keyboard focus
   intact
+- On 2026-12-07 user28 ran the hand checks `uterm-026-m5-desk-monitor-primary` and `uterm-026-m5-laptop-and-projector`
+  and `uterm-026-m5-mirrored-displays` and `uterm-026-m5-shared-spaces-fill` on "Record the user's review of the
+  reworked menus, strip, and history labels", in the Debug build on macOS 26.7.3, and they passed.
+- On 2026-12-07 user28 ran the hand checks `uterm-026-m5-zoom-keeps-sound-playing` and
+  `uterm-026-m5-zoom-slide-from-notes` on "Record the user's review of the reworked menus, strip, and history labels",
+  in the Debug build on macOS 26.7.3, and they passed.
+- On 2026-12-07 user28 could not run the hand check `uterm-026-m5-three-displays`, since the tester has no third
+  display.
 
 ## Decision Log
 
