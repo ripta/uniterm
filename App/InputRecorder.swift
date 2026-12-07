@@ -13,9 +13,10 @@
   /// AppKit merges queued moves, drags, and scroll events before they reach this method. A merged
   /// event leaves one record, so XCTest's numbered events show gaps in the records' user data.
   ///
-  /// Each record goes to the unified log at the default level, with its fields marked public. A key
-  /// event carries its key code and flags only when XCTest sent it, so a person's typing never
-  /// reaches the log.
+  /// Each record goes to the unified log at the default level, with its fields marked public. A
+  /// keyDown or keyUp carries its key code and flags only when XCTest sent it, so a person's typing
+  /// never reaches the log. A flagsChanged event carries them whoever sent it, since it holds a
+  /// modifier key and never a character.
   @MainActor
   final class RecordingApplication: NSApplication {
     private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
@@ -76,8 +77,8 @@
         }
       }
 
-      if Self.isKey(event.type), Self.isFromXCTest(event) {
-        fields.append("keycode=\(event.keyCode)")
+      if Self.mayRecordKeyCode(event) {
+        fields.append("key_code=\(event.keyCode)")
         fields.append("flags=0x\(String(event.modifierFlags.rawValue, radix: 16))")
       }
 
@@ -139,6 +140,17 @@
 
       let pid = pid_t(truncatingIfNeeded: cgEvent.getIntegerValueField(.eventSourceUnixProcessID))
       return processName(of: pid) == "testmanagerd"
+    }
+
+    /// A flagsChanged event names a modifier key and its flags, never a character, so it is recorded
+    /// whoever posted it. That tells a real Command-Tab from a modifier resync. A keyDown or keyUp
+    /// can carry typed text, so it is recorded only when XCTest sent it.
+    private static func mayRecordKeyCode(_ event: NSEvent) -> Bool {
+      switch event.type {
+      case .flagsChanged: return true
+      case .keyDown, .keyUp: return isFromXCTest(event)
+      default: return false
+      }
     }
 
     private static func processName(of pid: pid_t) -> String? {
@@ -206,6 +218,18 @@
       center.addObserver(
         self, selector: #selector(tableSelectionChanged),
         name: NSTableView.selectionDidChangeNotification, object: nil)
+      center.addObserver(
+        self, selector: #selector(applicationBecameActive),
+        name: NSApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// The event being handled when uniterm comes forward, or none when something other than an
+    /// event brought it. Only the event's type is logged, so no typed text reaches the log.
+    @objc private func applicationBecameActive(_ notification: Notification) {
+      let at = Date.now.timeIntervalSinceReferenceDate
+      let event = NSApp.currentEvent.map { String($0.type.rawValue) } ?? "none"
+
+      logger.log("app_became_active at=\(at) current_event_type=\(event, privacy: .public)")
     }
 
     /// A table's selection is a keyboard cursor in some panes, such as the message history's rows.

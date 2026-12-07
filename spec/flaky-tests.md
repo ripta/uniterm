@@ -44,8 +44,11 @@ fixed ones.
     start and each activation after.
   - A debug build writes an `input-recording` line for each event uniterm takes off its queue. A record matches
     `testmanagerd`'s line by its `source_userdata`, which is the event's number, and by its `type`. Its `source_pid`
-    is `testmanagerd`'s pid. "Key 17 down" records as `type=keyDown keycode=17`. A modifier's down and up both record
-    as `type=flagsChanged`, as in `keycode=55` for Command. A click's "Mouse up" records as `type=leftMouseUp`.
+    is `testmanagerd`'s pid. "Key 17 down" records as `type=keyDown key_code=17 flags=0x100`. A modifier's down and up
+    both record as `type=flagsChanged`, as in `key_code=55` for Command. A `flagsChanged` record carries `key_code` and
+    `flags` whoever posted it, since it holds a modifier and never a character. A `keyDown` or `keyUp` carries them only
+    when `testmanagerd` posted it. An `app_became_active at=... current_event_type=N` line marks each time uniterm
+    becomes active. `N` is the raw `NSEvent.EventType` of the event being handled, or `none`. A click's "Mouse up" records as `type=leftMouseUp`.
   - The log can quarantine uniterm for high logging volume and drop every later line. The kept log then holds a
     `QUARANTINED DUE TO HIGH LOGGING VOLUME` line for uniterm. An iteration with that line has lost its records, so a
     missing record in it is no evidence. Count such an iteration as neither a stall nor a clean run.
@@ -1758,9 +1761,56 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   give no key code that names Tab, and nothing says what pressed them.
 - Checked: `make test-app-select UI_TESTS='MenuBarUITests PlaceholderPaneReviewUITests'` on the same tree passed all
   11 tests. That is one run, and it proves nothing about the cause.
-- Status: unresolved. The evidence above was enough to name outside input, so no tracing was added. A sighting
-  without `source_pid=0` modifier records would point at uniterm coming forward by itself, which is what this test
-  exists to catch.
+- Seen again: 2026-12-06, once, in a full local `make test-app` run of 190 tests, 189 of which passed. The test ran
+  past XCTest's 1-minute allowance and was restarted. It hung and asserted nothing.
+- Evidence: Finder was activated by the test at 19:59:20.89. uniterm came forward at 19:59:29.371, 8.5 s later and
+  before the test's first click, which was synthesized at 19:59:30.6. Chrome came forward at 19:59:32.10 and uniterm at
+  19:59:34.40. Later activations were Finder 19:59:52.17, Chrome 19:59:53.69, WezTerm 19:59:56.61, Chrome 19:59:58.05,
+  uniterm 19:59:59.71, and WezTerm 20:00:02.31.
+- Evidence: each `click(at:through: finder)` cost about 20 s. It held two "Find the Application 'com.apple.finder'"
+  steps of about 3 s each, then XCTest re-activating Finder and waiting for it to idle. The second click was still in
+  "Wait for com.apple.finder to idle" when the allowance expired.
+- Evidence: the kept log has 76 `flagsChanged` records with `source_pid=0` across the run, against 2,135 from
+  `testmanagerd` (pid 17272). Two fall in this test, at 19:59:29.594 and 19:59:59.906. Each came about 0.2 s after
+  uniterm became active, not before.
+- Observation: in both sightings uniterm came forward on its own before the test's first click.
+- Observation: the pid-0 records follow activation by about 0.2 s. They look like a modifier resync on activation.
+  That weakens the outside Command-Tab suspicion above. The log line carried no key code or flags, so it could not
+  tell which.
+- Tracing added 2026-12-06: `flagsChanged` records now carry `key_code=N flags=0xHEX` whoever posted them. A new
+  `app_became_active` line records each activation with the type of the event being handled. At the next sighting,
+  read the kept log's `input-recording` lines. macOS consumes Command-Tab before any app sees the Tab, and the recorder
+  logs only the runner's own key presses, so no Tab record will appear. A pid-0 Command press, `key_code=55` or `54`
+  with the Command flag set, that comes before another app's activation points at a person's Command-Tab. A pid-0
+  record that follows uniterm's own activation, with flags matching keys already held, is a resync. An
+  `app_became_active` line with `current_event_type=none` before any such record says uniterm came
+  forward with no event behind it. Compare its `at` with the frontmost record's activation times.
+- Seen again: 2026-12-06 20:49, in `make test-app-select UI_TESTS='MenuBarUITests InputRecordingProofTest
+  MapViewerUITests'`, the first run with the tracing. This test hung past its allowance again, and
+  `testTheDropDownRendersLikeASystemMenu` failed at `MenuBarUITests.swift:455` with "the drop-down never opened". The
+  kept log holds 1,465 `mouseMoved` records with `source_pid=0` between 20:48 and 20:51, some over the open drop-down,
+  and pid-0 Left Command presses (`key_code=55 flags=0x100108`) at 20:49:44, 20:50:07, 20:50:36, and 20:51:19, plus a
+  Right Shift. WezTerm and Chrome came forward between them. The user was typing to a session in WezTerm in those
+  minutes.
+- Seen again: 2026-12-06 20:53, in `make test-app-select UI_TESTS='MenuBarUITests InputRecordingProofTest'`. The kept
+  log had no outside key presses and only 21 stray mouse moves. No app came forward after Finder at 20:53:25. The step
+  log showed each Finder resolution taking 3.5 to 10 s. The first click finished at 32 s and the second was still
+  running at 62 s.
+- Cause: each `click(at:through: finder)` made XCUITest resolve `XCUIApplication(bundleIdentifier:
+  "com.apple.finder")` about five times. That is the `frame` read, then "Find the Application 'com.apple.finder'"
+  twice before and twice inside the synthesized click. Each resolution snapshots Finder's whole accessibility tree,
+  desktop included, and took 3.5 to 10 s on this machine. That is about 26 s per click. Two clicks plus setup reach
+  about 55 s against XCTest's 1-minute allowance, so the test hung out its allowance. The cost depends on how heavy
+  Finder's tree is on the machine, not on the product.
+- Cause, aggravating: in the 20:49 sighting a person used the machine. The mouse and the Command presses are hardware
+  input, and they line up with the other apps' activations. That input only made a slow test slower. The quiet 20:53
+  run disproves outside input as the main cause. The 19:59 sighting predates the key-code tracing. Its 20 s per click
+  matches the same resolution cost.
+- Fix: the test clicks through Calculator, whose accessibility tree is tiny, so every resolution is cheap. The claim
+  and every assertion are unchanged. The test launches Calculator only when it is not running, and terminates it at
+  teardown only when the test launched it. Commit subject: "Click through a light app in the menu bar test, not
+  Finder".
+- Status: fixed. Keep the input tracing for the other tests that still show uniterm coming forward on its own.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`, now split by flood
 

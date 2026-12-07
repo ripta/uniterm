@@ -39,6 +39,8 @@ Later row reports:
 
 - `20261206-uterm-040-m1-m3-program-pins-edit-the-map.md`
 - `20261206-uterm-039-m1-controller-tabs-uncapped.md`
+- `20261206-uterm-033-m1-reclaim-restored-group.md`
+- `20261206-uterm-048-m1-shared-pane-snapshot.md`
 
 ### CI waiting evidence
 
@@ -142,6 +144,45 @@ test ran.
   entry. Fixed in "Say the user runs the menu bar's remaining risk checks".
 - The proposal is now `implemented`, the index says so, and the row moved to `history.md`, in "Mark UTERM-076
   implemented and move its row to history".
+
+## Final review
+
+The final review covered the whole run, from the run base to "Click through a light app in the menu bar test, not
+Finder".
+
+- adr-impact: no conflict with an accepted ADR, and no deviation, supersession, or uncovered decision across rows.
+  ADVISORY under ADR-18, which is proposed: UTERM-033 drops a group record it cannot read. The proposal records it.
+- Reviewer: no blocking findings. Index, queue, and history agree with every proposal status, and the freeze check
+  flags only UTERM-017's hunks from another session. Five minor findings, fixed in "Tidy what the run's final review
+  found":
+  1. `addPin` had a dead final branch. It is now one switch.
+  2. adopt-group's Janet docstring left out `:window-id`. Added.
+  3. UTERM-063 still named the retired command-pin snapshot in two lines. Each now carries a "Superseded in part by
+     UTERM-040" marker.
+  4. The scripting guide said a map with no file captures "the program's own pins". It now says the pins the pane
+     holds.
+  5. The scripting guide has no section on the map's commands. It had none before the run either, so no section was
+     added. Left for the user.
+- Full `make test-package`: passed after the fixes.
+- Full `make test-app`: 189 of 190 passed. `MenuBarUITests.testChoosingARowWorksFromAnotherAppAndBringsNothingForward`
+  hung past its one-minute allowance.
+
+### The menu bar flake
+
+The user asked that flakes found here be fixed when the fix is easy.
+
+1. The first diagnosis blamed outside input. The input log saw modifier presses from outside the test runner, but not
+   which key. "Record which modifier a stray key press was, to explain menu bar flakes" added the key code and flags
+   to those lines, and a line each time the app becomes active.
+2. The next run, with the tracing, showed a person's Command presses and mouse moves during its two failures.
+3. A rerun on a quiet machine still hung, with no outside input. Its step log named the real cause. Each click
+   through Finder resolved Finder about five times, and each resolution took 3.5 to 10 s, because XCUITest
+   snapshots Finder's whole accessibility tree, desktop included.
+4. "Click through a light app in the menu bar test, not Finder" clicks through Calculator, anchored on its window. The
+   test now takes about 20 s. `MenuBarUITests` passed 10 of 10 on screen.
+
+The tracing commit's body says the trace showed a person's input as the cause. That was true of one run but not the
+root cause. `spec/flaky-tests.md` records the correction.
 
 ## Status
 

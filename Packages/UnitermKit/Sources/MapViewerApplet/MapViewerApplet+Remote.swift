@@ -110,11 +110,14 @@ extension MapViewerApplet: AppletCommandHandling {
     let patch = try Self.patch(from: arguments, storedID: address == nil ? nil : id, at: "the pin")
     let edit: PinEdit
 
-    if let address {
+    switch (address, id) {
+    case (let address?, _):
       edit = .patch(address, patch)
-    } else if let id {
+
+    case (nil, let id?):
       edit = .place(id: id, patch)
-    } else {
+
+    case (nil, nil):
       throw AppletCommandError(.badArgument, "name the pin with an id, or with at")
     }
 
