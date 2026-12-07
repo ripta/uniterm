@@ -240,6 +240,8 @@ The app never opens a path for a declared script file or its signature.
 - The bug `spec/bugs/20261116-script-snapshot-reads-program-chosen-path.md` is closed. UTERM-021 already carried its
   supersession markers. UTERM-032 gained markers and a supersession entry, since it is implemented and frozen. UTERM-003
   is left as written.
+- On 2026-12-07 user28 ran the hand check `uterm-034-m1-documents-read-by-invoker` on "Record user28's hand-check
+  results", in the Debug build on macOS 26.7.3, and it passed.
 
 ## Decision Log
 

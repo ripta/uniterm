@@ -460,6 +460,9 @@ Superseded in part by UTERM-029; see Decision Log.
   of "Give every command in a hand check a copy button, and drop the duplicate launch box", which predates "Show a
   refused drop in the pane's banner too", so the banner could not show. `launch.sh` had reused its own copy of the app
   after the tester's `make build`. The check stays outstanding.
+- On 2026-12-07 user28 ran the hand check `uterm-007-m1-drop-two-files-banner` on "Record user28's hand-check results",
+  in the Debug build on macOS 26.7.3, and it passed. Every expected item showed. The tester noted that the banner's text
+  is cut off in a narrow pane.
 
 ### M2: Markdown
 

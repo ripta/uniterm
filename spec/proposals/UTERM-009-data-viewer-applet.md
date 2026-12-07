@@ -338,6 +338,9 @@ None.
   tabular digits", "Right-align numeric columns in the data viewer", "Show a long data viewer cell's whole value in a
   popover", and "Name the open file and offer Open beside the data viewer's filter". The palette's identical "Open..."
   rows became UTERM-061, and tabs for several files became UTERM-062.
+- On 2026-12-07 user28 ran the hand check `uterm-009-m1-drop-two-files-banner` on "Record user28's hand-check results",
+  in the Debug build on macOS 26.7.3, and it passed. Every expected item showed. The tester noted that the banner's text
+  is cut off in a narrow pane.
 
 ### M2: JSON
 

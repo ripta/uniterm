@@ -321,6 +321,8 @@ The app never opens a path for a controller package, its descriptor, or its sign
   or extra file is refused, and the partial folder goes.
 - The check on a Mac where uniterm holds a Documents grant and the invoking program does not is the user's to run. It
   was not run here.
+- On 2026-12-07 user28 ran the hand check `uterm-057-m1-package-read-by-invoker` on "Record user28's hand-check
+  results", in the Debug build on macOS 26.7.3, and it passed.
 
 ## Decision Log
 

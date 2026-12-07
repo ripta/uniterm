@@ -431,6 +431,9 @@ Builds only on control code that exists today.
 - The badge's per-controller items show even for a single controller, beside Revoke All Controllers. UI tests for the
   badge items and the palette entries are new. `PaneControlUITests` and `CommandPaletteUITests` have since run, and
   all 16 tests passed.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-042-m1-badge-controller-items-look`, taken on "Add UI tests
+  for the hand-check reviews and the checks a test can read", and asked for changes. The menu is so wide that it feels
+  clunky and is hard to read.
 
 ### M2: The tab menu, marker actions, and closing tabs
 
@@ -493,6 +496,8 @@ milestone, so the run-end marker never ships without a way to rebuild its tab.
 - Left to the user: hearing each menu item spoken by VoiceOver, and opening the menu with VO-Shift-M on a background
   tab. The tab, the pane-level markers, and the menu items carry labels and the show-menu action, but only a person can
   hear them.
+- On 2026-12-07 user28 ran the hand check `uterm-042-m2-tab-menu-voiceover` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed.
 
 ### M3: Controllers in the menu
 
@@ -541,6 +546,11 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - The new UI test is `MarkerUITests/testGoToRunsFromTheControllersTabToItsBrowserTabsAndBack`. It is new and unrun. The
   controller's terminal is a one-tab pane, so the test opens its menu from the pane-level chip, not from a tab item.
   The terminal tab-item path and a two-window go-to are proven by package tests only.
+- On 2026-12-07 user28 ran the hand check `uterm-042-m3-controller-menu-voiceover` on "Record user28's hand-check
+  results", in the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-042-m3-controller-menu-look`, taken on "File the accessibility
+  stall under a page's dialog" with 7 uncommitted files, and they look right. The tester noted that the menu is very
+  wide.
 
 ## Decision Log
 

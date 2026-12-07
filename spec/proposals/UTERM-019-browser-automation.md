@@ -1253,6 +1253,8 @@ Amended 2026-11-29; see Decision Log.
   numbers from one counter, so every driver run has an app-unique owner and grant. The number is internal and on no
   wire.
 - See the Decision Log entry of 2026-11-29 from M3 for the amendments.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-019-m3-dialog-controller-note`, taken on "File the
+  accessibility stall under a page's dialog" with 7 uncommitted files, and they look right.
 
 ### M4: Capture and page settings
 
@@ -1468,6 +1470,12 @@ Amended 2026-11-27; see Decision Log.
   user's would be, which may still ask. The pane capture sheet says that held with browser navigation a capture or a PDF
   shows any site the user is signed in to.
 - See the Decision Log entry of 2026-11-29 from M6 for the amendments and the best guesses.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-019-m6-browser-powers-review`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and they look right. The tester noted that the review is very
+  long, and asked whether what it asks for could be easier to take in.
+- On 2026-12-07 user28 ran the hand check `uterm-019-m6-trusted-click-sound` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it failed. The tester saw none of the expected results. The helper script had
+  never run against the app. The check stays outstanding.
 
 ## Decision Log
 

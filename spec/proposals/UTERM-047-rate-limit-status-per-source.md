@@ -525,6 +525,10 @@ Left open:
 The history UI test's label pattern changed to the new label. Its captures `light-history` and the dark twin are the
 ones to look at.
 
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-047-m1-script-labels-in-history`, taken on "Add UI tests for
+  the hand-check reviews and the checks a test can read", and they look right. The tester asked whether the long uniterm
+  session ID in a script's label is on purpose, since it is hard to read.
+
 ### M2: Fair backlog, the budget, and the limit notice
 
 **Status:** DONE
@@ -645,6 +649,8 @@ Left to the user, or open:
   notice is posted once.
 - A script source that the center forgets at its limit of 256 ends in the queue too. Its held lines leave the queue and
   its limited stretch is recorded, since a later end of its session finds no source to end.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-047-m2-limit-notice-look`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and they look right.
 
 ## Decision Log
 

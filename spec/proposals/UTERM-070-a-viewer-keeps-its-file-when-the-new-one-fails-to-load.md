@@ -363,6 +363,9 @@ failure. The map's Clear File Pins supersedes an aside load, which is a guess. S
 The map's check and its load shared one reader, so no file fails only at the load. The test the text first asked for
 cannot pass on the new code. See the Decision Log. UI tests for the coordinator: FileOpenUITests and MapViewerUITests.
 
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-070-m1-map-opening-segment`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and they look right.
+
 ### M2: The image viewer loads aside
 
 **Status:** DONE

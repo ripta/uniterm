@@ -412,6 +412,15 @@ M2 places them beside UTERM-042's revoke items once those land.
   user's Next. A driver's first layout needs its pane's number, which the exec hello does not carry. See
   `bugs/20261127-exec-driver-cannot-name-its-pane-for-a-first-layout.md`.
 - The run viewed a capture of the suspended driver strip, the suspended REPL strip, and the window slot.
+- On 2026-12-07 user28 ran the hand check `uterm-043-m1-suspended-slot-menu` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-043-m1-suspended-repl-look`, taken on "File the accessibility
+  stall under a page's dialog" with 7 uncommitted files, and they look right.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-043-m1-suspended-narrow-pane`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and they look right.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-043-m1-suspended-driver-look`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and asked for changes. The suspended driver's strip cuts off its
+  sentence in a narrow pane, where the REPL's strip shows it whole.
 
 ### M2: Suspension beside newer control features
 

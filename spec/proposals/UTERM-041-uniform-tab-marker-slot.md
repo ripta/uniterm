@@ -580,6 +580,12 @@ None.
   the unfixed code, each at the reselect and at the palette's `selectTab(id:)`. A bar test and a browser test cover the
   same contract. The overflow UI test scrolls the selected last tab away and reselects it with its Cmd-number.
 - The decisions and text this work changed are amended in place. See the Decision Log entries of 2026-11-27.
+- On 2026-12-07 user28 ran the hand check `uterm-041-m1-markers-voiceover` on "Record user28's hand-check results", in
+  the Debug build on macOS 26.7.3, and it passed.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-041-m1-drawn-slash-look`, taken on "Add UI tests for the
+  hand-check reviews and the checks a test can read", and they look right.
+- On 2026-12-07 user28 could not run the hand check `uterm-041-m1-symbols-on-macos-26-0`, since the Mac runs macOS
+  26.7.3 and the check needs 26.0. The package test it names passed there. The check stays outstanding.
 
 ### M2: The controlling chip
 
@@ -650,6 +656,8 @@ None.
   the script in the foreground of the pane's shell, and the test passes. Its capture shows the chip on the second
   tab only.
 - The citations this milestone checked are corrected in place. See the Decision Log entry of 2026-11-27.
+- On 2026-12-07 user28 ran the hand check `uterm-041-m2-chip-names-voiceover` on "Record user28's hand-check results",
+  in the Debug build on macOS 26.7.3, and it passed.
 
 ## Decision Log
 

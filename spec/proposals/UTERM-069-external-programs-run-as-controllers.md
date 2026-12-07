@@ -630,6 +630,8 @@ None.
   `ControllerRunUITests`, `PaneControlUITests`, and `QuestionsWireUITests`. They passed, except that one fixture of
   `PendingRequestsUITests` listed windows before it had opened a pane, which an external program may not do. The
   fixture now opens its own pane first and then lists.
+- On 2026-12-07 user28 reviewed the screenshots of `uterm-069-m2-external-sheet-and-badge`, taken on "Add UI tests for
+  the hand-check reviews and the checks a test can read", and they look right.
 
 ## Decision Log
 
