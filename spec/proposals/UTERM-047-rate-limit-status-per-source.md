@@ -528,6 +528,9 @@ ones to look at.
 - On 2026-12-07 user28 reviewed the screenshots of `uterm-047-m1-script-labels-in-history`, taken on "Add UI tests for
   the hand-check reviews and the checks a test can read", and they look right. The tester asked whether the long uniterm
   session ID in a script's label is on purpose, since it is hard to read.
+- On 2026-12-07 the user reviewed the new screenshots of `uterm-047-m1-script-labels-in-history`, taken on "Record the
+  two-line controller menu items in UTERM-042". The UI tests now give their scripts plain names, so no test ID shows in
+  the labels, and they look right.
 
 ### M2: Fair backlog, the budget, and the limit notice
 

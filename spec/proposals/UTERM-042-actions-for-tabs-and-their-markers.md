@@ -437,6 +437,9 @@ Builds only on control code that exists today.
 - On 2026-12-07 user28 reviewed the screenshots of `uterm-042-m1-badge-controller-items-look`, taken on "Add UI tests
   for the hand-check reviews and the checks a test can read", and asked for changes. The menu is so wide that it feels
   clunky and is hard to read.
+- On 2026-12-07 the user reviewed the new screenshots of `uterm-042-m1-badge-controller-items-look`, taken on "Record
+  the two-line controller menu items in UTERM-042", with each controller's name alone on its item and the rest on a
+  second line, and they look right.
 
 ### M2: The tab menu, marker actions, and closing tabs
 
@@ -554,6 +557,8 @@ Builds on M2 and on UTERM-041 M2, for the chip.
 - On 2026-12-07 user28 reviewed the screenshots of `uterm-042-m3-controller-menu-look`, taken on "File the accessibility
   stall under a page's dialog" with 7 uncommitted files, and they look right. The tester noted that the menu is very
   wide.
+- On 2026-12-07 the user reviewed the new screenshots of `uterm-042-m3-controller-menu-look`, taken on "Record the
+  two-line controller menu items in UTERM-042", with the two-line items, and they look right.
 
 ## Decision Log
 

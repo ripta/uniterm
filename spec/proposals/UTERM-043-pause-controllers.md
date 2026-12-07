@@ -421,6 +421,9 @@ M2 places them beside UTERM-042's revoke items once those land.
 - On 2026-12-07 user28 reviewed the screenshots of `uterm-043-m1-suspended-driver-look`, taken on "Add UI tests for the
   hand-check reviews and the checks a test can read", and asked for changes. The suspended driver's strip cuts off its
   sentence in a narrow pane, where the REPL's strip shows it whole.
+- On 2026-12-07 the user reviewed the new screenshots of `uterm-043-m1-suspended-driver-look`, taken on "Record the
+  two-line controller menu items in UTERM-042", where the strip wraps its whole sentence in a narrow pane, and they look
+  right.
 
 ### M2: Suspension beside newer control features
 
