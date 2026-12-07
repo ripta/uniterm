@@ -336,6 +336,18 @@ class UnitermUITestCase: XCTestCase {
     return nil
   }
 
+  /// Ends the content process of the one web view on show in the window, through the app's debug
+  /// hook, and returns the hook's answer. The app must launch with `UNITERM_TEST_BROWSER_DIR` set to
+  /// `scratch + "-browser-hook"`. The runner cannot signal the app's processes.
+  func killShownPage() -> String? {
+    let directory = scratch + "-browser-hook"
+
+    try? FileManager.default.removeItem(atPath: directory + "/kill-web-content.done")
+    FileManager.default.createFile(atPath: directory + "/kill-web-content", contents: Data())
+
+    return waitForFile(directory + "/kill-web-content.done", timeout: 10)
+  }
+
   /// Answers the oldest review in the Pending Requests panel as a user does: opens the panel from the
   /// Window menu, selects its first row, and presses the button named `identifier`. The panel
   /// closes after, so the terminal takes the keys again. A test that runs a declared script file

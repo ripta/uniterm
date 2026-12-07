@@ -505,17 +505,6 @@ final class BrowserPageUITests: UnitermUITestCase {
 
   // MARK: Web content failure
 
-  /// Ends the content process of the page on show through the app's debug hook, and returns the
-  /// hook's answer. The runner cannot signal the app's processes.
-  private func killShownPage() -> String? {
-    let directory = scratch + "-browser-hook"
-
-    try? FileManager.default.removeItem(atPath: directory + "/kill-web-content.done")
-    FileManager.default.createFile(atPath: directory + "/kill-web-content", contents: Data())
-
-    return waitForFile(directory + "/kill-web-content.done", timeout: 10)
-  }
-
   /// Asks the app's debug hook for the state of every web view in the window, and attaches it with
   /// a screenshot. A failed test calls it before it fails, so the report shows what the browser held.
   private func attachWebViewState(_ window: XCUIElement, name: String) {
