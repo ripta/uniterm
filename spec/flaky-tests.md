@@ -62,6 +62,22 @@ fixed ones.
 
 ## Potential
 
+### `ScriptReplTests.testEndingAReplHelperSignalsItByItsToken`, exit 74 after a signal that succeeded
+
+- Seen: 2026-12-07, once, in CI `package` attempt 1 of #212, run 47779690985. It was the one failure among 5,709
+  package tests. #212 changes `ScriptHost` for group adoption, but not the REPL channel or the reaper.
+- Evidence: `ScriptReplTests.swift:788` read exit status 74 where `SIGKILL`, 9, was expected. The test took 0.074 s.
+  The guarded kill reported `.byToken`, so the signal call succeeded. 74 is the helper's `connectionLost` code.
+- Checked: the test passed 20 of 20 runs alone on #212's head, run one after another on an idle machine.
+- Suspected cause: the helper exited on a lost connection before the kill. A signal to a process that has exited but
+  not been reaped still succeeds, which fits `.byToken` with exit 74. `terminate` sends the kill before it closes
+  the connection, so the close alone should not let the helper exit first. What could drop the connection earlier is
+  unknown. Not confirmed.
+- Tracing: the status failure now prints the channel's events from before the kill and after it. At the next sighting,
+  an `.ended` among the events before the kill means the connection was lost first. No `.ended` there means the
+  helper exited between the close and the kill.
+- Status: unresolved.
+
 ### `PlaceholderPaneReviewUITests.testPlaceholdersBesideAShellForReview`, keys reached the shell
 
 - Seen: 2026-12-07, once, in CI `app (1)` attempt 1 of #209, run 47766686015. #209 changes only the browser applet's
