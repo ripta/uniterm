@@ -85,6 +85,20 @@ fixed ones.
   text. When it does not, read the shard's kept log for the key records, as above.
 - Status: unresolved.
 
+### `ImageViewerAppletTests.HelperSandboxTests.testEverySampleableReportedTypeDecodesOrNamesItsFormat`, HEIF encode hung
+
+- Seen: 2026-12-07, once, in CI `package` attempt 1 of #209, run 47766686015, under `make test-helper-sandbox`. #209
+  changes only the browser applet's controller commands, which this test never reaches.
+- Evidence: the test ran past the 120 s limit, and `run-swift-tests.sh` sampled it. The main thread sat for the whole
+  sample in `CGImageDestinationFinalize` at `HelperSandboxTests.swift:120`. ImageIO's HEIF writer called CMPhoto, which
+  released a VideoToolbox session. That release ended in `VTParavirtualizationGuestSendMessageWithIOSurfacesToHostAsync`,
+  blocked in `mach_msg2_trap` on an IOKit call to the VM host. The job log also printed `IOServiceMatchingfailed for:
+  AppleM2ScalerParavirtDriver` as the test started. The helper's reader thread was idle in `FramedSocket.readOnce`.
+- Cause: the test encodes its own sample of every reported type with the system encoders at run time. On the CI
+  runner, which is a VM, the HEIF encoder goes through VideoToolbox's paravirtualized path to the host, and that call
+  never returned. The hang is in making the fixture, before uniterm's helper sees anything.
+- Status: cause known. The fix needs a choice of how the test gets samples for encoders the VM hands to its host.
+
 ### `NetworkControlTests.testARegexRuleAndARemovedRule`
 
 - Seen: 2026-12-05, once, in CI `package` of #188, run 47536122223. #188 changes no inspector code.
