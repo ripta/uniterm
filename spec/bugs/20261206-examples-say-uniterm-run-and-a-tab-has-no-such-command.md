@@ -1,8 +1,9 @@
 # The examples say to run `uniterm run` from a tab, and a tab's `PATH` does not hold the command
 
 **Status:** open
-**Estimate:** small; no open design decisions. The fix is a docs and example-header change that names the existing
-install step.
+**Estimate:** small to medium; one non-trivial decision: how a user who installs the command into the default
+`~/.local/bin` learns it is not on `PATH` (see "Sweep critique"). Triage judged it a docs gap with no decision, and the
+2026-12-07 sweep's critic disputed it.
 **Observed:** 2026-12-06, traced in code while writing hand checks for the menu bar example
 
 ## Observed
@@ -52,3 +53,31 @@ Regression test: a package test beside `ProgramBudgetDocsTests` that reads the t
 ## Repro
 
 Not run. Open a tab in a fresh uniterm and run `command -v uniterm`.
+
+## Sweep critique
+
+A design critic checked the triage estimate on 2026-12-07 and disputed it.
+
+- The planned docs still end in "command not found" on a stock macOS `PATH`. The installer's save panel opens in
+  `~/.local/bin`, which the app creates (`ScriptCommandInstaller.swift` near lines 106 and 122). That folder is on the
+  installer's "usual PATH folders" list, so the `PATH` note never prints (`ScriptCommandInstaller.swift` near 111 and
+  60). `ScriptCommandInstallerTests` pins the silence. `/etc/paths` does not hold `~/.local/bin`, and a pane inherits
+  the app's `PATH`.
+- The options: the docs tell the user to add `~/.local/bin` to `PATH`. Or the note prints when the app made the
+  folder, or `~/.local/bin` leaves the list, which amends UTERM-003's list near line 523. Or the default folder moves
+  to one on a stock `PATH`, though `/usr/local/bin` needs admin rights. Or the filer's first option: put a folder that
+  holds the command on a pane's `PATH`.
+- The filer's original options were "put the helper's folder on a pane's `PATH`" and "keep `PATH`, and have the docs
+  give the full path or an install step". Triage replaced them above.
+- One of triage's reasons against the `PATH` option is wrong. `ScriptCommandLocation.refusal` judges the realpath, so
+  `Contents/Helpers/uniterm` run directly passes the skew check. The `launchEnvironment` comment is about libghostty
+  adding `Contents/MacOS`, not a decision about `Contents/Helpers`. A reason that holds: `Contents/Helpers` also holds
+  `ImageDecoder` and `DocumentDecoder`, which every shell would then see.
+- Not traced to the end: no source sets `UNITERM_SOCKET` for a pane. A tab in a second uniterm reaches the first one
+  through the well-known address. UTERM-003's entries on this near line 815 are work-queue best guesses, not user
+  decisions. The REPL avoids the environment for the same reason (near line 888). Under CLAUDE.md "Applet
+  Attributes", this hidden flow is a decision for the user.
+- The docs placement should cover `uniterm open` and `uniterm ask` too. They are used from a terminal at
+  `docs/scripting.md` near lines 563-618, before the first runnable `uniterm run`.
+- A literal string test ties to nothing. Read the menu title from `StandardCommands.swift`, as `ProgramBudgetDocsTests`
+  ties its docs to code constants.
