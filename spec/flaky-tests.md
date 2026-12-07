@@ -2117,6 +2117,29 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   `testATabThatClosesWhileThePaletteShowsDisappearsFromTheList` covers a sibling test of the same feature.
 - Status: unresolved.
 
+### `MarkerUITests.testAnOverflowedTabBarScrollsByTrackpadAndShiftAndKeepsTheSelectedTabInView`, the Shift-wheel step
+
+- Seen: 2026-11-27 at 21:08, once, in a local scoped run of `MarkerUITests` and `TabsUITests` during the UTERM-041
+  M1-M2 row review. It was not a CI run. The report does not say whether the test ran first, and it names no kept log.
+- Evidence: the assertion at `MarkerUITests.swift:384`, "a wheel with Shift held moved nothing". The step is unchanged
+  since "Give every tab a marker slot and mark what a live grant can act on", the commit that added it. The activity
+  log showed a 4.4 s pointer settle before the wheel. The test
+  sends the wheel inside `XCUIElement.perform(withKeyModifiers: .shift)`, so Shift was held through that settle.
+- Checked: the same test passed in the 20:17 and 21:02 scoped runs, in the full suite of 223 tests, and at 21:20 with
+  `UNITERM_WHEEL_TRACE=1`. See `spec/reports/20261127-uterm-041-m1-m2-uniform-tab-marker-slot.md` near line 245.
+- Suspected cause: not traced. The tab bar scrolls by a Shift wheel only when the event carries Shift, has no sideways
+  part, and has an up-and-down part. See `AppletTabScrollView.scrollWheel` in `AppletTabBar.swift` near line 496. A
+  wheel that lost Shift, or that the system turned sideways, takes another path.
+- What would name it: the wheel's modifier flags and deltas as the tab bar received them, and whether it reached the
+  tab bar's scroll view.
+  - The kept log, `.build/DerivedData-test/ui-test-kept-log.txt.gz`, already shows the `flagsChanged` records for
+    Shift, `key_code=56`, around the wheel. A `scrollWheel` record names its hit view, so it shows whether the wheel
+    reached the tab bar. AppKit merges scrolls, so a missing `scrollWheel` record proves nothing.
+  - Since "Record a wheel's modifiers and deltas in the input log", each `scrollWheel` record carries `flags=`,
+    `delta=(x,y)`, and `precise=`. A Shift wheel that reached the bar reads `flags=0x20000` with only a y delta.
+    The next sighting shows whether Shift was lost or the wheel went sideways.
+- Status: unresolved.
+
 ## Fixed
 
 ### `PatternTests.testACatastrophicPatternStopsAtItsLimitAndStopsUsingCPU`
