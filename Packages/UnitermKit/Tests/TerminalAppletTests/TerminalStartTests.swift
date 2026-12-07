@@ -177,6 +177,53 @@ final class TerminalStartTests: XCTestCase {
     XCTAssertEqual(engine.sessions.count, 1, "the late reply started a second session")
   }
 
+  /// Catches a launch that passes libghostty no home, or one that passes the process's own. A
+  /// directory that checked out, and a reported directory that was gone, both hand over the
+  /// resolver's home as the fallback. The injected home differs from `HOME`, so a launch that read
+  /// the environment would fail.
+  func testEveryStartPassesTheResolversHomeAsItsFallback() async throws {
+    let engine = FakeEngine()
+
+    let applet = try TerminalApplet(
+      engine: engine,
+      restoring: description([
+        .init(workingDirectory: "/synthetic/live"),
+        .init(workingDirectory: "/synthetic/gone", startDirectory: "/synthetic/live"),
+      ]), directories: .testing(home: "/synthetic/home", exists: { $0 == "/synthetic/live" }))
+    retained.append(applet)
+
+    applet.start(origin: .user)
+    await applet.settleStarts()
+
+    XCTAssertEqual(engine.sessions.count, 2)
+
+    for session in engine.sessions {
+      XCTAssertEqual(session.launch.workingDirectory.path, "/synthetic/live")
+      XCTAssertEqual(session.launch.fallbackDirectory.path, "/synthetic/home")
+      XCTAssertNotEqual(session.launch.fallbackDirectory.path, NSHomeDirectory())
+    }
+  }
+
+  /// Catches a Start in Home Folder press whose launch carries no fallback. Home is the directory
+  /// and the fallback both, so a failed chdir has nowhere else to go but `/`.
+  func testStartInHomePassesHomeAsTheFallbackToo() async throws {
+    let gate = DirectoryGate(parking: { $0 == "/synthetic/dead" })
+    let (applet, engine, _) = try restored([.init(workingDirectory: "/synthetic/dead")], gate: gate)
+
+    applet.start(origin: .user)
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked)
+
+    applet.pressStartInHome()
+
+    XCTAssertEqual(engine.sessions[0].launch.workingDirectory.path, "/synthetic/home")
+    XCTAssertEqual(engine.sessions[0].launch.fallbackDirectory.path, "/synthetic/home")
+
+    gate.openAll()
+    await applet.settleStarts()
+  }
+
   // MARK: What a waiting tab holds
 
   /// Catches a waiting tab that saves or reports a directory it never started in. While it waits it

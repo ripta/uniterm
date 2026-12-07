@@ -402,27 +402,31 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   ) -> TabStart {
     switch start {
     case .resolved(let directory):
-      return .ready(launch(in: directory, words: words, environment: [:]))
+      return .ready(launch(in: directory, fallback: home, words: words, environment: [:]))
 
     case .held(let path):
       return .waiting(DirectoryHint(reported: path))
 
     case nil:
-      return .ready(launch(in: home, words: words, environment: [:]))
+      return .ready(launch(in: home, fallback: home, words: words, environment: [:]))
     }
   }
 
   private static func launch(
-    in directory: ResolvedDirectory, words: [String], environment: [String: String]
+    in directory: ResolvedDirectory, fallback: ResolvedDirectory, words: [String],
+    environment: [String: String]
   ) -> TerminalLaunch {
     words.isEmpty
-      ? .loginShell(workingDirectory: directory, environment: environment)
-      : .program(words, workingDirectory: directory, environment: environment)
+      ? .loginShell(
+        workingDirectory: directory, fallbackDirectory: fallback, environment: environment)
+      : .program(
+        words, workingDirectory: directory, fallbackDirectory: fallback, environment: environment)
   }
 
   /// What a tab starts once its directory is resolved: a login shell, or the program.
   private func launch(in directory: ResolvedDirectory) -> TerminalLaunch {
-    Self.launch(in: directory, words: programWords, environment: shellEnvironment)
+    Self.launch(
+      in: directory, fallback: directories.home, words: programWords, environment: shellEnvironment)
   }
 
   private static func initialTitle(for words: [String]) -> String {

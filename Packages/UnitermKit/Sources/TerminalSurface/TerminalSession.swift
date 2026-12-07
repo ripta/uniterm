@@ -10,6 +10,15 @@ import Theme
 /// cannot reach a session start, so libghostty never opens a directory nobody checked.
 public struct TerminalLaunch: Sendable, Equatable {
   public var workingDirectory: ResolvedDirectory
+
+  /// The folder the shell starts in when it cannot enter `workingDirectory`. It is the resolver's
+  /// home. It travels in a surface field of its own, never in `environment`, and it never changes
+  /// the child's `HOME`.
+  ///
+  /// libghostty checks the working directory again on its IO thread and in the child, and a mount
+  /// can die after uniterm's check. Either place starts the shell here. When the child cannot
+  /// enter this folder either, it starts in `/` and its `PWD` is `/`.
+  public var fallbackDirectory: ResolvedDirectory
   public var environment: [String: String]
 
   /// The program and its arguments, or nil for the user's login shell. libghostty starts a program
@@ -27,11 +36,12 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// Starts the user's default login shell, from `$SHELL` or the passwd entry. The launch reports
   /// uniterm as the terminal program. A variable in `environment` replaces that.
   public static func loginShell(
-    workingDirectory: ResolvedDirectory, environment: [String: String] = [:], replay: String? = nil,
+    workingDirectory: ResolvedDirectory, fallbackDirectory: ResolvedDirectory,
+    environment: [String: String] = [:], replay: String? = nil,
     version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     TerminalLaunch(
-      workingDirectory: workingDirectory,
+      workingDirectory: workingDirectory, fallbackDirectory: fallbackDirectory,
       environment: TerminalIdentity.environment(version: version).merging(environment) { $1 },
       program: nil, replay: replay)
   }
@@ -43,8 +53,8 @@ public struct TerminalLaunch: Sendable, Equatable {
   /// `xterm-ghostty` terminfo entry would otherwise break the remote session. Other routes to a
   /// remote host, such as `mosh` or a wrapper script, are not covered.
   public static func program(
-    _ words: [String], workingDirectory: ResolvedDirectory, environment: [String: String] = [:],
-    version: String = TerminalIdentity.bundleVersion
+    _ words: [String], workingDirectory: ResolvedDirectory, fallbackDirectory: ResolvedDirectory,
+    environment: [String: String] = [:], version: String = TerminalIdentity.bundleVersion
   ) -> TerminalLaunch {
     var environment = TerminalIdentity.environment(version: version).merging(environment) { $1 }
 
@@ -53,7 +63,8 @@ public struct TerminalLaunch: Sendable, Equatable {
     }
 
     return TerminalLaunch(
-      workingDirectory: workingDirectory, environment: environment, program: words, replay: nil)
+      workingDirectory: workingDirectory, fallbackDirectory: fallbackDirectory,
+      environment: environment, program: words, replay: nil)
   }
 }
 

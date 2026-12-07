@@ -90,6 +90,11 @@ let package = Package(
     .target(
       name: "DirectoryTestSupport", dependencies: ["DirectoryResolution"],
       path: "Tests/DirectoryTestSupport"),
+    // Rewrites the test bundle's file-system call stubs and records the calls that name a watched
+    // path, with the thread each ran on. SurfaceCreationFileCallTests uses it to show libghostty's
+    // surface creation touches the start directory on no main thread. It is a test helper, and no
+    // product depends on it.
+    .target(name: "FileCallProbe", path: "Tests/FileCallProbe"),
     .testTarget(
       name: "DirectoryResolutionTests",
       dependencies: ["DirectoryResolution", "DirectoryTestSupport"]),
@@ -535,7 +540,7 @@ let package = Package(
     .testTarget(
       name: "TerminalSurfaceTests",
       dependencies: [
-        "DirectoryTestSupport", "TerminalSurface", "Theme", "ProcessInspection",
+        "DirectoryTestSupport", "FileCallProbe", "TerminalSurface", "Theme", "ProcessInspection",
         "ProcessTestSupport",
       ]),
     .testTarget(

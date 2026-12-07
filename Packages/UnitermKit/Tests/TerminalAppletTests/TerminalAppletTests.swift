@@ -710,7 +710,9 @@ final class TerminalAppletTests: XCTestCase {
   func testTheDescriptionCarriesTheStartingDirectory() throws {
     let engine = FakeEngine()
     let applet = TerminalApplet(
-      engine: engine, launch: .loginShell(workingDirectory: .testing("/start")),
+      engine: engine,
+      launch: .loginShell(
+        workingDirectory: .testing("/start"), fallbackDirectory: .testing("/synthetic/home")),
       directories: .testing())
     retained.append(applet)
     applet.start(origin: .user)

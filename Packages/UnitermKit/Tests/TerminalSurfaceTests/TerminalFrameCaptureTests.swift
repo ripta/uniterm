@@ -85,7 +85,8 @@ final class TerminalFrameCaptureTests: XCTestCase {
   /// leaves no process behind.
   private func start(script: String) throws -> any TerminalSession {
     let launch = TerminalLaunch.program(
-      ["/bin/sh", "-c", script], workingDirectory: .testing(sandbox.path))
+      ["/bin/sh", "-c", script], workingDirectory: .testing(sandbox.path),
+      fallbackDirectory: .testing(sandbox.path))
     let session = try engine.makeSession(launch: launch, clipboardPolicy: .interactive)
 
     sessions.append(session)

@@ -118,7 +118,8 @@ final class ShellWordsTests: XCTestCase {
     ]
 
     for (words, expected) in cases {
-      let launch = TerminalLaunch.program(words, workingDirectory: .testing("/synthetic"))
+      let launch = TerminalLaunch.program(
+        words, workingDirectory: .testing("/synthetic"), fallbackDirectory: .testing("/home"))
       XCTAssertEqual(launch.environment["TERM"], expected, "\(words)")
       XCTAssertEqual(launch.program, words)
     }
@@ -127,8 +128,9 @@ final class ShellWordsTests: XCTestCase {
   /// Catches a fallback that replaces the caller's environment instead of adding to it.
   func testSshFallbackKeepsTheCallersEnvironment() {
     let launch = TerminalLaunch.program(
-      ["ssh", "host"], workingDirectory: .testing("/synthetic"), environment: ["LANG": "C"],
-      version: "9.9")
+      ["ssh", "host"], workingDirectory: .testing("/synthetic"),
+      fallbackDirectory: .testing("/home"),
+      environment: ["LANG": "C"], version: "9.9")
 
     XCTAssertEqual(
       launch.environment,
@@ -142,17 +144,19 @@ final class ShellWordsTests: XCTestCase {
   /// uniterm's name and the given version, and a variable from the caller still replaces them.
   func testLaunchesReportUnitermAndItsVersion() {
     let shell = TerminalLaunch.loginShell(
-      workingDirectory: .testing("/synthetic"), version: "1.2.3")
+      workingDirectory: .testing("/synthetic"), fallbackDirectory: .testing("/home"),
+      version: "1.2.3")
     let program = TerminalLaunch.program(
-      ["vim"], workingDirectory: .testing("/synthetic"), version: "1.2.3")
+      ["vim"], workingDirectory: .testing("/synthetic"), fallbackDirectory: .testing("/home"),
+      version: "1.2.3")
     let expected = ["TERM_PROGRAM": "uniterm", "TERM_PROGRAM_VERSION": "1.2.3"]
 
     XCTAssertEqual(shell.environment, expected)
     XCTAssertEqual(program.environment, expected)
 
     let overridden = TerminalLaunch.loginShell(
-      workingDirectory: .testing("/synthetic"), environment: ["TERM_PROGRAM": "other"],
-      version: "1.2.3")
+      workingDirectory: .testing("/synthetic"), fallbackDirectory: .testing("/home"),
+      environment: ["TERM_PROGRAM": "other"], version: "1.2.3")
     XCTAssertEqual(overridden.environment["TERM_PROGRAM"], "other")
   }
 }

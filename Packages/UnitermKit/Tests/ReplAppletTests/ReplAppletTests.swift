@@ -500,6 +500,7 @@ final class ReplAppletTests: XCTestCase {
     let launch = try XCTUnwrap(engine.sessions.first?.launch)
 
     XCTAssertEqual(launch.workingDirectory.path, "/synthetic/home")
+    XCTAssertEqual(launch.fallbackDirectory.path, "/synthetic/home")
     XCTAssertEqual(
       launch.program, ["/synthetic/uniterm", "repl", "--socket", host.instanceAddress])
 

@@ -27,6 +27,9 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   private var savedEnvironment: [String: String?] = [:]
   private var baselineChildren: Set<pid_t> = []
 
+  /// Folders whose permissions a test changed, restored in tearDown so the sandbox can be removed.
+  private var restrictedFolders: [URL] = []
+
   override func setUp() async throws {
     continueAfterFailure = false
     _ = NSApplication.shared
@@ -37,6 +40,8 @@ final class TerminalSessionIntegrationTests: XCTestCase {
       at: sandbox.appending(path: "home"), withIntermediateDirectories: true)
     try FileManager.default.createDirectory(
       at: sandbox.appending(path: "work"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: sandbox.appending(path: "fallback-home"), withIntermediateDirectories: true)
     try Data().write(to: sandbox.appending(path: "home/.zshrc"))
 
     resources = URL(fileURLWithPath: #filePath)
@@ -95,6 +100,11 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     }
     sessions = []
 
+    for folder in restrictedFolders {
+      chmod(folder.path, 0o755)
+    }
+    restrictedFolders = []
+
     endTree(stragglers)
     engine = nil
     pasteboard.releaseGlobally()
@@ -117,13 +127,23 @@ final class TerminalSessionIntegrationTests: XCTestCase {
   ) throws -> any TerminalSession {
     let launch = TerminalLaunch.loginShell(
       workingDirectory: .testing(sandbox.appending(path: "work").path),
+      fallbackDirectory: .testing(sandbox.appending(path: "fallback-home").path),
       environment: ["HOME": sandbox.appending(path: "home").path], replay: replay)
     return host(try engine.makeSession(launch: launch, clipboardPolicy: policy), in: target)
   }
 
-  private func startProgram(_ words: [String]) throws -> any TerminalSession {
+  /// The home that uniterm passes with a launch. It differs from the process's `HOME`, so a test
+  /// can tell uniterm's home from the app's own.
+  private var passedHome: URL {
+    sandbox.appending(path: "fallback-home", directoryHint: .isDirectory)
+  }
+
+  private func startProgram(
+    _ words: [String], in start: URL? = nil
+  ) throws -> any TerminalSession {
     let launch = TerminalLaunch.program(
-      words, workingDirectory: .testing(sandbox.appending(path: "work").path))
+      words, workingDirectory: .testing((start ?? sandbox.appending(path: "work")).path),
+      fallbackDirectory: .testing(passedHome.path))
     return host(try engine.makeSession(launch: launch, clipboardPolicy: .interactive))
   }
 
@@ -1077,6 +1097,137 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     try await waitUntil("the file's contents") { self.screen(session).contains("H:\(token):") }
 
     XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), token)
+  }
+
+  /// The path `pwd -P` prints. Foundation's `resolvingSymlinksInPath` drops a leading `/private`,
+  /// which `pwd -P` keeps, so this asks the C library.
+  private func physical(_ url: URL) -> String {
+    realpath(url.path, nil).map { pointer in
+      defer { free(pointer) }
+      return String(cString: pointer)
+    } ?? url.path
+  }
+
+  /// Where a probe's shell is expected to start.
+  private struct Placement {
+    /// What `$PWD` must equal, as the child's environment holds it.
+    var pwd: String
+
+    /// What `pwd -P` must print. A symlink in the temporary folder's path makes it differ from `pwd`.
+    var physical: String
+  }
+
+  /// Starts `/bin/sh` in `start` with the passed home as the fallback, and reports four things on
+  /// one line: whether `$PWD` and the physical working directory are the expected ones, whether
+  /// `$HOME` is still the app's own, and whether the passed home appears in the environment
+  /// anywhere other than `PWD`. The shell then waits for a line, so the report stays on screen.
+  private func startPlacementProbe(
+    in start: URL, expecting placement: Placement
+  ) throws -> any TerminalSession {
+    let script = """
+      printf 'R:%s:%s:%s:%s:\\n' \\
+        "$([ "$PWD" = "$1" ] && echo pwd-yes || echo pwd-no)" \\
+        "$([ "$(pwd -P)" = "$2" ] && echo phys-yes || echo phys-no)" \\
+        "$([ "$HOME" = "$3" ] && echo home-yes || echo home-no)" \\
+        "$([ "$(env | grep -v '^PWD=' | grep -cF -- "$4")" = 0 ] && echo env-clean || echo env-leak)"
+      printf 'PWD=%s\\nPHYS=%s\\nHOME=%s\\n' "$PWD" "$(pwd -P)" "$HOME"
+      read x
+      """
+
+    return try startProgram(
+      [
+        "/bin/sh", "-c", script, "sh", placement.pwd, placement.physical,
+        String(cString: getenv("HOME")), passedHome.path,
+      ], in: start)
+  }
+
+  private func assertPlacement(
+    of session: any TerminalSession, file: StaticString = #filePath, line: UInt = #line
+  ) async throws {
+    try await waitUntil("the placement report") { self.screen(session).contains("R:") }
+
+    XCTAssertTrue(
+      screen(session).contains("R:pwd-yes:phys-yes:home-yes:env-clean:"),
+      "the shell did not start where expected. Screen:\n\(screen(session))", file: file, line: line)
+  }
+
+  /// Catches a surface creation that opens the start directory. The folder has execute permission
+  /// and no read permission, so an open for reading fails and an existence check and a chdir both
+  /// pass. libghostty used to open it at surface creation, drop it on the failure, and start the
+  /// shell in the app's own directory. With no open there, the shell starts in the folder.
+  ///
+  /// This cannot show that no other call touches the directory. See SurfaceCreationFileCallTests.
+  func testASearchOnlyDirectoryStartsTheShellSinceSurfaceCreationOpensNothing() async throws {
+    try XCTSkipIf(geteuid() == 0, "root reads every folder, so the open cannot fail")
+
+    let folder = sandbox.appending(path: "search-only", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    restrictedFolders.append(folder)
+    XCTAssertEqual(chmod(folder.path, 0o100), 0)
+
+    let session = try startPlacementProbe(
+      in: folder,
+      expecting: Placement(pwd: folder.path, physical: physical(folder)))
+
+    try await assertPlacement(of: session)
+  }
+
+  /// Catches an IO-thread access check that falls back to the app's own directory. A start
+  /// directory that does not exist fails libghostty's check, and the shell must start in the home
+  /// uniterm passed. That home differs from the process's `HOME`, which stays unchanged, and it
+  /// appears in the child's environment only as `PWD`.
+  func testAStartDirectoryGoneByTheIOThreadCheckStartsInThePassedHome() async throws {
+    let gone = sandbox.appending(path: "never-created", directoryHint: .isDirectory)
+
+    let session = try startPlacementProbe(
+      in: gone,
+      expecting: Placement(
+        pwd: passedHome.path, physical: physical(passedHome)))
+
+    try await assertPlacement(of: session)
+  }
+
+  /// Catches a child that ignores a failed `chdir`. A folder with mode 0600 passes libghostty's
+  /// existence check, and the child's `chdir` fails with EACCES. The shell must start in the
+  /// passed home, with `PWD` naming it, instead of in the app's own directory with a stale `PWD`.
+  func testADirectoryTheChildCannotEnterFallsBackToThePassedHomeBeforeExec() async throws {
+    try XCTSkipIf(geteuid() == 0, "root enters every folder, so the chdir cannot fail")
+
+    let folder = sandbox.appending(path: "no-search", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    restrictedFolders.append(folder)
+    XCTAssertEqual(chmod(folder.path, 0o600), 0)
+
+    let session = try startPlacementProbe(
+      in: folder,
+      expecting: Placement(
+        pwd: passedHome.path, physical: physical(passedHome)))
+
+    try await assertPlacement(of: session)
+  }
+
+  /// Catches an undocumented outcome when the passed home cannot be entered either. The shell
+  /// starts in `/`, and `PWD` is `/`. It never starts in the app's own directory.
+  func testWhenThePassedHomeCannotBeEnteredTheShellStartsInRoot() async throws {
+    try FileManager.default.removeItem(at: passedHome)
+
+    let session = try startPlacementProbe(
+      in: sandbox.appending(path: "never-created", directoryHint: .isDirectory),
+      expecting: Placement(pwd: "/", physical: "/"))
+
+    try await assertPlacement(of: session)
+  }
+
+  /// Catches a passed home that leaks into the child. A normal start in a folder that exists keeps
+  /// that folder as `PWD`, leaves `HOME` alone, and puts the passed home in no variable.
+  func testThePassedHomeStaysOutOfANormalStartsEnvironment() async throws {
+    let work = sandbox.appending(path: "work", directoryHint: .isDirectory)
+
+    let session = try startPlacementProbe(
+      in: work,
+      expecting: Placement(pwd: work.path, physical: physical(work)))
+
+    try await assertPlacement(of: session)
   }
 
   /// Catches a real key path that drops the apostrophe. keyCode 39 then Space types an apostrophe

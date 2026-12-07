@@ -402,7 +402,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     #endif
 
     return TerminalLaunch.program(
-      words, workingDirectory: home,
+      words, workingDirectory: home, fallbackDirectory: home,
       environment: [ScriptProtocol.replTokenVariable: channel.token])
   }
 

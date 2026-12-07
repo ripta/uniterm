@@ -13,7 +13,7 @@ row's report is `20261207-uterm-048-m2-m5-pane-inspector.md`.
 | --- | --- |
 | UTERM-050 M1 | DONE |
 | UTERM-050 M2 | DONE |
-| UTERM-050 M3 | QUEUED |
+| UTERM-050 M3 | DONE |
 | UTERM-048 M2 | QUEUED |
 | UTERM-048 M3 | QUEUED |
 | UTERM-048 M4 | QUEUED |
@@ -193,3 +193,75 @@ A regression test failed before that fix and passes after it.
   - ADVISORY: a parked `stat` outlives a closed pane. The cap of 8 bounds it, and it holds no applet resources.
   - ADR candidate: "a folder a program reported never starts a shell in home without the user's press". It fails the
     bar, because it binds one applet's behavior. It was not recorded.
+
+## M3: libghostty no longer touches the start directory on the main thread
+
+Commit: "Stop libghostty opening the start directory on the main thread".
+
+### What was built
+
+- Patch `006-start-directory-off-main-thread.patch` joins the five earlier patches against the v1.4.0 pin.
+  - Surface creation no longer opens or stats the start directory. It only expands a leading `~/`.
+  - A new `fallback_directory` surface field carries uniterm's home. It sits behind a `_`-prefixed config field, so no
+    user key reaches it.
+  - When the IO thread's access check fails, the shell starts in that home, with `PWD` set to match.
+  - When the child's `chdir` fails, it tries that home and then `/`. Both environments are built before the fork.
+  - The home never enters the child's environment, and never changes `HOME`.
+  - When there is no fallback, the patch drops the stale `PWD` that upstream left behind.
+- `TerminalLaunch.fallbackDirectory` is a required `ResolvedDirectory`. The terminal and the REPL pass the resolver's
+  home, and the check script guards the field.
+- `FileCallProbe` is a test-only C target. It rebinds the file-call stubs of the bundle that holds libghostty.
+  `SurfaceCreationFileCallTests` shows that surface creation makes no call on the start directory on the main thread.
+  Positive controls show that the probe records main-thread calls and the IO thread's `faccessat`.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make ghostty`, `GHOSTTY_OFFLINE=1 make ghostty`, `make ghostty-offline-check` | pass. All six patches apply with no fuzz |
+| `make fmt-check`, `make lint`, `make check`, check-script self-test | pass |
+| full package suite through `run-swift-tests.sh 120 swift test` plus `LogStoreTests` | 5802 tests, 0 failures, 842 s |
+| `make test-app-select` over 8 terminal-related classes | 76 tests, 0 failures, 407 s |
+| full `make test-app` | 389 tests, 0 failures, 2921 s |
+| `make build` | pass |
+| fix round: `make ghostty`, `make ghostty-offline-check`, fmt, lint, check | pass |
+| fix round: probe, launch, shell-word, and frame-capture tests, plus `TerminalSessionIntegrationTests` through `swift test` | 66 tests, 0 failures |
+
+Red-first results:
+
+- The search-only directory test failed on the 001-005 artifact. The shell started in the app's directory, because
+  the main-thread open failed.
+- A plumbing-only 006 kept the old open and fallback. Against it, the three fallback tests failed, and the probe saw a
+  main-thread `openat` on the start directory.
+
+The full package suite ran through `swift test`, not `make test-package-select`. Under `make`,
+`TerminalSessionIntegrationTests.testShellSeesTheScrubbedEnvironmentAndUnitermsIdentity` ends the test process. That
+is the filed bug `20261205-environment-test-crashes-ghostty-under-make.md`. The implementer reproduced it on the
+base commit, from a `git archive` extract. M1 and M2's full `make test-package` runs passed, so the abort shows up
+only under the select target.
+
+Tooling note: SwiftPM does not relink the test bundle when only `libghostty-internal.a` changes. Touch a
+`TerminalSurface` source to force the relink.
+
+### Best guesses
+
+- When the passed home cannot be entered, the child starts in `/` with `PWD=/`, so the result does not depend on
+  where the app was launched.
+- The home travels as an explicit launch field, not inside `ResolvedDirectory`.
+- The IO thread does not check the fallback itself, since a second check could block on a dead home.
+- A fallback equal to the start directory is not retried, so a failed `chdir` goes straight to `/`.
+
+### Review
+
+- Reviewer: no correctness or security failures. Fixed:
+  - The probe published its event slots without ordering. Each slot now has a release and acquire ready flag.
+  - The probe now watches more calls, including `chdir`, `fchdir`, and `readlink`. A main-thread self-test covers them.
+  - The probe now restores `__DATA_CONST` to read-only after each write.
+  - The patch's comments are rewrapped to about 100 columns.
+  - The Decision Log now records the rule against retrying a fallback equal to the start directory.
+- adr-impact: consistent with ADR-01, ADR-04, ADR-07, and ADR-08, with no conflict.
+  - ADVISORY, hidden state: after an IO-thread or child fallback, a tab saves and reports the folder it asked for
+    until the shell sends OSC 7. libghostty does not report the folder the child entered. As built records this, and
+    the final report raises it with the user, per the project's rule on hidden state flow.
+  - A weak ADR candidate, the patch policy for the pinned libghostty, was not recorded. Doc drift was noted:
+    UTERM-001 says "No patch mechanism exists until the first patch does", which is stale.

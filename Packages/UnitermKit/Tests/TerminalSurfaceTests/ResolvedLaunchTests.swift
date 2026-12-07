@@ -10,11 +10,18 @@ final class ResolvedLaunchTests: XCTestCase {
   /// check script `check-resolved-directory.sh` keeps the type from gaining a way to forge one.
   func testALaunchesDirectoryIsAResolvedDirectoryForShellsAndPrograms() {
     let path: KeyPath<TerminalLaunch, ResolvedDirectory> = \.workingDirectory
+    let fallback: KeyPath<TerminalLaunch, ResolvedDirectory> = \.fallbackDirectory
 
-    let shell = TerminalLaunch.loginShell(workingDirectory: .testing("/synthetic/shell"))
-    let program = TerminalLaunch.program(["vim"], workingDirectory: .testing("/synthetic/program"))
+    let shell = TerminalLaunch.loginShell(
+      workingDirectory: .testing("/synthetic/shell"), fallbackDirectory: .testing("/synthetic/home")
+    )
+    let program = TerminalLaunch.program(
+      ["vim"], workingDirectory: .testing("/synthetic/program"),
+      fallbackDirectory: .testing("/synthetic/other-home"))
 
     XCTAssertEqual(shell[keyPath: path].path, "/synthetic/shell")
     XCTAssertEqual(program[keyPath: path].path, "/synthetic/program")
+    XCTAssertEqual(shell[keyPath: fallback].path, "/synthetic/home")
+    XCTAssertEqual(program[keyPath: fallback].path, "/synthetic/other-home")
   }
 }
