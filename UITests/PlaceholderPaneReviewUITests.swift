@@ -49,13 +49,19 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
     settleForScreenshot()
     keepForReview(window, check: Self.check, name: "light-wide")
 
+    // The shell's text before the keys goes into each failure. A CI run once found "abc" in the
+    // shell while every key went to the placeholder, so the text may have held it all along.
+    let shellBefore = shellTerminal.value as? String ?? ""
+
     left.click()
     app.typeText("abc")
     Thread.sleep(forTimeInterval: 0.5)
 
+    let shellAfter = shellTerminal.value as? String ?? ""
     XCTAssertFalse(
-      (shellTerminal.value as? String ?? "").contains("abc"),
-      "keys typed into the placeholder reached the shell")
+      shellAfter.contains("abc"),
+      "keys typed into the placeholder reached the shell. Before: \(shellBefore.debugDescription). "
+        + "After: \(shellAfter.debugDescription)")
     XCTAssertEqual(left.value as? String, "focused", "a click at the pane's edge left it unfocused")
     keepForReview(window, check: Self.check, name: "light-placeholder-focused")
 
@@ -76,13 +82,17 @@ final class PlaceholderPaneReviewUITests: UnitermUITestCase {
       shellTerminal.click()
       XCTAssertEqual(middle.value as? String, "unfocused")
 
+      let shellBefore = shellTerminal.value as? String ?? ""
+
       path.click()
       app.typeText(path.keys)
       Thread.sleep(forTimeInterval: 0.5)
 
+      let shellAfter = shellTerminal.value as? String ?? ""
       XCTAssertFalse(
-        (shellTerminal.value as? String ?? "").contains(path.keys),
-        "keys typed after a click on the placeholder's \(path.name) reached the shell")
+        shellAfter.contains(path.keys),
+        "keys typed after a click on the placeholder's \(path.name) reached the shell. Before: "
+          + "\(shellBefore.debugDescription). After: \(shellAfter.debugDescription)")
       XCTAssertEqual(
         left.value as? String, "focused",
         "a click on the placeholder's \(path.name) left it unfocused")

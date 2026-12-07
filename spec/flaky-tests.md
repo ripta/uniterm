@@ -62,6 +62,43 @@ fixed ones.
 
 ## Potential
 
+### `PlaceholderPaneReviewUITests.testPlaceholdersBesideAShellForReview`, keys reached the shell
+
+- Seen: 2026-12-07, once, in CI `app (1)` attempt 1 of #209, run 47766686015. #209 changes only the browser applet's
+  controller commands, which this test never reaches. The test did not run first in its shard. The shard's selection
+  was `InputRecordingProofTest LaunchServicesOpenUITests LauncherUITests LayoutUITests MapViewerUITests MarkerUITests
+  MenuBarUITests MessageHistoryUITests OpenPanelUITests PaneControlUITests PaneTreeUITests PendingRequestsUITests
+  PlaceholderPaneReviewUITests PresentationUITests QuestionsUITests`.
+- Evidence: `PlaceholderPaneReviewUITests.swift:56` failed with "keys typed into the placeholder reached the shell".
+  That is the first check, after `left.click()` and typing `abc`. The test stops at its first failure, so the focus
+  check after it never ran.
+- Evidence: the kept log shows the click's `leftMouseDown` taken with the terminal as first responder, and the focus
+  mark following the responder to pane 1 at once. The `keyDown` records for key codes 0, 11, and 8, which are a, b, and
+  c, all name `PlaceholderView#placeholder-pane` as the first responder in the key window. So uniterm routed every key
+  to the placeholder.
+- Checked: `PlaceholderView` has no `keyDown`, and nothing in the window or applet layers overrides `keyDown` or adds
+  a key event monitor that reaches a terminal. An unhandled key there ends at the window with a beep.
+- Suspected cause: the shell's text held "abc" before the keys, such as in a random part of its prompt or a path. Not
+  confirmed. The CI result kept no screenshot of the shell.
+- Tracing: each "reached the shell" failure now names the shell's text before the click and after the keys. At the
+  next sighting, read the failure message. When the before text already holds the keys, the cause is the shell's own
+  text. When it does not, read the shard's kept log for the key records, as above.
+- Status: unresolved.
+
+### `ImageViewerAppletTests.HelperSandboxTests.testEverySampleableReportedTypeDecodesOrNamesItsFormat`, HEIF encode hung
+
+- Seen: 2026-12-07, once, in CI `package` attempt 1 of #209, run 47766686015, under `make test-helper-sandbox`. #209
+  changes only the browser applet's controller commands, which this test never reaches.
+- Evidence: the test ran past the 120 s limit, and `run-swift-tests.sh` sampled it. The main thread sat for the whole
+  sample in `CGImageDestinationFinalize` at `HelperSandboxTests.swift:120`. ImageIO's HEIF writer called CMPhoto, which
+  released a VideoToolbox session. That release ended in `VTParavirtualizationGuestSendMessageWithIOSurfacesToHostAsync`,
+  blocked in `mach_msg2_trap` on an IOKit call to the VM host. The job log also printed `IOServiceMatchingfailed for:
+  AppleM2ScalerParavirtDriver` as the test started. The helper's reader thread was idle in `FramedSocket.readOnce`.
+- Cause: the test encodes its own sample of every reported type with the system encoders at run time. On the CI
+  runner, which is a VM, the HEIF encoder goes through VideoToolbox's paravirtualized path to the host, and that call
+  never returned. The hang is in making the fixture, before uniterm's helper sees anything.
+- Status: cause known. The fix needs a choice of how the test gets samples for encoders the VM hands to its host.
+
 ### `NetworkControlTests.testARegexRuleAndARemovedRule`
 
 - Seen: 2026-12-05, once, in CI `package` of #188, run 47536122223. #188 changes no inspector code.
