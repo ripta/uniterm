@@ -60,6 +60,11 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   var record: MapViewerDescription
   private(set) var closed = false
 
+  /// The pin listings programs hold, one per caller. They end with the grant, with a new control
+  /// generation, and when the pane closes or drops its document.
+  private(set) lazy var listings = MapPinListings(currentPath: { [weak self] in self?.record.path })
+  private var controlGeneration: UInt64?
+
   private(set) var opening: Task<Void, Never>?
   private var openGeneration = 0
 
@@ -156,7 +161,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   struct ReadOutcome: Sendable {
     let result: Result<GeoFileLayer, GeoJSONFileError>
-    let editable: Set<Int>
+    let index: PinAddressIndex
   }
 
   private struct InFlightRead {
@@ -174,8 +179,10 @@ public final class MapViewerApplet: Applet, SourceReplacing {
   /// file's bytes the edits were made over, and the file's path. They apply only to that file.
   private var unsavedFromUndo: UnsavedPins?
 
-  /// The features whose pins the patcher can change, by ordinal.
-  private var editableOrdinals: Set<Int> = []
+  /// What the patcher can address in the document the last read accepted: the features whose pins
+  /// it can change, and the stored ID that alone names a pin. A pin the user selects is named from
+  /// it, so the address a program gets is the one a listing gives.
+  private(set) var addressIndex = PinAddressIndex.empty
 
   /// The save in flight. A second Save waits for it, so it cannot read the file between the
   /// first one's write and its record of what it wrote, and see its own write as a conflict.
@@ -514,7 +521,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     case .success(let parsed): read = parsed
     }
 
-    let editable = await Self.editableOrdinals(of: read.bytes)
+    let index = await Self.addressIndex(of: read.bytes)
 
     try requireCurrentAside(generation)
 
@@ -530,12 +537,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     }
 
     commitAside(
-      file, startDirectory: startDirectory, source: source, read: read, editable: editable)
+      file, startDirectory: startDirectory, source: source, read: read, index: index)
   }
 
   private func commitAside(
     _ file: URL, startDirectory: String, source: ResolvedSource,
-    read: (layer: GeoFileLayer, bytes: Data), editable: Set<Int>
+    read: (layer: GeoFileLayer, bytes: Data), index: PinAddressIndex
   ) {
     dropUnsavedFromUndo()
     opening?.cancel()
@@ -556,7 +563,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
     openingFile = nil
 
-    adopt(read, editable: editable, from: source, path: file.path, fitsPins: true, origin: .user)
+    adopt(read, index: index, from: source, path: file.path, fitsPins: true, origin: .user)
   }
 
   private func load(_ file: URL, startDirectory: String) {
@@ -607,12 +614,12 @@ public final class MapViewerApplet: Applet, SourceReplacing {
           self.finishOpen(failure: error.errorDescription, origin: origin)
 
         case .success(let read):
-          let editable = await Self.editableOrdinals(of: read.bytes)
+          let index = await Self.addressIndex(of: read.bytes)
 
           guard generation == self.openGeneration, !self.closed else { return }
 
           self.adopt(
-            read, editable: editable, from: source, path: path, fitsPins: fitsPins,
+            read, index: index, from: source, path: path, fitsPins: fitsPins,
             origin: origin)
         }
       }
@@ -637,14 +644,14 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   /// Takes a parsed file as the document and shows its pins.
   private func adopt(
-    _ read: (layer: GeoFileLayer, bytes: Data), editable: Set<Int>, from source: ResolvedSource,
+    _ read: (layer: GeoFileLayer, bytes: Data), index: PinAddressIndex, from source: ResolvedSource,
     path: String, fitsPins: Bool, origin: LoadOrigin
   ) {
     document = read.bytes
     savedDocument = read.bytes
     revision += 1
     accepted = AcceptedBytes(bytes: read.bytes, revision: revision)
-    editableOrdinals = editable
+    addressIndex = index
     watch(source.file)
     finishOpen(layer: read.layer, fitsPins: fitsPins, origin: origin)
 
@@ -854,6 +861,7 @@ public final class MapViewerApplet: Applet, SourceReplacing {
 
   public func close() {
     closed = true
+    listings.endAll(because: "the pane closed")
     endQuestion()
     sourceSwap.cancel()
     aside?.cancel()
@@ -878,6 +886,21 @@ public final class MapViewerApplet: Applet, SourceReplacing {
     places.cancel()
     content.stopObserving()
     content.mapView.delegate = nil
+  }
+
+  /// A new generation of control ends every grant, so no listing outlives it.
+  public func controlDidChange(_ control: PaneControl) {
+    guard control.generation != controlGeneration else { return }
+
+    if controlGeneration != nil {
+      listings.endAll(because: "the pane's control changed, so the listing ended")
+    }
+
+    controlGeneration = control.generation
+  }
+
+  public func grantDidEnd(_ caller: AppletCaller) {
+    listings.end(caller, because: "the caller's grant ended, so the listing ended")
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
@@ -1320,14 +1343,14 @@ extension MapViewerApplet {
       result = await GeoJSONFileReader.layer(of: bytes, path: path, limits: limits)
     }
 
-    guard case .success = result else { return ReadOutcome(result: result, editable: []) }
+    guard case .success = result else { return ReadOutcome(result: result, index: .empty) }
 
-    return ReadOutcome(result: result, editable: GeoJSONPatcher.editableOrdinals(in: bytes))
+    return ReadOutcome(result: result, index: GeoJSONPatcher.addressIndex(in: bytes))
   }
 
   @concurrent
-  static func editableOrdinals(of bytes: Data) async -> Set<Int> {
-    GeoJSONPatcher.editableOrdinals(in: bytes)
+  static func addressIndex(of bytes: Data) async -> PinAddressIndex {
+    GeoJSONPatcher.addressIndex(in: bytes)
   }
 
   /// Takes a read's verdict. Only a read of the latest bytes redraws the map or refuses the
@@ -1353,7 +1376,7 @@ extension MapViewerApplet {
       shownRange = layer.pins.count...layer.pins.count
       fileNotices = layer.notices(limit: limits.maxPoints)
       count(layer)
-      editableOrdinals = outcome.editable
+      addressIndex = outcome.index
       showFilePins()
 
       if announcesTruncation, layer.truncated {
@@ -1398,6 +1421,7 @@ extension MapViewerApplet {
 
   /// Drops the document and its undo stack, as when another file loads.
   private func forgetDocument() {
+    listings.endAll(because: "the map's file changed, so the listing ended")
     editing?.cancel()
     editing = nil
     inFlight = nil
@@ -1700,7 +1724,7 @@ extension MapViewerApplet {
   /// Shows the file layer's pins as the last read gave them. A pin dragged off its place, or one
   /// a refused edit moved, goes back to where the file holds it.
   func showFilePins() {
-    let editable = editableOrdinals
+    let editable = addressIndex.editable
 
     content.replacePins(layer: .file, pins: filePins, defaultAccent: fileAccent) { pin in
       pin.id.split(separator: ":").first.flatMap { Int($0) }.map(editable.contains) ?? false

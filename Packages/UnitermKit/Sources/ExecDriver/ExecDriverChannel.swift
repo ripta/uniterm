@@ -17,6 +17,12 @@ import StatusKit
 /// the driver's authority away at once, and the child is shut down on other threads.
 @MainActor
 public final class ExecDriverChannel: AppletEventSink {
+  /// The grant a driver's commands act under. The window names the run's owner another way, so a
+  /// window that ends part of a run's authority ends this grant by this name.
+  public static func caller(paneIdentity: String) -> AppletCaller {
+    AppletCaller(grant: "driver \(paneIdentity)")
+  }
+
   /// Why a channel ended.
   public enum End: Sendable, Equatable, CustomStringConvertible {
     /// The pane, the applet, or the user ended it. Nothing is reported.
@@ -710,7 +716,7 @@ public final class ExecDriverChannel: AppletEventSink {
       reads: reads,
       caller: { [paneIdentity, budget] in
         CommandCaller(
-          identity: AppletCaller(grant: "driver \(paneIdentity)"), kind: .driver, budget: budget)
+          identity: Self.caller(paneIdentity: paneIdentity), kind: .driver, budget: budget)
       },
       tab: tab,
       reply: { [weak self] result in

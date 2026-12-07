@@ -371,6 +371,11 @@ public protocol Applet: AnyObject {
   /// with no policy that depends on control ignores it.
   func controlDidChange(_ control: PaneControl)
 
+  /// The grant ended: the controller was revoked, its run ended, or it disconnected. The applet
+  /// drops everything it kept for the caller, such as a listing the caller read by handle. An
+  /// applet that keeps nothing for a caller ignores it.
+  func grantDidEnd(_ caller: AppletCaller)
+
   /// The host draws its control badge over the applet's top right corner, and this is how far in
   /// from the applet's trailing edge the badge reaches, gap included. Zero when no badge shows. An
   /// applet with a bar along its top edge keeps its trailing controls clear of that width.
@@ -400,6 +405,8 @@ extension Applet {
   public func willQuit() {}
 
   public func controlDidChange(_ control: PaneControl) {}
+
+  public func grantDidEnd(_ caller: AppletCaller) {}
 
   public func hostBadgeReachDidChange(_ width: CGFloat) {}
 

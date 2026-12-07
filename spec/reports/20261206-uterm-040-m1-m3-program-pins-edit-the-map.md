@@ -194,6 +194,81 @@ Program pins look like file pins, the callout offers Edit, and the status bar re
   4. The prefix bound disagreed across the schema, the constant, and the scope. Fixed: one 62-byte rule.
   5. UTERM-017's two freeze hunks, origin `other`. Left for the user.
 
+## M3: The listing
+
+Commit: "List the map's pins for programs, and send the address with a selection".
+
+### What was built
+
+- `pins` replies at once with a handle. It snapshots the document as it is on receipt. `read-pins` takes the handle
+  and an offset, may wait while the listing builds off the main thread, and answers `{pins, offset, total}`.
+- Each entry carries `label`, `coordinate`, `editable`, and either `id` or `at`. Either passes straight back to
+  `add-pin` and `remove-pin`. `id` appears only for a single Point whose stored ID no other pin holds and that passes
+  the ID shape check.
+- Points inside a GeometryCollection are listed with `editable: false`.
+- Labels are cut to 1,024 bytes at a character boundary. A page holds at most 56 KiB and 1,024 entries.
+- One listing per caller per pane. A new `pins` replaces it. Grant end, a control change, close, another file, and
+  a driver's remembered read grant revoked mid-run each free it, and fail any waiting read.
+- Each `read-pins` checks the gate on the snapshot's file and on the pane's current file. A waiting read is checked
+  again when it settles.
+- `pin-selected` carries `id` or `at` when the receiver may read the pane's file at emit time, and only `source`
+  otherwise.
+- The address index is built off the main thread beside every read.
+- `grantDidEnd` moved into the shared `Applet` protocol with a no-op default. `ownerEnded` calls it for every pane's
+  applet. `CallerOwning` keeps its requirement, and the map does not adopt it.
+
+### Measurements
+
+`make map-cost MAP_COST_MIB=16` on an idle machine, twice with the address index and twice with an empty-index
+control. Every warm edit kind stayed under 30 ms with the index, at worst 29.4 ms. The first add of a fresh process
+was 31.3 to 33.2 ms with or without the index. The warm second add was about 20 ms. M1 recorded that a cold first edit
+does not set the bound, so the bound stays at 16 MiB. The control run went over 30 ms on delete by stored ID twice,
+so this machine's noise crosses the line without the index. The index adds about 10% to a 32-command burst's total
+time and nothing to the longest gap.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make lint`, `make check` | pass |
+| full `make test-package` | pass, before and after the fix round |
+| `make fuzz` | pass |
+| `make build`, `xcodebuild build-for-testing` | pass |
+| `make test-app-select UI_TESTS='MapViewerUITests'`, coordinator, before the fix round | 20 tests, 0 failures |
+| `make test-app-select UI_TESTS='MapViewerUITests'`, coordinator, after the fix round | 20 tests, 0 failures |
+| `proposals.py check` | only the coordinator's two findings |
+
+Scope: as planned, widened by WindowKit and ExecDriver tests, since the fix round changed the driver trust path.
+
+### Best guesses and deviations
+
+1. Commands `pins` and `read-pins`, no `discard-pins`, from the plan.
+2. GeometryCollection points listed as not editable.
+3. A listing's memory is part of the "Program-driven undo memory" risk, capped by the 16 MiB document bound. The
+   72 bytes per pin is an estimate of the struct size, not a measurement.
+4. A driver's listing is freed by the control generation bump on run end and revoke, and by a direct grant-end call
+   when a remembered read grant is revoked mid-run. A driver's command grant is named by its pane, so `ownerEnded`
+   alone never matches it.
+5. The exec-JSON page proof builds control-character labels by hand, since the label rule turns control characters
+   into spaces.
+
+### Review
+
+- adr-impact: consistent with ADR-05, ADR-08, ADR-11, ADR-14, ADR-15, ADR-17. The `grantDidEnd` lift changes a
+  contract every applet implements. ADR-14 P6 and P11 state its invariant, that a grant end reaches everything the
+  grant held, so it is covered and not recorded as a candidate.
+- Reviewer, seven findings:
+  1. The cost numbers crossed 30 ms and the As built blurred them. Rerun on an idle machine with a control. The bound
+     holds on warm edits. The text now states the numbers plainly.
+  2. The nested-collection and off-globe claims outran the tests. Fixed: real-reader nested test, patcher refusal
+     test, off-globe index test, and the claims trimmed to match.
+  3. A remembered read grant revoked mid-run left the driver's listing. Fixed, with a test that failed first.
+  4. No tests freed a driver's listing, and the exec-JSON bound rested on arithmetic. Fixed: run end and revoke tests
+     with a waiting read, and a worst-case frame test.
+  5. The example-loop skip lacked a reason. Fixed.
+  6. Test-only exports in `MapPinListings`. Removed.
+  7. Proposal prose. Fixed.
+
 ## Status
 
 In progress.

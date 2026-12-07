@@ -388,12 +388,13 @@ ID or any value from the file (`MapViewerApplet+Remote.swift:270-287`). Candidat
 Decision: a new `pins` command lists pin addresses, and `pin-selected` carries the selected pin's address. Both
 reach only a caller that passes the gate for the pane's file. (autonomous)
 
-- `pins` replies with each pin's address, label, and coordinate. A `pins` call snapshots the document as it is on
-  receipt. The listing is built off the main thread from that snapshot, and read page by page under a handle, so it
-  always finishes. Each caller holds one live listing per pane, and a new `pins` call replaces it. Run end,
-  revocation, and pane close free it. Each page read checks the gate again against the pane's current file. This
-  follows the text viewer's remote handle table. A read may hold its reply until the listing is built, which ADR-11
-  allows for a read.
+- `pins` answers at once with a handle, and `read-pins` replies with each pin's address, label, and coordinate. A
+  `pins` call snapshots the document as it is on receipt. The listing is built off the main thread from that snapshot,
+  and read page by page under a handle, so it always finishes. Each caller holds one live listing per pane, and a new
+  `pins` call replaces it. Run end, revocation, a change of the pane's control, pane close, and the map loading
+  another file or clearing its file free it. Each page read checks the gate again against the pane's current file and
+  the snapshot's file. This follows the text viewer's remote handle table. A read may hold its reply until the
+  listing is built, which ADR-11 allows for a read.
 - A `pins` call reflects every edit already replied to.
 - `pin-selected` carries the pin's address: its stored ID when unique, else its position and coordinate. It is gated
   by the same `mayShow` check at emit time, against the pane's current file. A receiver that does not pass gets the
@@ -404,7 +405,7 @@ caller the gate lets edit a map that shows a file. Without a listing, no program
 already in the file. A driver keeps learning which of its pins the user picked, as UTERM-008's clicks-go-to-the-program
 relies on. A snapshot read page by page under a handle keeps a large document within one frame. An edit between
 pages cannot skip or repeat a pin, since every page reads the same snapshot. `pins` is a new wire command, in place at
-schema 0.0. Converged in 1 pass. Amended 2026-11-27; see Decision Log.
+schema 0.0. Converged in 1 pass. Amended 2026-12-06; see Decision Log.
 
 ### The caps
 
@@ -532,9 +533,11 @@ None.
   A driver with no grant for it is refused from then on, and `pin-selected` loses its address. Such a driver also
   loses placing pins over a user's file. Accepted: this is authority under ADR-15's carve-out. (autonomous) Amended
   2026-12-06; see Decision Log.
-- **Program-driven undo memory** — likelihood: medium, impact: medium. Amended 2026-12-06; see Decision Log. 50 undo steps, each a whole document, reach about
-  800 MiB at the 16 MiB bound. A program can fill them in seconds. The last bytes a read accepted add one more copy,
-  up to 16 MiB, and each live `pins` listing holds a snapshot that shares bytes with the document until an edit changes it.
+- **Program-driven undo memory** — likelihood: medium, impact: medium. Amended 2026-12-06; see Decision Log. 50 undo
+  steps, each a whole document, reach about 800 MiB at the 16 MiB bound. A program can fill them in seconds. The last
+  bytes a read accepted add one more copy, up to 16 MiB. Each live `pins` listing holds a snapshot that shares bytes
+  with the document until an edit changes it. A listing also holds the entries it built, 72 bytes for each pin plus any
+  label or ID text past 15 bytes. The 16 MiB document bound caps that too, and each caller holds one listing per pane.
   Accepted by reference to UTERM-016 M1's residual, since the user's own edits use the same stack. (autonomous)
 - **ADR-15 is still proposed** — likelihood: low, impact: low. The rationale cites its text. The user's ruling on the
   first decision limits the exposure.
@@ -709,15 +712,15 @@ None.
   point, and a shape that shows none.
 - Command layers, the layer store, the "From an earlier run" mark, the undo-only layer snapshot, Clear Program Pins,
   and `commandLayerCount` are gone. A saved description that still holds the count or a layer snapshot reads, and the
-  writer omits both. The pane's one layer is the file's. `pin-selected` carries only `source: file`, and M3 adds the
-  address.
+  writer omits both. The pane's one layer is the file's. At this milestone `pin-selected` carried only
+  `source: file`. The listing milestone added the address. Amended 2026-12-06; see Decision Log.
 - The UI tests of `MapViewerUITests` were rewritten for the new behavior and compile. They were not run in this
   milestone. The hand-check id `uterm-008-m3-program-pin-look` became `uterm-040-m2-program-pin-look`, since the
   program pins no longer have a look of their own. `uterm-008-m3-earlier-run-callout` is retired with its test.
 
 ### M3: The listing
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 M3 ships with M2, or before M2 lands on the mainline. The shape of `pin-selected` must not change once the map's
 schema is declared stable.
@@ -733,6 +736,78 @@ schema is declared stable.
 Acceptance steps, not build checks. When this proposal is accepted, UTERM-016's script-editing section carries
 "Superseded in part by UTERM-040", UTERM-016 M4 becomes `DROPPED` with a Decision Log entry and `Replaced by:
 UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers for the replaced text.
+
+**As built:**
+
+- The commands are `pins` and `read-pins`. `pins` has an effect, since it replaces the caller's listing, so it answers
+  at once with `{handle}` and takes no argument. `read-pins` takes `handle` and an optional `offset`, has no effect,
+  may wait, and answers `{pins, offset, total}`. The next offset is the offset plus the pins returned. The name
+  `read-result` is not reused, since it is also an exec wire message. There is no `discard-pins`. A new `pins` call, run
+  end, revocation, a new control generation, close, and the map dropping its document each end a listing. The
+  decision is in the Decision Log entry of 2026-12-06.
+- An entry carries `label`, `coordinate`, `editable`, and one address. The address is `id` when the pin is a single
+  Point whose stored ID no other pin holds and that passes the shape every program-written ID passes. Otherwise it is
+  `at`, the reader's position and the coordinate there. Either passes straight to `add-pin` and `remove-pin`. A stored
+  ID over 64 bytes or of the wrong shape satisfies the patcher's lookup but not `add-pin`'s schema, so such a pin is
+  listed by position. Holders are counted as the patcher counts them: a MultiPoint holds one per member, a geometry
+  collection holds one, and a LineString or Polygon holds none.
+- A point inside a GeometryCollection is listed with `editable: false`, and an edit by its address gets the existing
+  refusal. Its position counts the points of the collection in file order, nested collections and MultiPoint members
+  included. A real-reader test compares the listed positions with the reader's IDs for a MultiPoint, a collection with
+  a nested collection, and a LineString inside one. The patcher fuzzer compares them for its corpus. MapKit refuses a
+  document with an off-globe point, so no real-reader test holds one. A patcher test proves that a point off the globe
+  still counts in its feature's index. The member after it is addressed by its file index.
+- The patcher never rewrites a point in a collection. Every address inside a collection, nested or not, is refused as
+  not editable. A test proves each one is refused and that the document stays as it was. So the listing's `at` for a
+  nested member is a position to read, and never an edit target.
+- A label follows the reader's rule, then is cut to 1,024 UTF-8 bytes at a character boundary, so the script wire's
+  silent 4,096-byte cut never applies. An ID and a position are never cut.
+- A page holds entries while their cost adds up to 56 KiB, and at most 1,024. An entry costs 256 bytes plus its label,
+  position, and ID bytes. The script reply bound is `maxControlBody - 1024`, about 63 KiB. The map module cannot import
+  the script wire, so a WindowKit test sends every page of a worst-case document through a script. The 256 bytes cover
+  the record keys, the nested address and coordinate, and every length prefix, at their widest. A page always holds at
+  least one entry. The entry cap never binds before the byte budget does.
+- The gate runs for `pins` on the pane's file at the effect. Each `read-pins` runs it on the snapshot's file and on the
+  pane's file now, so a Save As away from the caller's scope ends the reads and the next read names no path. A read that
+  waited is checked again when it settles, with the access delivered with that read. A refusal keeps the listing.
+  `pins` with no grant is refused, since a listing belongs to a grant.
+- `pins` while a file opens is refused with the retry text of an edit. A pane whose edited document the reader refuses
+  still lists its current bytes, since the listing never waits on MapKit. A build the span reader cannot read settles
+  every read as `failed` with the reader's reason and offset, and never pends. At most 16 reads wait on one listing, and
+  the next gets `busy`.
+- The address index is computed beside every read, off the main thread. It replaced the editable-ordinal set, and it
+  names the stored ID that alone addresses a Point. `pin-selected` carries `id` or `at` when the receiver may read the
+  pane's file at emit time, and `source` alone otherwise. A map with no file always sends the address, since nothing from
+  a user's file is in it.
+- Grant-end plumbing: `grantDidEnd` moved up into the applet protocol with a default that does nothing, and the window
+  calls it for every pane's applet when an owner ends. The map does not adopt `CallerOwning`, which would change how the
+  find and capture scoping treats its tab. The decision is in the Decision Log entry of 2026-12-06.
+- A driver's command grant is named by its pane, and the window's owner name for the run differs. So the owner end does
+  not reach a driver's listing by name. Every run end and revocation issues a new control generation, which frees it.
+- One path ended a driver's read grant without a new generation. It is the change of the remembered approval in the
+  policy. That path now calls the grant-end hook under the driver's command grant. A window test proves the old handle
+  is not found after the approval is forgotten, and it fails without the call.
+- Window tests prove that a driver's run end and a revoke each free its listing while a read waits on the build. A map
+  test proves that a new `pins` call replaces a listing that has a waiter, and that the waiter fails.
+- The frame the app writes to a driver is bounded by `ExecProtocol.maxFrameBytes`, 1 MiB, the bound the scripting
+  guide gives for a frame. A test frames worst-case pages. Labels of 1,024 control characters, which JSON escapes to six
+  bytes each, give the widest page. The label rule turns control characters into spaces, so no document yields them.
+  The test builds those entries by hand.
+- Memory: a listing is accepted as an extension of the undo-memory risk. The risk text carries it.
+- The cost was measured on an idle machine with `make map-cost MAP_COST_MIB=16`. Each run is a fresh process. It also
+  runs a second add by position, which is warm.
+- With the address index, the warm kinds stayed under 30 ms in both runs. The longest gaps were 29.4 and 29.1 ms. They
+  came from patch by stored ID, which is the widest. Delete by stored ID gave 28.6 and 28.9 ms.
+- The first add of a fresh process gave 33.2 and 32.2 ms. The second add gave 20.4 and 20.9 ms. M1 found that a cold
+  first edit does not set the bound, so the bound stays at 16 MiB.
+- Without the index, the first add gave 32.0 and 31.3 ms. Delete by stored ID gave 31.2 and 30.5 ms. Place a new stored
+  ID gave 101 ms once, and 28.5 ms the other time. So this machine moves a stored-ID edit across 30 ms with or without
+  the index. The margin M1 recorded is under 1 ms, and noise passes it.
+- The index did not raise any gap. The 32 add-pin commands through the dispatcher gave a 29.6 ms gap in both runs with
+  the index, and 30.8 and 30.2 ms without it.
+- The index lengthens the whole burst. The 32 commands took 1.53 s with it and 1.40 and 1.38 s without it. That is about
+  10% more, from the extra read pass off the main thread.
+- No UI test reads `pin-selected`, so `MapViewerUITests` needed no change.
 
 ## Decision Log
 
@@ -874,6 +949,37 @@ UTERM-040`, and UTERM-016 becomes `implemented`. UTERM-008 carries the markers f
   the driver off". Both said an exec driver holds no path-reading power and that a grant for drivers is a separate
   addition. A driver gets read grants through `request-read`, so the gate asks its current access like any caller's.
   Without a grant, the effect is the same as the text said. (autonomous)
+- 2026-12-06: M3's commands, entry shape, and limits. (autonomous)
+  - The commands are `pins` and `read-pins`. `pins` replies at once with a handle, since it replaces the caller's
+    listing and ADR-11 has a command with an effect answer at once. `read-pins` has no effect, and it may hold its reply
+    until the listing is built. There is no `discard-pins`. Run end, revocation, a control change, close, a new
+    `pins`, and the map loading another file or clearing its file free a listing.
+  - An entry carries the address `add-pin` and `remove-pin` take: `id` for a Point whose stored ID alone names it,
+    else `at`. A point inside a GeometryCollection is listed with `editable: false`, since the reader shows it.
+  - A label is cut to 1,024 bytes. A page is at most 56 KiB and 1,024 entries, under a script's 63 KiB reply. A `pins`
+    call needs a grant, and each `read-pins` checks the gate on the snapshot's file and the pane's file now.
+  - The listing's memory is accepted as an extension of the risk "Program-driven undo memory". The 16 MiB document bound
+    caps it. The risk text now says so.
+  - Amended the decision "The `pin-selected` event". It said `pins` replies with each pin's address, and that run
+    end, revocation, and pane close free the listing. It now names both commands and the other events that free a
+    listing.
+  - Amended the risk "Program-driven undo memory", which counted only the snapshot a listing shares with the document.
+  - Amended M2's As built, which said `pin-selected` carried only `source: file` and that M3 would add the address.
+- 2026-12-06: M3's grant-end plumbing. (autonomous)
+  - A listing belongs to a grant and must end when the grant does. The window told only an applet that adopts
+    `CallerOwning` that a grant ended. The map cannot adopt it, since an applet that does is scoped by its tab owners in
+    find and capture. `grantDidEnd` moved into the applet protocol with a default that does nothing, and the window
+    calls it for every pane's applet. `CallerOwning` keeps its requirement.
+  - A driver's commands act under a grant named by its pane, and the window names the run's owner another way, so the
+    owner end does not match a driver's listing. A driver's run end and revocation both issue a new control generation,
+    and a new generation frees every listing.
+  - One path ended a driver's read grant with no new generation. It is a change of the remembered approval in the
+    policy. That path now tells the pane the driver's command grant ended, so the listing goes with the grant.
+- 2026-12-06: `pin-selected` carries the address. (autonomous)
+  - The event carries `id` or `at` when the receiver may read the pane's file as the event is sent, and `source` alone
+    otherwise. The address comes from an index the map computes beside every read, off the main thread. The index
+    adds about 10% to the whole time of a 32-command burst at 16 MiB. Two runs with it and two without it show the same
+    main-thread gap within noise. The byte bound stays at 16 MiB. The measurements are in M3's As built.
 
 ## References
 

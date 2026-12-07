@@ -985,30 +985,7 @@ extension GeoJSONPatcher {
   /// The ordinals of the features whose pins the patcher can change: those whose geometry is a
   /// Point or a MultiPoint. A pin in a geometry collection is shown, and cannot be edited.
   public static func editableOrdinals(in data: Data) -> Set<Int> {
-    guard let (bytes, root) = try? wrappedInCollection([UInt8](data)),
-      let document = try? Collection(bytes, root: root)
-    else { return [] }
-
-    let spans = document.spans
-    var ordinals = Set<Int>()
-
-    for (ordinal, feature) in document.features.enumerated() {
-      guard let geometry = try? spans.value(named: "geometry", in: feature),
-        !spans.isNull(geometry),
-        let shape = try? spans.value(named: "coordinates", in: geometry),
-        let type = (try? spans.value(named: "type", in: geometry)).flatMap(spans.stringValue)
-      else { continue }
-
-      if type == "Point" {
-        ordinals.insert(ordinal)
-      } else if type == "MultiPoint", let members = try? spans.elements(of: shape),
-        !members.isEmpty
-      {
-        ordinals.insert(ordinal)
-      }
-    }
-
-    return ordinals
+    addressIndex(in: data).editable
   }
 }
 

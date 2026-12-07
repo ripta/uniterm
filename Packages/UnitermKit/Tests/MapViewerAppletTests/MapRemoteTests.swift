@@ -4,6 +4,7 @@ import AppletTestSupport
 import Foundation
 import GeoData
 import MapKit
+import SourceAccess
 import XCTest
 
 @testable import MapViewerApplet
@@ -12,6 +13,9 @@ import XCTest
 @MainActor
 private final class EventRecorder: AppletEventSink {
   private(set) var events: [(name: String, data: JSONValue)] = []
+
+  /// What the receiver may be told about the pane's file right now.
+  var readAccess = ReadAccess.none
 
   func deliver(event name: String, data: JSONValue) { events.append((name, data)) }
 
@@ -304,7 +308,7 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(schema.version, AppletSchemaVersion(0, 0))
     XCTAssertEqual(
       schema.commands.map(\.name),
-      ["add-pin", "remove-pin", "clear-pins", "set-pins", "set-region"])
+      ["add-pin", "remove-pin", "clear-pins", "set-pins", "pins", "read-pins", "set-region"])
     XCTAssertEqual(schema.retired.map(\.name), ["add", "remove", "clear", "set-layer"])
     XCTAssertEqual(
       Set(schema.commands.filter(\.onePerTurn).map(\.name)),
@@ -313,14 +317,16 @@ final class MapRemoteTests: XCTestCase {
 
     for message in schema.commands + schema.events {
       XCTAssertFalse(message.summary.isEmpty, message.name)
-      XCTAssertNotEqual(message.example, .object([:]), message.name)
+      XCTAssertTrue(message.example != .object([:]) || message.name == "pins", message.name)
       XCTAssertNoThrow(
         try AppletValueSchema.object(message.arguments).validate(message.example, at: message.name))
     }
 
     let (applet, _, recorder) = pane()
 
-    for command in schema.commands {
+    // `pins` refuses a call with no grant, and `read-pins` needs the handle a `pins` call made.
+    // MapPinListingTests runs both through a grant.
+    for command in schema.commands where !["pins", "read-pins"].contains(command.name) {
       guard case .object(let arguments) = command.example else { return XCTFail("not an object") }
 
       XCTAssertNil(send(command.name, arguments, to: applet).code, command.name)
@@ -405,8 +411,9 @@ final class MapRemoteTests: XCTestCase {
     XCTAssertEqual(recorder.events.count, 1, "a click off the empty map was reported")
   }
 
-  /// Catches a pin that tells the driver anything from the file, and a cluster that reports a pin.
-  /// Every pin carries only its source marker. Selecting a cluster zooms to its members.
+  /// Catches a pin that tells the driver its label or any other value from the file, and a cluster
+  /// that reports a pin. A pin carries its source and its address, and never its label. Selecting a
+  /// cluster zooms to its members.
   func testSelectionMarksAPinAndExpandsAClusterSilently() throws {
     let (applet, _, recorder) = pane()
     let view = applet.content
@@ -423,7 +430,15 @@ final class MapRemoteTests: XCTestCase {
       view.mapView,
       didSelect: MapMarkerView(annotation: annotations[0], reuseIdentifier: MapMarkerView.pinReuse))
 
-    XCTAssertEqual(recorder.events.last?.data, .object(["source": .string("file")]))
+    XCTAssertEqual(
+      recorder.events.last?.data,
+      .object([
+        "source": .string("file"),
+        "at": .object([
+          "position": .string("3:0"),
+          "coordinate": .object(["latitude": .number(12.5), "longitude": .number(99.5)]),
+        ]),
+      ]), "a map with no file shows nothing of a user's file, so the address is allowed")
     XCTAssertEqual(recorder.events.count, 1)
 
     let before = view.mapView.region.span.latitudeDelta
@@ -435,6 +450,80 @@ final class MapRemoteTests: XCTestCase {
 
     XCTAssertEqual(recorder.events.count, 1, "a cluster reported a pin")
     XCTAssertLessThan(view.mapView.region.span.latitudeDelta, before)
+  }
+
+  /// Catches an address sent to a receiver that may not read the file, one fixed when the driver
+  /// attached instead of at each event, a unique ID that goes out as a position, and a MultiPoint
+  /// member that goes out as an ID. The access is asked at each select. A pin a stored ID alone
+  /// names carries the ID, and any other carries its position and the coordinate shown there.
+  func testPinSelectedCarriesTheAddressOnlyWhileTheReceiverMayReadTheFile() async throws {
+    let scratch = try GeoScratch(self)
+    let file = try scratch.write(
+      "places.geojson",
+      GeoFixtures.collection([
+        GeoFixtures.point("Truck", 10, 20, extra: #""uniterm:id":"trucks/7""#),
+        GeoFixtures.multiPoint,
+        GeoFixtures.point("Plain", 30, 40),
+      ]))
+    let (applet, _, recorder) = pane()
+
+    applet.replaceSource(with: file, startDirectory: scratch.url.path)
+    await applet.opening?.value
+
+    func select(_ id: String, _ latitude: Double, _ longitude: Double) {
+      let annotation = MapPinAnnotation(
+        pin: GeoPin(
+          id: id, coordinate: GeoCoordinate(latitude: latitude, longitude: longitude), label: "L"),
+        layer: .file, layerAccent: .blue)
+
+      applet.content.mapView(
+        applet.content.mapView,
+        didSelect: MapMarkerView(annotation: annotation, reuseIdentifier: MapMarkerView.pinReuse))
+    }
+
+    let marker: JSONValue = .object(["source": .string("file")])
+
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(recorder.events.last?.data, marker, "no access, no address")
+
+    recorder.readAccess = ReadAccess(scope: try ReadScope(directories: [scratch.url.path]))
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(
+      recorder.events.last?.data, .object(["source": .string("file"), "id": .string("trucks/7")]))
+
+    select("1:1", 21, 11)
+
+    XCTAssertEqual(
+      recorder.events.last?.data,
+      .object([
+        "source": .string("file"),
+        "at": .object([
+          "position": .string("1:1"),
+          "coordinate": .object(["latitude": .number(21), "longitude": .number(11)]),
+        ]),
+      ]))
+
+    select("2:0", 40, 30)
+
+    guard case .object(let plain)? = recorder.events.last?.data else { return XCTFail("no event") }
+
+    XCTAssertNil(plain["id"])
+    XCTAssertNotNil(plain["at"])
+
+    recorder.readAccess = .none
+    select("0:0", 20, 10)
+
+    XCTAssertEqual(recorder.events.last?.data, marker, "the access is asked at each event")
+
+    for event in recorder.events {
+      let declared = try XCTUnwrap(MapViewerApplet.remoteSchema.event(named: event.name))
+
+      guard case .object(let fields) = event.data else { return XCTFail("not an object") }
+
+      XCTAssertNoThrow(try declared.arguments.validate(fields, at: event.name), "\(event)")
+    }
   }
 
   /// Catches a selection restored after an edit redraws the pins that reports itself as the user's,

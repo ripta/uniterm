@@ -386,7 +386,7 @@ extension MainWindowController {
     let grant = AppletCaller(grant: owner.description)
 
     for pane in paneIDs {
-      (paneArea.applet(for: pane) as? any CallerOwning)?.grantDidEnd(grant)
+      paneArea.applet(for: pane)?.grantDidEnd(grant)
     }
 
     for pane in released where contains(pane: pane) {

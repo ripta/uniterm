@@ -154,6 +154,9 @@ final class MapEditCostTests: XCTestCase {
       try await time(
         "place a new stored ID",
         .place(id: "fleet/new", PinPatch(coordinate: GeoCoordinate(latitude: 4, longitude: 4))))
+      try await time(
+        "add by position, second add",
+        .add(GeoPin(id: "", coordinate: GeoCoordinate(latitude: 7, longitude: 8), label: "y")))
     }
   }
 

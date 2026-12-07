@@ -1,6 +1,8 @@
 import AppKit
 import AppletKit
+import ExecDriver
 import ExecTestSupport
+import GeoData
 import PaneModel
 import ScriptHost
 import ScriptWire
@@ -13,6 +15,43 @@ import XCTest
 /// API. The package tests of the map prove each command. These prove the path from a driver's
 /// stdout, or a script's call, to the map's layers, and that a driver or caller written for another
 /// schema version never reaches them.
+/// Holds a listing's build until a test opens it, and says when the build began.
+private final class BuildGate: @unchecked Sendable {
+  private let lock = NSLock()
+  private var entered = false
+  private var isOpen = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  var hasEntered: Bool { lock.withLock { entered } }
+
+  func hold() async {
+    await withCheckedContinuation { continuation in
+      lock.lock()
+      entered = true
+
+      if isOpen {
+        lock.unlock()
+        continuation.resume()
+      } else {
+        waiting.append(continuation)
+        lock.unlock()
+      }
+    }
+  }
+
+  func open() {
+    lock.lock()
+    isOpen = true
+
+    let all = waiting
+
+    waiting = []
+    lock.unlock()
+
+    for continuation in all { continuation.resume() }
+  }
+}
+
 @MainActor
 final class MapExecWindowTests: XCTestCase {
   private func makeFixture() throws -> ExecPaneFixture {
@@ -267,6 +306,306 @@ final class MapExecWindowTests: XCTestCase {
     }
 
     XCTAssertNil(map.document)
+  }
+
+  // MARK: The listing
+
+  private func program(
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID, _ name: String,
+    _ arguments: String = "{}"
+  ) async throws -> ScriptValue {
+    try await fixture.command(
+      controller, pane, name, arguments, type: "map-viewer",
+      version: ScriptSchemaVersion(major: 0))
+  }
+
+  private static func whole(_ value: ScriptValue?) -> Int? {
+    switch value {
+    case .integer(let number)?: return Int(number)
+    case .number(let number)?: return Int(number)
+    default: return nil
+    }
+  }
+
+  private func handleText(of reply: ScriptValue) throws -> String {
+    guard case .record(let fields) = reply, case .string(let handle)? = fields["handle"] else {
+      throw XCTSkip("no handle in \(reply)")
+    }
+
+    return handle
+  }
+
+  /// A document whose entries cost the most a page can carry: labels of 1,024 bytes of four-byte
+  /// characters, 64-byte stored IDs, MultiPoint members with positions and coordinates, and plain
+  /// points with a position and a coordinate.
+  private func worstCaseDocument() -> Data {
+    let label = String(repeating: "\u{1F600}", count: 256)
+    var features: [String] = []
+
+    for index in 0..<90 {
+      let id = "pin/" + String(repeating: "i", count: 52) + String(format: "%08d", index)
+      let longitude = 100.123456789012 + Double(index) / 1_000
+      features.append(
+        #"{"type":"Feature","properties":{"name":"\#(label)","uniterm:id":"\#(id)"},"geometry":{"type":"Point","coordinates":[\#(longitude),37.774929682054936]}}"#
+      )
+    }
+
+    for index in 0..<90 {
+      features.append(
+        #"{"type":"Feature","properties":{"name":"\#(label)"},"geometry":{"type":"Point","coordinates":[-122.419415999\#(index),37.774929682054936]}}"#
+      )
+    }
+
+    for index in 0..<30 {
+      let members = (0..<6).map { "[-\(100 + index).123456789012,-\(10 + $0).987654321098]" }
+      features.append(
+        #"{"type":"Feature","properties":{"name":"\#(label)"},"geometry":{"type":"MultiPoint","coordinates":[\#(members.joined(separator: ","))]}}"#
+      )
+    }
+
+    return Data(
+      (#"{"type":"FeatureCollection","features":["# + features.joined(separator: ",") + "]}").utf8)
+  }
+
+  /// Catches a page that a script's reply refuses as too large, which would turn a listing into
+  /// an error for exactly the maps that need one. Every page of a worst-case document goes through
+  /// a script and passes the check the host applies to every reply, decodes back to what was sent,
+  /// and the pages add up to the total with the largest page near the budget.
+  func testEveryPinsPageFitsAScriptReply() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+
+    controller.enableRemoteControl(pane)
+    map.replaceDocument(with: worstCaseDocument(), registeringUndo: false)
+
+    let handle = try handleText(of: try await program(fixture, controller, pane, "pins"))
+    var offset = 0
+    var total = Int.max
+    var pages = 0
+    var largest = 0
+
+    while offset < total {
+      let reply = try await program(
+        fixture, controller, pane, "read-pins", #"{"handle":"\#(handle)","offset":\#(offset)}"#)
+      let bytes = try reply.encoded()
+
+      XCTAssertLessThanOrEqual(bytes.count, ScriptProtocol.maxReplyPayload, "page \(pages)")
+      XCTAssertEqual(try ScriptValue.decode(bytes), reply, "a string was cut on the wire")
+
+      guard case .record(let fields) = reply, case .array(let entries)? = fields["pins"],
+        let count = Self.whole(fields["total"]), !entries.isEmpty
+      else { return XCTFail("no page at \(offset): \(reply)") }
+
+      total = count
+      offset += entries.count
+      pages += 1
+      largest = max(largest, bytes.count)
+    }
+
+    XCTAssertEqual(total, 90 + 90 + 30 * 6)
+    XCTAssertEqual(offset, total)
+    XCTAssertGreaterThan(pages, 3)
+    XCTAssertGreaterThan(largest, ScriptProtocol.maxReplyPayload * 3 / 4, "pages are far under")
+  }
+
+  /// Catches a script whose connection ends while the map still holds its listing, which would
+  /// leave a snapshot of the document nobody can read or free. Another connection ending leaves it.
+  func testAConnectionEndingFreesItsListing() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, _) = try mapPane(fixture, controller)
+
+    controller.enableRemoteControl(pane)
+
+    let handle = try handleText(of: try await program(fixture, controller, pane, "pins"))
+    let read = #"{"handle":"\#(handle)"}"#
+
+    _ = try await program(fixture, controller, pane, "read-pins", read)
+
+    controller.controllerEnded(2)
+
+    _ = try await program(fixture, controller, pane, "read-pins", read)
+
+    controller.controllerEnded(1)
+
+    do {
+      _ = try await program(fixture, controller, pane, "read-pins", read)
+      XCTFail("a connection that ended still read its listing")
+    } catch let error as ScriptCallError {
+      XCTAssertTrue(error.text.contains("no listing"), error.text)
+    }
+  }
+
+  /// The pane's driver grant, as its commands carry it.
+  private func driverGrant(_ controller: MainWindowController, _ pane: NodeID) -> AppletCaller {
+    ExecDriverChannel.caller(
+      paneIdentity: controller.placeIdentities.pane(pane, in: controller.scriptWindowID))
+  }
+
+  /// A `read-pins` of `handle` as the pane's driver sends it, through the window's dispatcher.
+  private func driverRead(
+    _ handle: String, _ controller: MainWindowController, _ pane: NodeID, _ map: MapViewerApplet
+  ) async -> Result<JSONValue, AppletCommandError>? {
+    final class Box { var result: Result<JSONValue, AppletCommandError>? }
+
+    let box = Box()
+    let grant = driverGrant(controller, pane)
+
+    controller.dispatcher.submit(
+      AppletCommandSubmission(
+        appletType: MapViewerDescription.typeID, schemaVersion: AppletSchemaVersion(0, 0),
+        name: "read-pins", arguments: .object(["handle": .string(handle)])),
+      to: map, authority: { nil }, reads: CommandReads(access: { .none }),
+      caller: { CommandCaller(identity: grant, kind: .driver) }, reply: { box.result = $0 })
+
+    let deadline = Date().addingTimeInterval(5)
+
+    while box.result == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+
+    return box.result
+  }
+
+  private func isNotFound(_ result: Result<JSONValue, AppletCommandError>?) -> Bool {
+    if case .failure(let error)? = result { return error.code == .notFound }
+
+    return false
+  }
+
+  /// A driver run on a map whose build waits on a gate, with a `read-pins` of its own listing
+  /// waiting on it. It returns once the build has started, so the listing and the wait are live.
+  private func driverHoldingAListing(
+    _ fixture: ExecPaneFixture, _ controller: MainWindowController, _ pane: NodeID,
+    _ map: MapViewerApplet
+  ) async throws -> BuildGate {
+    let gate = BuildGate()
+
+    map.listings.build = { data in
+      await gate.hold()
+
+      return try GeoJSONPatcher.listing(of: data)
+    }
+
+    addTeardownBlock { gate.open() }
+
+    try run(
+      fixture, controller, pane,
+      [
+        #"{"name":"pins","arguments":{}}"#,
+        #"{"name":"read-pins","arguments":{"handle":"p1"}}"#,
+      ])
+
+    await waitUntil("the driver's build starts") { gate.hasEntered }
+
+    return gate
+  }
+
+  /// Catches a driver whose run ends while the map keeps its listing and a read waiting on it. The
+  /// run ends, and the next read of the old handle is not found.
+  func testADriversRunEndFreesItsListingAndItsWaitingRead() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+
+    _ = try await driverHoldingAListing(fixture, controller, pane, map)
+
+    controller.execAttachments[pane]?.channel?.close()
+
+    await waitUntil("the run ends") {
+      if case .ended? = controller.execAttachments[pane]?.state { return true }
+
+      return false
+    }
+
+    let late = await driverRead("p1", controller, pane, map)
+
+    XCTAssertTrue(isNotFound(late), "\(String(describing: late))")
+  }
+
+  /// Catches a revoke of a driver that leaves its listing and its waiting read in the map.
+  func testRevokingADriverFreesItsListingAndItsWaitingRead() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+
+    _ = try await driverHoldingAListing(fixture, controller, pane, map)
+
+    controller.execAttachments[pane]?.capturePower = true
+
+    XCTAssertFalse(controller.controllers(of: pane).isEmpty, "the driver holds a power to revoke")
+
+    controller.revokeController(pane)
+
+    let late = await driverRead("p1", controller, pane, map)
+
+    XCTAssertTrue(isNotFound(late), "\(String(describing: late))")
+  }
+
+  /// Catches a driver that cannot list its own map, and one whose listing a trust change does not
+  /// see. The driver holds no read grant and the map has no file, so its call needs pane control
+  /// alone and begins a listing that its own handle reads.
+  func testADriverBeginsAListingOnAMapWithNoFile() async throws {
+    let fixture = try makeFixture()
+    let controller = try fixture.openWindow()
+    let (pane, map) = try mapPane(fixture, controller)
+
+    try run(fixture, controller, pane, [#"{"name":"pins","arguments":{}}"#])
+
+    var read: Result<JSONValue, AppletCommandError>?
+
+    for _ in 0..<500 {
+      read = await driverRead("p1", controller, pane, map)
+
+      if case .success? = read { break }
+
+      try await Task.sleep(for: .milliseconds(10))
+    }
+
+    guard case .success(.object(let fields))? = read, fields["total"] == .number(0) else {
+      return XCTFail("the driver's listing never answered: \(String(describing: read))")
+    }
+  }
+
+  // MARK: The driver's frame
+
+  /// The most a page of a listing can weigh as the app writes it to a driver. A label of control
+  /// characters is the widest, since JSON escapes each to six bytes. The listing's own label rule
+  /// turns such characters into spaces, so no document can produce them. The entries are made by
+  /// hand to reach past what a document gives. Quotes and backslashes, which escape to two, are
+  /// what a document can hold. The frame is bounded by `ExecProtocol.maxFrameBytes`, which is the
+  /// bound the scripting guide gives for a frame in either direction.
+  func testAWorstCasePageFitsTheDriversFrame() throws {
+    let controls = String(repeating: "\u{1}", count: 1_024)
+    let quotes = String(repeating: "\"\\", count: 512)
+
+    for label in [controls, quotes] {
+      let pins = (0..<2_000).map {
+        ListedPin(
+          position: "\($0 * 1_000):\(99)", storedID: nil,
+          coordinate: GeoCoordinate(latitude: 37.774929682054936, longitude: -122.41941599999999),
+          label: label, editable: true)
+      }
+      var offset = 0
+      var pages = 0
+      var largest = 0
+
+      while offset < pins.count {
+        let page = try XCTUnwrap(try? MapPinListings.page(of: pins, from: offset))
+        let frame = ExecWire.frame(.reply(id: .string("r1"), result: page))
+
+        largest = max(largest, frame.count)
+        pages += 1
+
+        guard case .object(let fields) = page, case .array(let entries)? = fields["pins"] else {
+          return XCTFail("no page")
+        }
+
+        offset += entries.count
+      }
+
+      XCTAssertLessThan(largest, ExecProtocol.maxFrameBytes, "label of \(label.utf8.count) bytes")
+      XCTAssertGreaterThan(pages, 3)
+    }
   }
 }
 

@@ -626,6 +626,18 @@ extension MainWindowController {
       && !held.contains(where: { $0.kind == .paneCapture })
   }
 
+  /// Tells the driver's pane its commands' grant ended, so what the pane kept under the grant,
+  /// such as a pin listing and the snapshot it holds, goes with the read grant. This path ends a
+  /// run's read grant without a new control generation, which would free it.
+  private func endListings(of attachment: ExecAttachment) {
+    guard let pane = attachment.pane else { return }
+
+    let grant = ExecDriverChannel.caller(
+      paneIdentity: placeIdentities.pane(pane, in: scriptWindowID))
+
+    paneArea.applet(for: pane)?.grantDidEnd(grant)
+  }
+
   private func driverTrustChanged() {
     for attachment in execAttachments.values where attachment.packageRun != nil {
       let held = rememberedPowers(of: attachment, run: attachment.run)
@@ -643,6 +655,7 @@ extension MainWindowController {
         attachment.readRemembered = false
         attachment.readState = .ended
         attachment.channel?.endRead(because: .revoked)
+        endListings(of: attachment)
       }
 
       if endsRememberedCapture(of: attachment, held: held) {

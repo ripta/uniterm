@@ -15,10 +15,23 @@ the run state.
 | Row | Milestone | Status |
 | --- | --- | --- |
 | UTERM-076 M3 | M3 Real-screen checks left to the user | DONE |
-| UTERM-040 M1-M3 | M1 One edit model for every source | IN PROGRESS |
-| UTERM-040 M1-M3 | M2 Edit commands | QUEUED |
-| UTERM-040 M1-M3 | M3 The listing | QUEUED |
+| UTERM-040 M1-M3 | M1 One edit model for every source | DONE |
+| UTERM-040 M1-M3 | M2 Edit commands | DONE |
+| UTERM-040 M1-M3 | M3 The listing | IN PROGRESS |
 | UTERM-039 M1 | M1 Drop the cap | QUEUED |
+| UTERM-033 M1 | M1 Adopt a restored group | QUEUED |
+| UTERM-048 M1 | M1 The shared snapshot | QUEUED |
+
+Rows added on 2026-12-06 at the user's request: UTERM-033 M1 and UTERM-048 M1, the next two rows in the queue. Both
+proposals are accepted, with no dependencies, and `proposals.py row` reports both ready. The run stays serial.
+
+Snip markers, at the user's request: one before UTERM-039 M1 and one after it. UTERM-039 lands alone, and UTERM-033 and
+UTERM-048 land as one batch.
+
+The user's answer for UTERM-033, on 2026-12-06: the Allow row says, for each member whose body passes keys to
+controller commands, that its keys reach that controller. The risk "In-flight proposals widen what Allow turns on"
+asked UTERM-024 to state how an adopted group's members take part, and UTERM-024 shipped without it. This meets the risk
+as written. M1 gains a check for it.
 
 Skipped by `proposals.py next`: UTERM-029 M1-M3, because UTERM-026 has no queue row for its unfinished milestones.
 

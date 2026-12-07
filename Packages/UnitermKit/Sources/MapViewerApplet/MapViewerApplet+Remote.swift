@@ -8,7 +8,8 @@ import Theme
 ///
 /// A pin command edits the document the way the user's pin actions do. It is one undo step, marks
 /// the map unsaved, and reaches the file only through the user's Save. Every command answers at
-/// once, so no reply pends. A command that throws changes nothing.
+/// once, except that `read-pins` may hold its reply until its listing is built. A command that
+/// throws changes nothing.
 ///
 /// A caller must hold the path-reading power over the pane's file, checked here at the effect so a
 /// command that waited for its turn is checked as it runs. A refusal names no path.
@@ -44,6 +45,12 @@ extension MapViewerApplet: AppletCommandHandling {
     case "set-region":
       return .immediate(try setRegion(arguments))
 
+    case "pins":
+      return .immediate(try startListing(command))
+
+    case "read-pins":
+      return try readListing(command)
+
     default:
       throw AppletCommandError(.unknownCommand, "the map has no such command")
     }
@@ -52,6 +59,42 @@ extension MapViewerApplet: AppletCommandHandling {
   static let editCommands: Set<String> = ["add-pin", "remove-pin", "clear-pins", "set-pins"]
 
   // MARK: Commands
+
+  /// Snapshots the document for the caller's listing and answers at once with its handle. The
+  /// listing builds off the main thread, and `read-pins` reads it a page at a time. The command
+  /// replaces the listing the caller held, which is its effect.
+  private func startListing(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> JSONValue
+  {
+    guard let caller = command.caller else {
+      throw AppletCommandError(.refused, "a listing belongs to a program's grant")
+    }
+
+    guard command.access.mayShow(source: record.path) else { throw ControlDispatcher.unreadable }
+
+    if editBlock == .opening { throw Self.error(for: .blocked(.opening)) }
+
+    let handle = listings.begin(
+      for: caller, snapshot: document ?? GeoJSONPatcher.emptyDocument, path: record.path)
+
+    return .object(["handle": .string(handle)])
+  }
+
+  /// Reads one page of the caller's listing. The gate runs again on every read, and again when a
+  /// read that waited is answered, so a Save As to a place the caller may not read ends the reads.
+  private func readListing(_ command: ValidatedAppletCommand) throws(AppletCommandError)
+    -> AppletCommandReply
+  {
+    guard case .string(let handle)? = command.arguments["handle"] else {
+      throw AppletCommandError(.badArgument, "the handle is missing")
+    }
+
+    let offset = Self.number(command.arguments["offset"]).map { Int($0) } ?? 0
+    let access = command.access
+
+    return try listings.read(
+      handle: handle, offset: offset, for: command.caller, mayShow: { access.mayShow(source: $0) })
+  }
 
   /// Puts a pin on the map, or changes one. A stored ID names the pin, and a pin with that ID is
   /// patched in place, or added when none holds it. A position with the coordinate the caller
@@ -275,12 +318,35 @@ extension MapViewerApplet: AppletCommandHandling {
       ]))
   }
 
-  /// Tells an attached driver which pin the user selected. A pin carries only its source marker, so
-  /// nothing from the user's file reaches the driver.
+  /// Tells an attached driver which pin the user selected. The event names the pin by the address
+  /// a listing gives, but only when the receiver may see the pane's file now. Otherwise it carries
+  /// the source marker alone, so nothing from the user's file reaches a driver that may not read it.
   func pinSelected(_ annotation: MapPinAnnotation) {
     guard events.isConnected else { return }
 
-    events.emit("pin-selected", .object(["source": .string("file")]))
+    var fields: [String: JSONValue] = ["source": .string("file")]
+
+    if events.access.mayShow(source: record.path), let address = selectedAddress(of: annotation) {
+      fields[address.key] = address.value
+    }
+
+    events.emit("pin-selected", .object(fields))
+  }
+
+  /// The address of a selected pin: its stored ID when that alone names it, else its position with
+  /// the coordinate the map shows there.
+  private func selectedAddress(of annotation: MapPinAnnotation) -> (
+    key: String, value: JSONValue
+  )? {
+    let pin = annotation.pin
+
+    guard let ordinal = pin.id.split(separator: ":").first.flatMap({ Int($0) }) else { return nil }
+
+    if pin.id.hasSuffix(":0"), let id = addressIndex.uniqueIDs[ordinal] {
+      return ("id", .string(id))
+    }
+
+    return ("at", MapPinListings.address(position: pin.id, coordinate: pin.coordinate))
   }
 
   private static func wrapped(longitude: Double) -> Double {
@@ -470,6 +536,20 @@ extension MapViewerApplet {
           ]),
         ]), onePerTurn: true),
       AppletMessageSchema(
+        name: "pins",
+        summary:
+          "Takes a snapshot of the map's document as it is now, which reflects every edit already answered, and answers at once with a handle. Read the listing with read-pins. A caller holds one listing, and a new pins call replaces it. The listing ends when the run ends, the grant is revoked, the pane's control changes, the pane closes, or the map loads another file or clears its file. Lists every pin the file holds, including the ones past the map's point limit, and the points in a geometry collection with editable false. Needs the path-reading power over the pane's file, like the pin edits. A pane that is opening its file refuses. A pane whose edited document the reader refuses still lists its current bytes.",
+        example: .object([:])),
+      AppletMessageSchema(
+        name: "read-pins",
+        summary:
+          "Reads one page of the listing a pins call made, from the snapshot that call took, whatever edits landed since. Answers with pins, offset, and total. Read again at offset plus the number of pins returned until the offset reaches total. Each entry has an id when the pin's stored ID alone names it, else an at address of its position and coordinate. It always has label, coordinate, and editable. Pass id or at straight to add-pin or remove-pin. A page holds at most 1,024 pins and fits 56 KiB, and a label is cut to 1,024 bytes. May wait until the listing is built. The gate runs on every read against the snapshot's file and the pane's file now, and a refusal keeps the listing. An unknown handle, or one a newer pins call replaced, is not found.",
+        arguments: AppletObjectSchema([
+          "handle": .init(.string(maxBytes: 32)),
+          "offset": .init(.integer(minimum: 0, maximum: Int(Int32.max)), required: false),
+        ]),
+        example: .object(["handle": .string("p1"), "offset": .number(0)]), mayWait: true),
+      AppletMessageSchema(
         name: "set-region",
         summary:
           "Moves the map to show a region, given as a center and a span in degrees. The region's edges must stay between the poles. The region is saved with the pane, as Go to Place saves one.",
@@ -500,11 +580,19 @@ extension MapViewerApplet {
       AppletMessageSchema(
         name: "pin-selected",
         summary:
-          "The user selected one pin. The event carries only source file, and no ID, coordinate, or other value from the file. Selecting a cluster sends no event.",
+          "The user selected one pin. The event carries source file. It also carries the pin's address, an id or an at, when the receiver may read the pane's file now, checked as the event is sent. The address is the one pins gives and add-pin and remove-pin take. A receiver that may not read the file gets source alone, and no value from the file. Selecting a cluster sends no event.",
         arguments: AppletObjectSchema([
-          "source": .init(.choice(["file"]))
+          "source": .init(.choice(["file"])),
+          "id": .init(.string(maxBytes: CommandPinLimits.maxIDBytes), required: false),
+          "at": .init(at, required: false),
         ]),
-        example: .object(["source": .string("file")])),
+        example: .object([
+          "source": .string("file"),
+          "at": .object([
+            "position": .string("3:0"),
+            "coordinate": .object(["latitude": .number(37.77), "longitude": .number(-122.42)]),
+          ]),
+        ])),
     ],
     retired: [
       AppletRetiredCommand(

@@ -49,6 +49,8 @@ final class GeoJSONPatcherFuzzTests: XCTestCase {
         continue
       }
 
+      Self.assertListing(of: document, matches: layer, "seed \(seed), iteration \(iteration)")
+
       for step in 0..<(1 + Int(random.next() % 5)) {
         let edit = Self.edit(for: layer, using: &random)
         let context = "seed \(seed), iteration \(iteration), step \(step), edit \(edit.edit)"
@@ -72,6 +74,8 @@ final class GeoJSONPatcherFuzzTests: XCTestCase {
         }
 
         edits += 1
+
+        Self.assertListing(of: patched, matches: next, context)
 
         switch edit.kind {
         case .add where next.pins.count < Self.limits.maxPoints:
@@ -114,6 +118,20 @@ final class GeoJSONPatcherFuzzTests: XCTestCase {
           XCTAssertEqual($0 as? PinEditError, .invalidCoordinate)
         }
       }
+    }
+  }
+
+  /// The listing names the pins the shipped reader shows, by the reader's own IDs. A document the
+  /// reader truncates or skips a point of has no one-to-one pairing, so it is not compared.
+  private static func assertListing(of data: Data, matches layer: GeoFileLayer, _ context: String) {
+    guard !layer.truncated, layer.invalidCoordinates == 0 else { return }
+
+    do {
+      let listed = try GeoJSONPatcher.listing(of: data)
+
+      XCTAssertEqual(listed.map(\.position), layer.pins.map(\.id), context)
+    } catch {
+      XCTFail("the listing threw \(error), \(context)")
     }
   }
 
