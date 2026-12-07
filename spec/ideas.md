@@ -570,3 +570,16 @@ hand-check tester found it hard to take in. The review could group the powers,
 lead with the ones that matter most, or fold the details under each one. Each
 power's display text says what it allows, and none of it may be dropped to make
 the sheet shorter.
+
+## Terminal: scrollbar and selection clipboard
+
+A terminal shows no scrollbar for its scrollback. libghostty already reports the position through
+`GHOSTTY_ACTION_SCROLLBAR`, which uniterm ignores today. Separately, a selection clipboard would let copy-on-select and
+middle-click paste work. uniterm tells libghostty it has none. Still open: whether the scrollbar overlays the text or
+takes a column, and whether the selection clipboard is a private pasteboard.
+
+## Terminal: fallback TERM beyond plain ssh
+
+A program-mode `ssh` gets `TERM=xterm-256color`, but `mosh`, `autossh`, and wrapper scripts keep `xterm-ghostty`.
+Hosts without its terminfo then break. Options: a user-editable list of program names, or sending the terminfo entry to
+the remote host.
