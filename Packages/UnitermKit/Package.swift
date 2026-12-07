@@ -413,7 +413,8 @@ let package = Package(
         "ImageViewerApplet", "ImageViewerModel", "ImageWire", "ImageDecoding", "ImageDecoderHelper",
         "HelperHost", "AppletKit",
         "StatusKit", "Theme", "SourceAccess", "AppletTestSupport", "ImageTestSupport",
-      ]),
+      ],
+      resources: [.copy("Fixtures")]),
     .testTarget(
       name: "BrowserAppletTests",
       dependencies: [

@@ -98,6 +98,28 @@ fixed ones.
   runner, which is a VM, the HEIF encoder goes through VideoToolbox's paravirtualized path to the host, and that call
   never returned. The hang is in making the fixture, before uniterm's helper sees anything.
 - Status: cause known. The fix needs a choice of how the test gets samples for encoders the VM hands to its host.
+- Fix: "Commit the image helper test's samples instead of encoding them". The test reads 18 committed samples, one per
+  encodable image type, and runs no system encoder. Awaiting clean CI runs.
+
+### `QuestionsUITests.testEscapePressesCancel`, a system panel took the keyboard
+
+- Seen: 2026-12-07, once, in CI `app (1)` attempt 1 of #211, run 47774360741. #211 changes only the image helper
+  test's samples, which this test never reaches. The test did not run first in its shard. It ran right after
+  `testEscapeClosesTheFilePanelBeforeItCancels`, in the same shard selection as the `PlaceholderPaneReviewUITests`
+  entry.
+- Evidence: `QuestionsUITests.swift:462` read a nil outcome where "cancelled" was expected, after the 15 s wait.
+- Evidence: the kept log shows a window of class `SPRoundedWindow`, from `SafariPlatformSupport.framework`, becoming
+  key in uniterm at 08:19:19.152, at level 101 with frame `{{505, -130}, {312, 237}}`. The test found the name field at
+  08:19:19.64 and sent Escape at 08:19:19.73. uniterm logged no input record for that Escape.
+- Evidence: the same panel class became key in uniterm 8 other times in that shard and 7 times in #209's shard, during
+  passing tests. #211's other sightings all sat at `{{582, 363}, {312, 237}}`. #209's sat at four places, two of them
+  at `{{505, -130}}` as here. So the panel at that place does not always fail a test.
+- Suspected cause: a system panel, perhaps an AutoFill suggestion for the name field, took the keyboard as the form
+  opened. The Escape went to it or was dropped, so the form never cancelled. Not confirmed. What shows the panel, why
+  it takes key, and why it failed only this test are unknown.
+- Next sighting: in the shard's kept log, look for a `window_became_key ... class=SPRoundedWindow` line just before
+  the failing test's key, and for the key's own input record.
+- Status: unresolved.
 
 ### `NetworkControlTests.testARegexRuleAndARemovedRule`
 
