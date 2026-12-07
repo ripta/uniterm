@@ -138,3 +138,97 @@ raises it.
   - ADR candidate: `AppletUndoState` requiring `Encodable` binds every applet. The user decided it at planning, and the
     proposal records it. It was not recorded as an ADR candidate.
   - ADR candidate: "a display never labels a claim as verified". This is narrow, so it was not recorded.
+
+## M3: Pick mode
+
+Commit: "Pick a pane or tab for the Pane Inspector with a click that touches nothing".
+
+### What was built
+
+- Tab lookup: `AppletTabItem` stores its tab ID. One public `AppletTabBar.tabID(under:within:)` maps a hit view to a tab,
+  so WindowKit never names the item type.
+- Resolving a pick: `MainWindowController.pick(atWindowPoint:)` finds the pane from its whole frame, then the tab. It
+  keeps the tab only when the applet still publishes it.
+- The model holds a picked tab. A picked tab that closes shows "The picked tab is gone", and its pane stays shown.
+- `PanePicker` filters events through one gate, in a new `UnitermApplication`. That is now `NSPrincipalClass`, and
+  `RecordingApplication` subclasses it. The gate runs ahead of every local monitor. In pick mode:
+  - It drops whole clicks, from press through drag to release, for every button.
+  - It drops motion, enter, exit, cursor updates, and scroll everywhere except the panel.
+  - It takes only an unmodified Esc, along with that key's repeats and its key-up.
+  - A held press keeps draining until its release comes, unless the app deactivates.
+- Overlay windows: a transparent window sits just above each main window while picking. It never becomes key, is
+  non-activating, has an alpha of 0.01, joins full-screen Spaces, and is left out of the Window menu. It follows its
+  window, and leaves the screen when that window closes or minimizes.
+- The panel gains a Pick button and a "Follow focus" toggle. Pick mode ends on deactivate, on panel close, or when the
+  covered window under the pointer closes.
+
+### Evidence for the two conditional choices
+
+- The gate, Option B: a probe showed that local monitors run inside `sendEvent`, in no stable order. So the map's
+  own monitor could act on a pick click before a pick-mode monitor. `testAMapsOwnMonitorNeverSeesAPickClick` shows that
+  a pick on a map opens no pin menu and changes no focus.
+- The overlay: a pick click on a non-key window raised it, because the window server raises a window before the app
+  sees the click. A child overlay still raised its parent. Standalone overlays held. As a positive control, the same
+  click outside pick mode raised and keyed the window.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| `make fmt-check`, `make lint`, `make check`, `make build` | pass |
+| `make test-package-select PACKAGE_TESTS='AppletKitTests WindowKitTests'` | pass, 201 s |
+| scoped UI: PaneInspector, Tabs, Marker, DockedPalette, MapViewer, TerminalLink, Questions | pass, 618 s, on the tree before the fix round |
+| full `make test-app`, final tree | pass, 2988 s |
+| `proposals.py check` | clean |
+
+Scope: the planned classes plus QuestionsUITests. The full UI suite ran, as the approved worst case required, because
+the principal-class gate and the overlays are app-wide. An earlier full run found two failures in the new tests,
+and both were fixed:
+
+- A menu pop-up closing under the pointer ended pick mode.
+- The close check read a window list the controller had already left.
+
+### Best guesses
+
+These are logged in the proposal:
+
+- One pick ends pick mode.
+- Only a primary press picks.
+- A press on a window with no pane is dropped and picks nothing.
+- A picked tab opens even if the user collapsed it.
+- The follow toggle only turns following on.
+- Only an unmodified Esc is taken.
+- The gate and the overlay, with the evidence above.
+- A held press drains across the end of pick mode, unless the app deactivates.
+
+The proposal records these gaps:
+
+- No UI test covers a web page's pointer events.
+- A scrolled bar and a marker pick are covered by package tests only.
+- A controller's synthesized input is not blocked.
+- A window opened during pick mode gets no overlay.
+
+The pick pointer is a hand check. The UI test runner cannot read the cursor.
+
+### Review
+
+- Reviewer:
+  - CONFIRMED, fixed: an overlay stayed on screen after its window closed or minimized. Two tests failed before the
+    fix.
+  - PLAUSIBLE, confirmed, fixed: ending pick mode forgot a held press. Two tests cover the drain rule.
+  - PLAUSIBLE, not confirmed by trace: a stuck hover. Pick mode starts from the panel, so every pane has already seen
+    its mouse-exit.
+  - Fixed: the window settings saved per window are now keyed by window number.
+  - Fixed: the doc on the AppKit premise test now says what it guards.
+  - Reworded: the Decision Log entry on "A floating panel". That user decision is honored in substance, since Esc is
+    still the only key taken. Only the mechanism changed, from a monitor to a `sendEvent` gate. No Pending override
+    was needed.
+- adr-impact: consistent with ADR-02, ADR-04, ADR-05, ADR-07, and ADR-08.
+  - ADVISORY, ADR-04: Esc is taken from the focused applet only while picking, and the only notice is the Pick
+    button's tooltip.
+- ADR candidate recorded as Undecided in the proposal: "app-level input suppression happens only in the one
+  `UnitermApplication` `sendEvent` gate, never in per-applet monitors".
+- Captures viewed by the implementer:
+  - After a pick, the panel shows the picked pane and that pane is not focused.
+  - A picked background tab shows "Showing the picked tab", while its pane's selected tab is unchanged.
+  - The panel shows over a full-screen window.

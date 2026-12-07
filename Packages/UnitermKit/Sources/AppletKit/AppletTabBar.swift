@@ -43,6 +43,9 @@ final class AppletTabItem: NSView {
     didSet { refreshAccessibility() }
   }
 
+  /// The ID of the tab this item shows, set each time the bar updates.
+  var tabID: AppletTabID?
+
   var title = "" {
     didSet {
       label.stringValue = title
@@ -318,6 +321,7 @@ public final class AppletTabBar: NSView {
 
     for (index, item) in items.enumerated() {
       item.index = index
+      item.tabID = tabs[index].id
       item.title = tabs[index].title
       item.markers = tabs[index].markers.ordered
       item.isSelected = index == selected
@@ -373,6 +377,27 @@ public final class AppletTabBar: NSView {
 
   var isLeadingFadeShowing: Bool { !leadingFade.isHidden }
   var isTrailingFadeShowing: Bool { !trailingFade.isHidden }
+
+  /// The ID of the tab whose item holds `view`, a view somewhere under `root`. The walk climbs from
+  /// `view` and stops at `root`, so a bar outside `root` is never read. It finds a tab for a hit on
+  /// a tab's title, its markers, or its close button, and none for the new-tab control, the bar's
+  /// background, or a view outside every item. The host uses it to map a click to a tab without
+  /// naming the item type.
+  public static func tabID(under view: NSView, within root: NSView) -> AppletTabID? {
+    guard view === root || view.isDescendant(of: root) else { return nil }
+
+    var current: NSView? = view
+
+    while let candidate = current {
+      if let item = candidate as? AppletTabItem { return item.tabID }
+
+      if candidate === root { return nil }
+
+      current = candidate.superview
+    }
+
+    return nil
+  }
 
   /// Scrolls the tabs sideways by this much, as a wheel or a trackpad does.
   public func scroll(by delta: CGFloat) {

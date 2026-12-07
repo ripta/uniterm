@@ -1,4 +1,5 @@
 import AppKit
+import AppletKit
 import Foundation
 import PaneModel
 import ScriptHost
@@ -19,7 +20,9 @@ import ScriptHost
 final class PaneInspectorModel {
   enum Target: Equatable {
     case following
-    case picked(window: UInt64, pane: NodeID)
+    /// A pane chosen in pick mode, and the tab the click landed on, when it landed on one. The
+    /// tab is held by its ID, so a tab that closes shows as gone while the pane stays shown.
+    case picked(window: UInt64, pane: NodeID, tab: AppletTabID?)
   }
 
   /// Runs an action at the end of the current turn.
@@ -98,8 +101,8 @@ final class PaneInspectorModel {
     markDirty()
   }
 
-  func pick(window: UInt64, pane: NodeID) {
-    target = .picked(window: window, pane: pane)
+  func pick(window: UInt64, pane: NodeID, tab: AppletTabID? = nil) {
+    target = .picked(window: window, pane: pane, tab: tab)
     markDirty()
   }
 
@@ -137,22 +140,24 @@ final class PaneInspectorModel {
     case .following:
       guard let controller = windows.launchAnchorController else { return .empty }
 
-      return inspect(controller, pane: controller.focusedPane)
+      return inspect(controller, pane: controller.focusedPane, pickedTab: nil)
 
-    case .picked(let window, let pane):
+    case .picked(let window, let pane, let tab):
       guard let controller = windows.controller(forScriptWindow: window) else {
         return .gone(window: window, pane: pane)
       }
 
-      return inspect(controller, pane: pane)
+      return inspect(controller, pane: pane, pickedTab: tab)
     }
   }
 
-  private func inspect(_ controller: MainWindowController, pane: NodeID) -> PaneInspection {
+  private func inspect(
+    _ controller: MainWindowController, pane: NodeID, pickedTab: AppletTabID?
+  ) -> PaneInspection {
     guard let snapshot = controller.snapshot(of: pane, reading: PaneInspection.readFields) else {
       return .gone(window: controller.scriptWindowID, pane: pane)
     }
 
-    return PaneInspection.build(from: snapshot)
+    return PaneInspection.build(from: snapshot, pickedTab: pickedTab)
   }
 }

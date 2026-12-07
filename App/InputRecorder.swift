@@ -18,7 +18,7 @@
   /// never reaches the log. A flagsChanged event carries them whoever sent it, since it holds a
   /// modifier key and never a character.
   @MainActor
-  final class RecordingApplication: NSApplication {
+  final class RecordingApplication: UnitermApplication {
     private let logger = Logger(subsystem: "dev.uniterm.app", category: "input-recording")
     private let keyWindowRecorder = KeyWindowRecorder()
     private var started = false

@@ -187,6 +187,6 @@
 		<true/>
 	</dict>
 	<key>NSPrincipalClass</key>
-	<string>NSApplication</string>
+	<string>$(PRODUCT_MODULE_NAME).UnitermApplication</string>
 </dict>
 </plist>

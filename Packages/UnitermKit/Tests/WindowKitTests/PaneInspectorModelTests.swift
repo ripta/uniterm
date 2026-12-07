@@ -249,6 +249,115 @@ final class PaneInspectorModelTests: XCTestCase {
     XCTAssertTrue(rig.model.inspection.sections.isEmpty)
   }
 
+  /// Catches a picked tab that opens only if it is selected. A background tab starts expanded and
+  /// says it is picked. The selected tab stays expanded, and no tab is selected by the pick.
+  func testAPickedBackgroundTabStartsExpandedAndTheSelectedTabStaysOpen() throws {
+    let rig = makeRig()
+    let (controller, binding) = try rig.fixture.openWindow()
+    let applet = try XCTUnwrap(rig.fixture.made.first)
+
+    applet.tabCount = 3
+    applet.selectedTabIndex = 2
+
+    rig.model.pick(
+      window: controller.scriptWindowID, pane: NodeID(rawValue: binding.pane), tab: applet.tabID(0))
+    rig.model.setActive(true)
+
+    let tabs = rig.model.inspection.sections.filter(\.isCollapsible)
+
+    XCTAssertEqual(tabs.map(\.heading), ["Tab 1 (picked)", "Tab 2", "Tab 3 (selected)"])
+    XCTAssertEqual(tabs.map(\.startsExpanded), [true, false, true])
+    XCTAssertEqual(applet.selectedTabIndex, 2, "the pick selected a tab")
+  }
+
+  /// Catches a closed picked tab that takes the pane down with it, or one that moves the target to
+  /// another tab. The pane's sections stay, and a section says the tab is gone. The target keeps its
+  /// ID.
+  func testAPickedTabThatClosesShowsAsGoneAndThePaneStaysShown() throws {
+    let rig = makeRig()
+    let (controller, binding) = try rig.fixture.openWindow()
+    let pane = NodeID(rawValue: binding.pane)
+    let applet = try XCTUnwrap(rig.fixture.made.first)
+
+    applet.tabCount = 3
+
+    let tab = applet.tabID(1)
+
+    rig.model.pick(window: controller.scriptWindowID, pane: pane, tab: tab)
+    rig.model.setActive(true)
+
+    XCTAssertNil(rig.model.inspection.sections.first { $0.id == "picked-tab-gone" })
+
+    applet.removeTab(at: 1)
+    rig.model.markDirty()
+    rig.turn.end()
+
+    let sections = rig.model.inspection.sections
+
+    XCTAssertEqual(
+      rig.model.inspection.state, .shown(window: controller.scriptWindowID, pane: pane))
+    XCTAssertTrue(sections.contains { $0.id == "pane" })
+    XCTAssertEqual(
+      sections.first { $0.id == "picked-tab-gone" }?.fields.map(\.value),
+      [.note("The picked tab is gone")])
+    XCTAssertEqual(
+      rig.model.target, .picked(window: controller.scriptWindowID, pane: pane, tab: tab))
+  }
+
+  /// Catches a picked pane that closes and lets the panel land somewhere else. The panel shows the
+  /// pane as gone, the target stays the picked pane, and following only resumes by asking.
+  func testAPickedPaneThatClosesShowsAsGoneAndTheTargetStays() async throws {
+    let rig = makeRig()
+    let (controller, binding) = try rig.fixture.openWindow()
+    let first = NodeID(rawValue: binding.pane)
+
+    _ = try await rig.fixture.openPane(
+      kind: "terminal", beside: binding, axis: nil, directory: nil)
+
+    let second = try XCTUnwrap(controller.paneArea.tree.paneIDs.last { $0 != first })
+    let id = controller.scriptWindowID
+
+    rig.model.pick(window: id, pane: second)
+    rig.model.setActive(true)
+
+    XCTAssertEqual(rig.model.inspection.state, .shown(window: id, pane: second))
+
+    controller.closePane(second, appletEnded: true)
+    rig.turn.end()
+
+    XCTAssertEqual(rig.model.inspection.state, .gone(window: id, pane: second))
+    XCTAssertEqual(rig.model.target, .picked(window: id, pane: second, tab: nil))
+
+    rig.model.read()
+
+    XCTAssertEqual(rig.model.inspection.state, .gone(window: id, pane: second))
+  }
+
+  /// Catches a follow toggle that waits for the next poll. After a pick, following and one read
+  /// show the focused pane in the same turn.
+  func testFollowingAfterAPickShowsTheFocusedPaneAtOnce() async throws {
+    let rig = makeRig()
+    let (controller, binding) = try rig.fixture.openWindow()
+    let first = NodeID(rawValue: binding.pane)
+
+    _ = try await rig.fixture.openPane(
+      kind: "terminal", beside: binding, axis: nil, directory: nil)
+
+    let second = try XCTUnwrap(controller.paneArea.tree.paneIDs.last { $0 != first })
+
+    controller.paneArea.focus(second, keyboard: false)
+    rig.model.pick(window: controller.scriptWindowID, pane: first)
+    rig.model.setActive(true)
+
+    XCTAssertEqual(field("node", in: rig.model), .text(String(first.rawValue)))
+
+    rig.model.follow()
+    rig.model.read()
+
+    XCTAssertEqual(rig.model.target, .following)
+    XCTAssertEqual(field("node", in: rig.model), .text(String(second.rawValue)))
+  }
+
   /// Catches a panel that has nothing to say when no window is open. It says so and holds no stale
   /// pane.
   func testWithNoWindowThereIsNothingToShow() throws {

@@ -445,6 +445,13 @@ final class PaneAreaView: NSView {
     paneViews.first { _, frame in view.isDescendant(of: frame.applet.view) }?.key
   }
 
+  /// The pane whose frame view holds `view`, its badge and marker cluster included. A hidden pane,
+  /// such as one behind a zoomed pane, is skipped. A divider or the area's own background is in no
+  /// pane.
+  func pane(framing view: NSView) -> NodeID? {
+    paneViews.first { _, frame in !frame.isHidden && view.isDescendant(of: frame) }?.key
+  }
+
   /// Runs after each event the window handles, once the focus mark has followed the responder.
   var onResponderUpdate: (() -> Void)?
 

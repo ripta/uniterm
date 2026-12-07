@@ -88,12 +88,22 @@ extension PaneInspection {
   static let readFields: PaneSnapshot.Fields = .all
 
   /// Builds the inspection of a snapshot that read `readFields`.
-  static func build(from snapshot: PaneSnapshot) -> PaneInspection {
+  ///
+  /// A picked tab starts expanded, whether or not it is selected. A picked tab the applet no longer
+  /// publishes adds a note that says so, and the pane's own sections still show.
+  static func build(from snapshot: PaneSnapshot, pickedTab: AppletTabID? = nil) -> PaneInspection {
     var sections = [paneSection(snapshot)]
+
+    if let pickedTab, !snapshot.tabs.all.contains(where: { $0.id == pickedTab }) {
+      sections.append(
+        InspectorSection(
+          id: "picked-tab-gone", heading: "Picked tab",
+          fields: [note("picked-tab-gone-note", "Picked tab", "The picked tab is gone")]))
+    }
 
     sections.append(contentsOf: controllerSections(snapshot.controllerRows))
     sections.append(descriptionSection(snapshot))
-    sections.append(contentsOf: tabSections(snapshot))
+    sections.append(contentsOf: tabSections(snapshot, picked: pickedTab))
 
     return PaneInspection(
       state: .shown(window: snapshot.window, pane: snapshot.pane), sections: sections)
@@ -264,15 +274,24 @@ extension PaneInspection {
     return InspectorSection(id: "description", heading: "Description", fields: fields)
   }
 
-  private static func tabSections(_ snapshot: PaneSnapshot) -> [InspectorSection] {
+  /// The ID of the section that shows a tab. The panel keeps a hand toggle under it.
+  static func tabSectionID(_ tab: AppletTabID) -> String { "tab-\(tab)" }
+
+  private static func tabSections(_ snapshot: PaneSnapshot, picked: AppletTabID?)
+    -> [InspectorSection]
+  {
     let tabs = snapshot.tabs
 
     return tabs.all.enumerated().map { index, tab in
-      let key = "tab-\(tab.id)"
+      let key = tabSectionID(tab.id)
       let isSelected = tab.id == tabs.selected
+      let isPicked = tab.id == picked
+
+      let marks = [isSelected ? "selected" : nil, isPicked ? "picked" : nil].compactMap { $0 }
+      let suffix = marks.isEmpty ? "" : " (\(marks.joined(separator: ", ")))"
 
       return InspectorSection(
-        id: key, heading: "Tab \(index + 1)\(isSelected ? " (selected)" : "")",
+        id: key, heading: "Tab \(index + 1)\(suffix)",
         fields: [
           text("\(key)-id", "Tab ID", tab.id.description),
           text("\(key)-title", "Title", tab.title),
@@ -280,7 +299,7 @@ extension PaneInspection {
             id: "\(key)-details", label: "Details",
             value: .json(.array(tab.details.map(JSONValue.string)))),
           note("\(key)-selected", "Selected", yesNo(isSelected)),
-        ], isCollapsible: true, startsExpanded: isSelected)
+        ], isCollapsible: true, startsExpanded: isSelected || isPicked)
     }
   }
 }

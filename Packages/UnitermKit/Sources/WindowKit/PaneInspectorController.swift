@@ -35,9 +35,12 @@ public final class PaneInspectorController {
 
   private let model: PaneInspectorModel
   private let copier: InspectorCopier
+  let picker: PanePicker
   private var panel: PaneInspectorPanel?
   private var stack: FlippedStack?
   private var scroll: NSScrollView?
+  private var pickButton: NSButton?
+  private var followButton: NSButton?
   private var observers: [NSObjectProtocol] = []
   private var appIsActive: Bool
 
@@ -81,12 +84,26 @@ public final class PaneInspectorController {
 
   /// `appIsActive` is the app's state when the controller is made. A test names it, since a test
   /// host is not the active app.
-  init(windows: WindowSet, pasteboard: NSPasteboard, appIsActive: Bool) {
+  init(
+    windows: WindowSet, pasteboard: NSPasteboard, appIsActive: Bool, picker: PanePicker? = nil
+  ) {
     model = PaneInspectorModel(windows: windows)
     copier = InspectorCopier(pasteboard: pasteboard)
     self.appIsActive = appIsActive
+    self.picker = picker ?? PanePicker(environment: .live(windows: windows))
 
     model.onChange = { [weak self] in self?.draw() }
+
+    if picker == nil {
+      self.picker.environment.panelWindowNumber = { [weak self] in
+        guard let panel = self?.panel, panel.isVisible else { return nil }
+
+        return panel.windowNumber
+      }
+    }
+
+    self.picker.onPick = { [weak self] pick in self?.picked(pick) }
+    self.picker.onEnd = { [weak self] in self?.syncHeader() }
 
     let center = NotificationCenter.default
 
@@ -127,8 +144,63 @@ public final class PaneInspectorController {
     if model.isActive {
       if stack?.arrangedSubviews.isEmpty == true { draw() }
     } else {
+      picker.end(forgettingPresses: !appIsActive)
       releaseRetained()
     }
+  }
+
+  // MARK: Pick mode
+
+  private func picked(_ pick: PanePick) {
+    if let tab = pick.tab { expansion[PaneInspection.tabSectionID(tab)] = nil }
+
+    model.pick(window: pick.window, pane: pick.pane, tab: pick.tab)
+    readAndShowTarget()
+  }
+
+  /// Reads the target now and draws. A pick of the pane already shown reads an equal inspection and
+  /// draws nothing, though the line that says what the panel does has changed.
+  private func readAndShowTarget() {
+    let drawn = drawCount
+
+    model.read()
+
+    if drawCount == drawn { draw() }
+
+    syncHeader()
+  }
+
+  @objc private func pickPressed(_ sender: NSButton) {
+    if picker.isArmed {
+      picker.end()
+    } else {
+      picker.start()
+    }
+
+    syncHeader()
+  }
+
+  @objc private func followPressed(_ sender: NSButton) {
+    model.follow()
+    readAndShowTarget()
+  }
+
+  /// The target button reads on while pick mode runs. The follow toggle is on while following. It
+  /// can only be turned on, and it is off and disabled only while a pick holds the target.
+  private func syncHeader() {
+    let armed = picker.isArmed
+
+    pickButton?.state = armed ? .on : .off
+    pickButton?.setAccessibilityValue(armed ? "on" : "off")
+    pickButton?.setAccessibilityLabel(armed ? "Stop picking" : "Pick a pane or tab")
+
+    var following = true
+
+    if case .picked = model.target { following = false }
+
+    followButton?.state = following ? .on : .off
+    followButton?.isEnabled = !following
+    followButton?.setAccessibilityValue(following ? "on" : "off")
   }
 
   /// A hidden panel holds no drawn text, no encoded part, and no running encode.
@@ -199,7 +271,49 @@ public final class PaneInspectorController {
       stack.trailingAnchor.constraint(equalTo: scroll.contentView.trailingAnchor),
     ])
 
-    panel.contentView = scroll
+    let pick = FirstClickButton(title: "Pick", target: self, action: #selector(pickPressed(_:)))
+
+    pick.setButtonType(.pushOnPushOff)
+    pick.bezelStyle = .rounded
+    pick.image = NSImage(systemSymbolName: "scope", accessibilityDescription: nil)
+    pick.imagePosition = .imageLeading
+    pick.toolTip = "Click a pane or a tab to inspect it. Esc cancels."
+    pick.setAccessibilityIdentifier("inspector-pick")
+
+    let follow = FirstClickButton(
+      title: "Follow focus", target: self, action: #selector(followPressed(_:)))
+
+    follow.setButtonType(.switch)
+    follow.toolTip = "Show the focused pane again"
+    follow.setAccessibilityIdentifier("inspector-follow")
+
+    let header = NSStackView(views: [pick, follow])
+
+    header.orientation = .horizontal
+    header.spacing = 12
+    header.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 4, right: 12)
+    header.translatesAutoresizingMaskIntoConstraints = false
+
+    scroll.translatesAutoresizingMaskIntoConstraints = false
+
+    let container = NSView()
+
+    container.addSubview(header)
+    container.addSubview(scroll)
+
+    NSLayoutConstraint.activate([
+      header.topAnchor.constraint(equalTo: container.topAnchor),
+      header.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      header.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor),
+      scroll.topAnchor.constraint(equalTo: header.bottomAnchor),
+      scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+      scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+      scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+    ])
+
+    panel.contentView = container
+    pickButton = pick
+    followButton = follow
 
     observers.append(
       NotificationCenter.default.addObserver(
@@ -251,6 +365,8 @@ public final class PaneInspectorController {
       }
     }
 
+    syncHeader()
+
     add(note(Self.targetLine(model.target), identifier: "inspector-target"))
 
     switch inspection.state {
@@ -278,7 +394,8 @@ public final class PaneInspectorController {
   static func targetLine(_ target: PaneInspectorModel.Target) -> String {
     switch target {
     case .following: return "Following the focused pane of the window used last"
-    case .picked: return "Showing the picked pane"
+    case .picked(_, _, let tab):
+      return tab == nil ? "Showing the picked pane" : "Showing the picked tab"
     }
   }
 

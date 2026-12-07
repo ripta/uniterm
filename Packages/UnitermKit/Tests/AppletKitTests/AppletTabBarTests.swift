@@ -799,6 +799,132 @@ extension AppletTabBarTests {
     XCTAssertEqual(closed, [2])
     XCTAssertEqual(opened.presented.shown.count, 0)
   }
+
+  // MARK: Point to tab
+
+  private func hitView(in bar: AppletTabBar, at point: NSPoint) throws -> NSView {
+    try XCTUnwrap(bar.hitTest(bar.convert(point, to: bar.superview)), "nothing under the point")
+  }
+
+  private func rootWithBar(_ bar: AppletTabBar) -> NSView {
+    let root = NSView(frame: NSRect(x: 0, y: 0, width: bar.frame.width, height: 200))
+
+    root.addSubview(bar)
+    bar.frame.origin = NSPoint(x: 0, y: 100)
+
+    return root
+  }
+
+  /// Catches a pick that finds no tab, or the wrong one, for each part of a tab. A hit on the
+  /// title, a marker, and the close button all name the tab they sit in. The new-tab control and a
+  /// view outside the bar name none.
+  func testAHitOnATitleAMarkerOrACloseButtonNamesItsTab() throws {
+    let marker = AppletMarker(kind: .runEnded, actions: [.rebuildTab])
+    let list = tabs(3, markers: [1: [marker]])
+    let bar = makeBar(width: 600, tabs: list, selected: 0)
+    let root = rootWithBar(bar)
+
+    for index in 0..<3 {
+      let frame = bar.frame(ofTab: index)
+      let title = try hitView(in: bar, at: NSPoint(x: frame.minX + 12, y: frame.midY))
+
+      XCTAssertEqual(AppletTabBar.tabID(under: title, within: root), list[index].id)
+    }
+
+    let markerView = try XCTUnwrap(bar.tabItem(at: 1).markerViews.first)
+
+    XCTAssertEqual(AppletTabBar.tabID(under: markerView, within: root), list[1].id)
+
+    let close = try XCTUnwrap(bar.tabItem(at: 2).subviews.compactMap { $0 as? NSButton }.first)
+
+    XCTAssertEqual(AppletTabBar.tabID(under: close, within: root), list[2].id)
+
+    let outside = NSView()
+
+    XCTAssertNil(AppletTabBar.tabID(under: outside, within: root), "a view outside the root")
+    XCTAssertNil(AppletTabBar.tabID(under: root, within: root))
+  }
+
+  /// Catches a tab bar read as a whole: the bar's background, its new-tab control, and a bar that
+  /// hides itself at one tab name no tab, so the host picks the pane.
+  func testTheNewTabControlTheBackgroundAndAHiddenBarNameNoTab() throws {
+    let bar = makeBar(width: 600, tabs: tabs(3), selected: 0)
+    let root = rootWithBar(bar)
+    let newButton = try hitView(
+      in: bar, at: NSPoint(x: bar.frameOfNewButton.midX, y: bar.frameOfNewButton.midY))
+
+    XCTAssertNil(AppletTabBar.tabID(under: newButton, within: root))
+    XCTAssertNil(AppletTabBar.tabID(under: bar, within: root))
+
+    let single = makeBar(width: 600, tabs: tabs(1), selected: 0)
+    let singleRoot = rootWithBar(single)
+
+    XCTAssertTrue(single.isHidden)
+    XCTAssertNil(single.hitTest(single.convert(NSPoint(x: 20, y: 14), to: single.superview)))
+    XCTAssertNil(AppletTabBar.tabID(under: singleRoot, within: singleRoot))
+  }
+
+  /// Catches a scrolled bar that names the tab that was under the point before the scroll. Fourteen
+  /// tabs in 420 points scroll. A hit at the centre of any tab's frame, including one under the
+  /// trailing fade, names that tab.
+  func testAScrolledBarNamesTheTabUnderThePoint() throws {
+    let list = tabs(14)
+    let bar = makeBar(width: 420, tabs: list, selected: 0)
+    let root = rootWithBar(bar)
+
+    bar.scroll(by: 100)
+    bar.layoutSubtreeIfNeeded()
+
+    XCTAssertGreaterThan(bar.scrollOffset, 0)
+    XCTAssertTrue(bar.isTrailingFadeShowing, "the point under the fade needs a fade")
+
+    var named = 0
+
+    for index in list.indices {
+      let frame = bar.frame(ofTab: index)
+      let point = NSPoint(x: frame.midX, y: frame.midY)
+
+      guard bar.viewport.contains(point) else { continue }
+
+      let view = try hitView(in: bar, at: point)
+
+      XCTAssertEqual(AppletTabBar.tabID(under: view, within: root), list[index].id, "tab \(index)")
+      named += 1
+    }
+
+    XCTAssertGreaterThan(named, 1)
+
+    let trailing = bar.viewport.maxX - 6
+    let underFade = try hitView(in: bar, at: NSPoint(x: trailing, y: bar.bounds.midY))
+    let found = AppletTabBar.tabID(under: underFade, within: root)
+
+    XCTAssertNotNil(found, "the fade took the hit instead of the tab beneath it")
+  }
+
+  /// Catches an item that keeps its old tab's ID after the tabs change. Closing a middle tab moves
+  /// the later tabs into the earlier items, and each item must then report the ID now in its
+  /// place.
+  func testItemsReportTheIDsNowInTheirPlaceAfterATabCloses() throws {
+    var list = tabs(4)
+    let bar = makeBar(width: 600, tabs: list, selected: 0)
+    let root = rootWithBar(bar)
+    let closed = list[1].id
+
+    list.remove(at: 1)
+    bar.update(tabs: list, selected: 0, canOpenTab: true)
+    bar.layoutSubtreeIfNeeded()
+
+    for index in list.indices {
+      XCTAssertEqual(
+        AppletTabBar.tabID(under: bar.tabItem(at: index), within: root), list[index].id)
+    }
+
+    let named = list.indices.compactMap {
+      AppletTabBar.tabID(under: bar.tabItem(at: $0), within: root)
+    }
+
+    XCTAssertFalse(named.contains(closed))
+  }
 }
 
 extension NSView {

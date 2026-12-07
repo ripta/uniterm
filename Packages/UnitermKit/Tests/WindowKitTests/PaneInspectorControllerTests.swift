@@ -1,5 +1,8 @@
 import AppKit
 import AppletKit
+import PaneModel
+import ScriptHost
+import ScriptWire
 import XCTest
 
 @testable import WindowKit
@@ -231,5 +234,179 @@ final class PaneInspectorControllerTests: XCTestCase {
     for _ in 0..<5 { rig.controller.refreshNow() }
 
     XCTAssertEqual(rig.controller.drawCount, draws)
+  }
+
+  // MARK: Pick mode
+
+  private func makePickRig() throws -> (Rig, PanePicker) {
+    let fixture = ScriptingFixture()
+    let board = NSPasteboard(name: NSPasteboard.Name("uniterm-test-\(UUID().uuidString)"))
+
+    addTeardownBlock { @MainActor in
+      fixture.cleanUp()
+      board.releaseGlobally()
+    }
+
+    _ = try fixture.openWindow()
+
+    let picker = PanePicker(environment: .inert)
+    let controller = PaneInspectorController(
+      windows: fixture.windows, pasteboard: board, appIsActive: true, picker: picker)
+
+    addTeardownBlock { @MainActor in controller.close() }
+
+    return (
+      Rig(fixture: fixture, controller: controller, applet: try XCTUnwrap(fixture.made.first)),
+      picker
+    )
+  }
+
+  private func button(_ id: String, in controller: PaneInspectorController) -> NSButton? {
+    var found: NSButton?
+
+    func walk(_ view: NSView) {
+      if let button = view as? NSButton, button.accessibilityIdentifier() == id { found = button }
+
+      for child in view.subviews { walk(child) }
+    }
+
+    if let content = controller.shownPanel?.contentView { walk(content) }
+
+    return found
+  }
+
+  /// Catches a target button that does nothing, or one that cannot cancel. Pressing it enters pick
+  /// mode and it reads on. Pressing it again leaves pick mode and it reads off.
+  func testThePickButtonStartsAndEndsPickMode() throws {
+    let (rig, picker) = try makePickRig()
+
+    rig.controller.open()
+
+    let pick = try XCTUnwrap(button("inspector-pick", in: rig.controller))
+
+    XCTAssertEqual(pick.accessibilityValue() as? String, "off")
+
+    pick.performClick(nil)
+
+    XCTAssertTrue(picker.isArmed)
+    XCTAssertEqual(pick.accessibilityValue() as? String, "on")
+
+    pick.performClick(nil)
+
+    XCTAssertFalse(picker.isArmed)
+    XCTAssertEqual(pick.accessibilityValue() as? String, "off")
+  }
+
+  /// Catches a pick mode that outlives its panel. Closing the panel, and the app going inactive,
+  /// each end it.
+  func testClosingThePanelOrLeavingTheAppEndsPickMode() throws {
+    let (rig, picker) = try makePickRig()
+
+    rig.controller.open()
+    picker.start()
+    rig.controller.close()
+
+    XCTAssertFalse(picker.isArmed, "closing the panel left pick mode on")
+
+    rig.controller.open()
+    picker.start()
+    NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+
+    XCTAssertFalse(picker.isArmed, "an inactive app kept pick mode on")
+  }
+
+  /// Catches a pick that follows, or a follow toggle that is dead. After a pick the panel shows the
+  /// picked pane, the toggle is enabled, and pressing it shows the focused pane in the same turn and
+  /// disables the toggle.
+  func testPickingTurnsFollowingOffAndTheToggleTurnsItBackOn() async throws {
+    let (rig, picker) = try makePickRig()
+    let controller = try XCTUnwrap(rig.fixture.windows.controllers.first)
+    let first = controller.focusedPane
+
+    _ = try await rig.fixture.openPane(
+      kind: "terminal",
+      beside: ScriptPaneReference(window: controller.scriptWindowID, pane: first.rawValue),
+      axis: nil, directory: nil)
+
+    let second = try XCTUnwrap(controller.paneArea.tree.paneIDs.last { $0 != first })
+
+    controller.paneArea.focus(first, keyboard: false)
+    rig.controller.open()
+
+    let follow = try XCTUnwrap(button("inspector-follow", in: rig.controller))
+
+    XCTAssertFalse(follow.isEnabled)
+    XCTAssertEqual(follow.accessibilityValue() as? String, "on")
+
+    picker.onPick?(PanePick(window: controller.scriptWindowID, pane: second, tab: nil))
+
+    XCTAssertTrue(follow.isEnabled)
+    XCTAssertEqual(follow.accessibilityValue() as? String, "off")
+    XCTAssertEqual(
+      cell("inspector-value-node", in: rig.controller)?.stringValue, String(second.rawValue))
+
+    controller.paneArea.focus(first, keyboard: false)
+    follow.performClick(nil)
+
+    XCTAssertEqual(
+      cell("inspector-value-node", in: rig.controller)?.stringValue, String(first.rawValue))
+    XCTAssertFalse(follow.isEnabled)
+    XCTAssertEqual(
+      cell("inspector-target", in: rig.controller)?.stringValue.hasPrefix("Following"), true)
+  }
+
+  /// Catches a target line that keeps saying the panel follows after a pick of the pane it already
+  /// shows. The inspection of that pane is equal either way, so the read finds nothing changed and
+  /// draws nothing. The line must still say what the panel is doing.
+  func testPickingThePaneAlreadyShownStillUpdatesTheTargetLine() throws {
+    let (rig, picker) = try makePickRig()
+    let controller = try XCTUnwrap(rig.fixture.windows.controllers.first)
+
+    rig.controller.open()
+    XCTAssertTrue(
+      cell("inspector-target", in: rig.controller)?.stringValue.hasPrefix("Following") == true)
+
+    picker.onPick?(
+      PanePick(window: controller.scriptWindowID, pane: controller.focusedPane, tab: nil))
+
+    XCTAssertEqual(
+      cell("inspector-target", in: rig.controller)?.stringValue, "Showing the picked pane")
+
+    let follow = try XCTUnwrap(button("inspector-follow", in: rig.controller))
+
+    follow.performClick(nil)
+
+    XCTAssertTrue(
+      cell("inspector-target", in: rig.controller)?.stringValue.hasPrefix("Following") == true)
+  }
+
+  /// Catches a picked tab that stays shut. A tab the user collapsed by hand opens when it is picked,
+  /// and the panel says it is showing the picked tab.
+  func testAPickedTabOpensEvenWhenTheUserCollapsedIt() throws {
+    let (rig, picker) = try makePickRig()
+    let controller = try XCTUnwrap(rig.fixture.windows.controllers.first)
+
+    rig.applet.tabCount = 3
+    rig.controller.open()
+
+    let tab = rig.applet.tabID(0)
+    let section = "inspector-section-\(PaneInspection.tabSectionID(tab))"
+    let header = try XCTUnwrap(button(section, in: rig.controller))
+
+    XCTAssertEqual(header.accessibilityValue() as? String, "expanded")
+
+    header.performClick(nil)
+
+    XCTAssertEqual(
+      button(section, in: rig.controller)?.accessibilityValue() as? String, "collapsed")
+
+    rig.applet.selectedTabIndex = 1
+    picker.onPick?(
+      PanePick(window: controller.scriptWindowID, pane: controller.focusedPane, tab: tab))
+
+    XCTAssertEqual(
+      button(section, in: rig.controller)?.accessibilityValue() as? String, "expanded")
+    XCTAssertEqual(
+      cell("inspector-target", in: rig.controller)?.stringValue, "Showing the picked tab")
   }
 }

@@ -409,12 +409,12 @@ None.
 - **M2 waited on two bug fixes outside this proposal** — closed on 2026-12-07.
   Both are fixed. UTERM-050 made `currentDirectory` do no file-system work on the main thread, and the shared escape
   helper covers zero-width scalars. Amended 2026-12-07; see Decision Log.
-- **A pick click still raises or keys the window under it** — likelihood: low, impact: medium.
-  The design relies on an app-level event monitor dropping the click before the window handles it. The window server
-  might reorder windows on a mouse-down before that.
-  Mitigation: M3's UI test observes it. If it fails, pick mode places a transparent window that never becomes key or
-  activates just above each main window, and that window takes the click. Where two uniterm windows overlap, the
-  click picks the front one.
+- **A pick click still raises or keys the window under it** — closed on 2026-12-07.
+  The design relied on an app-level filter dropping the click before the window handled it. M3's UI test showed that
+  the window server raises the window under a mouse-down before the app sees it. The window did not become key. M3
+  built the mitigation: pick mode places a transparent window that never becomes key or activates just above each main
+  window, and that window takes the click. Where two uniterm windows overlap, the click picks the front one. Amended
+  2026-12-07; see Decision Log.
 - **The inspection member becomes a contract every applet must keep** — likelihood: high, impact: low.
   Accepted: the member is optional with an empty default, and its sections are for display only. Nothing parses them,
   so a section's shape can change freely. It is not a wire.
@@ -554,7 +554,7 @@ None.
 
 ### M3: Pick mode
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The target button enters pick mode, and the pointer shows it
 - A click on a pane picks it, and a click on a tab in a tab bar picks that tab and expands it
@@ -565,8 +565,9 @@ None.
 - A click on the panel itself during pick mode reaches the panel, and a click on a window that holds no pane picks
   nothing
 - No pointer motion or scroll reaches a terminal with mouse reporting on, or a web page, while pick mode is on
-- If the overlay fallback is built, each overlay takes clicks over its clear pixels, joins a full-screen window's Space,
-  stays below the panel, follows its main window's frame and order, and stays out of the Window menu
+- Each overlay takes clicks over its nearly clear pixels, joins a full-screen window's Space, stays below the panel,
+  follows its main window's frame and order, and stays out of the Window menu. The overlay is built. Amended 2026-12-07;
+  see Decision Log
 - A picked tab ID the applet no longer publishes shows as gone, as a closed tab does
 - Esc leaves pick mode without picking, and the focused applet receives no key
 - Pick mode swallows every mouse-down, right-clicks included, so no tab menu or applet action runs
@@ -580,6 +581,46 @@ None.
 - A picked tab that closes while its pane stays shows as gone, and the pane stays shown
 - A pick in another uniterm window works the same way
 - A UI test picks a background tab and shows it expanded without selecting it in its pane
+
+**As built:**
+
+- Pick mode is `PanePicker`. The target button in a fixed header row of the panel toggles it. Its value reads on or off,
+  and a second press cancels. Pick mode starts only while the app is active, and it ends when the app goes inactive, the
+  panel closes, a window it covers closes under the pointer, a pick lands, or Esc is pressed.
+- The filter sits ahead of every local monitor. The app's `NSApplication` subclass hands each event to a gate before
+  `super.sendEvent`, and the picker installs its filter in that gate. Local monitors run inside `sendEvent`, and a probe
+  showed their order differs between runs, so a monitor an applet added earlier, such as the map's, could act on a pick
+  click first. The debug input recorder subclasses the same class, so input recording still works. The principal class is
+  set in the Info.plist.
+- While pick mode is on, every mouse press, drag, release, motion, enter, exit, cursor update, and scroll in a main
+  window is dropped. Only a primary press picks. Its drags and release are dropped after pick mode has ended, so a
+  terminal with mouse reporting gets no release. Events in the panel pass. Esc ends pick mode, and its repeats and its
+  release are dropped. Other keys pass.
+- A press that lands in a window with no pane picks nothing and leaves pick mode on. The hit-test resolves the pane
+  first, from the whole pane frame, so a click on a badge or a marker cluster picks the pane. Only then does it ask
+  AppletKit for the tab. `AppletTabBar.tabID(under:within:)` is the one public function. It walks up from the hit view to
+  the first tab item and stops at the applet's view.
+- A picked tab is held by its ID beside the pane. It opens when picked, whatever the user did by hand before, and the
+  selection never moves. A picked tab that closes shows a note that it is gone, and the pane's sections stay. A picked
+  pane that closes shows as gone, and the target stays the picked one. The follow toggle is on while following, and
+  pressing it shows the focused pane at once.
+- The overlay fallback is built. A pick click on a window that was not in front raised it, though it did not key it. Each
+  main window gets a separate transparent panel just above it while pick mode runs. It cannot become key or main, it
+  takes the click over its nearly clear pixels, and it holds the crosshair pointer over every pixel. It leaves the
+  screen when its window closes or minimizes. It is not a child window, because a click on a child raised the parent
+  with it.
+- Tests: package tests cover the tab lookup in a scrolled bar, the pane-first resolve, the picker's event rules, the
+  overlay's properties, the model, and the controller. UI tests cover the pick by click, the background tab, the
+  mouse-reporting terminal, Esc, the non-key window, the panel and a paneless window, the endings, the gone cases, the
+  map's own monitor, and a full-screen window. A scrolled bar and a marker are covered by package tests, and the close
+  button by a UI test. A web page that reports pointer events is not covered by a UI test. The same filter drops
+  its events, and the terminal's mouse reports prove the path.
+- Residual: a controller's synthesized input does not pass through the event queue, so pick mode does not block it. A
+  window opened while pick mode runs gets no overlay. The hand check is the pick pointer, since the runner cannot read
+  the pointer. With pick mode on, the pointer is a crosshair over a terminal, a web view, a divider, and the status bar.
+  It is an arrow again once pick mode ends.
+- Found and fixed in this milestone: picking the pane the panel already showed left the line that says what the panel
+  follows unchanged. A menu's pop-up window closing under the pointer also ended pick mode. Both have tests.
 
 ### M4: Per-applet inspection
 
@@ -750,6 +791,36 @@ None.
   snapshot" decisions, and the Risks entry on the two bug fixes. They said both fixes were still to come. Both are in.
   The Risks entry said before: "M2 waits on two bug fixes outside this proposal. The directory-check bug's fix still needs
   a design call." UTERM-050 made that call.
+- 2026-12-07 (run best guess): M3 built. One pick ends pick mode, as an eyedropper does. A user who wants a second pick
+  presses the target button again.
+- 2026-12-07 (run best guess): only a primary press picks, a Control-click included. A right or other press is dropped
+  with its drag and release, picks nothing, and leaves pick mode on. A press on a window with no pane, such as the
+  Controllers window, the status bar, a divider, or the title bar, is dropped the same way.
+- 2026-12-07 (run best guess): a picked tab starts expanded, over a hand collapse. A tab that is both selected and picked
+  reads "(selected, picked)". The follow toggle can only turn following on, and it is disabled while following.
+- 2026-12-07 (run best guess): while pick mode is on, every window but the panel has its motion, enter, exit, cursor
+  update, and scroll dropped. Every key but an unmodified Esc passes to the focused applet.
+- 2026-12-07 (run best guess): the filter that drops pick-mode events sits in an `NSApplication` subclass ahead of
+  `super.sendEvent`, not in a local monitor. Evidence: local monitors run inside `sendEvent`, and a probe of two monitors
+  ran the first-added one first in one run and the second-added one first in another. The map's monitor takes focus on a
+  left press and opens a menu on a right press, so order decides whether a pick click edits the map. A shared filter
+  means no applet can forget to yield. The work keeps Esc as the only key pick mode intercepts, as "A floating panel"
+  says, and the gate does nothing outside pick mode. Only the mechanism changed. A monitor became a `sendEvent` gate,
+  because the order of local monitors is not stable. The user's line in "A floating panel" is left as written.
+- 2026-12-07 (run best guess, addition): the overlay fallback is built, since its trigger fired. With two overlapping
+  windows and the second key, a pick click on the first window's bare strip came back with the first window in front,
+  though no focus-out reached the second. A child overlay failed the same way, since a click on a child raises its parent.
+  A separate transparent panel ordered just above each main window held. Its pixels carry an alpha of 0.01, since a pixel
+  with no alpha lets the click through. "Takes clicks over its clear pixels" in the M3 check now reads "nearly clear". The
+  risk entry is closed. A window opened while pick mode runs gets no overlay.
+- 2026-12-07 (run best guess): pick mode ending from outside while the app stays active keeps draining a held press
+  until its release arrives. Only the app deactivating forgets it, since the release may never come then.
+- 2026-12-07 (run best guess): the window-under-the-pointer ending counts only a main window pick mode covered. A menu's
+  pop-up window closed under the pointer and ended pick mode, which the UI test found.
+- 2026-12-07 (run best guess): a controller's synthesized input is not blocked by pick mode. It does not pass through
+  the event queue. A web page's pointer events are not covered by a UI test, since the same filter drops them.
+- 2026-12-07: ADR candidate (cuts across the system): app-level input suppression happens only in the one
+  `UnitermApplication` `sendEvent` gate, never in per-applet monitors. Undecided. Found in UTERM-048 M3.
 
 ## References
 

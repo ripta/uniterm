@@ -299,4 +299,577 @@ final class PaneInspectorUITests: UnitermUITestCase {
       NSPredicate(format: "label BEGINSWITH %@", prefix)
     ).firstMatch.exists
   }
+
+  // MARK: Pick mode
+
+  private func pickButton(in app: XCUIApplication) -> XCUIElement {
+    anyElement("inspector-pick", in: app)
+  }
+
+  private func isPicking(in app: XCUIApplication) -> Bool {
+    pickButton(in: app).value as? String == "on"
+  }
+
+  private func waitForPicking(_ on: Bool, in app: XCUIApplication) -> Bool {
+    pollUntil(timeout: 10) { self.isPicking(in: app) == on }
+  }
+
+  private func targetLine(in app: XCUIApplication) -> String {
+    let element = anyElement("inspector-target", in: app)
+
+    return element.exists ? (element.value as? String ?? element.label) : ""
+  }
+
+  private func section(withPrefix prefix: String, in app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
+      .firstMatch
+  }
+
+  private func tab(_ index: Int, in app: XCUIApplication) -> XCUIElement {
+    anyElement("tab-\(index)", in: app)
+  }
+
+  private func openTab(_ index: Int, in app: XCUIApplication) {
+    app.typeKey("t", modifierFlags: .command)
+    XCTAssertTrue(tab(index, in: app).appears(timeout: 15), "tab \(index) never opened")
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { self.tab(index, in: app).value as? String == "selected" })
+  }
+
+  private func read(_ path: String) -> String {
+    ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "")
+      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+
+  /// What a program that reads its terminal byte by byte heard. A typed marker orders the log.
+  private func startRecorder(
+    in app: XCUIApplication, modes: String, name: String
+  ) throws -> (log: String, marker: (String) -> Bool) {
+    let log = scratch + "-\(name)-log"
+    let ready = scratch + "-\(name)-ready"
+
+    try write(
+      """
+      printf '\(modes)'
+      stty raw -echo
+      echo ready > \(ready)
+      while :; do dd bs=1 count=1 2>/dev/null | od -An -c >> \(log); done
+      """, to: scratch + "-\(name).sh")
+
+    runInTerminal(scratch + "-\(name).sh", in: app)
+    XCTAssertNotNil(waitForFile(ready), "the recorder never started")
+
+    let marker: (String) -> Bool = { text in
+      app.typeText(text)
+
+      return pollUntil(timeout: 10) {
+        self.read(log).split(separator: " ").contains(Substring(text))
+      }
+    }
+
+    return (log, marker)
+  }
+
+  /// Catches a target button that does nothing, a pick that focuses or follows, and a follow toggle
+  /// that does not bring the focused pane back. Two panes, with the second focused. Picking the
+  /// first shows it, leaves it unfocused, and turns the pick mode off. The toggle then shows the
+  /// focused pane and disables itself.
+  func testClickingAPanePicksItWithoutFocusingItAndFollowBringsFocusBack() {
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    let firstNode = value("node", in: app)
+
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(window.groups["pane-2"].appears(timeout: 20))
+    XCTAssertTrue(waitForValue("node", in: app) { $0 != firstNode && !$0.isEmpty })
+
+    let secondNode = value("node", in: app)
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app), "the target button did not enter pick mode")
+
+    window.groups["pane-1"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+    XCTAssertTrue(waitForValue("node", in: app) { $0 == firstNode }, "the pick did not show pane 1")
+    XCTAssertTrue(waitForPicking(false, in: app), "one pick did not end pick mode")
+    XCTAssertEqual(value("focused", in: app), "no", "the pick focused the pane")
+    XCTAssertEqual(targetLine(in: app), "Showing the picked pane")
+
+    keepForReview(app.windows["pane-inspector"], check: "pane-inspector", name: "after-a-pick")
+
+    let follow = anyElement("inspector-follow", in: app)
+
+    XCTAssertTrue(follow.isEnabled)
+    follow.click()
+
+    XCTAssertTrue(
+      waitForValue("node", in: app) { $0 == secondNode }, "following did not bring focus back")
+    XCTAssertFalse(follow.isEnabled)
+    XCTAssertTrue(targetLine(in: app).hasPrefix("Following"))
+  }
+
+  /// Catches a tab pick that selects the tab, closes it, or opens its menu. Three tabs with the
+  /// third selected. In pick mode a right-click on the first tab opens no menu and leaves pick mode
+  /// on, and a click on its close button picks it and closes nothing. The first tab then shows
+  /// expanded and picked in the panel, and the selection has not moved.
+  func testPickingABackgroundTabExpandsItWithoutSelectingOrClosingIt() {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+    openTab(1, in: app)
+    openTab(2, in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    tab(0, in: app).rightClick()
+    XCTAssertFalse(
+      app.menuItems["Close Other Tabs"].appears(timeout: 2), "pick mode let the tab's menu open")
+    XCTAssertTrue(isPicking(in: app), "a right-click ended pick mode")
+    XCTAssertEqual(targetLine(in: app).hasPrefix("Following"), true, "a right-click picked")
+
+    anyElement("tab-close-0", in: app).click()
+
+    XCTAssertTrue(waitForPicking(false, in: app))
+    XCTAssertTrue(tab(0, in: app).exists, "the click on the close button closed the tab")
+    XCTAssertTrue(tab(2, in: app).exists)
+    XCTAssertEqual(targetLine(in: app), "Showing the picked tab")
+
+    let picked = section(withPrefix: "Tab 1 (picked)", in: app)
+
+    XCTAssertTrue(picked.appears(timeout: 10), "the panel did not mark the picked tab")
+    XCTAssertEqual(picked.value as? String, "expanded")
+    XCTAssertEqual(tab(0, in: app).value as? String, "unselected", "the pick selected the tab")
+    XCTAssertEqual(tab(2, in: app).value as? String, "selected")
+    XCTAssertEqual(
+      section(withPrefix: "Tab 3 (selected)", in: app).value as? String, "expanded")
+
+    keepForReview(
+      app.windows["pane-inspector"], check: "pane-inspector", name: "picked-background-tab")
+  }
+
+  /// Catches pointer motion, a scroll, a press, or a release that reaches a terminal with mouse
+  /// reporting on while pick mode runs. The terminal asks for any-motion reports. Between two typed
+  /// markers the pointer hovers, the wheel turns, a right-click lands, and a click-and-drag picks.
+  /// The log holds no report. After the pick, hovering and clicking do report, which is the
+  /// positive control.
+  func testNoMotionScrollPressOrReleaseReachesAMouseReportingTerminalInPickMode() throws {
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+    let recorder = try startRecorder(in: app, modes: #"\033[?1003h\033[?1006h"#, name: "mouse")
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    XCTAssertTrue(recorder.marker("z"))
+
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)).hover()
+    sendWheel(deltaY: -200, at: terminal, in: window)
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+    XCTAssertTrue(isPicking(in: app), "a right-click ended pick mode")
+
+    XCTAssertTrue(recorder.marker("p"))
+
+    let before =
+      read(recorder.log).components(separatedBy: " z ").last?
+      .components(separatedBy: " p").first ?? ""
+
+    XCTAssertFalse(
+      before.contains("<"), "motion, a scroll, or a click reached the terminal: \(before)")
+
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3)).press(
+      forDuration: 0.2,
+      thenDragTo: terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.6)))
+    XCTAssertTrue(waitForPicking(false, in: app), "the drag did not end pick mode")
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.targetLine(in: app) == "Showing the picked pane" },
+      "the drag did not pick. The panel says: \(targetLine(in: app))")
+
+    XCTAssertTrue(recorder.marker("w"))
+
+    // Pick mode ends with the press. Motion after the release is the pointer moving about with
+    // no button down, so only a press, a drag, or a release of the picking click would be wrong.
+    let after =
+      read(recorder.log).components(separatedBy: " p ").last?
+      .components(separatedBy: " w").first ?? ""
+
+    XCTAssertFalse(
+      after.contains("< 0 ;"), "the press or the release reached the terminal: \(after)")
+    XCTAssertFalse(
+      after.contains("< 3 2 ;"), "a drag of the picking click reached the terminal: \(after)")
+
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).hover()
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.read(recorder.log).contains("< 3 5 ;") },
+      "motion never reached the terminal after the pick, so the recorder proves nothing")
+
+    terminal.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)).click()
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.read(recorder.log).contains("< 0 ;") },
+      "a click never reached the terminal after the pick")
+  }
+
+  /// Catches an Esc that reaches the terminal in pick mode, or one that picks. The button reads on,
+  /// Esc turns it off, the target stays as it was, and the terminal read no byte. After it, an Esc
+  /// outside pick mode reaches the terminal, which is the positive control.
+  func testEscLeavesPickModeAndTheTerminalReadsNoKey() throws {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+
+    let recorder = try startRecorder(in: app, modes: "", name: "esc")
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    let node = value("node", in: app)
+
+    XCTAssertTrue(recorder.marker("x"))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    app.typeKey(.escape, modifierFlags: [])
+
+    XCTAssertTrue(waitForPicking(false, in: app), "Esc did not leave pick mode")
+    XCTAssertEqual(value("node", in: app), node)
+    XCTAssertTrue(targetLine(in: app).hasPrefix("Following"), "Esc picked")
+    XCTAssertTrue(recorder.marker("y"))
+
+    let between =
+      read(recorder.log).components(separatedBy: " x ").last?
+      .components(separatedBy: " y").first ?? ""
+
+    XCTAssertFalse(between.contains("033"), "Esc reached the terminal: \(between)")
+
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.read(recorder.log).hasSuffix("033") },
+      "Esc outside pick mode never reached the terminal, so the recorder proves nothing")
+  }
+
+  /// Catches a pick click that raises or keys the window under it. Two overlapping windows, the
+  /// second key and running a program that asks for focus reports. In pick mode a click on the part
+  /// of the first window the second leaves bare picks the first window and sends the second no
+  /// focus-out. The second keeps the keyboard and stays in front. The panel shows the first window,
+  /// which is a pick in another window. The same click outside pick mode keys the first window and
+  /// the second logs a focus-out, which is the positive control.
+  func testAPickClickOnAWindowThatIsNotKeyLeavesItUnkeyedAndBehind() throws {
+    let app = launchInspecting()
+    let first = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    let firstWindow = value("window", in: app)
+
+    app.typeKey("n", modifierFlags: .command)
+    _ = waitForTerminal(in: app, window: 2)
+    XCTAssertTrue(waitForValue("window", in: app) { $0 != firstWindow && !$0.isEmpty })
+
+    let second = mainWindow(2, in: app)
+    let recorder = try startRecorder(in: app, modes: #"\033[?1004h"#, name: "focus")
+
+    XCTAssertTrue(recorder.marker("x"))
+
+    let bare = second.frame.minX - first.frame.minX
+
+    XCTAssertGreaterThan(bare, 8, "the second window leaves no bare strip of the first")
+
+    let strip = first.coordinate(withNormalizedOffset: .zero)
+      .withOffset(CGVector(dx: bare / 2, dy: first.frame.height / 2))
+
+    let overlapPoint = CGPoint(x: second.frame.midX, y: second.frame.midY)
+    let beforeClick = frontmostWindowFrame(of: app, at: overlapPoint)
+
+    XCTAssertEqual(
+      beforeClick.frame?.minX ?? -1, second.frame.minX, accuracy: 3,
+      "the second window starts in front: \(beforeClick.all)")
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    strip.click()
+
+    XCTAssertTrue(waitForPicking(false, in: app), "the click did not pick")
+    XCTAssertTrue(
+      waitForValue("window", in: app) { $0 == firstWindow },
+      "the pick did not show the first window")
+
+    XCTAssertTrue(recorder.marker("y"))
+
+    let between =
+      read(recorder.log).components(separatedBy: " x ").last?
+      .components(separatedBy: " y").first ?? ""
+
+    XCTAssertFalse(between.contains("O"), "the second window lost the keyboard: \(between)")
+    XCTAssertTrue(hasKeyboardFocus(second, in: app), "the second window is no longer key")
+
+    let overlap = CGPoint(x: second.frame.midX, y: second.frame.midY)
+    let front = frontmostWindowFrame(of: app, at: overlap)
+
+    XCTAssertNotNil(front.frame, "no window of the app at the overlap: \(front.all)")
+    XCTAssertEqual(
+      front.frame?.minX ?? -1, second.frame.minX, accuracy: 3,
+      "the first window came forward: \(front.all)")
+    XCTAssertEqual(front.frame?.minY ?? -1, second.frame.minY, accuracy: 3)
+
+    strip.click()
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.read(recorder.log).hasSuffix("033 [ O") },
+      "a plain click on the first window never keyed it, so the recorder proves nothing")
+  }
+
+  private func hasKeyboardFocus(_ window: XCUIElement, in app: XCUIApplication) -> Bool {
+    window.textViews["terminal"].value(forKey: "hasKeyboardFocus") as? Bool == true
+  }
+
+  /// The frame of the front window of the app that holds `point`, and every window there for a
+  /// failure message. The list is front first, as owner, layer, and frame.
+  private func frontmostWindowFrame(of app: XCUIApplication, at point: CGPoint) -> (
+    frame: CGRect?, all: [String]
+  ) {
+    guard
+      let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+        as? [[String: Any]]
+    else { return (nil, []) }
+
+    var found: CGRect?
+    var all: [String] = []
+
+    for info in list {
+      guard let bounds = info[kCGWindowBounds as String] as? [String: Any],
+        let x = (bounds["X"] as? NSNumber)?.doubleValue,
+        let y = (bounds["Y"] as? NSNumber)?.doubleValue,
+        let width = (bounds["Width"] as? NSNumber)?.doubleValue,
+        let height = (bounds["Height"] as? NSNumber)?.doubleValue
+      else { continue }
+
+      let frame = CGRect(x: x, y: y, width: width, height: height)
+
+      guard frame.contains(point) else { continue }
+
+      let owner = info[kCGWindowOwnerName as String] as? String ?? "unknown"
+      let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+
+      all.append("\(owner) layer \(layer) \(frame)")
+
+      if found == nil, layer == 0, owner.lowercased() == "uniterm" { found = frame }
+    }
+
+    return (found, all)
+  }
+
+  /// Catches an overlay that does not join a full-screen window's Space. In a full-screen window,
+  /// pick mode puts a second window of the app over the first at the same frame, and a click on the
+  /// pane picks it.
+  func testPickModeCoversAFullScreenWindowAndPicksInIt() {
+    let app = launchInspecting(arguments: [
+      "-NSUserKeyEquivalents", #"{"Pane Inspector"="@~^i";}"#,
+    ])
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    window.buttons[XCUIIdentifierFullScreenWindow].click()
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { window.frame.size.width >= (NSScreen.main?.frame.width ?? 1) - 2 },
+      "the window never went full screen")
+
+    app.typeKey("i", modifierFlags: [.command, .option, .control])
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    let point = CGPoint(x: window.frame.midX, y: window.frame.midY)
+    let covering = frontmostWindowFrame(of: app, at: point).all.filter {
+      $0.hasPrefix("uniterm layer 0")
+    }
+
+    XCTAssertGreaterThanOrEqual(
+      covering.count, 2, "no overlay covers the full-screen window: \(covering)")
+
+    window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+    XCTAssertTrue(waitForPicking(false, in: app), "a click in the full-screen window did not pick")
+    XCTAssertTrue(
+      pollUntil(timeout: 10) { self.targetLine(in: app) == "Showing the picked pane" })
+  }
+
+  /// Catches an applet's own event monitor acting on a pick click. The map holds a monitor that
+  /// focuses its pane on a click and opens its menu on a right-click, and local monitors run in no
+  /// promised order. With a terminal focused beside a map, a right-click on the map in pick mode
+  /// opens no menu, and a click picks the map and leaves focus on the terminal and the map
+  /// unedited.
+  func testAMapsOwnMonitorNeverSeesAPickClick() {
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    _ = waitForTerminal(in: app)
+
+    app.typeKey("d", modifierFlags: .command)
+    XCTAssertTrue(launcher(in: window).appears(timeout: 5))
+    app.typeKey("4", modifierFlags: .command)
+    app.typeKey(.return, modifierFlags: [])
+
+    let mapView = window.descendants(matching: .any)["map-viewer-map"]
+    let terminalPane = window.groups["pane-1"]
+    let mapPane = window.groups["pane-2"]
+
+    XCTAssertTrue(mapView.appears(timeout: 15), "no map pane")
+    terminalPane.textViews["terminal"].click()
+    XCTAssertTrue(waitFor(terminalPane, timeout: 10) { $0 == "focused" })
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    mapView.rightClick()
+    XCTAssertFalse(
+      app.menuItems["Add Pin Here"].appears(timeout: 2), "the map's menu opened in pick mode")
+    XCTAssertTrue(isPicking(in: app), "a right-click ended pick mode")
+
+    mapView.click()
+
+    XCTAssertTrue(waitForPicking(false, in: app))
+    XCTAssertTrue(waitForValue("type", in: app) { $0 == "map-viewer" }, "the map was not picked")
+    XCTAssertEqual(terminalPane.value as? String, "focused", "the pick moved focus")
+    XCTAssertEqual(mapPane.value as? String, "unfocused", "the map took focus")
+    XCTAssertFalse(
+      (window.descendants(matching: .any)["map-viewer"].value as? String ?? "").contains("edited"),
+      "a click edited the map")
+  }
+
+  /// Catches a click in the panel that pick mode takes, and a click on a window with no pane that
+  /// picks something. A section heading in the panel toggles in pick mode, and the Controllers
+  /// window, which holds no pane, picks nothing and leaves pick mode on.
+  func testThePanelStaysLiveInPickModeAndAPanelessWindowPicksNothing() {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    let heading = anyElement("inspector-section-description", in: app)
+
+    XCTAssertTrue(heading.exists)
+
+    app.menuBars.menuBarItems["Window"].click()
+    app.menuBars.menuItems["Controllers & Permissions\u{2026}"].click()
+
+    let controllers = app.windows["Controllers & Permissions"]
+
+    XCTAssertTrue(controllers.appears(timeout: 10), "the Controllers window never opened")
+    controllers.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+
+    XCTAssertTrue(isPicking(in: app), "a click on a window with no pane ended pick mode")
+    XCTAssertTrue(targetLine(in: app).hasPrefix("Following"), "a paneless window picked")
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(false, in: app), "the panel's own button did not answer")
+  }
+
+  /// Catches a pick mode that outlives what should end it. The app going inactive ends it. So does
+  /// closing the panel. So does closing the window under the pointer.
+  func testPickModeEndsWhenTheAppDeactivatesThePanelClosesOrTheWindowUnderThePointerCloses() {
+    let app = launchInspecting()
+    _ = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    XCUIApplication(bundleIdentifier: "com.apple.finder").activate()
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { app.state == .runningBackground }, "the app never went inactive")
+
+    app.activate()
+    XCTAssertTrue(waitForForeground(app, activating: true))
+    XCTAssertTrue(panel(in: app).appears(timeout: 10), "the panel did not return")
+    XCTAssertTrue(waitForPicking(false, in: app), "pick mode survived the app going inactive")
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+
+    app.windows["pane-inspector"].buttons[XCUIIdentifierCloseWindow].click()
+    XCTAssertTrue(waitUntilGone(panel(in: app)))
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    XCTAssertTrue(waitForPicking(false, in: app), "pick mode survived the panel closing")
+
+    app.typeKey("n", modifierFlags: .command)
+    _ = waitForTerminal(in: app, window: 2)
+
+    let second = mainWindow(2, in: app)
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+    second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).hover()
+    app.typeKey("w", modifierFlags: .command)
+
+    XCTAssertTrue(waitUntilGone(second, timeout: 15), "the second window stayed open")
+    XCTAssertTrue(
+      waitForPicking(false, in: app), "pick mode survived the window under the pointer closing")
+  }
+
+  /// Catches a picked pane that moves the panel to another when it closes, and a picked tab that
+  /// takes its pane with it. Picking the focused second pane and closing it shows it gone, with the
+  /// target unchanged. Picking a background tab and closing it shows the tab gone, and the pane's
+  /// own fields stay.
+  func testAPickedPaneOrTabThatClosesShowsAsGone() {
+    let app = launchInspecting()
+    let window = mainWindow(in: app)
+    let terminal = waitForTerminal(in: app)
+
+    openFromWindowMenu(in: app)
+    XCTAssertTrue(panel(in: app).appears(timeout: 10))
+
+    openPane(in: app, keys: "d", modifiers: .command)
+    XCTAssertTrue(window.groups["pane-2"].appears(timeout: 20))
+
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+    window.groups["pane-2"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).click()
+    XCTAssertTrue(waitForPicking(false, in: app))
+
+    app.typeKey("w", modifierFlags: .command)
+
+    let state = anyElement("inspector-state", in: app)
+
+    XCTAssertTrue(state.appears(timeout: 15), "the closed pane did not show as gone")
+    XCTAssertTrue((state.value as? String ?? "").hasPrefix("The inspected pane is gone"))
+    XCTAssertEqual(targetLine(in: app), "Showing the picked pane")
+    XCTAssertEqual(value("node", in: app), "", "the panel moved to another pane")
+
+    anyElement("inspector-follow", in: app).click()
+    XCTAssertTrue(waitForValue("type", in: app) { $0 == "terminal" })
+    XCTAssertTrue(
+      waitFor(terminal, timeout: 10) { $0.contains("% ") }, "the surviving pane lost its prompt")
+
+    openTab(1, in: app)
+    pickButton(in: app).click()
+    XCTAssertTrue(waitForPicking(true, in: app))
+    tab(0, in: app).click()
+    XCTAssertTrue(waitForPicking(false, in: app))
+    XCTAssertTrue(section(withPrefix: "Tab 1 (picked)", in: app).appears(timeout: 10))
+
+    anyElement("tab-close-0", in: app).click()
+
+    let gone = anyElement("inspector-value-picked-tab-gone-note", in: app)
+
+    XCTAssertTrue(gone.appears(timeout: 15), "a closed picked tab did not show as gone")
+    XCTAssertEqual(gone.value as? String, "The picked tab is gone")
+    XCTAssertEqual(value("type", in: app), "terminal", "the pane's fields went with the tab")
+  }
 }
