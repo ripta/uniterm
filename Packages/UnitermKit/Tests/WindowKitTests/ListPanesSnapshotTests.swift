@@ -231,6 +231,60 @@ final class ListPanesSnapshotTests: XCTestCase {
     XCTAssertEqual(authority.calls, 0)
   }
 
+  /// Catches a listing that issues an identity for a pane or tab it does not report. The draws are
+  /// counted, and each identity takes two. A pane the caller may not address gets no identity, so
+  /// the draws in the whole fixture equal two per distinct window, pane, and tab identity in the
+  /// reply, and every tab one resolves. What the reply names is the whole of what was issued.
+  func testListingIssuesIdentitiesOnlyForWhatItReports() async throws {
+    var draws = 0
+    let fixture = makeFixture()
+
+    fixture.windows.placeIdentities = PlaceIdentities(draw: {
+      draws += 1
+      return UInt64(draws)
+    })
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.tabCount = 2
+      return applet
+    }
+
+    let (controller, binding) = try fixture.openWindow()
+    let owned = try await fixture.openOwned(beside: binding)
+    let userPane = try XCTUnwrap(controller.openPane(.dataViewer, axis: .row))
+
+    let window = fixture.windowIdentity(binding.window)
+    let panes = try list(fixture, window: binding.window)
+
+    XCTAssertEqual(panes.count, 2)
+    XCTAssertFalse(panes.contains { fixture.pane(of: $0["pane-id"]) == userPane })
+    XCTAssertTrue(panes.contains { fixture.pane(of: $0["pane-id"]) == owned })
+
+    var named: Set<String> = [window]
+
+    for pane in panes {
+      guard case .string(let id)? = pane["pane-id"] else { return XCTFail("no pane-id") }
+
+      named.insert(id)
+
+      for tab in tabs(of: pane) {
+        guard case .string(let id)? = tab["tab-id"] else { return XCTFail("no tab-id") }
+
+        XCTAssertNotNil(fixture.tab(of: tab["tab-id"]))
+        named.insert(id)
+      }
+    }
+
+    XCTAssertGreaterThan(named.count, panes.count, "the tabs were listed")
+    XCTAssertEqual(draws, 2 * named.count, "an identity was issued for an unreported place")
+
+    let again = draws
+
+    _ = try list(fixture, window: binding.window)
+
+    XCTAssertEqual(draws, again, "a second listing issued nothing new")
+  }
+
   /// Catches an owner word that is wrong for a pane or a tab. A pane the caller opened is `me`, and
   /// a tab another grant opened is `other`. A tab with no owner takes its pane's.
   func testOwnerWordsForPanesAndTabs() async throws {

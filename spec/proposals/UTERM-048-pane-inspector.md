@@ -445,7 +445,9 @@ None.
   script may see and is the only place that cleans and bounds untrusted text or mints a script identity. The projection
   reads neither the description nor the controllers. A pane the caller is not shown is read for no title and no
   directory. Output is unchanged, and the existing tests plus the new field-set, cleaning, read-count, and owner-word
-  tests pin it.
+  tests pin it. That the snapshot mints no identity holds by construction, since it takes no identity table. A
+  `list-panes` test counts the draws the identity table makes and shows the listing issues identities for exactly
+  the panes and tabs it reports, and none for a pane the caller may not address.
 - The rulings behind these choices are in the Decision Log, as autonomous entries. Two flows are now explicit that were
   hidden before. The snapshot holds each tab's owner as the raw grant its applet reports, and the read-scope check
   stays in the projection, so the snapshot never decides what a caller may see. It also holds the controllers as raw

@@ -79,12 +79,6 @@ final class PlaceIdentities {
     identity(of: .tab(window: window, pane: pane, tab: tab))
   }
 
-  /// How many identities have been issued and kept. Reading it, or asking `isIssued`, issues
-  /// nothing.
-  var issuedCount: Int { identities.count }
-
-  func isIssued(_ place: Place) -> Bool { identities[place] != nil }
-
   /// The place an identity names, or nil for a text this launch never gave out.
   func place(of identity: String) -> Place? {
     places[identity]

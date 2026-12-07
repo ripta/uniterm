@@ -107,37 +107,6 @@ final class PaneSnapshotTests: XCTestCase {
     XCTAssertEqual(applet.describeCalls, 1)
   }
 
-  /// Catches a snapshot that mints a script identity. A panel read of a pane the program never
-  /// listed must leave the identity table as it was, for the window, the pane, and each tab.
-  func testBuildingASnapshotMintsNoIdentity() async throws {
-    let fixture = makeFixture()
-
-    fixture.make = {
-      let applet = FakeApplet()
-      applet.tabCount = 3
-      return applet
-    }
-
-    let (controller, _) = try fixture.openWindow()
-    let pane = try XCTUnwrap(controller.openPane(.dataViewer, axis: .row))
-    let applet = try XCTUnwrap(controller.paneArea.applet(for: pane) as? FakeApplet)
-    let identities = fixture.windows.placeIdentities
-    let window = controller.scriptWindowID
-
-    var places: [Place] = [.pane(window: window, pane: pane)]
-    for index in 0..<3 { places.append(.tab(window: window, pane: pane, tab: applet.tabID(index))) }
-
-    let before = identities.issuedCount
-
-    XCTAssertEqual(places.filter(identities.isIssued).count, 0)
-
-    let snapshot = try XCTUnwrap(controller.snapshot(of: pane, reading: .all))
-
-    XCTAssertEqual(snapshot.tabs.all.count, 3)
-    XCTAssertEqual(identities.issuedCount, before)
-    XCTAssertEqual(places.filter(identities.isIssued).count, 0)
-  }
-
   /// Catches a projection that depends on how much the snapshot read. The record built from the
   /// fields the projection names equals the one built from everything, for a pane that is shown and
   /// one that is not.

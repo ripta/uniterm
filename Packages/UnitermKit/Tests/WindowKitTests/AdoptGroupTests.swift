@@ -113,13 +113,19 @@ final class AdoptGroupTests: XCTestCase {
 
   private func ask(
     _ rig: Rig, as who: ScriptCaller? = nil,
-    stillAllowed: @escaping @MainActor () throws -> Void = {}
+    stillAllowed: @escaping @MainActor () throws -> Void = {},
+    beforeReply: @escaping @MainActor () -> Void = {}
   ) -> Task<ScriptValue, any Error> {
     let caller = who ?? rig.caller
 
     return Task { @MainActor in
       try await rig.fixture.scripting.adoptGroup(
-        caller: caller, access: { .none }, stillAllowed: stillAllowed)
+        caller: caller,
+        access: {
+          beforeReply()
+          return .none
+        },
+        stillAllowed: stillAllowed)
     }
   }
 
@@ -232,8 +238,9 @@ final class AdoptGroupTests: XCTestCase {
   }
 
   /// Catches an allowed reply that reads the title of a member the caller may not be shown. The
-  /// member is still listed, with an empty title. The window's own chrome reads every member's
-  /// title alike, so the shown member is read exactly once more than the hidden one.
+  /// member is still listed, with an empty title. The counts are taken at the moment the reply
+  /// starts, after the window's own chrome has finished reading titles for the adoption. Across
+  /// building the member records the hidden member gains no read and the shown one gains one.
   func testAMemberOutsideTheReadScopeIsListedWithoutReadingItsTitle() async throws {
     let rig = try makeRig()
     let hidden = SourcedApplet()
@@ -245,11 +252,15 @@ final class AdoptGroupTests: XCTestCase {
 
     let shownApplet = try XCTUnwrap(
       rig.restored.paneArea.applet(for: NodeID(rawValue: 3)) as? FakeApplet)
-    let task = ask(rig)
+    var hiddenBefore: Int?
+    var shownBefore: Int?
+    let task = ask(
+      rig,
+      beforeReply: {
+        hiddenBefore = hidden.titleReads
+        shownBefore = shownApplet.titleReads
+      })
     let request = try await waitForRequest(rig)
-
-    hidden.titleReads = 0
-    shownApplet.titleReads = 0
 
     rig.requests.decide(request.id, .allow)
 
@@ -258,9 +269,8 @@ final class AdoptGroupTests: XCTestCase {
     else { return XCTFail("no members") }
 
     XCTAssertEqual(members.count, 2)
-    XCTAssertEqual(
-      hidden.titleReads + 1, shownApplet.titleReads,
-      "the window reads both members alike, and only the shown one is read for the reply")
+    XCTAssertEqual(hidden.titleReads - (hiddenBefore ?? -1), 0, "a hidden title was read")
+    XCTAssertEqual(shownApplet.titleReads - (shownBefore ?? -1), 1, "the shown title is read once")
 
     for case .record(let member) in members {
       let isHidden = rig.fixture.pane(of: member["pane-id"]) == hiddenPane
