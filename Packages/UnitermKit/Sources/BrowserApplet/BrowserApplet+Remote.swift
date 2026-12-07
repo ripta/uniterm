@@ -12,8 +12,8 @@ import StatusKit
 /// other command names its tab through the command's target, and the tab must belong to the same
 /// grant.
 ///
-/// Each command runs the code of the user's matching action. Only the authority checks, the tab
-/// cap, and the schemes that no source may load come before it.
+/// Each command runs the code of the user's matching action. Only the authority checks and the
+/// schemes that no source may load come before it.
 extension BrowserApplet: AppletCommandHandling {
   public var commandSchema: AppletCommandSchema { Self.remoteSchema }
 
@@ -230,10 +230,6 @@ extension BrowserApplet: AppletCommandHandling {
     return url.absoluteString
   }
 
-  /// The most tabs one grant may hold open in a pane. Each is a web view and a content process.
-  /// A policy value with no setting, equal to the bound on held downloads and waiting dialogs.
-  static let controllerTabLimit = 16
-
   /// The longest title a reply carries, in characters. A page chose the title.
   private static let replyTitleLimit = 512
 
@@ -313,13 +309,6 @@ extension BrowserApplet: AppletCommandHandling {
     }
 
     let text = try typedText(command.arguments["url"])
-
-    guard tabOwners.values.filter({ $0 == caller }).count < Self.controllerTabLimit else {
-      throw AppletCommandError(
-        .busy,
-        "this controller already holds \(Self.controllerTabLimit) open tabs in the pane. Retry "
-          + "after one closes")
-    }
 
     var made: (id: AppletTabID, start: UInt64)?
 

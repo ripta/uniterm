@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-11-21
-**Updated:** 2026-11-21
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -70,7 +70,7 @@ differently from the same action by the user, so none of them stands. Chosen by 
 
 Decision: authority is unchanged. Browser navigation and browser read gate their commands. A command reaches only a
 tab its caller opened, for the caller's live grant. The schemes that no source may load stay refused for a controller
-too. The per-grant tab cap stays.
+too. The per-grant tab cap stays. Superseded in part by UTERM-039; see Decision Log.
 
 Rationale: authority decides who may act, not how the action behaves. The retraction is about behavior. The cap bounds
 how much a program may open, which a user's hands bound on their own.
@@ -101,6 +101,7 @@ None.
 - No command is refused for a focused tab or unsent input, and the two error codes are gone
 - A controller's tab downloads and hands off as any tab does
 - Permissions, tab ownership, and the per-grant cap are unchanged
+  Superseded in part by UTERM-039; see Decision Log.
 - UTERM-005 carries "Superseded in part by UTERM-037" markers on the replaced "Control" bullets and M8 checks
 
 **As built:**
@@ -147,6 +148,10 @@ None.
 - 2026-11-21: Superseded in part by UTERM-038. A layout's browser `url` seed now runs the user's typed-address path, so
   search text searches and an app address asks. Parse time still refuses the schemes no source loads and text that
   cannot resolve.
+- 2026-12-06: Superseded in part by UTERM-039. A controller's `open` has no tab cap. The "What stays" sentence "The
+  per-grant tab cap stays.", the Rationale sentence that the cap "bounds how much a program may open, which a user's
+  hands bound on their own", and M1's check "Permissions, tab ownership, and the per-grant cap are unchanged" no longer
+  hold for the cap. Permissions and tab ownership are unchanged.
 
 ## References
 

@@ -848,8 +848,8 @@ send those commands for you. Every command needs pane control of the tab, and th
 further permission it needs.
 
 - **Ownership.** A program acts only on tabs it opened. `open` makes a tab, selects it, and answers with its identity.
-  A program holds at most 16 open tabs in a pane. The other commands name a tab by that identity. A tab the user opened,
-  or another program did, is refused with `not-owned`. The run's end and a revocation end the program's hold on its tabs.
+  The other commands name a tab by that identity. A tab the user opened, or another program did, is refused with
+  `not-owned`. The run's end and a revocation end the program's hold on its tabs.
 - **Tab commands.** `open`, `navigate`, `reload`, `back`, `forward`, and `select` need `browser-navigation`. `read`
   answers with a tab's address and title and needs `browser-read`.
 - **Events.** A tab keeps a bounded buffer of page events, and a reader takes them past a cursor. Each kind needs the
