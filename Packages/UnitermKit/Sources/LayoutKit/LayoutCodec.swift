@@ -52,9 +52,13 @@ public struct LayoutMigrations: Sendable {
   /// Version 4 lets a pane's exec declaration name a package folder. A version 3 reader would
   /// read the declaration without its package and could save it as a bare program, so the version
   /// moves. A version 3 file holds no package, so its windows read as they are.
+  ///
+  /// Version 5 lets a group name the controller it last belonged to. A version 4 reader would drop
+  /// the record on its next save, so the version moves. A version 4 file holds none, so its groups
+  /// read with no record.
   public static let standard = LayoutMigrations(steps: [
     1: LayoutCodec.upgradeFromVersion1, 2: LayoutCodec.upgradeFromVersion2,
-    3: LayoutCodec.upgradeFromVersion3,
+    3: LayoutCodec.upgradeFromVersion3, 4: LayoutCodec.upgradeFromVersion4,
   ])
 
   /// Upgrades `document` from `version` to `target`, applying each step in turn. A missing step
@@ -76,7 +80,7 @@ public struct LayoutMigrations: Sendable {
 
 /// Reads and writes the layout file's JSON.
 ///
-/// The top level is `{"version": 4, "windows": [...]}`.
+/// The top level is `{"version": 5, "windows": [...]}`.
 ///
 /// A window holds its frame, its screen, its focused pane, the high-water mark of its node IDs,
 /// and a tree. A tree node is a pane with an applet description, a split with an axis and
@@ -90,7 +94,7 @@ public enum LayoutCodec {
   public static let maximumNodeID: UInt64 = 1 << 48
 
   /// The schema version this build writes.
-  public static let currentVersion = 4
+  public static let currentVersion = 5
 
   /// A version 1 document carries over unchanged under the version 2 number. Only the windows
   /// list is kept, byte for byte, so no applet description is rewritten.
@@ -121,6 +125,16 @@ public enum LayoutCodec {
     }
 
     return Data(#"{"version":4,"windows":"#.utf8) + windows.bytes + Data("}".utf8)
+  }
+
+  /// A version 4 document carries over unchanged under the version 5 number, the same way.
+  @Sendable
+  static func upgradeFromVersion4(_ document: Data) throws -> Data {
+    guard let windows = try RawJSON(document).member("windows") else {
+      throw LayoutReadError.unreadable("the windows list is missing")
+    }
+
+    return Data(#"{"version":5,"windows":"#.utf8) + windows.bytes + Data("}".utf8)
   }
 
   // MARK: Writing
@@ -158,6 +172,18 @@ public enum LayoutCodec {
     members.append(("highWaterMark", .unsigned(window.highWaterMark)))
     members.append(("tree", try encode(window.tree)))
     return .object(members)
+  }
+
+  private static func encode(_ record: SavedGroupRecord) -> JSONOut {
+    var fields: [(String, JSONOut)] = [
+      ("artifact", .string(record.artifact)), ("kind", .string(record.kind)),
+    ]
+
+    if let id = record.id { fields.append(("id", .string(id))) }
+
+    fields.append(("value", .string(record.value)))
+
+    return .object(fields)
   }
 
   private static func encode(_ rect: CGRect) -> JSONOut {
@@ -201,7 +227,7 @@ public enum LayoutCodec {
       members.append(("applet", try encode(applet)))
       return .object(members)
 
-    case .group(let id, let source, let groupMembers, let inner):
+    case .group(let id, let source, let groupMembers, let record, let inner):
       var members: [(String, JSONOut)] = [
         ("kind", .string("group")), ("id", .unsigned(id.rawValue)),
       ]
@@ -209,6 +235,9 @@ public enum LayoutCodec {
       if let source { members.append(("source", .unsigned(source.rawValue))) }
 
       members.append(("members", .array(groupMembers.sorted().map { .unsigned($0.rawValue) })))
+
+      if let record { members.append(("controller", encode(record))) }
+
       members.append(("node", try encode(inner)))
       return .object(members)
 
@@ -389,7 +418,9 @@ public enum LayoutCodec {
         if panes.contains(member), !listed.contains(member) { listed.append(member) }
       }
 
-      return .group(id: id, source: source, members: listed, node: inner)
+      return .group(
+        id: id, source: source, members: listed, record: decodeRecord(members["controller"]),
+        node: inner)
 
     case "split":
       guard let axisName = members["axis"]?.text, axisName == "row" || axisName == "column"
@@ -416,6 +447,25 @@ public enum LayoutCodec {
     default:
       throw LayoutReadError.unreadable("node \(id) has the unknown kind \(kind)")
     }
+  }
+
+  /// A group's record. One that is missing, damaged, or of an unexpected shape reads as none, so a
+  /// damaged record never makes the layout unreadable and never offers the group to anyone.
+  private static func decodeRecord(_ raw: RawJSON?) -> SavedGroupRecord? {
+    guard let raw, let members = try? Members(raw.members()),
+      let artifact = members["artifact"]?.text, let kind = members["kind"]?.text,
+      let value = members["value"]?.text
+    else { return nil }
+
+    var id: String?
+
+    if let idValue = members["id"] {
+      guard let text = idValue.text else { return nil }
+
+      id = text
+    }
+
+    return SavedGroupRecord(artifact: artifact, kind: kind, id: id, value: value)
   }
 
   /// A pane's saved control. A missing, damaged, or unknown value reads as disconnected, since it

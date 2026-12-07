@@ -219,6 +219,27 @@ A layout names a pane that is already open by `{:pane-id "..."}`. The keys `:pan
 and refused by name. A reply to `request-layout` is `{:window-id ... :panes [...]}`, with a struct of `:window-id`,
 `:pane-id`, and `:tab-id` for each leaf, in order.
 
+## Adopting a Restored Group
+
+After a relaunch, the layout a program's earlier run left comes back as panes with no owner. A script file that runs
+again can ask to take that group back, so its next layout places the restored panes and opens no second set.
+
+- `adopt-group` asks to adopt the restored group on the program's own pane. It takes nothing. It needs the declared
+  `:pane-control` permission, and it spends no turns.
+- It answers `{:outcome ...}`. The outcome is `none-waiting` when no restored group on that pane names this controller.
+  It is `cannot-adopt` when one does and cannot be adopted as it stands. It is `denied-earlier` when the user denied that
+  group before and has not chosen Ask Again.
+- Otherwise the call waits for the user, who answers in Pending Requests, and the outcome is `allowed`, `denied`, or
+  `withdrawn`. A run that ends, a group that dissolves, and a member the user disconnects all withdraw the request. An
+  `allowed` answer also holds `:members`, a struct of `:window-id`, `:pane-id`, `:applet`, `:title`, and `:mode` for each
+  pane the program now owns. The user's Allow sets each member to its saved mode. It starts no program.
+- A group is offered only to a verified run of the controller its record names. A signed file and a package match across
+  versions. An unsigned file matches only the same bytes. A program that talks to the socket directly, and a script
+  with no declaration, are refused. Give Group on a pane's control badge hands a group over by hand.
+- A call from a program with no pane of its own, from a pane that is disconnected, or from a program that already owns
+  a group at its pane is refused. A second call while one waits, and a layout while one waits, are refused as busy.
+- Place the adopted panes with a later `request-layout` that names every one by `:pane-id`. It may open new panes too.
+
 ## Exec Drivers
 
 An exec driver finds its own pane in the app's hello, as `pane-id`. It names that pane in every `command` and in a
@@ -608,6 +629,7 @@ outcome of either command exits 80, and `uniterm ask` keeps 75 for a pane that h
 | `unzoom-pane`        | A pane identity                       | The outcome                                      |
 | `open-window`        | A layout                              | The outcome, and the new window with its panes   |
 | `place-window`       | Nothing                               | The outcome                                      |
+| `adopt-group`        | Nothing                               | The outcome, and the members when allowed        |
 | `set-menu-bar-icon`  | A struct of `:symbol`, and `:tint`    | The outcome: `shown` or `held`                   |
 | `remove-menu-bar-icon` | Nothing                             | The outcome: `removed` or `none`                 |
 | `set-menu-bar-menu`  | A list of elements                    | The outcome: `replaced`                          |

@@ -63,6 +63,24 @@ public protocol ControllerAuthority: AnyObject {
   func coversLaunch(
     connection: UInt64, executable: String, directory: String, environmentKeys: [String]
   ) async -> Bool
+
+  /// What uniterm verified of the connection's live run, or nil when it has none, when it talks to
+  /// the socket directly, or when it ended or was revoked. A group record and an adoption request
+  /// are built only from this.
+  func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts?
+}
+
+/// Who a live run is, as uniterm verified it, for the group a restored layout may hand back.
+public struct ControllerAdoptionFacts: Equatable, Sendable {
+  public let identity: ControllerIdentity
+
+  /// The name the run gave itself. It proves nothing.
+  public let name: String
+
+  public init(identity: ControllerIdentity, name: String) {
+    self.identity = identity
+    self.name = name
+  }
 }
 
 extension ControllerAuthority {
@@ -74,6 +92,7 @@ extension ControllerAuthority {
 
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool { true }
 
+  func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? { nil }
   func controllerOriginLine(_ id: UInt64) -> String? { nil }
   func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? { nil }
   func controllerProcessState(_ id: UInt64) -> ControllerProcessState { .other(stopped: false) }
@@ -81,7 +100,11 @@ extension ControllerAuthority {
   func resumeController(_ id: UInt64) {}
 }
 
-extension ScriptHost: ControllerAuthority {}
+extension ScriptHost: ControllerAuthority {
+  public func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? {
+    verifiedRun(of: id).map { ControllerAdoptionFacts(identity: $0.identity, name: $0.name) }
+  }
+}
 
 /// The access mode of each pane of one window. The window holds it, never an applet, keyed by the
 /// pane's ID. A pane with no entry is disconnected, so every new pane starts that way and a

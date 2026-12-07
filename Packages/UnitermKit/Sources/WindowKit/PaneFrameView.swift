@@ -78,6 +78,26 @@ struct PaneControlMark: Equatable {
     let name: String
   }
 
+  /// One line about a restored group's adoption, which the badge shows with no action.
+  struct AdoptionLine: Equatable {
+    enum Kind: String, Equatable {
+      /// A run's request waits in Pending Requests.
+      case waiting
+
+      /// A matching group cannot be adopted as it stands, and the line says why.
+      case blocked
+
+      /// A run asked and the group's record is not its own.
+      case mismatch
+    }
+
+    let kind: Kind
+    let text: String
+  }
+
+  /// What a restored group's adoption says about the pane, from the live tree.
+  var adoptionLines: [AdoptionLine] = []
+
   /// The controllers the badge offers the pane's unowned group to. It is empty when the pane is in
   /// no such group, or no controller acts in the window.
   var adoptions: [Adoption] = []
@@ -126,13 +146,13 @@ struct PaneControlMark: Equatable {
   /// disconnects the pane.
   var isShown: Bool {
     access != .disconnected || driver != .none || owner != nil || inUnownedGroup
-      || !controllers.isEmpty || savedIntent != nil
+      || !controllers.isEmpty || savedIntent != nil || !adoptionLines.isEmpty
   }
 
   /// The lines the badge's tooltip shows: the mode, the owner, the driver, and the keys the controller
   /// takes while they are live. The menu lists the keys as items of its own.
   var summary: [String] {
-    var lines = summaryWithoutKeys
+    var lines = summaryWithoutKeys + adoptionLines.map(\.text)
 
     if let keys {
       lines.append("Keys taken by \(keys.controller)")
@@ -971,6 +991,13 @@ final class PaneFrameView: NSView {
     for line in mark?.summaryWithoutKeys ?? [] {
       let item = NSMenuItem(title: line, action: nil, keyEquivalent: "")
       item.isEnabled = false
+      menu.addItem(item)
+    }
+
+    for line in mark?.adoptionLines ?? [] {
+      let item = NSMenuItem(title: line.text, action: nil, keyEquivalent: "")
+      item.isEnabled = false
+      item.setAccessibilityIdentifier("pane-control-adoption-\(line.kind.rawValue)")
       menu.addItem(item)
     }
 

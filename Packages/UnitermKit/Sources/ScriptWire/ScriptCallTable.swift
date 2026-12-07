@@ -29,6 +29,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
   case setMenuBarIcon
   case removeMenuBarIcon
   case setMenuBarMenu
+  case adoptGroup
   case listPanes
   case openPane
   case openTab
@@ -58,6 +59,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .setMenuBarIcon: return "set-menu-bar-icon"
     case .removeMenuBarIcon: return "remove-menu-bar-icon"
     case .setMenuBarMenu: return "set-menu-bar-menu"
+    case .adoptGroup: return "adopt-group"
     case .listPanes: return "list-panes"
     case .openPane: return "open-pane"
     case .openTab: return "open-tab"
@@ -90,7 +92,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .openForm, .waitForm, .discardForm: return .askUser
     case .readCommandEvents: return .controllerCommands
     case .listWindows, .listPanes, .openPane, .openTab, .send, .sendCommand, .requestLayout,
-      .find, .capture, .readCapture, .discardCapture:
+      .adoptGroup, .find, .capture, .readCapture, .discardCapture:
       return .paneControl
     }
   }
@@ -105,7 +107,7 @@ public enum ScriptCallKind: CaseIterable, Sendable {
     case .openForm: return .asking
     case .setMenuBarIcon, .removeMenuBarIcon, .setMenuBarMenu:
       return .nothing
-    case .postStatus, .listWindows, .listPanes, .send,
+    case .postStatus, .listWindows, .listPanes, .send, .adoptGroup,
       .readClipboard, .writeClipboard, .waitForm, .discardForm, .find, .capture, .readCapture,
       .discardCapture, .readCommandEvents:
       return .nothing
@@ -130,6 +132,7 @@ extension ScriptCall {
     case .setMenuBarIcon: return .setMenuBarIcon
     case .removeMenuBarIcon: return .removeMenuBarIcon
     case .setMenuBarMenu: return .setMenuBarMenu
+    case .adoptGroup: return .adoptGroup
     case .listPanes: return .listPanes
     case .openPane: return .openPane
     case .openTab: return .openTab

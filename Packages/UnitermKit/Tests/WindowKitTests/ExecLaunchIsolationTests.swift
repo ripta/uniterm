@@ -30,6 +30,7 @@ final class ExecLaunchIsolationTests: XCTestCase {
     let forbidden = [
       "ExecLaunchAuthority", "launchAuthority", "runExecDriver", "declareExecDriver",
       "execAttachments", "verifyDriverPackage", "askToLaunchPackage", "ExecPackageRun", "askDriver",
+      "adoptionRequests",
     ]
 
     XCTAssertGreaterThan(reachable.count, 20, "the sources were not found")
@@ -61,6 +62,20 @@ final class ExecLaunchIsolationTests: XCTestCase {
 
     XCTAssertEqual(runCallers, ["MainWindowController.swift", "MainWindowController+Exec.swift"])
     XCTAssertEqual(decideCallers, ["PendingRequestsWindowController.swift"])
+  }
+
+  /// Catches a second caller of an adoption decision. A run's request to adopt a restored group is
+  /// answered only by the Pending Requests panel, so no script call can approve its own.
+  func testAdoptionDecisionsComeOnlyFromThePanel() throws {
+    var callers: Set<String> = []
+
+    for file in try files(in: "WindowKit") + files(in: "ScriptHost") {
+      let text = try String(contentsOf: file, encoding: .utf8)
+
+      if text.contains("adoptionRequests.decide(") { callers.insert(file.lastPathComponent) }
+    }
+
+    XCTAssertEqual(callers, ["PendingRequestsWindowController.swift"])
   }
 
   /// Catches a path that starts a driver, or verifies and asks for a package launch, outside the

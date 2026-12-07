@@ -37,7 +37,7 @@ final class LayoutExecCodecTests: XCTestCase {
       + #""environmentKeys":["API_KEY","TOKEN"]}}"#
 
     XCTAssertTrue(text.contains(expected), text)
-    XCTAssertTrue(text.hasPrefix(#"{"version":4,"#))
+    XCTAssertTrue(text.hasPrefix(#"{"version":5,"#))
 
     guard case .pane(_, _, let control) = try LayoutCodec.decode(Data(text.utf8)).windows[0].tree
     else { return XCTFail("expected a pane") }

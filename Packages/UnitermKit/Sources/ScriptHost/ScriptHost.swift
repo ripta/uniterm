@@ -569,7 +569,8 @@ public final class ScriptHost {
     guard !connection.isClosed else { return }
 
     switch call {
-    case .openPane, .openTab, .sendCommand, .requestLayout, .capture, .openWindow, .placeWindow:
+    case .openPane, .openTab, .sendCommand, .requestLayout, .capture, .openWindow, .placeWindow,
+      .adoptGroup:
       Task { @MainActor [weak self] in
         let result =
           await self?.runAsync(call, connection: connection, once: once)
@@ -680,7 +681,7 @@ public final class ScriptHost {
       }
 
     case .openPane, .openTab, .sendCommand, .requestLayout, .openWindow, .placeWindow,
-      .readClipboard, .writeClipboard,
+      .adoptGroup, .readClipboard, .writeClipboard,
       .openForm, .waitForm, .discardForm, .capture, .readCommandEvents,
       .cancelCommandEvents:
       return .failure(.failed, "the call has its own path, and was run as if it did not")
@@ -774,6 +775,13 @@ public final class ScriptHost {
         return Self.result(
           of: try await requireWindows().placeWindow(
             caller: caller, budget: budgetSource(for: connection, caller: caller),
+            stillAllowed: stillAllowed))
+
+      case .adoptGroup:
+        return Self.result(
+          of: try await requireWindows().adoptGroup(
+            caller: caller,
+            access: { [weak self] in self?.readAccess(for: connection.id) ?? .none },
             stillAllowed: stillAllowed))
 
       case .requestLayout(let pane, let layout):

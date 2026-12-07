@@ -298,3 +298,18 @@ extension TextViewerApplet: AppletCommandHandling {
 extension TextViewerApplet: UserFileSourcing {
   public var userFileSource: String? { record.path }
 }
+
+extension TextViewerApplet: ControllerKeyPassing {
+  /// True when the pane shows Markdown, or will: the file's name says so, or the content a program
+  /// sent is Markdown by definition. It reads the saved description, so it holds before the page
+  /// view is built.
+  public var bodyPassesControllerKeys: Bool {
+    if case .markdown = content.body { return true }
+
+    if record.inlineContent { return true }
+
+    guard let path = record.path else { return false }
+
+    return TextFormatRule.format(forFileNamed: (path as NSString).lastPathComponent) == .markdown
+  }
+}

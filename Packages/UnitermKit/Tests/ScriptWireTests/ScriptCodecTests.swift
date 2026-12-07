@@ -20,6 +20,7 @@ final class ScriptCodecTests: XCTestCase {
       .zoomPane(pane: pane),
       .openWindow(layout: #"{"open":"text-viewer"}"#),
       .placeWindow,
+      .adoptGroup,
       .setMenuBarIcon(symbol: "hammer", tint: nil),
       .setMenuBarIcon(symbol: "hammer.fill", tint: "red"),
       .removeMenuBarIcon,

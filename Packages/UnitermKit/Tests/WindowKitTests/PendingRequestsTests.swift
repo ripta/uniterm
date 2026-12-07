@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import ControllerPackage
 import DefaultsTestSupport
 import FileRouting
 import PaneModel
@@ -195,6 +196,74 @@ final class PendingRequestsTests: XCTestCase {
     table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
 
     XCTAssertEqual(try shownButtons(panel), ["Ask Again"])
+  }
+
+  /// Catches an adoption row that offers a choice that lasts for the run or the session, or one that
+  /// cannot answer. The row offers Allow and Deny only, each answers the request, and the slot counts
+  /// the row.
+  func testAnAdoptionRowOffersAllowAndDenyOnly() throws {
+    let (panel, table) = try makePanel()
+    var decisions: [AdoptionRequests.Decision] = []
+    let facts = ControllerAdoptionFacts(
+      identity: ControllerIdentity(
+        controllerID: "p", version: String(repeating: "a", count: 64), keyFingerprint: nil,
+        artifact: .file),
+      name: "present")
+
+    func file(_ connection: UInt64) {
+      _ = windows.adoptionRequests.file(
+        window: 1, group: NodeID(rawValue: 9), source: NodeID(rawValue: 1), connection: connection,
+        selector: .fileVersion(version: String(repeating: "a", count: 64)), facts: facts
+      ) { decisions.append($0) }
+    }
+
+    file(5)
+    indicator.refresh()
+    table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+
+    XCTAssertEqual(try shownButtons(panel), ["Allow", "Deny"])
+    XCTAssertEqual(windows.windowStates.text(of: .pendingPermissions)?.hasPrefix("1 request"), true)
+
+    let content = try XCTUnwrap(panel.window?.contentView)
+
+    for title in ["Allow", "Deny"] {
+      if title == "Deny" {
+        file(6)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+      }
+
+      let button = try XCTUnwrap(
+        content.descendants(of: NSButton.self).first {
+          $0.title == title && !$0.isHiddenOrHasHiddenAncestor
+        })
+
+      button.performClick(nil)
+    }
+
+    XCTAssertEqual(decisions, [.allow, .deny])
+    XCTAssertTrue(windows.adoptionRequests.requests.isEmpty)
+  }
+
+  /// Catches a request that waits past its window. A closed window withdraws every request filed
+  /// against it, and the run is answered.
+  func testAClosedWindowWithdrawsItsAdoptionRequests() throws {
+    var decisions: [AdoptionRequests.Decision] = []
+    let controller = try XCTUnwrap(windows.controllers.first)
+    let facts = ControllerAdoptionFacts(
+      identity: ControllerIdentity(
+        controllerID: "p", version: String(repeating: "a", count: 64), keyFingerprint: nil,
+        artifact: .file),
+      name: "present")
+
+    _ = windows.adoptionRequests.file(
+      window: controller.scriptWindowID, group: NodeID(rawValue: 9), source: NodeID(rawValue: 1),
+      connection: 5, selector: .fileVersion(version: String(repeating: "a", count: 64)),
+      facts: facts
+    ) { decisions.append($0) }
+
+    controller.window?.close()
+
+    XCTAssertEqual(decisions, [.withdrawn])
   }
 
   /// Catches a package launch row that offers a trust choice the review does not hold, and one

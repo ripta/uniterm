@@ -452,6 +452,9 @@ public enum ScriptCall: Equatable, Sendable {
   /// Takes the caller's menu bar icon down. It does nothing when none is up.
   case removeMenuBarIcon
 
+  /// Asks to adopt the restored group on the caller's own pane. The reply waits for the user.
+  case adoptGroup
+
   /// The panes of a window, which an identity names. A window number names none.
   case listPanes(window: String)
   case openPane(
@@ -529,6 +532,7 @@ public enum ScriptCall: Equatable, Sendable {
     case .setMenuBarIcon: return 24
     case .removeMenuBarIcon: return 25
     case .setMenuBarMenu: return 26
+    case .adoptGroup: return 27
     case .listWindows: return 2
     case .listPanes: return 14
     case .openPane: return 4
@@ -560,7 +564,7 @@ public enum ScriptCall: Equatable, Sendable {
       body.put(level.rawValue)
       body.put(string: text, limit: ScriptProtocol.maxStatusBytes)
 
-    case .listWindows, .placeWindow, .removeMenuBarIcon:
+    case .listWindows, .placeWindow, .removeMenuBarIcon, .adoptGroup:
       break
 
     case .setMenuBarIcon(let symbol, let tint):
@@ -698,6 +702,9 @@ public enum ScriptCall: Equatable, Sendable {
     case 26:
       return .setMenuBarMenu(
         layout: try reader.json(limit: ScriptProtocol.maxLayoutBytes, what: "the menu is"))
+
+    case 27:
+      return .adoptGroup
 
     case 14:
       return .listPanes(window: try reader.string(limit: ScriptProtocol.maxIdentityTextBytes))

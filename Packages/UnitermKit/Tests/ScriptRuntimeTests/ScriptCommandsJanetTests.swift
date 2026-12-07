@@ -317,6 +317,25 @@ final class ScriptCommandsJanetTests: XCTestCase {
       """, host: host)
   }
 
+  /// Catches an adopt call that sends another tag, takes an argument, or loses the reply. It sends
+  /// call 27 with no fields and returns the host's record.
+  func testAdoptGroupSendsCall27() throws {
+    let host = Host { call in
+      if case .adoptGroup = call { return .value(.record(["outcome": .string("none-waiting")])) }
+
+      return .value(.null)
+    }
+
+    assertRuns(
+      """
+      (def reply (uniterm/adopt-group))
+      (assert (= (reply :outcome) "none-waiting"))
+      (assert (not (first (protect (uniterm/adopt-group 1)))))
+      """, host: host)
+
+    XCTAssertEqual(host.calls.filter { $0 == .adoptGroup }.count, 1)
+  }
+
   /// Catches a layout that reaches the wire in another shape, a keyword where a string belongs, and
   /// a layout past its bound that is sent. Elements keep their order, `:separator` is the bare
   /// string, and the shim refuses `:41` as a value before anything is sent.

@@ -13,3 +13,13 @@ public protocol ControllerKeyBody: NSView {
   /// shows something that does not opt in. A message, a standby page, and a hidden view are nil.
   var controllerKeyContent: NSView? { get }
 }
+
+/// An applet that can say, before its body exists, whether the body it shows or will show opts in to
+/// the controller's keys. A request to hand a group to a controller asks it, so the user reads which
+/// panes take keys for the controller before answering. The view that adopts `ControllerKeyBody` is
+/// built later and may not exist yet.
+@MainActor
+public protocol ControllerKeyPassing: Applet {
+  /// True when the pane's body kind opts in, whether or not its view is built.
+  var bodyPassesControllerKeys: Bool { get }
+}

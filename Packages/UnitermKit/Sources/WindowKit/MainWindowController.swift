@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import ControllerTrust
 import ExecDriver
 import LayoutKit
 import PaneModel
@@ -199,6 +200,27 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Pending Requests panel lists them all.
   var launchAuthority = ExecLaunchAuthority()
 
+  /// The runs that asked to adopt a restored group. The window set gives every window the same
+  /// one, so the Pending Requests panel lists them all.
+  var adoptionRequests = AdoptionRequests()
+
+  /// The controller each group last belonged to, as the selector uniterm verified for it. It is a
+  /// hint for matching and display, and it grants nothing. A group with no entry has no record.
+  var groupRecords: [NodeID: ControllerSelector] = [:]
+
+  /// The groups that came back from a saved layout and have had no owner since. Only these are
+  /// offered to a run that asks to adopt.
+  var restoredGroups = Set<NodeID>()
+
+  /// The groups the window has already taken a record for, so only a new group is recorded.
+  var knownGroups = Set<NodeID>()
+
+  /// What a run that asked to adopt was told about a group it was not offered, for the badges.
+  /// They clear when the run ends.
+  var adoptionNotes: [UInt64: [AdoptionNote]] = [:]
+
+  var revalidatingAdoptions = false
+
   /// The base a driver's environment starts from. Tests replace it.
   var execEnvironment = ExecEnvironment.current()
 
@@ -372,6 +394,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       paneControls.remember(SavedPaneControl(access: intent.access, driver: .none), for: pane)
     }
 
+    if let panes {
+      for (group, record) in panes.records {
+        if let selector = ControllerSelector(record: record) { groupRecords[group] = selector }
+      }
+
+      restoredGroups = Set(panes.tree.groups.filter { $0.source != nil }.map(\.id))
+    }
+
     let contentSize = NSSize(width: 960, height: 640)
 
     if let panes {
@@ -442,8 +472,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       refreshStatusBar()
       commands.menu?.sync()
     }
+    knownGroups = Set(paneArea.tree.groups.map(\.id))
+
     paneArea.onTreeChange = { [weak self] in
       if self?.paneArea.zoom != nil { self?.refreshStatusBar() }
+      self?.recordNewGroups()
       self?.refreshControlMarks()
       self?.updateMinimumSize()
       self?.updateCommandPaletteInPlace()
@@ -1726,7 +1759,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
       guard !members.isEmpty else { return inner }
 
-      return .group(id: group.id, source: group.source, members: Array(members), node: inner)
+      return .group(
+        id: group.id, source: group.source, members: Array(members),
+        record: groupRecords[group.id]?.groupRecord, node: inner)
 
     case .split(let split):
       var children: [SavedChild] = []

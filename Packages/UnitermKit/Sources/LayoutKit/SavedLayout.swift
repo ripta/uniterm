@@ -23,14 +23,44 @@ public struct SavedPaneControl: Sendable, Equatable {
   public static let disconnected = SavedPaneControl(access: .disconnected, driver: .none)
 }
 
+/// The controller a saved group last belonged to, as the strings the layout file holds. It is a
+/// hint for matching and display. It grants nothing. A group saved without one is never offered to
+/// a controller that asks to reclaim it.
+///
+/// The fields mirror a remembered approval's selector. `artifact` is `package`, `file`, or `driver`.
+/// `kind` is `version` or `identity`. `id` is the controller ID, and a file version has none.
+/// `value` is the version digest or the key fingerprint.
+public struct SavedGroupRecord: Sendable, Equatable {
+  public var artifact: String
+  public var kind: String
+  public var id: String?
+  public var value: String
+
+  public init(artifact: String, kind: String, id: String?, value: String) {
+    self.artifact = artifact
+    self.kind = kind
+    self.id = id
+    self.value = value
+  }
+}
+
 /// A pane, a split, or a group, as the layout file holds it.
 ///
 /// A group keeps its structure, its source, and its members as placement metadata. It has no
-/// owner, since an owner is a live connection that a file cannot hold.
+/// owner, since an owner is a live connection that a file cannot hold. Its record names the
+/// controller that held it last, as a hint.
 public indirect enum SavedNode: Sendable, Equatable {
   case pane(id: NodeID, applet: AppletDescription, control: SavedPaneControl)
   case split(id: NodeID, axis: Axis, children: [SavedChild])
-  case group(id: NodeID, source: NodeID?, members: [NodeID], node: SavedNode)
+  case group(
+    id: NodeID, source: NodeID?, members: [NodeID], record: SavedGroupRecord?, node: SavedNode)
+
+  /// A group saved with no record.
+  public static func group(
+    id: NodeID, source: NodeID?, members: [NodeID], node: SavedNode
+  ) -> SavedNode {
+    .group(id: id, source: source, members: members, record: nil, node: node)
+  }
 
   /// A pane saved with no control intent.
   public static func pane(id: NodeID, applet: AppletDescription) -> SavedNode {
@@ -46,7 +76,7 @@ public indirect enum SavedNode: Sendable, Equatable {
     case .split(let id, _, let children):
       return [id] + children.flatMap { $0.node.allIDs }
 
-    case .group(let id, _, _, let node):
+    case .group(let id, _, _, _, let node):
       return [id] + node.allIDs
     }
   }
@@ -56,7 +86,7 @@ public indirect enum SavedNode: Sendable, Equatable {
     switch self {
     case .pane(let id, _, _): return [id]
     case .split(_, _, let children): return children.flatMap { $0.node.paneIDs }
-    case .group(_, _, _, let node): return node.paneIDs
+    case .group(_, _, _, _, let node): return node.paneIDs
     }
   }
 }

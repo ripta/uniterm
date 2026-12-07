@@ -48,6 +48,24 @@ final class MarkdownAppletTests: XCTestCase {
     return applet
   }
 
+  /// Catches an opt-in answer that waits for the page. The pane answers from the file it shows, so
+  /// a request to adopt it can say before the page view is built that keys reach the controller.
+  /// Only a Markdown body says yes, and an empty pane and a text file say no.
+  func testTheBodyKindAnswersBeforeThePageExists() async throws {
+    let scratch = try Scratch(self)
+    let markdown = try await open("# Title\n", in: scratch)
+
+    XCTAssertTrue(markdown.bodyPassesControllerKeys)
+
+    let text = try await open("plain\n", named: "notes.txt", in: scratch)
+
+    XCTAssertFalse(text.bodyPassesControllerKeys)
+    XCTAssertFalse(Harness.applet(startDirectory: scratch.url.path).bodyPassesControllerKeys)
+
+    markdown.close()
+    text.close()
+  }
+
   /// Catches Markdown that does not reach the page, a title that is not the file's name, a pane
   /// that spawns a document helper for it, and a PDF pane that builds a web view it never uses.
   func testAMarkdownFileRendersInThePaneAndAPDFBuildsNoWebView() async throws {

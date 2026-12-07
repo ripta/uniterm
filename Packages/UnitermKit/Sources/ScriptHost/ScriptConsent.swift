@@ -786,6 +786,16 @@ extension ScriptHost {
     return scopes.dropFirst().reduce(first) { $0.union($1) }
   }
 
+  /// Who the connection's live run is, as uniterm verified it, and the name the run gave itself. It
+  /// is nil for a connection with no run, for a program that talks to the socket directly, and for a
+  /// run that ended or was revoked. A direct client's identity is a claim about an executable, never
+  /// a verified controller, so it never stands for a selector.
+  public func verifiedRun(of id: UInt64) -> (identity: ControllerIdentity, name: String)? {
+    guard let run = liveRun(id), !run.isDirectClient else { return nil }
+
+    return (run.identity, run.name)
+  }
+
   /// The run a connection is bound to, while its authority holds.
   func liveRun(_ id: UInt64) -> ControllerRun? {
     guard let run = controllerRuns[id], !isRevoked(id),

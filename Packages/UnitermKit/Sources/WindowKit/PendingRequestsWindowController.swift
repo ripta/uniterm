@@ -32,6 +32,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     case undeclaredReview(UndeclaredReview)
     case undeclaredRun(UndeclaredRun)
     case question(PermissionRequests.Row)
+    case adoption(AdoptionRequests.Request)
     case denial(PermissionRequests.Denial)
 
     /// What the row is about, which stays the same while its contents change.
@@ -43,6 +44,7 @@ public final class PendingRequestsWindowController: NSWindowController {
       case .undeclaredReview(let review): return .undeclaredReview(review.id)
       case .undeclaredRun(let run): return .undeclaredRun(run.connection)
       case .question(let question): return .question(question.id)
+      case .adoption(let request): return .adoption(request.id)
       case .denial(let denial): return .denial(denial.id)
       }
     }
@@ -55,6 +57,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     case undeclaredReview(UInt64)
     case undeclaredRun(UInt64)
     case question(UInt64)
+    case adoption(UInt64)
     case denial(UInt64)
   }
 
@@ -116,6 +119,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     }
 
     observers.append(windows.permissionRequests.changes.add { [weak self] in self?.refresh() })
+    observers.append(windows.adoptionRequests.changes.add { [weak self] in self?.refresh() })
     windows.launchAuthority.onChange = { [weak self] in self?.refresh() }
   }
 
@@ -274,6 +278,7 @@ public final class PendingRequestsWindowController: NSWindowController {
       (scriptHost?.controllerReviews.map(Row.review) ?? [])
       + (scriptHost?.undeclaredReviews.map(Row.undeclaredReview) ?? [])
       + launches.requests.map(Row.launch) + permissions.rows.map(Row.question)
+      + windows.adoptionRequests.requests.map(Row.adoption)
       + (scriptHost?.allUndeclaredRuns().map(Row.undeclaredRun) ?? [])
       + launches.grants.map(Row.launchGrant)
       + permissions.denials.map(Row.denial)
@@ -387,6 +392,10 @@ public final class PendingRequestsWindowController: NSWindowController {
       case .runOnly: shown = [sessionButton, denyButton]
       }
 
+    case .adoption:
+      allowOnceButton.title = "Allow"
+      shown = [allowOnceButton, denyButton]
+
     case .denial(let denial):
       shown = denial.canAskAgain ? [askAgainButton] : []
 
@@ -445,6 +454,10 @@ public final class PendingRequestsWindowController: NSWindowController {
         ? "\(question.detail)\n\(question.waiting) requests wait. Allow Once allows the oldest alone."
         : question.detail
 
+    case .adoption(let request):
+      return windows.controller(forScriptWindow: request.window)?.adoptionText(for: request)
+        ?? "This request is ending."
+
     case .denial(let denial):
       return ControllerReviewText.summary(denial)
     }
@@ -474,6 +487,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     case .question(let question): permissions.decide(question.id, .allowOnce)
     case .review(let review): answer(review, .allowOnce)
     case .undeclaredReview(let review): answer(review, .askEachUse)
+    case .adoption(let request): windows.adoptionRequests.decide(request.id, .allow)
     default: break
     }
   }
@@ -619,6 +633,7 @@ public final class PendingRequestsWindowController: NSWindowController {
     case .question(let question): permissions.decide(question.id, .deny)
     case .review(let review): answer(review, .deny)
     case .undeclaredReview(let review): answer(review, .reject)
+    case .adoption(let request): windows.adoptionRequests.decide(request.id, .deny)
     default: break
     }
   }
@@ -689,6 +704,9 @@ extension PendingRequestsWindowController: NSTableViewDataSource, NSTableViewDel
     case (.question(let question), "status"):
       return question.waiting > 1
         ? "\(question.title), \(question.waiting) waiting" : question.title
+    case (.adoption(let request), "program"): return request.facts.name
+    case (.adoption, "pid"): return "\u{2014}"
+    case (.adoption, "status"): return "Asks to adopt a restored group"
     case (.denial(let denial), "program"): return denial.subject
     case (.denial, "pid"): return "\u{2014}"
     case (.denial(let denial), "status"): return "Denied: \(denial.title)"

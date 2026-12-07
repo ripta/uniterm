@@ -741,13 +741,26 @@ final class FakeControllerAuthority: ControllerAuthority {
   /// The connections acting in each window, by window ID.
   var acting: [UInt64: Set<UInt64>] = [:]
 
-  func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> { [] }
+  /// The connections acting from each pane, in any window.
+  var actingFromPane: [NodeID: Set<UInt64>] = [:]
+
+  /// What uniterm verified of each connection's live run. A connection with none has no run.
+  var facts: [UInt64: ControllerAdoptionFacts] = [:]
+
+  func controllers(actingFrom window: UInt64, pane: NodeID) -> Set<UInt64> {
+    actingFromPane[pane] ?? []
+  }
+
+  func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? { facts[id] }
 
   func controllers(actingIn window: UInt64) -> Set<UInt64> { acting[window] ?? [] }
 
   func revokeControllers(_ ids: Set<UInt64>) {}
 
-  func controllerName(_ id: UInt64) -> String? { "fake controller \(id)" }
+  /// A name a test gives a connection, in place of the default.
+  var names: [UInt64: String] = [:]
+
+  func controllerName(_ id: UInt64) -> String? { names[id] ?? "fake controller \(id)" }
 
   /// The launches each connection's run may start without asking, as (executable, directory).
   var launches: [UInt64: Set<String>] = [:]

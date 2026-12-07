@@ -520,7 +520,7 @@ final class PaneControlTests: XCTestCase {
 
     let saved = try XCTUnwrap(controller.savedWindow())
 
-    guard case .group(let group, let source, let members, let inner) = saved.tree else {
+    guard case .group(let group, let source, let members, _, let inner) = saved.tree else {
       return XCTFail("the saved tree has no group: \(saved.tree)")
     }
 
@@ -556,7 +556,7 @@ final class PaneControlTests: XCTestCase {
     case .pane(let id, _, let control): return id == pane ? control.access : nil
     case .split(_, _, let children):
       return children.lazy.compactMap { self.controlOf(pane, in: $0.node) }.first
-    case .group(_, _, _, let inner): return controlOf(pane, in: inner)
+    case .group(_, _, _, _, let inner): return controlOf(pane, in: inner)
     }
   }
 }

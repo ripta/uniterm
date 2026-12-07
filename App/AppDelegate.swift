@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var controllersWindowController: ControllersWindowController?
   private let clipboard = PasteboardClipboard()
   private var pendingObserver: ChangeObservers.Token?
+  private var adoptionObserver: ChangeObservers.Token?
   private var pendingIndicator: PendingRequestsIndicator?
   private var browserWebsiteData: BrowserWebsiteData?
   private var scriptHost: ScriptHost?
@@ -662,6 +663,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     pendingIndicator = PendingRequestsIndicator(
       windows: windows, scriptHost: { [weak self] in self?.scriptHost })
     windows.launchAuthority.onActiveChanged = { [weak self] _ in self?.refreshPendingSlot() }
+    adoptionObserver = windows.adoptionRequests.changes.add { [weak self] in
+      self?.refreshPendingSlot()
+    }
 
     // Scripting starts before any window, so a REPL that a window restores finds the listener.
     startScripting(windows: windows)

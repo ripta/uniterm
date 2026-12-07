@@ -163,7 +163,7 @@ public indirect enum Node: Sendable, Equatable {
   }
 
   /// Every group under this node, outermost first.
-  var groups: [Group] {
+  public var groups: [Group] {
     switch self {
     case .pane: return []
     case .split(let split): return split.children.flatMap { $0.node.groups }

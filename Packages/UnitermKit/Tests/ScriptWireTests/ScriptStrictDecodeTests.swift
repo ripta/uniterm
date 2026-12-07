@@ -227,6 +227,24 @@ final class ScriptStrictDecodeTests: XCTestCase {
     }
   }
 
+  /// Catches an adopt call that reads as another call, takes fields it has none of, or is read
+  /// loosely. It has its own tag, 27. A build that predates it refuses that tag by name and says to
+  /// update uniterm, as for any tag it does not know. A byte after the tag is refused.
+  func testTheAdoptCallHasItsOwnTagAndTakesNoFields() throws {
+    var body = ByteWriter()
+
+    body.put(UInt32(1))
+    body.put(UInt16(27))
+
+    XCTAssertEqual(
+      try ScriptHelperMessage.decode(type: 3, body: body.bytes),
+      .request(id: 1, call: .adoptGroup))
+
+    body.put(UInt8(0))
+
+    XCTAssertThrowsError(try ScriptHelperMessage.decode(type: 3, body: body.bytes))
+  }
+
   /// Catches a read of command events that reads as another call, takes a reused tag, or is read
   /// loosely. The read has its own call tag, 19. A build that predates it refuses that tag by name
   /// and says to update uniterm, which a tag no call takes stands in for here. A cursor flag other

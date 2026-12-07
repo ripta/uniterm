@@ -340,7 +340,8 @@ enum {
     CALL_PLACE_WINDOW = 23,
     CALL_SET_MENU_BAR_ICON = 24,
     CALL_REMOVE_MENU_BAR_ICON = 25,
-    CALL_SET_MENU_BAR_MENU = 26
+    CALL_SET_MENU_BAR_MENU = 26,
+    CALL_ADOPT_GROUP = 27
 };
 
 /* The largest ID a script may hold. Every integer below it is exact in a double. */
@@ -1647,6 +1648,17 @@ static Janet cfun_set_menu_bar_menu(int32_t argc, Janet *argv) {
     return invoke_call(request, 1);
 }
 
+static Janet cfun_adopt_group(int32_t argc, Janet *argv) {
+    (void)argv;
+    janet_fixarity(argc, 0);
+
+    JanetBuffer *request = janet_buffer(8);
+
+    put_u16(request, CALL_ADOPT_GROUP);
+
+    return invoke_call(request, 1);
+}
+
 static Janet cfun_remove_menu_bar_icon(int32_t argc, Janet *argv) {
     (void)argv;
     janet_fixarity(argc, 0);
@@ -2380,6 +2392,18 @@ static const JanetReg uniterm_cfuns[] = {
      "bound, and more than the row cap are refused, and the drop-down stays as it was. The call "
      "spends no turns. The script needs the :menu-bar permission. The drop-down goes when the "
      "run ends or loses its grant."},
+    {"adopt-group", cfun_adopt_group,
+     "(uniterm/adopt-group)\n\nAsks to take back the group an earlier run of this script left "
+     "on the pane the script runs in, after a relaunch. Returns {:outcome outcome}. The outcome is "
+     "none-waiting when no restored group on the script's own pane belongs to it, cannot-adopt "
+     "when one does and cannot be adopted as it stands, denied-earlier when the user already "
+     "denied that group, and otherwise the user's answer: allowed, denied, or withdrawn. An "
+     "allowed reply also holds :members, one struct of :pane-id, :applet, :title, and :mode for "
+     "each pane the script now owns. Place them with a later request-layout that names each one "
+     "by :pane-id. The call waits for the user, who answers in Pending Requests. A script that "
+     "did not declare (declare-permissions ...) with pane-control, a script whose own pane is "
+     "disconnected, a script that already owns a group at its pane, and a request made while "
+     "another waits are refused or busy, and nothing changes."},
     {"remove-menu-bar-icon", cfun_remove_menu_bar_icon,
      "(uniterm/remove-menu-bar-icon)\n\nTakes the script's menu bar icon down at once, and "
      "cancels a change that was waiting for a turn. It returns {:outcome outcome}, removed or "
