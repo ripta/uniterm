@@ -72,6 +72,29 @@ public protocol ControllerAuthority: AnyObject {
   /// the socket directly, or when it ended or was revoked. A group record and an adoption request
   /// are built only from this.
   func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts?
+
+  /// What the connection's live run says it is, direct clients included, or nil when it has no run
+  /// or the run ended. It is for display only. Nothing decides on it.
+  func controllerRunReport(_ id: UInt64) -> ControllerRunReport?
+}
+
+/// A live run as the Pane Inspector shows it. Whether its identity is verified depends on the kind
+/// of run, so the report says which kind it is and the reader never guesses from the fields.
+public struct ControllerRunReport: Equatable, Sendable {
+  public let identity: ControllerIdentity
+
+  /// The name the run gave itself. It proves nothing.
+  public let name: String
+
+  /// True for a program that talks to the socket directly. Nothing verifies the code it runs, so
+  /// its identity is a claim about an executable.
+  public let isDirectClient: Bool
+
+  public init(identity: ControllerIdentity, name: String, isDirectClient: Bool) {
+    self.identity = identity
+    self.name = name
+    self.isDirectClient = isDirectClient
+  }
 }
 
 /// Who a live run is, as uniterm verified it, for the group a restored layout may hand back.
@@ -97,6 +120,7 @@ extension ControllerAuthority {
   func noteDroppedKey(connection: UInt64, key: ControllerKey) -> Bool { true }
 
   func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? { nil }
+  func controllerRunReport(_ id: UInt64) -> ControllerRunReport? { nil }
   func controllerOriginLine(_ id: UInt64) -> String? { nil }
   func controllerNameParts(_ id: UInt64) -> ControllerNameParts? { nil }
   func controllerSessionRoot(_ id: UInt64) -> ProcessIdentity? { nil }
@@ -108,6 +132,12 @@ extension ControllerAuthority {
 extension ScriptHost: ControllerAuthority {
   public func controllerAdoptionFacts(_ id: UInt64) -> ControllerAdoptionFacts? {
     verifiedRun(of: id).map { ControllerAdoptionFacts(identity: $0.identity, name: $0.name) }
+  }
+
+  public func controllerRunReport(_ id: UInt64) -> ControllerRunReport? {
+    runSummary(of: id).map {
+      ControllerRunReport(identity: $0.identity, name: $0.name, isDirectClient: $0.isDirectClient)
+    }
   }
 }
 

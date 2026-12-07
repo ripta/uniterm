@@ -490,6 +490,7 @@ final class MapPinEditingTests: XCTestCase {
     let description = applet.describe()
     XCTAssertNotNil(description.undoState)
     XCTAssertNil(description.withoutUndoState.undoState)
+    XCTAssertNoThrow(try XCTUnwrap(description.undoState).json(), "the inspector could not show it")
 
     let reopened = try MapViewerApplet(
       restoring: description, directories: DirectoryResolver.testing())

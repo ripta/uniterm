@@ -306,6 +306,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// Runs when the window becomes key. The set of windows uses it to remember which was key last.
   var onBecomeKey: ((MainWindowController) -> Void)?
 
+  /// Runs when something the Pane Inspector shows may have changed: focus, a title or status
+  /// segments, the tabs, or who controls a pane. The window set turns it into one app-level feed.
+  /// A caller marks itself dirty and reads later, since this runs in the middle of the change.
+  var onInspectableChange: (() -> Void)?
+
   /// The description of each pane as of the last snapshot of the window.
   private var savedDescriptions: [NodeID: AppletDescription] = [:]
 
@@ -497,6 +502,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
     paneArea.onResponderUpdate = { [weak self] in self?.refreshKeyIndicator() }
     paneArea.onFocusChange = { [weak self] in
+      self?.onInspectableChange?()
       self?.refreshStatusBar()
       self?.recordFocusedTab()
       self?.commands.menu?.sync()
@@ -1947,6 +1953,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// the bar's business until that pane takes focus.
   public func appletDidChange(_ applet: any Applet) {
     notifyLayoutIfDescriptionChanged(applet)
+    onInspectableChange?()
 
     if applet is any ControllerSuspending { refreshControlMarks() }
 
@@ -1966,6 +1973,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     refreshPaneMarkers(of: applet)
+    onInspectableChange?()
 
     if applet === paneArea.applet(for: paneArea.focusedPane) {
       recordFocusedTab()

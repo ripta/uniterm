@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-12-07
 
 ## Dependencies
 
@@ -13,7 +13,8 @@
 - UTERM-041 M1, for M3: the tab IDs its tab bar items carry, and for M5: the markers a published tab carries
 - For M2: the fixes of `bugs/20261122-terminal-directory-check-blocks-main-thread.md`, so `currentDirectory` does no
   blocking file-system work on the main thread, and of `bugs/20261122-approval-text-leaves-zero-width-scalars-raw.md`,
-  so the shared escape helper covers zero-width scalars
+  so the shared escape helper covers zero-width scalars. Both are fixed. UTERM-050, which is implemented, fixed the
+  first. Amended 2026-12-07; see Decision Log
 
 ## Impacts
 
@@ -117,7 +118,10 @@ Pane level:
 - From the applet contract: type ID, title, status segments, `isRunningSomething`, `runningLabels`, `unsavedWork`,
   `currentDirectory`, and `closedTabStamps`
 - The description: type, version, the payload, the undo-only part, and the verbatim bytes of a pane that could not be
-  restored. `AppletDescription`'s Codable form drops the last two, so the panel encodes each part itself
+  restored. `AppletDescription`'s Codable form drops the last two, so the panel encodes each part itself. The undo-only
+  part is still stored as the applet's own value. `AppletUndoState` requires `Encodable` of every producer, so the
+  compiler enforces that every part can be shown. Only the panel and Copy encode it, off the main thread. The panel's
+  encode is under the per-field cap. Copy's is the whole value. Chosen by the user on 2026-12-07. Amended 2026-12-07; see Decision Log
 
 Tab level:
 
@@ -198,7 +202,7 @@ autonomously on 2026-11-22.
   newline shows as one escape and not as `\\n`.
 - The panel calls the shared helper, so one escape set serves every window that shows program text. The helper's
   missing zero-width escapes are `bugs/20261122-approval-text-leaves-zero-width-scalars-raw.md`. M2 lands after that
-  fix. Amended 2026-11-22; see Decision Log.
+  fix. That fix is in. Amended 2026-12-07; see Decision Log.
 
 ### What a pick click does
 
@@ -349,7 +353,8 @@ once a second, so it would turn an on-demand hang into one that needs no action.
 Decision: M2 depends on the fix of `bugs/20261122-terminal-directory-check-blocks-main-thread.md`. That fix makes it a
 rule of the applet contract that `currentDirectory` does no blocking file-system work on the main thread. The panel
 shows whatever the fixed property returns, including an unknown state if the fix brings one. Decided autonomously on
-2026-11-22.
+2026-11-22. The fix shipped with UTERM-050. The property returns the path the applet holds, with no file-system work,
+and the panel shows exactly that. Amended 2026-12-07; see Decision Log.
 
 - The fix is a dependency, not part of this proposal. It closes the same hang for `list-panes`, new panes, and new
   tabs. How each applet meets the rule is the bug's own design call.
@@ -401,11 +406,9 @@ None.
   UTERM-041 M1, UTERM-042, and this proposal's M3 all change `AppletTabBar`.
   Mitigation: M3 depends on UTERM-041 M1 and lands after it, so its lookup reads the item IDs M1 adds and never
   rebuilds them.
-- **M2 waits on two bug fixes outside this proposal** — likelihood: medium, impact: medium.
-  The directory-check bug's fix still needs a design call: no existence check in the property, or a cached verdict.
-  No proposal or queue row owns that call yet. M2 cannot land until it is made and the fix ships.
-  Mitigation: both bugs are filed with their options. M1 waits on neither, so the shared snapshot can land first.
-  The queue row for M2, once scheduled, names both bugs as its blockers, so the wait shows where the work is planned.
+- **M2 waited on two bug fixes outside this proposal** — closed on 2026-12-07.
+  Both are fixed. UTERM-050 made `currentDirectory` do no file-system work on the main thread, and the shared escape
+  helper covers zero-width scalars. Amended 2026-12-07; see Decision Log.
 - **A pick click still raises or keys the window under it** — likelihood: low, impact: medium.
   The design relies on an app-level event monitor dropping the click before the window handles it. The window server
   might reorder windows on a mouse-down before that.
@@ -462,7 +465,7 @@ None.
 
 ### M2: The panel, following focus
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - A Window menu item and a palette command open and close the panel, and the item's title does not change between
   the two states
@@ -502,6 +505,52 @@ None.
   terminal
 - The panel shows over a full-screen uniterm window
 - A UI test captures the panel beside a terminal pane and a browser pane with two tabs
+
+**As built:**
+
+- The panel is a non-activating floating `NSPanel` that refuses key and main status, hides when the app is inactive, and
+  joins full-screen Spaces. The app delegate shows it with `orderFront` and never makes it key. Its controls take the
+  first click, since the window is never key. One app-scoped command, titled "Pane Inspector" in the Window menu and
+  the palette, toggles it. It has no default key, and the title never changes. A UI test proves a remap of the item
+  opens it from a terminal and from a browser pane.
+- One app-level feed on the window set carries focus, title and segment, tab, control, key-window, window-close, and
+  adoption-request changes. The panel's model marks itself dirty on each and reads once at the end of the turn. A
+  once-a-second timer marks it dirty too. A read that finds the inspection equal draws nothing. While the panel is
+  hidden, or the app is inactive, the model holds no observer and no timer. Package tests count the reads and the
+  timers with an injected clock and end of turn.
+- The target is the focused pane of the window that was key last, held by the window's script ID and the node ID. The
+  model also holds a picked target the same way, so a closed window shows as gone and never lands on a later one. Pick
+  mode itself is M3's.
+- The snapshot gains four panel-only fields: each controller's identity row, the saved controller record of the pane's
+  group, the adoption request waiting on that group, and the control the pane had when its layout was saved. A pin test
+  shows `list-panes` names none of them. See the Decision Log.
+- A new `ControllerAuthority` member reports a live run's identity and whether it is a direct client. A controller
+  package run is verified. A script file is verified only when signed. A direct client, a connection with no run, and
+  a driver from a bare executable are labeled not verified. A driver from a package shows the package's ID, version, and
+  key from the verified copy. A name is always labeled as the controller's own claim.
+- Each value draws in its own cell under a label the panel draws. Text goes through `LaunchApprovalText.escaped`. A JSON
+  value is walked, and each key and string is escaped once, with a quote drawn as a backslash and a quote. A field is
+  capped at 256 KB of source bytes on a scalar boundary before it is escaped, and a note beside the cell says how many
+  bytes were cut. Verbatim bytes show as text when they are UTF-8 and as hex when they are not. The kind is judged on the
+  bytes the cap keeps.
+- `AppletUndoState` now requires `Encodable`. The terminal's closed tabs, the browser's undo part, and the map's unsaved
+  pins each encode, and a test per producer proves it. The panel encodes the part off the main thread under the cap,
+  with a budgeted encoder that stops building once the budget is spent and counts what it skips. It shows a
+  placeholder until the encode finishes, and says how many bytes it cut. Copy encodes the whole value.
+- A hidden panel holds nothing it drew: closing it, or the app going inactive, removes the cells and drops the encoded
+  parts and any running encode. A redraw reuses the cell of each field whose source did not change.
+- The panel opens 460 by 620 points at the top right of the main screen. The Decision Log records the guess.
+- Copy writes the full raw value to an injected pasteboard. The text is made off the main thread. Only the latest press
+  writes, and a press whose text is ready after the pasteboard changed writes nothing. UI tests name a private
+  pasteboard through a debug-only environment variable and never touch the general one.
+- The UI tests prove that opening the panel, clicking it, scrolling it, and pressing Copy send the terminal no focus
+  change. The terminal program turns on focus reports and logs what it reads, and a second window's focus-out is the
+  positive control. They also prove the menu and palette routes, following within and across windows, and the panel over
+  a full-screen window. The review captures are of the panel beside a terminal pane and beside a browser pane with two
+  tabs.
+- Residual: a verbatim value whose first 256 KB is UTF-8 and whose tail is not shows as text and copies as hex. The
+  Decision Log records it.
+- Nothing was found that needed its own bug file.
 
 ### M3: Pick mode
 
@@ -666,6 +715,41 @@ None.
   M1's As built.
 - 2026-12-06 (autonomous): M1 ruling 7: an unread snapshot field traps in debug builds and answers a safe default in
   release, for every accessor alike, so a forgotten field never crashes a release build.
+- 2026-12-07 (user): M2 planning. The user decided that `AppletUndoState` requires `Encodable` on its initializer, so
+  every producer can be shown, enforced at compile time. The value is still stored as it is, so a close and a reopen
+  cost no conversion. Only the panel and Copy encode it, off the main thread, under the cap. "What the panel shows"
+  amended. It said before: "`AppletDescription`'s
+  Codable form drops the last two, so the panel encodes each part itself", with no rule for how the undo part becomes
+  encodable.
+- 2026-12-07 (run best guess, addition): the snapshot gains UTERM-033's per-pane state for the panel only: the pane's
+  group record, its pending adoption request, and its saved control intent. M1 left the choice to M2. The panel shows
+  hidden state raw as a goal, so each is shown. `list-panes` reads none, and a test pins it. Scripts therefore see no
+  more than before.
+- 2026-12-07 (run best guess): controller rows come from a new `ControllerAuthority` member that reports a live run and
+  whether it is a direct client. A bare `controllerRun` identity would label three cases wrong: a direct client's
+  identity is a claim, a revoked run is gone, and an unsigned script file's ID is a claim. The label comes from the
+  report's kind. A run that ended shows as a plain script with no run.
+- 2026-12-07 (run best guess): a payload's quote is drawn as a backslash and a quote, added on top of the shared helper,
+  since the helper's escape set has no quote. The helper itself is unchanged, so no second escape set exists.
+- 2026-12-07 (run best guess): the panel's encode of the undo part is under the cap, as the user decided. A budgeted
+  encoder turns the typed value into JSON on a background task. Each string, key, element, and byte of data takes
+  from the 256 KB budget, and once it is spent the encoder builds nothing more and only counts what it skips. Memory
+  and the result stay within the budget, and the cell says how many bytes were cut. The typed value is still walked
+  to count, off the main thread. Copy encodes the whole value with no budget. An earlier build encoded the whole part
+  for the panel. That was a shortcut the plan did not approve, and it is replaced. The panel holds no encoded part,
+  drawn text, or running encode while it is hidden.
+- 2026-12-07 (run best guess): verbatim bytes are judged as text or hex on the bytes the cap keeps, so the main thread
+  validates no more than the cap. Copy judges the whole value. A value whose kept prefix is UTF-8 and whose tail is not
+  shows as text and copies as hex. This is rare and is left as a residual.
+- 2026-12-07 (run best guess): the tab sections are collapsible by a disclosure button. The selected tab starts open and
+  the rest start closed, and a hand toggle survives a redraw. Pick mode's expansion of a picked tab is M3's.
+- 2026-12-07 (run best guess): the panel opens 460 by 620 points, resizes down to 360 by 240, and sits at the top right of
+  the main screen's visible frame, so it covers the inspected window as little as it can.
+- 2026-12-07 (run best guess): "Pane Inspector" has no ellipsis in the menu. It opens no dialog that asks for input.
+- 2026-12-07 (autonomous, correction of fact): amended "Dependencies", the "Drawing untrusted text raw" and "The current directory in the polled
+  snapshot" decisions, and the Risks entry on the two bug fixes. They said both fixes were still to come. Both are in.
+  The Risks entry said before: "M2 waits on two bug fixes outside this proposal. The directory-check bug's fix still needs
+  a design call." UTERM-050 made that call.
 
 ## References
 

@@ -14,7 +14,7 @@ row's report is `20261207-uterm-048-m2-m5-pane-inspector.md`.
 | UTERM-050 M1 | DONE |
 | UTERM-050 M2 | DONE |
 | UTERM-050 M3 | DONE |
-| UTERM-048 M2 | QUEUED |
+| UTERM-048 M2 | DONE |
 | UTERM-048 M3 | QUEUED |
 | UTERM-048 M4 | QUEUED |
 | UTERM-048 M5 | QUEUED |

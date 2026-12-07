@@ -1,4 +1,5 @@
 import AppletKit
+import LayoutKit
 import PaneModel
 
 /// What one pane is, read at one moment: the window's state for it, the applet's contract fields,
@@ -35,9 +36,23 @@ struct PaneSnapshot: Sendable, Equatable {
     static let tabs = Fields(rawValue: 1 << 12)
     static let tabOwners = Fields(rawValue: 1 << 13)
 
+    /// Each controller's identity and what uniterm verified of it. For the inspector only.
+    static let controllerRows = Fields(rawValue: 1 << 14)
+
+    /// The saved controller record of the pane's group. For the inspector only.
+    static let groupRecord = Fields(rawValue: 1 << 15)
+
+    /// The adoption request waiting on the pane's group. For the inspector only.
+    static let adoption = Fields(rawValue: 1 << 16)
+
+    /// The control the pane had when its layout was saved, which is shown and never applied. For
+    /// the inspector only.
+    static let controlIntent = Fields(rawValue: 1 << 17)
+
     static let all: Fields = [
       .focus, .control, .groupOwner, .controllers, .title, .segments, .running, .runningLabels,
       .unsavedWork, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
+      .controllerRows, .groupRecord, .adoption, .controlIntent,
     ]
   }
 
@@ -60,6 +75,10 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedDescription: AppletDescription?
   private var storedTabs: AppletTabList?
   private var storedTabOwners: [AppletTabID: AppletCaller] = [:]
+  private var storedControllerRows: [ControllerRow] = []
+  private var storedGroupRecord: SavedGroupRecord?
+  private var storedAdoption: AdoptionRequests.Request?
+  private var storedControlIntent: SavedPaneControl?
 
   var isFocused: Bool { require(.focus, storedIsFocused) }
 
@@ -94,6 +113,20 @@ struct PaneSnapshot: Sendable, Equatable {
   /// The program that opened each tab, for the tabs of an applet that tracks it. It is the raw
   /// grant. Whether the grant is the reader's own is the reader's to decide.
   var tabOwners: [AppletTabID: AppletCaller] { require(.tabOwners, storedTabOwners) }
+
+  /// Every controller in `controllers`, with what uniterm verified of it. It is for display. A
+  /// script never sees it, and nothing decides on it.
+  var controllerRows: [ControllerRow] { require(.controllerRows, storedControllerRows) }
+
+  /// The record the pane's group was saved with, as the layout file holds it. It is a hint that
+  /// grants nothing.
+  var groupRecord: SavedGroupRecord? { require(.groupRecord, storedGroupRecord) }
+
+  /// The request a run filed to adopt the pane's group, while it waits for the user.
+  var pendingAdoption: AdoptionRequests.Request? { require(.adoption, storedAdoption) }
+
+  /// The control the pane had when its layout was saved. It is shown and never applied.
+  var controlIntent: SavedPaneControl? { require(.controlIntent, storedControlIntent) }
 
   /// What `tabs` answers when it was not read. A list always holds one tab, so this is one blank
   /// tab with an ID no applet issues.
@@ -135,6 +168,28 @@ struct PaneSnapshot: Sendable, Equatable {
     if fields.contains(.directory) { storedDirectory = applet.currentDirectory }
     if fields.contains(.closedTabStamps) { storedClosedTabStamps = applet.closedTabStamps }
     if fields.contains(.description) { storedDescription = applet.describe() }
+
+    if fields.contains(.controllerRows) {
+      storedControllerRows = controller.controllerRows(of: pane)
+    }
+
+    if !fields.isDisjoint(with: [.groupRecord, .adoption]),
+      let group = controller.paneArea.tree.enclosingGroups(of: pane).last(where: {
+        $0.members.contains(pane)
+      })
+    {
+      if fields.contains(.groupRecord) {
+        storedGroupRecord = controller.groupRecords[group.id]?.groupRecord
+      }
+
+      if fields.contains(.adoption) {
+        storedAdoption = controller.adoptionRequests.request(for: group.id, in: window)
+      }
+    }
+
+    if fields.contains(.controlIntent) {
+      storedControlIntent = controller.paneControls.intent(of: pane)
+    }
 
     guard !fields.isDisjoint(with: [.tabs, .tabOwners]) else { return }
 

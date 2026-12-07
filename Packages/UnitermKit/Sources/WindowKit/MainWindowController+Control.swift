@@ -461,6 +461,7 @@ extension MainWindowController {
 
   /// Tells every pane's badge what to show.
   func refreshControlMarks() {
+    onInspectableChange?()
     revalidateAdoptions()
 
     for pane in paneArea.tree.paneIDs {

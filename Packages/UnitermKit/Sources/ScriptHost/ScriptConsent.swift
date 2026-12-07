@@ -796,6 +796,18 @@ extension ScriptHost {
     return (run.identity, run.name)
   }
 
+  /// What a connection's live run says it is, for a display that must not call a claim verified.
+  /// Unlike `verifiedRun`, it also answers for a program that talks to the socket directly, and
+  /// says so. Nil for a connection with no run, and for a run that ended or was revoked. Asking
+  /// changes nothing.
+  public func runSummary(of id: UInt64) -> (
+    identity: ControllerIdentity, name: String, isDirectClient: Bool
+  )? {
+    guard let run = liveRun(id) else { return nil }
+
+    return (run.identity, run.name, run.isDirectClient)
+  }
+
   /// The run a connection is bound to, while its authority holds.
   func liveRun(_ id: UInt64) -> ControllerRun? {
     guard let run = controllerRuns[id], !isRevoked(id),
