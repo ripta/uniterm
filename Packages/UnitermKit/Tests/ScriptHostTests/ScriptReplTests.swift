@@ -779,13 +779,18 @@ final class ScriptReplTests: XCTestCase {
     expect(await attached(events))
     XCTAssertEqual(events.attachedProcess?.pid, repl.pid)
 
+    // A CI run once read exit 74, the helper's lost-connection code, after a signal that
+    // succeeded. The events before the kill show whether the connection was already gone.
+    let eventsBeforeKill = events.all
+
     channel.terminate(.stoppedByUser)
 
     XCTAssertEqual(results.all, [.byToken])
 
     let status = await repl.exitStatus()
 
-    XCTAssertEqual(status, SIGKILL)
+    XCTAssertEqual(
+      status, SIGKILL, "events before the kill: \(eventsBeforeKill). After: \(events.all)")
   }
 
   private func makeHost(reaper: ProcessReaper) throws -> (host: ScriptHost, directory: URL) {
