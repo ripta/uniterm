@@ -1792,13 +1792,25 @@ Fixed by: "Measure stalled emits against the same emits to a reading driver"
   and pid-0 Left Command presses (`key_code=55 flags=0x100108`) at 20:49:44, 20:50:07, 20:50:36, and 20:51:19, plus a
   Right Shift. WezTerm and Chrome came forward between them. The user was typing to a session in WezTerm in those
   minutes.
-- Cause, for this sighting: a person used the machine during the run. The mouse and the Command presses are hardware
-  input, and they line up with the other apps' activations. The suite needs the screen left alone, so this is not a
-  product or test defect. The 19:59 sighting predates the key-code tracing, so its cause is not proven, but its pattern
-  matches.
-- Status: explained by outside input in the sighting the tracing covered. Keep the tracing. A future sighting with no
-  pid-0 input before uniterm's activation would point at uniterm coming forward by itself, which is what this test
-  exists to catch.
+- Seen again: 2026-12-06 20:53, in `make test-app-select UI_TESTS='MenuBarUITests InputRecordingProofTest'`. The kept
+  log had no outside key presses and only 21 stray mouse moves. No app came forward after Finder at 20:53:25. The step
+  log showed each Finder resolution taking 3.5 to 10 s. The first click finished at 32 s and the second was still
+  running at 62 s.
+- Cause: each `click(at:through: finder)` made XCUITest resolve `XCUIApplication(bundleIdentifier:
+  "com.apple.finder")` about five times. That is the `frame` read, then "Find the Application 'com.apple.finder'"
+  twice before and twice inside the synthesized click. Each resolution snapshots Finder's whole accessibility tree,
+  desktop included, and took 3.5 to 10 s on this machine. That is about 26 s per click. Two clicks plus setup reach
+  about 55 s against XCTest's 1-minute allowance, so the test hung out its allowance. The cost depends on how heavy
+  Finder's tree is on the machine, not on the product.
+- Cause, aggravating: in the 20:49 sighting a person used the machine. The mouse and the Command presses are hardware
+  input, and they line up with the other apps' activations. That input only made a slow test slower. The quiet 20:53
+  run disproves outside input as the main cause. The 19:59 sighting predates the key-code tracing. Its 20 s per click
+  matches the same resolution cost.
+- Fix: the test clicks through Calculator, whose accessibility tree is tiny, so every resolution is cheap. The claim
+  and every assertion are unchanged. The test launches Calculator only when it is not running, and terminates it at
+  teardown only when the test launched it. Commit subject: "Click through a light app in the menu bar test, not
+  Finder".
+- Status: fixed. Keep the input tracing for the other tests that still show uniterm coming forward on its own.
 
 ### `MessageHistoryUITests.testTheLossStripCountsWhatRetentionDropped`, now split by flood
 

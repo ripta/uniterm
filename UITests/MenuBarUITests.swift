@@ -514,15 +514,22 @@ final class MenuBarUITests: UnitermUITestCase {
     }
   }
 
-  /// Clicks at a point on the screen through a coordinate of Finder, which is already frontmost.
-  /// An XCUIElement's own click activates the app that owns the element, and a coordinate of
-  /// another app does not. The point is in screen points.
+  /// Clicks at a point on the screen through a coordinate of another app, which is already
+  /// frontmost. An XCUIElement's own click activates the app that owns the element, and a
+  /// coordinate of another app does not. The point is in screen points.
+  ///
+  /// The coordinate hangs off the app's first window, because a light app's own frame can be empty.
+  /// The offset may land outside the window. The window's frame is read once per click.
+  ///
+  /// Every use of `other` makes XCUITest snapshot that app's accessibility tree, about five times
+  /// per click. Pass an app with a small tree. Finder's, with the desktop in it, took 3.5 to 10 s a
+  /// snapshot on a busy machine and left two clicks past the test's allowance.
   private func click(at point: CGPoint, through other: XCUIApplication) {
-    let origin = other.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+    let window = other.windows.firstMatch
+    let frame = window.frame
+    let origin = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
 
-    origin.withOffset(
-      CGVector(dx: point.x - other.frame.minX, dy: point.y - other.frame.minY)
-    ).click()
+    origin.withOffset(CGVector(dx: point.x - frame.minX, dy: point.y - frame.minY)).click()
   }
 
   private func center(of element: XCUIElement) -> CGPoint {
@@ -624,33 +631,46 @@ final class MenuBarUITests: UnitermUITestCase {
   }
 
   /// Catches a drop-down that works only while uniterm is in front, and a choice that brings uniterm
-  /// forward. Finder is frontmost. The menu opens, a list entry is chosen, the controller reads the
-  /// event with the menu bar input and the entry's value, and Finder is still the frontmost app.
+  /// forward. Calculator is frontmost. The menu opens, a list entry is chosen, the controller reads
+  /// the event with the menu bar input and the entry's value, and Calculator is still the frontmost
+  /// app. Calculator stands in for any other app. Its accessibility tree is tiny, so the clicks
+  /// through it stay cheap. Finder's tree held the desktop, and each click took about 26 s.
   func testChoosingARowWorksFromAnotherAppAndBringsNothingForward() throws {
     let app = launchApp()
     let run = try startWatcher(tail: serveEvents, named: "other-app", in: app)
-    let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+    let other = "com.apple.calculator"
+    let calculator = XCUIApplication(bundleIdentifier: other)
 
-    finder.activate()
+    if calculator.state == .notRunning {
+      calculator.launch()
+
+      addTeardownBlock {
+        if calculator.state != .notRunning {
+          calculator.terminate()
+        }
+      }
+    } else {
+      calculator.activate()
+    }
 
     XCTAssertTrue(
       pollUntil(timeout: 10) {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.finder"
-      }, "Finder never came forward")
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == other
+      }, "Calculator never came forward")
 
-    click(at: center(of: app.statusItems.firstMatch), through: finder)
+    click(at: center(of: app.statusItems.firstMatch), through: calculator)
 
     let entry = dropDown(in: app).menuItems["#41 passed"]
     let opened = pollUntil(timeout: 10) { entry.isHittable }
 
-    XCTAssertTrue(opened, "the drop-down never opened over Finder")
-    click(at: center(of: entry), through: finder)
+    XCTAssertTrue(opened, "the drop-down never opened over Calculator")
+    click(at: center(of: entry), through: calculator)
 
     XCTAssertTrue(
       pollUntil(timeout: 20) { outputText(run).contains("open-build menu-bar 41") },
       "the controller never read the choice. \(outputText(run))")
     XCTAssertEqual(
-      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, "com.apple.finder",
+      NSWorkspace.shared.frontmostApplication?.bundleIdentifier, other,
       "choosing a row brought another app forward")
   }
 
