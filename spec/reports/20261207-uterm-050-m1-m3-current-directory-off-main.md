@@ -265,3 +265,20 @@ Tooling note: SwiftPM does not relink the test bundle when only `libghostty-inte
     the final report raises it with the user, per the project's rule on hidden state flow.
   - A weak ADR candidate, the patch policy for the pinned libghostty, was not recorded. Doc drift was noted:
     UTERM-001 says "No patch mechanism exists until the first patch does", which is stale.
+
+## Row review
+
+Commit: "Mark UTERM-050's interim M1 notes as superseded by M2".
+
+- Reviewer: no correctness or security findings.
+  - M1's As built was stale against the final code. Three bullets are now marked superseded by M2, and M2's As built
+    says the interim main-thread check is gone. Fixed.
+  - The patch-count trail was thin. The M3 Decision Log entry now says why the text moved from "three" and "fourth" to
+    five and 006. Fixed.
+  - A grep of the tree found no remaining main-thread check of a current directory, and no raw string reaching
+    libghostty.
+- adr-impact over the row: consistent with ADR-01, ADR-02, ADR-03, ADR-05, ADR-07, ADR-08, ADR-11, ADR-13, and ADR-14.
+  It found no conflict.
+  - ADVISORY, against ADR-16, which is still proposed: a script's `open-tab` held on a dead mount has no handle and no
+    bound. `open-pane` and `open-window` answer with an ID at once. Revisit if ADR-16 is accepted.
+- The fixes changed only the proposal text, so no tests ran.

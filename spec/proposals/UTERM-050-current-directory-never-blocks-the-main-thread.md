@@ -366,15 +366,16 @@ Amended 2026-12-07; see Decision Log.
   whose open file has no absolute folder falls to its start directory by the same string test. The test lives in one
   helper in the applet contract's module, `AppletDirectory.absolute`.
 - A terminal's new tab with no directory named checks the reported directory itself, on the main thread, as the other
-  call sites do until M2. It falls back to the directory the tab started in, then to home. This changes today's
+  call sites do until M2. Superseded by M2: the terminal's own check is gone. It falls back to the directory the tab started in, then to home. This changes today's
   fallback, which went from the reported directory straight to home.
 - Script `open-tab` now passes no directory to the applet when the call names none. The terminal chooses its own start.
-  Before, the window passed the pane's reported directory, which the applet treated as checked.
+  Before, the window passed the pane's reported directory, which the applet treated as checked. Superseded by M2: with
+  none named, `open-tab` resolves the applet's hint first and passes the answer to the applet.
 - The catalog contract test builds the terminal over a fake engine kept in the catalog test target. It was not moved
   into `AppletTestSupport`, since that target does not reach the terminal's module and the move would widen the access of
   the fake session across the terminal's tests.
 - The terminal's own `init(workingDirectory:)`, restore, reopen, and the open panel's start folder still check on the
-  main thread. That is M2.
+  main thread. Superseded by M2: those call sites check off the main thread through the resolver.
 - No bugs found.
 
 ### M2: One resolver checks a directory off the main thread before use
@@ -457,6 +458,7 @@ Amended 2026-12-07; see Decision Log.
   as the first responder of a restored window. A viewer waiting for its document to take the keyboard then read the
   waiting view's later hide as the user moving away, and left the keyboard on the terminal pane. The existing pop-out UI
   test caught it. A late start also takes the keyboard only when the host asked the waiting view for it.
+- M1's interim main-thread check in the terminal's `openTab` is gone, and `RestoreDirectory.swift` is deleted.
 - No other bugs found.
 
 ### M3: libghostty no longer touches the start directory on the main thread
@@ -664,6 +666,8 @@ Amended 2026-12-07; see Decision Log.
   failure path removes `PWD`. The text said before: "three patches" and "a fourth patch" in the Summary, "How an applet
   meets the rule", and Risks; "M1's test or trace" in the patch risk; and M3's last bullet gave no outcome for an
   unusable home.
+  The patch count reads in full: the "three patches" and "fourth patch" text predates patches 004 and 005. It now reads
+  five patches, and M3's is the sixth, 006.
   The decision's bullet for the patch now names the `/` outcome. The text is amended in place.
 
 ## References
