@@ -119,7 +119,7 @@
 | [20261207-scroll-writes-cursor-keys-while-input-is-off](20261207-scroll-writes-cursor-keys-while-input-is-off.md) | Scrolling a terminal in the alternate screen writes cursor keys while its input is off | open |
 | [20261207-palette-hotkey-hint-misses-a-live-remap](20261207-palette-hotkey-hint-misses-a-live-remap.md) | The palette's hotkey hint may stay stale when a remap changes while its window is key | open |
 | [20261207-leading-braille-blank-lets-a-title-read-as-uniterm](20261207-leading-braille-blank-lets-a-title-read-as-uniterm.md) | A leading braille blank lets a pane title read as uniterm on the status bar | open |
-| [20261207-empty-objects-say-has-no-rows](20261207-empty-objects-say-has-no-rows.md) | A JSON array of empty objects says it has no rows while the status bar counts them | open |
+| [20261207-empty-objects-say-has-no-rows](20261207-empty-objects-say-has-no-rows.md) | A JSON array of empty objects says it has no rows while the status bar counts them | fixed |
 | [20261207-interrupted-repl-entries-leave-tasks-behind](20261207-interrupted-repl-entries-leave-tasks-behind.md) | An interrupted REPL entry leaves its fibers in Janet's task table | open |
 | [20261207-ev-wait-in-an-imported-file-returns-at-once](20261207-ev-wait-in-an-imported-file-returns-at-once.md) | An `ev/` wait at the top of a file loaded by Janet's `import` still returns at once | open |
 | [20261207-controller-click-opens-pop-ups-with-no-budget](20261207-controller-click-opens-pop-ups-with-no-budget.md) | A controller's click can open selected pop-up tabs and spend no budget | open, not confirmed |

@@ -1,6 +1,7 @@
 # A JSON array of empty objects says it has no rows while the status bar counts them
 
-**Status:** open
+**Status:** fixed 2026-12-07
+**Fixed:** 2026-12-07
 **Estimate:** small to medium; no open design decisions. The message option is the complete fix, and the placeholder column is not. The fix covers three places that make the same claim (see "Sweep critique").
 **Observed:** 2026-11-04, as a "Left open" item of the UTERM-009 M1-M4 report
 **Validation:** confirmed in code on 2026-12-07. Not run on screen.
@@ -60,3 +61,7 @@ column. It found two more places that make the same false claim, and both join t
   and TSV skip blank lines, so they cannot either. JSONL reaches it through the same `accept` path.
 - The neighbor messages put the title in curly quotes, such as "“data.json” has no rows." The new message follows
   that form.
+
+## Fixed
+
+Fixed 2026-12-07. A loaded file with rows and no columns now says "“data.json” has 2 rows and no columns." (singular for 1 row) in `DataViewerApplet.swift`. A memory or budget stop with rows and no columns says the first N rows have no columns instead of "no rows are shown". `NestedTable.swift` says the same count and "no columns" instead of "is empty". A file with zero rows keeps "has no rows". The sheet message is unchanged. Regression tests are in `DataViewerAppletTests.swift`.
