@@ -1,8 +1,8 @@
 # UTERM-076: A Controller's Menu Bar Icon and Menu
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-30
-**Updated:** 2026-12-05
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -612,10 +612,12 @@ None.
   or the user's "Allow in the Menu Bar" setting in macOS 26 hides the item. Apple says an app cannot read that setting.
   A menu-only controller has no member pane, so its rows are not in the palette either. A hidden icon then leaves Stop
   or Rerun reachable nowhere. Mitigation: M1 checked the crowded bar on the real screen. macOS places the icon's window
-  off every screen, and uniterm posts a status line naming the controller whose icon macOS hid. M3 checks the notched
-  display and the "Allow in the Menu Bar" setting, which need the user's own display and settings. Apple's forum answer
-  says an app cannot read that setting. Where uniterm cannot tell, the user still revokes the run from Controllers &
-  Permissions, and a controller that also opens panes can declare its commands for the palette.
+  off every screen, and uniterm posts a status line naming the controller whose icon macOS hid. M3 checked only a crowded
+  bar that moved the icon off screen. The user runs the notch case that stays on screen and the "Allow in the Menu Bar"
+  setting, which need the user's own display and settings. M3's As built block lists them. Apple's forum answer says an
+  app cannot read that setting. Where uniterm cannot tell, the user still revokes the run from Controllers &
+  Permissions, and a controller that also opens panes can declare its commands for the palette. Amended 2026-12-06; see
+  Decision Log.
 - **The design rests on accepted proposals that are not built** — likelihood: medium, impact: medium. UTERM-024,
   UTERM-026, UTERM-028, UTERM-032, UTERM-043, and UTERM-075 may change as they are built. Mitigation: each is a
   dependency or an impact here. A change to its event shape, liveness, suspension state, or source key updates this
@@ -625,11 +627,13 @@ None.
   with a Decision Log entry there, so whoever builds UTERM-024 first builds them.
 - **A tinted icon reads poorly on one menu bar appearance** — likelihood: medium, impact: low. On the palette route, a
   tinted icon is a non-template image, so macOS does not adapt it, and a color can lose contrast on a light or dark bar. Mitigation:
-  each name maps to a dynamic system color that uniterm redraws on an appearance change. M1 captured the light bar,
-  M3 captures the dark bar and the wallpapers, and M2 captures the open-menu state.
+  each name maps to a dynamic system color that uniterm redraws on an appearance change. M1 captured the light bar, and
+  M2 captured the open-menu state. The user captures the dark bar and the wallpapers, as M3's As built block lists. No
+  result is recorded yet. Amended 2026-12-06; see Decision Log.
 - **macOS shows the setting under an unexpected name** — likelihood: low, impact: low. Forum reports say the menu bar
   list can name a helper bundle instead of the app. The item is created by the app process, not the script helper, so
-  it should list as uniterm. M3 checks this.
+  it should list as uniterm. The user checks this, as M3's As built block lists. No result is recorded yet. Amended
+  2026-12-06; see Decision Log.
 - **ADR fit** — likelihood: low, impact: high. This is the first controller-owned surface outside every window and
   pane. Its fit rests on reading ADR-14 P8's list of powers as not exhaustive. Mitigation: UTERM-024's commands and
   UTERM-022's `ask-user` are powers P8 does not name, and neither amended ADR-14. "Lifetime follows the run's
@@ -807,7 +811,7 @@ Amended 2026-12-05; see Decision Log.
 
 ### M3: Real-screen checks left to the user
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 Amended 2026-12-05; see Decision Log.
 
@@ -839,6 +843,50 @@ A red hammer shows in the menu bar until Control-C ends the script.
   `testTheDropDownRendersLikeASystemMenu` it records whether the drop-down reads like the Battery item's, beside that
   capture, on this bar. From `testAStoppedControllersIconDimsAndItsMenuSaysSo` it records whether the dimmed icon and the
   stopped drop-down read clearly on this bar
+
+**As built:**
+
+- Step 1, the notch, was run on 2026-12-06 on this machine's built-in 16-inch Liquid Retina XDR display, 3456 x 2234.
+  The display has a notch. The appearance was light. The run was `make test-app-select
+  UI_TESTS='MenuBarUITests/testAnIconMacOSHidesPostsAStatusLineNamingTheController'`, and it passed.
+- The `crowded-light` capture shows the bar filled with filler items. The red hammer is not visible anywhere on the
+  bar. The test asserts that the icon's frame has a minX below 0. That means the icon sits off every screen. It does
+  not sit under the notch.
+- The status line "uniterm: macOS hid the menu bar icon of Synthetic Menu Icon, declared file ... (PID ...)" appeared
+  in the terminal pane's status bar. On this run, macOS moved the icon off screen and uniterm posted the line.
+- This run did not see an icon that macOS leaves at an on-screen position behind the notch. Whether uniterm detects
+  that case is left to the user.
+- The M1 and M2 captures and this run were all light. M1's and M2's As built blocks record light bars, such as "on a
+  light menu bar" in M2. On 2026-12-06 the coordinator read `defaults read -g AppleInterfaceStyle` and `defaults read
+  -g AppleInterfaceStyleSwitchesAutomatically`. Neither key exists. So macOS here is set to Light, and not to Auto.
+  Every dark-appearance capture is therefore still open.
+- Left to the user, with no record of any of these being done:
+  - The notch case that stays on screen. Run the example from a uniterm tab at the repository root with `uniterm run
+    examples/menu-bar/menu-bar-icon.janet`, and choose Allow for This Run in Window > Pending Requests. Fill the menu
+    bar with other status items until the hammer would sit under the notch. The user looks for the hammer, and for a
+    status line that starts with "macOS hid the menu bar icon of Menu Bar Icon Example". The UI test's synthetic run is
+    named "Synthetic Menu Icon", so its line differs.
+  - The "Allow in the Menu Bar" switch. The user puts the example's icon up as in the first item. That means `uniterm
+    run examples/menu-bar/menu-bar-icon.janet` from a uniterm tab at the repository root, then Allow for This Run in
+    Window > Pending Requests. Control-C ends the script. With the icon up, the user turns off uniterm's switch under
+    "Allow in the Menu Bar" in System Settings > Menu Bar. The user looks for the hammer to leave. The user also looks
+    for the same status line. The result is whether the line appeared, or that uniterm cannot read the switch.
+  - The item's name in the list. The user puts the example's icon up the same way, with `uniterm run
+    examples/menu-bar/menu-bar-icon.janet` and Allow for This Run. Control-C ends the script. With the icon up, the
+    user opens System Settings > Menu Bar and finds the item. The result is the name the list shows. The result also
+    says whether that name is uniterm's.
+  - The tint and the wallpapers, in the dark appearance. The user sets macOS to Dark. The user runs `make
+    test-app-select UI_TESTS='MenuBarUITests/testOnlyAPaletteSymbolShowsItsTintOnTheRealMenuBar'`. The user reads its
+    captures. The result is the pixel counts it prints. The result also says whether the palette symbol's color reads
+    clearly on that bar. The user repeats the run with a light wallpaper. The user repeats it again with a dark
+    wallpaper. Each run is under the translucent bar.
+  - The open menu, the drop-down look, and the stopped icon, in the dark appearance. The user runs `make
+    test-app-select UI_TESTS='MenuBarUITests'`. The user reads three captures.
+    From `testATintedIconKeepsItsColorWhileTheDropDownIsOpen` the result is the red pixel counts, closed and open. It
+    also says whether the icon's color reads clearly with its drop-down open. From
+    `testTheDropDownRendersLikeASystemMenu` the result is whether the drop-down reads like the Battery item's. The
+    user reads it beside that capture. From `testAStoppedControllersIconDimsAndItsMenuSaysSo` the result is whether
+    the dimmed icon reads clearly on this bar. It also says whether the stopped drop-down reads clearly.
 
 ## Decision Log
 
@@ -1047,6 +1095,12 @@ A red hammer shows in the menu bar until Control-C ends the script.
   script's name past 24 scalars and the verified ID past 52 are cut in the middle, and the kind word and the PID always
   show. The full name stays in the tooltip and the accessibility label. Full names made the drop-down about 790 pt
   wide, against the Battery menu's 308 pt.
+- 2026-12-06 (row review fix): The Risks text for M3 is amended to say who runs the checks. Before, "macOS hides the icon
+  with no notice" said "M3 checks the notched display and the 'Allow in the Menu Bar' setting". "A tinted icon reads
+  poorly" said "M3 captures the dark bar and the wallpapers". "macOS shows the setting under an unexpected name" said
+  "M3 checks this". M3's As built block says the user runs those checks and no result is recorded yet. M3 checked the
+  notch only for a crowded bar that moved the icon off screen. Now the three Risks name the user as running the checks,
+  and point to M3's As built block. No decision text changed.
 
 ## References
 
