@@ -3454,7 +3454,8 @@ static int runtime_position(JanetFiber *fiber, int32_t *line, int32_t *column) {
  * SIGINT. Both modes do that: the helper blocks it before it starts any other thread, and the VM
  * thread unblocks it once its handler is installed.
  *
- * The handler only touches atomics and calls write.
+ * The handler only touches atomics and calls write. When the event loop is waiting, it also posts
+ * an empty event to the loop's self-pipe, which is a memset, an atomic increment, and a write.
  */
 static JanetVM *interrupt_vm;
 static pthread_t interrupt_thread;
@@ -3464,6 +3465,17 @@ static int interrupt_fired;
 static int interrupt_hard;
 static int interrupt_trace;
 static int run_sigint_requested;
+static int interrupt_released;
+static int interrupt_in_loop;
+
+/*
+ * The empty callback gives the event loop something to run and then balance. A post with no
+ * callback is never balanced, so the loop would count a listener forever and wait without a
+ * timeout.
+ */
+static void interrupt_wake(JanetEVGenericMessage message) {
+    (void)message;
+}
 
 static void interrupt_on_sigint(int signal_number) {
     (void)signal_number;
@@ -3487,6 +3499,13 @@ static void interrupt_on_sigint(int signal_number) {
 
     janet_interpreter_interrupt(vm);
 
+    if (__atomic_load_n(&interrupt_in_loop, __ATOMIC_SEQ_CST)) {
+        JanetEVGenericMessage wake;
+
+        memset(&wake, 0, sizeof(wake));
+        janet_ev_post_event(vm, interrupt_wake, wake);
+    }
+
     if (interrupt_hard && before >= 1) {
         static const char again[] = "uniterm: interrupted again, so uniterm ended the script\n";
         ssize_t ignored = write(STDERR_FILENO, again, sizeof(again) - 1);
@@ -3499,14 +3518,17 @@ static void interrupt_on_sigint(int signal_number) {
 /* Ends the window in which a signal interrupts, and balances every interrupt it raised. */
 static int interrupt_settle(void) {
     __atomic_store_n(&interrupt_evaluating, 0, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&interrupt_in_loop, 0, __ATOMIC_SEQ_CST);
 
     int fired = __atomic_exchange_n(&interrupt_fired, 0, __ATOMIC_SEQ_CST);
 
     JanetVM *vm = __atomic_load_n(&interrupt_vm, __ATOMIC_SEQ_CST);
 
-    for (int index = 0; index < fired && vm != NULL; index++) {
+    for (int index = interrupt_released; index < fired && vm != NULL; index++) {
         janet_interpreter_interrupt_handled(vm);
     }
+
+    interrupt_released = 0;
 
     return fired;
 }
@@ -3551,6 +3573,203 @@ void uniterm_janet_repl_trace_sigint(void) {
     interrupt_trace = 1;
 }
 
+/*
+ * Running one top-level form to the end.
+ *
+ * A fiber that calls `ev/sleep` or another `ev/` function suspends with the event signal, and only
+ * the event loop resumes it. The host runs the loop after each form until nothing is scheduled, so
+ * every fiber the form started has ended before the next form begins. Nothing outlives its form,
+ * which is what keeps the per-form guard bookkeeping meaningful.
+ *
+ * The form's thunk runs in a child fiber that catches errors, and a small driver fiber resumes it.
+ * The event loop prints the error of any task fiber that ends in one. With the thunk as the task,
+ * a failure after a wake would print a second report beside the host's own. With the driver as the
+ * task, the error comes back as the driver's value, and the host reports it as it reports one
+ * from a form that never waited.
+ *
+ * An interrupt abandons the form. The loop keeps Janet's own bookkeeping for every waiting fiber,
+ * so each one is scheduled and then made stale. The loop pops the stale entry and settles its books
+ * without running a line of the script.
+ */
+static Janet form_driver;
+static Janet form_failed;
+
+static void install_form_driver(JanetTable *core) {
+    static const char source[] =
+        "(fn [thunk env]\n"
+        "  (def body (fiber/new thunk :e))\n"
+        "  (fiber/setenv body env)\n"
+        "  [body (resume body)])\n";
+    Janet driver = janet_wrap_nil();
+
+    if (janet_dostring(core, source, "uniterm-form-driver", &driver) != 0) {
+        janet_panic("the form driver did not install");
+    }
+
+    janet_gcroot(driver);
+    form_driver = driver;
+}
+
+static int interrupt_is_new(void) {
+    return __atomic_load_n(&interrupt_fired, __ATOMIC_SEQ_CST) > interrupt_released;
+}
+
+/* Lowers Janet's interrupt count by the signals already seen, so the loop may run fibers again. */
+static void interrupt_release(void) {
+    int fired = __atomic_load_n(&interrupt_fired, __ATOMIC_SEQ_CST);
+    JanetVM *vm = __atomic_load_n(&interrupt_vm, __ATOMIC_SEQ_CST);
+
+    for (; interrupt_released < fired && vm != NULL; interrupt_released++) {
+        janet_interpreter_interrupt_handled(vm);
+    }
+}
+
+/*
+ * Janet keeps a fiber's status in bits of its flags, and the macros that read and write them are
+ * private to janet.c. These values match the vendored version, which janet.pin fixes.
+ */
+#define FIBER_STATUS_MASK 0x3F0000
+#define FIBER_STATUS_OFFSET 16
+
+/*
+ * Makes the fiber and its children dead, so nothing can resume them. A deadline timer names the
+ * fiber it watches, and Janet drops the timer once that fiber cannot resume.
+ */
+static void kill_fiber_chain(JanetFiber *fiber) {
+    for (; fiber != NULL; fiber = fiber->child) {
+        fiber->flags &= ~FIBER_STATUS_MASK;
+        fiber->flags |= (int32_t)JANET_STATUS_DEAD << FIBER_STATUS_OFFSET;
+    }
+}
+
+static void forget_fiber(JanetFiber *fiber) {
+    janet_schedule(fiber, janet_wrap_nil());
+    fiber->sched_id++;
+    kill_fiber_chain(fiber);
+}
+
+/* Stops a form that an interrupt cut short, and everything it started. */
+static void abandon_form(JanetFiber *driver) {
+    interrupt_release();
+
+    Janet tasks = janet_unwrap_cfunction(janet_resolve_core("ev/all-tasks"))(0, NULL);
+
+    janet_gcroot(tasks);
+
+    JanetArray *array = janet_unwrap_array(tasks);
+
+    for (int32_t index = 0; index < array->count; index++) {
+        forget_fiber(janet_unwrap_fiber(array->data[index]));
+    }
+
+    forget_fiber(driver);
+    janet_gcunroot(tasks);
+
+    __atomic_store_n(&interrupt_in_loop, 1, __ATOMIC_SEQ_CST);
+
+    while (!janet_loop_done() && !interrupt_is_new()) {
+        JanetFiber *again = janet_loop1();
+
+        if (again != NULL) forget_fiber(again);
+    }
+
+    __atomic_store_n(&interrupt_in_loop, 0, __ATOMIC_SEQ_CST);
+    release_guards_if_interrupted();
+}
+
+/* Runs the event loop until nothing is scheduled. Returns 1 when an interrupt stops the wait. */
+static int run_loop_to_idle(void) {
+    __atomic_store_n(&interrupt_in_loop, 1, __ATOMIC_SEQ_CST);
+
+    while (!janet_loop_done()) {
+        JanetFiber *interrupted = janet_loop1();
+
+        if (interrupted != NULL || interrupt_is_new()) {
+            __atomic_store_n(&interrupt_in_loop, 0, __ATOMIC_SEQ_CST);
+
+            return 1;
+        }
+    }
+
+    __atomic_store_n(&interrupt_in_loop, 0, __ATOMIC_SEQ_CST);
+
+    return 0;
+}
+
+/*
+ * Waits for a form whose driver fiber is suspended on the event loop. Returns the signal the
+ * driver ends with, or the interrupt signal when an interrupt stops the wait.
+ */
+static JanetSignal await_form(JanetFiber *driver, Janet *out) {
+    if (run_loop_to_idle()) return JANET_SIGNAL_INTERRUPT;
+
+    JanetFiberStatus status = janet_fiber_status(driver);
+
+    if (status == JANET_STATUS_DEAD || status == JANET_STATUS_ERROR) {
+        *out = driver->last_value;
+
+        return status == JANET_STATUS_DEAD ? JANET_SIGNAL_OK : JANET_SIGNAL_ERROR;
+    }
+
+    driver->sched_id++;
+    *out = janet_cstringv("the form waits on an event that nothing can deliver");
+
+    return JANET_SIGNAL_ERROR;
+}
+
+/*
+ * Runs a compiled form and waits for the fibers it started. The result is the signal Janet's own
+ * resume would give. On an error, `failed` holds the fiber that raised it, for its position and
+ * stack. It is NULL when the host itself ended the wait. The fiber stays rooted until the next run.
+ */
+static JanetSignal run_form(JanetTable *env, JanetFunction *thunk, JanetFiber **failed,
+                            Janet *value) {
+    Janet arguments[2] = {janet_wrap_function(thunk), janet_wrap_table(env)};
+    JanetFiber *driver = janet_fiber(janet_unwrap_function(form_driver), 64, 2, arguments);
+    Janet out = janet_wrap_nil();
+
+    if (!janet_checktype(form_failed, JANET_NIL)) janet_gcunroot(form_failed);
+
+    form_failed = janet_wrap_nil();
+    *failed = NULL;
+    driver->env = env;
+    janet_gcroot(janet_wrap_fiber(driver));
+
+    JanetSignal signal = janet_continue(driver, janet_wrap_nil(), &out);
+
+    if (signal == JANET_SIGNAL_EVENT) {
+        signal = await_form(driver, &out);
+    } else if (signal != JANET_SIGNAL_INTERRUPT && !janet_loop_done() && run_loop_to_idle()) {
+        signal = JANET_SIGNAL_INTERRUPT;
+    }
+
+    if (signal == JANET_SIGNAL_INTERRUPT) abandon_form(driver);
+
+    if (signal == JANET_SIGNAL_OK) {
+        const Janet *pair = janet_unwrap_tuple(out);
+        JanetFiber *body = janet_unwrap_fiber(pair[0]);
+
+        out = pair[1];
+
+        if (janet_fiber_status(body) == JANET_STATUS_ERROR) {
+            *failed = body;
+            signal = JANET_SIGNAL_ERROR;
+        }
+    } else if (signal == JANET_SIGNAL_ERROR && janet_fiber_status(driver) == JANET_STATUS_ERROR) {
+        *failed = driver;
+    }
+
+    if (*failed != NULL) {
+        form_failed = janet_wrap_fiber(*failed);
+        janet_gcroot(form_failed);
+    }
+
+    janet_gcunroot(janet_wrap_fiber(driver));
+    *value = out;
+
+    return signal;
+}
+
 /* Parses, compiles, and runs each top-level form in order, as `janet_dobytes` does. */
 static uniterm_script_status evaluate(JanetTable *env, const char *name, const uint8_t *source,
                                       size_t length, uniterm_script_failure *failure) {
@@ -3585,20 +3804,18 @@ static uniterm_script_status evaluate(JanetTable *env, const char *name, const u
             }
 
             JanetFunction *thunk = janet_thunk(compiled.funcdef);
-            JanetFiber *fiber = janet_fiber(thunk, 64, 0, NULL);
+            JanetFiber *fiber = NULL;
             Janet value = janet_wrap_nil();
 
-            fiber->env = env;
-
-            JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);
+            JanetSignal signal = run_form(env, thunk, &fiber, &value);
 
             if (signal == JANET_SIGNAL_INTERRUPT) {
                 result = UNITERM_SCRIPT_INTERRUPTED;
-            } else if (signal != JANET_SIGNAL_OK && signal != JANET_SIGNAL_EVENT) {
+            } else if (signal != JANET_SIGNAL_OK) {
                 int32_t line = 0;
                 int32_t column = 0;
 
-                runtime_position(fiber, &line, &column);
+                if (fiber != NULL) runtime_position(fiber, &line, &column);
                 describe_value(value, line, column, failure);
                 result = UNITERM_SCRIPT_RUNTIME_ERROR;
             }
@@ -3846,7 +4063,18 @@ static Janet cfun_package_load(int32_t argc, Janet *argv) {
 
             JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);
 
-            if (signal != JANET_SIGNAL_OK && signal != JANET_SIGNAL_EVENT) {
+            if (signal == JANET_SIGNAL_EVENT) {
+                /*
+                 * The importing form's fiber is the root that a wait would resume, and it is
+                 * running this loader. The wait can never finish here, so its timers go stale.
+                 */
+                janet_root_fiber()->sched_id++;
+                failed = JANET_SIGNAL_ERROR;
+                failure = janet_wrap_string(janet_formatc(
+                    "%s: a module cannot wait on the event loop while it loads, so call ev/ "
+                    "functions from a function the entry runs",
+                    name));
+            } else if (signal != JANET_SIGNAL_OK) {
                 failed = signal == JANET_SIGNAL_INTERRUPT ? JANET_SIGNAL_INTERRUPT
                                                           : JANET_SIGNAL_ERROR;
                 failure = value;
@@ -3996,6 +4224,7 @@ static uniterm_script_status run_entry(const uniterm_host *host, const char *nam
     if (janet_try(&state) == JANET_SIGNAL_OK) {
         JanetTable *env = janet_core_env(NULL);
 
+        install_form_driver(env);
         active_host = host;
         register_module(env);
 
@@ -4134,17 +4363,14 @@ static int repl_run_form(JanetTable *env, Janet form, JanetString where, size_t 
     }
 
     JanetFunction *thunk = janet_thunk(compiled.funcdef);
-    JanetFiber *fiber = janet_fiber(thunk, 64, 0, NULL);
+    JanetFiber *fiber = NULL;
     Janet value = janet_wrap_nil();
-
-    fiber->env = env;
-    janet_gcroot(janet_wrap_fiber(fiber));
 
     repl_report_running(repl, 1);
     guard_reset();
     __atomic_store_n(&interrupt_evaluating, 1, __ATOMIC_SEQ_CST);
 
-    JanetSignal signal = janet_continue(fiber, janet_wrap_nil(), &value);
+    JanetSignal signal = run_form(env, thunk, &fiber, &value);
 
     interrupt_settle();
     repl_report_running(repl, 0);
@@ -4153,18 +4379,17 @@ static int repl_run_form(JanetTable *env, Janet form, JanetString where, size_t 
 
     if (interrupted) {
         janet_eprintf("interrupted\n");
-    } else if (signal == JANET_SIGNAL_OK || signal == JANET_SIGNAL_YIELD ||
-               signal == JANET_SIGNAL_EVENT) {
+    } else if (signal == JANET_SIGNAL_OK || signal == JANET_SIGNAL_YIELD) {
         JanetTable *holder = janet_table(1);
 
         janet_table_put(holder, janet_ckeywordv("value"), value);
         janet_table_put(env, janet_csymbolv("_"), janet_wrap_table(holder));
         janet_printf("%q\n", value);
-    } else {
+    } else if (fiber != NULL) {
         janet_stacktrace(fiber, value);
+    } else {
+        janet_eprintf("error: %v\n", value);
     }
-
-    janet_gcunroot(janet_wrap_fiber(fiber));
 
     return interrupted;
 }
@@ -4297,6 +4522,7 @@ uniterm_script_status uniterm_janet_repl(const uniterm_host *host, const uniterm
     if (janet_try(&state) == JANET_SIGNAL_OK) {
         JanetTable *core = janet_core_env(NULL);
 
+        install_form_driver(core);
         active_host = host;
         register_module(core);
 

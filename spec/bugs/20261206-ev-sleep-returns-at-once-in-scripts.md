@@ -1,6 +1,10 @@
 # `ev/sleep` in a script returns at once and drops the rest of its function
 
-**Status:** open
+**Status:** fixed 2026-12-07
+**Fixed:** 2026-12-07, by running Janet's event loop after each top-level form of a script run, a package entry, and a
+REPL entry. The form now waits for every fiber it started, and Ctrl-C wakes the wait and ends the form's fibers.
+`ScriptEventLoopTests` failed on the unfixed code. A module that waits while it loads now fails its import by name,
+because the importing form's fiber is the one a wait would resume.
 **Estimate:** medium; one design decision, whether the host runs Janet's event loop or refuses `ev/` calls.
 **Observed:** 2026-12-06, from a failed hand check, `uterm-019-m6-trusted-click-sound`
 **Validation:** confirmed in code, and with a standalone build of the vendored `janet.c` that runs forms the way the
