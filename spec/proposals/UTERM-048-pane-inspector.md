@@ -961,6 +961,10 @@ None.
 - 2026-12-07: ADR candidate (cuts across the system): app-level input suppression is enforced by uniterm
   ahead of every applet and every applet's own monitor, so a pick click reaches no applet whatever monitor it installs.
   Undecided. Found in UTERM-048 M3.
+- 2026-12-07 (autonomous, correction of fact): the ADR candidate above overstates what was built. The gate acts only
+  while pick mode is on, and a controller's synthesized input does not pass through it. Read the candidate as: while
+  pick mode is on, uniterm drops pointer events and Esc in the application's event dispatch, ahead of every applet and
+  every applet's own monitor, so a pick click reaches no applet whatever monitor it installs. It stays Undecided.
 
 ## References
 
