@@ -562,3 +562,11 @@ still show a button that runs that command.
 Still open: whether the action covers one window or every window, and whether it reaches background tabs of the
 terminal applet. Also open: the order the programs start in, and what happens when one fails to start.
 
+
+## A shorter review for a controller that asks for many powers
+
+A controller that declares every browser power gets a review sheet so long that a
+hand-check tester found it hard to take in. The review could group the powers,
+lead with the ones that matter most, or fold the details under each one. Each
+power's display text says what it allows, and none of it may be dropped to make
+the sheet shorter.
