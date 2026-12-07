@@ -1,0 +1,157 @@
+import AppletKit
+import PaneModel
+
+/// What one pane is, read at one moment: the window's state for it, the applet's contract fields,
+/// its description, and its tabs.
+///
+/// A snapshot holds only the fields its reader asked for, named by `read`. Each is read once, and
+/// only when asked for, so a reader that projects a few fields never pays for the rest. Asking a
+/// snapshot for a field it did not read is a programming error. Debug builds trap on it. Release
+/// builds answer with a safe default and never crash on a forgotten field.
+///
+/// Building one is a local, main-thread read. It sends the applet no lifecycle event, changes no
+/// applet state, and runs no program. An inert restored pane is read as it stands. It also mints
+/// no script identity for a window, a pane, or a tab. The snapshot names tabs by their applet-side
+/// IDs, and only a projection that hands them to a program turns them into identities.
+///
+/// A field the snapshot gains does not reach a script by that alone. Each projection names the
+/// fields it uses.
+struct PaneSnapshot: Sendable, Equatable {
+  struct Fields: OptionSet, Sendable {
+    let rawValue: UInt32
+
+    static let focus = Fields(rawValue: 1 << 0)
+    static let control = Fields(rawValue: 1 << 1)
+    static let groupOwner = Fields(rawValue: 1 << 2)
+    static let controllers = Fields(rawValue: 1 << 3)
+    static let title = Fields(rawValue: 1 << 4)
+    static let segments = Fields(rawValue: 1 << 5)
+    static let running = Fields(rawValue: 1 << 6)
+    static let runningLabels = Fields(rawValue: 1 << 7)
+    static let unsavedWork = Fields(rawValue: 1 << 8)
+    static let directory = Fields(rawValue: 1 << 9)
+    static let closedTabStamps = Fields(rawValue: 1 << 10)
+    static let description = Fields(rawValue: 1 << 11)
+    static let tabs = Fields(rawValue: 1 << 12)
+    static let tabOwners = Fields(rawValue: 1 << 13)
+
+    static let all: Fields = [
+      .focus, .control, .groupOwner, .controllers, .title, .segments, .running, .runningLabels,
+      .unsavedWork, .directory, .closedTabStamps, .description, .tabs, .tabOwners,
+    ]
+  }
+
+  let window: UInt64
+  let pane: NodeID
+  let typeID: String
+  let read: Fields
+
+  private var storedIsFocused = false
+  private var storedControl: PaneControl?
+  private var storedGroupOwner: GroupOwner?
+  private var storedControllers: [GroupOwner] = []
+  private var storedTitle = ""
+  private var storedSegments: [AppletSegment] = []
+  private var storedIsRunning = false
+  private var storedRunningLabels: [String] = []
+  private var storedUnsavedWork: AppletUnsavedWork?
+  private var storedDirectory: String?
+  private var storedClosedTabStamps: [UInt64] = []
+  private var storedDescription: AppletDescription?
+  private var storedTabs: AppletTabList?
+  private var storedTabOwners: [AppletTabID: AppletCaller] = [:]
+
+  var isFocused: Bool { require(.focus, storedIsFocused) }
+
+  var control: PaneControl { require(.control, storedControl ?? .disconnected) }
+
+  /// The owner of the innermost group the pane is a member of, when it has one.
+  var groupOwner: GroupOwner? { require(.groupOwner, storedGroupOwner) }
+
+  /// Every controller that has authority over the pane, in a fixed order. Which identity each
+  /// carries is not part of the snapshot.
+  var controllers: [GroupOwner] { require(.controllers, storedControllers) }
+
+  /// Untrusted text. A program may set it.
+  var title: String { require(.title, storedTitle) }
+
+  var segments: [AppletSegment] { require(.segments, storedSegments) }
+  var isRunningSomething: Bool { require(.running, storedIsRunning) }
+  var runningLabels: [String] { require(.runningLabels, storedRunningLabels) }
+  var unsavedWork: AppletUnsavedWork? { require(.unsavedWork, storedUnsavedWork) }
+
+  /// Untrusted text. A program may set it.
+  var currentDirectory: String? { require(.directory, storedDirectory) }
+
+  var closedTabStamps: [UInt64] { require(.closedTabStamps, storedClosedTabStamps) }
+
+  /// The description with its in-memory parts, which its Codable form drops.
+  var description: AppletDescription? { require(.description, storedDescription) }
+
+  var tabs: AppletTabList { require(.tabs, storedTabs ?? Self.noTabs) }
+
+  /// The program that opened each tab, for the tabs of an applet that tracks it. It is the raw
+  /// grant. Whether the grant is the reader's own is the reader's to decide.
+  var tabOwners: [AppletTabID: AppletCaller] { require(.tabOwners, storedTabOwners) }
+
+  /// What `tabs` answers when it was not read. A list always holds one tab, so this is one blank
+  /// tab with an ID no applet issues.
+  private static let noTabs = AppletTabList(
+    first: AppletTab(id: AppletTabID(epoch: 0, serial: 0), title: ""))
+
+  private func require<Value>(_ field: Fields, _ value: Value) -> Value {
+    assert(read.contains(field), "the snapshot did not read this field")
+
+    return value
+  }
+
+  /// Reads the fields from the pane's applet and the window. Nil when the pane has no applet.
+  ///
+  /// Only getters are called here, and `describe()`. Never add a call that changes the applet or
+  /// the window, and never touch the window's script identities.
+  @MainActor
+  init?(of pane: NodeID, in controller: MainWindowController, reading fields: Fields) {
+    guard let applet = controller.paneArea.applet(for: pane) else { return nil }
+
+    window = controller.scriptWindowID
+    self.pane = pane
+    typeID = applet.typeID
+    read = fields
+
+    if fields.contains(.focus) { storedIsFocused = pane == controller.focusedPane }
+    if fields.contains(.control) { storedControl = controller.control(of: pane) }
+    if fields.contains(.groupOwner) { storedGroupOwner = controller.owner(of: pane) }
+
+    if fields.contains(.controllers) {
+      storedControllers = controller.controllers(of: pane).sorted()
+    }
+
+    if fields.contains(.title) { storedTitle = applet.title }
+    if fields.contains(.segments) { storedSegments = applet.segments }
+    if fields.contains(.running) { storedIsRunning = applet.isRunningSomething }
+    if fields.contains(.runningLabels) { storedRunningLabels = applet.runningLabels }
+    if fields.contains(.unsavedWork) { storedUnsavedWork = applet.unsavedWork }
+    if fields.contains(.directory) { storedDirectory = applet.currentDirectory }
+    if fields.contains(.closedTabStamps) { storedClosedTabStamps = applet.closedTabStamps }
+    if fields.contains(.description) { storedDescription = applet.describe() }
+
+    guard !fields.isDisjoint(with: [.tabs, .tabOwners]) else { return }
+
+    let published = applet.publishedTabs
+
+    if fields.contains(.tabs) { storedTabs = published }
+
+    if fields.contains(.tabOwners), let owning = applet as? any CallerOwning {
+      for tab in published.all {
+        if let owner = owning.tabOwner(of: tab.id) { storedTabOwners[tab.id] = owner }
+      }
+    }
+  }
+}
+
+extension MainWindowController {
+  /// A snapshot of the pane, or nil when it has no applet. See `PaneSnapshot`.
+  func snapshot(of pane: NodeID, reading fields: PaneSnapshot.Fields) -> PaneSnapshot? {
+    PaneSnapshot(of: pane, in: self, reading: fields)
+  }
+}

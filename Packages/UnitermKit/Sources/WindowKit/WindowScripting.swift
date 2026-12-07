@@ -210,16 +210,8 @@ public final class WindowScripting: ScriptWindowAPI {
   private func idFields(
     _ controller: MainWindowController, pane: NodeID, tab: AppletTabID? = nil
   ) -> [String: ScriptValue] {
-    var fields: [String: ScriptValue] = [
-      "window-id": .string(identities.window(controller.scriptWindowID)),
-      "pane-id": .string(identities.pane(pane, in: controller.scriptWindowID)),
-    ]
-
-    if let tab {
-      fields["tab-id"] = .string(identities.tab(tab, in: pane, of: controller.scriptWindowID))
-    }
-
-    return fields
+    ListPanesProjection.idFields(
+      window: controller.scriptWindowID, pane: pane, tab: tab, identities: identities)
   }
 
   private func ids(
@@ -547,43 +539,19 @@ public final class WindowScripting: ScriptWindowAPI {
     for pane in controller.paneIDs where isAuthorized(pane, for: caller, in: controller) {
       guard let applet = controller.paneArea.applet(for: pane) else { continue }
 
-      let shown = access.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
+      let shown = ListPanesProjection.shown(applet, access: access)
 
-      var fields = idFields(controller, pane: pane)
+      guard
+        let snapshot = controller.snapshot(
+          of: pane, reading: ListPanesProjection.fields(shown: shown))
+      else { continue }
 
-      fields["applet"] = .string(applet.typeID)
-      fields["control"] = .string(controller.control(of: pane).access.rawValue)
-      fields["owner"] = .string(controller.ownerName(of: pane, for: finder))
-      fields["title"] = .string(shown ? Self.reported(applet.title) : "")
-      fields["focused"] = .bool(pane == controller.focusedPane)
-      fields["tabs"] = .array(
-        tabs(of: applet, pane: pane, in: controller, shown: shown, finder: finder))
-
-      if shown, let directory = applet.currentDirectory {
-        fields["directory"] = .string(Self.reported(directory))
-      }
-
-      panes.append(.record(fields))
+      panes.append(
+        ListPanesProjection.record(
+          snapshot, shown: shown, controller: controller, finder: finder, identities: identities))
     }
 
     return .array(panes)
-  }
-
-  private func tabs(
-    of applet: any Applet, pane: NodeID, in controller: MainWindowController, shown: Bool,
-    finder: PlaceFinder
-  ) -> [ScriptValue] {
-    let tabs = applet.publishedTabs
-
-    return tabs.all.map { tab in
-      var fields = idFields(controller, pane: pane, tab: tab.id)
-
-      fields["title"] = .string(shown ? Self.reported(tab.title) : "")
-      fields["owner"] = .string(controller.ownerName(ofTab: tab.id, in: pane, for: finder))
-      fields["selected"] = .bool(tab.id == tabs.selected)
-
-      return .record(fields)
-    }
   }
 
   public func find(_ query: ScriptFindQuery, caller: ScriptCaller, access: ReadAccess) throws
@@ -1366,20 +1334,19 @@ public final class WindowScripting: ScriptWindowAPI {
     case .withdrawn: return .record(["outcome": .string("withdrawn")])
 
     case .allowed(let panes):
-      let shown = access()
+      let readAccess = access()
 
       let members = panes.compactMap { pane -> ScriptValue? in
         guard let applet = controller.paneArea.applet(for: pane) else { return nil }
 
-        var fields = idFields(controller, pane: pane)
+        let shown = ListPanesProjection.shown(applet, access: readAccess)
 
-        fields["applet"] = .string(applet.typeID)
-        fields["title"] = .string(
-          shown.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
-            ? Self.reported(applet.title) : "")
-        fields["mode"] = .string(controller.control(of: pane).access.rawValue)
+        guard
+          let snapshot = controller.snapshot(
+            of: pane, reading: ListPanesProjection.memberFields(shown: shown))
+        else { return nil }
 
-        return .record(fields)
+        return ListPanesProjection.memberRecord(snapshot, shown: shown, identities: identities)
       }
 
       return .record(["outcome": .string("allowed"), "members": .array(members)])

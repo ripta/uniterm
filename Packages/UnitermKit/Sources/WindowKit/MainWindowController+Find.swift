@@ -242,33 +242,31 @@ extension MainWindowController {
     return Set(applet.publishedTabs.all.map(\.id))
   }
 
-  /// Who owns a pane, as a script reads it: `me`, `other`, or `user`.
-  func ownerName(of pane: NodeID, for finder: PlaceFinder) -> String {
-    ownerKind(of: owner(of: pane), for: finder).rawValue
-  }
-
-  /// Who owns a tab, as a script reads it. A tab no program owns belongs to its pane's owner.
-  func ownerName(ofTab tab: AppletTabID, in pane: NodeID, for finder: PlaceFinder) -> String {
-    guard let applet = paneArea.applet(for: pane) else { return PlaceQuery.Owner.user.rawValue }
-
-    return ownerKind(
-      ofTab: tab, in: applet, paneOwner: ownerKind(of: owner(of: pane), for: finder), for: finder
-    ).rawValue
-  }
-
-  private func ownerKind(of groupOwner: GroupOwner?, for finder: PlaceFinder) -> PlaceQuery.Owner {
+  /// Who owns a pane, as a script reads it, given the owner of the group it is a member of.
+  func ownerKind(of groupOwner: GroupOwner?, for finder: PlaceFinder) -> PlaceQuery.Owner {
     guard let groupOwner else { return .user }
 
     return groupOwner == finder.owner ? .caller : .otherProgram
+  }
+
+  /// Who owns a tab, given the program its applet says opened it. A tab no program owns belongs to
+  /// its pane's owner.
+  func ownerKind(
+    tabOwner named: AppletCaller?, paneOwner: PlaceQuery.Owner, for finder: PlaceFinder
+  )
+    -> PlaceQuery.Owner
+  {
+    guard let named else { return paneOwner }
+
+    return named == finder.grant ? .caller : .otherProgram
   }
 
   private func ownerKind(
     ofTab tab: AppletTabID, in applet: any Applet, paneOwner: PlaceQuery.Owner,
     for finder: PlaceFinder
   ) -> PlaceQuery.Owner {
-    guard let named = (applet as? any CallerOwning)?.tabOwner(of: tab) else { return paneOwner }
-
-    return named == finder.grant ? .caller : .otherProgram
+    ownerKind(
+      tabOwner: (applet as? any CallerOwning)?.tabOwner(of: tab), paneOwner: paneOwner, for: finder)
   }
 
   private static func titleMatches(_ title: String, query: PlaceQuery, shown: Bool) -> Bool {

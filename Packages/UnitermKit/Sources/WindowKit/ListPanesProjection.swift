@@ -1,0 +1,99 @@
+import AppletKit
+import PaneModel
+import ScriptWire
+import SourceAccess
+
+/// What a script is told of a pane, taken from a snapshot.
+///
+/// The fields named here are the only ones that reach a script. A field the snapshot gains stays
+/// out until it is added here with its own decision. Titles, directories, and tab titles are text
+/// a program may set, so each is cleaned and bounded on the way out. Script identities are minted
+/// here and nowhere earlier.
+@MainActor
+enum ListPanesProjection {
+  /// Whether the caller may be told the pane's text. A pane showing a user's file outside the
+  /// caller's read scope is listed, but without its titles and directory.
+  static func shown(_ applet: any Applet, access: ReadAccess) -> Bool {
+    access.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
+  }
+
+  /// The fields a pane record needs. A pane that is not shown has no title and no directory, so
+  /// neither is read.
+  static func fields(shown: Bool) -> PaneSnapshot.Fields {
+    var fields: PaneSnapshot.Fields = [.focus, .control, .groupOwner, .tabs, .tabOwners]
+
+    if shown { fields.formUnion([.title, .directory]) }
+
+    return fields
+  }
+
+  /// The fields a member of an adopted group needs.
+  static func memberFields(shown: Bool) -> PaneSnapshot.Fields {
+    shown ? [.control, .title] : [.control]
+  }
+
+  static func idFields(
+    window: UInt64, pane: NodeID, tab: AppletTabID? = nil, identities: PlaceIdentities
+  ) -> [String: ScriptValue] {
+    var fields: [String: ScriptValue] = [
+      "window-id": .string(identities.window(window)),
+      "pane-id": .string(identities.pane(pane, in: window)),
+    ]
+
+    if let tab {
+      fields["tab-id"] = .string(identities.tab(tab, in: pane, of: window))
+    }
+
+    return fields
+  }
+
+  static func record(
+    _ snapshot: PaneSnapshot, shown: Bool, controller: MainWindowController, finder: PlaceFinder,
+    identities: PlaceIdentities
+  ) -> ScriptValue {
+    var fields = idFields(window: snapshot.window, pane: snapshot.pane, identities: identities)
+
+    let paneOwner = controller.ownerKind(of: snapshot.groupOwner, for: finder)
+    let tabs = snapshot.tabs
+
+    fields["applet"] = .string(snapshot.typeID)
+    fields["control"] = .string(snapshot.control.access.rawValue)
+    fields["owner"] = .string(paneOwner.rawValue)
+    fields["title"] = .string(shown ? WindowScripting.reported(snapshot.title) : "")
+    fields["focused"] = .bool(snapshot.isFocused)
+
+    fields["tabs"] = .array(
+      tabs.all.map { tab in
+        var fields = idFields(
+          window: snapshot.window, pane: snapshot.pane, tab: tab.id, identities: identities)
+
+        let owner = controller.ownerKind(
+          tabOwner: snapshot.tabOwners[tab.id], paneOwner: paneOwner, for: finder)
+
+        fields["title"] = .string(shown ? WindowScripting.reported(tab.title) : "")
+        fields["owner"] = .string(owner.rawValue)
+        fields["selected"] = .bool(tab.id == tabs.selected)
+
+        return .record(fields)
+      })
+
+    if shown, let directory = snapshot.currentDirectory {
+      fields["directory"] = .string(WindowScripting.reported(directory))
+    }
+
+    return .record(fields)
+  }
+
+  /// One member of a group the caller adopted: its identity, applet type, title, and control mode.
+  static func memberRecord(
+    _ snapshot: PaneSnapshot, shown: Bool, identities: PlaceIdentities
+  ) -> ScriptValue {
+    var fields = idFields(window: snapshot.window, pane: snapshot.pane, identities: identities)
+
+    fields["applet"] = .string(snapshot.typeID)
+    fields["title"] = .string(shown ? WindowScripting.reported(snapshot.title) : "")
+    fields["mode"] = .string(snapshot.control.access.rawValue)
+
+    return .record(fields)
+  }
+}

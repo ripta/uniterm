@@ -11,8 +11,34 @@ import Theme
 class FakeApplet: Applet {
   var typeID = "fake"
   let view: NSView = WindowEntryView()
-  var title = "Fake"
-  var segments: [AppletSegment] = []
+  private var storedTitle = "Fake"
+
+  var title: String {
+    get {
+      titleReads += 1
+      return storedTitle
+    }
+    set { storedTitle = newValue }
+  }
+
+  /// How often the host read each getter. A test resets them right before the call it counts.
+  var titleReads = 0
+  var segmentsReads = 0
+  var directoryReads = 0
+  var unsavedWorkReads = 0
+  var closedTabStampsReads = 0
+  var describeCalls = 0
+
+  private var storedSegments: [AppletSegment] = []
+
+  var segments: [AppletSegment] {
+    get {
+      segmentsReads += 1
+      return storedSegments
+    }
+    set { storedSegments = newValue }
+  }
+
   var isRunningSomething = false
   weak var host: (any AppletHost)?
 
@@ -20,12 +46,30 @@ class FakeApplet: Applet {
   var sizeOnEntry: CGSize? { (view as? WindowEntryView)?.sizeOnEntry }
 
   /// What the applet reports as its current directory. Nil says nothing.
-  var currentDirectory: String?
+  private var storedDirectory: String?
+
+  var currentDirectory: String? {
+    get {
+      directoryReads += 1
+      return storedDirectory
+    }
+    set { storedDirectory = newValue }
+  }
+
   var started = false
   var closed = false
 
   /// Unsaved work the applet reports, and what its save answers.
-  var unsavedWork: AppletUnsavedWork?
+  private var storedUnsavedWork: AppletUnsavedWork?
+
+  var unsavedWork: AppletUnsavedWork? {
+    get {
+      unsavedWorkReads += 1
+      return storedUnsavedWork
+    }
+    set { storedUnsavedWork = newValue }
+  }
+
   var saveSucceeds = true
   var saves = 0
 
@@ -210,7 +254,10 @@ class FakeApplet: Applet {
   /// The stamps reopened, oldest first.
   var reopened: [UInt64] = []
 
-  var closedTabStamps: [UInt64] { closedTabs.map(\.stamp) }
+  var closedTabStamps: [UInt64] {
+    closedTabStampsReads += 1
+    return closedTabs.map(\.stamp)
+  }
 
   func reopenTab(stamp: UInt64) -> TabReopenResult {
     guard let closed = closedTabs.first(where: { $0.stamp == stamp }) else { return .missing }
@@ -339,7 +386,9 @@ class FakeApplet: Applet {
 
   /// The description carries the title, so a test can tell which applet a reopened pane came from.
   func describe() -> AppletDescription {
-    fixedDescription
+    describeCalls += 1
+
+    return fixedDescription
       ?? AppletDescription(
         type: "fake", version: 1, payload: .string(title),
         undoState: undoState.map(AppletUndoState.init))
