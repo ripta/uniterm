@@ -66,6 +66,22 @@ The rulings in the plan, each logged in the proposal as `(autonomous)`:
   4. Unused test bindings. Fixed.
   5. No read-count proof for a hidden adopt-group member. Added.
 
+## Row review
+
+- adr-impact: no conflict, deviation, supersession, or uncovered decision.
+- Reviewer: the range meets M1's checks, fits UTERM-033's adopt-group code, and leaves M1 ready for M2. Two findings,
+  fixed in "Prove list-panes mints identities only for what it reports":
+  1. The non-minting accessors on the identity table served only a test that could not fail, since the snapshot takes
+     no identity table. Both are gone. A `list-panes` test now counts the table's draws and shows the listing issues
+     identities for exactly the panes and tabs it returns, and none for a pane the caller may not address.
+  2. The hidden adopt-group member's title-read test was coupled to how often window chrome reads titles. It now
+     counts reads only across building the member records.
+- Best guess in that fix: the window set's identity table became an internal `var`, so a test can swap in a table
+  with a counting draw before a window opens. A window takes the table when it opens. The alternatives were an init
+  parameter, which an internal type cannot default on a public init, or a counting accessor only tests read.
+- Checks: `make lint`, `make check`, `make build`, and the five touched package test classes, 89 tests, all pass.
+- The row moved to `history.md`. UTERM-048 stays `accepted`, since M2 to M5 remain.
+
 ## Status
 
-In progress.
+M1 is DONE. Open for the user: the per-pane state UTERM-033 added, which M2 must decide whether the panel shows.
