@@ -2,7 +2,7 @@
 
 **Status:** implemented
 **Created:** 2026-10-31
-**Updated:** 2026-12-01
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -324,6 +324,7 @@ would leave the deferred in-pane grant workflow unavailable.
 ### How control is enabled
 
 Superseded in part by UTERM-028; see Decision Log.
+Superseded in part by UTERM-033; see Decision Log.
 
 Decide the defaults for user-created and program-created panes, who changes modes, and what a caller may request
 when its source pane is disconnected.
@@ -392,6 +393,7 @@ convenience unavailable. Filtering before ranking prevents proximity from becomi
 ### Saved layouts
 
 Superseded in part by UTERM-066; see Decision Log.
+Superseded in part by UTERM-033; see Decision Log.
 
 Original questions:
 
@@ -925,6 +927,7 @@ None.
 ### M4: Layout requests
 
 Superseded in part by UTERM-036; see Decision Log.
+Superseded in part by UTERM-033; see Decision Log.
 
 **Status:** DONE
 
@@ -1765,6 +1768,15 @@ Superseded in part by UTERM-036; see Decision Log.
   for a command that declares the argument, and the read asks the caller's authority and folder again at each use.
   This extends M3's check "Hosted fixture applets receive validated commands", which took a validated command to hold
   a name, arguments, and the paths dispatch opened. UTERM-030 "How the grant reaches the viewer" has the design.
+- 2026-12-06: Superseded in part by UTERM-033. "Saved layouts" says a restored group has no owner, and a connection
+  gains one only through the badge's Give Group, which changes no saved data. A controller run from the group's source
+  pane may now ask to adopt it, and the user's Allow in Pending Requests adopts it and sets each member to its saved
+  mode. A saved group also records the verified selector of the controller that holds it, as a hint that grants
+  nothing, so the layout envelope is at version 5. Give Group writes the new owner's selector to the group's record,
+  or clears it for an owner the adopt call can never offer the group to. "How control is enabled" gains the Allow on an
+  adoption request as a second local way to enable a pane, which sets only the adopted members' saved modes. M4's Give
+  Group hides the run whose adoption request waits on the group, and a layout request from a run whose request waits
+  is refused as busy.
 
 ## References
 

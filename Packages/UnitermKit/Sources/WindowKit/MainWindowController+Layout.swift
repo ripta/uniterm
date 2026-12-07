@@ -77,6 +77,12 @@ extension MainWindowController {
   ) async throws -> [NodeID] {
     try authorize()
 
+    if let connection = owner.connection, adoptionRequests.request(of: connection) != nil {
+      throw ScriptCallError.busy(
+        "this program's request to adopt a restored group still waits for an answer. Send the "
+          + "layout when it is answered.")
+    }
+
     guard let windowSet else { throw ScriptCallError.refused("uniterm is closing this window") }
 
     try windowSet.refuseIfSpent(.opening, for: budget)
@@ -157,6 +163,8 @@ extension MainWindowController {
   }
 
   /// Gives a group with no owner to a live controller. Only the user does this, from pane chrome.
+  /// The group's saved record then names the new owner, or none when the call could never offer the
+  /// group to it, and a request that waits for the group is withdrawn.
   /// The group's members stay as they are: each keeps its mode, so the user enables the ones the
   /// controller should drive. The controller gains the members the group holds now, and nothing
   /// a saved file listed beyond them.
@@ -164,6 +172,11 @@ extension MainWindowController {
     guard let group = unownedGroup(of: pane), adoptionCandidates().contains(owner) else { return }
 
     guard paneArea.adopt(group.id, by: owner) else { return }
+
+    groupRecords[group.id] = recordSelector(for: owner, source: group.source)
+    restoredGroups.remove(group.id)
+    adoptionRequests.withdraw { $0.window == scriptWindowID && $0.group == group.id }
+    adoptionNotes = adoptionNotes.mapValues { $0.filter { $0.group != group.id } }
 
     refreshControlMarks()
     updateCommandPaletteInPlace()

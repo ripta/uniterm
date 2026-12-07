@@ -300,6 +300,18 @@ public protocol ScriptWindowAPI: AnyObject {
     stillAllowed: @escaping @MainActor () throws -> Void
   ) async throws -> ScriptValue
 
+  /// Asks to adopt the restored group on the caller's own pane. The group must have come back from
+  /// a saved layout with no owner since, sit on that pane as its source, and name a controller the
+  /// caller's verified run matches. The reply waits for the user, who answers in Pending Requests,
+  /// and is a record of `outcome`. An allowed one also holds `members`.
+  ///
+  /// `stillAllowed` runs again when the user allows, and a refusal there withdraws the request. The
+  /// refusals that come first throw, and nothing changes.
+  func adoptGroup(
+    caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue
+
   /// Shows a form in the Questions pane of the caller's own window, in the pane that is open there
   /// or in a new one beside the caller's pane. The form's tab takes focus as a tab the user opens
   /// does, and the caller's pane shows a badge until the form resolves.

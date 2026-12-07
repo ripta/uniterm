@@ -96,6 +96,11 @@ public final class PermissionRequests {
     /// commands bound together.
     case unboundOpen(UInt64)
 
+    /// One restored group of a window that a controller asked to adopt. A denial under it, with
+    /// the controller's selector as the power, blocks only that group's adoption by that selector.
+    /// It goes when the window closes.
+    case restoredGroup(window: UInt64, group: UInt64)
+
     /// Whether the two count against one row bound. Every open event is its own requester, and so
     /// is every command outside a session, so each kind bounds together, as one requester would.
     /// Otherwise a loop of them would fill the rows of every other requester, and for commands the

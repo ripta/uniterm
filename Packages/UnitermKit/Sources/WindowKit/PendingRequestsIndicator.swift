@@ -17,6 +17,7 @@ public final class PendingRequestsIndicator {
     case undeclaredReview(UInt64)
     case launch(UInt64)
     case question(UInt64)
+    case adoption(UInt64)
   }
 
   struct Item: Equatable {
@@ -84,6 +85,12 @@ public final class PendingRequestsIndicator {
       Item(key: .question(row.id), sentence: "\(row.subject) asks: \(row.title).")
     }
 
-    return reviews + undeclared + launches + questions
+    let adoptions = windows.adoptionRequests.requests.map { request in
+      Item(
+        key: .adoption(request.id),
+        sentence: "\(request.facts.name) asks to adopt a restored group.")
+    }
+
+    return reviews + undeclared + launches + questions + adoptions
   }
 }

@@ -374,6 +374,7 @@ extension MainWindowController {
 
   /// A connection's authority ended. Its groups in this window lose their owner.
   func controllerEnded(_ id: UInt64) {
+    adoptionRunEnded(id)
     ownerEnded(GroupOwner(connection: id))
   }
 
@@ -382,6 +383,8 @@ extension MainWindowController {
   /// that waits for approval in such a pane is withdrawn, since the controller that staged it no
   /// longer stands behind it.
   func ownerEnded(_ owner: GroupOwner) {
+    if let connection = owner.connection { adoptionRunEnded(connection) }
+
     let released = paneArea.releaseOwner(owner)
     let grant = AppletCaller(grant: owner.description)
 
@@ -458,6 +461,8 @@ extension MainWindowController {
 
   /// Tells every pane's badge what to show.
   func refreshControlMarks() {
+    revalidateAdoptions()
+
     for pane in paneArea.tree.paneIDs {
       paneArea.paneView(for: pane)?.controlMark = controlMark(for: pane)
       paneArea.paneView(for: pane)?.askingMark = askingMark(for: pane)
@@ -496,11 +501,19 @@ extension MainWindowController {
     mark.keys = keyTaking(for: pane)
     mark.reads = readTaking(for: pane)
 
-    if unownedGroup(of: pane) != nil {
-      mark.adoptions = adoptionCandidates().map {
+    if let group = unownedGroup(of: pane) {
+      let waiting = Set(
+        adoptionRequests.requests.filter { $0.window == scriptWindowID && $0.group == group.id }
+          .map(\.connection))
+
+      mark.adoptions = adoptionCandidates().filter {
+        $0.connection.map { !waiting.contains($0) } ?? true
+      }.map {
         PaneControlMark.Adoption(owner: $0, name: controllerName($0))
       }
     }
+
+    mark.adoptionLines = adoptionLines(for: pane)
 
     return mark
   }

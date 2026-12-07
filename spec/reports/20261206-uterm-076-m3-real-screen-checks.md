@@ -19,7 +19,7 @@ the run state.
 | UTERM-040 M1-M3 | M2 Edit commands | DONE |
 | UTERM-040 M1-M3 | M3 The listing | DONE |
 | UTERM-039 M1 | M1 Drop the cap | DONE |
-| UTERM-033 M1 | M1 Adopt a restored group | QUEUED |
+| UTERM-033 M1 | M1 Adopt a restored group | DONE |
 | UTERM-048 M1 | M1 The shared snapshot | QUEUED |
 
 Rows added on 2026-12-06 at the user's request: UTERM-033 M1 and UTERM-048 M1, the next two rows in the queue. Both

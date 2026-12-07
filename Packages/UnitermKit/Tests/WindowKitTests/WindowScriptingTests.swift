@@ -630,8 +630,8 @@ final class WindowScriptingTests: XCTestCase {
 
     XCTAssertEqual(saved.count, 2)
 
-    guard case .group(_, let sourcePane, let sourceMembers, _) = saved[0].tree,
-      case .group(_, let notesSource, let notesMembers, _) = saved[1].tree
+    guard case .group(_, let sourcePane, let sourceMembers, _, _) = saved[0].tree,
+      case .group(_, let notesSource, let notesMembers, _, _) = saved[1].tree
     else { return XCTFail("a window saved no group: \(saved.map(\.tree))") }
 
     XCTAssertEqual(sourcePane, NodeID(rawValue: binding.pane))

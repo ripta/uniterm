@@ -1,8 +1,8 @@
 # UTERM-033: Reclaim a Restored Group
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-16
-**Updated:** 2026-11-27
+**Updated:** 2026-12-06
 
 ## Dependencies
 
@@ -52,8 +52,8 @@ Decision: a run adopts a restored group only after the user approves. Adoption g
 and nothing more. The user's Allow also sets each member to its saved desired mode, per "What Allow enables". Give
 Group still leaves the modes for the user to enable.
 
-Rationale: UTERM-004 and ADR-09 require an explicit grant before a new connection gains restored authority. Amended
-2026-11-16; see Decision Log.
+Rationale: UTERM-004 and ADR-14 (P3, P12) require an explicit grant before a new connection gains restored
+authority. Amended 2026-11-16; see Decision Log.
 
 ### From the group's source pane only
 
@@ -126,14 +126,14 @@ looks only for an ownerless group whose source is that pane and whose record mat
   members the group now holds, with each one's pane ID, applet kind, title, and mode.
 - On Deny, the group stays ownerless, and the reply says so. The run can still lay out new panes as today.
 - Each outcome replies distinctly: none waiting, cannot be adopted, allowed, denied, denied earlier, busy, and
-  withdrawn. The existing refusals come first: an undeclared caller, a disconnected source pane, and a run that already
-  owns a group at its source pane.
+  withdrawn. The existing refusals come first: an external caller with no pane of its own, an undeclared caller, a
+  disconnected source pane, and a run that already owns a group at its source pane.
 - The call needs the run's declared pane-control power, as a layout does. Each adoption is still approved on its own. Run end, revoke,
   or the group dissolving while the request waits withdraws it. Nothing is adopted then.
 - The script places the adopted members with a later layout that names them by pane ID, and may open new panes in it.
 - The call is new, and ScriptWire is at 0 under UTERM-063, so it lands in place after UTERM-063 M2 and no version goes
   up. An older app refuses the new call by name. A newer app refuses an older command's changed message by name.
-  Amended 2026-11-27; see Decision Log.
+  Amended 2026-12-06; see Decision Log.
 
 Rationale: discovery waits until the user grants the group, so no call returns pane metadata the run is not
 authorized for, as UTERM-004 "What anchors trust" requires. A list call would gain nothing, since the immediate "none
@@ -145,8 +145,8 @@ variant changes a settled decision, so it is its own question below.
 
 ### Undeclared runs
 
-Original question: whether a bare terminal-session caller may ask. ADR-09 gives it no persistent approval, since its
-identity cannot be verified.
+Original question: whether a bare terminal-session caller may ask. ADR-14 (P9) gives it no persistent approval,
+since its identity cannot be verified.
 
 Decision: never. A caller with no verified selector gets a refusal before any group lookup. The refusal names
 `(declare-permissions ...)` as the way to make the script able to reclaim, and the badge's Give Group as the way to hand
@@ -154,10 +154,10 @@ a group over by hand. It reads the same whether or not a group exists. A group a
 controller, and the call never offers it.
 
 Rationale: the settled record decision offers a group only to a matching verified identity. An unidentified caller would
-be named in the request by a claimed name, which ADR-09 says proves nothing. Offering it groups with no record would
-bring back the "any run from the source pane" offer the record exists to prevent. It would also widen the offer for a
-record that is damaged, against UTERM-004's rule that damage only narrows a group. Give Group still serves undeclared
-callers. Converged in one pass.
+be named in the request by a claimed name, which ADR-14 (P9) says proves nothing. Offering it groups with no record
+would bring back the "any run from the source pane" offer the record exists to prevent. It would also widen the offer
+for a record that is damaged, against UTERM-004's rule that damage only narrows a group. Give Group still serves
+undeclared callers. Converged in one pass.
 
 ### What Allow enables
 
@@ -207,8 +207,9 @@ group then holds a nested group, so only the innermost can qualify.
 - A matching group that does not qualify gets one coarse reply on the wire: a group is waiting but cannot be adopted as
   it stands. The host tells the user which pane or nested group is in the way, in its own UI, so the run learns nothing
   about panes it does not own.
-- Allow checks the qualifying rules again, along with liveness. A group that stopped qualifying while the request waited
-  withdraws the request, and nothing is adopted.
+- Allow checks the qualifying rules again, along with liveness and that the run still acts from a remote-controlled
+  source pane. A group that stopped qualifying while the request waited withdraws the request, and nothing is adopted.
+  The user disconnecting the source pane while the request waits withdraws it at that moment.
 - When an outer matching group stays after the inner one is adopted, the row says so, so the user can close it.
 
 Rationale: once a run owns a group at its source pane, every later layout from that pane must place that group. A
@@ -217,6 +218,7 @@ leave the run unable to lay out anything, worse off than after Deny, which "What
 Offering every group for the user to pick offers outer groups that are unlayable by construction. Refusing when several
 match blocks the most common case, a run that was denied and then laid out fresh. Moving the user's panes out of the
 group would rearrange panes the user placed. Converged in one pass.
+Amended 2026-12-06; see Decision Log.
 
 ### What the user sees
 
@@ -237,13 +239,16 @@ and why a group cannot be adopted.
 - When a run's call finds a restored group on its source pane whose record does not match, or that has no record, the
   group's badge says so while that run is live. The line names the record's controller, if any, and points to Give
   Group. It clears when the run ends. The run's reply stays "none waiting".
+- For each member whose body kind opts in to the controller's keys, the row says that keys pressed in that pane reach
+  the controller's declared commands. The applet answers from its saved description, so the line holds before its page
+  view is built.
 
 Rationale: one place to decide keeps the full member list in front of the user, which the forged-layout mitigation
 relies on. A badge Allow would approve from one member's view. Give Group for the same run, picked instead of the row,
 would leave every member disconnected, which "What Allow enables" exists to prevent, and leave the request with no
 outcome. A sheet would open a dialog a program asked for, which no other approval does. A badge-only request would
 have no home for Ask Again. A reason shown as a panel row would have no lifetime and would go stale, while the badge
-rebuilds from live state. Converged in one pass. Amended 2026-11-20; see Decision Log.
+rebuilds from live state. Converged in one pass. Amended 2026-12-06; see Decision Log.
 
 ### Restored groups only
 
@@ -282,16 +287,16 @@ None.
 - **A forged layout file steers the offer** — likelihood: low, impact: medium. A program that edits the layout file
   can make a group match another controller. It can also give a member, such as a terminal, a saved remote-controlled
   mode that Allow then makes live. Mitigation: the run must still verify, the user approves every adoption, and the row
-  shows each member's applet and the mode Allow will set. Accepted beyond that: ADR-09 gives no isolation from a
+  shows each member's applet and the mode Allow will set. Accepted beyond that: ADR-14 gives no isolation from a
   malicious process of the same user, which could already drive the app in other ways.
 
 ## Milestones
 
 ### M1: Adopt a restored group
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-Amended 2026-11-20; see Decision Log.
+Amended 2026-12-06; see Decision Log.
 
 - After a relaunch, a run from the source pane asks to adopt the restored group, the user approves, and its layout
   request places the restored panes with no new pane
@@ -325,6 +330,8 @@ Amended 2026-11-20; see Decision Log.
 - Allow starts no exec driver
 - A group whose record does not match the asking run, or has none, says so on its badge while that run is live, and
   the line clears when the run ends
+- The row says, for each member whose body kind opts in to the controller's keys, that keys pressed in that pane reach
+  the controller's declared commands, before the member's page view exists
 - A run that did not declare pane-control is refused before any group lookup, and a pane-control approval the run
   still needs is answered before the adoption row is filed
 - A member that stops qualifying while the request waits withdraws the request at that moment, with the reason on the
@@ -334,6 +341,40 @@ Amended 2026-11-20; see Decision Log.
   an undeclared connection or to one on another pane, then a save, stores no record
 - An older command's changed message is refused by name before any effect, and so is a new call on an older app.
   Amended 2026-11-27; see Decision Log
+
+**As built:**
+
+- The call is `adopt-group` in the Janet module, wire code 27, with no arguments. It needs the declared pane-control
+  power and spends no turns. It answers a record of `:outcome`, one of `none-waiting`, `cannot-adopt`,
+  `denied-earlier`, `allowed`, `denied`, or `withdrawn`. An `allowed` reply also holds `:members`, one struct of
+  `:window-id`, `:pane-id`, `:applet`, `:title`, and `:mode` for each member, built as `list-panes` builds them, so a
+  `:pane-id` is one `request-layout` accepts. A refusal before any lookup, and a busy answer, are failures and not
+  outcomes. The member list is as bounded as `list-panes` is, with titles cut at 256 bytes.
+- The layout file holds a group's record as `"controller": {"artifact", "kind", "id", "value"}`, spelled as the policy
+  file spells a selector, with no `id` for an unsigned file's version. The envelope is at version 5, and a version 4
+  file upgrades with no records. A record that cannot be read is dropped when read, so it is never offered and is not
+  written back. That sits against ADR-18 P2, which is proposed, and which would keep such a record unchanged. The
+  envelope bump stands either way. See Decision Log.
+- A group's record is taken when the group is made, in the same tree change, so it survives the run ending before a
+  save. A signed run is recorded by its identity and every other run by its version. A group made by a run with no
+  verified selector, by a driver, from another pane than its source, or with no source records nothing.
+- The adoption request is its own kind of Pending Requests row, with Allow and Deny only. Its text is built from the
+  live tree each time the row shows. A denial uses the permission questions' denial list, keyed by the group and the
+  run's selector, so Ask Again works as it does for any denial. The reply of a denied-earlier call points to it.
+- Rulings made without the user are in the Decision Log, each tagged autonomous. They cover direct clients, the fixed
+  refusal texts, external callers, exec drivers, suspended runs, the source pane going disconnected, opened-window
+  groups, ADR-18, skew, and the ADR-14 references.
+- A suspended run's request waits as any other does. Allow adopts and enables, and the reply waits in the socket until
+  the run resumes. Suspension never withdraws a request.
+- Skew rests on the existing refusals. A build that predates the call refuses tag 27 by name, as it refuses any tag it
+  does not know. M1 changes no existing message, so an older command's changed message is covered by the existing
+  strict-decode tests alone, and no new test pins that half.
+- Allow on a restored terminal or browser member hands the run the pane and gives it no tab to command, since a
+  restored tab belongs to no grant. Give Group has the same gap. It is filed as a bug:
+  `spec/bugs/20261206-adopted-restored-members-give-the-controller-no-tab.md`.
+- The UTERM-004 text this milestone supersedes carries markers, and its Decision Log has the entry.
+- UI classes to run: `RestoredGroupAdoptionUITests`, `PendingRequestsUITests`, `PaneControlUITests`,
+  `LayoutUITests`, and `PresentationUITests`. The implementer ran none of them.
 
 ## Decision Log
 
@@ -397,9 +438,48 @@ Amended 2026-11-20; see Decision Log.
   version, under UTERM-021 'Version skew'. An older app and a newer command refuse each other before any effect, at the
   hello. Once UTERM-056 has landed, a newer app refuses an older command at its begin." ScriptWire stays at 0, so the
   call lands in place and each side refuses by name.
+- 2026-12-06 (autonomous): Direct clients. A program that talks to the socket directly, a REPL, and a session that
+  only asks questions have no verified selector. A record is never taken for one, a record never matches one, and each
+  gets the undeclared refusal. "Undeclared runs" already said a caller with no verified selector is refused. This names
+  who counts.
+- 2026-12-06 (autonomous): The two refusals that no existing code made, an undeclared caller and a run that already
+  owns a group at its source pane, are new code with fixed texts. The first names `(declare-permissions ...)` and
+  Give Group, and reads the same whether or not a group exists.
+- 2026-12-06 (autonomous): An external caller has no pane of its own, so it is refused before any lookup with the words
+  every call of its kind uses. "How the run learns of the group" said before: "The existing refusals come first: an
+  undeclared caller, a disconnected source pane, and a run that already owns a group at its source pane." It now
+  lists the external caller first.
+- 2026-12-06 (autonomous): A group an exec driver made records nothing, and a record that names a driver reads as
+  none. The adopt call has no driver form, Give Group never offers a driver, and a restored driver never runs.
+- 2026-12-06 (autonomous): A suspended run's request waits as any other. Allow adopts and enables, and the reply
+  waits in the socket. Suspending never withdraws a request.
+- 2026-12-06 (autonomous, addition): The user disconnecting the source pane while a request waits withdraws it, and
+  Allow checks that the run still acts from a remote-controlled source. "Partial and changed groups" said before:
+  "Allow checks the qualifying rules again, along with liveness. A group that stopped qualifying while the request
+  waited withdraws the request, and nothing is adopted." It only narrows what Allow does. Without it Allow could
+  adopt for a run that can no longer lay the group out.
+- 2026-12-06 (autonomous): A group of an opened window has no source, so it is never recorded and never offered,
+  which matches UTERM-026.
+- 2026-12-06 (autonomous): ADR-18 is proposed. This proposal keeps "A record that cannot be read counts as no record".
+  An unreadable record is dropped on read and is not written back. ADR-18 P2 would keep the bytes. The envelope
+  bump stands either way. If ADR-18 is accepted, this is a decision to revisit.
+- 2026-12-06 (autonomous): Skew. The call takes wire code 27, and a build that predates it refuses the tag by name.
+  M1 changes no existing message, so the half that says a newer app refuses an older command's changed message rests
+  on the existing strict-decode tests. The decision's text stands.
+- 2026-12-06 (autonomous): The adoptFirstTab trace. A restored terminal or browser tab belongs to no grant, so a
+  controller that adopts the pane cannot command the tab. Which tabs a hand-over gives is a design call, so it is
+  filed as a bug with its options, and M1 does not decide it.
+- 2026-12-06 (autonomous): References to ADR-09 are read as ADR-14, which superseded it, in "The user approves every
+  adoption", "Undeclared runs", the forged-layout risk, and References. They said "ADR-09" with the same sentences
+  otherwise. "The group records its controller", "What Allow enables", and this log keep the old number, since the
+  first credits the user's choice and the second is next to a sentence the user settled.
+- 2026-12-06: The user decided that the request's row says, for each member whose body kind opts in to the
+  controller's keys, that keys pressed in that pane reach the controller's declared commands, answered by the applet
+  before its page view exists. "What the user sees" gains a bullet, and M1 gains a check.
 
 ## References
 
 - ADR-03: restored state never runs a program
 - ADR-06: layout file versioning
-- ADR-09: control authority requires authenticated identity and explicit scope
+- ADR-14: a controller controls what it opened, within authenticated identity and explicit scope
+- ADR-18 (proposed): unreadable stored data is kept; M1 drops an unreadable group record, per its As built

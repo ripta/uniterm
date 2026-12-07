@@ -81,3 +81,4 @@
 | UTERM-076 M3 | UTERM-076 M2 | Split from M1: checks that need the user's display hardware and menu bar settings |
 | UTERM-040 M1-M3 | None | |
 | UTERM-039 M1 | None | |
+| UTERM-033 M1 | None | |

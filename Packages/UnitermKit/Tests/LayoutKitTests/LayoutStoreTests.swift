@@ -177,6 +177,24 @@ final class LayoutStoreTests: XCTestCase {
     XCTAssertEqual(store.keptAsideFiles.count, 1)
   }
 
+  /// Catches a build that reads a newer file with a group record as if it knew it, or rewrites the
+  /// file as it sets it aside. The bytes the older build finds are the bytes that stay.
+  func testANewerFileWithAGroupRecordIsKeptAsideByteForByte() throws {
+    let directory = try makeScratch(self)
+    let text =
+      #"{"version":\#(LayoutCodec.currentVersion + 1),"windows":[],"#
+      + #""note":{"controller":{"artifact":"file","kind":"version","value":"abc"}}}"#
+
+    try plant(text, in: directory)
+
+    let store = makeStore(directory)
+    XCTAssertTrue(try store.acquire())
+
+    guard case .fresh = try store.beginLaunch() else { return XCTFail("expected fresh") }
+
+    XCTAssertEqual(try String(contentsOf: store.keptAsideFiles[0], encoding: .utf8), text)
+  }
+
   /// Catches a keep-aside that overwrites an earlier one, or one that never prunes. Seven files
   /// are set aside with a limit of five. The newest five stay, each with its own bytes.
   func testRepeatedKeepAsidesNeverOverwriteAndAreBounded() throws {

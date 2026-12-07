@@ -1342,6 +1342,50 @@ public final class WindowScripting: ScriptWindowAPI {
     ])
   }
 
+  /// Asks to adopt the restored group on the caller's own pane. `MainWindowController` holds the
+  /// rules. An external caller has no pane of its own, so it is refused before any lookup, in the
+  /// words every call of its kind uses, and the words read the same whether or not a group exists.
+  public func adoptGroup(
+    caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    guard case .tab(_, let source, _) = caller.source else {
+      throw caller.window == nil ? ScriptCallError.openAPaneFirst : Self.noPaneOpen
+    }
+
+    let controller = try window(of: caller)
+
+    let outcome = try await controller.adoptRestoredGroup(
+      connection: caller.connection, source: source, stillAllowed: stillAllowed)
+
+    switch outcome {
+    case .noneWaiting: return .record(["outcome": .string("none-waiting")])
+    case .cannotAdopt: return .record(["outcome": .string("cannot-adopt")])
+    case .denied: return .record(["outcome": .string("denied")])
+    case .deniedEarlier: return .record(["outcome": .string("denied-earlier")])
+    case .withdrawn: return .record(["outcome": .string("withdrawn")])
+
+    case .allowed(let panes):
+      let shown = access()
+
+      let members = panes.compactMap { pane -> ScriptValue? in
+        guard let applet = controller.paneArea.applet(for: pane) else { return nil }
+
+        var fields = idFields(controller, pane: pane)
+
+        fields["applet"] = .string(applet.typeID)
+        fields["title"] = .string(
+          shown.mayShow(source: (applet as? any UserFileSourcing)?.userFileSource)
+            ? Self.reported(applet.title) : "")
+        fields["mode"] = .string(controller.control(of: pane).access.rawValue)
+
+        return .record(fields)
+      }
+
+      return .record(["outcome": .string("allowed"), "members": .array(members)])
+    }
+  }
+
   /// Opens the paths a command names for one connection, unless that connection already has its
   /// share of walks running. The slot is held until the walk returns, so a walk that never returns
   /// keeps its slot, and the connection cannot park more threads than the bound.

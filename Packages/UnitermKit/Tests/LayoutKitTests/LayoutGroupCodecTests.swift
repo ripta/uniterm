@@ -32,13 +32,13 @@ final class LayoutGroupCodecTests: XCTestCase {
       + #""applet":{"type":"fake","version":1,"payload":"p2"}}}]}}"#
 
     XCTAssertTrue(text.contains(expected), text)
-    XCTAssertTrue(text.hasPrefix(#"{"version":4,"#))
+    XCTAssertTrue(text.hasPrefix(#"{"version":5,"#))
 
     let decoded = try LayoutCodec.decode(Data(text.utf8))
 
     XCTAssertEqual(String(decoding: try LayoutCodec.encode(decoded), as: UTF8.self), text)
 
-    guard case .group(let id, let source, let members, let node) = decoded.windows[0].tree else {
+    guard case .group(let id, let source, let members, _, let node) = decoded.windows[0].tree else {
       return XCTFail("the root is not a group")
     }
 
@@ -84,7 +84,7 @@ final class LayoutGroupCodecTests: XCTestCase {
     let layout = try LayoutCodec.decode(file(members: "[2,1,9,2]"))
 
     guard case .split(_, _, let children) = layout.windows[0].tree,
-      case .group(_, let source, let members, _) = children[1].node
+      case .group(_, let source, let members, _, _) = children[1].node
     else { return XCTFail("expected a group beside a pane") }
 
     XCTAssertNil(source)
@@ -112,6 +112,87 @@ final class LayoutGroupCodecTests: XCTestCase {
       else { return XCTFail("expected a pane") }
 
       XCTAssertEqual(saved.access, .disconnected, control)
+    }
+  }
+
+  private func recordFile(version: Int, record: String) -> Data {
+    Data(
+      """
+      {"version":\(version),"windows":[{"frame":{"x":0,"y":0,"width":9,"height":9},"highWaterMark":9,
+       "tree":{"kind":"group","id":3,"source":1,"members":[2]\(record),
+        "node":{"kind":"split","id":4,"axis":"row","children":[
+         {"weight":0.5,"node":{"kind":"pane","id":1,"applet":{"type":"fake","version":1,"payload":1}}},
+         {"weight":0.5,"node":{"kind":"pane","id":2,"applet":{"type":"fake","version":1,"payload":2}}}]}}}]}
+      """.utf8)
+  }
+
+  private func record(of layout: SavedLayout) throws -> SavedGroupRecord? {
+    guard case .group(_, _, _, let record, _) = layout.windows[0].tree else {
+      throw XCTSkip("the root is not a group")
+    }
+
+    return record
+  }
+
+  /// Catches a record that is dropped on save, written in a spelling other than the policy file's,
+  /// or written when the group has none. The expected bytes are written by hand.
+  func testARecordWritesVersion5() throws {
+    let hex = String(repeating: "a", count: 64)
+    let tree = SavedNode.group(
+      id: id(3), source: id(1), members: [id(2)],
+      record: SavedGroupRecord(artifact: "file", kind: "version", id: nil, value: hex),
+      node: split(4, .row, [(pane(1), 0.5), (pane(2), 0.5)]))
+
+    let text = String(
+      decoding: try LayoutCodec.encode(SavedLayout(windows: [window(tree: tree, mark: 4)])),
+      as: UTF8.self)
+
+    XCTAssertTrue(text.hasPrefix(#"{"version":5,"#))
+    XCTAssertTrue(
+      text.contains(
+        #""members":[2],"controller":{"artifact":"file","kind":"version","value":"\#(hex)"},"node""#
+      ), text)
+
+    let again = try record(of: try LayoutCodec.decode(Data(text.utf8)))
+
+    XCTAssertEqual(again, SavedGroupRecord(artifact: "file", kind: "version", id: nil, value: hex))
+
+    let bare = SavedNode.group(
+      id: id(3), source: id(1), members: [id(2)],
+      node: split(4, .row, [(pane(1), 0.5), (pane(2), 0.5)]))
+    let bareText = String(
+      decoding: try LayoutCodec.encode(SavedLayout(windows: [window(tree: bare, mark: 4)])),
+      as: UTF8.self)
+
+    XCTAssertFalse(bareText.contains("controller"), bareText)
+  }
+
+  /// Catches an upgrade from version 4 that invents a record, or one that refuses the file.
+  func testAVersion4FileUpgradesWithNoRecord() throws {
+    let layout = try LayoutCodec.decode(recordFile(version: 4, record: ""))
+
+    XCTAssertNil(try record(of: layout))
+  }
+
+  /// Catches a damaged record that makes the layout unreadable, or one that is half-read into a
+  /// record. Each shape reads as no record, and the group itself still reads.
+  func testAnUnreadableRecordReadsAsNone() throws {
+    for bad in [
+      #","controller":"x""#, #","controller":[]"#, #","controller":{}"#,
+      #","controller":{"artifact":"file","kind":"version"}"#,
+      #","controller":{"artifact":1,"kind":"version","value":"a"}"#,
+      #","controller":{"artifact":"file","kind":"version","id":3,"value":"a"}"#,
+    ] {
+      let layout = try LayoutCodec.decode(recordFile(version: 5, record: bad))
+
+      XCTAssertNil(try record(of: layout), bad)
+
+      guard case .group(_, let source, let members, _, _) = layout.windows[0].tree else {
+        return XCTFail("the group did not read for \(bad)")
+      }
+
+      XCTAssertEqual(source, id(1))
+      XCTAssertEqual(members, [id(2)])
     }
   }
 }

@@ -491,6 +491,10 @@ public final class WindowSet {
   /// requests and grants, and only the panel decides them.
   public let launchAuthority = ExecLaunchAuthority()
 
+  /// The runs that asked to adopt a restored group. The Pending Requests panel lists them, and
+  /// only the panel answers them.
+  public let adoptionRequests = AdoptionRequests()
+
   /// The permission questions of every window, its drivers, and its terminals. The script host
   /// takes the same one, so the Pending Requests panel lists them all in one place.
   public let permissionRequests = PermissionRequests()
@@ -740,6 +744,7 @@ public final class WindowSet {
     controller.driverTrust = driverTrust
     controller.interpreterBindings = interpreterBindings
     controller.launchAuthority = launchAuthority
+    controller.adoptionRequests = adoptionRequests
     controller.driverRunsRoot = driverRunsRoot
     controller.permissionRequests = permissionRequests
     controller.clipboard = clipboard
@@ -999,9 +1004,14 @@ public final class WindowSet {
 
     let window = controller.scriptWindowID
 
+    adoptionRequests.withdraw { $0.window == window }
+
     permissionRequests.end { requester in
       switch requester {
-      case .driver(let id, _, _), .terminal(let id, _), .paneScripts(let id, _): return id == window
+      case .driver(let id, _, _), .terminal(let id, _), .paneScripts(let id, _),
+        .restoredGroup(let id, _):
+        return id == window
+
       case .connection, .controllerVersion, .directClient, .launchSender, .launchEvent,
         .unboundOpen:
         return false

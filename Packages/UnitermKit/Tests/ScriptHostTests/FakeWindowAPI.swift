@@ -256,6 +256,20 @@ final class FakeWindowAPI: ScriptWindowAPI {
     return .record(["outcome": .string("shared-spaces")])
   }
 
+  /// What the next adopt call answers. A test sets it, and the call records its caller.
+  var adoption: ScriptValue = .record(["outcome": .string("none-waiting")])
+
+  func adoptGroup(
+    caller: ScriptCaller, access: @escaping @MainActor () -> ReadAccess,
+    stillAllowed: @escaping @MainActor () throws -> Void
+  ) async throws -> ScriptValue {
+    try requireWindow(caller)
+    calls.append(.adoptGroup)
+    callers.append(caller)
+
+    return adoption
+  }
+
   func listWindows(caller: ScriptCaller) throws -> ScriptValue {
     try requireWindow(caller)
     calls.append(.listWindows)

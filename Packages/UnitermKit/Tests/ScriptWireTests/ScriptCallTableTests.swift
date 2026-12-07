@@ -34,6 +34,7 @@ final class ScriptCallTableTests: XCTestCase {
       24: ("set-menu-bar-icon", .menuBar),
       25: ("remove-menu-bar-icon", .menuBar),
       26: ("set-menu-bar-menu", .menuBar),
+      27: ("adopt-group", .paneControl),
     ]
     let samples = ScriptCodecTests.calls + [.postStatus(level: .info, text: "")]
     var seen: Set<UInt16> = []

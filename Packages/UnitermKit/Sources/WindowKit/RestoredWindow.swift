@@ -23,6 +23,9 @@ struct RestoredPanes {
   /// The control each pane had when the layout was saved. It is inert: every restored pane starts
   /// disconnected, and no group has an owner.
   let intents: [NodeID: SavedPaneControl]
+
+  /// The saved record of each group that had one. A record is a hint, and it may be unreadable.
+  let records: [NodeID: SavedGroupRecord]
 }
 
 @MainActor
@@ -38,17 +41,19 @@ enum PaneRestoration {
     var applets: [NodeID: any Applet] = [:]
     var placeholders = 0
     var intents: [NodeID: SavedPaneControl] = [:]
+    var records: [NodeID: SavedGroupRecord] = [:]
 
     let root = node(
       from: window.saved.tree, restorer: restorer, applets: &applets, placeholders: &placeholders,
-      intents: &intents)
+      intents: &intents, records: &records)
 
     let tree = try PaneTree(
       restoring: root, highWaterMark: window.saved.highWaterMark, metrics: metrics)
 
     let focus = window.saved.focusedPane ?? tree.paneIDs[0]
     return RestoredPanes(
-      tree: tree, applets: applets, focus: focus, placeholders: placeholders, intents: intents)
+      tree: tree, applets: applets, focus: focus, placeholders: placeholders, intents: intents,
+      records: records)
   }
 
   /// The applet for a description. The launcher lives in WindowKit, and the app's restorer does
@@ -70,7 +75,8 @@ enum PaneRestoration {
 
   private static func node(
     from saved: SavedNode, restorer: AppletRestorer, applets: inout [NodeID: any Applet],
-    placeholders: inout Int, intents: inout [NodeID: SavedPaneControl]
+    placeholders: inout Int, intents: inout [NodeID: SavedPaneControl],
+    records: inout [NodeID: SavedGroupRecord]
   ) -> Node {
     switch saved {
     case .pane(let id, let description, let control):
@@ -90,17 +96,19 @@ enum PaneRestoration {
         Child(
           node: node(
             from: $0.node, restorer: restorer, applets: &applets, placeholders: &placeholders,
-            intents: &intents),
+            intents: &intents, records: &records),
           weight: $0.weight)
       }
 
       return .split(Split(id: id, axis: axis, children: nodes))
 
     // A restored group has no owner. A live connection must be granted it again by the user.
-    case .group(let id, let source, let members, let inner):
+    case .group(let id, let source, let members, let record, let inner):
       let content = node(
         from: inner, restorer: restorer, applets: &applets, placeholders: &placeholders,
-        intents: &intents)
+        intents: &intents, records: &records)
+
+      if let record { records[id] = record }
 
       return .group(
         Group(id: id, owner: nil, source: source, members: Set(members), content: content))
