@@ -14,6 +14,28 @@ use POSIX qw(setsid);
 $| = 1;
 STDERR->autoflush(1);
 
+# The process that started the driver. Every loop that touches neither pipe checks it, so a host
+# that dies with no teardown leaves no driver behind. The app's own end of a driver is its process
+# group, and a dead app cannot signal it. Captured here so a child that outlives its parent still
+# watches the original host. A host that is already gone reads as pid 1.
+my $host_pid = getppid();
+
+sub host_gone {
+    return 1 if $host_pid <= 1;
+    return 0 if kill(0, $host_pid);
+    return $!{ESRCH} ? 1 : 0;
+}
+
+# Waits until the condition holds, and ends the process when the host is gone. It never returns
+# for a condition that is always false, which is how a driver idles.
+sub wait_until {
+    my ($condition) = @_;
+    until ($condition->()) {
+        exit 0 if host_gone();
+        select(undef, undef, undef, 0.05);
+    }
+}
+
 my ($mode, $type, $schema, @rest) = @ARGV;
 my $json = JSON::PP->new->canonical->allow_nonref;
 my $next_id = 1;
@@ -245,7 +267,8 @@ if ($mode eq "script") {
     my $layout_panes;
     for my $text (@rest) {
         if ($text =~ /^wait:(.*)$/) {
-            select(undef, undef, undef, 0.02) until -e $1;
+            my $path = $1;
+            wait_until(sub { -e $path });
             next;
         }
         if ($text =~ /^command:(.*)$/) {
@@ -293,7 +316,7 @@ if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);
     print STDERR "driver ready\n";
-    select(undef, undef, undef, 0.02) until -e $release;
+    wait_until(sub { -e $release });
     open(my $out, ">", "$log.part") or die "cannot write $log.part: $!";
     print $out $_ while <STDIN>;
     close($out);
@@ -544,7 +567,7 @@ if ($mode eq "script") {
     read_app_hello();
     hello($protocol, $schema);
     print STDERR "stalling\n";
-    sleep 600;
+    wait_until(sub { 0 });
 } elsif ($mode eq "partial-stderr") {
     # Writes part of a line with no newline, then goes quiet and stays connected.
     read_app_hello();
@@ -563,7 +586,7 @@ if ($mode eq "script") {
     $SIG{TERM} = "IGNORE";
     read_app_hello();
     hello($protocol, $schema);
-    sleep 600 while 1;
+    wait_until(sub { 0 });
 } elsif ($mode eq "wait-reply") {
     # Sends one command that waits, and reports the reply when it arrives. A test stops the driver
     # while the command waits, so the reply can only be read after the driver continues.
@@ -581,7 +604,7 @@ if ($mode eq "script") {
     my $child = fork();
     if ($child == 0) {
         $SIG{TERM} = "IGNORE";
-        sleep 600 while 1;
+        wait_until(sub { 0 });
         exit 0;
     }
     open(my $out, ">", $file) or die "cannot write $file: $!";
@@ -592,8 +615,9 @@ if ($mode eq "script") {
 } elsif ($mode eq "escaped-child") {
     # Starts a child in a session of its own, so the app's kill of the driver's group cannot reach
     # it, and exits at once. The child holds stdout open until the file in the first argument exists.
-    # The transport has not ended while it does, though the driver itself is gone.
-    my ($release) = @rest;
+    # The transport has not ended while it does, though the driver itself is gone. A second
+    # argument names a file that the child writes its own pid to, once it has left the group.
+    my ($release, $child_file) = @rest;
     read_app_hello();
     hello($protocol, $schema);
     # The app kills the driver's group once the driver exits, so the driver waits until the child
@@ -603,9 +627,15 @@ if ($mode eq "script") {
     if ($child == 0) {
         close($left);
         setsid();
+        if (defined $child_file) {
+            open(my $out, ">", "$child_file.part") or die "cannot write $child_file.part: $!";
+            print $out "$$\n";
+            close($out);
+            rename("$child_file.part", $child_file);
+        }
         syswrite($leaving, "x");
         close($leaving);
-        select(undef, undef, undef, 0.02) until -e $release;
+        wait_until(sub { -e $release });
         exit 0;
     }
     close($leaving);
@@ -742,7 +772,7 @@ if ($mode eq "script") {
     }
     print STDERR "reads sent\n";
     if (defined $gate) {
-        select(undef, undef, undef, 0.02) until -e $gate;
+        wait_until(sub { -e $gate });
     } else {
         select(undef, undef, undef, 1.5);
     }

@@ -95,6 +95,10 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     let started = Set(children(of: getpid())).subtracting(baselineChildren)
     let stragglers = started.flatMap { recordTree(of: $0) }
 
+    // A test that failed after it stopped a session leaves `login` stopped, and a stopped `login`
+    // never acts on the hangup that close() sends. Nothing stays stopped past this point.
+    continueTree(stragglers)
+
     for session in sessions {
       session.close()
     }
@@ -981,6 +985,55 @@ final class TerminalSessionIntegrationTests: XCTestCase {
     ProcessInspection.executablePath(of: pid)?.hasSuffix("/login") == true ? .pid : .token
   }
 
+  /// Continues every member that is still the recorded process. A member that is gone is skipped.
+  ///
+  /// This runs in teardowns, where a test has already ended. It checks no signal path, since a
+  /// member that a test left in an odd state must not fail a teardown that only wants it running.
+  private func continueTree(_ members: [TreeMember]) {
+    for member in members {
+      _ = ProcessInspection.signal(
+        SIGCONT, pid: member.record.pid, startedMicroseconds: member.record.startedMicroseconds)
+    }
+  }
+
+  /// Catches a continue that leaves a member of a stopped session stopped, which the teardown
+  /// relies on to let `close()` and the kill reach `login`. It stops the tree as the stopped-session
+  /// test does and expects the continue to wake every member. It cannot show that a failing test
+  /// reaches the teardown, which no passing test does.
+  func testContinuingAStoppedSessionsTreeLeavesNoMemberStopped() async throws {
+    let before = Set(children(of: getpid()))
+    let session = try startShell()
+    try await waitUntil("an idle prompt") { !session.isRunningSomething }
+
+    let child = try XCTUnwrap(
+      Set(children(of: getpid())).subtracting(before).first, "the session's child was not found")
+
+    try run("sleep 1000", in: session)
+
+    let members = try await treeHoldingSleep(under: child)
+    defer { endTree(members) }
+
+    for member in members {
+      ProcessSender.signal(SIGSTOP, member.record, expecting: member.path)
+    }
+
+    // `login` is setuid root, and the system will not describe it to this process. Its state is
+    // read from the members that it does describe, which the same group signal reaches.
+    let readable = members.filter { $0.path == .token }
+
+    XCTAssertFalse(readable.isEmpty, "no member of the tree can be read")
+
+    try await waitUntil("every readable member to stop") {
+      readable.allSatisfy { ProcessSender.isStopped($0.record.pid) }
+    }
+
+    continueTree(members)
+
+    try await waitUntil("every readable member to run again") {
+      readable.allSatisfy { !ProcessSender.isStopped($0.record.pid) }
+    }
+  }
+
   /// Catches a teardown that expects the wrong signal path for the processes under `login`. The
   /// teardown ends them after `close()` has already reaped `login`, so it never sends a live
   /// signal to `login` itself. This test sends the harmless SIGCONT to each live member through the
@@ -1063,6 +1116,13 @@ final class TerminalSessionIntegrationTests: XCTestCase {
 
     let members = try await treeHoldingSleep(under: child)
     defer { endTree(members) }
+
+    // The teardown block runs after a failure too. It continues the three processes, then ends
+    // them, so no failure between the stop and the close leaves a stopped session behind.
+    addTeardownBlock { @MainActor [self] in
+      continueTree(members)
+      endTree(members)
+    }
 
     for member in members {
       ProcessSender.signal(SIGSTOP, member.record, expecting: member.path)

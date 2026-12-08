@@ -144,7 +144,12 @@ final class ExecPaneFixture {
       privateCapabilities: PrivateCapabilityReport(available: [.userGestureScript]))
   }
 
+  /// Ends every driver's group with SIGKILL before the windows close, the way a quit does. A close
+  /// leaves the SIGKILL to a block that runs after the kill grace, which a test may set to a minute
+  /// or which the test process may not outlive.
   func cleanUp() {
+    windows.endDriversForQuit()
+
     for controller in windows.controllers { controller.window?.close() }
 
     testDefaults.discard()
@@ -1044,13 +1049,42 @@ final class ExecPaneTests: XCTestCase {
     let driver = try XCTUnwrap(ProcessRecord(pid: pid), "the connected driver has no start time")
     let started = Date()
 
+    addTeardownBlock { ProcessSender.signal(SIGKILL, driver, expecting: .token) }
+
     fixture.windows.endDriversForQuit()
 
     XCTAssertLessThan(Date().timeIntervalSince(started), 2, "the quit waited without a bound")
 
     await waitUntil("the driver is gone", timeout: 3) { kill(pid, 0) != 0 }
+  }
 
-    ProcessSender.signal(SIGKILL, driver, expecting: .token)
+  /// Catches a fixture cleanup that leaves a driver for the kill grace to end. A test that fails
+  /// with a long grace, or a process that ends before the delayed SIGKILL, would leave a driver
+  /// that ignores SIGTERM running for good. The cleanup ends every driver's group before it
+  /// returns. It cannot prove the cleanup runs when the test process itself is killed.
+  func testTheFixtureCleanUpEndsADriverThatIgnoresSigtermWithoutWaitingForTheKillGrace()
+    async throws
+  {
+    let fixture = try ExecPaneFixture()
+    let controller = try fixture.openWindow()
+    let pane = controller.focusedPane
+
+    controller.execKillGrace = .seconds(60)
+    try controller.declareExecDriver(fixture.declaration("ignore-term"), for: pane)
+    controller.runExecDriver(pane)
+    fixture.windows.launchAuthority.decide(
+      try XCTUnwrap(fixture.windows.launchAuthority.requests.first?.id), .allowOnce)
+
+    await waitUntil("the driver connects") { isRunning(controller, pane) }
+
+    let pid = try XCTUnwrap(controller.execAttachments[pane]?.channel?.pid)
+    let driver = try XCTUnwrap(ProcessRecord(pid: pid), "the connected driver has no start time")
+
+    addTeardownBlock { ProcessSender.signal(SIGKILL, driver, expecting: .token) }
+
+    fixture.cleanUp()
+
+    await waitUntil("the driver is gone", timeout: 3) { kill(pid, 0) != 0 }
   }
 
   /// Catches a stalled driver that holds the main thread: while it neither reads nor writes, and

@@ -996,3 +996,215 @@ no_git_root="$(cd "$no_git" && pwd)"
 expect_cache "a copy with no git uses its own root" "$no_git_root/.cache/ghostty" \
   env -u GHOSTTY_CACHE_DIR GIT_CEILING_DIRECTORIES="$scratch" bash "$no_git/scripts/build-ghostty.sh" path
 echo "PASS: every worktree of a clone shares the main checkout's Ghostty cache"
+
+# The cleanup script ends test processes that launchd adopted. Each fixture starts in a subshell that
+# exits at once, so launchd becomes its parent, as it does when a test process dies with no teardown.
+# The fixtures are real processes, so the trap ends any that a failed check leaves behind.
+leaked_pids=""
+trap 'kill -KILL $leaked_pids $(cat "$scratch/clean/leaked" 2>/dev/null) 2>/dev/null || true
+  rm -rf "$scratch"' EXIT
+
+clean_dir="$scratch/clean"
+fixture_folder="UnitermKit_ExecTestSupport.bundle/Fixtures"
+clean_build="$clean_dir/build"
+other_build="$clean_dir/other-build"
+mkdir -p "$clean_build/debug/$fixture_folder" "$other_build/debug/$fixture_folder" "$clean_dir/bin"
+printf 'sleep 300 while 1;\n' >"$clean_build/debug/$fixture_folder/driver.pl"
+printf 'sleep 300 while 1;\n' >"$other_build/debug/$fixture_folder/driver.pl"
+mkfifo "$clean_dir/hold"
+
+# A copy of bash named login stands in for the REPL's session root. It waits on a fifo nobody writes,
+# so the process stays one process, and its arguments carry the command line the script matches.
+cp /bin/bash "$clean_dir/bin/login"
+codesign --force --sign - "$clean_dir/bin/login" 2>/dev/null
+
+start_orphan() {
+  local pid_file="$clean_dir/pid-$RANDOM" pid attempt
+
+  ( "$@" >/dev/null 2>&1 </dev/null & echo $! >"$pid_file" )
+  pid="$(cat "$pid_file")"
+  echo "$pid" >>"$clean_dir/leaked"
+
+  for attempt in $(seq 50); do
+    if [[ "$(ps -o ppid= -p "$pid" | tr -d ' ')" == 1 ]]; then
+      echo "$pid"
+      return 0
+    fi
+
+    sleep 0.1
+  done
+
+  echo "FAIL: launchd never adopted fixture process $pid" >&2
+  exit 1
+}
+
+start_login() {
+  start_orphan "$clean_dir/bin/login" -c 'read -t 300 x <>"$1"; :' "$1" "$clean_dir/hold"
+}
+
+run_clean() {
+  CLEAN_TEST_PROCESSES_SIGNAL="${clean_signal:-kill}" \
+    bash "$root/scripts/clean-test-processes.sh" "$@" >"$scratch/clean-out" 2>&1 || {
+    echo "FAIL: the cleanup script failed" >&2
+    cat "$scratch/clean-out" >&2
+    exit 1
+  }
+}
+
+expect_state() {
+  local name="$1" want="$2" pid="$3" state=gone
+
+  if kill -0 "$pid" 2>/dev/null; then
+    state=alive
+  fi
+
+  if [[ "$state" != "$want" ]]; then
+    echo "FAIL: $name: expected $want, got $state" >&2
+    cat "$scratch/clean-out" >&2
+    exit 1
+  fi
+}
+
+wait_gone() {
+  local pid="$1" attempt
+
+  for attempt in $(seq 100); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+
+  return 1
+}
+
+driver="$clean_build/debug/$fixture_folder/driver.pl"
+other_driver="$other_build/debug/$fixture_folder/driver.pl"
+helper="$root/.build/DerivedData-test/Build/Products/Debug/uniterm.app/Contents/Helpers/uniterm"
+
+driver_pid="$(start_orphan /usr/bin/perl "$driver" ignore-term fixture 0.0)"
+stopped_pid="$(start_orphan /usr/bin/perl "$driver" declare fixture 0.0)"
+kill -STOP "$stopped_pid"
+other_driver_pid="$(start_orphan /usr/bin/perl "$other_driver" ignore-term fixture 0.0)"
+repl_pid="$(start_login "$helper 'repl'")"
+quoted_repl_pid="$(start_login "-flp nobody /bin/bash -c exec -l '$helper' 'repl'")"
+shell_login_pid="$(start_login "-flp nobody exec -l /bin/zsh")"
+elsewhere_login_pid="$(start_login "/elsewhere/uniterm.app/Contents/Helpers/uniterm 'repl'")"
+
+# A driver whose host is alive has this shell as its parent, so it is never an orphan.
+/usr/bin/perl "$driver" ignore-term fixture 0.0 &
+live_driver_pid=$!
+leaked_pids="$leaked_pids $live_driver_pid"
+disown "$live_driver_pid"
+
+run_clean --dry-run "$clean_build"
+expect_state "a dry run leaves a driver" alive "$driver_pid"
+expect_state "a dry run leaves a REPL login" alive "$repl_pid"
+
+for listed in "$driver_pid" "$stopped_pid" "$repl_pid" "$quoted_repl_pid"; do
+  if ! grep -qE "^orphaned (test process|REPL login): $listed\$" "$scratch/clean-out"; then
+    echo "FAIL: a dry run did not list $listed" >&2
+    cat "$scratch/clean-out" >&2
+    exit 1
+  fi
+done
+
+for unlisted in "$other_driver_pid" "$live_driver_pid" "$shell_login_pid" "$elsewhere_login_pid"; do
+  if grep -qE ": $unlisted\$" "$scratch/clean-out"; then
+    echo "FAIL: a dry run listed $unlisted, which is not a test process of this checkout" >&2
+    cat "$scratch/clean-out" >&2
+    exit 1
+  fi
+done
+echo "PASS: the cleanup lists orphaned exec drivers and REPL logins, and nothing else"
+
+# A refused signal on a root-owned login is reported with the command to run. A stand-in signal
+# command refuses, since a real root-owned login cannot be made here.
+refusal="$clean_dir/refuse-signal"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$refusal"
+chmod +x "$refusal"
+clean_signal="$refusal" run_clean "$clean_build"
+unset clean_signal
+expect_state "a refused signal leaves the REPL login" alive "$repl_pid"
+
+if ! grep -qE "sudo kill -CONT.* $repl_pid( |\$)" "$scratch/clean-out" ||
+  ! grep -qE "sudo kill -KILL.* $repl_pid( |\$)" "$scratch/clean-out"; then
+  echo "FAIL: a refused login was not reported with the sudo command" >&2
+  cat "$scratch/clean-out" >&2
+  exit 1
+fi
+echo "PASS: a login the script cannot signal is reported with the command to end it"
+
+run_clean "$clean_build"
+
+for ended in "$driver_pid" "$stopped_pid" "$repl_pid" "$quoted_repl_pid"; do
+  if ! wait_gone "$ended"; then
+    echo "FAIL: the cleanup left $ended running" >&2
+    cat "$scratch/clean-out" >&2
+    exit 1
+  fi
+done
+
+expect_state "a driver under another build folder stays" alive "$other_driver_pid"
+expect_state "a driver with a live host stays" alive "$live_driver_pid"
+expect_state "a plain shell login stays" alive "$shell_login_pid"
+expect_state "a REPL login of another checkout stays" alive "$elsewhere_login_pid"
+echo "PASS: the cleanup ends a stopped or ignoring driver and a REPL login, and spares the rest"
+
+# The guard ends a test process's descendants before it exits. A host that stands for the runner
+# starts a program linked with the guard, and the program starts a child in a group of its own. The
+# host dies with SIGKILL, so the child outlives it unless the guard ends it.
+guard_dir="$scratch/guard"
+mkdir -p "$guard_dir"
+cat >"$guard_dir/main.c" <<'GUARD'
+#include <stdio.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+  pid_t child = fork();
+
+  if (child == 0) {
+    setpgid(0, 0);
+    execl("/bin/sleep", "sleep", "300", (char *)NULL);
+    _exit(127);
+  }
+
+  FILE *file = fopen(argv[1], "w");
+
+  fprintf(file, "%d\n", (int)child);
+  fclose(file);
+  sleep(300);
+
+  return 0;
+}
+GUARD
+
+cc -o "$guard_dir/guarded" "$guard_dir/main.c" \
+  "$root/Packages/UnitermKit/Tests/TestProcessGuard/TestProcessGuard.c"
+
+sh -c '"$0" "$1" & echo $! >"$2"; wait' "$guard_dir/guarded" "$guard_dir/child.pid" "$guard_dir/host.pid" \
+  >/dev/null 2>&1 &
+runner_pid=$!
+leaked_pids="$leaked_pids $runner_pid"
+
+for attempt in $(seq 100); do
+  [[ -s "$guard_dir/child.pid" && -s "$guard_dir/host.pid" ]] && break
+  sleep 0.1
+done
+
+guard_child="$(cat "$guard_dir/child.pid")"
+guard_host="$(cat "$guard_dir/host.pid")"
+leaked_pids="$leaked_pids $guard_child $guard_host"
+
+kill -KILL "$runner_pid"
+wait "$runner_pid" 2>/dev/null || true
+
+if ! wait_gone "$guard_host"; then
+  echo "FAIL: a test process outlived its runner" >&2
+  exit 1
+fi
+
+if ! wait_gone "$guard_child"; then
+  echo "FAIL: a test process's child outlived the guard's exit" >&2
+  exit 1
+fi
+echo "PASS: the test process guard ends the process's descendants before it exits"
