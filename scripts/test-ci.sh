@@ -375,9 +375,14 @@ FAKE
 
 chmod +x "$watch_dir/passing" "$watch_dir/failing" "$watch_dir/stuck" "$watch_dir/slow-run"
 
+# The folder a watched run keeps a hung test's evidence in. Empty keeps none, whatever the caller's
+# environment names.
+watch_keep=""
+
 run_watch() {
   local limit="$1" command="$2"
   RUN_SWIFT_TESTS_POLL=1 RUN_SWIFT_TESTS_GRACE=5 \
+    RUN_SWIFT_TESTS_KEEP="$watch_keep" RUN_SWIFT_TESTS_KEEP_COUNT=2 \
     bash "$root/scripts/run-swift-tests.sh" "$limit" "$watch_dir/$command" \
     >"$scratch/watch-out" 2>"$scratch/watch-err"
 }
@@ -418,7 +423,7 @@ quiet_failures=0
 for batch in 1 2 3 4 5 6 7 8; do
   for slot in 1 2 3 4 5 6 7 8; do
     (
-      RUN_SWIFT_TESTS_POLL=1 RUN_SWIFT_TESTS_GRACE=5 \
+      RUN_SWIFT_TESTS_POLL=1 RUN_SWIFT_TESTS_GRACE=5 RUN_SWIFT_TESTS_KEEP="" \
         /bin/bash "$root/scripts/run-swift-tests.sh" 30 "$watch_dir/passing" \
         >/dev/null 2>"$scratch/quiet-err-$slot" || true
     ) &
@@ -498,6 +503,93 @@ if ((elapsed > 40)); then
   exit 1
 fi
 echo "PASS: a stuck test is named, sampled, and aborted"
+
+# The aborted test process dies of SIGABRT, and the fixture's shell reports that as 128 plus 6. The
+# capture must leave that status alone, kept or not.
+expect_watch_status "a stuck test fails with the abort's status" 134 "$status"
+expect_watch_text "an unkept capture says so" watch-err "so it is only printed above"
+expect_watch_text "an unkept capture is still printed" watch-err "== sample of test process"
+if [[ -e "$scratch/kept-hangs" ]]; then
+  echo "FAIL: a run with no keep folder wrote one" >&2
+  exit 1
+fi
+echo "PASS: with no keep folder, a stuck test's evidence is printed and nothing is written"
+
+# Two older captures wait in the keep folder, and the fixture keeps two. So the run must leave its
+# own capture and the newer of the old ones.
+watch_keep="$scratch/kept-hangs"
+mkdir -p "$watch_keep"
+echo "oldest" >"$watch_keep/hang-20000101-000000-1.txt"
+echo "older" >"$watch_keep/hang-20000101-000001-2.txt"
+
+status=0
+run_watch 2 stuck || status=$?
+watch_keep=""
+expect_watch_status "a stuck test with a keep folder fails with the abort's status" 134 "$status"
+
+new_captures=()
+for capture in "$scratch/kept-hangs"/hang-*.txt; do
+  case "$capture" in
+    */hang-20000101-*) ;;
+    *) new_captures+=("$capture") ;;
+  esac
+done
+
+if [[ ${#new_captures[@]} -ne 1 ]]; then
+  echo "FAIL: a stuck test kept ${#new_captures[@]} captures, not 1" >&2
+  ls "$scratch/kept-hangs" >&2
+  cat "$scratch/watch-err" >&2
+  exit 1
+fi
+
+cp "${new_captures[0]}" "$scratch/kept-capture"
+expect_watch_text "a kept capture names the test" kept-capture "test: -[Suite testStuck]"
+expect_watch_text "a kept capture holds a sample" kept-capture "== sample of test process"
+expect_watch_text "a kept capture's path is printed" watch-err "its evidence is kept in ${new_captures[0]}"
+if ! grep -qE '^[0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]+ .* -\[Suite testStuck\]$' "$scratch/kept-capture"; then
+  echo "FAIL: a kept capture holds no thread-log line for the stuck test" >&2
+  cat "$scratch/kept-capture" >&2
+  exit 1
+fi
+echo "PASS: a stuck test keeps one capture with its name, a sample, and its thread log"
+
+if [[ -e "$scratch/kept-hangs/hang-20000101-000000-1.txt" || ! -e "$scratch/kept-hangs/hang-20000101-000001-2.txt" ]] ||
+  [[ "$(ls "$scratch/kept-hangs" | wc -l | tr -d ' ')" != 2 ]]; then
+  echo "FAIL: the keep folder does not hold the two newest captures" >&2
+  ls "$scratch/kept-hangs" >&2
+  exit 1
+fi
+echo "PASS: the keep folder holds only the newest captures"
+
+# A hung test's own children outlive its abort, since the abort signals the test process alone. A
+# copy of bash named xctest stands in for a test process that started a helper.
+mkdir -p "$watch_dir/family"
+cp /bin/bash "$watch_dir/family/xctest"
+codesign --force --sign - "$watch_dir/family/xctest" 2>/dev/null
+
+cat >"$watch_dir/stuck-family" <<FAKE
+#!/usr/bin/env bash
+echo "Test Case '-[Suite testFamily]' started."
+"$watch_dir/family/xctest" -c 'sleep 300 & echo \$! >"\$0"; wait' "$watch_dir/child-pid"
+FAKE
+chmod +x "$watch_dir/stuck-family"
+
+status=0
+run_watch 2 stuck-family || status=$?
+child="$(cat "$watch_dir/child-pid" 2>/dev/null || true)"
+if [[ -z "$child" ]]; then
+  echo "FAIL: the stuck test's child never started" >&2
+  cat "$scratch/watch-out" "$scratch/watch-err" >&2
+  exit 1
+fi
+if kill -0 "$child" 2>/dev/null; then
+  kill -KILL "$child" 2>/dev/null || true
+  echo "FAIL: a stuck test's child outlived the abort" >&2
+  cat "$scratch/watch-err" >&2
+  exit 1
+fi
+expect_watch_status "a stuck test with a child fails with the abort's status" 134 "$status"
+echo "PASS: a stuck test's children end with it"
 
 status=0
 run_watch 2 slow-run || status=$?

@@ -42,6 +42,8 @@ DRY_RUN ?=
 # Seconds one package test may run before it is sampled and aborted. It sits above the longest wait
 # a failing test makes, so a failing test still reports its own assertion.
 TEST_TIME_LIMIT ?= 120
+# Where a package test that runs past TEST_TIME_LIMIT leaves its evidence. The newest ten files stay.
+TEST_HANG_DIR ?= .build/test-hangs
 # Space-separated UI test classes or Class/testMethod names, for test-app-select.
 UI_TESTS ?=
 # Expected test count for test-app-select. When set, the target fails if the bundle's started-test
@@ -64,6 +66,8 @@ PACKAGE_DIR := Packages/UnitermKit
 SWIFT_DIRS := App Helpers UITests $(PACKAGE_DIR)/Sources $(PACKAGE_DIR)/Tests $(PACKAGE_DIR)/Package.swift
 swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),--cache-path "$(abspath $(SWIFTPM_PREPARED_CACHE))" --only-use-versions-from-resolved-file)
 xcode_swiftpm_ci_flags = $(if $(SWIFTPM_PREPARED_CACHE),-packageCachePath "$(abspath $(SWIFTPM_PREPARED_CACHE))" -scmProvider system -onlyUsePackageVersionsFromResolvedFile)
+# The fixtures of test-ci hang on purpose, so only the targets that run real tests name the folder.
+keep_test_hangs = RUN_SWIFT_TESTS_KEEP="$(abspath $(TEST_HANG_DIR))"
 xcodebuild_into = xcodebuild -project uniterm.xcodeproj -scheme uniterm \
 	-configuration $(CONFIGURATION) \
 	-derivedDataPath $(1) \
@@ -119,10 +123,10 @@ test: test-ci test-package test-helper-sandbox test-app ## Run CI gating, packag
 # The log store tests run in a test process of their own. A full run's web views log enough that
 # the unified log quarantines the main test process, and a quarantined process reads nothing back.
 .PHONY: test-package
-test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own
-	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+test-package: ghostty ## Run the package tests with swift test, each test under TEST_TIME_LIMIT seconds, then the log store tests in a process of their own. A test past the limit keeps its evidence in .build/test-hangs
+	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --skip LogStoreTests --skip BrowserInspectorSmokeTests
-	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter LogStoreTests
 
 # An empty list fails instead of falling back to the whole suite, so a partial run never passes for
@@ -130,7 +134,7 @@ test-package: ghostty ## Run the package tests with swift test, each test under 
 .PHONY: test-package-select
 test-package-select: ghostty ## Run only the named package tests, e.g. make test-package-select PACKAGE_TESTS='LayoutStoreTests'
 	$(if $(strip $(PACKAGE_TESTS)),,$(error PACKAGE_TESTS is empty. Name the tests to run, or use make test-package for all of them))
-	cd $(PACKAGE_DIR) && ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+	cd $(PACKAGE_DIR) && $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(foreach t,$(PACKAGE_TESTS),--filter $(t))
 
 # The smoke tests drive real web views against the private WebKit module, and the run records which
@@ -139,7 +143,7 @@ test-package-select: ghostty ## Run only the named package tests, e.g. make test
 # sandbox cannot start WebKit.
 .PHONY: test-webkit-smoke
 test-webkit-smoke: ghostty ## Run the WebKit smoke tests against real web views and rewrite this build's entry in the compatibility record (commit the result)
-	cd $(PACKAGE_DIR) && UNITERM_WEBKIT_RECORD="$(WEBKIT_RECORD)" ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+	cd $(PACKAGE_DIR) && UNITERM_WEBKIT_RECORD="$(WEBKIT_RECORD)" $(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter BrowserInspectorSmokeTests
 
 # A helper's sandbox cannot be proved from a package build. This runs the probe and the samples
@@ -154,7 +158,7 @@ test-helper-sandbox: build ## Run each helper's sandbox probe and samples, and t
 		UNITERM_IMAGE_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/ImageDecoder" \
 		UNITERM_DOCUMENT_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/DocumentDecoder" \
 		UNITERM_COMMAND_HELPER="$(abspath $(DERIVED_DATA))/Build/Products/$(CONFIGURATION)/uniterm.app/Contents/Helpers/uniterm" \
-		../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
+		$(keep_test_hangs) ../../scripts/run-swift-tests.sh $(TEST_TIME_LIMIT) \
 		swift test --scratch-path ../../$(SWIFTPM_SCRATCH) $(swiftpm_ci_flags) --filter HelperSandboxTests
 
 .PHONY: fuzz
