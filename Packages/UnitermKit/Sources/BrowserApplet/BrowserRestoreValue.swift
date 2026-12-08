@@ -5,11 +5,16 @@ import Foundation
 /// What a browser pane's restore step hands its build. The step ran off the main thread, so the
 /// build decodes nothing.
 ///
-/// `recordTrees` holds each tab record's tree from the payload, in tab order. A build that stores
-/// each record's encoded form adopts a tree as it is, with no encode. Nothing adopts them yet.
+/// `recordTrees` holds one tree per tab, in tab order, each equal to a fresh encode of the tab's
+/// record. The build hands each to its tab, so a restore encodes nothing on the main thread. A
+/// stored tree is adopted as it is when it equals the canonical tree for its record. Any other
+/// is encoded here, off the main thread, and counted in `reencoded`.
 struct BrowserRestoreValue: Sendable {
   let description: BrowserDescription
   let recordTrees: [JSONValue]
+
+  /// How many trees this step encoded because the stored one was missing or not canonical.
+  let reencoded: Int
   let tabStates: [Data?]
   let closedTabs: [BrowserDescription.ClosedTab]
 
@@ -51,12 +56,54 @@ struct BrowserRestoreValue: Sendable {
       ? undo?.tabStates ?? [] : [Data?](repeating: nil, count: decoded.tabs.count)
     closedTabs = undo?.closedTabs ?? []
 
+    var stored: [JSONValue] = []
+
     if case .object(let fields) = description.payload, case .array(let trees)? = fields["tabs"],
       trees.count == decoded.tabs.count
     {
-      recordTrees = trees
-    } else {
-      recordTrees = []
+      stored = trees
     }
+
+    var trees: [JSONValue] = []
+    var reencoded = 0
+
+    for (index, tab) in decoded.tabs.enumerated() {
+      if index < stored.count, stored[index] == tab.canonicalTree {
+        trees.append(stored[index])
+      } else {
+        trees.append(tab.encodedTree)
+        reencoded += 1
+      }
+    }
+
+    recordTrees = trees
+    self.reencoded = reencoded
+  }
+}
+
+extension BrowserDescription.Tab {
+  /// The record as a tree, by a real encode. Two optional strings cannot fail to encode. A failure
+  /// is a programming error, and the fallback holds no fields so the layout still saves.
+  var encodedTree: JSONValue {
+    if let tree = try? JSONValue(encoding: self) { return tree }
+
+    assertionFailure("a browser tab record failed to encode")
+
+    return .object([:])
+  }
+
+  /// The tree a fresh encode of this record gives: an object with `url` and `title` as strings,
+  /// each present only when set. A stored tree that decodes to this record may still hold an
+  /// explicit null or a key this build does not know, and a fresh encode holds neither. The
+  /// restore adopts a stored tree only when it equals this one. A field added to the record that
+  /// this omits makes every stored tree unequal, so each is encoded, and the result stays right.
+  var canonicalTree: JSONValue {
+    var fields: [String: JSONValue] = [:]
+
+    if let url { fields["url"] = .string(url) }
+
+    if let title { fields["title"] = .string(title) }
+
+    return .object(fields)
   }
 }

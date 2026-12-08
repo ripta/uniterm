@@ -306,8 +306,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// A caller marks itself dirty and reads later, since this runs in the middle of the change.
   var onInspectableChange: (() -> Void)?
 
-  /// The description of each pane as of the last snapshot of the window.
-  private var savedDescriptions: [NodeID: AppletDescription] = [:]
+  /// What the last snapshot of the window recorded for one pane. An applet with a saved-state
+  /// revision records the applet and the revision, and no description. Any other applet records
+  /// its saved description. The applet is held weakly and compared by identity, so a replacement
+  /// that reports the same revision still counts as a change.
+  struct SavedMark {
+    weak var applet: (any Applet)?
+    let revision: UInt64?
+    let description: AppletDescription?
+  }
+
+  /// The mark of each pane as of the last snapshot of the window.
+  private var savedMarks: [NodeID: SavedMark] = [:]
 
   /// Runs when something a saved layout holds changes: the pane tree, the focus, the window's frame,
   /// or an applet's description.
@@ -1835,11 +1845,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   func savedWindow() -> SavedWindow? {
     guard let window else { return nil }
 
-    var described: [NodeID: AppletDescription] = [:]
+    var marks: [NodeID: SavedMark] = [:]
 
-    guard let tree = savedNode(paneArea.tree.root, described: &described) else { return nil }
+    guard let tree = savedNode(paneArea.tree.root, marks: &marks) else { return nil }
 
-    savedDescriptions = described
+    savedMarks = marks
 
     return SavedWindow(
       frame: window.frame, screen: window.screen?.frame, tree: tree,
@@ -1853,17 +1863,23 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   /// A pane saves the control it has as intent, or the intent it was restored with while the user
   /// has not changed it. A group saves its structure with no owner.
-  private func savedNode(_ node: Node, described: inout [NodeID: AppletDescription]) -> SavedNode? {
+  private func savedNode(_ node: Node, marks: inout [NodeID: SavedMark]) -> SavedNode? {
     switch node {
     case .pane(let pane):
       guard let applet = paneArea.applet(for: pane.id) else { return nil }
 
-      let description = applet.describe().withoutUndoState
-      described[pane.id] = description
+      // The revision is read before the description. A change that lands between the two reads
+      // then leaves the mark behind the description, so the next report saves again.
+      let revision = applet.savedStateRevision
+      let description = applet.savedDescription()
+
+      marks[pane.id] = SavedMark(
+        applet: applet, revision: revision, description: revision == nil ? description : nil)
+
       return .pane(id: pane.id, applet: description, control: savedControl(of: pane.id))
 
     case .group(let group):
-      guard let inner = savedNode(group.content, described: &described) else { return nil }
+      guard let inner = savedNode(group.content, marks: &marks) else { return nil }
 
       let members = group.members.filter { inner.paneIDs.contains($0) }
 
@@ -1877,7 +1893,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       var children: [SavedChild] = []
 
       for child in split.children {
-        if let saved = savedNode(child.node, described: &described) {
+        if let saved = savedNode(child.node, marks: &marks) {
           children.append(SavedChild(node: saved, weight: child.weight))
         }
       }
@@ -1890,13 +1906,25 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
   }
 
-  /// A title or segment change that leaves the saved description the same, such as a spinner in a
-  /// title, is not a layout change. Only a description that differs from the last saved one is.
-  /// The undo-only part never counts, since a layout file does not hold it.
+  /// A title or segment change that leaves the saved state the same, such as a spinner in a title,
+  /// is not a layout change.
+  ///
+  /// An applet with a saved-state revision is checked by that revision against the one recorded at
+  /// the last save, and the check builds no description. Any other applet is checked by comparing
+  /// its saved description with the recorded one. The undo-only part never counts, since a layout
+  /// file does not hold it. A pane with no mark counts as changed, and costs no applet call.
   private func notifyLayoutIfDescriptionChanged(_ applet: any Applet) {
-    guard let pane = paneArea.paneID(for: applet),
-      let saved = savedDescriptions[pane], saved == applet.describe().withoutUndoState
-    else {
+    guard let pane = paneArea.paneID(for: applet), let mark = savedMarks[pane] else {
+      onLayoutChange?()
+      return
+    }
+
+    if let revision = applet.savedStateRevision {
+      if mark.applet !== applet || mark.revision != revision { onLayoutChange?() }
+      return
+    }
+
+    guard let saved = mark.description, saved == applet.savedDescription() else {
       onLayoutChange?()
       return
     }

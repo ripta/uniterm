@@ -12,6 +12,10 @@ protocol BrowserTabDelegate: AnyObject {
   /// The page, its title, its loading state, or the history changed.
   func tabDidChange(_ tab: BrowserTab)
 
+  /// The tab's saved record changed, and its encoded record is rebuilt. The tab calls it from the
+  /// record's setter, before it reports any change of state for the same event.
+  func tabRecordDidChange(_ tab: BrowserTab)
+
   /// A controller's raw session on the tab began, produced a record, or ended.
   func tab(_ tab: BrowserTab, raw notice: RawNotice)
 
@@ -224,7 +228,27 @@ final class BrowserTab: NSObject {
   var loadOrigin = LoadOrigin.user
 
   /// The last committed address and title, as the description stores them.
-  private(set) var record: BrowserDescription.Tab
+  ///
+  /// Every change goes through this setter, and it acts only on a real change. It rebuilds the
+  /// tab's encoded record and tells the delegate, which moves the applet's saved-state revision.
+  /// An assignment of an equal value does neither.
+  private(set) var record: BrowserDescription.Tab {
+    didSet {
+      guard record != oldValue else { return }
+
+      encodedRecord = record.encodedTree
+      recordEncodes += 1
+      delegate?.tabRecordDidChange(self)
+    }
+  }
+
+  /// The record's tree, as the layout file holds it. The applet builds its saved description from
+  /// these, so a save encodes nothing. It always equals `JSONValue(encoding: record)`.
+  private(set) var encodedRecord: JSONValue
+
+  /// How many times this tab encoded its record after it was built. A test reads it to show a
+  /// change encodes one tab, and a save encodes none.
+  private(set) var recordEncodes = 0
 
   /// The address the user is looking at, from the web view. Nil before the first commit.
   private(set) var currentURL: URL?
@@ -313,13 +337,19 @@ final class BrowserTab: NSObject {
   /// Whether a question about replacing a hung web view is waiting for the user.
   var isAskingToReplace: Bool { hangRecovery.isAskingToReplace }
 
+  /// `encoded` is the record's tree when the caller already holds it, such as one the restore step
+  /// built off the main thread. It must equal `JSONValue(encoding: record)`. Without it the tab
+  /// encodes the record once.
   init(
-    id: AppletTabID, record: BrowserDescription.Tab, dataStore: WKWebsiteDataStore,
+    id: AppletTabID, record: BrowserDescription.Tab, encoded: JSONValue? = nil,
+    dataStore: WKWebsiteDataStore,
     hsts: HSTSStore, clock: @escaping @Sendable () -> Date = Date.init, restoredState: Data? = nil,
     hang: HangPolicy = .live
   ) {
     self.id = id
     self.record = record
+    self.encodedRecord = encoded ?? record.encodedTree
+    self.recordEncodes = encoded == nil ? 1 : 0
     self.dataStore = dataStore
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)
@@ -346,6 +376,8 @@ final class BrowserTab: NSObject {
   ) {
     self.id = id
     self.record = BrowserDescription.Tab()
+    self.encodedRecord = BrowserDescription.Tab().encodedTree
+    self.recordEncodes = 1
     self.dataStore = dataStore
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)
@@ -874,11 +906,10 @@ final class BrowserTab: NSObject {
     return readInteraction()
   }
 
-  /// Counts the changes that make the kept record stale. The applet keys its own kept description
-  /// on it, so a change here reaches the applet without a second signal.
-  private(set) var historyVersion = 0
-
-  /// The last record read, or nil when nothing is kept. The inner nil is a tab with no page.
+  /// The last record read, or nil when nothing is kept. The inner nil is a tab with no page. The
+  /// Pane Inspector is its user: it describes the applet on every pane change and on a poll, and
+  /// each description reads every tab's history. The save and the window's change check no longer
+  /// describe the applet.
   private var keptInteraction: Data??
 
   private func readInteraction() -> Data? {
@@ -897,7 +928,6 @@ final class BrowserTab: NSObject {
   /// title or a loading toggle is not one.
   private func historyChanged() {
     keptInteraction = nil
-    historyVersion &+= 1
   }
 
   // MARK: Loading
@@ -1290,8 +1320,8 @@ final class BrowserTab: NSObject {
 
     guard let stored = BrowserDescription.storableURL(webView.url) else { return }
 
-    record.url = stored
-    record.title = BrowserDescription.boundedTitle(webView.title)
+    record = BrowserDescription.Tab(
+      url: stored, title: BrowserDescription.boundedTitle(webView.title))
   }
 
   /// Every failed load is an event, including one the user's own action cancelled, since a script

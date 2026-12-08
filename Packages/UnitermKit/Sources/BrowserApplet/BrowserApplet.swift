@@ -38,9 +38,13 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   let content = BrowserView()
 
   /// Every tab, in the order the bar shows them. It is never empty.
-  private(set) var tabs: [BrowserTab]
+  private(set) var tabs: [BrowserTab] {
+    didSet { savedStateChanged() }
+  }
 
-  private(set) var selectedIndex: Int
+  private(set) var selectedIndex: Int {
+    didSet { savedStateChanged() }
+  }
 
   /// The tabs the user closed, newest first. They hold inert data only. A closed tab's web view is
   /// gone, and its history is WebKit's opaque record.
@@ -169,19 +173,6 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Where the applet emits events. The browser emits none, and closes the outlet with the pane.
   public let events = AppletEventOutlet()
 
-  /// What the undo-only part was last built from.
-  private struct UndoKey: Equatable {
-    struct Tab: Equatable {
-      var id: AppletTabID
-      var version: Int
-    }
-
-    var tabs: [Tab]
-    var closed: [UInt64]
-  }
-
-  private var keptUndo: (key: UndoKey, value: AppletUndoState?)?
-
   /// What the host last heard about, so an unchanged refresh stays quiet.
   private struct Shown: Equatable {
     var title: String
@@ -237,9 +228,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   ) {
     self.init(
       dataStore: dataStore, services: services,
-      tabs: zip(value.description.tabs, value.tabStates).map { record, state in
+      tabs: zip(zip(value.description.tabs, value.recordTrees), value.tabStates).map {
+        pair, state in
         BrowserTab(
-          id: .make(), record: record, dataStore: dataStore, hsts: services.hsts,
+          id: .make(), record: pair.0, encoded: pair.1, dataStore: dataStore, hsts: services.hsts,
           clock: services.clock, restoredState: state, hang: services.hang)
       },
       selected: value.description.selected, closed: value.closedTabs)
@@ -432,46 +424,60 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.apply(palette)
   }
 
+  /// The saved description with the undo-only part. A pane close and the Pane Inspector call it.
+  /// The window's save and change check call `savedDescription()` instead.
   public func describe() -> AppletDescription {
-    let description = BrowserDescription(tabs: tabs.map(\.record), selected: selectedIndex)
+    let saved = savedDescription()
 
-    let undoState = undoPart()
+    return AppletDescription(
+      type: saved.type, version: saved.version, payload: saved.payload, undoState: undoPart())
+  }
 
-    // The payload always encodes. The fields are plain values, so a failure is a programming error.
-    // A release build falls back to an empty payload, which restores as a blank browser.
-    if let payload = try? JSONValue(encoding: description) {
-      return AppletDescription(
-        type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
-        payload: payload, undoState: undoState)
-    }
-
-    assertionFailure("the browser description failed to encode")
+  /// The layout file's description, built from each tab's kept encoded record. One pass over the
+  /// tabs copies a tree per tab, and nothing is encoded. A page chooses how often its title
+  /// changes, and a title change costs the one tab's encode in its record setter.
+  public func savedDescription() -> AppletDescription {
+    payloadBuilds += 1
 
     return AppletDescription(
       type: BrowserDescription.typeID, version: BrowserDescription.currentVersion,
-      payload: .object([:]))
+      payload: .object([
+        "tabs": .array(tabs.map(\.encodedRecord)),
+        "selected": .number(Double(selectedIndex)),
+      ]))
   }
 
-  /// The undo-only part, built once for as long as no tab's history and no closed tab changes.
-  /// The window asks for a description at every change the applet reports, and a page chooses how
-  /// often its title changes.
-  ///
-  /// It holds each tab's record as WebKit gave it. The part never leaves memory, so a pane close
-  /// converts nothing, and neither does its reopen.
-  private func undoPart() -> AppletUndoState? {
-    let key = UndoKey(
-      tabs: tabs.map { UndoKey.Tab(id: $0.id, version: $0.historyVersion) },
-      closed: closedTabs.map(\.stamp))
+  /// The revision as of the last change `refresh` reported. A report of a changed record, tab list,
+  /// or selection finds it equal to `revision` only when a site missed its move.
+  private var lastShownRevision: UInt64 = 0
 
-    if let kept = keptUndo, kept.key == key { return kept.value }
+  /// Counts the saved changes. See `savedStateRevision`.
+  private(set) var revision: UInt64 = 0
+
+  public var savedStateRevision: UInt64? { revision }
+
+  /// Moves the revision. Every write to the tab list, the selection, or a tab's record moves it.
+  /// An extra move costs one save.
+  private func savedStateChanged() {
+    revision &+= 1
+  }
+
+  /// How many saved descriptions were built. A test reads it to show a change check builds none.
+  private(set) var payloadBuilds = 0
+
+  /// How many undo parts were built. A test reads it to show a save builds none.
+  private(set) var undoPartBuilds = 0
+
+  /// The undo-only part: the closed tabs and each tab's history record as WebKit gave it. The part
+  /// never leaves memory, so a pane close converts nothing, and neither does its reopen. Only a
+  /// close and the inspector build it, so nothing keeps it between calls.
+  private func undoPart() -> AppletUndoState? {
+    undoPartBuilds += 1
 
     let undo = BrowserDescription.UndoState(
       closedTabs: closedTabs, tabStates: tabs.map(\.interactionData))
-    let value = undo.isEmpty ? nil : AppletUndoState(undo)
 
-    keptUndo = (key, value)
-
-    return value
+    return undo.isEmpty ? nil : AppletUndoState(undo)
   }
 
   // MARK: Navigation
@@ -1029,6 +1035,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   }
 
   // MARK: Tab events
+
+  func tabRecordDidChange(_ changed: BrowserTab) {
+    savedStateChanged()
+  }
 
   func tabDidChange(_ changed: BrowserTab) {
     if changed === tab {
@@ -1710,6 +1720,19 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       dialogs: dialogs.pending.count)
 
     guard shown != lastShown else { return }
+
+    // A report of a changed record, tab list, or selection with no revision move since the last
+    // report is a site that missed its move. The window would skip the save, and the layout file
+    // would keep the old tabs. The move is made here so the save still happens.
+    if let last = lastShown,
+      last.records != shown.records || last.tabIDs != shown.tabIDs
+        || last.selected != shown.selected, revision == lastShownRevision
+    {
+      assertionFailure("the browser reported a saved change without moving its revision")
+      savedStateChanged()
+    }
+
+    lastShownRevision = revision
 
     let tabsChanged =
       lastShown.map {

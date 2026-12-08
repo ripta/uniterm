@@ -15,12 +15,11 @@ import XCTest
 /// it. The 50,000-tab applet build is the slow part. Its setup is about 11 s in a debug build, and
 /// the whole test took about 32 s on 2026-12-08.
 ///
-/// Each row isolates one cost. The full `describe()` and the record encode are timed apart, so the
-/// difference is what the description pays beyond the encode. The pass over kept records is timed
-/// through a stand-in until the applet keeps its records. The close is timed cold, which is the
-/// close after M2, and quiet, which is today's close after a save filled the undo cache. The WebKit
-/// read per loaded tab is timed from a small group of real tabs. Nothing arms a real timer or
-/// sleeps.
+/// Each row isolates one cost. The full `describe()`, the saved description alone, and the record
+/// encode are timed apart. The saved description alone is the pass over the kept records that each
+/// save makes. The close is timed cold, and again as a second close, which reads nothing new. The
+/// WebKit read per loaded tab is timed from a small group of real tabs. The restore and one record
+/// change have rows too. Nothing arms a real timer or sleeps.
 @MainActor
 final class BrowserDescribeScaleTests: XCTestCase {
   private static let gate = "UNITERM_BROWSER_DESCRIBE_COST"
@@ -114,6 +113,14 @@ final class BrowserDescribeScaleTests: XCTestCase {
 
     let full = fastest { described = applet.describe() }
 
+    var saved = applet.savedDescription()
+
+    let savedTime = fastest { saved = applet.savedDescription() }
+
+    XCTAssertEqual(saved, described.withoutUndoState)
+
+    let refresh = fastest(3) { applet.refresh() }
+
     var encoded: JSONValue?
 
     let selected = applet.selectedIndex
@@ -132,8 +139,9 @@ final class BrowserDescribeScaleTests: XCTestCase {
     XCTAssertEqual(tabs, count)
 
     report(
-      "describe tabs=\(count) full_ms=\(format(full)) record_encode_ms=\(format(encode)) "
-        + "beyond_encode_ms(derived)=\(format(full - encode))")
+      "describe tabs=\(count) full_ms=\(format(full)) saved_description_ms=\(format(savedTime)) "
+        + "record_encode_ms=\(format(encode)) "
+        + "beyond_encode_ms(derived)=\(format(full - encode)) refresh_ms=\(format(refresh))")
   }
 
   func testDescribeCostByTabCount() throws {
@@ -148,45 +156,84 @@ final class BrowserDescribeScaleTests: XCTestCase {
     try measureDescribe(50_000)
   }
 
-  /// A stand-in for the pass the applet makes once it keeps each tab's encoded record: one array
-  /// built from the kept trees. The applet does not keep them yet, so this times the shape of the
-  /// pass and not the applet's call. It needs no applet.
-  func testThePassOverKeptRecords() throws {
-    try requireGate()
-
-    let count = 50_000
+  /// The restore of a pane, in its two halves. The step runs off the main thread and adopts each
+  /// stored tree that is canonical. The build runs on the main thread and encodes nothing. Both
+  /// counts are asserted, and the first save after the build encodes nothing either.
+  private func measureRestore(_ count: Int) throws {
     let source = try description(count)
 
-    let trees = try BrowserRestoreValue(source).recordTrees
+    var value: BrowserRestoreValue?
+    var applet: BrowserApplet?
 
-    XCTAssertEqual(trees.count, count)
+    let step = time { value = try? BrowserRestoreValue(source) }
+    let restored = try XCTUnwrap(value)
 
-    final class Holder {
-      let kept: JSONValue
+    XCTAssertEqual(restored.reencoded, 0)
+    XCTAssertEqual(restored.recordTrees.count, count)
 
-      init(_ kept: JSONValue) { self.kept = kept }
+    let build = time {
+      applet = BrowserApplet(
+        restored: restored, dataStore: .nonPersistent(), services: .testing())
     }
 
-    let holders = trees.map(Holder.init)
+    let built = try XCTUnwrap(applet)
+    defer { built.close() }
 
-    var built: JSONValue = .null
+    XCTAssertEqual(built.tabs.map(\.recordEncodes).reduce(0, +), 0)
 
-    let pass = fastest {
-      built = .object(["tabs": .array(holders.map(\.kept)), "selected": .number(0)])
-    }
+    let save = fastest { _ = built.savedDescription() }
 
-    XCTAssertEqual(built, source.payload)
+    XCTAssertEqual(built.tabs.map(\.recordEncodes).reduce(0, +), 0)
+    XCTAssertEqual(built.savedDescription().payload, source.payload)
 
     report(
-      "kept-record-pass tabs=\(count) pass_ms=\(format(pass)) stand_in=true "
-        + "per_tab_us(derived)=\(format(pass * 1000 / Double(count)))")
+      "restore tabs=\(count) step_off_main_ms=\(format(step)) build_main_ms=\(format(build)) "
+        + "reencoded=\(restored.reencoded) first_save_ms=\(format(save))")
   }
 
-  /// The quiet close is what a close pays today. A save filled the undo cache first, so the close
-  /// hits it, and the figure is the key build and compare. The cold close is the first
-  /// `describe()` after a build, with the cache empty, which is what a close pays once a save no
-  /// longer prepares it. The fixture is rebuilt for each cold sample, since a second cold call is
-  /// warm. The undo part's build is the cold close minus the record encode, one value per sample.
+  func testRestoreCostByTabCount() throws {
+    try requireGate()
+
+    for count in [1_000, 10_000] { try measureRestore(count) }
+  }
+
+  func testRestoreCostAtFiftyThousandTabs() throws {
+    try requireGate()
+
+    try measureRestore(50_000)
+  }
+
+  /// What one record change pays, and what a refresh pays at 10 and at 10,000 tabs. A change
+  /// encodes one tab's record. `refresh` and the tab bar walk every tab, and another proposal owns
+  /// them, so their time here is the baseline that proposal starts from.
+  func testOneRecordChangeAndRefreshAtTenAndTenThousandTabs() throws {
+    try requireGate()
+
+    for count in [10, 10_000] {
+      let applet = try applet(count, history: false, timer: ManualHangTimer())
+      defer { applet.close() }
+
+      let record = applet.tabs[0].record
+      var tree: JSONValue = .null
+
+      let encode = fastest(20) { tree = record.encodedTree }
+
+      XCTAssertEqual(tree, try JSONValue(encoding: record))
+
+      let refresh = fastest(3) { applet.refresh() }
+
+      report(
+        "record-change tabs=\(count) one_tab_encode_us=\(format(encode * 1000)) "
+          + "refresh_ms=\(format(refresh))")
+    }
+  }
+
+  /// The cold close is the first `describe()` after a build, which is what a close pays now that no
+  /// save prepares it. The second close follows it on the same applet. The undo part is no longer
+  /// kept, so it builds again, and the history reads stay kept. The fixture is rebuilt for each cold
+  /// sample, since a second call is warm. The close no longer encodes any record, so the cold close
+  /// is the undo part's build alone. The record encode stays in the row as the comparison
+  /// with the cost before this change.
   private func measureClose(_ count: Int, samples: Int = 3) throws {
     var cold: [Double] = []
     var quiet = 0.0
@@ -219,13 +266,10 @@ final class BrowserDescribeScaleTests: XCTestCase {
       }
     }
 
-    let builds = cold.map { $0 - encode }
-
     report(
       "close tabs=\(count) restored_history=true samples=\(samples) "
-        + "quiet_cache_hit_ms=\(format(quiet)) record_encode_ms=\(format(encode)) "
-        + "cold_without_webkit_reads_ms=\(list(cold)) "
-        + "undo_part_build_ms(derived,cold_minus_encode)=\(list(builds))")
+        + "second_close_ms=\(format(quiet)) record_encode_ms=\(format(encode)) "
+        + "cold_without_webkit_reads_ms=\(list(cold))")
   }
 
   /// Every restored tab holds a history record, so the undo part has one entry per tab. The
@@ -268,7 +312,7 @@ final class BrowserDescribeScaleTests: XCTestCase {
   /// The first group is read tab by tab before any description, which times the first read alone.
   /// A second read of the same tab is timed too, as a lower bound. The second group's first
   /// description reads each tab once, and its time minus the next description's is a one-sample
-  /// estimate that also holds the undo key build, the undo part's build, and first-use costs.
+  /// estimate that also holds the undo part's build and first-use costs.
   func testAColdCloseReadsEachLoadedTabOnce() async throws {
     try requireGate()
 

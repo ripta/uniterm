@@ -606,6 +606,81 @@ final class LayoutPersistenceTests: XCTestCase {
     controller.appletDidChange(applet)
 
     XCTAssertEqual(changes, 1)
+    XCTAssertNil(applet.savedStateRevision, "the fake keeps no revision, so the window compares")
+  }
+
+  /// Catches a change check that builds a description for an applet with a revision, or one that
+  /// misses a change the revision shows. The window compares the revision with the one recorded at
+  /// the last save. Neither the check nor the save reads the full description.
+  func testARevisionDecidesALayoutChangeWithNoDescription() async throws {
+    let (fixture, _) = try await launch()
+    let controller = fixture.first
+    var changes = 0
+    fixture.windows.onLayoutChange = { changes += 1 }
+
+    let applet = try XCTUnwrap(controller.paneArea.applets.first as? FakeApplet)
+    applet.savedStateRevision = 3
+    applet.describeCalls = 0
+    applet.savedDescriptionCalls = 0
+
+    _ = controller.savedWindow()
+    changes = 0
+
+    controller.appletDidChange(applet)
+
+    XCTAssertEqual(changes, 0, "the revision did not move")
+
+    applet.savedStateRevision = 4
+    controller.appletDidChange(applet)
+
+    XCTAssertEqual(changes, 1)
+
+    _ = controller.savedWindow()
+    changes = 0
+    controller.appletDidChange(applet)
+
+    XCTAssertEqual(changes, 0, "the save recorded the new revision")
+    XCTAssertEqual(applet.describeCalls, 0)
+    XCTAssertEqual(applet.savedDescriptionCalls, 2, "only the two saves asked, and no check did")
+  }
+
+  /// Catches a window that mistakes a replacement for the applet it replaced. The replacement
+  /// reports the same revision number, and the window still counts a change, since the revision
+  /// belongs to the applet. A pane the window never saved has no mark and counts as changed, with
+  /// no call into the applet, as in a second instance that never saved.
+  func testAReplacedAppletOrANeverSavedPaneCountsAsAChange() async throws {
+    let (fixture, _) = try await launch()
+    let controller = fixture.first
+    var changes = 0
+    fixture.windows.onLayoutChange = { changes += 1 }
+
+    let first = try XCTUnwrap(controller.paneArea.applets.first as? FakeApplet)
+    first.savedStateRevision = 3
+    first.savedDescriptionCalls = 0
+
+    controller.appletDidChange(first)
+
+    XCTAssertEqual(changes, 1, "a window that never saved has no mark")
+    XCTAssertEqual(first.savedDescriptionCalls, 0)
+
+    _ = controller.savedWindow()
+
+    let pane = try XCTUnwrap(controller.paneArea.paneID(for: first))
+    let second = FakeApplet()
+    second.savedStateRevision = 3
+
+    XCTAssertNotNil(controller.paneArea.replace(pane, with: second))
+
+    changes = 0
+    controller.appletDidChange(second)
+
+    XCTAssertEqual(changes, 1, "the same revision on another applet is a change")
+
+    _ = controller.savedWindow()
+    changes = 0
+    controller.appletDidChange(second)
+
+    XCTAssertEqual(changes, 0, "the same applet at the same revision is not")
   }
 
   /// Closing every window and quitting saves no windows, and the next launch opens one.

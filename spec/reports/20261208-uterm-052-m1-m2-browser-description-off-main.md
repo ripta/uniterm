@@ -88,3 +88,74 @@ must name its bound, and that a pane close still reads every loaded tab's histor
 - Fixed: four of the five tests ran on every package run and asserted no time. All are gated now.
 - Fixed: the implementer had reworded the user's decision. Those hunks are reverted, as above.
 - Kept: the `(work-queue, best guess)` tag, so an entry is not read as the user's.
+
+## M2: Bound the description's main-thread cost
+
+Commit: "Keep each browser tab's saved record, and save on a revision".
+
+Each tab keeps its encoded record. The browser keeps a saved-state revision, and the window decides a layout change
+from it without building a description. `Applet` gained `savedDescription()` and `savedStateRevision`, both with
+defaults. The map answers `savedDescription()` itself.
+
+### Numbers
+
+Debug build, 2026-12-08. The tests assert counts, never times.
+
+| Row | Tabs | M1 | M2 |
+| --- | --- | --- | --- |
+| Full `describe()` | 1,000 | 20.3 ms | 0.25 ms |
+| Full `describe()` | 10,000 | 206.9 ms | 3.0 ms |
+| Full `describe()` | 50,000 | 965.0 ms | 17.9 ms |
+| `savedDescription()` alone | 50,000 | 3.2 ms, a stand-in | 5.2 ms |
+| One record change | 10 and 10,000 | | 18.6 and 19.5 microseconds |
+| First save after a restore, nothing encoded | 50,000 | | 5.9 ms |
+| Cold close, no WebKit reads | 10,000 | 205 to 214 ms | 2.2 to 2.3 ms |
+| `refresh()` alone, the baseline for UTERM-053 | 10,000 | | 140.7 ms |
+| Restore build on the main thread | 10,000 | | 1,379 ms |
+
+After the snapshot, a save serializes the trees on the layout writer's own queue, off the main thread.
+
+### A lost save caught before landing
+
+The first full package run stopped at a tripwire in `refresh()`. A pop-up opened under an active debugger changed
+the selection after a report had already read the revision, and that write had no move of its own. The window
+would not have saved. The moves now sit in property observers on the tab list and the selection, and in the
+record's setter, so no call site can omit one. The review traced every writer and found no remaining path.
+
+### Checks
+
+- `make fmt-check`, `make lint`, `make check`: pass.
+- Full `make test-package`: pass, 858 s, on the second run. The first run is the tripwire stop above.
+- `make test-app-select UI_TESTS='BrowserUITests TabsUITests LayoutUITests'`: pass, 163 s.
+- The coordinator reran ten classes the change touches after the fix round: 108 tests, 0 failures.
+- No separate reach check ran. The full package suite ran on the change, and the fix round changed comments and
+  docs only.
+
+### Best guesses
+
+- The map check covers a dirty pane and a clean pane. Command layers no longer exist.
+- The Risks text on a commit is corrected. A commit reports its change at once.
+- The burst check is proved by counts and structure. Times are printed, not asserted.
+- The kept history read stays, with the Pane Inspector as its stated user.
+- A stored record tree is adopted only when it equals the canonical tree. Otherwise the restore encodes it off the
+  main thread.
+- The revision moves from property observers, not at call sites.
+- The replaced-applet test calls the pane area's replace, since the window's own is private.
+
+### For the user
+
+- The Pending override on the 2026-11-22 save decision gained a second part. The decision says a close is the
+  only caller of the undo part. The Pane Inspector calls it too while it is open.
+- ADR-08 deviations recorded in the proposal: a pane close, the first `describe()` after the Pane Inspector opens,
+  and any `describe()` after a history change read every loaded tab's history on the main thread. That is 110 to
+  300 ms at 10,000 loaded tabs, extrapolated from 8 tabs. The restore's main-thread build is recorded under
+  UTERM-053, which owns it.
+- UTERM-053's deviation text says tab objects took 7 ms for 10,000 tabs in a restore. M2 measured 1,379 ms for
+  the whole main-thread build. The UTERM-053 milestone checks that figure.
+
+### Review
+
+No must-fix. The ADR check found no conflict and asked for the wider deviation wording above. Fixed in the round:
+a comment that named a milestone, two doc comments, a test doc comment, and the As built note on what the
+completeness test now proves. With observers it fails only when an observer's move or the setter's move is removed.
+In a debug build the tripwire fires first. A release build was not run.
