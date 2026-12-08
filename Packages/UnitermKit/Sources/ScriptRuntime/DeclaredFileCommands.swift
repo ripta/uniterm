@@ -75,7 +75,7 @@ enum DeclaredFileCommands {
         session.close()
 
         return ScriptHelperMain.fail(
-          printable("cannot read the PDF \(arguments.first ?? pdf.name): \(text)"),
+          TerminalText.printable("cannot read the PDF \(arguments.first ?? pdf.name): \(text)"),
           status: ScriptHelperMain.Exit.dataError)
       } catch {
         session.close()
@@ -109,17 +109,6 @@ enum DeclaredFileCommands {
       failure.description,
       status: failure.kind == .interrupted
         ? ScriptHelperMain.Exit.interrupted : ScriptHelperMain.Exit.scriptFailed)
-  }
-
-  /// Replaces every control character, a line break included, with a space. The text reaches the
-  /// user's terminal, and the app's refusal text and the argument are not trusted to hold none.
-  static func printable(_ text: String) -> String {
-    String(
-      String.UnicodeScalarView(
-        text.unicodeScalars.map {
-          $0.properties.generalCategory == .control || $0 == "\u{2028}" || $0 == "\u{2029}"
-            ? " " : $0
-        }))
   }
 
   /// Settles a declared file from the bytes the routing read gave, with no connection. It refuses a

@@ -1,8 +1,13 @@
-# A presenter for a Markdown deck. It shows one slide at a time in a text viewer pane beside the
-# terminal that runs it. With exactly two separate displays it moves that window to the audience
-# display and shows tagged speaker notes on the primary display.
+# A presenter for a Markdown deck, a PDF, or a folder of images. It shows one slide at a time in a
+# text viewer pane beside the terminal that runs it. With exactly two separate displays it moves
+# that window to the audience display and shows tagged speaker notes on the primary display.
 #
-# Usage: uniterm run presenter.janet deck.md (turn on remote control for this terminal first)
+# Usage: uniterm run presenter.janet <deck.md | talk.pdf | folder/>
+# Turn on remote control for this terminal first.
+#
+# The input kind follows its name. A file whose name ends in .pdf shows one slide per page, titled
+# by the page's outline entry when the PDF has one. A folder shows one slide per image, in natural
+# name order, with each name as the alt text. Any other file is a Markdown deck, described below.
 #
 # Before you run it, enable remote control on this terminal with File, Enable Remote Control. The
 # presenter opens the slide pane from this terminal, and uniterm refuses to lay out beside a
@@ -46,16 +51,14 @@
 # terminal moves out of its window with Pop Out Pane, uniterm revokes the run and the presenter
 # ends.
 #
-# The input may also be a PDF or a folder of images. A file whose name ends in .pdf shows one slide
-# per page, titled by the page's outline entry when the PDF has one. A folder shows one slide per
-# image, in natural name order, with each name as the alt text. A folder deck lists png, jpg, jpeg,
-# gif, webp, heic, tif, tiff, and bmp files. It skips names that start with a dot, links that leave
-# the folder, and anything that is not a regular file. The limits are 5000 pages, 5000 images,
-# 50000 folder entries looked at, 240 bytes of an outline title, and 60000 bytes of outline in all.
-# An outline may nest 32 levels and hold 20000 entries. Past a limit the run ends with a message
-# that names it, before any pane opens. A title is cut at its limit. An outline over its budget
-# ends the run, since it travels in one message. A name tree past 20000 pairs leaves the later
-# names unresolved, so their pages list by number.
+# A folder deck lists png, jpg, jpeg, gif, webp, heic, tif, tiff, and bmp files. It skips names that
+# start with a dot, links that leave the folder, and anything that is not a regular file.
+#
+# The limits are 5000 pages, 5000 images, 50000 folder entries looked at, 240 bytes of an outline
+# title, and 60000 bytes of outline in all. An outline may nest 32 levels and hold 20000 entries.
+# Past a limit the run ends with a message that names it, before any pane opens. A title is cut at
+# its limit. A name tree past 20000 pairs leaves the later names unresolved, so their pages list by
+# number.
 #
 # The presenter checks the whole deck before it opens a pane. It refuses a slide or its notes over
 # the text viewer's size limit, a control character other than tab and line breaks, and an empty deck.
@@ -1151,9 +1154,10 @@
   (def titles (pages :titles))
   (def slides @[])
 
-  (when (plain-name? name)
+  (def plain (plain-name? name))
+
+  (when plain
     (def address (percent-encode name))
-    (def alt (escape-markdown (visible name)))
 
     (for at 0 (pages :count)
       (def number (+ at 1))
@@ -1164,7 +1168,7 @@
                           :own-bytes (length text) :extra-bytes 0})))
 
   {:slides slides
-   :problems (if (plain-name? name)
+   :problems (if plain
                (if (empty? slides) ["the PDF has no pages"] [])
                ["the PDF's name holds a control character, so no slide can name it"])
    :warnings [] :comments false})
@@ -1183,13 +1187,13 @@
 
   {:slides slides
    :problems (if (empty? slides)
-               ["the folder holds no image the viewer can show. A deck folder holds png, jpg, gif, webp, heic, tiff, or bmp files."]
+               [(string "the folder holds no image the viewer can show. A deck folder holds png, jpg,"
+                        " jpeg, gif, webp, heic, tif, tiff, or bmp files.")]
                [])
    :warnings [] :comments false})
 
 # The deck for the input file's kind. Each kind is checked in full before any pane opens. The
-# command already ended the run for a PDF over 5000 pages, a folder over 5000 images or 50000
-# entries, and an outline title budget the wire holds.
+# command has already ended the run for any input over a limit in the header.
 (defn- input-deck []
   (case (uniterm/input-kind)
     :text (check-deck (uniterm/input-text))

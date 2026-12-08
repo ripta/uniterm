@@ -497,7 +497,7 @@ let package = Package(
         "ControllerNativeFixture", "ControllerPackage", "ControllerTrust", "ControllerTestSupport",
         "FileRouting", "Preferences", "ProcessInspection", "ProcessTestSupport", "ScriptHost",
         "ScriptWire", "ScriptHelper", "ScriptTestSupport", "SourceAccess", "StatusKit",
-        "DefaultsTestSupport", "LogTestSupport",
+        "DefaultsTestSupport", "LogTestSupport", "DocumentWire",
       ],
       resources: [.copy("Fixtures")]),
     .testTarget(

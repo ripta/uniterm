@@ -1,6 +1,6 @@
 # UTERM-029: Presentation Extras
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-15
 **Updated:** 2026-12-08
 
@@ -232,23 +232,23 @@ every layout.
 ### Version skew
 
 Decision: every contract this proposal changes ships in one app bundle with its peers, or is refused by name.
-(autonomous) Amended 2026-11-27; see Decision Log.
+(autonomous) Amended 2026-12-08; see Decision Log.
 
 - ScriptWire, between the `uniterm` command and the app, gains the descriptor message in place, since ScriptWire is at
   0 under UTERM-063. A swapped or mismatched command is refused by its identity check before any message changes
-  meaning. A message tag this build does not read is refused by name. Amended 2026-12-08; see Decision Log.
+  meaning. A message tag this build does not read is refused by name.
 - The document helper ships in the app bundle and refuses a protocol mismatch at its hello, as it does today.
 - The viewer's schema stays 0.0. A newer presenter on an older viewer is refused by name where its command changed.
   PDF page references change no command and no argument, since a reference is Markdown inside `show-markdown`'s text. A
   presenter that sends one to an older viewer is not refused, and the older viewer shows alt text for it. An older
   presenter on a newer viewer works, and a `![](x.pdf)` it sends now shows the page. That changes what an existing
-  command renders, and is accepted for the reason in "PDF page references". Amended 2026-12-08; see Decision Log.
+  command renders, and is accepted for the reason in "PDF page references".
 - No approval stores the `input-file` kind, so no older build reads one as newer. An older presenter declares the kind
-  alone and fails by name when it calls `input-text` on a PDF or a folder. Amended 2026-12-08; see Decision Log.
+  alone and fails by name when it calls `input-text` on a PDF or a folder.
 - The stored folder kind keeps its version, so a build without this proposal reads a folder remembered by a newer one.
   That older build shows images only, which is narrower.
 - An older app given the new presenter refuses its declaration by name, since ten digits on one command exceed that app's
-  bound of 8 keys on one command. Amended 2026-12-08; see Decision Log.
+  bound of 8 keys on one command.
 
 ## Design Decisions (Open)
 
@@ -270,12 +270,12 @@ None.
 - **A remembered folder comes to cover PDF pages** — likelihood: high, impact: low. A folder remembered for a
   Markdown deck, before or after this proposal, lets the presenter show PDF pages from it with no new sheet. Accepted:
   pages reach only the pane, parse only in the sandboxed helper, and return nothing to the script. A program that can
-  run the presenter could read those files itself. Amending UTERM-032's sheet line before its M2 ships keeps the stored
-  meaning honest for every approval.
-- **The amended prerequisites shift before they are built** — likelihood: medium, impact: medium. UTERM-030 M2 and
-  UTERM-032 are unbuilt, and this proposal amends both. Mitigation: each amendment is listed in Impacts and lands in
-  that proposal's text in the same review. Wrapper decks take UTERM-026's accepted `notes:` syntax, so a later change
-  there is an amendment that names this proposal.
+  run the presenter could read those files itself. UTERM-032's sheet line names images and PDF pages for every input
+  kind, so the stored meaning stays honest for every approval. Amended 2026-12-08; see Decision Log.
+- **The amended prerequisites shift** — likelihood: medium, impact: medium. This proposal amends UTERM-030 M2 and
+  UTERM-032, which were unbuilt when it was written and are built now. Mitigation: each amendment is listed in Impacts
+  and landed in that proposal's text in the same review. Wrapper decks take UTERM-026's accepted `notes:` syntax, so a
+  later change there is an amendment that names this proposal. Amended 2026-12-08; see Decision Log.
 - **The new host functions are a published script API** — likelihood: low, impact: medium. Example scripts and users'
   copies will call `input-kind`, `input-name`, `input-pages`, and `input-images`. Mitigation: they exist only under
   the `input-file` kind. That kind is never stored, so a change in meaning moves no edition, and an older script fails by
@@ -375,8 +375,8 @@ Amended 2026-12-08; see Decision Log.
 - A page ships as an uncompressed 32-bit BMP that the app builds from the helper's pixels, with no codec in the app. The
   scheme serves it as `image/bmp` with `nosniff`. WebKit decodes it, which a package test proves by waiting for the
   image's natural width. PNG through ImageIO stays the fallback if a later macOS refuses BMP.
-- The helper's protocol version is 2, since a new request type is not a message an older helper reads. It is internal,
-  and `scripts/check-external-versions.sh` does not read it.
+- M2 moved the helper's protocol version to 2, since a new request type is not a message an older helper reads. M3 moved
+  it again, to 3. It is internal, and `scripts/check-external-versions.sh` does not read it.
 - The pane owns one page drawer, shared by the page on show and the slide rendering beside it, so the cap of 2 helpers
   holds across both. A turn lasts through the encode, so no more than 2 raw pages and 2 bitmaps are alive at once. At the
   16 million pixel cap that is at most 256 MB in the app for one pane, before a served body is handed to WebKit. A draw cancelled by a step, a reload, a new slide, a web content process that ends, or closing the
@@ -596,7 +596,7 @@ Amended 2026-12-08; see Decision Log.
     command is refused by its identity check, and a message tag this build does not read is refused by name, proved at
     the codec. If this guess is wrong, the check needs a command that passes the identity check and sends a tag the app
     does not read, which only a test-only identity bypass gives.
-  - The edition. Four texts said the `input-file` edition moves. "Input kinds and host functions" said "the kind's
+  - The edition. Five texts said the `input-file` edition moves. "Input kinds and host functions" said "the kind's
     edition moves with the new inputs, so an approval made at the earlier edition no longer covers it and the user is
     asked again". "Version skew" said "An older build reads an approval at the `input-file` edition it does not know as
     newer, and keeps it unread". The Impacts line for UTERM-032 said "under a new edition of the declarable `input-file`
@@ -623,6 +623,10 @@ Amended 2026-12-08; see Decision Log.
   - Return shapes. `input-kind` is a keyword, `input-pages` is `{:count n :titles {page title}}`, and `input-images` is a
     tuple of names. If any is wrong, the presenter and its tests change with it.
   - UTERM-032 carries "Superseded in part by UTERM-029" at its refusal check and its As built line, with its own entry.
+  - Stale text from the row review. The M2 As built said the helper's protocol version is 2, and M3 moved it to 3. The
+    line now says both. "Version skew" is one amended decision, so it carries one marker on its decision line, dated
+    today, and its bullets carry none. Two risks said "Amending UTERM-032's sheet line before its M2 ships" and
+    "UTERM-030 M2 and UTERM-032 are unbuilt". Both are built, so the risks now say so and carry a marker.
 
 ## References
 

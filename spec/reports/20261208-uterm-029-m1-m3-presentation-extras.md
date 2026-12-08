@@ -339,3 +339,22 @@ The reviewer found no blocking bug. The ADR check found no conflict.
 ### Left to the user
 
 - An optional look at a real PDF deck and a folder deck on a projector.
+
+## Row review
+
+A fresh reviewer read the three commits as one range. It found no defect at the seams between the milestones.
+Percent-encoded names, an upper-case `.PDF`, the folder grant after a Revoke, the cap of two draws under fast
+stepping, and an index of 5,000 entries all held.
+
+Commit: "Share one terminal-text filter, and finish the presentation extras".
+
+- Fixed: the filter that strips control characters was written twice, in the app and in the command. It is now one
+  function in ScriptWire with its own test.
+- Fixed: the page, title, and outline limits are declared on both wires. A test now asserts each pair is equal.
+- Fixed: a dead binding in the presenter, a header that described a Markdown-only script, and a "no image"
+  message that left out two extensions.
+- Fixed: stale lines in the proposal. M2 said the helper version is 2, two Risks spoke of unbuilt work, and "Version
+  skew" carried five markers. It now carries one.
+- The reviewer could not run `proposals.py freeze`. The fix round ran it. UTERM-029 is not flagged.
+
+UTERM-029 is `implemented`. Its queue row moved to `history.md`. The checks whose proof is a UI run stay owed, above.

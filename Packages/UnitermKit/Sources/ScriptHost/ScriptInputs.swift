@@ -60,7 +60,7 @@ extension ScriptHost {
 
     switch outcome {
     case .failure(let failure):
-      refuseController(connection, Self.printable(failure.text))
+      refuseController(connection, TerminalText.printable(failure.text))
 
     case .success(let found):
       do {
@@ -74,18 +74,6 @@ extension ScriptHost {
           connection, "uniterm refused the PDF: the reader sent an index that did not hold up.")
       }
     }
-  }
-
-  /// The indexer's text reaches the user's terminal. The page indexer sends one fixed text for each
-  /// way the helper can fail. This second guard keeps a control character from any indexer out of
-  /// the terminal, a line break included.
-  static func printable(_ text: String) -> String {
-    String(
-      String.UnicodeScalarView(
-        text.unicodeScalars.map {
-          $0.properties.generalCategory == .control || $0 == "\u{2028}" || $0 == "\u{2029}"
-            ? " " : $0
-        }))
   }
 
   /// Ends what a run's input file left behind: the index read under way, and the state of the
