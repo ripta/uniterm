@@ -31,19 +31,41 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   public private(set) var title = BrowserApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+
+  /// The tabs the host sees: a read-through view of `store`.
+  public let publishedTabs: AppletTabList
+
+  /// The published entry of every tab, in the order of `tabs`. `splice` is its only writer.
+  let store: AppletTabStore
+
+  /// Each tab by its ID. `splice` is its only writer.
+  private(set) var tabByID: [AppletTabID: BrowserTab] = [:]
+
+  /// How many tabs in the pane a script opened. `splice` keeps it.
+  private(set) var scriptOpenedCount = 0
+
+  /// How many tab titles the pane has recomputed for the tab list since it was made.
+  private(set) var titleCleanings = 0
+
+  /// How many group members `endOfScriptGroup` has read since the pane was made.
+  private(set) var scriptGroupReads = 0
 
   private static let untitled = "Browser"
 
   let content = BrowserView()
 
-  /// Every tab, in the order the bar shows them. It is never empty.
+  /// Every tab, in the order the bar shows them. It is never empty. Only `splice` writes it. The
+  /// observer names no old value, so a write never copies the array.
   private(set) var tabs: [BrowserTab] {
     didSet { savedStateChanged() }
   }
 
   private(set) var selectedIndex: Int {
-    didSet { savedStateChanged() }
+    didSet {
+      savedStateChanged()
+
+      if tabs.indices.contains(selectedIndex) { store.selected = tabs[selectedIndex].id }
+    }
   }
 
   /// The tabs the user closed, newest first. They hold inert data only. A closed tab's web view is
@@ -89,31 +111,28 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   /// The typed text the first tab takes at `start`, and nothing after.
   private var pendingSeed: String?
-  private var lastShown: Shown?
+
+  /// What the host last heard about, so an unchanged refresh stays quiet.
+  private var lastReported = Reported()
+
+  /// Counts each change to the unsent-input marks. The window shows them, so a change reports.
+  private var unsentGeneration = 0
 
   /// The tabs controllers opened, by the grant that opened each. A tab a page opened, a tab
   /// reopened with Cmd-Shift-T, and a restored tab never enter it. It empties when the pane's
   /// control moves to a new generation and when a grant ends.
-  var tabOwners: [AppletTabID: AppletCaller] = [:] {
-    didSet {
-      eventHub.reconcile(owners: tabOwners)
-      rawHub.reconcile(owners: tabOwners)
-
-      for tab in tabs {
-        let owned = tabOwners[tab.id] != nil
-
-        if owned { tab.startReportingFrames() }
-
-        if !owned { tab.endDirectControl() }
-
-        guard tab.frames.isRecording != owned else { continue }
-
-        tab.frames.isRecording = owned
-
-        if !owned { tab.frames.reset() }
-      }
-    }
+  ///
+  /// Every writer in the module goes through `setOwner` and `setOwners`, which do the work for the
+  /// tabs they name. Assigning the whole table, as a test does, changes the tabs that differ.
+  var tabOwners: [AppletTabID: AppletCaller] {
+    get { ownerTable }
+    set { replaceOwners(newValue) }
   }
+
+  private(set) var ownerTable: [AppletTabID: AppletCaller] = [:]
+
+  /// The tabs each grant owns, so a grant's end finds its tabs without a walk.
+  private var tabsByOwner: [AppletCaller: Set<AppletTabID>] = [:]
 
   /// Tabs a run scripted that its end spared, for unsent input or a post result. Each keeps a marker
   /// while the document on screen is one the run scripted.
@@ -173,17 +192,42 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Where the applet emits events. The browser emits none, and closes the outlet with the pane.
   public let events = AppletEventOutlet()
 
-  /// What the host last heard about, so an unchanged refresh stays quiet.
-  private struct Shown: Equatable {
-    var title: String
-    var segments: [AppletSegment]
-    var records: [BrowserDescription.Tab]
-    var tabIDs: [AppletTabID]
-    var titles: [String]
-    var markers: [AppletMarkerSet]
-    var selected: Int
-    var marked: [AppletTabID]
-    var dialogs: Int
+  /// What the host last heard about. The saved-state revision, the pane's title, its segments,
+  /// the unsent marks, the dialog count, and the selection are the whole of it, since the tabs
+  /// report themselves through their entries.
+  private struct Reported {
+    var revision: UInt64?
+    var title = ""
+    var segments: [AppletSegment] = []
+    var unsent = 0
+    var dialogs = 0
+    var selected: AppletTabID?
+    var tabCount = 0
+  }
+
+  /// What a `refresh` was told changed. Every call names its change, so a call that forgets to
+  /// does not compile. The saved-state revision moves where the write happens, and `refresh`
+  /// reports to the host whenever it moved, whatever the declared change says.
+  enum Change {
+    /// One tab's title, load state, markers, or record.
+    case tab(BrowserTab)
+
+    /// Several tabs, such as the tabs a grant's end changed.
+    case tabs([BrowserTab])
+
+    case selection
+
+    /// Tabs opened. Their entries are published as they join.
+    case inserted
+
+    /// Tabs closed, by ID.
+    case removed([AppletTabID])
+
+    /// A change that names no tab, such as a download's progress, a dialog, or the unsent marks.
+    case noTab
+
+    /// A change every tab may show, such as the pane's authority. It walks every tab once.
+    case pane
   }
 
   /// The selected tab.
@@ -261,12 +305,19 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     self.selectedIndex = selected
     self.closedTabs = Array(closed.prefix(BrowserDescription.closedTabDepth))
 
-    publishedTabs = Self.published(tabs, titles: tabs.map(Self.title(of:)), selected: selected)
+    store = AppletTabStore(entries: tabs.map(\.entry), selected: tabs[selected].id)
+    publishedTabs = AppletTabList(following: store)
+    tabByID = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id, $0) })
+    scriptOpenedCount = tabs.filter(\.isScriptOpened).count
+
+    store.details = { _ in [] }
+
+    for tab in tabs { publish(tab) }
 
     downloads.delegate = self
 
     wire()
-    refresh()
+    refresh(.noTab)
   }
 
   public var view: NSView { content }
@@ -301,11 +352,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     content.onReload = { [weak self] in self?.reload() }
     content.onSubmit = { [weak self] text in self?.submit(address: text) }
     content.onLoadOverHTTP = { [weak self] in self?.loadOverHTTP() }
-    content.tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
-    content.tabBar.onClose = { [weak self] index in
-      guard let self, self.tabs.indices.contains(index) else { return }
+    content.tabBar.onSelect = { [weak self] id in _ = self?.selectTab(id: id) }
+    content.tabBar.onClose = { [weak self] id in
+      guard let self, tabByID[id] != nil else { return }
 
-      let id = self.tabs[index].id
       Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
     }
     content.tabBar.onMenu = { [weak self] id in
@@ -446,10 +496,6 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
         "selected": .number(Double(selectedIndex)),
       ]))
   }
-
-  /// The revision as of the last change `refresh` reported. A report of a changed record, tab list,
-  /// or selection finds it equal to `revision` only when a site missed its move.
-  private var lastShownRevision: UInt64 = 0
 
   /// Counts the saved changes. See `savedStateRevision`.
   private(set) var revision: UInt64 = 0
@@ -718,11 +764,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     opened.delegate = self
 
     let position = min(selectedIndex + 1, tabs.count)
-    tabs.insert(opened, at: position)
-    selectedIndex = position
+
+    splice(inserting: [opened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
-    refresh()
+    refresh(.inserted)
     content.focusAddress()
 
     return opened.id
@@ -759,12 +805,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     let hadFocus = hasFocus
     let position = min(selectedIndex + 1, tabs.count)
 
-    tabs.insert(opened, at: position)
-    selectedIndex = position
+    splice(inserting: [opened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.inserted)
 
     if started { opened.load(url) }
 
@@ -789,16 +834,32 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     showSelectedTab(replacingEdit: true)
     loadIfNeverLoaded()
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.selection)
 
     if hadFocus || tab.hasLoadedNothing { focus() }
   }
 
+  @discardableResult
   public func selectTab(id: AppletTabID) -> Bool {
-    guard let index = tabs.firstIndex(where: { $0.id == id }) else { return false }
+    guard let index = tabByID[id]?.entry.position else { return false }
 
     selectTab(at: index)
     return true
+  }
+
+  /// The position of a tab this pane holds. A tab that closed has none.
+  func position(of tab: BrowserTab) -> Int? {
+    tabByID[tab.id] === tab ? tab.entry.position : nil
+  }
+
+  /// Whether the pane still holds this tab.
+  func holds(_ tab: BrowserTab) -> Bool {
+    tabByID[tab.id] === tab
+  }
+
+  /// The tab with this ID, if the pane holds it.
+  func tab(for id: AppletTabID) -> BrowserTab? {
+    tabByID[id]
   }
 
   /// Selects the tab numbered `number`, counting from 1. Number 9 selects the last tab, as the
@@ -825,7 +886,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   }
 
   public func closeTabs(ids: [AppletTabID]) async -> TabCloseResult {
-    await closeTabs(tabs.filter { ids.contains($0.id) })
+    await closeTabs(
+      ids.compactMap { tabByID[$0] }.sorted { $0.entry.position < $1.entry.position })
   }
 
   /// Closes a tab. It asks first when the tab holds edited input or a download, whether or not it
@@ -850,7 +912,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   private func closeTabs(_ targets: [BrowserTab]) async -> TabCloseResult {
     guard tabs.count > 1 else { return .nothingToClose }
 
-    let live = targets.filter { target in tabs.contains { $0 === target } }
+    let live = targets.filter(holds)
 
     guard !closed, !live.isEmpty else { return .declined }
 
@@ -872,16 +934,15 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       guard await host.applet(self, confirm: request), !closed else { return .declined }
     }
 
-    let remaining = live.filter { target in tabs.contains { $0 === target } }
+    let remaining = live.filter(holds)
 
     guard tabs.count > 1, remaining.count < tabs.count else { return .nothingToClose }
 
-    let indexes = AppletTabClosing.closingIndexes(of: remaining.map(\.id), among: tabs, id: \.id)
+    let indexes = Set(remaining.map(\.entry.position)).sorted()
 
-    for index in indexes {
-      recordClosed(tabs[index], at: index)
-      removeTab(at: index)
-    }
+    for index in indexes.reversed() { recordClosed(tabs[index], at: index) }
+
+    removeTabs(at: indexes)
 
     return .closed
   }
@@ -933,37 +994,56 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
   }
 
-  /// Removes a tab. Its downloads are cancelled and its dialogs dismissed first, since WebKit
-  /// must hear an answer to each dialog and a download has no tab to belong to. A selected tab
-  /// that closes returns the selection to `successor` when it is still open.
-  private func removeTab(at index: Int, returningTo successor: BrowserTab? = nil) {
+  /// Removes the tabs at `indexes`, ascending. Their downloads are cancelled and their dialogs
+  /// dismissed first, since WebKit must hear an answer to each dialog and a download has no tab to
+  /// belong to. Both call back into `refresh`, so they run before the splice. A selected tab that
+  /// closes returns the selection to `successor` when it is still open, and otherwise to the next
+  /// tab that stays, or the nearest one before it. The tabs leave in one splice, so a close of
+  /// many costs one pass, and it never starts a load in a tab that is about to close.
+  private func removeTabs(at indexes: [Int], returningTo successor: BrowserTab? = nil) {
     let hadFocus = hasFocus
-    let wasSelected = index == selectedIndex
-    let leaving = tabs[index]
+    let leaving = indexes.map { tabs[$0] }
+    let leavingIDs = Set(leaving.map(\.id))
+    let wasSelected = leavingIDs.contains(tab.id)
 
-    // The cancel tells the applet its downloads changed, and the applet redraws from the tab list
-    // and the selection, so both must still agree.
-    downloads.cancel(for: leaving)
-    dialogs.dismissAll(for: leaving)
-
-    let removed = tabs.remove(at: index)
-
-    tabOwners[removed.id] = nil
-    popupOwners[removed.id] = nil
-    sparedTabs.remove(removed.id)
-    rebuildWaiting.remove(removed.id)
-    forgetResults(tab: removed.id)
-    removed.close()
-    removed.delegate = nil
-
-    if index < selectedIndex {
-      selectedIndex -= 1
-    } else {
-      selectedIndex = min(selectedIndex, tabs.count - 1)
+    for tab in leaving {
+      downloads.cancel(for: tab)
+      dialogs.dismissAll(for: tab)
     }
 
-    if wasSelected, let successor, let position = tabs.firstIndex(where: { $0 === successor }) {
-      selectedIndex = position
+    var next = selectedIndex
+
+    if wasSelected {
+      var candidate = selectedIndex + 1
+
+      while candidate < tabs.count, leavingIDs.contains(tabs[candidate].id) { candidate += 1 }
+
+      if candidate >= tabs.count {
+        candidate = selectedIndex - 1
+
+        while candidate >= 0, leavingIDs.contains(tabs[candidate].id) { candidate -= 1 }
+      }
+
+      if let successor, holds(successor), !leavingIDs.contains(successor.id) {
+        candidate = successor.entry.position
+      }
+
+      next = candidate
+    }
+
+    let removed = indexes.contains(next) ? 0 : indexes.prefix { $0 < next }.count
+
+    splice(removing: indexes, selecting: next - removed)
+
+    setOwners(nil, for: Array(leavingIDs))
+
+    for tab in leaving {
+      popupOwners[tab.id] = nil
+      sparedTabs.remove(tab.id)
+      rebuildWaiting.remove(tab.id)
+      forgetResults(tab: tab.id)
+      tab.close()
+      tab.delegate = nil
     }
 
     showSelectedTab(replacingEdit: wasSelected)
@@ -971,9 +1051,13 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if wasSelected { loadIfNeverLoaded() }
 
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.removed(Array(leavingIDs)))
 
     if hadFocus { focus() }
+  }
+
+  private func removeTab(at index: Int, returningTo successor: BrowserTab? = nil) {
+    removeTabs(at: [index], returningTo: successor)
   }
 
   public var closedTabStamps: [UInt64] {
@@ -1007,22 +1091,23 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     closedTabs.removeAll { $0.stamp == stamp }
 
     let position = min(max(entry.index, 0), tabs.count)
-    tabs.insert(reopened, at: position)
 
     guard select else {
-      if position <= selectedIndex { selectedIndex += 1 }
+      splice(
+        inserting: [reopened], at: position,
+        selecting: position <= selectedIndex ? selectedIndex + 1 : selectedIndex)
 
-      refresh()
+      refresh(.inserted)
       return .reopened(title: entry.title)
     }
 
-    selectedIndex = position
+    splice(inserting: [reopened], at: position, selecting: position)
 
     showSelectedTab(replacingEdit: true)
 
     loadIfNeverLoaded()
 
-    refresh()
+    refresh(.inserted)
     return .reopened(title: entry.title)
   }
 
@@ -1037,6 +1122,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   // MARK: Tab events
 
   func tabRecordDidChange(_ changed: BrowserTab) {
+    changed.encodesAtRevisionMove = changed.recordEncodes
     savedStateChanged()
   }
 
@@ -1052,7 +1138,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       content.show(address: Self.address(of: changed))
     }
 
-    refresh()
+    refresh(.tab(changed))
   }
 
   func tab(_ tab: BrowserTab, notice level: StatusLevel, text: String) {
@@ -1098,7 +1184,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   }
 
   func tabUnsentInputDidChange(_ tab: BrowserTab) {
-    refresh()
+    unsentGeneration += 1
+    refresh(.noTab)
   }
 
   func tabHoldsDialog(_ tab: BrowserTab) -> Bool {
@@ -1151,7 +1238,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.tab(lost))
   }
 
   func tab(_ tab: BrowserTab, raw notice: RawNotice) {
@@ -1203,7 +1290,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     let held = dialogs.hold(dialog)
 
     syncDialog(restoringFocus: false)
-    refresh()
+    refresh(.noTab)
 
     return held
   }
@@ -1218,7 +1305,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     }
 
     syncDialog(restoringFocus: true)
-    refresh()
+    refresh(.noTab)
   }
 
   /// The user chose to stop a page's dialogs. The tab learns first, so a script that continues at
@@ -1228,7 +1315,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if let tab = dialog.tab, rebuildWaiting.contains(tab.id) {
       rebuild(tab)
       syncDialog(restoringFocus: true)
-      refresh()
+      refresh(.noTab)
       return
     }
 
@@ -1239,7 +1326,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     if let tab = dialog.tab { dialogs.dismissAll(for: tab) }
 
     syncDialog(restoringFocus: true)
-    refresh()
+    refresh(.noTab)
   }
 
   /// Shows the selected tab's oldest waiting dialog, or hides the one on show when it is not that
@@ -1278,7 +1365,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     _ opener: BrowserTab, openWindowWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction, byUser: Bool
   ) -> BrowserTab? {
-    guard !closed, let openerIndex = tabs.firstIndex(where: { $0 === opener }) else { return nil }
+    guard !closed, let openerIndex = position(of: opener) else { return nil }
 
     if let url = action.request.url, !url.absoluteString.isEmpty,
       case .refuse(let refusal) = SchemePolicy.decide(url, source: .page, isMainFrame: true)
@@ -1300,7 +1387,11 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     if !byUser { popup.scriptGroup = opener }
 
-    tabs.insert(popup, at: position)
+    let openerIsSelected = opener === tab
+    let selecting =
+      openerIsSelected ? position : (position <= selectedIndex ? selectedIndex + 1 : selectedIndex)
+
+    splice(inserting: [popup], at: position, selecting: selecting)
     opener.releaseDebuggingForPopup()
 
     if opener.isScripted, let owner = tabOwners[opener.id] ?? popupOwners[opener.id] {
@@ -1312,20 +1403,16 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     // A pop-up from the tab the user is looking at opens selected. One from a background tab opens
     // beside its opener and says so, so a page the user is not looking at cannot move the
     // selection or the keyboard.
-    if opener === tab {
+    if openerIsSelected {
       let hadFocus = hasFocus
-
-      selectedIndex = position
 
       showSelectedTab(replacingEdit: true)
       syncDialog(restoringFocus: false)
-      refresh()
+      refresh(.inserted)
 
       if hadFocus { content.window?.makeFirstResponder(popup.webView) }
     } else {
-      if position <= selectedIndex { selectedIndex += 1 }
-
-      refresh()
+      refresh(.inserted)
       post(.info, "A page opened a new tab in the background.", from: opener)
     }
 
@@ -1348,7 +1435,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       return false
 
     case .counting:
-      guard tabs.filter(\.isScriptOpened).count >= Self.popupLimit else { return true }
+      guard scriptOpenedCount >= Self.popupLimit else { return true }
 
       opener.scriptTabs.remember(address)
       opener.scriptTabs.setPhase(.waiting)
@@ -1374,7 +1461,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     isQuestionUp = true
 
     let epoch = page.scriptTabs.epoch
-    let held = tabs.filter(\.isScriptOpened).count
+    let held = scriptOpenedCount
     let request = AppletConfirmation(
       title: "Let this page open more tabs?",
       detail: """
@@ -1389,7 +1476,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       isQuestionUp = false
 
-      guard !closed, let page, tabs.contains(where: { $0 === page }), !page.isClosed,
+      guard !closed, let page, holds(page), !page.isClosed,
         page.scriptTabs.epoch == epoch, page.scriptTabs.phase == .asking
       else { return }
 
@@ -1439,7 +1526,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
       isQuestionUp = false
 
-      guard !closed, let page, tabs.contains(where: { $0 === page }), !page.isClosed,
+      guard !closed, let page, holds(page), !page.isClosed,
         page.downloadHold.epoch == epoch, page.downloadHold.phase == .asking
       else { return }
 
@@ -1462,21 +1549,10 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// goes right after it, so a loop reads in the order it asked, a pop-up's own tabs stay beside it,
   /// and a closed or moved tab leaves the rest of the group together.
   private func endOfScriptGroup(of page: BrowserTab) -> Int {
-    tabs.lastIndex { Self.isInScriptGroup($0, of: page) }
-      ?? tabs.firstIndex { $0 === page } ?? tabs.count - 1
-  }
+    scriptGroupReads += page.groupMembers.count
 
-  /// A tab's group is set once, to a tab that already exists, so the walk always ends.
-  private static func isInScriptGroup(_ tab: BrowserTab, of page: BrowserTab) -> Bool {
-    var group = tab.scriptGroup
-
-    while let current = group {
-      if current === page { return true }
-
-      group = current.scriptGroup
-    }
-
-    return false
+    return page.groupMembers.compactMap { tabByID[$0]?.entry.position }.max()
+      ?? position(of: page) ?? tabs.count - 1
   }
 
   /// A yes. The remembered addresses open as ordinary tabs after the page's last script-opened tab,
@@ -1488,7 +1564,8 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     page.scriptTabs.setPhase(.granted)
 
-    var position = endOfScriptGroup(of: page) + 1
+    let position = endOfScriptGroup(of: page) + 1
+    var opened: [(tab: BrowserTab, url: URL)] = []
 
     for url in addresses {
       if case .refuse(let refusal) = SchemePolicy.decide(url, source: .page, isMainFrame: true) {
@@ -1496,24 +1573,26 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
         continue
       }
 
-      let opened = BrowserTab(
+      let held = BrowserTab(
         id: .make(), record: BrowserDescription.Tab(url: url.absoluteString), dataStore: dataStore,
         hsts: services.hsts, clock: services.clock, hang: services.hang)
 
-      opened.delegate = self
-      opened.loadOrigin = .user
-      opened.scriptGroup = page
+      held.delegate = self
+      held.loadOrigin = .user
+      held.scriptGroup = page
 
-      tabs.insert(opened, at: position)
-
-      if position <= selectedIndex { selectedIndex += 1 }
-
-      position += 1
-
-      if started { opened.load(url) }
+      opened.append((held, url))
     }
 
-    refresh()
+    if !opened.isEmpty {
+      splice(
+        inserting: opened.map(\.tab), at: position,
+        selecting: position <= selectedIndex ? selectedIndex + opened.count : selectedIndex)
+    }
+
+    if started { for (held, url) in opened { held.load(url) } }
+
+    refresh(.inserted)
 
     if attempts > addresses.count {
       post(
@@ -1542,7 +1621,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// sign-in pop-up's address can carry a one-time code.
   func tabDidRequestClose(_ source: BrowserTab) {
     guard !closed, source.isPopup, tabs.count > 1,
-      let index = tabs.firstIndex(where: { $0 === source })
+      let index = position(of: source)
     else { return }
 
     guard closeDetail(for: source) == nil else {
@@ -1559,7 +1638,7 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   // MARK: Downloads
 
   func downloadsDidChange(_ downloads: BrowserDownloads) {
-    refresh()
+    refresh(.noTab)
   }
 
   func downloads(_ downloads: BrowserDownloads, finished name: String, at url: URL) {
@@ -1646,29 +1725,154 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
     return RunningLabel.clean(raw, fallback: untitled)
   }
 
-  private static func published(
-    _ tabs: [BrowserTab], titles: [String], selected: Int, authority: PaneAuthority = .none,
-    owners: [AppletTabID: AppletCaller] = [:], runEnded: Set<AppletTabID> = [],
-    paused: Set<AppletTabID> = []
-  ) -> AppletTabList {
-    let all = zip(tabs, titles).map { tab, title in
-      var published = AppletTab(id: tab.id, title: title)
+  // MARK: Tab list
 
-      if let marker = authority.marker(forTabOwnedBy: owners[tab.id]) {
-        published.markers.insert(marker)
+  /// The one writer of the tab storage, the entries' positions, the ID map, the script counters,
+  /// and the selection. Nothing calls out between the first write and the last, so no reader sees
+  /// the storage and the maps disagree. `removing` is ascending, and `at` counts from the tabs that
+  /// stay. `selecting` is the selected tab's index after the splice.
+  @discardableResult
+  private func splice(
+    removing indexes: [Int] = [], inserting new: [BrowserTab] = [], at position: Int = 0,
+    selecting: Int
+  ) -> [BrowserTab] {
+    var removed: [BrowserTab] = []
+
+    if indexes.count == 1 {
+      removed = [tabs.remove(at: indexes[0])]
+    } else if !indexes.isEmpty {
+      let dropped = Set(indexes)
+      var kept: [BrowserTab] = []
+
+      kept.reserveCapacity(tabs.count - dropped.count)
+
+      for (index, tab) in tabs.enumerated() {
+        if dropped.contains(index) {
+          removed.append(tab)
+        } else {
+          kept.append(tab)
+        }
       }
 
-      if paused.contains(tab.id) { published.markers.insert(AppletMarker(kind: .paused)) }
-
-      if runEnded.contains(tab.id) {
-        published.markers.insert(AppletMarker(kind: .runEnded, actions: [.rebuildTab]))
-      }
-
-      return published
+      tabs = kept
     }
 
-    return AppletTabList(
-      first: all[0], rest: Array(all.dropFirst()), selected: tabs[selected].id)
+    if !new.isEmpty { tabs.insert(contentsOf: new, at: position) }
+
+    store.remove(at: indexes)
+    store.insert(new.map(\.entry), at: position)
+
+    for tab in removed {
+      tabByID[tab.id] = nil
+
+      if tab.isScriptOpened { scriptOpenedCount -= 1 }
+
+      var group = tab.scriptGroup
+
+      while let page = group {
+        page.groupMembers.remove(tab.id)
+        group = page.scriptGroup
+      }
+    }
+
+    for tab in new {
+      tabByID[tab.id] = tab
+
+      if tab.isScriptOpened { scriptOpenedCount += 1 }
+
+      var group = tab.scriptGroup
+
+      while let page = group {
+        page.groupMembers.insert(tab.id)
+        group = page.scriptGroup
+      }
+
+      publish(tab)
+    }
+
+    selectedIndex = selecting
+
+    return removed
+  }
+
+  /// Recomputes a tab's entry from its own inputs: the page title, the record, the address, and
+  /// what marks it. True when the entry changed.
+  @discardableResult
+  private func publish(_ tab: BrowserTab) -> Bool {
+    titleCleanings += 1
+
+    var markers = AppletMarkerSet()
+
+    if let marker = authority.marker(forTabOwnedBy: ownerTable[tab.id]) { markers.insert(marker) }
+
+    if tab.isPausedByDebugger { markers.insert(AppletMarker(kind: .paused)) }
+
+    if showsRunEnded(tab) {
+      markers.insert(AppletMarker(kind: .runEnded, actions: [.rebuildTab]))
+    }
+
+    return tab.entry.update(title: Self.title(of: tab), markers: markers)
+  }
+
+  // MARK: Owners
+
+  /// Sets or clears the owner of the tabs named. A tab that loses its owner stops reporting
+  /// frames and leaves direct control, and a tab that gains one starts reporting. Both event hubs
+  /// follow the table. The work is for the tabs named, so a grant's end costs its own tabs.
+  func setOwner(_ owner: AppletCaller?, for id: AppletTabID) {
+    setOwners(owner, for: [id])
+  }
+
+  func setOwners(_ owner: AppletCaller?, for ids: [AppletTabID]) {
+    applyOwners(ids.map { ($0, owner) })
+  }
+
+  private func replaceOwners(_ table: [AppletTabID: AppletCaller]) {
+    var changes: [(AppletTabID, AppletCaller?)] = []
+
+    for (id, owner) in ownerTable where table[id] != owner { changes.append((id, table[id])) }
+
+    for (id, owner) in table where ownerTable[id] == nil { changes.append((id, owner)) }
+
+    applyOwners(changes)
+  }
+
+  private func applyOwners(_ changes: [(AppletTabID, AppletCaller?)]) {
+    for (id, owner) in changes {
+      if let old = ownerTable[id] {
+        tabsByOwner[old]?.remove(id)
+
+        if tabsByOwner[old]?.isEmpty == true { tabsByOwner[old] = nil }
+      }
+
+      ownerTable[id] = owner
+
+      if let owner { tabsByOwner[owner, default: []].insert(id) }
+    }
+
+    eventHub.reconcile(owners: ownerTable)
+    rawHub.reconcile(owners: ownerTable)
+
+    for (id, owner) in changes {
+      guard let tab = tabByID[id] else { continue }
+
+      let owned = owner != nil
+
+      if owned { tab.startReportingFrames() }
+
+      if !owned { tab.endDirectControl() }
+
+      guard tab.frames.isRecording != owned else { continue }
+
+      tab.frames.isRecording = owned
+
+      if !owned { tab.frames.reset() }
+    }
+  }
+
+  /// The IDs of the tabs a grant owns.
+  func ownedTabs(of owner: AppletCaller) -> [AppletTabID] {
+    Array(tabsByOwner[owner] ?? [])
   }
 
   // MARK: Display
@@ -1695,55 +1899,90 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
       symbolName: "arrow.down.circle", text: "\(shown) \(Int((fraction * 100).rounded(.down)))%")
   }
 
-  func refresh() {
+  /// Brings the published entries and the host up to date with `change`. The entries of the tabs
+  /// the change names are recomputed, and the bar and the host follow. The host hears about the
+  /// pane whenever the saved-state revision moved, whatever `change` says, so a write that missed
+  /// its declaration still reaches the next save.
+  func refresh(_ change: Change) {
     guard !closed else { return }
 
-    let titles = tabs.map(Self.title(of:))
+    var entriesChanged = false
 
-    title = titles[selectedIndex]
+    switch change {
+    case .tab(let tab):
+      if holds(tab) { entriesChanged = publish(tab) }
+
+    case .tabs(let named):
+      for tab in named where holds(tab) {
+        if publish(tab) { entriesChanged = true }
+      }
+
+    case .pane:
+      for tab in tabs {
+        if publish(tab) { entriesChanged = true }
+      }
+
+    case .selection, .inserted, .removed, .noTab:
+      break
+    }
+
+    verifyDeclaration(change)
+
+    let selectedID = tab.id
+
+    title = tab.entry.title
 
     segments =
       (tab.isLoading
         ? [AppletSegment(symbolName: "arrow.triangle.2.circlepath", text: "Loading")] : [])
       + (downloadSegment().map { [$0] } ?? [])
 
-    publishedTabs = Self.published(
-      tabs, titles: titles, selected: selectedIndex, authority: authority, owners: tabOwners,
-      runEnded: Set(tabs.filter(showsRunEnded).map(\.id)),
-      paused: Set(tabs.filter(\.isPausedByDebugger).map(\.id)))
-    content.show(tabs: publishedTabs.all, selected: selectedIndex)
+    content.show(tabs: publishedTabs)
 
-    let shown = Shown(
-      title: title, segments: segments, records: tabs.map(\.record), tabIDs: tabs.map(\.id),
-      titles: titles, markers: publishedTabs.all.map(\.markers), selected: selectedIndex,
-      marked: tabs.filter(\.hasUnsentInput).map(\.id),
-      dialogs: dialogs.pending.count)
+    let structural: Bool
 
-    guard shown != lastShown else { return }
-
-    // A report of a changed record, tab list, or selection with no revision move since the last
-    // report is a site that missed its move. The window would skip the save, and the layout file
-    // would keep the old tabs. The move is made here so the save still happens.
-    if let last = lastShown,
-      last.records != shown.records || last.tabIDs != shown.tabIDs
-        || last.selected != shown.selected, revision == lastShownRevision
-    {
-      assertionFailure("the browser reported a saved change without moving its revision")
-      savedStateChanged()
+    switch change {
+    case .inserted, .removed: structural = true
+    default: structural = false
     }
 
-    lastShownRevision = revision
-
     let tabsChanged =
-      lastShown.map {
-        $0.titles != shown.titles || $0.tabIDs != shown.tabIDs || $0.selected != shown.selected
-          || $0.markers != shown.markers
-      } ?? true
+      entriesChanged || structural || selectedID != lastReported.selected
+      || tabs.count != lastReported.tabCount
 
-    lastShown = shown
+    let dialogCount = dialogs.pending.count
+
+    let changed =
+      revision != lastReported.revision || title != lastReported.title
+      || segments != lastReported.segments || unsentGeneration != lastReported.unsent
+      || dialogCount != lastReported.dialogs || tabsChanged
+
+    lastReported = Reported(
+      revision: revision, title: title, segments: segments, unsent: unsentGeneration,
+      dialogs: dialogCount, selected: selectedID, tabCount: tabs.count)
+
+    guard changed else { return }
 
     host?.appletDidChange(self)
 
     if tabsChanged { host?.appletTabsDidChange(self) }
+  }
+
+  /// Two checks that cost a constant. A record that changed with no move of the saved-state
+  /// revision, and a tab count or selection that changed since the last report with no move, would
+  /// each skip a save. Both trip in a debug build and are made good by moving the revision.
+  private func verifyDeclaration(_ change: Change) {
+    if case .tab(let tab) = change, holds(tab), tab.recordEncodes != tab.encodesAtRevisionMove {
+      assertionFailure("a tab's record changed without moving the saved-state revision")
+      tab.encodesAtRevisionMove = tab.recordEncodes
+      savedStateChanged()
+    }
+
+    if revision == lastReported.revision,
+      tabs.count != lastReported.tabCount || tab.id != lastReported.selected
+    {
+      assertionFailure("the tab list or the selection changed without moving the revision")
+      savedStateChanged()
+    }
   }
 }

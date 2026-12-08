@@ -25,7 +25,9 @@ final class BrowserToolbarLayoutTests: XCTestCase {
     window.contentView = view
     view.show(page: page)
     view.show(
-      tabs: (0..<tabs).map { _ in AppletTab(id: .make(), title: "Tab") }, selected: 0)
+      tabs: AppletTabList(
+        first: AppletTab(id: .make(), title: "Tab"),
+        rest: (1..<max(tabs, 1)).map { _ in AppletTab(id: .make(), title: "Tab") }))
     view.layoutSubtreeIfNeeded()
 
     return (window, view, page)

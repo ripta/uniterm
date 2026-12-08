@@ -85,8 +85,8 @@ final class QuestionsView: NSView {
 
   /// Shows the tabs, and the selected tab's form below them. The bar takes no room while the
   /// shared rule hides it. A nil form shows the empty state.
-  func show(tabs: [AppletTab], selected: Int, panel newPanel: NSView?) {
-    tabBar.update(tabs: tabs, selected: selected, canOpenTab: false)
+  func show(tabs: AppletTabList, panel newPanel: NSView?) {
+    tabBar.update(list: tabs, canOpenTab: false)
     tabBarHeight?.constant =
       AppletTabList.barShows(forTabCount: tabs.count) ? AppletTabBar.height : 0
 

@@ -116,11 +116,11 @@ final class BrowserTabsTests: XCTestCase {
 
     XCTAssertGreaterThan(away, 0)
 
-    harness.applet.refresh()
+    harness.applet.refresh(.noTab)
     harness.applet.apply(.latte)
     harness.applet.hostBadgeReachDidChange(0)
     harness.applet.authorityDidChange(PaneAuthority(owners: [AppletCaller(grant: "connection 1")]))
-    harness.applet.refresh()
+    harness.applet.refresh(.pane)
 
     XCTAssertEqual(TabBarProbe.offset(of: bar), away)
   }
@@ -316,7 +316,7 @@ final class BrowserTabsTests: XCTestCase {
     let clicked = harness.applet.tabs[1]
     let neighbor = harness.applet.tabs[2]
 
-    harness.applet.content.tabBar.onClose?(1)
+    harness.applet.content.tabBar.onClose?(clicked.id)
 
     let first = await harness.applet.closeTab(at: 0)
     XCTAssertEqual(first, .closed)

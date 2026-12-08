@@ -136,7 +136,7 @@ extension BrowserApplet {
   func loadedOrigins(of caller: AppletCaller) -> Set<CookieOrigin> {
     var origins: Set<CookieOrigin> = []
 
-    for tab in tabs where tabOwners[tab.id] == caller {
+    for tab in ownedTabs(of: caller).compactMap({ tabByID[$0] }) {
       if let url = tab.committedURL, let origin = CookieOrigin(url) { origins.insert(origin) }
     }
 

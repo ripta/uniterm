@@ -172,6 +172,19 @@ final class BrowserTab: NSObject {
   /// A tab the user opened by a click is not in a group.
   weak var scriptGroup: BrowserTab?
 
+  /// The IDs of the tabs the pane holds whose script group chain reaches this page. The pane keeps
+  /// it as tabs open and close, so it finds the group's end by asking the group, and never walks
+  /// every tab.
+  var groupMembers: Set<AppletTabID> = []
+
+  /// What the tab publishes to the host: its cleaned title, its markers, and where it sits. The
+  /// pane updates it in place, and the tab store is the only writer of its position.
+  let entry: AppletTabEntry
+
+  /// How many times the record had been encoded when the pane last moved its revision for it. A
+  /// record that encoded more often than that changed without the move.
+  var encodesAtRevisionMove = 0
+
   /// Whether WebKit built this tab's web view for a new window. Only such a tab is closed by
   /// `window.close()`.
   let isPopup: Bool
@@ -347,9 +360,11 @@ final class BrowserTab: NSObject {
     hang: HangPolicy = .live
   ) {
     self.id = id
+    self.entry = AppletTabEntry(id: id, title: "")
     self.record = record
     self.encodedRecord = encoded ?? record.encodedTree
     self.recordEncodes = encoded == nil ? 1 : 0
+    self.encodesAtRevisionMove = recordEncodes
     self.dataStore = dataStore
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)
@@ -375,9 +390,11 @@ final class BrowserTab: NSObject {
     clock: @escaping @Sendable () -> Date, hang: HangPolicy = .live
   ) {
     self.id = id
+    self.entry = AppletTabEntry(id: id, title: "")
     self.record = BrowserDescription.Tab()
     self.encodedRecord = BrowserDescription.Tab().encodedTree
     self.recordEncodes = 1
+    self.encodesAtRevisionMove = 1
     self.dataStore = dataStore
     self.hsts = hsts
     self.hangRecovery = HangRecovery(policy: hang)

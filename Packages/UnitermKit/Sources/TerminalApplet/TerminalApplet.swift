@@ -406,12 +406,15 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     waitingView.onStartInHome = { [weak self] in self?.startSelectedTabInHome() }
     container.onResize = { [weak self] in self?.layoutContents() }
 
-    tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
-    tabBar.onNew = { [weak self] in self?.openTab() }
-    tabBar.onClose = { [weak self] index in
-      guard let self, self.tabs.indices.contains(index) else { return }
+    tabBar.onSelect = { [weak self] id in
+      guard let self, let index = self.tabs.firstIndex(where: { $0.id == id }) else { return }
 
-      let id = self.tabs[index].id
+      self.selectTab(at: index)
+    }
+    tabBar.onNew = { [weak self] in self?.openTab() }
+    tabBar.onClose = { [weak self] id in
+      guard let self, self.tabs.contains(where: { $0.id == id }) else { return }
+
       Task { @MainActor [weak self] in _ = await self?.closeTabs(ids: [id]) }
     }
     tabBar.onMenu = { [weak self] id in
@@ -482,19 +485,37 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// Each tab with its title and the directory its shell last reported. The directory is shown as
   /// reported, even one from another machine, since it is only text to search.
   public var publishedTabs: AppletTabList {
-    let published = tabs.map { tab in
-      authority.applyingChip(
-        to: AppletTab(
-          id: tab.id, title: tab.title,
-          details: tab.workingDirectory.map { [$0] } ?? []))
+    syncTabStore()
+
+    return AppletTabList(following: tabStore)
+  }
+
+  /// The one store of published entries. It outlives every title and selection change, so a tab's
+  /// accessibility element is the same object throughout.
+  private lazy var tabStore: AppletTabStore = {
+    let store = AppletTabStore(
+      entries: tabs.map { AppletTabEntry(id: $0.id, title: $0.title) }, selected: selectedTab?.id)
+
+    store.details = { [weak self] id in
+      self?.tabs.first { $0.id == id }?.workingDirectory.map { [$0] } ?? []
     }
 
-    guard let first = published.first else {
-      preconditionFailure("a terminal always holds a tab")
+    return store
+  }()
+
+  /// Brings the store in line with the tabs: their order, titles, chips, and the selection.
+  private func syncTabStore() {
+    precondition(!tabs.isEmpty, "a terminal always holds a tab")
+
+    tabStore.reconcile(ids: tabs.map(\.id)) { id in AppletTabEntry(id: id, title: "") }
+
+    for tab in tabs {
+      let published = authority.applyingChip(to: AppletTab(id: tab.id, title: tab.title))
+
+      tabStore.entry(for: tab.id)?.update(title: published.title, markers: published.markers)
     }
 
-    return AppletTabList(
-      first: first, rest: Array(published.dropFirst()), selected: selectedTab?.id)
+    if let selected = selectedTab?.id { tabStore.selected = selected }
   }
 
   /// True when any tab is running something. A tab at an idle shell prompt is not.
@@ -620,7 +641,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     guard authority != self.authority else { return }
 
     self.authority = authority
-    tabBar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: canOpenTab)
+    tabBar.update(list: publishedTabs, canOpenTab: canOpenTab)
     host?.appletTabsDidChange(self)
   }
 
@@ -1232,7 +1253,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     shownTab = selected
     shownView = selected?.session?.view
 
-    tabBar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: canOpenTab)
+    tabBar.update(list: publishedTabs, canOpenTab: canOpenTab)
 
     runPrompt.command = commandLine ?? ""
     runPrompt.isHidden = !isAwaitingRun
@@ -1271,7 +1292,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     case .titleChanged(let value):
       let cleaned = Self.sanitized(value, limit: 80)
       tab.title = cleaned.isEmpty ? Self.defaultTitle : cleaned
-      tabBar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: canOpenTab)
+      tabBar.update(list: publishedTabs, canOpenTab: canOpenTab)
 
       if isSelected { host?.appletDidChange(self) }
 

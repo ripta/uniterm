@@ -83,7 +83,7 @@ struct PaneSnapshot: Sendable, Equatable {
   private var storedDirectory: String?
   private var storedClosedTabStamps: [UInt64] = []
   private var storedDescription: AppletDescription?
-  private var storedTabs: AppletTabList?
+  private var storedTabs: AppletTabSnapshot?
   private var storedTabOwners: [AppletTabID: AppletCaller] = [:]
   private var storedControllerRows: [ControllerRow] = []
   private var storedGroupRecord: SavedGroupRecord?
@@ -122,7 +122,7 @@ struct PaneSnapshot: Sendable, Equatable {
   var description: AppletDescription? { require(.description, storedDescription) }
 
   /// Each tab carries its markers, in `AppletTab.markers`. `list-panes` never projects them.
-  var tabs: AppletTabList { require(.tabs, storedTabs ?? Self.noTabs) }
+  var tabs: AppletTabSnapshot { require(.tabs, storedTabs ?? Self.noTabs) }
 
   /// The markers the pane draws beside its badge, from the one `publishedTabs` read and the
   /// window's driver names. A driver's chip shows here whatever the tab count, and is on no tab.
@@ -158,7 +158,7 @@ struct PaneSnapshot: Sendable, Equatable {
 
   /// What `tabs` answers when it was not read. A list always holds one tab, so this is one blank
   /// tab with an ID no applet issues.
-  private static let noTabs = AppletTabList(
+  private static let noTabs = AppletTabSnapshot(
     first: AppletTab(id: AppletTabID(epoch: 0, serial: 0), title: ""))
 
   private func require<Value>(_ field: Fields, _ value: Value) -> Value {
@@ -230,7 +230,7 @@ struct PaneSnapshot: Sendable, Equatable {
 
     let published = applet.publishedTabs
 
-    if fields.contains(.tabs) { storedTabs = published }
+    if fields.contains(.tabs) { storedTabs = published.snapshot() }
 
     if fields.contains(.paneMarkers) {
       storedPaneMarkers = MainWindowController.paneLevelMarkers(

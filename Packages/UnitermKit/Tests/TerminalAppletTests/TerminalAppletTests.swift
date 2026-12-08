@@ -1,5 +1,4 @@
 import AppKit
-import AppletKit
 import AppletTestSupport
 import DirectoryTestSupport
 import StatusKit
@@ -7,6 +6,7 @@ import Synchronization
 import Theme
 import XCTest
 
+@testable import AppletKit
 @testable import TerminalApplet
 @testable import TerminalSurface
 
@@ -867,7 +867,7 @@ final class TerminalAppletTests: XCTestCase {
     for _ in 0..<3 { applet.openResolvedTab() }
 
     let bar = try tabBar(of: applet)
-    bar.onClose?(1)
+    bar.onClose?(applet.publishedTabs.all[1].id)
 
     let first = await applet.closeTab(at: 0)
     XCTAssertEqual(first, .closed)
@@ -1114,6 +1114,76 @@ final class TerminalAppletTests: XCTestCase {
     XCTAssertEqual(answer, .declined)
     XCTAssertEqual(applet.tabCount, 1)
     XCTAssertFalse(host.exited)
+  }
+
+  /// Catches a tab list rebuilt on each read. The applet keeps one store and updates it in place, so
+  /// a tab's accessibility element is the same object after a title change and a selection change.
+  /// Positions and element frames follow an insert and a remove.
+  func testATabKeepsItsElementThroughATitleChangeAndASelectionChange() async throws {
+    let (applet, engine, _, _) = makeApplet()
+    let ids = openTabs(applet, engine, count: 3)
+    let bar = try tabBar(of: applet)
+    let element = try XCTUnwrap(bar.element(at: 1))
+    let entry = applet.publishedTabs.entry(at: 1)
+
+    engine.sessions[1].onEvent?(.titleChanged("vim again"))
+    _ = applet.selectTab(id: ids[2])
+    _ = applet.selectTab(id: ids[1])
+
+    XCTAssertTrue(bar.element(at: 1) === element, "the tab's element was rebuilt")
+    XCTAssertTrue(applet.publishedTabs.entry(at: 1) === entry)
+    XCTAssertEqual(applet.publishedTabs.entry(at: 1)?.title, "vim again")
+
+    applet.openResolvedTab()
+    _ = applet.selectTab(id: ids[1])
+    let closed = await applet.closeTabs(ids: [ids[0]])
+
+    XCTAssertEqual(closed, .closed)
+    XCTAssertEqual(applet.publishedTabs.position(of: ids[1]), 0)
+    XCTAssertTrue(bar.element(at: 0) === element, "the element did not follow its tab")
+
+    for position in 0..<applet.publishedTabs.count {
+      let each = try XCTUnwrap(bar.element(at: position))
+
+      XCTAssertEqual(each.accessibilityIdentifier(), "tab-\(position)")
+      XCTAssertEqual(each.accessibilityFrame(), bar.screenFrame(ofTab: position))
+      XCTAssertEqual(applet.publishedTabs.entry(at: position)?.position, position)
+    }
+  }
+
+  /// Catches a directory a tab reports that the palette cannot search. The tab list reads the
+  /// directory live, so the detail follows the shell's report and a new report replaces it.
+  func testATabListCarriesTheWorkingDirectoryTheShellLastReported() {
+    let (applet, engine, _, _) = makeApplet()
+    let id = applet.publishedTabs.first.id
+
+    engine.sessions[0].onEvent?(.workingDirectoryChanged("/synthetic/first"))
+    XCTAssertEqual(applet.publishedTabs.details(of: id), ["/synthetic/first"])
+    XCTAssertEqual(applet.publishedTabs.first.details, ["/synthetic/first"])
+
+    engine.sessions[0].onEvent?(.workingDirectoryChanged("/synthetic/second"))
+    XCTAssertEqual(applet.publishedTabs.details(of: id), ["/synthetic/second"])
+  }
+
+  /// Catches a bar list that keeps a closed pane's applet alive. A caller holds the list, as the
+  /// bar does. The applet goes when its owner lets it go, and the list then holds no tabs.
+  func testTheBarsListDoesNotKeepTheApplet() {
+    var list: AppletTabList?
+    weak var watched: TerminalApplet?
+
+    autoreleasepool {
+      let engine = FakeEngine()
+      let applet = TerminalApplet(
+        engine: engine, directories: .testing(home: NSHomeDirectory()))
+
+      applet.start(origin: .user)
+      watched = applet
+      list = applet.publishedTabs
+      applet.close()
+    }
+
+    XCTAssertNil(watched, "the tab list kept the applet alive")
+    XCTAssertEqual(list?.count, 0)
   }
 
   /// Opens tabs until there are `count`, each titled by its index, and returns their IDs.

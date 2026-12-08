@@ -444,6 +444,46 @@ final class BrowserRunEndTests: XCTestCase {
     XCTAssertNil(harness.applet.popupOwners[popup.id])
   }
 
+  /// Catches a spared pop-up that shows no run-ended marker until some later refresh. A pop-up the
+  /// run's script opened is in no owner table, and a grant end refreshed only the owner table's
+  /// tabs. The marker must be on the published entry as soon as the grant ends.
+  func testASparedPopUpShowsTheRunEndedMarkerAtOnce() async throws {
+    let harness = try await make(hosting: .focusedWindow)
+    defer { harness.stop() }
+
+    let driver = ControllerDriver(harness)
+    let (reference, _) = try await opened(driver, "/popup-source", titled: "Source")
+
+    let opener = try driver.fields(
+      driver.send(
+        "run-gesture-script",
+        ["source": .string("window.open('/input'); return 1"), "world": .string("page")],
+        on: reference, holding: driver.powers.union([.browserInput])))
+
+    guard case .string(let handle)? = opener["handle"] else { return XCTFail("no handle") }
+
+    _ = try await driver.outcome(of: handle, on: reference)
+    await harness.host.until("the pop-up opens and loads") {
+      harness.applet.tabCount == 3 && harness.applet.tabs.last?.pageTitle == "Input"
+        && harness.applet.tabs.last?.isLoading == false
+    }
+
+    let popup = try XCTUnwrap(harness.applet.tabs.last)
+
+    harness.applet.selectTab(id: popup.id)
+    XCTAssertTrue(harness.tab === popup, "the pop-up is not the selected tab")
+    harness.window?.makeFirstResponder(popup.webView)
+    await type("typed", into: popup, in: harness)
+
+    XCTAssertNotNil(harness.applet.popupOwners[popup.id])
+    XCTAssertNil(harness.applet.tabOwner(of: popup.id))
+
+    harness.applet.grantDidEnd(driver.grant)
+
+    XCTAssertTrue(harness.applet.showsRunEnded(popup), "the pop-up was not spared")
+    XCTAssertNotNil(marked(harness, popup), "the spared pop-up's entry shows no marker")
+  }
+
   /// Catches a rebuilt view that takes the keyboard away, or one that keeps the old settings. The
   /// fresh view holds focus when the old one did, and carries the default zoom and user agent.
   func testTheFreshViewTakesKeyFocusBackAndHasDefaultPageSettings() async throws {

@@ -237,6 +237,7 @@ extension CaptureRequest {
   /// request that the applet does not take is refused as unsupported content. A named tab that is
   /// not among `tabs` is refused as unknown, and one that is among them but not selected is refused
   /// as unselected.
+  @MainActor
   public func refusal(tabs: AppletTabList, takesFullPage: Bool = false) -> CaptureFailure? {
     if target == .fullPage, !takesFullPage { return CaptureFailure(.unsupportedContent) }
 

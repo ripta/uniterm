@@ -47,7 +47,11 @@ public final class QuestionsApplet: Applet {
 
   public private(set) var title = QuestionsApplet.untitled
   public private(set) var segments: [AppletSegment] = []
-  public private(set) var publishedTabs: AppletTabList
+  public let publishedTabs: AppletTabList
+
+  /// The one store of published entries. A refresh updates it in place, so a tab's accessibility
+  /// element is the same object across a title or selection change.
+  private let tabStore: AppletTabStore
 
   private static let untitled = "Questions"
 
@@ -93,7 +97,11 @@ public final class QuestionsApplet: Applet {
   /// A pane with no tab. `cap` is the most tabs, and so the most open forms, the pane holds.
   public init(cap: Int = QuestionsApplet.defaultCap) {
     book = QuestionsBook(cap: cap)
-    publishedTabs = AppletTabList(first: AppletTab(id: emptyTabID, title: Self.untitled))
+
+    let store = AppletTabStore(entries: [AppletTabEntry(id: emptyTabID, title: Self.untitled)])
+
+    tabStore = store
+    publishedTabs = AppletTabList(following: store)
 
     wire()
     refresh()
@@ -122,8 +130,16 @@ public final class QuestionsApplet: Applet {
   public var isRunningSomething: Bool { false }
 
   private func wire() {
-    content.tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
-    content.tabBar.onClose = { [weak self] index in self?.closeTab(at: index) }
+    content.tabBar.onSelect = { [weak self] id in
+      guard let self, let index = book.entries.firstIndex(where: { $0.id == id }) else { return }
+
+      selectTab(at: index)
+    }
+    content.tabBar.onClose = { [weak self] id in
+      guard let self, let index = book.entries.firstIndex(where: { $0.id == id }) else { return }
+
+      closeTab(at: index)
+    }
     content.tabBar.onMenu = { [weak self] id in
       guard let self else { return nil }
 
@@ -456,14 +472,10 @@ public final class QuestionsApplet: Applet {
     book.remove(id)
   }
 
-  private var bookTabs: [AppletTab] {
-    book.entries.map { AppletTab(id: $0.id, title: tabs[$0.id]?.requester.name ?? "") }
-  }
-
   private func showSelected() {
     let tab = book.selected.flatMap { tabs[$0] }
 
-    content.show(tabs: bookTabs, selected: book.selectedIndex ?? 0, panel: tab?.panel)
+    content.show(tabs: publishedTabs, panel: tab?.panel)
   }
 
   // MARK: Lifecycle
@@ -484,7 +496,7 @@ public final class QuestionsApplet: Applet {
 
     for entry in book.entries { book.remove(entry.id) }
 
-    content.show(tabs: [], selected: 0, panel: nil)
+    content.show(tabs: publishedTabs, panel: nil)
 
     tabs = [:]
     content.tabBar.onSelect = nil
@@ -541,16 +553,22 @@ public final class QuestionsApplet: Applet {
       open > 0 ? [AppletSegment(symbolName: "questionmark.bubble", text: "\(open) open")] : []
 
     if book.isEmpty {
-      publishedTabs = AppletTabList(first: AppletTab(id: emptyTabID, title: Self.untitled))
+      tabStore.reconcile(ids: [emptyTabID]) { AppletTabEntry(id: $0, title: Self.untitled) }
+      tabStore.entry(for: emptyTabID)?.update(title: Self.untitled, markers: .init())
+      tabStore.selected = emptyTabID
     } else {
-      let all = bookTabs
+      tabStore.reconcile(ids: book.entries.map(\.id)) { AppletTabEntry(id: $0, title: "") }
 
-      publishedTabs = AppletTabList(
-        first: all[0], rest: Array(all.dropFirst()), selected: book.selected)
+      for entry in book.entries {
+        tabStore.entry(for: entry.id)?.update(
+          title: tabs[entry.id]?.requester.name ?? "", markers: .init())
+      }
+
+      if let selected = book.selected { tabStore.selected = selected }
     }
 
     content.show(
-      tabs: bookTabs, selected: book.selectedIndex ?? 0,
+      tabs: publishedTabs,
       panel: book.selected.flatMap { tabs[$0]?.panel })
 
     let shown = Shown(

@@ -342,7 +342,7 @@ extension BrowserApplet {
         with: .object(["kind": .string("invalid"), "message": .string("the result did not encode")])
       )
 
-      tabs.first { $0.id == tab }?.recordDebugResult(
+      tabByID[tab]?.recordDebugResult(
         handle, kind: kind, size: nil, reason: "invalid")
 
       return
@@ -350,7 +350,7 @@ extension BrowserApplet {
 
     let size = results.complete(handle, with: data)
 
-    tabs.first { $0.id == tab }?.recordDebugResult(handle, kind: kind, size: size)
+    tabByID[tab]?.recordDebugResult(handle, kind: kind, size: size)
   }
 
   private func finishProfile(_ handle: String, on tab: AppletTabID, body: NetworkBody) {
@@ -360,7 +360,7 @@ extension BrowserApplet {
 
     let size = results.complete(handle, with: body.data)
 
-    tabs.first { $0.id == tab }?.recordDebugResult(handle, kind: "profile", size: size)
+    tabByID[tab]?.recordDebugResult(handle, kind: "profile", size: size)
   }
 
   private func failDebugResult(_ handle: String, on tab: AppletTabID, kind: String, error: Error) {
@@ -382,7 +382,7 @@ extension BrowserApplet {
 
     results.fail(handle, with: .object(["kind": .string(name), "message": .string(message)]))
 
-    tabs.first { $0.id == tab }?.recordDebugResult(handle, kind: kind, size: nil, reason: name)
+    tabByID[tab]?.recordDebugResult(handle, kind: kind, size: nil, reason: name)
   }
 
   private static func debugMessage(of failure: NetworkBodyError) -> String {
@@ -514,7 +514,7 @@ extension BrowserApplet {
         "message": .string("the debugger ended before the call could run: \(reason)"),
       ]))
 
-    if let owned = tabs.first(where: { $0.id == tab }) {
+    if let owned = tabByID[tab] {
       owned.debug.profiling = false
       owned.recordDebugResult(handle, kind: kind, size: nil, reason: reason)
     }

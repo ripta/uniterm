@@ -315,15 +315,15 @@ extension BrowserApplet: AppletCommandHandling {
     // The tab, its focus moves, and its load are one opening. A tab's own keyboard moves spend no
     // keyboard turn, since the command takes one kind.
     let opened = try host?.applet(self, take: .opening, for: command.budget) {
-      guard let id = openTab(startingIn: nil), let opened = tabs.first(where: { $0.id == id })
+      guard let id = openTab(startingIn: nil), let opened = tabByID[id]
       else { return false }
 
-      tabOwners[id] = caller
+      setOwner(caller, for: id)
 
       // The buffer starts here, so a reader that starts from this cursor sees the load below.
       let start = eventHub.log(for: id)?.newest ?? 0
 
-      refresh()
+      refresh(.tab(opened))
 
       // The text passed every check in `typedText`, so a false answer is not expected. The caller
       // still gets the reference, since it owns the tab that now exists.
@@ -382,7 +382,7 @@ extension BrowserApplet: AppletCommandHandling {
   private func select(_ owned: BrowserTab, for command: ValidatedAppletCommand)
     throws(AppletCommandError)
   {
-    guard let index = tabs.firstIndex(where: { $0 === owned }) else { return }
+    guard let index = position(of: owned) else { return }
 
     guard index != selectedIndex else { return selectTab(at: index) }
 
@@ -403,7 +403,7 @@ extension BrowserApplet: AppletCommandHandling {
   {
     let id = try namedTab(of: command)
 
-    guard let tab = tabs.first(where: { $0.id == id }) else {
+    guard let tab = tabByID[id] else {
       throw AppletCommandError(.notFound, "the tab is not open in that pane")
     }
 
@@ -483,8 +483,8 @@ extension BrowserApplet: AppletCommandHandling {
   public func adoptFirstTab(for caller: AppletCaller) {
     guard !closed else { return }
 
-    tabOwners[tab.id] = caller
-    refresh()
+    setOwner(caller, for: tab.id)
+    refresh(.tab(tab))
   }
 
   public func tabOwner(of tab: AppletTabID) -> AppletCaller? {
@@ -492,24 +492,33 @@ extension BrowserApplet: AppletCommandHandling {
   }
 
   public func grantDidEnd(_ caller: AppletCaller) {
-    endRun(of: caller)
+    let marked = endRun(of: caller)
+    let owned = ownedTabs(of: caller)
 
-    for (id, owner) in tabOwners where owner == caller { tabOwners[id] = nil }
-
-    refresh()
+    setOwners(nil, for: owned)
+    refresh(.tabs(Self.union(owned.compactMap { tabByID[$0] }, marked)))
   }
 
   private func releaseOwnedTabs() {
-    endRun(of: nil)
-    tabOwners.removeAll()
-    refresh()
+    let marked = endRun(of: nil)
+    let owned = Array(ownerTable.keys)
+
+    setOwners(nil, for: owned)
+    refresh(.tabs(Self.union(owned.compactMap { tabByID[$0] }, marked)))
+  }
+
+  /// The tabs of both lists, each once.
+  private static func union(_ first: [BrowserTab], _ second: [BrowserTab]) -> [BrowserTab] {
+    var seen = Set(first.map(\.id))
+
+    return first + second.filter { seen.insert($0.id).inserted }
   }
 
   public func authorityDidChange(_ authority: PaneAuthority) {
     guard authority != self.authority else { return }
 
     self.authority = authority
-    refresh()
+    refresh(.pane)
   }
 
   public func hostBadgeReachDidChange(_ width: CGFloat) {

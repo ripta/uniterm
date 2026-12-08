@@ -47,10 +47,14 @@ import Theme
 
       view = container
       container.bar = bar
-      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
+      bar.update(list: publishedTabs, canOpenTab: false)
       container.addSubview(bar)
 
-      bar.onSelect = { [weak self] index in self?.select(index) }
+      bar.onSelect = { [weak self] id in
+        guard let self, let index = self.publishedTabs.position(of: id) else { return }
+
+        self.select(index)
+      }
 
       bar.onMenu = { [weak self] id in
         guard let self else { return nil }
@@ -70,7 +74,7 @@ import Theme
 
       publishedTabs = AppletTabList(
         first: tabs[0], rest: Array(tabs.dropFirst()), selected: tabs[index].id)
-      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
+      bar.update(list: publishedTabs, canOpenTab: false)
       host?.appletTabsDidChange(self)
     }
 
@@ -119,7 +123,7 @@ import Theme
 
       publishedTabs = AppletTabList(
         first: tabs[0], rest: Array(tabs.dropFirst()), selected: publishedTabs.selected)
-      bar.update(tabs: publishedTabs.all, selected: selectedIndex, canOpenTab: false)
+      bar.update(list: publishedTabs, canOpenTab: false)
       host?.appletTabsDidChange(self)
       return true
     }
