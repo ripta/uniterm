@@ -410,11 +410,29 @@ The proposal is `implemented`. The row moved from `queue.md` to the end of `hist
   thread. The acceptance of 2026-11-22 covered one tab per stored tab, not file reads. Bug
   `20261207-terminal-restore-reads-scrollback-files-on-main-thread` is filed. Whether the deviation text should also
   name it is the user's call.
-- **One thread per close has no cap.** A cap or a pool is a design call the run did not make.
+- **One thread per close has no cap.** A cap or a pool is a design call the run did not make. A bug file holds the
+  options.
 - **Quit routes that skip `terminate(_:)`.** A logout's quit was not confirmed to pass through the guard. If it does
   not, it is held by `applicationShouldTerminate`, not dropped.
 - **UTERM-048.** `proposals.py check` reports an unanswered Pending override on an implemented proposal. Not this
   run's edit.
 - **Freeze hunks on UTERM-003, UTERM-017, and UTERM-042**, origin `other`. Not this run's edits.
 - **`ImageZoomTests`** stays under "Potential" in `spec/flaky-tests.md`, cause unconfirmed.
-- **The shared standards still allow a full UI run for a milestone.** The project rule overrides them here only.
+
+## Verification the plan named and the run skipped
+
+- **Viewing the held-read tests' screenshots.** Not done. A later UI run replaced the result bundle before it was
+  read. The tests' own assertions are the evidence.
+- **Launching the built app by hand with the hold hook.** Not done. The three held-read UI tests drive the same hook
+  in the real app, and the run stopped taking the screen for more than its scoped runs.
+
+## Crash folder
+
+One report appeared during the run: `xctest-2026-12-07-214229.ips`, a `SIGABRT`. Its process is a copy of `xctest`
+under the system temp folder, and its crashed thread sits in `nanosleep`. No frame is in uniterm's code. It reads as a
+stand-in process that a package test ends on purpose. The other new reports are `ImageDecoderHelper` and
+`DocumentDecoderHelper`, the helper processes the viewer tests crash on purpose. No `uniterm` report appeared.
+
+## Bug filed at the end
+
+`spec/bugs/20261208-pane-close-starts-a-thread-with-no-cap.md`, open and not confirmed, with three options.

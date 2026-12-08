@@ -125,3 +125,4 @@
 | [20261207-controller-click-opens-pop-ups-with-no-budget](20261207-controller-click-opens-pop-ups-with-no-budget.md) | A controller's click can open selected pop-up tabs and spend no budget | open, not confirmed |
 | [20261207-palette-ui-test-open-tab-wait-proves-nothing](20261207-palette-ui-test-open-tab-wait-proves-nothing.md) | The palette UI tests' wait for a new tab's prompt may pass on the first tab's prompt | open, not confirmed |
 | [20261207-terminal-restore-reads-scrollback-files-on-main-thread](20261207-terminal-restore-reads-scrollback-files-on-main-thread.md) | A restored terminal reads and deletes its scrollback files on the main thread | open |
+| [20261208-pane-close-starts-a-thread-with-no-cap](20261208-pane-close-starts-a-thread-with-no-cap.md) | Each pane close starts its own thread, with no cap on how many run at once | open, not confirmed |
