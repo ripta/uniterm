@@ -79,6 +79,39 @@ fixed ones.
   artifact. At the next sighting, the report names the crashed process, its version, and the faulting stack.
 - Status: unresolved.
 
+### `ControllerTrustTests.FilePolicyTests.testReadingAStoreNearTheBoundIsFast`, a wall-clock bound under load
+
+- Seen: 2026-12-08, once, in a full local `make test-package` run under `caffeinate`, while another session ran
+  `make ci` on the machine. The run had 5,995 tests and 2 failures. `FilePolicyTests.swift:308` read "5.0865 seconds
+  is not less than 3.0 seconds - read 8500 approvals in 5.0865 seconds". It did not run in CI, so it adds nothing to N.
+- Evidence: the class passed alone right after, in 43 tests with the other failing class. On an idle machine the read
+  takes 1.11 s of CPU time and 1.11 s of wall time. The read waits on nothing, so the 5.09 s was the same work
+  stretched by a busy machine.
+- Cause: the test bounded wall time. A wall bound fails under load by construction.
+- Changed: the bound is the same 3 s, now on the calling thread's CPU time. A busy machine does not stretch CPU time
+  the way it stretches wall time. The failure message prints the CPU time, the wall time, and the load averages. A
+  work counter in the reader, such as bytes scanned per entry, would pin linearity exactly. It needs a seam in the
+  product, which is a design call, so none was added. The date parser test already pins per-entry setup.
+- Tracing: at the next sighting, CPU time near 1 s with a long wall time and high load averages means the change did
+  not apply to that failure's cause. A CPU time over 3 s means the reader itself slowed down.
+- Status: fixed locally, awaiting a clean full run and clean CI runs.
+
+### `ImageViewerAppletTests.HelperClientTests.testThePeakFootprintOfALargeDecodeStaysNearTheImage`, a wait that ran out
+
+- Seen: 2026-12-08, once, in the same full local run as the entry above. `HelperClientTests.swift:608` failed with a
+  bare `XCTAssertTrue failed` after 26.8 s. Line 608 is the wait for the decoded image, not the footprint bound. The
+  20 s wait ran out. It did not run in CI, so it adds nothing to N.
+- Evidence: the class passed alone right after. The assertion printed nothing, so the helper's state at the time is
+  unknown.
+- Suspected cause, not confirmed: the same as `HelperClientTests.testAClientOpensAndDecodesThroughARealHelper`. A
+  loaded machine can leave the helper's pong late. The harness then ends the helper as unresponsive, and the decode
+  never answers. A 3000 by 2000 decode under a concurrent `make ci` may also run past 20 s. Neither is checked.
+- Changed: both waits in the test print the helper's events and whether it still runs, as the open test's waits do.
+  The footprint assertion prints the peak, the image size, and the bound.
+- Tracing: at the next sighting, an unresponsive end among the events confirms the pong lead. A running helper with no
+  `.image` event means the decode was slow. A refusal or other end names its own cause.
+- Status: unresolved.
+
 ### `ImageZoomTests`, a wait for sharp zoomed frames that never held
 
 - Seen: 2026-12-07, twice, both in full local `make test-package` runs under `caffeinate`, while other sessions ran
