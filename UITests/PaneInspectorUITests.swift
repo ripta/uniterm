@@ -60,6 +60,24 @@ final class PaneInspectorUITests: UnitermUITestCase {
     return launchApp(environment: environment, arguments: arguments)
   }
 
+  /// Narrows the main window until the open panel covers none of it. The panel opens at the screen's
+  /// top right, and on CI's 1024-point screen it covers the right half of the window. XCUITest then
+  /// sends a click aimed at a pane there to the panel instead, so a test that clicks a pane under it
+  /// never reaches the pane.
+  private func moveClearOfPanel(_ window: XCUIElement, in app: XCUIApplication) {
+    let shown = app.windows["pane-inspector"]
+
+    XCTAssertTrue(shown.appears(timeout: 10), "the panel is not open")
+
+    guard window.frame.intersects(shown.frame) else { return }
+
+    resize(window, toWidth: shown.frame.minX - window.frame.minX - 8)
+
+    XCTAssertTrue(
+      pollUntil(timeout: 5) { !window.frame.intersects(shown.frame) },
+      "the window \(window.frame) still lies under the panel \(shown.frame)")
+  }
+
   /// Catches a menu item that does not open the panel, one whose title changes with the panel's
   /// state, and a palette command that is missing or does not toggle. Both routes open and close the
   /// one panel. The item keeps its title either way, since a user's App Shortcuts remap matches the
@@ -469,6 +487,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
 
     openFromWindowMenu(in: app)
     XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    moveClearOfPanel(window, in: app)
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
@@ -730,6 +749,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
 
     openFromWindowMenu(in: app)
     XCTAssertTrue(panel(in: app).appears(timeout: 10))
+    moveClearOfPanel(window, in: app)
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
 
@@ -838,6 +858,7 @@ final class PaneInspectorUITests: UnitermUITestCase {
 
     openPane(in: app, keys: "d", modifiers: .command)
     XCTAssertTrue(window.groups["pane-2"].appears(timeout: 20))
+    moveClearOfPanel(window, in: app)
 
     pickButton(in: app).click()
     XCTAssertTrue(waitForPicking(true, in: app))
