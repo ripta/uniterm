@@ -46,7 +46,14 @@ The full UI suite takes 25 to 40 minutes and needs the screen left alone. Run it
 - For a small or local fix, run the regression test and the UI test classes the change reaches, with
   `make test-app-select UI_TESTS='...'`. Run the package tests with `make test-package-select` or `make test-package`.
 - Do not rerun the full `make test-app` suite after every fix.
-- Save a full run for a milestone, a row or final review, or a change to shared UI test helpers or app-wide code.
+- A milestone, a row review, and a final review run the UI classes whose tests check the changed behavior. Being a
+  milestone or a review is not a reason for a full run.
+- A change that every UI test passes through is not a reason for a full run either. The launch path and command
+  dispatch are examples. Every test launching the app does not mean every test checks the launch. Run the classes
+  that test the changed behavior.
+- Run the full suite only for a change to shared UI test helpers, or when the user asks for it.
+- A `/work-queue` plan names the UI classes for each milestone and review. It names the full suite only under the
+  bullet above.
 - CI runs the full UI suite on every pull request that needs a build, so landing still covers what a scoped check
   skips.
 
