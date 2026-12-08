@@ -564,6 +564,7 @@ None.
 - The bounds are run best guesses: 32 commands, 8 keys on one command, 64 keys in all, a name of at most 64 bytes, a
   title of at most 80 bytes, a read wait of at most 30000 ms, and 64 events in one reply. The buffer's 256 is the
   settled bound. See the Decision Log entry of 2026-12-01.
+  The bound on keys for one command is superseded in part by UTERM-029; see Decision Log.
 - A cursor holds the run's epoch in its high bits and an event count in its low bits, so a cursor from before the run
   is told from one past the newest. The raw read's reply also names the declared commands, which `command-events`
   hands to `each-command` to refuse a handler for an undeclared name.
@@ -815,6 +816,7 @@ Amended 2026-11-20; see Decision Log.
     letters, digits, hyphens, and underscores, a title of at most 80 bytes with no control character, a key spelling of
     at most 48 bytes, a wait of at most 30000 ms, and 64 events in one reply. A declaration of no command, a name or a
     key bound twice, and a key spelled two ways for one chord are refused. The text only said "the bound".
+    The bound on keys for one command is superseded in part by UTERM-029; see Decision Log.
   - Modifiers spell in the order `cmd`, `ctrl`, `opt`, `shift`. The reader also takes `command`, `control`, `option`,
     `alt`, any order, and a capital letter as Shift. The canonical spelling is what an approval stores. The text said
     "a fixed order" with `:cmd-shift-g` as its one example.
@@ -875,6 +877,8 @@ Amended 2026-11-20; see Decision Log.
   disconnected. That narrows "Which panes take a controller's keys" and "When commands are live" for that pane alone.
   At a pane that is both a controller's member and a driver's own pane, both controllers' rows are listed and keys go to
   the driver alone, which narrows "Where a controller lives". Every other pane keeps the rules as written.
+- 2026-12-08: Superseded in part by UTERM-029. The bound on keys for one command moves from 8 to 10, so one command can
+  take the ten digit keys. The other bounds stand, including 64 keys in all.
 
 ## References
 

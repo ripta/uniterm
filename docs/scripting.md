@@ -382,7 +382,7 @@ sent. A driver that never declares a command gets no command frame.
   after the hello. The `id` is required, as in every request.
 - A command has a `name` and a `title`, and may have `keys`. A key is the spelling under "Commands" above, written as a
   JSON string without the colon, such as `"cmd-shift-g"`. A different spelling of the same key is the same key. The
-  bounds are a script's: at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+  bounds are a script's: at most 32 commands, 10 keys on one command, and 64 keys in all. A name is at most 64 bytes of
   lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character. A name
   or a key used twice is refused. So is a key the app does not know, and a field of a command other than `name`,
   `title`, and `keys`.
@@ -709,7 +709,7 @@ event and acts on it. A key may be bound to a command too. See "Keys" below.
 - A command has a `:name`, a keyword, and a `:title`, a string. It may have `:keys`, a list of keywords. A string where a
   keyword belongs, or a keyword where a string belongs, refuses the file. So does a name used twice, a key bound twice,
   and an unknown key.
-- A declaration holds at most 32 commands, 8 keys on one command, and 64 keys in all. A name is at most 64 bytes of
+- A declaration holds at most 32 commands, 10 keys on one command, and 64 keys in all. A name is at most 64 bytes of
   lowercase letters, digits, hyphens, and underscores. A title is at most 80 bytes with no control character.
 - A package's `controller.json` cannot declare commands, and the error says so. A program that talks to the socket
   directly cannot either.
@@ -846,6 +846,14 @@ beside its terminal. The app does not bundle it. Run it with
   that terminal. Once the first slide shows, the terminal may be disconnected again.
 - The slide pane takes focus. Right, Down, Page Down, and Space step forward. Left, Up, and Page Up step back. The
   palette has Next Slide, Previous Slide, Zoom Slide, and Stop Presentation.
+- Go to Slide takes the digit keys. Type a number and press Return to jump. The status bar shows the number as it
+  grows. Escape, a step key, or five seconds without a digit clears it. A number out of range leaves the slide and says
+  the range. Home and End show the first and last slide.
+- Go to Slide from the palette shows an index of slide numbers and titles, twelve to a page. A title is the slide's first
+  heading, and a slide with none lists by number. Up and Down move the highlight, the page keys turn the page, Return
+  jumps to the highlighted slide, and Escape closes the index. With a notes window open, the index and the typed number
+  show there. Without one, the index shows in the slide pane. On a layout whose digits need Shift, such as AZERTY, typed
+  numbers do not reach the presenter, and the index is the way to jump.
 - Zoom Slide, bound to Z, makes the slide pane fill its window, and the same command ends the zoom. A zoom the user or
   another program started is the user's to end with Zoom Pane.
 - With exactly two separate displays, the presenter moves its own window to the audience display with `place-window`.

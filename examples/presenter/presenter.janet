@@ -12,6 +12,18 @@
 # Up, and Page Up step back. Each step is also a command in the palette, and so is Stop
 # Presentation, which has no key. Ctrl-C in this terminal ends the presentation too.
 #
+# Type a slide number and press Return to jump to it. The status bar shows the number as you type.
+# Escape clears it, and so does a step key or a few seconds of quiet. A number out of range leaves
+# the slide in place and says the range. Home shows the first slide and End the last.
+#
+# Go to Slide in the palette shows an index of slide numbers and titles. A slide's title is its
+# first heading, and a slide with none lists by number. Up and Down move the highlight. Left, Right,
+# Page Up, Page Down, and Space turn the page. Return jumps to the highlighted slide, and Escape
+# closes the index. With a notes window open, the index and the typed number show there, where the
+# audience does not see them. Without one, the index shows in the slide pane. On a layout whose
+# digits need Shift, such as AZERTY, typed numbers do not reach the presenter, and the index is the
+# way to jump.
+#
 # The deck is one Markdown file. A line of exactly `---` ends a slide when a blank line comes before
 # it, or it starts the deck. It never ends one when it sits right under a line of text, inside a
 # code fence, inside a <pre>, <script>, <style>, or <textarea> block, or inside an HTML comment or
@@ -54,7 +66,14 @@
                :keys [:left :up :page-up]}
               {:name :stop-presentation
                :title "Stop Presentation"}
-              {:name :zoom-slide :title "Zoom Slide" :keys [:z]}]})
+              {:name :zoom-slide :title "Zoom Slide" :keys [:z]}
+              {:name :go-to-slide
+               :title "Go to Slide"
+               :keys [:0 :1 :2 :3 :4 :5 :6 :7 :8 :9]}
+              {:name :jump-to-typed-slide :title "Jump to Typed Slide" :keys [:return]}
+              {:name :clear-typed-slide :title "Clear Typed Slide" :keys [:escape]}
+              {:name :first-slide :title "First Slide" :keys [:home]}
+              {:name :last-slide :title "Last Slide" :keys [:end]}]})
 
 (import uniterm)
 
@@ -65,6 +84,31 @@
 
 # A read for a command waits this long at most, so Ctrl-C ends the presenter within a second.
 (def- poll-millis 1000)
+
+# A typed slide number clears after this many seconds without a digit, so a stale number never
+# fires on a later Return. The interval is its own, apart from the read timeout above. A read that
+# times out still checks it, so it ends within one read of passing.
+(def- typed-clear-seconds 5)
+
+# The most digits a typed number holds. More digits are ignored.
+(def- max-typed-digits 6)
+
+# The slides the index lists on one page.
+#
+# The viewer shrinks type down to a floor of 15 pixels, and a line of the index takes about 25
+# pixels there. A page also holds two short paragraphs and a list's margins.
+#
+# So a page fits with no scrolling in a pane of at least 800 by 500 pixels. A smaller pane may
+# scroll, and each page names the highlighted entry at its top so it stays in view.
+(def- index-page-size 12)
+
+# A title is cut to this many characters before it is escaped, so an entry fits one line in the
+# pane above.
+(def- index-title-chars 60)
+
+# The clock a test can replace, so no test waits for real. It returns seconds.
+(defn- clock []
+  ((dyn :presenter-clock os/clock)))
 
 # Consecutive failed reads that end the presenter, and how long to wait after each one. The wait
 # spreads five failures over a couple of seconds, so a burst of instant failures cannot end a talk
@@ -455,6 +499,42 @@
 
   ranges)
 
+(def- heading-text
+  (peg/compile ~(* (between 0 3 " ") (between 1 6 "#") (some (set " \t")) (<- (any 1)))))
+
+(def- heading-close
+  (peg/compile ~(* (<- (to (* (some (set " \t")) (some "#") (any (set " \t")) -1)))
+                   (some (set " \t")) (some "#") (any (set " \t")) -1)))
+
+# The text of a slide's first heading, as the deck wrote it, or nil. A line inside a code fence, or
+# inside an HTML block that runs past blank lines, is raw text and no heading. The text is untrusted
+# Markdown, so the index escapes it before it shows.
+(defn- heading-title [text]
+  (var block nil)
+  (var found nil)
+
+  (each line (deck-lines text)
+    (unless found
+      (cond
+        (and block (= (block :type) :fence))
+        (when (closes-fence? line block) (set block nil))
+
+        block
+        (when (ends-html? (block :kind) line) (set block nil))
+
+        (if-let [opened (get (peg/match fence-open line) 0)]
+          (set block {:type :fence :char (opened 0) :size (opened 1)})
+          (if-let [kind (html-kind line)]
+            (unless (ends-html? kind line) (set block {:type :html :kind kind}))
+            (when-let [heading (peg/match heading-text line)]
+              (def trimmed (string/trim (heading 0)))
+              (def closed (peg/match heading-close trimmed))
+              (def title (string/trim (if closed (closed 0) trimmed)))
+
+              (unless (empty? title) (set found title))))))))
+
+  found)
+
 (defn- mentioned-labels [text]
   (def names @{})
 
@@ -517,6 +597,7 @@
                         :top (+ top 1)
                         :bottom (+ bottom 1)
                         :text (string text addition)
+                        :title (heading-title text)
                         :notes (string/join speaker "\n\n")
                         :tagged (not (empty? speaker))
                         :own-bytes (length text)
@@ -649,13 +730,99 @@
 
   viewer)
 
-(defn- show [viewer slide folder]
+# Controls, including the C1 range, and every kind of white space become one space, so a title is
+# one line.
+(def- title-gap
+  (peg/compile ~(some (+ (set " \t\r\n\x0b\x0c") (range "\x00\x1f") "\x7f"
+                         (* "\xc2" (range "\x80\x9f"))))))
+
+# The first characters of a text, cut on a character boundary.
+(defn- cut-characters [text limit]
+  (def size (length text))
+  (var index 0)
+  (var count 0)
+
+  (while (and (< index size) (< count limit))
+    (def byte (text index))
+    (def lead (cond (< byte 0xc0) 1 (< byte 0xe0) 2 (< byte 0xf0) 3 4))
+
+    (+= index (min lead (- size index)))
+    (++ count))
+
+  (string/slice text 0 index))
+
+# A backslash before any ASCII punctuation character makes it plain text in Markdown, so a title
+# that holds an image reference, a link, a tag, or an entity shows as the characters it holds.
+(defn- escape-markdown [text]
+  (def out @"")
+
+  (each byte text
+    (when (or (<= 0x21 byte 0x2f) (<= 0x3a byte 0x40) (<= 0x5b byte 0x60) (<= 0x7b byte 0x7e))
+      (buffer/push-byte out 92))
+
+    (buffer/push-byte out byte))
+
+  (string out))
+
+# A slide's title as one line of Markdown text, or nil when it has none.
+(defn- index-title [slide]
+  (when-let [raw (slide :title)]
+    (def flat (string/trim (peg/replace-all title-gap " " raw)))
+
+    (unless (empty? flat)
+      (def head (cut-characters flat index-title-chars))
+
+      (string (escape-markdown head) (if (< (length head) (length flat)) "..." "")))))
+
+(defn- index-label [slide]
+  (def title (index-title slide))
+
+  (if title (string (slide :number) ": " title) (string (slide :number))))
+
+(defn- index-pages [slides]
+  (div (+ (length slides) index-page-size -1) index-page-size))
+
+# The Markdown of the index page that holds the highlighted slide: a header, a line naming the
+# highlighted entry, one list line per slide, and a footer of keys.
+#
+# The highlighted entry is marked in the list and named above it, so it stays in view in a pane too
+# small for the whole page. A non-empty `typed` replaces the naming line with the typed number.
+(defn- index-markdown [slides highlight typed]
+  (def page (div highlight index-page-size))
+  (def first-entry (* page index-page-size))
+  (def last-entry (min (length slides) (+ first-entry index-page-size)))
+  (def entries @[])
+
+  (for at first-entry last-entry
+    (def label (index-label (slides at)))
+
+    (array/push entries (if (= at highlight) (string "- **\xe2\x96\xb6 " label "**") (string "- " label))))
+
+  (def jump
+    (if (empty? typed)
+      (string "Return jumps to **" (index-label (slides highlight)) "**.")
+      (string "You typed **" typed "**. Return jumps to slide " typed ".")))
+
+  (string "**Go to slide.** Page " (+ page 1) " of " (index-pages slides) ".\n\n"
+          jump "\n\n"
+          (string/join entries "\n") "\n\n"
+          "Up and Down move. Left and Right turn the page. Escape closes."))
+
+(defn- typed-markdown [typed total]
+  (string "**Go to slide:** " typed " of " total "\n\nReturn jumps. Escape clears."))
+
+(defn- show-text [viewer text folder]
   (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown
-                        {:text (slide :text) :style "slide" :base-folder folder}))
+                        {:text text :style "slide" :base-folder folder}))
+
+(defn- show [viewer slide folder]
+  (show-text viewer (slide :text) folder))
+
+(defn- show-plain [viewer text]
+  (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown {:text text}))
 
 (defn- show-notes [viewer slide]
-  (uniterm/send-command viewer :text-viewer viewer-schema :show-markdown
-                        {:text (slide :notes)}))
+  (show-plain viewer (slide :notes)))
 
 (defn- zoom-slide [viewer]
   (def unzoomed (uniterm/unzoom-pane viewer))
@@ -711,43 +878,201 @@
   (string "The notes pane closed or left its window, so speaker notes are no longer shown. "
           "The slides keep stepping."))
 
+(defn- digit-of [input]
+  (def text (string input))
+
+  (when (and (= (length text) 1) (<= 48 (text 0) 57)) text))
+
+(defn- number-of [digits]
+  (var number 0)
+
+  (each byte digits (set number (+ (* number 10) (- byte 48))))
+
+  number)
+
 (defn- step-loop [reader viewer slides folder notes]
+  (def total (length slides))
   (var notes-viewer notes)
   (var index 0)
   (var failures 0)
   (var running true)
+  (var typed "")
+  (var typed-at 0)
+  (var now 0)
+  (var listing false)
+  (var highlight 0)
+
+  # A failed send to the slide pane ends the run when the pane is gone. Any other failure is told
+  # and the pane keeps what it showed. It returns whether the text showed.
+  (defn draw-slide-pane [text label]
+    (def [ok result] (protect (show-text viewer text folder)))
+
+    (unless ok
+      (when (interrupted? result) (error result))
+
+      (if (= (kind-of result) :not-found)
+        (do
+          (set running false)
+          (warn slide-pane-left))
+        (status :error (string label " did not show: " (describe result)))))
+
+    ok)
+
+  (defn draw-notes [text]
+    (when notes-viewer
+      (def [sent reason] (protect (show-plain notes-viewer text)))
+
+      (unless sent
+        (when (interrupted? reason) (error reason))
+
+        (if (= (kind-of reason) :not-found)
+          (do
+            (set notes-viewer nil)
+
+            (if listing
+              (do
+                (set listing false)
+                (set typed "")
+                (warn (string notes-pane-left " The index closed with it.")))
+              (warn notes-pane-left)))
+          (warn (string "Speaker notes did not show: " (describe reason)))))))
+
+  # What the notes window holds: the index, else the typed number, else the slide's notes.
+  (defn refresh-notes []
+    (draw-notes
+      (cond
+        listing (index-markdown slides highlight typed)
+        (not (empty? typed)) (typed-markdown typed total)
+        ((slides index) :notes))))
+
+  # Draws the index or the current slide where the index belongs. With a notes window that is the
+  # notes window, which the audience does not see. Without one it is the slide pane.
+  (defn refresh-index []
+    (if notes-viewer
+      (refresh-notes)
+      (if listing
+        (draw-slide-pane (index-markdown slides highlight "") "The slide index")
+        (draw-slide-pane ((slides index) :text) (string "Slide " (+ index 1))))))
 
   (defn go [target]
     (cond
       (< target 0)
-      (status :info "This is the first slide.")
+      (do (status :info "This is the first slide.") false)
 
-      (>= target (length slides))
-      (status :info "This is the last slide.")
+      (>= target total)
+      (do (status :info "This is the last slide.") false)
 
-      (let [[ok result] (protect (show viewer (slides target) folder))]
-        (if ok
-          (do
-            (set index target)
-            (when notes-viewer
-              (def [sent reason] (protect (show-notes notes-viewer (slides target))))
-              (unless sent
-                (when (interrupted? reason) (error reason))
+      (if (draw-slide-pane ((slides target) :text) (string "Slide " (+ target 1)))
+        (do
+          (set index target)
+          (when notes-viewer (draw-notes ((slides target) :notes)))
+          true)
+        false)))
 
-                (if (= (kind-of reason) :not-found)
-                  (do
-                    (set notes-viewer nil)
-                    (warn notes-pane-left))
-                  (warn (string "Speaker notes did not show: " (describe reason)))))))
-          (do
-            (when (interrupted? result) (error result))
+  (defn clear-typed []
+    (unless (empty? typed)
+      (set typed "")
+      (status :info "Slide number cleared.")
+      (when notes-viewer (refresh-notes))))
 
-            (if (= (kind-of result) :not-found)
-              (do
-                (set running false)
-                (warn slide-pane-left))
-              (status :error
-                      (string "Slide " (+ target 1) " did not show: " (describe result)))))))))
+  (defn expire-typed []
+    (when (and (not (empty? typed)) (> (- now typed-at) typed-clear-seconds))
+      (clear-typed)))
+
+  (defn type-digit [digit]
+    (when (< (length typed) max-typed-digits)
+      (set typed (string typed digit)))
+
+    (set typed-at now)
+    (status :info (string "Go to slide: " typed " of " total ". Return jumps. Escape clears."))
+    (when notes-viewer (refresh-notes)))
+
+  (defn open-index []
+    (clear-typed)
+    (set listing true)
+    (set highlight index)
+    (refresh-index))
+
+  (defn close-index []
+    (clear-typed)
+    (set listing false)
+    (refresh-index))
+
+  (defn jump [number]
+    (set typed "")
+
+    (if (or (< number 1) (> number total))
+      (do
+        (status :warning
+                (string "There is no slide " number ". Slides run from 1 to " total "."))
+        (when notes-viewer (refresh-notes)))
+      (when (go (- number 1))
+        (set listing false)
+        (status :info (string "Slide " number " of " total ".")))))
+
+  (defn move-highlight [target]
+    (cond
+      (< target 0) (status :info "This is the first slide.")
+      (>= target total) (status :info "This is the last slide.")
+      (do
+        (set highlight target)
+        (refresh-index))))
+
+  (defn page-index [direction]
+    (def page (div highlight index-page-size))
+
+    (cond
+      (and (> direction 0) (>= (+ page 1) (index-pages slides)))
+      (status :info "This is the last page of the index.")
+
+      (and (< direction 0) (= page 0))
+      (status :info "This is the first page of the index.")
+
+      (do
+        (set highlight
+             (min (- total 1) (max 0 (+ highlight (* direction index-page-size)))))
+        (refresh-index))))
+
+  # A step key clears a typed number first. While the index shows, Up and Down move the highlight
+  # and every other step key turns the page, so the palette's step commands page too.
+  (defn step [direction input]
+    (clear-typed)
+
+    (cond
+      (not listing) (go (+ index direction))
+      (or (= input :up) (= input :down)) (move-highlight (+ highlight direction))
+      (page-index direction)))
+
+  (defn end-slide [target]
+    (clear-typed)
+
+    (if listing
+      (do
+        (set highlight target)
+        (refresh-index))
+      (go target)))
+
+  (defn handle [event]
+    (case (event :name)
+      :next-slide (step 1 (event :input))
+      :previous-slide (step -1 (event :input))
+      :first-slide (end-slide 0)
+      :last-slide (end-slide (- total 1))
+      :zoom-slide (zoom-slide viewer)
+      :stop-presentation (set running false)
+
+      :go-to-slide
+      (if-let [digit (digit-of (event :input))] (type-digit digit) (open-index))
+
+      :jump-to-typed-slide
+      (cond
+        (not (empty? typed)) (jump (number-of typed))
+        listing (jump (+ highlight 1)))
+
+      :clear-typed-slide
+      (cond
+        listing (close-index)
+        (not (empty? typed)) (clear-typed))))
 
   (while running
     (def [ok event] (protect (uniterm/next-command reader poll-millis)))
@@ -756,19 +1081,17 @@
       ok
       (do
         (set failures 0)
+        (set now (clock))
 
-        (when event
-          (def [handled result]
-            (protect
-              (case (event :name)
-                :next-slide (go (+ index 1))
-                :previous-slide (go (- index 1))
-                :zoom-slide (zoom-slide viewer)
-                :stop-presentation (set running false))))
+        (def [handled result]
+          (protect
+            (do
+              (expire-typed)
+              (when event (handle event)))))
 
-          (unless handled
-            (when (interrupted? result) (error result))
-            (status :error (string "The presenter hit an error: " (describe result))))))
+        (unless handled
+          (when (interrupted? result) (error result))
+          (status :error (string "The presenter hit an error: " (describe result)))))
 
       (= (kind-of event) :ended)
       (set running false)
@@ -829,6 +1152,8 @@
   (print "Presenting " (length slides) (if (= (length slides) 1) " slide" " slides")
          " in the pane to the right of this terminal.")
   (print "Next Slide: Right, Down, Page Down, or Space. Previous Slide: Left, Up, or Page Up.")
+  (print "Type a slide number and press Return to jump. Home and End show the first and last slide.")
+  (print "Go to Slide in the palette shows an index of titles. Escape closes it.")
   (print "Zoom Slide: Z or its command in the palette. Zoom Pane ends a zoom of another pane.")
   (print "Both step commands are in the command palette, which also has Stop Presentation.")
   (print "To end the presentation, run Stop Presentation, or press Ctrl-C in this terminal.")

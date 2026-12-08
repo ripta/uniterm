@@ -380,6 +380,96 @@ final class PresentationUITests: UnitermUITestCase {
     keepElementScreenshot(window, named: "presenter-after-stop")
   }
 
+  /// Catches Go to Slide that does not work in the real app: a digit key that never reaches the
+  /// presenter, a status bar that does not show the typed number, a Return that does not jump, a
+  /// range that is not posted, Home and End that do not move, and an index that the palette does
+  /// not open or that Up and Return cannot jump from. It runs the repo's example on three slides.
+  ///
+  /// The index is the way to jump on a layout whose digit row needs Shift, such as AZERTY. A test
+  /// cannot type that layout, so this drives the index from the palette and leaves the keyboard
+  /// itself to a hand check. A real AZERTY keyboard is the check this test cannot make.
+  ///
+  /// Attaches `presenter-typed-number`, `presenter-number-out-of-range`, and `presenter-index`.
+  func testTypedDigitsAndTheIndexJumpToASlideInThePresenter() throws {
+    try write("PROMPT='%% '\nRPROMPT=''\n", to: scratch + "-shell/.zshrc")
+
+    let app = launchApp(environment: Self.oneDisplay)
+    let window = mainWindow(in: app)
+    let (run, _) = try startPresenter(in: app)
+    let message = window.staticTexts["status-message"]
+
+    func showsRed() -> Bool { share(of: window, matching: isRed).pixels > 0.01 }
+    func showsBlue() -> Bool { share(of: window, matching: isBlue).pixels > 0.01 }
+
+    func openIndex() {
+      app.typeKey("k", modifierFlags: .command)
+
+      let palette = app.descendants(matching: .any)["command-palette"]
+
+      XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+      app.typeText("Go to Slide")
+      app.typeKey(.return, modifierFlags: [])
+      XCTAssertTrue(waitUntilGone(palette), "the palette stayed open")
+    }
+
+    app.typeKey("3", modifierFlags: [])
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("Go to slide: 3 of 3") },
+      "the status bar never showed the typed number: \(message.label). \(errorText(run))")
+    keepElementScreenshot(window, named: "presenter-typed-number")
+
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { showsBlue() && !showsRed() },
+      "Return did not jump to slide 3. \(errorText(run))")
+    XCTAssertTrue(waitFor(message, timeout: 10) { $0.contains("Slide 3 of 3") })
+
+    app.typeKey("9", modifierFlags: [])
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(
+      waitFor(message, timeout: 10) { $0.contains("There is no slide 9. Slides run from 1 to 3.") },
+      "the range was not posted: \(message.label)")
+    XCTAssertTrue(showsBlue(), "an out-of-range number moved the slide")
+    keepElementScreenshot(window, named: "presenter-number-out-of-range")
+
+    app.typeKey(.home, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { !showsBlue() && !showsRed() }, "Home did not show the first slide")
+    app.typeKey(.end, modifierFlags: [])
+    XCTAssertTrue(pollUntil(timeout: 20) { showsBlue() }, "End did not show the last slide")
+
+    openIndex()
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { !showsBlue() && !showsRed() },
+      "the index did not replace the slide. \(errorText(run))")
+    XCTAssertTrue(
+      waitFor(slidePane(in: window), timeout: 10) { $0 == "focused" },
+      "the slide pane lost the keyboard after Go to Slide. \(focusReport(app))")
+    keepElementScreenshot(window, named: "presenter-index")
+
+    app.typeKey(.upArrow, modifierFlags: [])
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { showsRed() && !showsBlue() },
+      "Up then Return did not jump to slide 2. \(errorText(run))")
+
+    openIndex()
+    XCTAssertTrue(pollUntil(timeout: 20) { !showsRed() }, "the index did not show again")
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(
+      pollUntil(timeout: 20) { showsRed() && !showsBlue() },
+      "Escape did not return to the current slide. \(errorText(run))")
+
+    app.typeKey("k", modifierFlags: .command)
+
+    let palette = app.descendants(matching: .any)["command-palette"]
+
+    XCTAssertTrue(palette.appears(timeout: 5), "the palette never showed")
+    app.typeText("Stop Presentation")
+    app.typeKey(.return, modifierFlags: [])
+    XCTAssertEqual(waitForFile(run.status), "exit=0\n", errorText(run))
+  }
+
   /// Catches a presenter that opens a notes window on one display, or that never tells the speaker
   /// why the tagged notes are not shown. The deck's first slide has a speaker notes comment. With
   /// one display the run's output says to connect the projector and rerun, no second window opens,

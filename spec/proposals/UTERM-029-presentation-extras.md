@@ -2,7 +2,7 @@
 
 **Status:** accepted
 **Created:** 2026-11-15
-**Updated:** 2026-11-27
+**Updated:** 2026-12-08
 
 ## Dependencies
 
@@ -11,7 +11,7 @@
 - UTERM-030 M2, for slide images, which PDF pages and listed images extend
 - UTERM-032 M1, for the input file, which this proposal extends to a PDF and an image folder
 - UTERM-007, for the sandboxed document helper that draws PDF pages
-- UTERM-026, for the `notes:` syntax that wrapper decks use, and the notes window the index moves to
+- UTERM-026, for the `notes:` syntax that wrapper decks use, and the notes window the index shows in
 
 ## Impacts
 
@@ -30,7 +30,9 @@
 - UTERM-025 — "Stepping" and "Deck format rules": the presenter gains Go to Slide, First Slide, and Last Slide, and a
   deck may name PDF pages. Its Impacts line for this proposal cites a risk that this review replaced.
 - UTERM-026 — "Speaker notes" and "A second window": wrapper decks carry notes in its syntax, and Go to Slide's index
-  moves to its notes window once that window exists.
+  and typed number show in its notes window when one is open. Amended 2026-12-08; see Decision Log.
+- UTERM-024 — "Declaring commands": the bound on keys for one command moves from 8 to 10, so Go to Slide binds the ten
+  digits as one command. The bound on keys in all stays 64. Amended 2026-12-08; see Decision Log.
 - UTERM-003 — ScriptWire gains a message that carries the input file's descriptor. ScriptWire is at 0 under UTERM-063, so the message lands in place after UTERM-063 M2. Amended 2026-11-27; see Decision Log.
 
 ## Summary
@@ -188,32 +190,37 @@ Decision: the user types the slide number in the slide pane, as in Keynote and P
 commands in its file, under UTERM-024 as accepted. (autonomous)
 
 - Go to Slide is bound to the digit keys 0 through 9. From a digit key, it starts or extends a number, shown in the
-  status bar. From the palette, it shows an index slide of slide numbers and titles. The event's input field tells the
-  two apart, per UTERM-024 "Events".
+  status bar, and in the notes window when one is open. From the palette, it shows an index of slide numbers and
+  titles. The event's input field tells the two apart, per UTERM-024 "Events".
 - Jump to Typed Slide is bound to Return, and jumps to the typed number. Clear Typed Slide is bound to Escape.
 - First Slide and Last Slide are bound to Home and End, the image viewer's keys for the same steps.
-- The index shows in the slide pane until the user jumps or presses Escape, which returns to the current slide. While
-  it shows, Up and Down move a highlight from entry to entry and across its pages, and Return jumps to the highlighted
-  slide. Left, Right, Page Up, Page Down, and Space page the index. A typed number still jumps from the index. The
-  highlight opens on the current slide.
-- A slide's title is its first heading. A PDF page's title is its outline entry. A slide with neither lists by number.
+- The index shows in the notes window when one is open, since the audience does not see it. With no notes window, it
+  shows in the slide pane. It stays until the user jumps or presses Escape, which returns to the current slide. A notes
+  window exists only for a deck with tagged notes on two separate displays, per UTERM-026. If that window is lost while
+  the index shows there, the index closes with it, the typed number clears, and the status bar says so. Go to Slide
+  from the palette then follows the rule for no notes window.
+- While the index shows, Up and Down move a highlight from entry to entry and across its pages, and Return jumps to the
+  highlighted slide. Left, Right, Page Up, Page Down, and Space page the index. A typed number still jumps from the
+  index. The highlight opens on the current slide. A jump whose slide fails to draw leaves the index showing.
+- A slide's title is its first heading, written as an ATX heading outside a code fence and outside an HTML block that
+  runs past blank lines, such as a pre block or a comment. A PDF page's title is its outline entry. A slide with neither lists by number.
 - The new keys widen the presenter's key set, so a remembered approval asks once more, per UTERM-024 "What a remembered
   approval covers".
 - Escape and Return are not reserved keys. Return no longer activates a link the user tabbed to on the slide.
 - Digits match as UTERM-024 matches keys. On a layout whose digit row needs Shift, such as AZERTY, typed numbers do
   not reach the presenter, and the index with its highlight is the way to jump.
-- The index pages hold a fixed number of entries, chosen to fit at the shrink floor above a stated pane size.
+- The index pages hold twelve entries. A title is cut to 60 characters, so an entry is one line. At the viewer's shrink
+  floor of 15 pixels, a page fits with no scrolling in a pane of at least 800 by 500 pixels. Each page also names the
+  highlighted entry at its top, so it stays in view in a smaller pane, where the page scrolls.
 
 Rationale: a number is how people jump in every presentation app, and digits in the slide pane keep focus where
 stepping needs it. The index serves "the slide about X" with no new contract. Binding the digits to one command keeps
 the palette from listing a digit row that carries no digit. Slide titles declared at runtime would reopen UTERM-024's
 fixed registry, and a long deck would flood the palette with rows that match uniterm's own commands. A palette argument
 or a list chooser drawn by uniterm is a new palette contract with one caller. A Questions form is unbuilt, and needs
-the `ask-user` power. Typing in the presenter's terminal moves focus away from the slide. The index is projected to the
-audience. Converged in 3 passes. Amended 2026-11-20; see Decision Log.
-
-**Revisit:** when UTERM-026 M2, the presenter view, is done, move the index and the typed number into its notes window,
-which the audience does not see.
+the `ask-user` power. Typing in the presenter's terminal moves focus away from the slide. With no notes window, the
+index is projected to the audience, and with one it is not. Converged in 3 passes. Amended 2026-12-08; see Decision
+Log.
 
 **Revisit:** when a proposal adds UTERM-024's layout-aware key kind, bind the digits under it so typed numbers work on
 every layout.
@@ -234,6 +241,8 @@ Decision: every contract this proposal changes ships in one app bundle with its 
   older presenter declares the kind alone and fails by name when it calls `input-text` on a PDF or a folder.
 - The stored folder kind keeps its version, so a build without this proposal reads a folder remembered by a newer one.
   That older build shows images only, which is narrower.
+- An older app given the new presenter refuses its declaration by name, since ten digits on one command exceed that app's
+  bound of 8 keys on one command. Amended 2026-12-08; see Decision Log.
 
 ## Design Decisions (Open)
 
@@ -270,19 +279,21 @@ None.
 
 ### M1: Go to Slide
 
-**Status:** NOT STARTED
+**Status:** DONE
+
+Amended 2026-12-08; see Decision Log.
 
 - Typing a slide number in the slide pane and pressing Return shows that slide, and the status bar shows the number as
-  it is typed
-- Go to Slide from the palette shows the index. A number and Return jump from it, and Escape returns to the current
-  slide
+  it is typed. A notes window, when open, shows it too
+- Go to Slide from the palette shows the index, in the notes window when one is open and in the slide pane otherwise. A
+  number and Return jump from it, and Escape returns to the current slide
 - An index too long for one slide pages across slides that each fit the size cap, at the pane size the decision
   states, with each entry cut to one line
 - While the index shows, Up and Down move the highlight across entries and pages, and Return jumps to the highlighted
   slide. The highlight opens on the current slide
 - While the index shows, Home and End move the highlight to the first and last entry. Moving the highlight clears a
   typed number, and a typed number left standing wins over the highlight on Return
-- In a pane below the stated size, the highlighted entry stays visible
+- In a pane below the stated size, the highlighted entry stays visible, since each page names it at the top
 - Home and End show the first and last slide
 - A typed number out of range leaves the slide in place and posts the range
 - A step key, or a pause of a stated clear interval, clears a typed number, so a stale digit never fires on a later
@@ -294,6 +305,31 @@ None.
 - Digit bindings fire for the top row on a US layout. On an AZERTY layout, Go to Slide from the palette and the
   highlighted index jump to a chosen slide
 - A remembered approval of the presenter asks again once, and lists the new keys
+
+**As built:**
+
+- The presenter declares the ten digits as one Go to Slide command, plus Return, Escape, Home, and End as four more.
+  That is 22 keys of the 64 allowed. UTERM-024's bound of 8 keys on one command could not hold the digits, so the bound
+  moved to 10. See Decision Log 2026-12-08.
+- The index and the typed number show in the notes window when one is open. The package tests prove that against a fake
+  host. No UI test runs two displays, so a real notes window with an index is a check left to the user.
+- The typed number clears after 5 seconds without a digit. A read that times out still checks it, so a number clears
+  within one read of the interval passing. The presenter's clock is a hook a test replaces.
+- A page holds 12 entries and a title is cut to 60 characters. The 800 by 500 pixel figure comes from the viewer's CSS
+  at its 15 pixel floor and is computed, not measured in a pane of that size. The package tests prove each page fits
+  the 12288 byte slide limit in the worst case of four-byte characters and of all-punctuation titles.
+- A title is the first ATX heading outside a code fence. A setext heading is not a title, so such a slide lists by
+  number.
+- The AZERTY check is split. The palette route and the highlighted index are tested, in the package tests and in
+  `PresentationUITests`. A Shift-needing digit spells as another key than the bound plain digit, which
+  `ControllerKeyTests` proves. A real AZERTY keyboard was not driven. That is a check left to the user.
+- The remembered-approval check is proved by a package test of the new-keys narrowing, which lists the digits, Return,
+  Escape, Home, and End and not the keys the earlier approval held. `ControllerConsentUITests` pass unchanged. No UI
+  test drives the sheet for the presenter's new keys.
+- If the notes window closes while the index shows in it, the index closes and the status bar says so. The package tests
+  prove it against a fake host that fails the notes send as not found.
+- A title skips a heading-like line inside a code fence, a pre block, and a multi-line comment. A heading inside a plain
+  HTML block that ends at a blank line, such as a div, is still taken as a title.
 
 ### M2: PDF page references
 
@@ -428,6 +464,32 @@ None.
 - 2026-11-27: Brought in line with UTERM-063 at the user's direction. "Version skew" opened with "every contract this
   proposal changes ships in one app bundle with its peers, or is refused by version". Nothing is refused by version at
   0, so it now says "refused by name". The rest of the proposal was read and already lands its changes in place.
+- 2026-12-08 (work-queue, best guess): M1 built. Changes to the text, one marker each.
+  - Where the index shows. "Go to Slide" said "The index shows in the slide pane until the user jumps or presses
+    Escape", and carried the line "**Revisit:** when UTERM-026 M2, the presenter view, is done, move the index and the
+    typed number into its notes window, which the audience does not see." UTERM-026 M2 is DONE, so the hook fired. The
+    index and the typed number now show in the notes window when one is open, and the index shows in the slide pane and
+    the typed number in the status bar when none is. The status bar shows the typed number in both cases. The Revisit
+    line is removed. The rationale said "The index is projected to the audience", and now says that holds with no notes
+    window. M1's first two checks, the Impacts line for UTERM-026, and the Dependencies line changed to match. If this
+    guess is wrong, the index shows in the slide pane in every case, which is a change to the presenter script alone.
+  - The key bound. "Go to Slide" binds ten digits to one command, and UTERM-024's bound of 8 keys on one command
+    refused it. UTERM-024 calls that bound a run best guess, and this proposal's settled decision keeps the digits on
+    one command so the palette lists no digit row. The bound is now 10, and the bound of 64 keys in all stays. UTERM-024
+    is implemented and its 2026-12-01 bounds entry was an autonomous run best guess, not the user's. UTERM-024 carries
+    "Superseded in part by UTERM-029" on its two places that state the bound, and a Decision Log entry of 2026-12-08.
+    Its old session report is unchanged. If this guess is wrong, Go to Slide splits into commands of at most eight
+    digits each, and the palette lists a second row.
+  - The pane size and the figures. "Go to Slide" said the pages fit "above a stated pane size" and stated none. It now
+    states 12 entries, a 60 character title, and 800 by 500 pixels, and each page names the highlighted entry at the
+    top so a smaller pane keeps it in view.
+  - A lost notes window. When the notes window is lost while the index shows there, the index closes with it, the typed
+    number clears, and the status bar says so. Without this, the next highlight move drew the index in the slide pane in
+    front of the audience. A jump now closes the index only after its slide draws, so a failed draw leaves the index
+    true to the screen. The title rule also skips a heading-like line inside a pre block or a multi-line comment, which
+    the viewer renders as raw text. These are the fix round's changes to "Go to Slide".
+  - "Version skew" gains a line. An older app given the new presenter refuses its declaration by name, since ten keys
+    on one command exceed that app's bound of 8.
 
 ## References
 
