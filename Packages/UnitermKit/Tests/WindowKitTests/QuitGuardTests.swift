@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import XCTest
 
@@ -44,7 +45,7 @@ final class QuitGuardTests: XCTestCase {
       },
       makeController: { identifier, _ in
         try MainWindowController(
-          appearance: appearance, settings: store, identifier: identifier
+          appearance: appearance, settings: store, identifier: identifier, directories: .testing()
         ) { _, _ in
           let applet = FakeApplet()
           applet.title = "Fake \(log.made.count)"

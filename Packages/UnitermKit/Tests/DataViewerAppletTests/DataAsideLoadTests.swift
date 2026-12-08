@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -156,7 +157,8 @@ final class DataAsideLoadTests: XCTestCase {
     let old = try scratch.write("a.csv", csv(rows))
     let script = LoadScript()
     let budget = makeBudget()
-    let applet = DataViewerApplet(startDirectory: nil, budget: budget)
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: budget, directories: DirectoryResolver.testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -511,7 +513,8 @@ final class DataAsideLoadTests: XCTestCase {
     let old = try scratch.write("a.csv", csv(3))
     let description = DataViewerDescription(startDirectory: scratch.url.path, path: old.path)
     let applet = try DataViewerApplet(
-      restoring: description.appletDescription(), budget: makeBudget())
+      restoring: description.appletDescription(), budget: makeBudget(),
+      directories: DirectoryResolver.testing())
 
     let host = RecordingHost()
 
@@ -581,7 +584,8 @@ final class DataAsideLoadTests: XCTestCase {
   /// table, the description, and the first sent file, and the status bar warns once.
   func testASentFileCutOffNearItsEndKeepsTheOldTableAndTheFirstSentFile() async throws {
     let scratch = try Scratch(self)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
 
@@ -652,7 +656,8 @@ final class DataAsideLoadTests: XCTestCase {
   /// and that table finishes.
   func testAFailedSendBeforeAnyTableEndedSwapsBackToTheTableStillLoading() async throws {
     let scratch = try Scratch(self)
-    let applet = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let applet = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     let host = RecordingHost()
     let script = LoadScript()
     let gate = script.holds("a.csv")

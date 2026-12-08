@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import ControllerPackage
 import DefaultsTestSupport
+import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
@@ -37,13 +38,14 @@ final class PendingRequestsTests: XCTestCase {
       makeRestoredController: { identifier, restored in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, restoring: restored,
-          restoreApplet: { _ in FakeApplet() }, makeApplet: { _, _ in FakeApplet() }
+          restoreApplet: { _ in FakeApplet() }, directories: .testing(),
+          makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          makeApplet: { _, _ in FakeApplet() }
+          directories: .testing(), makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       })
 

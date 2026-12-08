@@ -1,5 +1,6 @@
 import AppKit
 import AppletTestSupport
+import DirectoryTestSupport
 import Foundation
 import HelperHost
 import ImageTestSupport
@@ -173,7 +174,7 @@ final class PaneFactory {
     let applet = ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget, bitmapBudget: bitmapBudget, scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper))
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
 
     return prepare(applet)
   }
@@ -186,7 +187,7 @@ final class PaneFactory {
       restoring: record.appletDescription(), settings: Harness.settings(),
       helperBudget: ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
       bitmapBudget: ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20), scanPace: scanPace,
-      slideshowSleep: Self.sleep(sleeper))
+      slideshowSleep: Self.sleep(sleeper), directories: DirectoryResolver.testing())
 
     return prepare(applet)
   }

@@ -1,8 +1,8 @@
 # UTERM-050: The Current Directory Never Blocks the Main Thread
 
-**Status:** accepted
+**Status:** implemented
 **Created:** 2026-11-22
-**Updated:** 2026-11-27
+**Updated:** 2026-12-07
 
 ## Dependencies
 
@@ -22,10 +22,10 @@
 An applet's `currentDirectory` stops checking the file system on the main thread, and so does every main-thread check of
 the same directories by the code that uses them. The rule goes into the applet contract, so no applet can break it
 later. The property returns the path as held. One resolver checks a directory off the main thread before a terminal
-starts in it or a panel opens in it. A fourth libghostty patch removes libghostty's own main-thread open of the start
-directory. A terminal tab that waits on its folder shows that it is waiting. `list-panes` reports the path as held
+starts in it or a panel opens in it. A sixth libghostty patch (006) removes libghostty's own main-thread open of the
+start directory. A terminal tab that waits on its folder shows that it is waiting. `list-panes` reports the path as held
 under a new key, in place, and retires `:directory` from its reply. No version bumps, which UTERM-063 keeps at 0.
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-07; see Decision Log.
 
 ## Motivation
 
@@ -101,8 +101,8 @@ applet contract.
 
 Even after an off-main check, libghostty opens the directory again on the main thread at surface creation. A mount that
 dies between the check and the surface, or one that is slow but alive, still makes the main thread wait there. Only a
-change to libghostty removes that wait. uniterm already carries three patches to the pinned libghostty in
-`ThirdParty/ghostty-patches/`. A fourth could drop the open and stat in `embedded.zig` and set the working directory
+change to libghostty removes that wait. uniterm already carries five patches to the pinned libghostty in
+`ThirdParty/ghostty-patches/`. A sixth could drop the open and stat in `embedded.zig` and set the working directory
 from the string. The subprocess's own access check stays on the IO thread. A wrapper that runs `cd` inside the child is
 not a way around it: libghostty picks its shell integration from the command's first word, so OSC 7 reporting would
 stop.
@@ -135,7 +135,7 @@ The candidates were:
   notice. A tab with no session already exists, for a program-mode tab awaiting Run. The viewers lose the step from a
   gone folder to their start directory. libghostty's own open at surface creation stays on the main thread, so a mount
   that dies or slows between the check and the surface can still freeze the app.
-- The same, plus the fourth libghostty patch that drops the main-thread open and stat at surface creation. No main
+- The same, plus a sixth libghostty patch that drops the main-thread open and stat at surface creation. No main
   thread wait on the directory is left. The patch is a change to a pinned dependency, and each libghostty bump must
   carry it.
 - Either of the two above, with `currentDirectory` returning an ordered list of candidate directories instead of one
@@ -150,8 +150,8 @@ The candidates were:
   candidates are needed here too, and the cache adds state to five applets on top of them. It keeps the property's
   current promise, that a returned path was a directory when last checked.
 
-Decision: the terminal resolves its own start directory off the main thread, with a fourth libghostty patch that drops
-the main-thread open and stat at surface creation. Decided autonomously on 2026-11-22.
+Decision: the terminal resolves its own start directory off the main thread, with a sixth libghostty patch (006) that
+drops the main-thread open and stat at surface creation. Decided autonomously on 2026-11-22.
 
 - `currentDirectory` returns the path as the applet holds it, after the absolute-path string test, and does no
   file-system work. The contract's doc comment says the path may be gone or unreachable, and that a caller using it as
@@ -167,13 +167,14 @@ the main-thread open and stat at surface creation. Decided autonomously on 2026-
   next older close, and a refused `open-tab` leaves no tab. On a dead mount, Reopen shows a status message until the
   mount answers. Amended 2026-11-22; see Decision Log.
 - Every other new tab or pane appears at once and waits for its check. A waiting tab takes first responder.
-- The patch joins the three in `ThirdParty/ghostty-patches/`. libghostty's subprocess access check stays, on its IO
+- The patch joins the five in `ThirdParty/ghostty-patches/`. libghostty's subprocess access check stays, on its IO
   thread. libghostty falls back silently in two places: its IO-thread access check, and the child's `chdir`, whose
   result it ignores (`src/Command.zig`, about line 217). The patch makes both fall back to a home directory uniterm
-  passes with the launch, instead of the app's own directory, and sets `PWD` to the directory the shell starts in. The
-  home travels in its own surface config field, never in the child's environment or as a user setting. It is the same
-  home the resolver falls back to, so every fallback lands in one place, and no library behavior picks the folder out of
-  sight. Amended 2026-11-22; see Decision Log.
+  passes with the launch, instead of the app's own directory, and sets `PWD` to the directory the shell starts in. When
+  the child cannot enter the passed home either, it starts in `/` and its `PWD` is `/`. The home travels in its own
+  surface config field, never in the child's environment or as a user setting. It is the same home the resolver falls
+  back to, so every fallback lands in one place, and no library behavior picks the folder out of sight. Amended
+  2026-12-07; see Decision Log.
 - The viewers drop the step from a gone folder to their start directory. A new pane from a viewer whose folder is gone
   starts in home. Keeping that step needs a list in the contract for one rare case, the file a script sent, whose start
   directory is the receiving pane's earlier directory. "Not every attribute needs plumbing" in the project's
@@ -208,8 +209,8 @@ Decision: `list-panes` reports the path as held, with no check.
 Mechanism: the held path takes a new key in the `list-panes` reply, and `:directory` is retired from that reply. Nothing
 is checked or resolved before the reply. ScriptWire is at 0 under UTERM-063, so the reply changes in place after
 UTERM-063 M2. A changed meaning takes a new name, and the old name is retired. The field is also part of the scripting
-API, and `uniterm/api-version` stays at 0. The new key's name is chosen when M1 is built. Amended 2026-11-27; see
-Decision Log.
+API, and `uniterm/api-version` stays at 0. The new key is `held-directory`, which a Janet script reads as
+`:held-directory`. Amended 2026-12-07; see Decision Log.
 
 **Decided by:** proposal bookkeeping (run best guess), 2026-11-27
 
@@ -310,7 +311,7 @@ None.
 - **A consumer starts a process in a directory that is gone** — likelihood: medium, impact: low.
   Mitigation: the terminal's resolver falls back from the reported directory to the starting one, then home, and the
   panels fall back to home. A test covers each. A directory that dies between uniterm's check and libghostty's
-  IO-thread check also lands in home, through the fourth patch.
+  IO-thread check also lands in home, through the sixth patch.
 - **A mount dies between uniterm's check and libghostty's IO-thread check** — likelihood: low, impact: high.
   The IO thread then parks in its access check. Closing that pane frees the surface on the main thread, which joins the
   IO thread, so the app freezes until the mount answers. ADR-08 asks a main-thread wait to name its bound, and this one
@@ -318,8 +319,8 @@ None.
   running shell is stuck on a dead mount may already freeze the same way, filed as
   `bugs/20261122-closing-pane-on-dead-mount-may-join-io-thread.md`. Only a change in how libghostty tears down a
   surface removes it, and that is outside this proposal.
-- **A libghostty bump drops or breaks the fourth patch** — likelihood: medium, impact: medium.
-  Mitigation: the build applies every patch and fails when one does not apply. M1's test or trace that surface
+- **A libghostty bump drops or breaks the sixth patch** — likelihood: medium, impact: medium.
+  Mitigation: the build applies every patch and fails when one does not apply. M3's test that surface
   creation touches no directory on the main thread runs again on each bump.
 - **AppKit touches a panel's start folder on the main thread after uniterm's check** — likelihood: low, impact: high.
   A mount that passes the check and then dies could still stall the panel inside AppKit. uniterm is not sandboxed, so
@@ -339,7 +340,7 @@ None.
 
 ### M1: The property does no file-system work
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 The property returns the path as held. The Pane Inspector and `list-panes` stop freezing. Until M2 lands, a new pane
 or a panel still checks the same path on the main thread, as it does today.
@@ -348,7 +349,7 @@ or a panel still checks the same path on the main thread, as it does today.
 - The contract's doc comment on `currentDirectory` states the rule, and says the path may be gone or unreachable
 - A contract test over the built-in applet catalog builds each applet over a path that does not exist and expects
   `currentDirectory` to return the raw path or nil. Its table's keys equal the catalog's type IDs
-- ScriptWire stays at 0 and does not bump. `list-panes` reports the held path under a new key, and `:directory` is
+- ScriptWire stays at 0 and does not bump. `list-panes` reports the held path under `held-directory`, and `:directory` is
   retired from the reply, so no program reads a held path under the old meaning. Nothing is checked before the reply
 - `uniterm/api-version` stays at 0, and the `list-panes` doc and the scripting docs say the held path may be gone or
   unreachable
@@ -357,11 +358,29 @@ or a panel still checks the same path on the main thread, as it does today.
 - A new tab with no directory named still falls back to the starting directory, then home, when the reported one is
   gone. It never hands libghostty a raw path the property returned
 
-Amended 2026-11-27; see Decision Log.
+Amended 2026-12-07; see Decision Log.
+
+**As built:**
+
+- The five `currentDirectory` implementations return the held path after one string test, that it is absolute. A viewer
+  whose open file has no absolute folder falls to its start directory by the same string test. The test lives in one
+  helper in the applet contract's module, `AppletDirectory.absolute`.
+- A terminal's new tab with no directory named checks the reported directory itself, on the main thread, as the other
+  call sites do until M2. Superseded by M2: the terminal's own check is gone. It falls back to the directory the tab started in, then to home. This changes today's
+  fallback, which went from the reported directory straight to home.
+- Script `open-tab` now passes no directory to the applet when the call names none. The terminal chooses its own start.
+  Before, the window passed the pane's reported directory, which the applet treated as checked. Superseded by M2: with
+  none named, `open-tab` resolves the applet's hint first and passes the answer to the applet.
+- The catalog contract test builds the terminal over a fake engine kept in the catalog test target. It was not moved
+  into `AppletTestSupport`, since that target does not reach the terminal's module and the move would widen the access of
+  the fake session across the terminal's tests.
+- The terminal's own `init(workingDirectory:)`, restore, reopen, and the open panel's start folder still check on the
+  main thread. Superseded by M2: those call sites check off the main thread through the resolver.
+- No bugs found.
 
 ### M2: One resolver checks a directory off the main thread before use
 
-**Status:** NOT STARTED
+**Status:** DONE
 
 - The terminal's two directory initializers, its restore, and `reopenTab` check no directory on the main thread
 - The open panel's start folder and the map's save panel resolve off the main thread. When the check has not answered
@@ -372,13 +391,14 @@ Amended 2026-11-27; see Decision Log.
 - A check reply that arrives after its tab or applet closed starts no session. The tab is looked up again by its ID
 - The resolver runs on a dispatch queue, not on Swift's cooperative pool, so checks parked on a dead mount do not stall
   other async work. It replaces the off-main check that script `open-pane` and layouts use, so the app has one resolver
-- Script `open-pane` with no directory and a layout's named directories are checked once, off the main thread
+- Script `open-pane` with no directory and a layout's named directories are checked once, off the main thread. A
+  layout's checks come before any applet is built, so a layout's shape errors show once the checks answer
 - Reopen Closed Tab checks the folder before it reopens. A closed-tab entry leaves the reopen list while its check
   waits, so pressing reopen twice reopens it once. A failed reopen keeps the entry and the walk goes on to the next
   older close, as today. On a dead mount, a status message says the reopen is waiting for its folder
 - Script `open-tab` checks the folder before it opens the tab, and a refused `open-tab` leaves no tab
-- A late session start takes first responder only when the waiting view still held it. A tab or pane a script opened
-  never takes focus
+- A late session start takes first responder only when the waiting view still held it. A tab a script opened takes the
+  keyboard only when its pane held it, and a pane a script opened is focused by the window as before
 - A waiting tab whose session fails to start is removed, and a pane whose last tab fails follows today's exit path
 - A waiting tab saves the directory its shell started in, and reports it as its `currentDirectory` once started. While
   it waits, it saves and reports the directory it was asked for
@@ -408,12 +428,45 @@ Amended 2026-11-27; see Decision Log.
 - The waiting view's "Start in Home Folder" button starts the shell in home only on an explicit press. A typed key does
   not press it
 
+Amended 2026-12-07; see Decision Log.
+
+**As built:**
+
+- The resolver, its resolved-directory type, the start-directory and hint types, and the panel's start type live in a new
+  leaf module, `DirectoryResolution`, which every other module that needs them depends on. The app builds the one
+  resolver, and each consumer takes it by injection. `scripts/check-resolved-directory.sh` runs in `make check` and
+  `make build`. It fails when the resolved type gains an initializer outside its file or a `Codable` or literal
+  conformance, when the launch's directory is not that type, or when a second resolver is built outside the app delegate.
+- A tab holds a start state, waiting with its hint or ready with its launch. A restored tab, a held start, and the user's
+  New Tab wait. A script's `open-tab` and a reopen hand the terminal a resolved directory, so they start at once. The
+  waiting view takes the keyboard and drops every key. Its button asks for the resolver's home with no check, so a
+  parked path never blocks it.
+- Reopen Closed Tab is `async` in the window. The applet contract gained `beginReopen`,
+  `reopenTab(stamp:startingIn:select:)`, and `endReopen`. The held entry leaves `closedTabStamps`, stays in the saved
+  description, and survives the depth trim.
+- Tabs resolve at once and answer in any order, so the terminal's sessions start in an order the checks decide. Tests read
+  each tab's session through its tab.
+- A viewer's `startDirectory` is only stored, saved, and returned through `currentDirectory` after one string test. So
+  script `send`, which hands a viewer `currentDirectory` or the home folder, reaches no file-system call on the main
+  thread. The panel and Save As resolve that start folder when they run.
+- The debug-only hook `UNITERM_TEST_STALLED_DIRECTORY` parks the check of one folder on a semaphore that is never
+  signalled. `DirectoryWaitUITests` uses it to show the waiting view, the button, and the panel's fallback to home. It
+  keeps one review screenshot of the waiting view.
+- The existing layout tests that held a layout while its applets were staged now hold it before they are built. They
+  assert that nothing is built while the check waits.
+- The waiting view accepts first responder but stays out of the window's key loop. With it in the loop, AppKit picked it
+  as the first responder of a restored window. A viewer waiting for its document to take the keyboard then read the
+  waiting view's later hide as the user moving away, and left the keyboard on the terminal pane. The existing pop-out UI
+  test caught it. A late start also takes the keyboard only when the host asked the waiting view for it.
+- M1's interim main-thread check in the terminal's `openTab` is gone, and `RestoreDirectory.swift` is deleted.
+- No other bugs found.
+
 ### M3: libghostty no longer touches the start directory on the main thread
 
-**Status:** NOT STARTED
+**Status:** DONE
 
-The fourth libghostty patch. It needs M2, since only the resolver hands a directory to libghostty once the open is
-gone.
+The sixth libghostty patch, `006-start-directory-off-main-thread.patch`. It needs M2, since only the resolver hands a
+directory to libghostty once the open is gone.
 
 - The libghostty patch removes the open and stat at surface creation, and a test or trace shows nothing else in surface
   creation touches the directory on the main thread
@@ -424,7 +477,36 @@ gone.
   starts in
 - The passed home travels in its own surface config field. It does not appear in the child's environment, does not
   change the child's `HOME`, and is not a user config key
-- The doc states what the child does when the passed home itself cannot be entered
+- The doc states what the child does when the passed home itself cannot be entered. It starts in `/`, and `PWD` is `/`
+
+Amended 2026-12-07; see Decision Log.
+
+**As built:**
+
+- Patch 006 removes the open and stat at surface creation. Creation now only expands a leading `~/`. The IO thread's
+  access check stays. On a failure it starts the shell in the passed home. With no home passed, it drops `PWD` too, which
+  upstream left naming a folder the shell was not in. The child's `chdir` falls back to the home, then to `/`. Its `PWD`
+  follows the folder entered, from environments built before the fork, since the child cannot allocate.
+- The passed home is a surface config field, `fallback_directory` in the C header and a `_`-prefixed config field that no
+  user key, config file, or clone reaches. Swift carries it as `TerminalLaunch.fallbackDirectory`, a resolved
+  directory, which every launch factory requires. `scripts/check-resolved-directory.sh` checks its type and its
+  self-test covers it. The terminal and the REPL both pass the resolver's home, and the waiting tab's Start in Home
+  Folder press passes it as both directory and fallback.
+- A fallback equal to the working directory is not retried in the child. Exec chooses it after the IO-thread check
+  fails, so a failed `chdir` there goes straight to `/`.
+- libghostty's IO-thread check does not test the passed home. A second check could block on a dead home. The child's
+  `chdir` chain covers it.
+- `SurfaceCreationFileCallTests` rewrites the file-call stubs of the test bundle, which holds libghostty, in a test-only C
+  target. It records each call that names the start directory with its thread. It shows that the probe records a
+  main-thread call the test makes itself, that libghostty's IO-thread access check is seen off the main thread, and that
+  surface creation makes no call on the main thread. It sees only the calls it watches, through the bundle's own stubs.
+  It cannot show a freeze on a mount that stops answering, since no such mount exists here. Run on each libghostty bump.
+- A tab that starts after the IO thread or the child fell back still saves and reports the directory it was asked for,
+  until the shell reports its own with OSC 7. A program launch never reports one. libghostty does not tell uniterm which
+  folder the shell entered, so closing that gap needs a new report from libghostty.
+- A package test run does not relink the test bundle when only libghostty's archive changes. Touch a Swift source of the
+  package to relink after a patch change.
+- No bugs found.
 
 ## Decision Log
 
@@ -548,6 +630,45 @@ gone.
   script passes nil and the pane opens in the caller's directory. Now the field is present, and `open-pane` refuses a
   directory that does not exist." M1's checks and the Summary changed to match. The Summary said "with a bump of
   `uniterm/api-version`." M1 said "ScriptWire's version is bumped" and "`uniterm/api-version` is bumped".
+- 2026-12-07 (run best guess): Built M1. The new `list-panes` key is `held-directory`, in Janet `:held-directory`. The
+  scripting docs had no earlier name for the field, and the other multi-word keys in the reply are hyphenated. The
+  text said before: "The new key's name is chosen when M1 is built." The M1 bullet about the new key now names it, and
+  the Amended marker moved to this date.
+
+- 2026-12-07 (run best guess): Built M2. The module is named `DirectoryResolution`. The text said before: "The type that
+  carries a resolved directory lives in a module both the terminal and the REPL use." The resolver bounds its distinct
+  parked paths at 8, and a check beyond the bound waits in arrival order for a slot. It never refuses, since a refusal
+  would send a shell to home with no press. The doc says so.
+- 2026-12-07 (run best guess): A reopen that waits more than 500 ms for its folder posts "Reopening the tab ... waits for
+  its folder." The grace is injected. The text said before only "a status message says the reopen is waiting for its
+  folder."
+- 2026-12-07 (run best guess): A layout, and `open-window`, check their named directories before they build any applet,
+  so each applet starts in a directory that was checked. A layout's shape errors now show after the directory checks
+  answer. Before, the layout was staged first, and the shape errors showed at once. M2's script bullet gained that
+  sentence.
+- 2026-12-07 (run best guess): A tab a script opens takes the keyboard only when its pane held it. A late session start
+  takes the keyboard only when the waiting view held it, whoever opened the tab. The text said before: "A tab or pane a
+  script opened never takes focus." Read literally, that left a script's pane with the waiting view as first responder
+  and nothing to take the keyboard at the start, and the window still focuses a script's pane as the user's own split
+  does. M2's focus bullet is amended to say so.
+- 2026-12-07 (run best guess): The waiting view's accessibility IDs are `terminal-waiting-view`,
+  `terminal-waiting-folder`, and `terminal-waiting-home-button`. The panel and Save As post "The folder ... did not answer
+  in 2 seconds. The panel opened in the home folder."
+- 2026-12-07 (run best guess): The user's New Tab with no named directory appears at once as a waiting tab. A script's
+  `open-tab` with none named resolves the applet's hint first, and passes the answer to the applet. A tab that cannot
+  start is refused with "the tab did not open" and leaves no tab.
+
+- 2026-12-07 (run best guess): Built M3. The sixth patch is 006, since the earlier milestones' count was five. The
+  passed home reaches libghostty as an explicit `TerminalLaunch.fallbackDirectory`, a resolved directory, and not
+  inside the working directory's type. When the child cannot enter the passed home, it starts in `/` with `PWD=/`, and
+  not in the app's own directory. libghostty's IO thread never checks the passed home itself. A fallback equal to the
+  working directory is not retried in the child, and a failed `chdir` there goes straight to `/`. The no-fallback
+  failure path removes `PWD`. The text said before: "three patches" and "a fourth patch" in the Summary, "How an applet
+  meets the rule", and Risks; "M1's test or trace" in the patch risk; and M3's last bullet gave no outcome for an
+  unusable home.
+  The patch count reads in full: the "three patches" and "fourth patch" text predates patches 004 and 005. It now reads
+  five patches, and M3's is the sixth, 006.
+  The decision's bullet for the patch now names the `/` outcome. The text is amended in place.
 
 ## References
 

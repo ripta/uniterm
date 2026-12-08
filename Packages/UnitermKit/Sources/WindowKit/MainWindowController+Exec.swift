@@ -879,8 +879,7 @@ extension MainWindowController {
             }
 
             try checkPlacedPanes(of: parsed) { $0 == pane || owns($0, owner) }
-          },
-          directoryExists: directoryExists)
+          })
 
         reply(
           .success(

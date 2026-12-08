@@ -304,7 +304,7 @@ final class FakeWindowAPI: ScriptWindowAPI {
       .record([
         "window-id": .string("w:7"), "pane-id": .string("p:1"), "applet": .string("terminal"),
         "title": .string("Synthetic"), "focused": .bool(true), "owner": .string("user"),
-        "directory": .string("/synthetic/work"), "tabs": .array([tab(1), tab(2)]),
+        "held-directory": .string("/synthetic/work"), "tabs": .array([tab(1), tab(2)]),
       ]),
       .record([
         "window-id": .string("w:7"), "pane-id": .string("p:2"), "applet": .string("browser"),

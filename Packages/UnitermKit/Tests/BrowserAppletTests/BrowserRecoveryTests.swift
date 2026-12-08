@@ -3,6 +3,7 @@ import AppletKit
 import BrowserModel
 import BrowserTestSupport
 import Darwin
+import DirectoryTestSupport
 import ProcessInspection
 import ProcessTestSupport
 import StatusKit
@@ -645,7 +646,8 @@ final class BrowserRecoveryTests: XCTestCase {
 
     harness.host.recording.holdsQuestions = false
 
-    guard case .reopened = harness.applet.reopenTab(stamp: stamp) else {
+    guard case .reopened = harness.applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+    else {
       return XCTFail("the closed tab did not reopen")
     }
 

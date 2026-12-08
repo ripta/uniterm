@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import XCTest
 
 @testable import TerminalApplet
@@ -19,7 +20,7 @@ final class TerminalCaptureTests: XCTestCase {
 
   private func makeApplet() -> (TerminalApplet, FakeEngine) {
     let engine = FakeEngine()
-    let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+    let applet = TerminalApplet(engine: engine, directories: .testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -67,8 +68,8 @@ final class TerminalCaptureTests: XCTestCase {
   func testAProgramsTabIsOwnedAndTheUsersIsNot() {
     let (applet, _) = makeApplet()
 
-    let mine = applet.openTab(startingIn: nil, for: grant)
-    let users = applet.openTab(startingIn: nil, for: nil)
+    let mine = applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant)
+    let users = applet.openTab(startingIn: .testing("/synthetic/tab"), for: nil)
 
     XCTAssertEqual(applet.tabOwners[try! XCTUnwrap(mine)], grant)
     XCTAssertNil(applet.tabOwners[try! XCTUnwrap(users)])
@@ -81,7 +82,7 @@ final class TerminalCaptureTests: XCTestCase {
   func testAdoptingTheFirstTabGivesItsOwnerThatTab() {
     let (applet, _) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
     applet.adoptFirstTab(for: grant)
 
     XCTAssertEqual(applet.tabScope(of: program(grant)), [ids(applet)[0]])
@@ -91,9 +92,9 @@ final class TerminalCaptureTests: XCTestCase {
   /// ownership it recorded, so a later capture of those tabs is refused.
   func testOwnershipEndsWithTheGrantTheTabAndAChangeOfControl() async throws {
     let (applet, _) = makeApplet()
-    let first = try XCTUnwrap(applet.openTab(startingIn: nil, for: grant))
-    let second = try XCTUnwrap(applet.openTab(startingIn: nil, for: other))
-    let third = try XCTUnwrap(applet.openTab(startingIn: nil, for: grant))
+    let first = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant))
+    let second = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: other))
+    let third = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant))
 
     applet.grantDidEnd(grant)
 
@@ -103,7 +104,7 @@ final class TerminalCaptureTests: XCTestCase {
     XCTAssertNotEqual(first, third)
 
     applet.controlDidChange(PaneControl(access: .remoteControlled, driver: .none, generation: 1))
-    let fourth = try XCTUnwrap(applet.openTab(startingIn: nil, for: grant))
+    let fourth = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant))
 
     XCTAssertEqual(applet.tabScope(of: program(grant)), [fourth])
 
@@ -114,7 +115,7 @@ final class TerminalCaptureTests: XCTestCase {
     applet.controlDidChange(PaneControl(access: .remoteControlled, driver: .none, generation: 2))
 
     XCTAssertEqual(applet.tabScope(of: program(grant)), [])
-    let again = try XCTUnwrap(applet.openTab(startingIn: nil, for: grant))
+    let again = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant))
     _ = await applet.closeTabs(ids: [again])
 
     XCTAssertEqual(applet.tabScope(of: program(grant)), [])
@@ -128,8 +129,8 @@ final class TerminalCaptureTests: XCTestCase {
   func testAProgramCapturesItsSourceTabAndItsOwnButNotTheUsersSibling() throws {
     let (applet, engine) = makeApplet()
     let source = ids(applet)[0]
-    let mine = try XCTUnwrap(applet.openTab(startingIn: nil, for: grant))
-    let sibling = try XCTUnwrap(applet.openTab(startingIn: nil, for: nil))
+    let mine = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: grant))
+    let sibling = try XCTUnwrap(applet.openTab(startingIn: .testing("/synthetic/tab"), for: nil))
 
     for session in engine.sessions { session.frameResult = .success(solid(255, 0, 0)) }
 
@@ -153,7 +154,7 @@ final class TerminalCaptureTests: XCTestCase {
     let (applet, engine) = makeApplet()
     let source = ids(applet)[0]
 
-    applet.openTab()
+    applet.openResolvedTab()
 
     XCTAssertEqual(applet.selectedTabIndex, 1)
 
@@ -174,7 +175,7 @@ final class TerminalCaptureTests: XCTestCase {
     let (applet, engine) = makeApplet()
     let source = ids(applet)[0]
 
-    applet.openTab()
+    applet.openResolvedTab()
     applet.selectTab(at: 0)
     for session in engine.sessions { session.frameResult = .success(solid(255, 0, 0)) }
 
@@ -219,7 +220,7 @@ final class TerminalCaptureTests: XCTestCase {
   func testTheUserCapturesAnyTab() throws {
     let (applet, engine) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
     for session in engine.sessions { session.frameResult = .success(solid(255, 0, 0)) }
 
     for tab in ids(applet) {
@@ -248,7 +249,7 @@ final class TerminalCaptureTests: XCTestCase {
 
     XCTAssertNil(result)
 
-    applet.openTab(startingIn: nil, for: nil)
+    applet.openTab(startingIn: .testing("/synthetic/tab"), for: nil)
     engine.sessions[0].heldFrames[0](.success(solid(255, 0, 0)))
 
     XCTAssertEqual(try XCTUnwrap(result).errorValue?.reason, .outsideTabScope)
@@ -262,7 +263,7 @@ final class TerminalCaptureTests: XCTestCase {
     let (applet, engine) = makeApplet()
     let first = ids(applet)[0]
 
-    applet.openTab()
+    applet.openResolvedTab()
     for session in engine.sessions { session.frameResult = .success(solid(255, 0, 0)) }
 
     let request = CaptureRequest(target: .pane, tab: first, scale: 2)
@@ -324,7 +325,7 @@ final class TerminalCaptureTests: XCTestCase {
   func testATabIsTheFrameAndAPaneAddsTheBarAroundIt() throws {
     let (applet, engine) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
     applet.view.layoutSubtreeIfNeeded()
     engine.sessions[1].frameResult = .success(solid(255, 0, 0))
 

@@ -1,0 +1,290 @@
+diff --git i/include/ghostty.h w/include/ghostty.h
+index 0690d35..1de207b 100644
+--- i/include/ghostty.h
++++ w/include/ghostty.h
+@@ -512,6 +512,11 @@ typedef struct {
+   double scale_factor;
+   float font_size;
+   const char* working_directory;
++  // The folder the child starts in when it cannot enter working_directory, either at the
++  // subprocess's access check or at its chdir. When the child cannot enter this folder either,
++  // it starts in "/". PWD names the folder the child entered. The folder is never put in the
++  // child's environment and never changes its HOME. Null means no fallback.
++  const char* fallback_directory;
+   const char* command;
+   ghostty_env_var_s* env_vars;
+   size_t env_var_count;
+diff --git i/src/Command.zig w/src/Command.zig
+index 3faa0d6..87a31cd 100644
+--- i/src/Command.zig
++++ w/src/Command.zig
+@@ -70,6 +70,13 @@ env: ?*const EnvMap = null,
+ /// working directory of the calling process is preserved.
+ cwd: ?[:0]const u8 = null,
+ 
++/// The directory to enter when the chdir to cwd fails. When it fails too, the child enters "/".
++/// The child's PWD always names the directory it entered, which needs an env map. Null keeps the
++/// child in whatever directory the failed chdir left it in, which is the calling process's.
++///
++/// A fallback equal to cwd is not tried a second time. A failed chdir to it goes straight to "/".
++fallback_cwd: ?[:0]const u8 = null,
++
+ /// The file handle to set for stdin/out/err. If this isn't set, we do
+ /// nothing explicitly so it is up to the behavior of the operating system.
+ stdin: ?File = null,
+@@ -181,13 +188,23 @@ fn startPosix(self: *Command, arena: Allocator) !void {
+     for (self.args, 0..) |arg, i| argsZ[i] = arg.ptr;
+ 
+     // Determine our env vars
+-    const envp = if (self.env) |env_map|
++    var envp = if (self.env) |env_map|
+         (try createNullDelimitedEnvMap(arena, env_map)).ptr
+     else if (builtin.link_libc)
+         std.c.environ
+     else
+         @compileError("missing env vars");
+ 
++    // The child cannot allocate after fork, so the environments it may need are built here:
++    // one for the fallback directory and one for "/". Only a child that has an env map of
++    // its own has a PWD to correct.
++    var envp_fallback = envp;
++    var envp_root = envp;
++    if (self.env != null and self.cwd != null and self.fallback_cwd != null) {
++        envp_fallback = (try envWithPwd(arena, envp, self.fallback_cwd.?)).ptr;
++        envp_root = (try envWithPwd(arena, envp, "/")).ptr;
++    }
++
+     // Fork.
+     const pid = try fork();
+ 
+@@ -214,7 +231,20 @@ fn startPosix(self: *Command, arena: Allocator) !void {
+     // or if due to race conditions it doesn't exist or any various other
+     // reasons. We don't want to crash the entire process if this fails so we
+     // ignore it. We don't log because that'll show up in the output.
+-    if (self.cwd) |cwd| _ = posix.system.chdir(cwd);
++    //
++    // When a fallback directory is set, a failed chdir moves on to it, then to "/", and
++    // the environment's PWD follows the directory entered.
++    if (self.cwd) |cwd| {
++        if (posix.system.chdir(cwd) != 0) if (self.fallback_cwd) |fallback| {
++            const retry = !std.mem.eql(u8, fallback, cwd);
++            if (retry and posix.system.chdir(fallback) == 0) {
++                envp = envp_fallback;
++            } else {
++                _ = posix.system.chdir("/");
++                envp = envp_root;
++            }
++        };
++    }
+ 
+     // Restore any rlimits that were set by Ghostty. This might fail but
+     // any failures are ignored (its best effort).
+@@ -556,6 +586,35 @@ pub fn getData(self: Command, comptime DT: type) ?*DT {
+     return if (self.data) |ptr| @ptrCast(@alignCast(ptr)) else null;
+ }
+ 
++/// Copies an environment block with its PWD entry set to `dir`. Any earlier PWD entry
++/// is dropped and the new one comes last. The strings of the other entries are shared.
++fn envWithPwd(
++    arena: Allocator,
++    envp: [*:null]?[*:0]u8,
++    dir: [:0]const u8,
++) ![:null]?[*:0]u8 {
++    var count: usize = 0;
++    while (envp[count] != null) count += 1;
++
++    const buf = try arena.allocSentinel(?[*:0]u8, count + 1, null);
++    const entry = try arena.allocSentinel(u8, "PWD=".len + dir.len, 0);
++    @memcpy(entry[0.."PWD=".len], "PWD=");
++    @memcpy(entry["PWD=".len..], dir);
++
++    var out: usize = 0;
++    for (0..count) |i| {
++        const item = envp[i].?;
++        if (std.mem.startsWith(u8, std.mem.sliceTo(item, 0), "PWD=")) continue;
++        buf[out] = item;
++        out += 1;
++    }
++    buf[out] = entry.ptr;
++    out += 1;
++    buf[out] = null;
++
++    return buf[0..out :null];
++}
++
+ // Copied from Zig. This is a publicly exported function but there is no
+ // way to get it from the std package.
+ fn createNullDelimitedEnvMap(arena: mem.Allocator, env_map: *const EnvMap) ![:null]?[*:0]u8 {
+diff --git i/src/Surface.zig w/src/Surface.zig
+index c165338..34cecde 100644
+--- i/src/Surface.zig
++++ w/src/Surface.zig
+@@ -504,6 +504,7 @@ pub fn init(
+         // don't need to dupe memory here because termio will derive
+         // it. We preserve this so directory inheritance works.
+         c.@"working-directory" = config_original.@"working-directory";
++        c._fallback_directory = config_original._fallback_directory;
+         break :config c;
+     } else config_original;
+ 
+@@ -698,6 +699,7 @@ pub fn init(
+             .shell_integration_features = config.@"shell-integration-features",
+             .cursor_blink = config.@"cursor-style-blink",
+             .working_directory = if (config.@"working-directory") |wd| wd.value() else null,
++            .fallback_directory = config._fallback_directory,
+             .resources_dir = global.resourcesDir().host(),
+             .term = config.term,
+             .rt_pre_exec_info = .init(config),
+diff --git i/src/apprt/embedded.zig w/src/apprt/embedded.zig
+index 4c842cb..68e366c 100644
+--- i/src/apprt/embedded.zig
++++ w/src/apprt/embedded.zig
+@@ -477,6 +477,10 @@ pub const Surface = struct {
+         /// The working directory to load into.
+         working_directory: ?[*:0]const u8 = null,
+ 
++        /// The folder the child starts in when it cannot enter the working directory. See the
++        /// header.
++        fallback_directory: ?[*:0]const u8 = null,
++
+         /// The command to run in the new surface. If this is set then
+         /// the "wait-after-command" option is also automatically set to true,
+         /// since this is used for scripting.
+@@ -524,34 +528,14 @@ pub const Surface = struct {
+         defer config.deinit();
+ 
+         // If we have a working directory from the options then we set it.
++        //
++        // The caller guarantees nothing about this folder, and it may sit on a mount that
++        // does not answer. Surface creation runs on the app's main thread, so nothing here
++        // opens, stats, or otherwise touches it. The subprocess checks it on the IO thread
++        // and the child enters it, and both fall back to the fallback directory.
+         if (opts.working_directory) |c_wd| {
+             const wd = std.mem.sliceTo(c_wd, 0);
+-            if (wd.len > 0) wd: {
+-                var dir = std.Io.Dir.openDirAbsolute(global.io(), wd, .{}) catch |err| {
+-                    log.warn(
+-                        "error opening requested working directory dir={s} err={}",
+-                        .{ wd, err },
+-                    );
+-                    break :wd;
+-                };
+-                defer dir.close(global.io());
+-
+-                const stat = dir.stat(global.io()) catch |err| {
+-                    log.warn(
+-                        "failed to stat requested working directory dir={s} err={}",
+-                        .{ wd, err },
+-                    );
+-                    break :wd;
+-                };
+-
+-                if (stat.kind != .directory) {
+-                    log.warn(
+-                        "requested working directory is not a directory dir={s}",
+-                        .{wd},
+-                    );
+-                    break :wd;
+-                }
+-
++            if (wd.len > 0) {
+                 var wd_val: configpkg.WorkingDirectory = .{ .path = wd };
+                 if (wd_val.finalize(config.arenaAlloc())) |_| {
+                     config.@"working-directory" = wd_val;
+@@ -564,6 +548,13 @@ pub const Surface = struct {
+             }
+         }
+ 
++        // The fallback travels in a config field of its own. It is not a user key, and
++        // termio copies it, so the pointer need only outlive this call.
++        if (opts.fallback_directory) |c_fallback| {
++            const fallback = std.mem.sliceTo(c_fallback, 0);
++            if (fallback.len > 0) config._fallback_directory = fallback;
++        }
++
+         // If we have a command from the options then we set it.
+         if (opts.command) |c_command| {
+             const cmd = std.mem.sliceTo(c_command, 0);
+diff --git i/src/config/Config.zig w/src/config/Config.zig
+index 19667ab..79ed090 100644
+--- i/src/config/Config.zig
++++ w/src/config/Config.zig
+@@ -4038,6 +4038,12 @@ _replay_steps: std.ArrayList(Replay.Step) = .empty,
+ /// Set to true if Ghostty was executed as xdg-terminal-exec on Linux.
+ @"_xdg-terminal-exec": bool = false,
+ 
++/// The folder a subprocess starts in when it cannot enter the working directory. The leading
++/// underscore keeps it out of parsing, formatting, and cloning, since it is not a user setting.
++/// The embedded apprt sets it from the surface options. It is borrowed, never owned by the
++/// config.
++_fallback_directory: ?[]const u8 = null,
++
+ pub fn deinit(self: *Config) void {
+     if (self._arena) |arena| arena.deinit();
+     self.* = undefined;
+diff --git i/src/termio/Exec.zig w/src/termio/Exec.zig
+index e21b54e..984d371 100644
+--- i/src/termio/Exec.zig
++++ w/src/termio/Exec.zig
+@@ -584,6 +584,9 @@ pub const Config = struct {
+     shell_integration_features: configpkg.Config.ShellIntegrationFeatures = .{},
+     cursor_blink: ?bool = null,
+     working_directory: ?[]const u8 = null,
++
++    /// The folder the child starts in when it cannot enter the working directory. Copied by init.
++    fallback_directory: ?[]const u8 = null,
+     resources_dir: ?[]const u8,
+     term: []const u8,
+ 
+@@ -596,6 +599,7 @@ const Subprocess = struct {
+ 
+     arena: std.heap.ArenaAllocator,
+     cwd: ?[:0]const u8,
++    fallback_cwd: ?[:0]const u8,
+     env: ?EnvMap,
+     args: []const [:0]const u8,
+     grid_size: renderer.GridSize,
+@@ -875,10 +879,16 @@ const Subprocess = struct {
+         // https://github.com/ghostty-org/ghostty/discussions/7769
+         if (cwd) |pwd| try env.put("PWD", pwd);
+ 
++        const fallback_cwd: ?[:0]u8 = if (cfg.fallback_directory) |dir|
++            try alloc.dupeSentinel(u8, dir, 0)
++        else
++            null;
++
+         return .{
+             .arena = arena,
+             .env = env,
+             .cwd = cwd,
++            .fallback_cwd = fallback_cwd,
+             .args = args,
+ 
+             .rt_pre_exec_info = cfg.rt_pre_exec_info,
+@@ -989,7 +999,18 @@ const Subprocess = struct {
+             if (std.Io.Dir.cwd().access(global.io(), proposed, .{})) {
+                 break :cwd proposed;
+             } else |err| {
++                // The fallback is not checked here. This runs on the IO thread, and a
++                // second check could block on a folder that does not answer. The child's
++                // chdir chain tries the fallback, then "/".
++                if (self.fallback_cwd) |fallback| {
++                    log.warn("cannot access cwd, using the fallback: {}", .{err});
++                    if (self.env) |*env| try env.put("PWD", fallback);
++                    break :cwd fallback;
++                }
++
++                // PWD would otherwise name a folder the shell is not in.
+                 log.warn("cannot access cwd, ignoring: {}", .{err});
++                if (self.env) |*env| _ = env.orderedRemove("PWD");
+                 break :cwd null;
+             }
+         } else null;
+@@ -1031,6 +1052,7 @@ const Subprocess = struct {
+             .args = self.args,
+             .env = if (self.env) |*env| env else null,
+             .cwd = cwd,
++            .fallback_cwd = self.fallback_cwd,
+             .stdin = if (builtin.target.os.tag == .windows) null else .{
+                 .handle = pty.slave,
+                 .flags = .{ .nonblocking = false },

@@ -80,7 +80,8 @@ struct PaneSnapshot: Sendable, Equatable {
   var runningLabels: [String] { require(.runningLabels, storedRunningLabels) }
   var unsavedWork: AppletUnsavedWork? { require(.unsavedWork, storedUnsavedWork) }
 
-  /// Untrusted text. A program may set it.
+  /// Untrusted text. A program may set it. The path is as the applet holds it, and nothing has
+  /// checked that it exists.
   var currentDirectory: String? { require(.directory, storedDirectory) }
 
   var closedTabStamps: [UInt64] { require(.closedTabStamps, storedClosedTabStamps) }

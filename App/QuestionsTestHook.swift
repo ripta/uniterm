@@ -1,5 +1,6 @@
 #if DEBUG
   import AppKit
+  import DirectoryResolution
   import Foundation
   import QuestionForm
   import PaneModel
@@ -36,10 +37,10 @@
     private let scripting: WindowScripting
     private var timer: Timer?
 
-    init(directory: URL, windows: WindowSet) {
+    init(directory: URL, windows: WindowSet, directories: DirectoryResolver) {
       self.directory = directory
       self.windows = windows
-      scripting = WindowScripting(windows: windows)
+      scripting = WindowScripting(windows: windows, directories: directories)
     }
 
     func start() {

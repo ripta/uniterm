@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import BrowserApplet
 import Darwin
+import DirectoryTestSupport
 import DocumentTestSupport
 import FileWatching
 import HelperHost
@@ -53,7 +54,8 @@ enum Harness {
     startDirectory: String? = nil, settings: DocumentHelperSettings = settings(),
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) -> TextViewerApplet {
-    let applet = TextViewerApplet(startDirectory: startDirectory, settings: settings)
+    let applet = TextViewerApplet(
+      startDirectory: startDirectory, settings: settings, directories: DirectoryResolver.testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -66,7 +68,8 @@ enum Harness {
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description.appletDescription(), settings: settings)
+      restoring: description.appletDescription(), settings: settings,
+      directories: DirectoryResolver.testing())
 
     applet.watchPolicy = watching
     applet.host = host
@@ -80,7 +83,7 @@ enum Harness {
     host: RecordingHost? = nil, watching: WatchPolicy = silentWatch
   ) throws -> TextViewerApplet {
     let applet = try TextViewerApplet(
-      restoring: description, settings: settings)
+      restoring: description, settings: settings, directories: DirectoryResolver.testing())
 
     applet.watchPolicy = watching
     applet.host = host

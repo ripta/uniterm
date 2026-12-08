@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryTestSupport
 import StatusKit
 import Theme
 
@@ -174,6 +175,12 @@ class FakeApplet: Applet {
   /// The directory each tab opened through the tab-opening capability was asked to start in.
   var openedTabDirectories: [String?] = []
 
+  /// The directories a tab opened with none named starts from. Nil leaves the choice to the applet.
+  var newTabHintValue: DirectoryHint?
+
+  /// When set, the applet cannot start the tab it was asked to open and answers none.
+  var refusesOpenedTab = false
+
   /// The caller each `openTab(startingIn:for:)` was given, in order. Nil is the user's own open.
   var openedTabCallers: [AppletCaller?] = []
   var openedTabs = 0
@@ -254,12 +261,46 @@ class FakeApplet: Applet {
   /// The stamps reopened, oldest first.
   var reopened: [UInt64] = []
 
+  /// The stamps whose reopen waits on its directory, as the contract holds them.
+  var holdingReopens: Set<UInt64> = []
+
+  /// The directories a closed tab asks the window to resolve. A stamp with none reopens with no
+  /// directory.
+  var closedTabHints: [UInt64: DirectoryHint] = [:]
+
+  /// The directory and selection each finished reopen was handed, by stamp.
+  var reopenedDirectories: [UInt64: ResolvedDirectory?] = [:]
+  var reopenedSelection: [UInt64: Bool] = [:]
+
+  /// The stamps whose reopen ended with no tab, as when the pane went away during the check.
+  var endedReopens: [UInt64] = []
+
   var closedTabStamps: [UInt64] {
     closedTabStampsReads += 1
-    return closedTabs.map(\.stamp)
+    return closedTabs.map(\.stamp).filter { !holdingReopens.contains($0) }
   }
 
-  func reopenTab(stamp: UInt64) -> TabReopenResult {
+  func beginReopen(stamp: UInt64) -> TabReopenStart {
+    guard !holdingReopens.contains(stamp),
+      let closed = closedTabs.first(where: { $0.stamp == stamp })
+    else { return .missing }
+
+    holdingReopens.insert(stamp)
+
+    return closedTabHints[stamp].map { .directory(title: closed.title, hint: $0) }
+      ?? .noDirectory(title: closed.title)
+  }
+
+  func endReopen(stamp: UInt64) {
+    holdingReopens.remove(stamp)
+    endedReopens.append(stamp)
+  }
+
+  func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+    -> TabReopenResult
+  {
+    holdingReopens.remove(stamp)
+
     guard let closed = closedTabs.first(where: { $0.stamp == stamp }) else { return .missing }
 
     if failingReopens.contains(stamp) {
@@ -268,8 +309,12 @@ class FakeApplet: Applet {
 
     closedTabs.removeAll { $0.stamp == stamp }
     reopened.append(stamp)
+    reopenedDirectories[stamp] = directory
+    reopenedSelection[stamp] = select
     tabIDs.append(.make())
-    selectedTabIndex = tabCount - 1
+
+    if select { selectedTabIndex = tabCount - 1 }
+
     return .reopened(title: closed.title)
   }
 
@@ -379,6 +424,7 @@ class FakeApplet: Applet {
   var pickerRequests: [OpenPanelRequest] = []
   var pickerAnswer: [URL] = []
   let sourceSwap = SourceSwap()
+  var directoryResolver = DirectoryResolver.testing()
 
   /// When set, the applet loads a source aside, and this makes the load. The applet never calls
   /// `replaceSource` for a source it loads aside.
@@ -527,10 +573,13 @@ extension AppletHost {
 }
 
 extension FakeApplet: TabOpening {
-  func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
-    guard canOpenTab else { return nil }
+  var newTabHint: DirectoryHint? { newTabHintValue }
 
-    openedTabDirectories.append(directory)
+  func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?) -> AppletTabID?
+  {
+    guard canOpenTab, !refusesOpenedTab else { return nil }
+
+    openedTabDirectories.append(directory?.path)
     openedTabCallers.append(caller)
     openTab()
 

@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import LayoutKit
 import PaneModel
 import Preferences
@@ -17,6 +18,16 @@ import XCTest
 /// Unless a test says otherwise, the script acts for the first window's first pane, which the user
 /// has made remote-controlled. The fake applet type and the launcher declare remote control here,
 /// so a test can make any of its panes a source or a member.
+/// The paths a directory check saw, in order. A check runs off the main thread.
+final class CheckLog: @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen: [String] = []
+
+  func record(_ path: String) { lock.withLock { seen.append(path) } }
+
+  var paths: [String] { lock.withLock { seen } }
+}
+
 @MainActor
 final class ScriptingFixture {
   let testDefaults = TestDefaults(prefix: "uniterm-scripting-test")
@@ -24,12 +35,16 @@ final class ScriptingFixture {
   let store: SettingsStore
   let windows: WindowSet
   let scripting: WindowScripting
+  let directories: DirectoryResolver
 
   /// The choices the factory was asked for, oldest first.
   private(set) var choices: [AppletChoice] = []
 
   /// The directory each applet was asked to start in, oldest first.
   private(set) var requested: [String?] = []
+
+  /// The same starts, with whether each was resolved or held.
+  private(set) var requestedStarts: [StartDirectory?] = []
 
   /// The applets made, oldest first.
   private(set) var made: [FakeApplet] = []
@@ -68,9 +83,11 @@ final class ScriptingFixture {
     let defaults = testDefaults.defaults
     let store = SettingsStore(defaults: defaults)
     let appearance = AppearanceController(store: store)
+    let directories = DirectoryResolver.testing(exists: directoryExists)
 
     self.defaults = defaults
     self.store = store
+    self.directories = directories
 
     var factory: AppletFactory = { _, _ in FakeApplet() }
 
@@ -81,6 +98,7 @@ final class ScriptingFixture {
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, restoring: restored,
           restoreApplet: { _ in FakeApplet() },
+          directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -88,6 +106,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, opening: prepared,
+          directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -95,6 +114,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier,
           appletTypes: declarations, startingWith: applet, preservingPane: pane,
+          directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       },
@@ -103,6 +123,7 @@ final class ScriptingFixture {
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
           appletTypes: declarations,
+          directories: directories,
           makeApplet: { choice, directory in try factory(choice, directory) }
         ).detachFromRealScreen()
       })
@@ -110,11 +131,12 @@ final class ScriptingFixture {
     windows.programPanes = WindowSet.ProgramPanes(
       declarations: declarations,
       makeApplet: { choice, directory in try factory(choice, directory) })
-    scripting = WindowScripting(windows: windows, directoryExists: directoryExists)
+    scripting = WindowScripting(windows: windows, directories: directories)
 
     factory = { [unowned self] choice, directory in
       choices.append(choice)
-      requested.append(directory)
+      requested.append(directory?.path)
+      requestedStarts.append(directory)
 
       if let real = makeReal(choice) { return real }
 
@@ -406,7 +428,8 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(first["applet"], .string("fake"))
     XCTAssertEqual(first["control"], .string("remote-controlled"))
     XCTAssertEqual(first["title"], .string("Synthetic title"))
-    XCTAssertEqual(first["directory"], .string("/synthetic/here"))
+    XCTAssertEqual(first["held-directory"], .string("/synthetic/here"))
+    XCTAssertNil(first["directory"], "the old key is retired")
 
     let tabs = try array(try XCTUnwrap(first["tabs"]))
 
@@ -414,7 +437,7 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(try record(tabs[0])["selected"], .bool(true))
     XCTAssertEqual(try record(tabs[1])["selected"], .bool(false))
 
-    XCTAssertNil(try record(panes[1])["directory"])
+    XCTAssertNil(try record(panes[1])["held-directory"])
     XCTAssertEqual(fixture.pane(of: try record(panes[1])["pane-id"]), second)
     XCTAssertEqual(try record(panes[1])["owner"], .string("me"))
 
@@ -1042,6 +1065,36 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertEqual(fixture.choices.last, .terminalShell)
   }
 
+  /// Catches a script that reads the retired `directory` key off a `list-panes` reply and hands
+  /// the answer back. The reply holds no such key, so the script passes nil, and the pane opens in
+  /// the caller's own directory, as it did when a gone folder was left out.
+  func testAScriptThatReadsTheRetiredDirectoryKeyOpensThePaneInTheCallersDirectory() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.currentDirectory = "/synthetic/neighbour"
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+
+    fixture.make = { FakeApplet() }
+
+    let panes = try array(try fixture.listPanes(window: pane.window))
+    let listed = try record(try XCTUnwrap(panes.first))
+
+    var passedBack: String?
+
+    if case .string(let value)? = listed["directory"] { passedBack = value }
+
+    XCTAssertNil(passedBack)
+
+    _ = try await fixture.openPane(
+      kind: "terminal", beside: pane, axis: nil, directory: passedBack)
+
+    XCTAssertEqual(fixture.requested.last, "/synthetic/neighbour")
+  }
+
   /// Catches a neighbour that reports no directory being replaced by the app's own working
   /// directory. No directory flows in, and the factory picks the start.
   func testANeighbourWithNoDirectoryLeavesTheStartToTheFactory() async throws {
@@ -1212,7 +1265,7 @@ final class WindowScriptingTests: XCTestCase {
       try await fixture.openTab(pane: pane, directory: "/synthetic/tab"))
     let plain = try record(try await fixture.openTab(pane: pane, directory: nil))
 
-    XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/tab", "/synthetic/pane"])
+    XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/tab", nil])
     XCTAssertEqual(applet.tabCount, 3)
     XCTAssertEqual(named["window-id"], .string(fixture.windowIdentity(pane.window)))
     XCTAssertEqual(fixture.pane(of: named["pane-id"]), NodeID(rawValue: pane.pane))
@@ -1227,14 +1280,48 @@ final class WindowScriptingTests: XCTestCase {
     XCTAssertNil(named["tab"], "a number rides under a key that now names an identity")
   }
 
-  /// Catches a tab whose start is left to the applet while the pane reports a directory. The host
-  /// passes the pane's reported directory itself, as open-pane does. When the pane reports none, the
-  /// host passes none, and the applet's own default applies. A terminal's is the home directory.
-  func testOpenTabPassesNoDirectoryWhenThePaneReportsNone() async throws {
-    let fixture = makeFixture()
+  /// Catches a host that hands an applet the pane's reported directory as if it were checked. The
+  /// reported directory is only a hint. A call that names no directory resolves the applet's hint
+  /// off the main thread first, in its order, and opens the tab in the answer. Each path is checked
+  /// once, and the applet gets a resolved directory it does not check again.
+  func testOpenTabResolvesTheAppletsHintOnceBeforeItOpensTheTab() async throws {
+    let seen = CheckLog()
+    let fixture = makeFixture(directoryExists: { path in
+      seen.record(path)
+      return path == "/synthetic/start"
+    })
+
     fixture.make = {
       let applet = FakeApplet()
       applet.canOpenTab = true
+      applet.currentDirectory = "/synthetic/pane"
+      applet.newTabHintValue = DirectoryHint(
+        reported: "/synthetic/pane", starting: "/synthetic/start")
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+
+    _ = try await fixture.openTab(pane: pane, directory: nil)
+
+    XCTAssertEqual(applet.openedTabDirectories, ["/synthetic/start"])
+    XCTAssertEqual(seen.paths, ["/synthetic/pane", "/synthetic/start"])
+  }
+
+  /// Catches an applet whose tabs have no directory, such as a browser's, being handed one. With no
+  /// hint, the call passes none and checks nothing.
+  func testOpenTabPassesNoDirectoryToAnAppletWithNoHint() async throws {
+    let seen = CheckLog()
+    let fixture = makeFixture(directoryExists: { path in
+      seen.record(path)
+      return true
+    })
+
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      applet.tabsStartInDirectory = false
       return applet
     }
 
@@ -1244,6 +1331,76 @@ final class WindowScriptingTests: XCTestCase {
     _ = try await fixture.openTab(pane: pane, directory: nil)
 
     XCTAssertEqual(applet.openedTabDirectories, [nil])
+    XCTAssertEqual(seen.paths, [])
+  }
+
+  /// Catches an open-tab that opens a tab the applet then refuses to start, or one that leaves a
+  /// tab behind. The applet answers no tab, the call is refused, and the applet has the tabs it
+  /// had.
+  func testARefusedOpenTabLeavesNoTab() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.canOpenTab = true
+      applet.refusesOpenedTab = true
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+    let applet = try XCTUnwrap(fixture.made.first)
+
+    await assertError(.refused, "the tab did not open") {
+      try await fixture.openTab(pane: pane, directory: "/synthetic/tab")
+    }
+
+    XCTAssertEqual(applet.tabCount, 1)
+  }
+
+  /// Catches a named directory that is checked more than once, on the main thread, or one the
+  /// factory is handed unchecked. A missing directory is refused with nothing built, and a present
+  /// one reaches the factory as a resolved directory.
+  func testANamedDirectoryIsCheckedOnceAndReachesTheFactoryResolved() async throws {
+    let seen = CheckLog()
+    let fixture = makeFixture(directoryExists: { path in
+      seen.record(path)
+      return path == "/synthetic/exists"
+    })
+
+    let (_, pane) = try fixture.openWindow()
+    let made = fixture.made.count
+
+    await assertError(.badArgument, "does not exist") {
+      try await fixture.openPane(
+        kind: "terminal", beside: pane, axis: nil, directory: "/synthetic/gone")
+    }
+
+    XCTAssertEqual(fixture.made.count, made, "a refused open built an applet")
+    XCTAssertEqual(seen.paths, ["/synthetic/gone"])
+
+    _ = try await fixture.openPane(
+      kind: "terminal", beside: pane, axis: nil, directory: "/synthetic/exists")
+
+    XCTAssertEqual(seen.paths, ["/synthetic/gone", "/synthetic/exists"])
+    XCTAssertEqual(fixture.requestedStarts.last, .resolved(.testing("/synthetic/exists")))
+  }
+
+  /// Catches a pane opened with no directory that is handed a resolved one. The neighbour's reported
+  /// directory is only held, and the applet checks it off the main thread before it starts.
+  func testANeighboursDirectoryReachesTheFactoryHeld() async throws {
+    let fixture = makeFixture()
+    fixture.make = {
+      let applet = FakeApplet()
+      applet.currentDirectory = "/synthetic/neighbour"
+      return applet
+    }
+
+    let (_, pane) = try fixture.openWindow()
+
+    fixture.make = { FakeApplet() }
+
+    _ = try await fixture.openPane(kind: "terminal", beside: pane, axis: nil, directory: nil)
+
+    XCTAssertEqual(fixture.requestedStarts.last, .held("/synthetic/neighbour"))
   }
 
   /// Catches an open-tab that works on an applet with no tabs, a terminal that runs one program,

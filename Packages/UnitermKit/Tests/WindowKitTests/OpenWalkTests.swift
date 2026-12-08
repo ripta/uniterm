@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
@@ -108,13 +109,13 @@ final class WalkFixture {
       makeRoutedController: { identifier, applet in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingWith: applet,
-          makeApplet: makeApplet
+          directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          makeApplet: makeApplet
+          directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       })
 

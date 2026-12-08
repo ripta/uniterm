@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import BrowserApplet
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import XCTest
 
@@ -25,7 +26,7 @@ final class BrowserSplitDirectoryTests: XCTestCase {
       directory: FileManager.default.temporaryDirectory
         .appending(path: "uniterm-split-\(UUID().uuidString)", directoryHint: .isDirectory))
 
-    var requested: [String?] = []
+    var requested: [StartDirectory?] = []
     var made: [BrowserApplet] = []
 
     let first = BrowserApplet(dataStore: .nonPersistent(), services: services)
@@ -33,6 +34,7 @@ final class BrowserSplitDirectoryTests: XCTestCase {
 
     let controller = try MainWindowController(
       appearance: AppearanceController(store: store), settings: store, startingWith: first,
+      directories: .testing(),
       makeApplet: { _, directory in
         requested.append(directory)
 
@@ -54,6 +56,6 @@ final class BrowserSplitDirectoryTests: XCTestCase {
     XCTAssertNotNil(second, "the split did not open")
     XCTAssertEqual(made.count, 2, "the factory never ran")
     XCTAssertEqual(requested.count, 1)
-    XCTAssertEqual(requested.first ?? "set", nil)
+    XCTAssertEqual(requested.first ?? .held("set"), nil)
   }
 }

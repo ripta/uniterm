@@ -1,5 +1,6 @@
 import AppKit
 import AppletTestSupport
+import DirectoryTestSupport
 import DocumentTestSupport
 import PDFKit
 import XCTest
@@ -563,7 +564,9 @@ final class TextViewerAppletTests: XCTestCase {
     XCTAssertEqual(try TextViewerDescription.decode(applet.describe()).anchor, anchor)
   }
 
-  func testCurrentDirectoryFollowsTheFileThenTheStartDirectory() throws {
+  /// Catches a property that checks the file system. The file's folder and the start directory are
+  /// returned as held, so a folder that is gone is still reported.
+  func testCurrentDirectoryFollowsTheFileThenTheStartDirectoryAndChecksNothing() throws {
     let scratch = try Scratch(self)
     let start = scratch.url.appendingPathComponent("start", isDirectory: true)
     let other = scratch.url.appendingPathComponent("other", isDirectory: true)
@@ -578,10 +581,9 @@ final class TextViewerAppletTests: XCTestCase {
     XCTAssertEqual(withFile.currentDirectory, other.path)
 
     try FileManager.default.removeItem(at: other)
-    XCTAssertEqual(withFile.currentDirectory, start.path)
-
     try FileManager.default.removeItem(at: start)
-    XCTAssertNil(withFile.currentDirectory)
+    XCTAssertEqual(withFile.currentDirectory, other.path)
+    XCTAssertEqual(Harness.applet(startDirectory: start.path).currentDirectory, start.path)
   }
 
   /// Catches a description from a newer build that this build rebuilds into an applet.
@@ -590,7 +592,8 @@ final class TextViewerAppletTests: XCTestCase {
       type: TextViewerDescription.typeID, version: TextViewerDescription.currentVersion + 1,
       payload: try TextViewerDescription(path: "/a.pdf").appletDescription().payload)
 
-    XCTAssertThrowsError(try TextViewerApplet(restoring: newer))
+    XCTAssertThrowsError(
+      try TextViewerApplet(restoring: newer, directories: DirectoryResolver.testing()))
   }
 
   // MARK: Lifecycle

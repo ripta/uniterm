@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import ProcessInspection
 import ScriptHost
 import ScriptWire
@@ -120,7 +121,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
   private let suspendedView = ReplSuspendedView()
   private let engine: any TerminalEngine
   private let services: ReplServices
-  private let home: String
+  private let directories: DirectoryResolver
   let tabID = AppletTabID.make()
   private var history: ReplHistory
   private var phase = Phase.idle
@@ -142,12 +143,12 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
 
   public init(
     engine: any TerminalEngine, services: ReplServices, history: ReplHistory = ReplHistory(),
-    home: String = NSHomeDirectory()
+    directories: DirectoryResolver
   ) {
     self.engine = engine
     self.services = services
     self.history = history
-    self.home = home
+    self.directories = directories
     self.view = container
 
     container.setAccessibilityIdentifier("repl-applet")
@@ -166,13 +167,13 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
   /// saved history is only recalled, and nothing in it runs.
   public convenience init(
     engine: any TerminalEngine, services: ReplServices, restoring description: AppletDescription,
-    home: String = NSHomeDirectory()
+    directories: DirectoryResolver
   ) throws {
     let decoded = try ReplDescription.decode(description)
 
     self.init(
       engine: engine, services: services, history: ReplHistory(restoring: decoded.history),
-      home: home)
+      directories: directories)
   }
 
   // MARK: Applet
@@ -383,7 +384,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
   /// The words and environment of a helper launch. The token travels in the environment, the
   /// address as an argument, and the working directory is the home folder.
   public static func launch(
-    helper: URL, channel: ScriptReplLaunch, home: String, traceSigint: Bool = false,
+    helper: URL, channel: ScriptReplLaunch, home: ResolvedDirectory, traceSigint: Bool = false,
     capabilities: [String] = []
   ) -> TerminalLaunch {
     var words = [helper.path, "repl"]
@@ -401,7 +402,7 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     #endif
 
     return TerminalLaunch.program(
-      words, workingDirectory: home,
+      words, workingDirectory: home, fallbackDirectory: home,
       environment: [ScriptProtocol.replTokenVariable: channel.token])
   }
 
@@ -430,7 +431,8 @@ public final class ReplApplet: Applet, InputOwning, ControllerSuspending {
     }
 
     let launch = Self.launch(
-      helper: helper, channel: channel.launch, home: home, traceSigint: services.traceSigint,
+      helper: helper, channel: channel.launch, home: directories.home,
+      traceSigint: services.traceSigint,
       capabilities: capabilities)
 
     let session: any TerminalSession

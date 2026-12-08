@@ -192,7 +192,8 @@ final class ReplProcessTreeTests: XCTestCase {
     let chosen: any TerminalEngine =
       variables.isEmpty ? engine : InjectingEngine(engine, adding: variables)
     let applet = ReplApplet(
-      engine: chosen, services: services, history: ReplHistory(), home: NSHomeDirectory())
+      engine: chosen, services: services, history: ReplHistory(),
+      directories: .testing(home: NSHomeDirectory()))
 
     applet.host = recording
     window.contentView = applet.view

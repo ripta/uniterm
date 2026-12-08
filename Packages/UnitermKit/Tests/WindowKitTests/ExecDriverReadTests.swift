@@ -234,6 +234,10 @@ final class ExecDriverReadTests: XCTestCase {
 
     await waitUntil("the second is refused") { !messages(anchor).isEmpty }
 
+    // The refusal comes while the first request's links resolve, before its row exists. The row is
+    // the completion signal for the first request, so the count is read once it has appeared.
+    await waitUntil("the first reaches the panel") { !anchor.permissions.rows.isEmpty }
+
     XCTAssertEqual(anchor.permissions.rows.count, 1)
     XCTAssertTrue(messages(anchor)[0].contains("already waits"), "\(messages(anchor))")
     XCTAssertTrue(try XCTUnwrap(anchor.permissions.rows.first).detail.contains("/Volumes/one"))
@@ -251,6 +255,36 @@ final class ExecDriverReadTests: XCTestCase {
 
     XCTAssertTrue(messages(later)[0].contains("needs a new run"), "\(messages(later))")
     XCTAssertEqual(later.attachment.readGrant?.scope.directories, [scopePath])
+  }
+
+  /// Forces the window the flake fell into: a second request refused while the first still resolves
+  /// its links, before the panel has any row. The run holds its one request from the moment it is
+  /// sent, so the refusal is right, and a count of rows at that moment is zero. The first request's
+  /// row appears later, and the panel ends with one.
+  func testASecondRequestIsRefusedBeforeTheFirstHasARow() async throws {
+    let anchor = try startAnchor([], mode: "script")
+    let scope = try ReadScope(approved: [scopePath + "/trip"])
+    var replies: [Result<JSONValue, AppletCommandError>] = []
+
+    func ask() {
+      anchor.controller.driverRequestedRead(
+        scope, attachment: anchor.attachment, run: anchor.attachment.run, pane: anchor.pane,
+        drives: { true }, reply: { replies.append($0) })
+    }
+
+    ask()
+    ask()
+
+    XCTAssertEqual(replies.count, 1, "the second was not refused at once")
+
+    guard case .failure(let refusal)? = replies.first else { return XCTFail("\(replies)") }
+
+    XCTAssertTrue(refusal.message.contains("already waits"), refusal.message)
+    XCTAssertEqual(anchor.permissions.rows.count, 0, "the row came before the links resolved")
+
+    await waitUntil("the first reaches the panel") { !anchor.permissions.rows.isEmpty }
+
+    XCTAssertEqual(anchor.permissions.rows.count, 1)
   }
 
   /// Catches a denial that lapses. A denied request holds for the run: the driver is refused twice,

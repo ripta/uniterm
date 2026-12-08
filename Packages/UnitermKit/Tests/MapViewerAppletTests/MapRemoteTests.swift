@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import Foundation
 import GeoData
 import MapKit
@@ -95,7 +96,7 @@ final class MapRemoteTests: XCTestCase {
   private func pane(
     file: Bool = false
   ) -> (MapViewerApplet, RecordingHost, EventRecorder) {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     let recorder = EventRecorder()
 
@@ -181,7 +182,8 @@ final class MapRemoteTests: XCTestCase {
 
     XCTAssertEqual(applet.record.region, saved, "MapKit's report after the set was saved")
 
-    let reopened = try MapViewerApplet(restoring: applet.describe())
+    let reopened = try MapViewerApplet(
+      restoring: applet.describe(), directories: DirectoryResolver.testing())
 
     XCTAssertEqual(reopened.record.region, saved)
   }
@@ -246,7 +248,8 @@ final class MapRemoteTests: XCTestCase {
         ]))
 
       XCTAssertNoThrow(try MapViewerDescription.decode(old), "count \(count)")
-      XCTAssertNoThrow(try MapViewerApplet(restoring: old))
+      XCTAssertNoThrow(
+        try MapViewerApplet(restoring: old, directories: DirectoryResolver.testing()))
     }
   }
 
@@ -269,7 +272,7 @@ final class MapRemoteTests: XCTestCase {
     let old = AppletDescription(
       type: described.type, version: described.version, payload: described.payload,
       undoState: AppletUndoState(JSONValue.object(fields)))
-    let reopened = try MapViewerApplet(restoring: old)
+    let reopened = try MapViewerApplet(restoring: old, directories: DirectoryResolver.testing())
 
     XCTAssertTrue(reopened.isDirty)
     XCTAssertEqual(reopened.document, applet.document)

@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import Foundation
 import GeoData
 import MapKit
@@ -181,7 +182,7 @@ final class MapPinListingTests: XCTestCase {
   }
 
   private func emptyPane() -> MapViewerApplet {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
 
     hosts.append(host)

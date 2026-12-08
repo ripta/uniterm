@@ -4,6 +4,7 @@ import AppletKit
 import ControllerPackage
 import ControllerTestSupport
 import ControllerTrust
+import DirectoryTestSupport
 import ExecDriver
 import ExecTestSupport
 import GeoData
@@ -464,7 +465,9 @@ final class ExecDriverTrustTests: XCTestCase {
 
     try await trustIdentity(of: package)
 
-    fixture.nextApplet = { MapViewerApplet(startDirectory: nil) }
+    fixture.nextApplet = {
+      MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
+    }
 
     let (controller, pane) = try start(
       package, mode: "declare",

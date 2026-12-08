@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import BrowserModel
+import DirectoryResolution
 import Preferences
 import StatusKit
 import Theme
@@ -717,7 +718,9 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
   /// Opens a blank tab as `openTab()` does. The directory is not used. The caller is not recorded,
   /// since a program opens a browser tab through the browser's own command, which names the owner.
   @discardableResult
-  public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
+  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
+    -> AppletTabID?
+  {
     guard !closed else { return nil }
 
     let opened = BrowserTab(
@@ -990,7 +993,18 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
   /// Builds a tab from the closed entry, at its former index clamped to the tab count, and selects
   /// it. The tab comes back with its history, and no step through that history sends a form.
-  public func reopenTab(stamp: UInt64) -> TabReopenResult {
+  public func beginReopen(stamp: UInt64) -> TabReopenStart {
+    guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
+      return .missing
+    }
+
+    return .noDirectory(title: entry.title)
+  }
+
+  /// A browser tab has no directory, so the one handed in is ignored and nothing was held.
+  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+    -> TabReopenResult
+  {
     guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
       return .missing
     }
@@ -1005,6 +1019,14 @@ public final class BrowserApplet: Applet, TabOpening, URLTabOpening, CallerOwnin
 
     let position = min(max(entry.index, 0), tabs.count)
     tabs.insert(reopened, at: position)
+
+    guard select else {
+      if position <= selectedIndex { selectedIndex += 1 }
+
+      refresh()
+      return .reopened(title: entry.title)
+    }
+
     selectedIndex = position
 
     showSelectedTab(replacingEdit: true)

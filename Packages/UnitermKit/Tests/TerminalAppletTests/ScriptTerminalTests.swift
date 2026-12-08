@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import ScriptHost
@@ -41,6 +42,12 @@ final class ScriptTerminalTests: XCTestCase {
 
   private var caller = ScriptCaller(connection: 1, window: 0, pane: NodeID(rawValue: 0))
 
+  /// Every directory exists here, and home is a fixed folder.
+  private let directories = DirectoryResolver.testing(home: "/synthetic/home")
+
+  /// The terminals the window asked for, oldest first.
+  private var made: [TerminalApplet] = []
+
   private func scripting(engine: FakeEngine) throws
     -> (WindowScripting, ScriptPaneReference, TerminalApplet)
   {
@@ -53,17 +60,17 @@ final class ScriptTerminalTests: XCTestCase {
 
       switch choice {
       case .terminalShell:
-        applet = TerminalApplet(
-          engine: engine, workingDirectory: directory, directoryExists: { _ in true })
+        applet = TerminalApplet(engine: engine, start: directory, directories: self.directories)
 
       case .terminalProgram(let command):
         applet = try TerminalApplet(
-          engine: engine, program: command, workingDirectory: directory,
-          directoryExists: { _ in true })
+          engine: engine, program: command, start: directory, directories: self.directories)
 
       default:
         throw AppletRestoreError.unsupported("this fixture builds terminals only")
       }
+
+      self.made.append(applet)
 
       if first == nil { first = applet }
 
@@ -74,7 +81,8 @@ final class ScriptTerminalTests: XCTestCase {
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          appletTypes: [TerminalApplet.typeDeclaration], makeApplet: makeApplet)
+          appletTypes: [TerminalApplet.typeDeclaration], directories: self.directories,
+          makeApplet: makeApplet)
       })
 
     windows = set
@@ -90,7 +98,7 @@ final class ScriptTerminalTests: XCTestCase {
       connection: 1, window: controller.scriptWindowID, pane: controller.focusedPane)
 
     return (
-      WindowScripting(windows: set, directoryExists: { _ in true }), pane, try XCTUnwrap(first)
+      WindowScripting(windows: set, directories: directories), pane, try XCTUnwrap(first)
     )
   }
 
@@ -104,7 +112,8 @@ final class ScriptTerminalTests: XCTestCase {
       pane: target(pane), directory: "/synthetic/tab", caller: caller, budget: Self.budget)
 
     XCTAssertEqual(
-      engine.sessions.map { $0.launch.workingDirectory }, [NSHomeDirectory(), "/synthetic/tab"])
+      engine.sessions.map { $0.launch.workingDirectory.path },
+      ["/synthetic/home", "/synthetic/tab"])
     XCTAssertEqual(applet.tabCount, 2)
 
     guard case .record(let fields) = reply, case .string(let identity)? = fields["tab-id"],
@@ -128,9 +137,10 @@ final class ScriptTerminalTests: XCTestCase {
     _ = try await scripting.openTab(
       pane: target(pane), directory: nil, caller: caller, budget: Self.budget)
 
-    XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")
+    XCTAssertEqual(engine.sessions.last?.launch.workingDirectory.path, "/synthetic/reported")
     XCTAssertNotEqual(
-      engine.sessions.last?.launch.workingDirectory, FileManager.default.currentDirectoryPath)
+      engine.sessions.last?.launch.workingDirectory.path,
+      FileManager.default.currentDirectoryPath)
   }
 
   /// Catches an open-tab that takes the selection and the keyboard with no turn. One tab spends one
@@ -225,7 +235,8 @@ final class ScriptTerminalTests: XCTestCase {
     _ = try await scripting.openPane(
       kind: "terminal", beside: target(pane), axis: nil, directory: nil, access: .disconnected,
       caller: caller, budget: Self.budget)
+    await made.last?.settleStarts()
 
-    XCTAssertEqual(engine.sessions.last?.launch.workingDirectory, "/synthetic/reported")
+    XCTAssertEqual(engine.sessions.last?.launch.workingDirectory.path, "/synthetic/reported")
   }
 }

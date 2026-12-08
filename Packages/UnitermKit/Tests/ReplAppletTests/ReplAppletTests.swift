@@ -3,6 +3,7 @@ import AppletKit
 import AppletTestSupport
 import Darwin
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import ProcessInspection
 import ScriptTestSupport
@@ -192,7 +193,8 @@ final class ReplAppletTests: XCTestCase {
     history: ReplHistory = ReplHistory(), host appletHost: RecordingHost? = nil
   ) -> ReplApplet {
     let applet = ReplApplet(
-      engine: engine, services: services, history: history, home: "/synthetic/home")
+      engine: engine, services: services, history: history,
+      directories: .testing(home: "/synthetic/home"))
 
     applet.host = appletHost
     applet.start(origin: .user)
@@ -379,7 +381,7 @@ final class ReplAppletTests: XCTestCase {
     let ended = ReplApplet(
       engine: engine,
       services: ReplServices(helper: { nil }, openChannel: { _ in .refused(.scriptingOff) }),
-      home: "/synthetic/home")
+      directories: .testing(home: "/synthetic/home"))
 
     applets.append(ended)
     ended.start(origin: .user)
@@ -497,7 +499,8 @@ final class ReplAppletTests: XCTestCase {
     let applet = makeApplet()
     let launch = try XCTUnwrap(engine.sessions.first?.launch)
 
-    XCTAssertEqual(launch.workingDirectory, "/synthetic/home")
+    XCTAssertEqual(launch.workingDirectory.path, "/synthetic/home")
+    XCTAssertEqual(launch.fallbackDirectory.path, "/synthetic/home")
     XCTAssertEqual(
       launch.program, ["/synthetic/uniterm", "repl", "--socket", host.instanceAddress])
 
@@ -760,7 +763,7 @@ final class ReplAppletTests: XCTestCase {
     let missing = ReplApplet(
       engine: engine,
       services: ReplServices(helper: { nil }, openChannel: { _ in .refused(.scriptingOff) }),
-      home: "/synthetic/home")
+      directories: .testing(home: "/synthetic/home"))
 
     missing.start(origin: .user)
     applets.append(missing)
@@ -774,7 +777,7 @@ final class ReplAppletTests: XCTestCase {
       services: ReplServices(
         helper: { URL(fileURLWithPath: "/synthetic/uniterm") },
         openChannel: { _ in .refused(.scriptingOff) }),
-      home: "/synthetic/home")
+      directories: .testing(home: "/synthetic/home"))
 
     off.start(origin: .user)
     applets.append(off)
@@ -856,7 +859,8 @@ final class ReplAppletTests: XCTestCase {
     XCTAssertEqual(applet.helperCapabilities, [])
 
     let restored = try ReplApplet(
-      engine: engine, services: services, restoring: saved, home: "/synthetic/home")
+      engine: engine, services: services, restoring: saved,
+      directories: .testing(home: "/synthetic/home"))
 
     applets.append(restored)
     restored.start(origin: .restore)
@@ -875,7 +879,8 @@ final class ReplAppletTests: XCTestCase {
     let saved = try ReplDescription(history: ["(spit \"/tmp/x\" \"y\")", "(os/exit 1)"])
       .appletDescription()
     let applet = try ReplApplet(
-      engine: engine, services: services, restoring: saved, home: "/synthetic/home")
+      engine: engine, services: services, restoring: saved,
+      directories: .testing(home: "/synthetic/home"))
 
     applets.append(applet)
     applet.start(origin: .restore)
@@ -896,7 +901,8 @@ final class ReplAppletTests: XCTestCase {
     let newer = AppletDescription(type: "repl", version: 99, payload: .null)
 
     XCTAssertThrowsError(
-      try ReplApplet(engine: engine, services: services, restoring: newer))
+      try ReplApplet(
+        engine: engine, services: services, restoring: newer, directories: .testing()))
   }
 
   // MARK: Window
@@ -914,10 +920,13 @@ final class ReplAppletTests: XCTestCase {
           appletTypes: [ReplApplet.typeDeclaration],
           restoreApplet: { description in
             try ReplApplet(
-              engine: engine, services: services, restoring: description, home: "/synthetic/home")
+              engine: engine, services: services, restoring: description,
+              directories: .testing(home: "/synthetic/home"))
           },
+          directories: .testing(),
           makeApplet: { _, _ in
-            let applet = ReplApplet(engine: engine, services: services, home: "/synthetic/home")
+            let applet = ReplApplet(
+              engine: engine, services: services, directories: .testing(home: "/synthetic/home"))
             self?.applets.append(applet)
 
             return applet
@@ -950,7 +959,7 @@ final class ReplAppletTests: XCTestCase {
     let (set, controller) = try makeWindows()
     let pane = try XCTUnwrap(controller.openPane(.repl, axis: .row, from: controller.focusedPane))
     let reference = ScriptPaneReference(window: controller.scriptWindowID, pane: pane.rawValue)
-    let scripting = WindowScripting(windows: set, directoryExists: { _ in true })
+    let scripting = WindowScripting(windows: set, directories: .testing())
 
     controller.enableRemoteControl(pane)
 
@@ -991,7 +1000,7 @@ final class ReplAppletTests: XCTestCase {
     XCTAssertFalse(controller.paneIDs.contains(pane))
     XCTAssertTrue(session.closed)
 
-    controller.reopenClosed()
+    await controller.reopenClosed()
 
     let reopened = try XCTUnwrap(
       controller.paneArea.applet(for: controller.focusedPane) as? ReplApplet)
@@ -1098,7 +1107,8 @@ extension ReplAppletTests {
 
   private func makeApplet(services: ReplServices, host recorder: RecordingHost? = nil) -> ReplApplet
   {
-    let applet = ReplApplet(engine: engine, services: services, home: "/synthetic/home")
+    let applet = ReplApplet(
+      engine: engine, services: services, directories: .testing(home: "/synthetic/home"))
 
     applet.host = recorder
     applet.start(origin: .user)
@@ -1201,7 +1211,8 @@ extension ReplAppletTests {
 
     let description = try ReplDescription(history: ["(+ 1 2)"]).appletDescription()
     let restored = try ReplApplet(
-      engine: engine, services: services, restoring: description, home: "/synthetic/home")
+      engine: engine, services: services, restoring: description,
+      directories: .testing(home: "/synthetic/home"))
 
     restored.start(origin: .restore)
     applets.append(restored)

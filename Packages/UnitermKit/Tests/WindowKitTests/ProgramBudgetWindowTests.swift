@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import Preferences
 import ScriptHost
 import StatusKit
@@ -24,7 +25,7 @@ final class ProgramBudgetWindowTests: XCTestCase {
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          makeApplet: { _, _ in FakeApplet() }
+          directories: .testing(), makeApplet: { _, _ in FakeApplet() }
         ).detachFromRealScreen()
       })
 

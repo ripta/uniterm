@@ -78,7 +78,7 @@ enum ListPanesProjection {
       })
 
     if shown, let directory = snapshot.currentDirectory {
-      fields["directory"] = .string(WindowScripting.reported(directory))
+      fields["held-directory"] = .string(WindowScripting.reported(directory))
     }
 
     return .record(fields)

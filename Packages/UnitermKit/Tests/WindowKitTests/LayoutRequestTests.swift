@@ -2,6 +2,7 @@ import AppKit
 import AppletFixtures
 import AppletKit
 import BrowserApplet
+import DirectoryTestSupport
 import LayoutKit
 import PaneModel
 import ScriptHost
@@ -79,6 +80,85 @@ final class LayoutRequestTests: XCTestCase {
     #"{"split":"row","children":[\#(fixture.leaf(source)),"#
       + #"{"split":"column","weight":2,"children":[{"open":"terminal"},"#
       + #"{"open":"terminal","control":"remote-controlled"}]}]}"#
+  }
+
+  // MARK: Directories
+
+  /// Catches a layout that checks a directory twice, on the main thread, or after it built applets.
+  /// Two panes name one folder and a third names another. Each distinct folder is checked once
+  /// before any applet is built, and each new pane starts in the checked directory, resolved.
+  func testALayoutChecksEachNamedDirectoryOnceBeforeItBuildsAnApplet() async throws {
+    let seen = CheckLog()
+    let gate = DirectoryGate(parking: { $0 == "/synthetic/slow" })
+
+    let fixture = makeFixture(directoryExists: { path in
+      seen.record(path)
+      return gate.check(path)
+    })
+
+    let (controller, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+    let made = fixture.made.count
+
+    let layout =
+      #"{"split":"row","children":[\#(fixture.leaf(source)),"#
+      + #"{"open":"terminal","directory":"/synthetic/slow"},"#
+      + #"{"open":"terminal","directory":"/synthetic/slow"},"#
+      + #"{"open":"terminal","directory":"/synthetic/other"}]}"#
+
+    let call = Task { @MainActor in try await self.layOut(fixture, layout) }
+
+    let parked = await gate.waitForCheck()
+    XCTAssertTrue(parked, "the layout never reached its check")
+    XCTAssertEqual(fixture.made.count, made, "an applet was built before the check answered")
+
+    gate.openAll()
+
+    let panes = try await call.value
+
+    XCTAssertEqual(panes.count, 4)
+    XCTAssertEqual(Set(seen.paths), ["/synthetic/slow", "/synthetic/other"])
+    XCTAssertEqual(seen.paths.count, 2, "a directory was checked twice")
+    XCTAssertFalse(gate.checkedOnMainThread)
+
+    let starts = fixture.requestedStarts.suffix(3)
+
+    XCTAssertEqual(
+      Array(starts),
+      [
+        .resolved(.testing("/synthetic/slow")), .resolved(.testing("/synthetic/slow")),
+        .resolved(.testing("/synthetic/other")),
+      ])
+
+    withExtendedLifetime(controller) {}
+  }
+
+  /// Catches a layout that names a missing directory and still builds applets or publishes. It is
+  /// refused for the directory, nothing is built, and the directory is checked once.
+  func testALayoutNamingAMissingDirectoryIsRefusedAndBuildsNothing() async throws {
+    let seen = CheckLog()
+
+    let fixture = makeFixture(directoryExists: { path in
+      seen.record(path)
+      return false
+    })
+
+    let (controller, pane) = try fixture.openWindow()
+    let source = NodeID(rawValue: pane.pane)
+    let made = fixture.made.count
+    let before = controller.paneArea.tree
+
+    let layout =
+      #"{"split":"row","children":[\#(fixture.leaf(source)),"#
+      + #"{"open":"terminal","directory":"/synthetic/gone"}]}"#
+
+    await expectError(.badArgument, "/synthetic/gone does not exist") {
+      try await self.layOut(fixture, layout)
+    }
+
+    XCTAssertEqual(seen.paths, ["/synthetic/gone"])
+    XCTAssertEqual(fixture.made.count, made)
+    XCTAssertEqual(controller.paneArea.tree, before)
   }
 
   // MARK: Publishing
@@ -352,7 +432,7 @@ final class LayoutRequestTests: XCTestCase {
         return
       }
 
-      XCTAssertGreaterThan(fixture.made.count, made, "the layout staged nothing before \(ending)")
+      XCTAssertEqual(fixture.made.count, made, "the layout built an applet before \(ending)")
 
       end()
       gate.open()
@@ -363,6 +443,7 @@ final class LayoutRequestTests: XCTestCase {
       } catch is ScriptCallError {
       }
 
+      XCTAssertEqual(fixture.made.count, made, "an applet was built after \(ending)")
       XCTAssertTrue(fixture.made.dropFirst(made).allSatisfy(\.closed), ending)
 
       if controller.contains(pane: source) {
@@ -476,7 +557,7 @@ final class LayoutRequestTests: XCTestCase {
 
     guard await gate.waitForCheck() else { return XCTFail("the layout never reached its check") }
 
-    XCTAssertGreaterThan(fixture.made.count, made, "the layout staged nothing")
+    XCTAssertEqual(fixture.made.count, made, "the layout built an applet while it waited")
 
     drain(fixture, program, turns: 6)
     gate.open()
@@ -488,6 +569,7 @@ final class LayoutRequestTests: XCTestCase {
       XCTAssertEqual(error.kind, .rateLimited)
     }
 
+    XCTAssertGreaterThan(fixture.made.count, made, "the layout staged nothing after its check")
     XCTAssertTrue(
       fixture.made.dropFirst(made).allSatisfy(\.closed), "a refused layout left an applet open")
     XCTAssertEqual(controller.paneArea.tree, before)
@@ -574,7 +656,7 @@ final class LayoutRequestTests: XCTestCase {
     let closed = panes[2]
 
     controller.closePane(closed, appletEnded: true)
-    controller.reopenClosed()
+    await controller.reopenClosed()
 
     let reopened = try XCTUnwrap(controller.paneIDs.first { !panes.contains($0) })
     let group = try XCTUnwrap(controller.paneArea.tree.groups.first)

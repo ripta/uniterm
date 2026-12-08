@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import FileRouting
 import PaneModel
 import Preferences
@@ -58,7 +59,7 @@ final class RoutingFixture {
     let log = log
 
     let makeApplet: AppletFactory = { _, directory in
-      log.requested.append(directory)
+      log.requested.append(directory?.path)
 
       let applet = FakeApplet()
       log.made.append(applet)
@@ -70,13 +71,13 @@ final class RoutingFixture {
       makeRoutedController: { identifier, applet in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingWith: applet,
-          makeApplet: makeApplet
+          directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       },
       makeController: { identifier, directory in
         try MainWindowController(
           appearance: appearance, settings: store, identifier: identifier, startingIn: directory,
-          makeApplet: makeApplet
+          directories: .testing(), makeApplet: makeApplet
         ).detachFromRealScreen()
       })
     self.windows = windows

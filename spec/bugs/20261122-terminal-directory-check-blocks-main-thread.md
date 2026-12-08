@@ -1,6 +1,7 @@
 # An applet's current directory checks the file system on the main thread
 
-**Status:** proposed, see [UTERM-050](../proposals/UTERM-050-current-directory-never-blocks-the-main-thread.md)
+**Status:** fixed 2026-12-07, by [UTERM-050](../proposals/UTERM-050-current-directory-never-blocks-the-main-thread.md)
+**Fixed:** 2026-12-07
 **Triaged:** 2026-11-22 (hang not reproduced, it needs a mount that stops answering; code still matches; fix needs a design call)
 **Validation:** not confirmed; found by reading the code during the UTERM-048 review, not reproduced in the app.
 **Found:** 2026-11-22, during the UTERM-048 review

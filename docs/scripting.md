@@ -92,7 +92,20 @@ lay out from it.
 `:first` or `:last` instead. A nearest order never picks a place when a later call arrives. The program gets
 identities, then names them.
 
-`list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner.
+`list-panes` lists every pane of a window the program may address, with each pane's tabs and each tab's owner. A pane
+whose applet reports a directory carries it under `:held-directory`. The path is as the applet holds it. It may be gone,
+unreachable, or from another machine whose shell reported `localhost`, and nothing checks it before the reply. A script
+that needs a folder that exists checks it itself. The reply has no `:directory` key. A script that still reads it gets
+nothing, and passing nothing to `open-pane` opens the pane in the caller's directory.
+
+A directory a call names is checked once, off the main thread, before anything opens. This holds for the `:directory` of
+`open-pane`, `open-tab`, `open-window`, and each pane of a layout. A directory that is not a folder here is refused with
+`bad-argument`, and nothing opens. A call that names none starts the new pane or tab where its neighbour reports. The
+neighbour's directory is only a hint. A new terminal pane appears at once and checks the hint before its shell starts. A
+folder that is gone starts the shell in the home folder. A folder that does not answer leaves the pane waiting, with a
+Start in Home Folder button. An `open-tab` checks the hint before it opens the tab, so a folder on a mount that does not
+answer holds the call until the mount answers. The same call is refused with "the tab did not open" when the new tab
+cannot start, and it leaves no tab behind.
 
 `list-windows` answers the program's own window first. Its record is `{:window-id :pane-id :control}`, with `:title`,
 `:key`, and `:zoom` added while the program's pane is remote-controlled. A program whose pane is disconnected sees its

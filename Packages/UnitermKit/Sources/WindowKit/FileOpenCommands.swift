@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import FileRouting
 import Foundation
 
@@ -17,6 +18,13 @@ public final class FileOpenCommands {
   private let picker: OpenPicker
   private let present: OpenWithPresenter
   private let sleeper: SheetSleeper
+  private let directories: DirectoryResolver
+  private let panelWait: PanelWait
+
+  /// The windows whose panel waits for its start folder, and whether one with no window does. A
+  /// second request for the same window starts nothing, so a repeated Cmd-O opens no second panel.
+  private var waitingWindows: Set<ObjectIdentifier> = []
+  private var waitingWithoutWindow = false
 
   /// Waits one poll interval while a sheet detaches. Tests inject their own.
   public typealias SheetSleeper = @MainActor () async -> Void
@@ -29,11 +37,15 @@ public final class FileOpenCommands {
   }
 
   public init(
-    opener: RoutedOpener, picker: @escaping OpenPicker = SystemOpenPanel.pick,
+    opener: RoutedOpener, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick,
     present: @escaping OpenWithPresenter = FileOpenCommands.presentChooser,
-    sleeper: @escaping SheetSleeper = FileOpenCommands.sheetPoll
+    sleeper: @escaping SheetSleeper = FileOpenCommands.sheetPoll,
+    panelWait: @escaping PanelWait = DirectoryResolver.twoSeconds
   ) {
     self.opener = opener
+    self.directories = directories
+    self.panelWait = panelWait
     self.picker = picker
     self.present = present
     self.sleeper = sleeper
@@ -80,11 +92,40 @@ public final class FileOpenCommands {
     }
   }
 
+  /// Resolves the start folder off the main thread, waiting at most two seconds, then shows the
+  /// panel. A window that closed during the wait gets no panel. A second request while the first
+  /// waits for the same window starts nothing.
   private func pick(from anchor: RouteAnchor?, allowsMultipleSelection: Bool) async -> [URL] {
+    let key = anchor.map { ObjectIdentifier($0.controller) }
+
+    if let key {
+      guard waitingWindows.insert(key).inserted else { return [] }
+    } else {
+      guard !waitingWithoutWindow else { return [] }
+
+      waitingWithoutWindow = true
+    }
+
     let directory = anchor.flatMap { $0.controller.directory(of: $0.pane) }
 
-    let request = OpenPanelRequest(
-      startingIn: directory, allowsMultipleSelection: allowsMultipleSelection)
+    let (request, didNotAnswer) = await OpenPanelRequest.resolving(
+      startingIn: directory, allowsMultipleSelection: allowsMultipleSelection,
+      resolver: directories, wait: panelWait)
+
+    if let key {
+      waitingWindows.remove(key)
+    } else {
+      waitingWithoutWindow = false
+    }
+
+    if let anchor {
+      guard anchor.controller.stands(pane: anchor.pane) else { return [] }
+
+      if let didNotAnswer {
+        anchor.controller.statusCenter.post(
+          level: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
+      }
+    }
 
     let chosen = await picker(request, anchor?.controller.window)
     await waitForSheetToDetach(from: anchor?.controller.window)

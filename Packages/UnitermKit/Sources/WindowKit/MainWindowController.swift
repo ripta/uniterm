@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerTrust
+import DirectoryResolution
 import ExecDriver
 import LayoutKit
 import PaneModel
@@ -12,11 +13,12 @@ import SourceAccess
 import StatusKit
 import Theme
 
-/// Makes the applet that a new pane runs. The directory is where the new pane starts, taken from
-/// the pane it was opened from. It is nil for the first pane of a window, and the factory picks
-/// the start then. The factory throws when it cannot start the choice. The window controller owns
-/// what it returns.
-public typealias AppletFactory = @MainActor (AppletChoice, String?) throws -> any Applet
+/// Makes the applet that a new pane runs. The start is where the new pane starts. A held path is
+/// one the pane it was opened from reported, and the applet checks it off the main thread before
+/// it starts a shell there. A resolved one was checked already. It is nil for the first pane of a
+/// window, and the factory picks the start then. The factory throws when it cannot start the
+/// choice. The window controller owns what it returns.
+public typealias AppletFactory = @MainActor (AppletChoice, StartDirectory?) throws -> any Applet
 
 /// Makes an applet from the description of a closed pane. It throws when the description is
 /// unknown, newer than this build, or unreadable. The applet must start nothing until the window
@@ -158,8 +160,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// that sends layouts faster than they finish cannot hold more than one layout's applets.
   var layoutsInPreparation = Set<GroupOwner>()
 
-  /// Decides whether a directory a driver's layout names is a folder here. Tests replace it.
-  var directoryExists: @Sendable (String) -> Bool = WindowScripting.isDirectory
+  /// Checks every directory a layout, a reopened tab, and a new pane names, off the main thread.
+  /// The app has one. Tests replace it.
+  var directories: DirectoryResolver
 
   /// What opens one path a driver's command names, inside the driver's read scope. Tests replace it
   /// with one that blocks.
@@ -364,7 +367,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     statusCenter: StatusCenter = StatusCenter(),
     identifier: String = "main-window",
     undoPolicy: CloseUndoPolicy = .standard,
-    startingIn directory: String? = nil,
+    startingIn directory: StartDirectory? = nil,
     commands: CommandRegistry = CommandRegistry(),
     appletTypes: [AppletTypeDeclaration] = [],
     restoring restored: RestoredWindow? = nil,
@@ -375,8 +378,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       throw AppletRestoreError.unsupported("this window cannot reopen a closed pane")
     },
     places: PlaceServices = .none,
+    directories: DirectoryResolver,
     makeApplet: @escaping AppletFactory
   ) throws {
+    self.directories = directories
     self.places = places
     self.appearance = appearance
     self.statusCenter = statusCenter
@@ -850,14 +855,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// bar says why.
   @discardableResult
   func openPane(_ choice: AppletChoice, axis: Axis, from pane: NodeID) -> NodeID? {
-    openPane(choice, axis: axis, from: pane, directory: directory(of: pane))
+    openPane(choice, axis: axis, from: pane, directory: directory(of: pane).map { .held($0) })
   }
 
   /// As `openPane(_:axis:from:)`, with the directory the new pane starts in named by the caller.
   /// A nil directory leaves the start to the applet's factory.
   @discardableResult
   func openPane(
-    _ choice: AppletChoice, axis: Axis, from pane: NodeID, directory: String?
+    _ choice: AppletChoice, axis: Axis, from pane: NodeID, directory: StartDirectory?
   ) -> NodeID? {
     contentController.view.layoutSubtreeIfNeeded()
 
@@ -884,6 +889,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// True when the pane is in this window.
   public func contains(pane: NodeID) -> Bool {
     paneArea.tree.paneIDs.contains(pane)
+  }
+
+  /// True while the pane is in the window and the window has not closed its panes. A flow that
+  /// waited on a check looks at this once the check answers.
+  func stands(pane: NodeID) -> Bool {
+    !panesClosed && contains(pane: pane)
   }
 
   /// The pane with the largest area, the first in reading order on a tie.
@@ -1002,7 +1013,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   /// new pane, and never the pane it split, which is the user's or an earlier pane of its own.
   @discardableResult
   func openPane(
-    _ choice: AppletChoice, typeID: String, axis: Axis, from pane: NodeID, directory: String?,
+    _ choice: AppletChoice, typeID: String, axis: Axis, from pane: NodeID,
+    directory: StartDirectory?,
     owner: GroupOwner, access: PaneAccessMode, sourceless: Bool = false
   ) -> NodeID? {
     let combination = ControlCombination(access: access, driver: .none)
@@ -1088,9 +1100,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   ///
   /// A new pane with no directory starts in the one the anchor reports. Any failure closes every
   /// applet built and throws.
-  func stageLayout(_ request: LayoutRequest, anchor: NodeID, owner: GroupOwner)
-    throws(ScriptCallError) -> StagedLayout
-  {
+  func stageLayout(
+    _ request: LayoutRequest, anchor: NodeID, owner: GroupOwner,
+    resolved: [String: ResolvedDirectory]
+  ) throws(ScriptCallError) -> StagedLayout {
     contentController.view.layoutSubtreeIfNeeded()
 
     var candidate = paneArea.tree
@@ -1104,13 +1117,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     let staged = StagedLayout(request: request, anchor: anchor, owner: owner)
-    let start = directory(of: anchor)
+    let start = directory(of: anchor).map { StartDirectory.held($0) }
 
     for pane in request.panes {
       let applet: any Applet
 
       do {
-        applet = try makeApplet(pane.choice, pane.directory ?? start)
+        let named = pane.directory.flatMap { resolved[$0] }.map { StartDirectory.resolved($0) }
+
+        applet = try makeApplet(pane.choice, named ?? start)
       } catch {
         staged.discard()
         throw .refused("a \(pane.kind) pane did not open: \(error.localizedDescription)")
@@ -1217,7 +1232,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private func replace(_ launcher: LauncherApplet, with choice: AppletChoice) throws {
     guard let pane = paneArea.paneID(for: launcher) else { return }
 
-    let applet = try makeApplet(choice, launcher.currentDirectory)
+    let applet = try makeApplet(choice, launcher.currentDirectory.map { .held($0) })
     adopt(applet)
 
     guard let replaced = paneArea.replace(pane, with: applet) else {
@@ -1660,21 +1675,75 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
       || paneArea.applets.contains { !$0.closedTabStamps.isEmpty }
   }
 
+  /// How long a reopen waits for its folder before the status bar says it waits. Tests replace
+  /// it, so no test sleeps.
+  var reopenGrace: @MainActor () async -> Void = {
+    try? await Task.sleep(for: .milliseconds(500))
+  }
+
+  /// The reopen the Reopen Closed command started, while it runs. A test waits on it.
+  private(set) var reopening: Task<Void, Never>?
+
+  /// Starts a reopen from the command. The folder checks of a tab's reopen run off the main thread,
+  /// so the command returns at once.
+  func startReopenClosed() {
+    reopening = Task { @MainActor [weak self] in
+      await self?.reopenClosed()
+    }
+  }
+
   /// Reopens the newest close in the window, a tab or a pane. It walks the closes newest first and
   /// stops at the first that comes back. A close that fails keeps its entry and its place, and the
   /// walk goes on to the next older one. One message says what failed, why, what to do, and what
   /// reopened instead.
-  func reopenClosed() {
+  ///
+  /// A tab's folder is checked off the main thread before the tab reopens, and the entry leaves the
+  /// reopen list while the check waits. On a folder that does not answer within a moment, the
+  /// status bar says the reopen waits. When the check answers, the walk collects the closes again
+  /// and checks that the pane and the window still allow the reopen. The reopened tab takes the
+  /// selection and the focus only when the focus has not moved since the press.
+  func reopenClosed() async {
     guard paneActionsEnabled else { return }
 
+    let focusAtPress = paneArea.focusedPane
     var failures: [String] = []
+    var lastTried = UInt64.max
 
-    for close in closes() {
+    while let close = closes().first(where: { $0.stamp < lastTried }) {
+      lastTried = close.stamp
+
       switch close {
       case .tab(let pane, let applet, let stamp):
-        switch applet.reopenTab(stamp: stamp) {
+        let result: TabReopenResult
+        let focusUnmoved: Bool
+
+        switch applet.beginReopen(stamp: stamp) {
+        case .missing:
+          continue
+
+        case .noDirectory:
+          result = applet.reopenTab(stamp: stamp, startingIn: nil, select: true)
+          focusUnmoved = true
+
+        case .directory(let title, let hint):
+          let resolved = await resolveForReopen(hint, title: title)
+
+          guard paneActionsEnabled, stands(pane: pane),
+            paneArea.applet(for: pane) === applet
+          else {
+            applet.endReopen(stamp: stamp)
+            postReopenFailures(failures, reopened: nil)
+            return
+          }
+
+          focusUnmoved = paneArea.focusedPane == focusAtPress
+          result = applet.reopenTab(stamp: stamp, startingIn: resolved, select: focusUnmoved)
+        }
+
+        switch result {
         case .reopened(let title):
-          paneArea.focus(pane)
+          if focusUnmoved { paneArea.focus(pane) }
+
           postReopenFailures(failures, reopened: "tab \u{201C}\(title)\u{201D}")
           return
 
@@ -1704,6 +1773,27 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     } else {
       postReopenFailures(failures, reopened: nil)
     }
+  }
+
+  /// Resolves a closed tab's folder off the main thread. When the answer takes longer than the
+  /// grace, the status bar says the reopen waits for the folder.
+  private func resolveForReopen(_ hint: DirectoryHint, title: String) async -> ResolvedDirectory {
+    let notice = Task { @MainActor [weak self, reopenGrace] in
+      await reopenGrace()
+
+      guard !Task.isCancelled else { return }
+
+      let shown = StatusText.bounded(title, maximumBytes: 80)
+
+      self?.statusCenter.post(
+        level: .info, text: "Reopening the tab \u{201C}\(shown)\u{201D} waits for its folder.")
+    }
+
+    let resolved = await directories.resolve(hint)
+
+    notice.cancel()
+
+    return resolved
   }
 
   private func postReopenFailures(_ failures: [String], reopened: String?) {

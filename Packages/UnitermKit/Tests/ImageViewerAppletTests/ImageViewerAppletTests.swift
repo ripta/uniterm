@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import ImageTestSupport
 import ImageViewerModel
 import ImageWire
@@ -34,7 +35,8 @@ final class ImageViewerAppletTests: XCTestCase {
     let applet = ImageViewerApplet(
       startDirectory: startDirectory ?? folder.path, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-      bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20))
+      bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -52,7 +54,8 @@ final class ImageViewerAppletTests: XCTestCase {
     let applet = try ImageViewerApplet(
       restoring: description, settings: settings ?? Harness.settings(),
       helperBudget: helperBudget ?? ImageHelperBudget(limit: 8 << 30, floor: 1 << 30),
-      bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20))
+      bitmapBudget: bitmapBudget ?? ImageBitmapBudget(limit: 1 << 30, floor: 256 << 20),
+      directories: DirectoryResolver.testing())
     let host = RecordingHost()
 
     applet.host = host
@@ -408,10 +411,10 @@ final class ImageViewerAppletTests: XCTestCase {
       moved.resolvingSymlinksInPath().path)
   }
 
-  /// Catches an empty pane that forgets where it started, and an open panel that starts somewhere
-  /// else. The empty pane reports its start directory, and a gone folder falls back to the start
-  /// directory, then to nil.
-  func testCurrentDirectoryFallsBackFromTheViewedFolderToTheStartDirectory() async throws {
+  /// Catches an empty pane that forgets where it started, and a property that checks the file
+  /// system. The empty pane reports its start directory, a viewed folder reports itself, and a
+  /// folder that is gone is still reported as held.
+  func testCurrentDirectoryIsTheViewedFolderOrTheStartDirectoryAsHeld() async throws {
     let start = try ImageFixtures.makeFolder("start")
     defer { try? FileManager.default.removeItem(at: start.deletingLastPathComponent()) }
 
@@ -428,10 +431,8 @@ final class ImageViewerAppletTests: XCTestCase {
     XCTAssertEqual(applet.currentDirectory, viewed.path)
 
     try FileManager.default.removeItem(at: viewed)
-    XCTAssertEqual(applet.currentDirectory, start.path)
-
     try FileManager.default.removeItem(at: start)
-    XCTAssertNil(applet.currentDirectory)
+    XCTAssertEqual(applet.currentDirectory, viewed.path)
   }
 
   /// Catches an empty pane that does not reopen empty. Its description holds no source and its
@@ -451,7 +452,8 @@ final class ImageViewerAppletTests: XCTestCase {
   func testADescriptionOfANewerVersionIsRefused() {
     let newer = AppletDescription(type: "image-viewer", version: 2, payload: .object([:]))
 
-    XCTAssertThrowsError(try ImageViewerApplet(restoring: newer))
+    XCTAssertThrowsError(
+      try ImageViewerApplet(restoring: newer, directories: DirectoryResolver.testing()))
   }
 
   /// Catches the open panel offering the wrong types. Before a helper answers, it accepts images

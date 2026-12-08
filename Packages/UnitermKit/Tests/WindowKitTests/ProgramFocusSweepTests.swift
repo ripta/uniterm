@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import ControllerPackage
+import DirectoryTestSupport
 import ImageViewerApplet
 import MapViewerApplet
 import PaneModel
@@ -136,7 +137,7 @@ final class ProgramFocusSweepTests: XCTestCase {
     let fixture = try makeFixture()
     let controller = try fixture.openWindow()
 
-    fixture.nextApplet = { ImageViewerApplet(startDirectory: nil) }
+    fixture.nextApplet = { ImageViewerApplet(startDirectory: nil, directories: .testing()) }
     controller.openPane(.imageViewer, axis: .row)
 
     let pane = controller.focusedPane

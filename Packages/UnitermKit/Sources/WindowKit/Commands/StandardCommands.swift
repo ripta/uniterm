@@ -106,7 +106,7 @@ enum StandardCommands {
           context.actionsEnabled && context.controller?.hasReopenableClose == true
         },
         run: { context in
-          context.controller?.reopenClosed()
+          context.controller?.startReopenClosed()
         }
       ),
       control(

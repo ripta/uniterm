@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import BrowserApplet
+import DirectoryResolution
 import DocumentWire
 import FileWatching
 import HelperHost
@@ -50,6 +51,8 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// can.
   private var authority = PaneAuthority.none
   public let openPicker: OpenPicker
+
+  public let directoryResolver: DirectoryResolver
   public let sourceSwap = SourceSwap()
 
   public var shownSourceName: String? {
@@ -178,27 +181,30 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
   public convenience init(
-    startDirectory: String?, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    startDirectory: String?, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
-      startDirectory: startDirectory, settings: .bundled, picker: picker)
+      startDirectory: startDirectory, settings: .bundled, directories: directories, picker: picker)
   }
 
   /// Restores a pane from its description. The file is found and read when the pane starts, so
   /// restoring touches nothing on disk. A description this build cannot read is refused.
   public convenience init(
-    restoring description: AppletDescription, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    restoring description: AppletDescription, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     try self.init(
-      restoring: description, settings: .bundled, picker: picker)
+      restoring: description, settings: .bundled, directories: directories, picker: picker)
   }
 
   init(
     startDirectory: String?, settings: DocumentHelperSettings,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     record = TextViewerDescription(startDirectory: startDirectory)
     openPicker = picker
+    directoryResolver = directories
     restoreWaitsForStart = false
     describesFromRecord = false
     self.settings = settings
@@ -215,10 +221,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   init(
     restoring description: AppletDescription, settings: DocumentHelperSettings,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     record = try TextViewerDescription.decode(description)
     openPicker = picker
+    directoryResolver = directories
 
     restoredInline =
       record.path == nil && record.inlineContent ? Self.keptInline(in: description) : nil
@@ -248,9 +255,11 @@ public final class TextViewerApplet: Applet, SourceReplacing {
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file`.
   public static func opening(
-    _ file: URL, startDirectory: String, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> TextViewerApplet {
-    let applet = TextViewerApplet(startDirectory: startDirectory, picker: picker)
+    let applet = TextViewerApplet(
+      startDirectory: startDirectory, directories: directories, picker: picker)
     try applet.replaceSource(with: file, startDirectory: startDirectory)
 
     return applet
@@ -258,26 +267,19 @@ public final class TextViewerApplet: Applet, SourceReplacing {
 
   public var view: NSView { content }
 
+  /// The open file's folder, or else the directory the pane started in, as held. Nothing checks that
+  /// either exists.
   public var currentDirectory: String? {
-    if let path = record.path {
-      let folder = (path as NSString).deletingLastPathComponent
-
-      if Self.isDirectory(folder) { return folder }
+    if let path = record.path,
+      let folder = AppletDirectory.absolute((path as NSString).deletingLastPathComponent)
+    {
+      return folder
     }
 
-    if let start = record.startDirectory, Self.isDirectory(start) { return start }
-
-    return nil
+    return AppletDirectory.absolute(record.startDirectory)
   }
 
   public var openPanelContentTypes: [UTType]? { TextFormatRule.openPanelTypes }
-
-  private static func isDirectory(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
-  }
 
   private func wire() {
     content.onOpen = { [weak self] in self?.showOpenPanel() }

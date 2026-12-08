@@ -169,6 +169,21 @@ fixed ones.
   test pins the fix, not the bug.
 - Status: fixed in #188. It moves to Fixed once its clean CI runs count.
 
+### `ExecDriverReadTests.testASecondRequestIsRefusedWhileTheFirstWaitsAndAfterItIsAllowed`
+
+- Seen: 2026-12-07, once, in a local five-module `make test-package-select` run (WindowKitTests, AppletKitTests,
+  TerminalAppletTests, BrowserAppletTests, MapViewerAppletTests). The test passed alone, and in a full WindowKitTests
+  run. A second run of the same selection did not repeat it.
+- Evidence: `ExecDriverReadTests.swift:237`, the panel's row count was 0 where the test expected 1, and the next two
+  lines found no row.
+- Cause found: a missing completion signal in the test. A request holds the run's one request from the moment it is
+  sent, and resolves its directories' links off the main thread before its row reaches the panel. A second request in
+  that window is refused as "already waits", right, and the panel has no row yet. The test counted rows as soon as the
+  refusal appeared. On a loaded machine the links took longer than the refusal. The product keeps its contract.
+- Fix: the test waits for the first request's row before it counts. A new test sends two requests in one turn, which
+  forces the refusal before the row, and shows the count is 0 then and 1 after the row appears.
+- Status: fixed locally. It moves to Fixed once its clean CI runs count. It has no N, since no CI failure was seen.
+
 ### `MapAsideLoadTests.testASecondChoiceMakesTheEarlierAnswerDoNothing`
 
 - Seen: 2026-12-05, once, in CI `package` of #185, run 47519570193. #185 changes no map code. The test ran past the

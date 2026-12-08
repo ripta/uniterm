@@ -96,7 +96,8 @@ final class ListPanesSnapshotTests: XCTestCase {
   }
 
   private let paneKeys: Set<String> = [
-    "window-id", "pane-id", "applet", "control", "owner", "title", "focused", "tabs", "directory",
+    "window-id", "pane-id", "applet", "control", "owner", "title", "focused", "tabs",
+    "held-directory",
   ]
 
   private let tabKeys: Set<String> = [
@@ -130,7 +131,7 @@ final class ListPanesSnapshotTests: XCTestCase {
     let unseen = try XCTUnwrap(panes.first { fixture.pane(of: $0["pane-id"]) == hidden })
 
     XCTAssertEqual(Set(shown.keys), paneKeys)
-    XCTAssertEqual(Set(unseen.keys), paneKeys.subtracting(["directory"]))
+    XCTAssertEqual(Set(unseen.keys), paneKeys.subtracting(["held-directory"]))
     XCTAssertEqual(unseen["title"], .string(""))
 
     for tab in tabs(of: shown) + tabs(of: unseen) {
@@ -162,7 +163,7 @@ final class ListPanesSnapshotTests: XCTestCase {
 
     XCTAssertEqual(pane["title"], .string(expected))
     XCTAssertEqual(
-      pane["directory"], .string("/ab c" + String(repeating: "x", count: 248) + "\u{2026}"))
+      pane["held-directory"], .string("/ab c" + String(repeating: "x", count: 248) + "\u{2026}"))
     XCTAssertEqual(tabs(of: pane).first?["title"], .string(expected))
   }
 

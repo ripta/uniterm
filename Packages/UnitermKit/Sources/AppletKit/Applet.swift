@@ -1,4 +1,5 @@
 import AppKit
+import DirectoryResolution
 import StatusKit
 import Theme
 
@@ -243,6 +244,20 @@ public enum TabReopenResult: Sendable, Equatable {
   case failed(title: String, reason: String)
 }
 
+/// What an applet says when the window starts to reopen one of its closed tabs. The window then
+/// resolves the directory off the main thread, and finishes the reopen or ends it.
+public enum TabReopenStart: Sendable, Equatable {
+  /// The applet holds no closed tab with this stamp.
+  case missing
+
+  /// The tab starts in no directory, so the window finishes the reopen at once.
+  case noDirectory(title: String)
+
+  /// The tab starts in the directory the hint resolves to. The entry is held until the window
+  /// finishes the reopen or ends it.
+  case directory(title: String, hint: DirectoryHint)
+}
+
 /// How an applet answers a request to close its current tab.
 public enum TabCloseResult: Sendable, Equatable {
   /// The tab closed.
@@ -305,9 +320,14 @@ public protocol Applet: AnyObject {
 
   var host: (any AppletHost)? { get set }
 
-  /// The directory the applet's current work is in, as an absolute local path. A new pane opened
-  /// from this one starts there. An applet with no such concept, or with no usable directory right
-  /// now, returns nil and says nothing.
+  /// The directory the applet's current work is in, as an absolute path, as the applet holds it. A
+  /// new pane opened from this one starts there once the caller has checked it. An applet with no
+  /// such concept returns nil and says nothing.
+  ///
+  /// The property does no file-system work, because it runs on the main thread. The path may be
+  /// gone, unreachable, or from another machine whose shell reported `localhost`. A caller that
+  /// uses it as a place resolves it off the main thread first. Only a string test, such as that the
+  /// path is absolute, belongs here.
   var currentDirectory: String? { get }
 
   /// The applet is in a pane and on screen. It begins its work.
@@ -355,9 +375,24 @@ public protocol Applet: AnyObject {
   /// The host keeps no copy. An applet without tabs reports none.
   var closedTabStamps: [UInt64] { get }
 
-  /// Reopens the closed tab with this stamp, in its former place. A failure keeps the entry, adds
-  /// no tab, and leaves the selection as it was.
-  func reopenTab(stamp: UInt64) -> TabReopenResult
+  /// Starts to reopen the closed tab with this stamp. The window resolves the directory the tab
+  /// starts in off the main thread, then calls `reopenTab` or `endReopen`.
+  ///
+  /// The entry is held until then. It leaves `closedTabStamps`, so a second request starts
+  /// nothing. The applet still saves it with its layout, and its depth trim never evicts it.
+  func beginReopen(stamp: UInt64) -> TabReopenStart
+
+  /// Finishes a reopen that `beginReopen` started, in the directory the window resolved. The
+  /// session starts at once with no second check. The tab goes back to its former place, and it is
+  /// selected only when `select` is true. A failure keeps the entry in its stamp order, adds no
+  /// tab, and leaves the selection as it was. The hold ends either way.
+  func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+    -> TabReopenResult
+
+  /// Ends a reopen that `beginReopen` started and the window will not finish, because its pane or
+  /// window went away or its actions are off. The entry returns to `closedTabStamps` in its
+  /// stamp order.
+  func endReopen(stamp: UInt64)
 
   func describe() -> AppletDescription
 
@@ -424,7 +459,13 @@ extension Applet {
 
   public var closedTabStamps: [UInt64] { [] }
 
-  public func reopenTab(stamp: UInt64) -> TabReopenResult { .missing }
+  public func beginReopen(stamp: UInt64) -> TabReopenStart { .missing }
+
+  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+    -> TabReopenResult
+  { .missing }
+
+  public func endReopen(stamp: UInt64) {}
 
   public func apply(_ palette: ThemePalette) {}
 

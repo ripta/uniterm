@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import OSLog
 import StatusKit
 import TerminalSurface
@@ -33,7 +34,14 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   final class Tab {
     /// Names the tab to the palette. A restored tab is a new tab, so it gets a new ID.
     let id = AppletTabID.make()
-    let launch: TerminalLaunch
+
+    /// What the tab has to start. A tab whose directory is still being checked has no launch yet.
+    /// The launch exists once the check answers, and the session starts from it.
+    var start: TabStart
+
+    /// Counts the presses of "Start in Home Folder". A check reply carries the generation it began
+    /// under, and a reply from an earlier one starts nothing.
+    var generation = 0
 
     /// Ends when the tab is removed or its pane closes. A question the tab asked ends with it.
     let lifetime = LinkLifetime()
@@ -69,16 +77,47 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     /// The ID of the scrollback this tab saved as the app quit. The tab's description names it.
     var savedScrollback: String?
 
-    init(launch: TerminalLaunch, title: String) {
-      self.launch = launch
+    init(start: TabStart, title: String) {
+      self.start = start
       self.title = title
-      self.workingDirectory = launch.workingDirectory
+      self.workingDirectory = start.reportedPath
+    }
+
+    /// The directory the tab's shell started in, or the one it was asked for while it waits.
+    var startPath: String? {
+      switch start {
+      case .waiting(let hint): return hint.starting
+      case .ready(let launch): return launch.workingDirectory.path
+      }
+    }
+
+    var isWaitingForDirectory: Bool {
+      if case .waiting = start { return true }
+
+      return false
     }
 
     var isRunningSomething: Bool {
       guard let session, !session.hasExited else { return false }
 
       return session.isRunningSomething
+    }
+  }
+
+  /// Where a tab is in starting its session.
+  enum TabStart {
+    /// The tab's directory is being checked off the main thread. The hint is what it was asked
+    /// for.
+    case waiting(DirectoryHint)
+
+    /// The directory is resolved, and the launch is what the session starts from.
+    case ready(TerminalLaunch)
+
+    var reportedPath: String? {
+      switch self {
+      case .waiting(let hint): return hint.reported
+      case .ready(let launch): return launch.workingDirectory.path
+      }
     }
   }
 
@@ -117,13 +156,18 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   private let tabBar = AppletTabBar()
   private let runPrompt = TerminalRunPrompt()
+  let waitingView = TerminalWaitingView()
   let linkPreview = TerminalLinkPreview()
   private let engine: any TerminalEngine
   private let mode: TerminalDescription.Mode
   private let commandLine: String?
   private let shellEnvironment: [String: String]
-  private let directoryExists: (String) -> Bool
-  private let home: String
+
+  /// The program's words in program mode, and none in shell mode.
+  private let programWords: [String]
+
+  /// Checks every directory a tab starts in, off the main thread. The app has one.
+  private let directories: DirectoryResolver
 
   /// Where shell tabs keep their scrollback from a quit to the next launch. Nil keeps none.
   private let scrollbackStore: ScrollbackStore?
@@ -138,7 +182,20 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   private weak var shownView: NSView?
 
   private var started = false
+  private var closed = false
   private var closingTab = false
+
+  /// The waiting tab the host last asked to take the keyboard. AppKit may also make the waiting view
+  /// first responder on its own when a window opens, and that is not a request. Only a request lets
+  /// the shell take the keyboard once its check answers.
+  private var keyboardAskedFor: AppletTabID?
+
+  /// The check each waiting tab runs, by tab. A test waits on them through `settleStarts`.
+  private var pendingStarts: [AppletTabID: Task<Void, Never>] = [:]
+
+  /// The closed tabs whose reopen waits on its directory check. They are hidden from
+  /// `closedTabStamps`, so a second request starts nothing, and the depth trim never evicts them.
+  private var reopening: Set<UInt64> = []
 
   /// The close question being asked, with the tabs it names. It ends when none of them is left.
   private var closeQuestion: (tabs: [Tab], lifetime: LinkLifetime)?
@@ -189,82 +246,72 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     TerminalClipboardPolicy(controlled: control.isControlled, generation: control.generation)
   }
 
-  /// A shell in one tab, with the launch as given.
+  /// A shell in one tab, with the launch as given. The launch already holds a resolved directory.
   public convenience init(
-    engine: any TerminalEngine, launch: TerminalLaunch, scrollbackStore: ScrollbackStore? = nil
+    engine: any TerminalEngine, launch: TerminalLaunch, directories: DirectoryResolver,
+    scrollbackStore: ScrollbackStore? = nil
   ) {
     self.init(
-      engine: engine, mode: .shell, commandLine: nil, shellEnvironment: launch.environment,
-      launches: [launch], selected: 0, directoryExists: RestoreDirectory.isLocalDirectory,
-      home: NSHomeDirectory(), scrollbackStore: scrollbackStore)
+      engine: engine, mode: .shell, commandLine: nil, programWords: [],
+      shellEnvironment: launch.environment, starts: [.ready(launch)], selected: 0,
+      directories: directories, scrollbackStore: scrollbackStore)
   }
 
-  /// A shell in one tab. It starts in the given directory when that is an absolute path and still
-  /// a directory here. Otherwise it starts in the home directory. The launch always carries an
-  /// explicit directory, so the terminal engine never picks one on its own.
+  /// A shell in one tab. A resolved start begins at once. A held one is checked off the main thread
+  /// when the pane starts, and the tab waits for the answer. With no start, the shell starts in
+  /// the home folder. The terminal engine never picks a directory on its own.
   public convenience init(
-    engine: any TerminalEngine, workingDirectory: String? = nil,
-    directoryExists: @escaping (String) -> Bool = RestoreDirectory.isLocalDirectory,
-    home: String = NSHomeDirectory(), scrollbackStore: ScrollbackStore? = nil
+    engine: any TerminalEngine, start: StartDirectory? = nil, directories: DirectoryResolver,
+    scrollbackStore: ScrollbackStore? = nil
   ) {
-    let directory = RestoreDirectory.resolve(
-      reported: workingDirectory, starting: nil, home: home, exists: directoryExists)
-
     self.init(
-      engine: engine, mode: .shell, commandLine: nil, shellEnvironment: [:],
-      launches: [.loginShell(workingDirectory: directory)], selected: 0,
-      directoryExists: directoryExists, home: home, scrollbackStore: scrollbackStore)
+      engine: engine, mode: .shell, commandLine: nil, programWords: [], shellEnvironment: [:],
+      starts: [Self.firstStart(start, home: directories.home)], selected: 0,
+      directories: directories, scrollbackStore: scrollbackStore)
   }
 
   /// One program in one tab. The line is split into words, and no shell interprets the user's
   /// text. It throws when the line is empty, has an unclosed quote, or holds shell syntax that is
   /// not quoted. The directory is chosen as for a shell.
   public convenience init(
-    engine: any TerminalEngine, program line: String, workingDirectory: String? = nil,
-    directoryExists: @escaping (String) -> Bool = RestoreDirectory.isLocalDirectory,
-    home: String = NSHomeDirectory()
+    engine: any TerminalEngine, program line: String, start: StartDirectory? = nil,
+    directories: DirectoryResolver
   ) throws {
     let words = try ShellWords.split(line)
 
-    let directory = RestoreDirectory.resolve(
-      reported: workingDirectory, starting: nil, home: home, exists: directoryExists)
-
     self.init(
-      engine: engine, mode: .program, commandLine: line, shellEnvironment: [:],
-      launches: [.program(words, workingDirectory: directory)], selected: 0,
-      directoryExists: directoryExists, home: home)
+      engine: engine, mode: .program, commandLine: line, programWords: words,
+      shellEnvironment: [:], starts: [Self.firstStart(start, home: directories.home, words: words)],
+      selected: 0, directories: directories)
   }
 
   /// Restores an applet from a description. A shell description starts a fresh shell in each tab.
   /// A program description starts nothing. It shows the command with a Run button.
   ///
-  /// Each tab starts in the directory its shell reported last, when that is an absolute path that
-  /// is still a directory here. Otherwise it starts in the tab's starting directory, and then in
-  /// the home directory.
+  /// Each tab waits for its directory to be checked off the main thread, and starts when the check
+  /// answers. The order is the directory its shell reported last, then the tab's starting
+  /// directory, then the home directory.
   ///
   /// A shell tab saved at quit shows its scrollback above its first prompt. The store's file is
   /// read and deleted here. A program tab's saved file is deleted unread, since the tab comes back
   /// waiting to run.
   public convenience init(
     engine: any TerminalEngine, restoring description: AppletDescription,
-    directoryExists: @escaping (String) -> Bool = RestoreDirectory.isLocalDirectory,
-    home: String = NSHomeDirectory(), scrollbackStore: ScrollbackStore? = nil
+    directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
   ) throws {
     let decoded = try TerminalDescription.decode(description)
     let carried = TerminalDescription.closedTabs(in: description)
 
-    let directories = decoded.tabs.map {
-      RestoreDirectory.resolve(
-        reported: $0.workingDirectory, starting: $0.startDirectory, home: home,
-        exists: directoryExists)
+    let starts = decoded.tabs.map {
+      TabStart.waiting(
+        DirectoryHint(reported: $0.workingDirectory, starting: $0.startDirectory))
     }
 
     switch decoded.mode {
     case .shell:
       self.init(
-        engine: engine, mode: .shell, commandLine: nil, shellEnvironment: [:],
-        launches: directories.map { .loginShell(workingDirectory: $0) },
-        selected: decoded.selectedTab, directoryExists: directoryExists, home: home,
+        engine: engine, mode: .shell, commandLine: nil, programWords: [], shellEnvironment: [:],
+        starts: starts, selected: decoded.selectedTab, directories: directories,
         scrollbackStore: scrollbackStore)
 
       for (tab, saved) in zip(tabs, decoded.tabs) {
@@ -284,10 +331,9 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       }
 
       self.init(
-        engine: engine, mode: .program, commandLine: line, shellEnvironment: [:],
-        launches: directories.map { .program(words, workingDirectory: $0) },
-        selected: decoded.selectedTab, directoryExists: directoryExists, home: home,
-        scrollbackStore: scrollbackStore)
+        engine: engine, mode: .program, commandLine: line, programWords: words,
+        shellEnvironment: [:], starts: starts, selected: decoded.selectedTab,
+        directories: directories, scrollbackStore: scrollbackStore)
 
       for saved in decoded.tabs {
         if let id = saved.scrollback { scrollbackStore?.remove(id) }
@@ -302,32 +348,34 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
   private init(
     engine: any TerminalEngine, mode: TerminalDescription.Mode, commandLine: String?,
-    shellEnvironment: [String: String], launches: [TerminalLaunch], selected: Int,
-    directoryExists: @escaping (String) -> Bool, home: String,
-    scrollbackStore: ScrollbackStore? = nil
+    programWords: [String], shellEnvironment: [String: String], starts: [TabStart], selected: Int,
+    directories: DirectoryResolver, scrollbackStore: ScrollbackStore? = nil
   ) {
     self.engine = engine
-    self.directoryExists = directoryExists
-    self.home = home
+    self.directories = directories
     self.scrollbackStore = scrollbackStore
     self.mode = mode
     self.commandLine = commandLine
+    self.programWords = programWords
     self.shellEnvironment = shellEnvironment
     self.selectedIndex = selected
     self.view = container
 
-    tabs = launches.map { launch in
-      Tab(launch: launch, title: Self.initialTitle(for: launch))
-    }
+    let title = Self.initialTitle(for: programWords)
+
+    tabs = starts.map { Tab(start: $0, title: title) }
 
     container.setAccessibilityIdentifier("terminal-applet")
     container.addSubview(tabBar)
     container.addSubview(sessionArea)
     container.addSubview(runPrompt)
+    container.addSubview(waitingView)
     container.addSubview(linkPreview)
     runPrompt.isHidden = true
+    waitingView.isHidden = true
     runPrompt.onRun = { [weak self] in self?.runPendingProgram() }
     runPrompt.onClose = { [weak self] in self?.closePendingProgram() }
+    waitingView.onStartInHome = { [weak self] in self?.startSelectedTabInHome() }
     container.onResize = { [weak self] in self?.layoutContents() }
 
     tabBar.onSelect = { [weak self] index in self?.selectTab(at: index) }
@@ -347,8 +395,42 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     refreshTabs()
   }
 
-  private static func initialTitle(for launch: TerminalLaunch) -> String {
-    guard let first = launch.program?.first else { return defaultTitle }
+  /// The first tab of a new applet. A resolved directory starts at once, a held one waits for its
+  /// check, and none starts in home.
+  private static func firstStart(
+    _ start: StartDirectory?, home: ResolvedDirectory, words: [String] = []
+  ) -> TabStart {
+    switch start {
+    case .resolved(let directory):
+      return .ready(launch(in: directory, fallback: home, words: words, environment: [:]))
+
+    case .held(let path):
+      return .waiting(DirectoryHint(reported: path))
+
+    case nil:
+      return .ready(launch(in: home, fallback: home, words: words, environment: [:]))
+    }
+  }
+
+  private static func launch(
+    in directory: ResolvedDirectory, fallback: ResolvedDirectory, words: [String],
+    environment: [String: String]
+  ) -> TerminalLaunch {
+    words.isEmpty
+      ? .loginShell(
+        workingDirectory: directory, fallbackDirectory: fallback, environment: environment)
+      : .program(
+        words, workingDirectory: directory, fallbackDirectory: fallback, environment: environment)
+  }
+
+  /// What a tab starts once its directory is resolved: a login shell, or the program.
+  private func launch(in directory: ResolvedDirectory) -> TerminalLaunch {
+    Self.launch(
+      in: directory, fallback: directories.home, words: programWords, environment: shellEnvironment)
+  }
+
+  private static func initialTitle(for words: [String]) -> String {
+    guard let first = words.first else { return defaultTitle }
 
     let name = (first as NSString).lastPathComponent
     return name.isEmpty ? first : sanitized(name, limit: 80)
@@ -363,10 +445,10 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   public var title: String { selectedTab?.title ?? Self.defaultTitle }
 
   /// The directory the selected tab's shell last reported through OSC 7, when it is an absolute
-  /// path that is still a directory here. A path from another machine after an ssh login, or one
-  /// that is gone, is not reported.
+  /// path. It is not checked. It may be gone, or from another machine after an ssh login whose
+  /// shell reported `localhost`.
   public var currentDirectory: String? {
-    RestoreDirectory.local(selectedTab?.workingDirectory, exists: directoryExists)
+    AppletDirectory.absolute(selectedTab?.workingDirectory)
   }
 
   /// Each tab with its title and the directory its shell last reported. The directory is shown as
@@ -408,10 +490,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     var failure: (any Error)?
 
     for tab in tabs where tab.session == nil && !tab.awaitingRun {
-      do {
-        try startSession(for: tab)
-      } catch {
-        failure = error
+      switch tab.start {
+      case .ready(let launch):
+        do {
+          try startSession(for: tab, launch: launch)
+        } catch {
+          failure = error
+        }
+
+      case .waiting:
+        beginCheck(of: tab)
       }
     }
 
@@ -421,7 +509,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
         origin: origin.loadOrigin, from: self, to: host)
     }
 
-    let live = tabs.filter { $0.session != nil || $0.awaitingRun }
+    let live = tabs.filter { $0.session != nil || $0.awaitingRun || $0.isWaitingForDirectory }
 
     guard !live.isEmpty else {
       host?.appletDidExit(self)
@@ -440,6 +528,8 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   }
 
   public func close() {
+    closed = true
+
     for tab in tabs {
       tab.lifetime.end()
 
@@ -461,6 +551,12 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       return
     }
 
+    if isWaitingForDirectory {
+      keyboardAskedFor = selectedTab?.id
+      waitingView.window?.makeFirstResponder(waitingView)
+      return
+    }
+
     guard let terminalView = selectedTab?.session?.view else { return }
 
     terminalView.window?.makeFirstResponder(terminalView)
@@ -469,6 +565,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   public func apply(_ palette: ThemePalette) {
     tabBar.apply(palette)
     runPrompt.apply(palette)
+    waitingView.apply(palette)
     linkPreview.apply(palette)
   }
 
@@ -516,15 +613,22 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// True while the selected tab shows its command and waits for the user to run it.
   var isAwaitingRun: Bool { selectedTab?.awaitingRun == true }
 
-  /// Runs the program of a restored program-mode tab, as the Run button does.
+  /// Runs the program of a restored program-mode tab, as the Run button does. The tab then
+  /// waits for its directory to be checked, and the program starts when the check answers.
   func runPendingProgram() {
     guard started, let tab = selectedTab, tab.awaitingRun else { return }
 
-    do {
-      try startSession(for: tab)
-    } catch {
-      alerts.deliver(.warning, "The program could not start: \(error)", from: self, to: host)
-      return
+    switch tab.start {
+    case .ready(let launch):
+      do {
+        try startSession(for: tab, launch: launch)
+      } catch {
+        alerts.deliver(.warning, "The program could not start: \(error)", from: self, to: host)
+        return
+      }
+
+    case .waiting:
+      beginCheck(of: tab)
     }
 
     tab.awaitingRun = false
@@ -594,7 +698,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       mode: mode, command: commandLine,
       tabs: tabs.map {
         TerminalDescription.Tab(
-          workingDirectory: $0.workingDirectory, startDirectory: $0.launch.workingDirectory,
+          workingDirectory: $0.workingDirectory, startDirectory: $0.startPath,
           scrollback: $0.savedScrollback)
       },
       selectedTab: selectedIndex)
@@ -626,32 +730,48 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
   /// Program mode runs its one program in its one tab and never opens another.
   public var canOpenTab: Bool { mode == .shell }
 
-  /// Opens a shell as `openTab(startingIn:for:)` does, with no directory named and no caller.
+  /// Opens a shell as `openTab(startingIn:for:)` does, with no directory named and no caller. The
+  /// tab appears at once and waits for its directory to be checked.
   public func openTab() {
     openTab(startingIn: nil, for: nil)
   }
 
-  /// Opens a shell right after the selected tab and selects it. The shell starts in the directory
-  /// the caller names, which the caller has checked. With none named, it starts in the directory
-  /// the selected tab last reported. A directory that does not exist locally, as after an ssh
-  /// login, is not reported, so the shell starts in the home directory then. The tab's ID is nil
-  /// when the applet cannot open a tab, or its session did not start. A program's tab is owned by
-  /// that program.
+  /// The directories a new tab starts from when none is named: the selected tab's reported
+  /// directory, then the one the tab started in.
+  public var newTabHint: DirectoryHint? {
+    DirectoryHint(reported: currentDirectory, starting: selectedTab?.startPath)
+  }
+
+  /// Opens a shell right after the selected tab and selects it. The caller has resolved the
+  /// directory, as script `open-tab` does off the main thread, so the session starts at once and
+  /// nothing is checked again. With none named, the tab appears at once and waits for its check of
+  /// `newTabHint`, as a tab the user opens does. The tab's ID is nil when the applet cannot open a
+  /// tab, or its session did not start. A program's tab is owned by that program.
+  ///
+  /// The user's own tab takes the keyboard. A program's tab takes it only when the pane held it,
+  /// so a script cannot pull the keyboard from another pane.
   @discardableResult
-  public func openTab(startingIn directory: String?, for caller: AppletCaller?) -> AppletTabID? {
+  public func openTab(startingIn directory: ResolvedDirectory?, for caller: AppletCaller?)
+    -> AppletTabID?
+  {
     guard canOpenTab else { return nil }
 
-    let launch = TerminalLaunch.loginShell(
-      workingDirectory: directory ?? currentDirectory ?? home, environment: shellEnvironment)
-    let tab = Tab(launch: launch, title: Self.defaultTitle)
+    let hadFocus = hasFocus
+    let tab: Tab
 
-    if started {
-      do {
-        try startSession(for: tab)
-      } catch {
-        alerts.deliver(.warning, "The tab could not open: \(error)", from: self, to: host)
-        return nil
+    if let directory {
+      tab = Tab(start: .ready(launch(in: directory)), title: Self.defaultTitle)
+
+      if started {
+        do {
+          try startSession(for: tab, launch: launch(in: directory))
+        } catch {
+          alerts.deliver(.warning, "The tab could not open: \(error)", from: self, to: host)
+          return nil
+        }
       }
+    } else {
+      tab = Tab(start: .waiting(newTabHint ?? DirectoryHint()), title: Self.defaultTitle)
     }
 
     let position = min(selectedIndex + 1, tabs.count)
@@ -659,11 +779,14 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     selectedIndex = position
     tabOwners[tab.id] = caller
 
+    if started, tab.isWaitingForDirectory { beginCheck(of: tab) }
+
     refreshTabs()
     updateSegments()
     host?.appletDidChange(self)
     host?.appletTabsDidChange(self)
-    focus()
+
+    if caller == nil || hadFocus { focus() }
 
     return tab.id
   }
@@ -788,53 +911,84 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       TerminalDescription.ClosedTab(
         stamp: host.issueCloseStamp(), index: index, title: tab.title,
         tab: TerminalDescription.Tab(
-          workingDirectory: tab.workingDirectory, startDirectory: tab.launch.workingDirectory),
+          workingDirectory: tab.workingDirectory, startDirectory: tab.startPath),
         scrollback: tab.session?.scrollbackText()),
       at: 0)
 
-    if closedTabs.count > Self.closedTabDepth {
-      closedTabs.removeLast(closedTabs.count - Self.closedTabDepth)
+    while closedTabs.count > Self.closedTabDepth,
+      let oldest = closedTabs.lastIndex(where: { !reopening.contains($0.stamp) })
+    {
+      closedTabs.remove(at: oldest)
     }
   }
 
   public var closedTabStamps: [UInt64] {
-    closedTabs.map(\.stamp)
+    closedTabs.map(\.stamp).filter { !reopening.contains($0) }
   }
 
-  /// Starts a fresh shell from the closed tab's description, in the directory it last reported
-  /// when that is absolute and still exists, else its start directory, else home. The shell shows
-  /// the tab's earlier output above its first prompt. The tab goes back to its former index,
-  /// clamped to the tab count, and is selected.
+  /// Starts to reopen a closed tab. The entry is held until the window finishes the reopen or ends
+  /// it, so a second request meanwhile starts nothing. The window resolves the directory the tab
+  /// last reported, then the one it started in, off the main thread.
+  public func beginReopen(stamp: UInt64) -> TabReopenStart {
+    guard !closed, !reopening.contains(stamp),
+      let entry = closedTabs.first(where: { $0.stamp == stamp })
+    else { return .missing }
+
+    reopening.insert(stamp)
+
+    return .directory(
+      title: entry.title,
+      hint: DirectoryHint(
+        reported: entry.tab.workingDirectory, starting: entry.tab.startDirectory))
+  }
+
+  public func endReopen(stamp: UInt64) {
+    reopening.remove(stamp)
+  }
+
+  /// Starts a fresh shell from the closed tab's description in the directory the window resolved,
+  /// with no second check. The shell shows the tab's earlier output above its first prompt. The tab
+  /// goes back to its former index, clamped to the tab count, and is selected when `select` is
+  /// true.
   ///
   /// The session starts before anything changes. A session that fails to start leaves no tab, the
-  /// entry stays, and the selection is as it was.
-  public func reopenTab(stamp: UInt64) -> TabReopenResult {
-    guard let entry = closedTabs.first(where: { $0.stamp == stamp }) else { return .missing }
+  /// entry stays in its place, and the selection is as it was. The hold ends either way.
+  public func reopenTab(stamp: UInt64, startingIn directory: ResolvedDirectory?, select: Bool)
+    -> TabReopenResult
+  {
+    guard !closed, let entry = closedTabs.first(where: { $0.stamp == stamp }) else {
+      reopening.remove(stamp)
+      return .missing
+    }
 
-    let directory = RestoreDirectory.resolve(
-      reported: entry.tab.workingDirectory, starting: entry.tab.startDirectory, home: home,
-      exists: directoryExists)
-
-    let tab = Tab(
-      launch: .loginShell(workingDirectory: directory, environment: shellEnvironment),
-      title: Self.defaultTitle)
+    let resolved = directory ?? directories.home
+    let reopened = launch(in: resolved)
+    let tab = Tab(start: .ready(reopened), title: Self.defaultTitle)
     tab.pendingReplay = entry.scrollback
 
     if started {
       do {
-        try startSession(for: tab)
+        try startSession(for: tab, launch: reopened)
       } catch {
+        reopening.remove(stamp)
+
         return .failed(
           title: entry.title,
           reason: "\(error.localizedDescription). Check that the shell can start, then try again")
       }
     }
 
+    reopening.remove(stamp)
     closedTabs.removeAll { $0.stamp == stamp }
 
     let position = min(max(entry.index, 0), tabs.count)
     tabs.insert(tab, at: position)
-    selectedIndex = position
+
+    if select {
+      selectedIndex = position
+    } else if position <= selectedIndex {
+      selectedIndex += 1
+    }
 
     refreshTabs()
     updateSegments()
@@ -854,6 +1008,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     let hadFocus = hasFocus
     let tab = tabs.remove(at: index)
     tabOwners[tab.id] = nil
+    pendingStarts[tab.id] = nil
     tab.lifetime.end()
 
     if let question = closeQuestion,
@@ -886,12 +1041,16 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     if hadFocus { focus() }
   }
 
-  private func startSession(for tab: Tab) throws {
-    var launch = tab.launch
-    launch.replay = tab.pendingReplay
+  /// Starts the tab's session from a resolved launch. The tab is ready afterward, and its directory
+  /// is the one the shell starts in.
+  private func startSession(for tab: Tab, launch: TerminalLaunch) throws {
+    var replaying = launch
+    replaying.replay = tab.pendingReplay
 
-    let session = try engine.makeSession(launch: launch, clipboardPolicy: clipboardPolicy)
+    let session = try engine.makeSession(launch: replaying, clipboardPolicy: clipboardPolicy)
     tab.pendingReplay = nil
+    tab.start = .ready(launch)
+    tab.workingDirectory = launch.workingDirectory.path
     tab.remoteWatcher?.stop()
     tab.remoteWatcher = nil
     tab.remoteSource = nil
@@ -911,6 +1070,107 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
     session.view.frame = sessionArea.bounds
     session.view.autoresizingMask = [.width, .height]
     sessionArea.addSubview(session.view)
+  }
+
+  // MARK: Waiting for a directory
+
+  /// True while the selected tab waits for its directory check, with no Run button in the way.
+  var isWaitingForDirectory: Bool {
+    guard let tab = selectedTab else { return false }
+
+    return tab.isWaitingForDirectory && !tab.awaitingRun
+  }
+
+  /// Checks the tab's directory off the main thread, and starts its session when the check
+  /// answers. The reply finds the tab by its ID, so a tab or applet that closed meanwhile starts
+  /// nothing.
+  private func beginCheck(of tab: Tab) {
+    guard case .waiting(let hint) = tab.start else { return }
+
+    let id = tab.id
+    let generation = tab.generation
+    let directories = self.directories
+
+    pendingStarts[id] = Task { @MainActor [weak self] in
+      let resolved = await directories.resolve(hint)
+
+      self?.finishCheck(id: id, generation: generation, resolved: resolved)
+    }
+  }
+
+  private func finishCheck(id: AppletTabID, generation: Int, resolved: ResolvedDirectory) {
+    pendingStarts[id] = nil
+
+    guard !closed, let tab = tabs.first(where: { $0.id == id }), tab.isWaitingForDirectory,
+      tab.generation == generation
+    else { return }
+
+    // The waiting view held the keyboard because the host asked for it, so the shell takes it. A tab
+    // that did not hold it never pulls the keyboard from wherever the user went.
+    let heldFocus =
+      tab === selectedTab && keyboardAskedFor == tab.id
+      && waitingView.window?.firstResponder === waitingView
+
+    if keyboardAskedFor == tab.id { keyboardAskedFor = nil }
+
+    do {
+      try startSession(for: tab, launch: launch(in: resolved))
+    } catch {
+      alerts.deliver(
+        .warning, "The terminal could not start: \(error)", from: self, to: host)
+
+      if tabs.count == 1 {
+        host?.appletDidExit(self)
+      } else if let index = tabs.firstIndex(where: { $0 === tab }) {
+        removeTab(at: index)
+      }
+
+      return
+    }
+
+    refreshTabs()
+    updateSegments()
+    host?.appletDidChange(self)
+    host?.appletTabsDidChange(self)
+
+    if heldFocus { focus() }
+  }
+
+  /// Starts the selected tab's shell in the home folder. Only the button does this. A typed key
+  /// never does, since keys typed for another folder must not run in home.
+  func startSelectedTabInHome() {
+    guard started, let tab = selectedTab, tab.isWaitingForDirectory, !tab.awaitingRun else {
+      return
+    }
+
+    tab.generation += 1
+    pendingStarts[tab.id] = nil
+
+    do {
+      try startSession(for: tab, launch: launch(in: directories.home))
+    } catch {
+      alerts.deliver(
+        .warning, "The terminal could not start: \(error)", from: self, to: host)
+      return
+    }
+
+    refreshTabs()
+    updateSegments()
+    host?.appletDidChange(self)
+    host?.appletTabsDidChange(self)
+    focus()
+  }
+
+  /// Waits for every directory check that runs now. Tests use it. The app never waits.
+  func settleStarts() async {
+    while let task = pendingStarts.values.first {
+      await task.value
+    }
+  }
+
+  /// Presses the waiting view's "Start in Home Folder" as the user would.
+  func pressStartInHome() {
+    waitingView.pressStartInHome()
   }
 
   private var hasFocus: Bool {
@@ -948,6 +1208,14 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
 
     runPrompt.command = commandLine ?? ""
     runPrompt.isHidden = !isAwaitingRun
+
+    waitingView.folder =
+      selectedTab.map { tab in
+        if case .waiting(let hint) = tab.start { return hint.reported ?? hint.starting ?? "" }
+
+        return ""
+      } ?? ""
+    waitingView.isHidden = !isWaitingForDirectory
     updateLinkPreview()
   }
 
@@ -961,6 +1229,7 @@ public final class TerminalApplet: Applet, TabOpening, InputOwning, CallerOwning
       x: 0, y: barHeight, width: bounds.width, height: max(0, bounds.height - barHeight))
 
     runPrompt.frame = content
+    waitingView.frame = content
     sessionArea.frame = content
     linkPreview.place(in: content)
   }

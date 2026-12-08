@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import HelperHost
 import ImageViewerModel
 import ImageWire
@@ -39,6 +40,8 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   /// can.
   private var authority = PaneAuthority.none
   public let openPicker: OpenPicker
+
+  public let directoryResolver: DirectoryResolver
   public let sourceSwap = SourceSwap()
 
   public var shownSourceName: String? { shot?.name }
@@ -200,21 +203,23 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   /// An empty pane that starts in `startDirectory`. The directory is explicit, and the applet never
   /// reads it from another pane.
   public convenience init(
-    startDirectory: String?, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    startDirectory: String?, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     self.init(
       startDirectory: startDirectory, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, picker: picker)
+      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
   }
 
   init(
     startDirectory: String?, settings: HelperSettings, helperBudget: ImageHelperBudget,
     bitmapBudget: ImageBitmapBudget, scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) {
     record = ImageViewerDescription(startDirectory: startDirectory)
     openPicker = picker
+    directoryResolver = directories
     restoreWaitsForStart = false
     describesFromRecord = false
 
@@ -233,11 +238,12 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   /// Restores a pane from its description. The source is found and opened when the pane starts, so
   /// restoring touches nothing on disk. A description this build cannot read is refused.
   public convenience init(
-    restoring description: AppletDescription, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    restoring description: AppletDescription, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     try self.init(
       restoring: description, settings: HelperSettings(location: .bundledImageDecoder),
-      helperBudget: .shared, bitmapBudget: .shared, picker: picker)
+      helperBudget: .shared, bitmapBudget: .shared, directories: directories, picker: picker)
   }
 
   init(
@@ -245,10 +251,11 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
     helperBudget: ImageHelperBudget, bitmapBudget: ImageBitmapBudget,
     scanPace: ScanPace = ScanPace(),
     slideshowSleep: @escaping SlideshowSleep = ImageViewerApplet.realSleep,
-    picker: @escaping OpenPicker = SystemOpenPanel.pick
+    directories: DirectoryResolver, picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws {
     record = try ImageViewerDescription.decode(description)
     openPicker = picker
+    directoryResolver = directories
     restoreWaitsForStart = record.path != nil
     describesFromRecord = true
 
@@ -268,9 +275,11 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
   /// The factory behind the router and the launcher: a pane that starts in `startDirectory` and
   /// opens `file`.
   public static func opening(
-    _ file: URL, startDirectory: String, picker: @escaping OpenPicker = SystemOpenPanel.pick
+    _ file: URL, startDirectory: String, directories: DirectoryResolver,
+    picker: @escaping OpenPicker = SystemOpenPanel.pick
   ) throws -> ImageViewerApplet {
-    let applet = ImageViewerApplet(startDirectory: startDirectory, picker: picker)
+    let applet = ImageViewerApplet(
+      startDirectory: startDirectory, directories: directories, picker: picker)
     try applet.replaceSource(with: file, startDirectory: startDirectory)
 
     return applet
@@ -280,23 +289,17 @@ public final class ImageViewerApplet: Applet, SourceReplacing {
 
   public var openPanelContentTypes: [UTType]? { types.openPanelTypes }
 
+  /// The open file's folder, a folder source's own path, else the directory the pane started in, as
+  /// held. Nothing checks that any of them exists.
   public var currentDirectory: String? {
-    if let path = record.path {
-      let folder = record.kind == .folder ? path : (path as NSString).deletingLastPathComponent
-
-      if Self.isDirectory(folder) { return folder }
+    if let path = record.path,
+      let folder = AppletDirectory.absolute(
+        record.kind == .folder ? path : (path as NSString).deletingLastPathComponent)
+    {
+      return folder
     }
 
-    if let start = record.startDirectory, Self.isDirectory(start) { return start }
-
-    return nil
-  }
-
-  private static func isDirectory(_ path: String) -> Bool {
-    var isDirectory: ObjCBool = false
-
-    return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
-      && isDirectory.boolValue
+    return AppletDirectory.absolute(record.startDirectory)
   }
 
   private func wire() {

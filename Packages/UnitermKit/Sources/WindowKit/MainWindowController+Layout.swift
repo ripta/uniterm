@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import PaneModel
 import ScriptHost
 import StatusKit
@@ -60,7 +61,8 @@ extension MainWindowController {
   /// pane at each leaf of the layout, in order.
   ///
   /// `authorize` throws when the controller may not lay out from the anchor now. It runs before
-  /// anything is built, and again right before publication, after every directory check. A grant
+  /// anything is built, and again right before publication. The directory checks come first and
+  /// the applets are built after them, so `authorize` runs again once the checks answer. A grant
   /// revoked, a pane disconnected, a driver's run ended, or the anchor closed while the checks
   /// wait leaves no partial layout: the staged applets close and the tree is as it was.
   ///
@@ -72,8 +74,7 @@ extension MainWindowController {
   /// publishes, so a layout refused while it waits spends nothing.
   func requestLayout(
     _ request: LayoutRequest, anchor: NodeID, owner: GroupOwner, budget: ProgramBudgetSource,
-    authorize: @MainActor () throws -> Void,
-    directoryExists: @escaping @Sendable (String) -> Bool
+    authorize: @MainActor () throws -> Void
   ) async throws -> [NodeID] {
     try authorize()
 
@@ -95,15 +96,23 @@ extension MainWindowController {
 
     defer { layoutsInPreparation.remove(owner) }
 
-    let staged = try stageLayout(request, anchor: anchor, owner: owner)
+    // Each named directory is checked once, before any applet is built, so the applets start in
+    // the directory that was checked. A shape error shows after the wait on a slow mount.
+    var resolved: [String: ResolvedDirectory] = [:]
 
-    do {
-      for directory in request.panes.compactMap(\.directory) {
-        guard await Self.exists(directory, by: directoryExists) else {
-          throw ScriptCallError.badArgument("the directory \(directory) does not exist")
-        }
+    for directory in request.panes.compactMap(\.directory) where resolved[directory] == nil {
+      guard let found = await directories.check(directory) else {
+        throw ScriptCallError.badArgument("the directory \(directory) does not exist")
       }
 
+      resolved[directory] = found
+    }
+
+    try authorize()
+
+    let staged = try stageLayout(request, anchor: anchor, owner: owner, resolved: resolved)
+
+    do {
       try authorize()
 
       guard let panes = try windowSet.spend(.opening, for: budget, { try publish(staged) }) else {
@@ -115,14 +124,6 @@ extension MainWindowController {
       staged.discard()
       throw error
     }
-  }
-
-  /// Runs off the main actor, since a stat on a hung network mount does not return.
-  @concurrent
-  private nonisolated static func exists(
-    _ path: String, by check: @Sendable (String) -> Bool
-  ) async -> Bool {
-    check(path)
   }
 
   /// Checks that the controller may place each pane the layout names that is already open: it is

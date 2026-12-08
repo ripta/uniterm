@@ -1,5 +1,6 @@
 import AppKit
 import AppletKit
+import DirectoryResolution
 import Foundation
 import LayoutKit
 import PaneModel
@@ -64,7 +65,7 @@ public final class WindowSet {
   /// directory is where the window's first pane starts, taken from the active window's focused
   /// pane. It is nil when there is no active window or its pane reports none.
   public typealias Factory =
-    @MainActor (_ identifier: String, _ directory: String?) throws -> MainWindowController
+    @MainActor (_ identifier: String, _ directory: StartDirectory?) throws -> MainWindowController
 
   /// What every program may take from the user, by source, for the whole app. A source that acts
   /// in two windows spends one budget for each kind, and a relaunch starts every budget full.
@@ -343,7 +344,7 @@ public final class WindowSet {
   @discardableResult
   public func open() throws -> MainWindowController {
     let anchor = activeController?.window
-    let directory = activeController?.focusedDirectory
+    let directory = activeController?.focusedDirectory.map { StartDirectory.held($0) }
 
     let number = serial + 1
     let controller = try makeController(Self.identifier(forSerial: number), directory)

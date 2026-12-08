@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import XCTest
 
 @testable import TerminalApplet
@@ -18,7 +19,7 @@ final class TerminalControlTests: XCTestCase {
   private func makeApplet() -> (TerminalApplet, FakeEngine, RecordingHost) {
     let engine = FakeEngine()
     let host = RecordingHost()
-    let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+    let applet = TerminalApplet(engine: engine, directories: .testing())
     applet.host = host
     applet.start(origin: .user)
     retained.append(applet)
@@ -36,7 +37,7 @@ final class TerminalControlTests: XCTestCase {
   func testEveryTabTakesTheControlledPolicyBeforeTheChangeReturns() {
     let (applet, engine, _) = makeApplet()
 
-    applet.openTab()
+    applet.openResolvedTab()
     applet.selectTab(at: 0)
     applet.controlDidChange(controlled)
 
@@ -54,7 +55,7 @@ final class TerminalControlTests: XCTestCase {
     let expected = TerminalClipboardPolicy(controlled: true, generation: 5)
 
     applet.controlDidChange(controlled)
-    applet.openTab()
+    applet.openResolvedTab()
 
     XCTAssertEqual(engine.sessions.last?.clipboardPolicies, [expected])
 
@@ -64,7 +65,8 @@ final class TerminalControlTests: XCTestCase {
 
     let stamp = try? XCTUnwrap(applet.closedTabStamps.first)
 
-    XCTAssertEqual(applet.reopenTab(stamp: stamp ?? 0), .reopened(title: "Terminal"))
+    let reopened = applet.reopenTab(stamp: stamp ?? 0, startingIn: nil, select: true)
+    XCTAssertEqual(reopened, .reopened(title: "Terminal"))
     XCTAssertEqual(engine.sessions.last?.clipboardPolicies, [expected])
     XCTAssertTrue(host.confirmations.isEmpty)
   }
@@ -76,7 +78,7 @@ final class TerminalControlTests: XCTestCase {
     let (applet, engine, host) = makeApplet()
 
     engine.sessions[0].onEvent?(.titleChanged("background-tab"))
-    applet.openTab()
+    applet.openResolvedTab()
     engine.sessions[1].onEvent?(.titleChanged("selected-tab"))
     host.permissionAnswer = .allowForSession
 
@@ -101,7 +103,7 @@ final class TerminalControlTests: XCTestCase {
     let (applet, engine, host) = makeApplet()
 
     engine.sessions[0].onEvent?(.titleChanged("background-tab"))
-    applet.openTab()
+    applet.openResolvedTab()
 
     let answers = AnswerLog()
     let request = TerminalClipboardRequest(kind: .read, text: "r") { answers.append($0) }

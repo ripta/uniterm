@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import StatusKit
 import XCTest
 
@@ -74,7 +75,7 @@ final class TerminalLinkClickTests: XCTestCase {
   private func makeApplet() -> (TerminalApplet, FakeEngine, RecordingHost, FakeSession) {
     let engine = FakeEngine()
     let host = RecordingHost()
-    let applet = TerminalApplet(engine: engine, directoryExists: { _ in true })
+    let applet = TerminalApplet(engine: engine, directories: .testing())
     applet.host = host
     applet.makeRemoteWatcher = { [unowned self] root, found in
       let watcher = FakeWatcher(root: root, found: found)
@@ -203,7 +204,7 @@ final class TerminalLinkClickTests: XCTestCase {
     hover(first, file)
     XCTAssertEqual(previewText(of: applet), file)
 
-    applet.openTab()
+    applet.openResolvedTab()
     XCTAssertEqual(engine.sessions.count, 2)
     XCTAssertNil(previewText(of: applet))
 
@@ -447,7 +448,7 @@ final class TerminalLinkClickTests: XCTestCase {
     let file = try makeFile("a.txt")
 
     first.onEvent?(.remoteHostReported("server.example"))
-    applet.openTab()
+    applet.openResolvedTab()
 
     let second = engine.sessions[1]
     await click(file, in: applet, second)
@@ -475,7 +476,7 @@ final class TerminalLinkClickTests: XCTestCase {
   /// Catches a click that opens in a host that has no way to open. The default host says so.
   func testAHostWithNoWayToOpenSaysSo() {
     let bare = BareHost()
-    let applet = TerminalApplet(engine: FakeEngine(), directoryExists: { _ in true })
+    let applet = TerminalApplet(engine: FakeEngine(), directories: .testing())
 
     bare.applet(applet, open: URL(fileURLWithPath: "/tmp/x"))
 

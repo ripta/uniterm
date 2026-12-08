@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import StatusKit
 import TableData
 import XCTest
@@ -26,7 +27,8 @@ final class DataViewerAlertsTests: XCTestCase {
       startDirectory: path.deletingLastPathComponent().path, path: path.path, sort: sort)
 
     let applet = try DataViewerApplet(
-      restoring: description.appletDescription(), budget: budget)
+      restoring: description.appletDescription(), budget: budget,
+      directories: DirectoryResolver.testing())
 
     applet.host = host
 
@@ -60,7 +62,8 @@ final class DataViewerAlertsTests: XCTestCase {
     let scratch = try Scratch(self)
     let file = try scratch.write("a.csv", "x\n1\n")
 
-    let original = DataViewerApplet(startDirectory: nil, budget: makeBudget())
+    let original = DataViewerApplet(
+      startDirectory: nil, budget: makeBudget(), directories: DirectoryResolver.testing())
     try original.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(original)
 
@@ -69,7 +72,8 @@ final class DataViewerAlertsTests: XCTestCase {
       at: file, to: scratch.url.appendingPathComponent("moved.csv"))
 
     let host = RecordingHost()
-    let applet = try DataViewerApplet(restoring: description, budget: makeBudget())
+    let applet = try DataViewerApplet(
+      restoring: description, budget: makeBudget(), directories: DirectoryResolver.testing())
     applet.host = host
     applet.start(origin: .restore)
     _ = await loaded(applet)
@@ -142,7 +146,8 @@ final class DataViewerAlertsTests: XCTestCase {
     let file = try scratch.write("many.csv", text)
 
     let measuring = makeBudget()
-    let first = DataViewerApplet(startDirectory: nil, budget: measuring)
+    let first = DataViewerApplet(
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 
@@ -178,7 +183,8 @@ final class DataViewerAlertsTests: XCTestCase {
     let file = try scratch.write("many.csv", text)
 
     let measuring = makeBudget()
-    let first = DataViewerApplet(startDirectory: nil, budget: measuring)
+    let first = DataViewerApplet(
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 
@@ -211,7 +217,8 @@ final class DataViewerAlertsTests: XCTestCase {
     let file = try scratch.write("many.csv", text)
 
     let measuring = makeBudget()
-    let first = DataViewerApplet(startDirectory: nil, budget: measuring)
+    let first = DataViewerApplet(
+      startDirectory: nil, budget: measuring, directories: DirectoryResolver.testing())
     try first.replaceSource(with: file, startDirectory: scratch.url.path)
     _ = await loaded(first)
 

@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import AppletTestSupport
+import DirectoryTestSupport
 import Foundation
 import GeoData
 import XCTest
@@ -98,7 +99,7 @@ final class MapAsideLoadTests: XCTestCase {
     let good = try scratch.write(
       "a.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
     let script = ReadScript()
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
 
     applet.host = host

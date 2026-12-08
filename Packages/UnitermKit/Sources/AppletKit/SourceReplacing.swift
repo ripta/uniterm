@@ -1,4 +1,5 @@
 import AppKit
+import DirectoryResolution
 import UniformTypeIdentifiers
 
 /// A viewer's load of a file beside the one the pane still shows. The task returns at the load's
@@ -58,6 +59,10 @@ public protocol SourceReplacing: Applet {
 
   /// The swap to a file the user picked or dropped, while its start directory is learned.
   var sourceSwap: SourceSwap { get }
+
+  /// The app's resolver, which checks the folder the pane's open panel starts in off the main
+  /// thread.
+  var directoryResolver: DirectoryResolver { get }
 
   /// The name of the file the pane shows now, or nil when it shows no file. A failed load of a
   /// chosen file names it, so the user sees what the pane kept.
@@ -253,15 +258,50 @@ extension AppletCommand {
 
 /// The work behind the pane-local Open command.
 public enum SourceOpening {
+  /// The panes whose Open waits for its start folder. A second Open on one of them starts nothing,
+  /// so a repeated Cmd-O during the wait opens no second panel.
+  @MainActor private static var waiting: Set<ObjectIdentifier> = []
+
+  /// True while the pane's Open waits for its start folder.
+  @MainActor
+  public static func isWaiting(_ applet: any Applet) -> Bool {
+    waiting.contains(ObjectIdentifier(applet))
+  }
+
   /// Asks for one file or folder and hands it to the applet. A failure goes to the pane's status
   /// bar and in a banner across the pane, and the applet keeps the source it had.
+  ///
+  /// The panel's start folder is checked off the main thread first. It waits at most two seconds,
+  /// then the panel opens in home and the status bar names the folder. A pane or window that
+  /// closed during the wait gets no panel and loses no source.
   @MainActor
-  public static func open(_ applet: any Applet, picker: OpenPicker) async {
+  public static func open(
+    _ applet: any Applet, picker: OpenPicker,
+    wait: @escaping PanelWait = DirectoryResolver.twoSeconds
+  ) async {
     guard let target = applet as? any SourceReplacing else { return }
 
-    let request = OpenPanelRequest(
+    let key = ObjectIdentifier(applet)
+
+    guard waiting.insert(key).inserted else { return }
+
+    let hadHost = applet.host != nil
+    let hadWindow = applet.view.window != nil
+
+    let (request, didNotAnswer) = await OpenPanelRequest.resolving(
       startingIn: applet.currentDirectory, allowsMultipleSelection: false,
-      contentTypes: target.openPanelContentTypes)
+      contentTypes: target.openPanelContentTypes, resolver: target.directoryResolver, wait: wait)
+
+    waiting.remove(key)
+
+    if hadHost, applet.host == nil { return }
+
+    if hadWindow, applet.view.window == nil { return }
+
+    if let didNotAnswer {
+      applet.host?.applet(
+        applet, post: .info, text: OpenPanelRequest.didNotAnswerNotice(didNotAnswer))
+    }
 
     guard let file = await picker(request, applet.view.window).first else { return }
 

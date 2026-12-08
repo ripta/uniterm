@@ -2,6 +2,7 @@ import AppKit
 import AppletKit
 import AppletTestSupport
 import AtomicFile
+import DirectoryTestSupport
 import FileWatching
 import Foundation
 import GeoData
@@ -37,7 +38,7 @@ final class MapPinEditingTests: XCTestCase {
   func testAnAddedPinShowsAndSaveWritesItBesideWhatTheMapCannotShow() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     await load(applet, file)
@@ -74,7 +75,7 @@ final class MapPinEditingTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
     let original = try Data(contentsOf: file)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     let pin = try XCTUnwrap(applet.filePinsShown.first { $0.label == "B" })
@@ -102,7 +103,7 @@ final class MapPinEditingTests: XCTestCase {
   /// once, and the map redraws from the one read of the latest bytes.
   func testAnEditDoesNotWaitForTheLastOneToLand() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, try mixedFile(scratch))
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 2))
@@ -122,7 +123,8 @@ final class MapPinEditingTests: XCTestCase {
   func testPinsOnAMapWithNoFileSaveToANewFile() async throws {
     let scratch = try GeoScratch(self)
     let target = scratch.url.appendingPathComponent("new.geojson")
-    let applet = MapViewerApplet(startDirectory: scratch.url.path)
+    let applet = MapViewerApplet(
+      startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
     var asked: [(String, String?)] = []
     applet.chooseSaveLocation = { name, folder, _ in
       asked.append((name, folder))
@@ -152,7 +154,8 @@ final class MapPinEditingTests: XCTestCase {
   func testAnEditDuringSaveAsSurvivesAndStaysUnsaved() async throws {
     let scratch = try GeoScratch(self)
     let target = scratch.url.appendingPathComponent("new.geojson")
-    let applet = MapViewerApplet(startDirectory: scratch.url.path)
+    let applet = MapViewerApplet(
+      startDirectory: scratch.url.path, directories: DirectoryResolver.testing())
     applet.chooseSaveLocation = { _, _, _ in target }
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
@@ -204,7 +207,7 @@ final class MapPinEditingTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
     let original = try Data(contentsOf: file)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     await load(applet, file)
@@ -240,7 +243,7 @@ final class MapPinEditingTests: XCTestCase {
   func testSaveDuringAReadThatAcceptsTheEditWrites() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     await load(applet, file)
@@ -264,7 +267,7 @@ final class MapPinEditingTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
     let original = try Data(contentsOf: file)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     await load(applet, file)
@@ -305,7 +308,7 @@ final class MapPinEditingTests: XCTestCase {
 
   /// Catches a cancelled Save As that counts as saved, which would let a close drop the pins.
   func testACancelledSaveAsIsNotASave() async {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.chooseSaveLocation = { _, _, _ in nil }
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
@@ -322,7 +325,7 @@ final class MapPinEditingTests: XCTestCase {
   func testSaveAsksBeforeOverwritingAChangeOnDisk() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     var choices: [SaveConflictChoice] = [.cancel, .overwrite]
     var asked = 0
     applet.resolveConflict = { _, _ in
@@ -352,7 +355,7 @@ final class MapPinEditingTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
     chmod(file.path, 0o600)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 2))
@@ -369,7 +372,7 @@ final class MapPinEditingTests: XCTestCase {
   func testAChangeOnDiskReloadsACleanPaneAndWarnsAnEditedOne() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     try Data(GeoFixtures.collection([GeoFixtures.point("C", 3, 3)]).utf8).write(to: file)
@@ -401,7 +404,7 @@ final class MapPinEditingTests: XCTestCase {
   func testAChangeCheckReadsThroughTheReaderOneReadAtATime() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     let gate = ReadGate()
@@ -478,7 +481,7 @@ final class MapPinEditingTests: XCTestCase {
   func testReopenBringsBackUnsavedPins() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     applet.addPin(at: GeoCoordinate(latitude: 7, longitude: 7))
@@ -488,7 +491,8 @@ final class MapPinEditingTests: XCTestCase {
     XCTAssertNotNil(description.undoState)
     XCTAssertNil(description.withoutUndoState.undoState)
 
-    let reopened = try MapViewerApplet(restoring: description)
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     reopened.start(origin: .user)
     await reopened.opening?.value
     await settle(reopened)
@@ -502,7 +506,7 @@ final class MapPinEditingTests: XCTestCase {
   func testUnsavedPinsThatCannotComeBackPostAnError() async throws {
     let scratch = try GeoScratch(self)
     let file = try mixedFile(scratch)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     applet.addPin(at: GeoCoordinate(latitude: 7, longitude: 7))
@@ -511,7 +515,8 @@ final class MapPinEditingTests: XCTestCase {
     let description = applet.describe()
     try FileManager.default.removeItem(at: file)
 
-    let reopened = try MapViewerApplet(restoring: description)
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     reopened.host = host
     reopened.start(origin: .user)
@@ -524,7 +529,7 @@ final class MapPinEditingTests: XCTestCase {
   /// Catches a context menu that adds nothing, or adds the pin somewhere other than where the
   /// user clicked.
   func testAddPinHereAddsAPinAtTheClick() async throws {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.content.frame = NSRect(x: 0, y: 0, width: 600, height: 400)
     applet.content.layoutSubtreeIfNeeded()
 
@@ -545,7 +550,7 @@ final class MapPinEditingTests: XCTestCase {
   /// A symbol picked from the grid, then characters typed past two, land as the last pick.
   func testTheEditorWritesWhatThePickerPicks() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, try mixedFile(scratch))
 
     let pin = try XCTUnwrap(applet.filePinsShown.first { $0.label == "A" })
@@ -648,7 +653,7 @@ final class MapPinEditingTests: XCTestCase {
   /// Catches a pin list that disagrees with the map, or a filter that misses.
   func testThePinListFollowsThePinsAndFilters() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, try mixedFile(scratch))
 
     applet.content.setPinList(visible: true)
@@ -695,7 +700,7 @@ final class MapPinEditingTests: XCTestCase {
   /// moved. It cannot prove that MapKit starts a drag on a press.
   func testADragThatEndsIsOneMoveAndAnUnnamedPinsLabelFollowsIt() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let view = applet.content
     await load(applet, try dragFile(scratch))
 
@@ -754,7 +759,7 @@ final class MapPinEditingTests: XCTestCase {
   /// stays as it was.
   func testACancelledDragEditsNothing() async throws {
     let scratch = try GeoScratch(self)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let view = applet.content
     await load(applet, try dragFile(scratch))
 
@@ -784,7 +789,7 @@ final class MapPinEditingTests: XCTestCase {
         GeoFixtures.point(
           "Fern Corner", -122.435, 37.77, extra: #""uniterm:accent":"mauve","uniterm:glyph":"F""#),
       ]))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     let fern = try XCTUnwrap(applet.filePinsShown.first { $0.label == "Fern Corner" })
@@ -825,7 +830,7 @@ final class MapPinEditingTests: XCTestCase {
         GeoFixtures.point("Kite Field", -122.42, 37.78),
         GeoFixtures.point("Bell Tower", -122.40, 37.79),
       ]))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     await load(applet, file)
 
     let command = try XCTUnwrap(
@@ -853,7 +858,7 @@ final class MapPinEditingTests: XCTestCase {
         GeoFixtures.point("Kite Field", -122.42, 37.78),
         GeoFixtures.point("Bell Tower", -122.405, 37.788),
       ]))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let view = applet.content
     view.animatesCommands = false
     view.frame = NSRect(x: 0, y: 0, width: 900, height: 600)
@@ -894,7 +899,7 @@ final class RemovePinKeyTests: XCTestCase {
   /// Catches Cmd-Delete in the place search removing the selected pin. The command is on only
   /// while the map has the keyboard.
   func testRemovePinIsOffWhileATextFieldHasTheKeyboard() async throws {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled],
       backing: .buffered, defer: false)
@@ -929,7 +934,7 @@ final class PinEditSafetyTests: XCTestCase {
   {
     let file = try scratch.write(
       "places.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     let host = RecordingHost()
     applet.host = host
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
@@ -1034,7 +1039,7 @@ final class PinEditReviewTests: XCTestCase {
     let scratch = try GeoScratch(self)
     let first = try scratch.write(
       "first.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.replaceSource(with: first, startDirectory: scratch.url.path)
     await applet.opening?.value
     applet.addPin(at: GeoCoordinate(latitude: 2, longitude: 2))
@@ -1043,7 +1048,8 @@ final class PinEditReviewTests: XCTestCase {
     let description = applet.describe()
     try FileManager.default.removeItem(at: first)
 
-    let reopened = try MapViewerApplet(restoring: description)
+    let reopened = try MapViewerApplet(
+      restoring: description, directories: DirectoryResolver.testing())
     reopened.start(origin: .user)
     await reopened.opening?.value
 
@@ -1062,7 +1068,7 @@ final class PinEditReviewTests: XCTestCase {
   /// Catches a refused drag that leaves the pin where it was dropped while the file keeps it
   /// where it was. The pin goes back to the file's coordinate.
   func testARefusedDragPutsThePinBack() async throws {
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.addPin(at: GeoCoordinate(latitude: 1, longitude: 1))
     await applet.editing?.value
 
@@ -1091,7 +1097,7 @@ final class PinEditReviewTests: XCTestCase {
       "gc.geojson",
       #"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"G"},"geometry":{"type":"GeometryCollection","geometries":[{"type":"Point","coordinates":[1,2]}]}},{"type":"Feature","properties":{"name":"P"},"geometry":{"type":"Point","coordinates":[3,4]}}]}"#
     )
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.replaceSource(with: file, startDirectory: scratch.url.path)
     await applet.opening?.value
 
@@ -1109,7 +1115,7 @@ final class PinEditReviewTests: XCTestCase {
       "real.geojson", GeoFixtures.collection([GeoFixtures.point("A", 1, 1)]))
     let link = scratch.url.appendingPathComponent("link.geojson")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-    let applet = MapViewerApplet(startDirectory: nil)
+    let applet = MapViewerApplet(startDirectory: nil, directories: DirectoryResolver.testing())
     applet.replaceSource(with: link, startDirectory: scratch.url.path)
     await applet.opening?.value
 

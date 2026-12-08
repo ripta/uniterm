@@ -1,6 +1,7 @@
 import AppKit
 import AppletKit
 import DefaultsTestSupport
+import DirectoryTestSupport
 import PaneModel
 import Preferences
 import StatusKit
@@ -47,6 +48,7 @@ final class UndoFixture {
         recorder.restored.append(applet)
         return applet
       },
+      directories: .testing(),
       makeApplet: { _, _ in
         let applet = FakeApplet()
         applet.title = "Fake \(recorder.made.count)"
@@ -131,12 +133,12 @@ final class UndoCloseTests: XCTestCase {
   /// Catches an undo that brings back the old applet or reuses the old ID. Panes 1 and 2 and split 3
   /// were issued, so the reopened pane is 4. It comes from the saved description, which carries the
   /// old applet's title, and its applet starts fresh. The two panes share the row evenly again.
-  func testUndoReopensFromTheDescriptionWithANewID() throws {
+  func testUndoReopensFromTheDescriptionWithANewID() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(2)
     fixture.controller.dispatch(.close)
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.paneIDs, [id(1), id(4)])
     XCTAssertEqual(fixture.recorder.restored.map(\.title), ["Fake 1"])
@@ -152,7 +154,7 @@ final class UndoCloseTests: XCTestCase {
   /// Catches an undo that drops a description this build cannot restore. A placeholder closed with a
   /// newer build's bytes reopens as a placeholder that still holds them, so a later save writes
   /// them back.
-  func testUndoOfADescriptionTheRestorerRefusesKeepsItsBytesInAPlaceholder() throws {
+  func testUndoOfADescriptionTheRestorerRefusesKeepsItsBytesInAPlaceholder() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(2)
 
@@ -161,7 +163,7 @@ final class UndoCloseTests: XCTestCase {
       type: "fake", version: 9, payload: .null, verbatim: bytes)
     fixture.controller.dispatch(.close)
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.paneIDs.count, 2)
 
@@ -176,7 +178,7 @@ final class UndoCloseTests: XCTestCase {
 
   /// Catches an undo that reopens an older close first. Pane 4 closes, then pane 2. The first undo
   /// reopens pane 2's description, and the second reopens pane 4's.
-  func testUndoTakesTheNewestCloseFirst() throws {
+  func testUndoTakesTheNewestCloseFirst() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(3)
     XCTAssertEqual(fixture.controller.paneIDs, [id(1), id(2), id(4)])
@@ -185,10 +187,10 @@ final class UndoCloseTests: XCTestCase {
     fixture.controller.dispatch(.close)
     XCTAssertEqual(fixture.controller.paneIDs, [id(1)])
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
     XCTAssertEqual(fixture.recorder.restored.map(\.title), ["Fake 1"])
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
     XCTAssertEqual(fixture.recorder.restored.map(\.title), ["Fake 1", "Fake 2"])
     XCTAssertEqual(fixture.controller.paneIDs.count, 3)
   }
@@ -196,14 +198,14 @@ final class UndoCloseTests: XCTestCase {
   /// Catches undo that ignores where the pane sat when the tree has changed since. Pane 2 closes,
   /// then pane 1 is split below, so pane 1 sits in a column. The reopened pane returns beside pane 1
   /// in a row, not below it. Pane 4 and split 5 went to the split, so the new pane is 6.
-  func testUndoPlacesThePaneBesideItsNeighborAfterTheNeighborMoved() throws {
+  func testUndoPlacesThePaneBesideItsNeighborAfterTheNeighborMoved() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(2)
     fixture.controller.dispatch(.close)
     fixture.controller.dispatch(.focusPaneLeft)
     XCTAssertNotNil(fixture.controller.openPane(.terminalShell, axis: .column))
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     guard case .split(let column) = fixture.controller.paneArea.tree.root else {
       return XCTFail("the root is a pane")
@@ -223,7 +225,7 @@ final class UndoCloseTests: XCTestCase {
   /// pane 5, before pane 4, and the new row takes ID 6. Pane 2's neighbor is still gone, since
   /// pane 5 has a new ID. So the second reopen puts pane 2 back as pane 7 at the end of the row,
   /// on the side it was recorded on.
-  func testUndoFallsBackToTheEdgeWhenTheNeighborIsGone() throws {
+  func testUndoFallsBackToTheEdgeWhenTheNeighborIsGone() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(3)
     XCTAssertEqual(fixture.controller.paneIDs, [id(1), id(2), id(4)])
@@ -232,10 +234,10 @@ final class UndoCloseTests: XCTestCase {
     fixture.controller.appletDidExit(fixture.made[0])
     XCTAssertEqual(fixture.controller.paneIDs, [id(4)])
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
     XCTAssertEqual(fixture.controller.paneIDs, [id(5), id(4)])
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.paneIDs, [id(5), id(4), id(7)])
     XCTAssertEqual(fixture.recorder.restored.map(\.title), ["Fake 0", "Fake 1"])
@@ -258,10 +260,10 @@ final class UndoCloseTests: XCTestCase {
   }
 
   /// Catches an undo with nothing to undo that does nothing visible. The status bar says so.
-  func testUndoWithNothingClosedSaysSo() throws {
+  func testUndoWithNothingClosedSaysSo() async throws {
     let fixture = try makeFixture()
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(
       fixture.controller.statusCenter.history.last?.text,
@@ -270,7 +272,7 @@ final class UndoCloseTests: XCTestCase {
 
   /// Catches a refused reopen that eats the description. With the window too narrow for another
   /// pane, undo posts a warning and the entry stays for a larger window.
-  func testAnUndoThatDoesNotFitKeepsTheEntry() throws {
+  func testAnUndoThatDoesNotFitKeepsTheEntry() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(2)
     fixture.controller.dispatch(.close)
@@ -278,7 +280,7 @@ final class UndoCloseTests: XCTestCase {
     window.setContentSize(NSSize(width: 300, height: 640))
     window.contentView?.layoutSubtreeIfNeeded()
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.paneIDs, [id(1)])
     XCTAssertEqual(fixture.controller.ledger.entries.count, 1)
@@ -363,7 +365,7 @@ final class UndoCloseTests: XCTestCase {
 
   /// Catches a pane whose shell exited that Cmd-Shift-T cannot bring back. A close is a close,
   /// however it happens. The exit asks nothing and leaves an entry, and reopening uses it.
-  func testAPaneThatExitedOnItsOwnCanBeReopened() throws {
+  func testAPaneThatExitedOnItsOwnCanBeReopened() async throws {
     let fixture = try makeFixture()
     fixture.openPanes(2)
 
@@ -374,7 +376,7 @@ final class UndoCloseTests: XCTestCase {
     XCTAssertEqual(fixture.controller.ledger.entries.map(\.title), ["Fake 1"])
     XCTAssertTrue(fixture.recorder.asked.isEmpty)
 
-    fixture.controller.reopenClosed()
+    await fixture.controller.reopenClosed()
 
     XCTAssertEqual(fixture.controller.paneIDs.count, 2)
     XCTAssertEqual(fixture.recorder.restored.map(\.title), ["Fake 1"])
