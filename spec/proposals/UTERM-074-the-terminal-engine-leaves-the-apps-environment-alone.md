@@ -6,7 +6,8 @@
 
 ## Dependencies
 
-- UTERM-023, which made the `uniterm` command drop loader variables and added the startup scrub of inherited variables
+- UTERM-023, which made the `uniterm` command drop loader variables. That scrub runs in the command's own process, and
+  this proposal leaves it alone
 - UTERM-046, whose M3 added the terminal integration test that the sibling bug ends
 
 ## Impacts
@@ -50,8 +51,17 @@ unsetting at startup is the only way to keep a variable out of every shell. Any 
 
 ### How the engine shapes the environment its children see
 
-uniterm stops editing the process environment. A libghostty patch lets the engine hand each child its complete
-environment. Four parts make up the decision.
+uniterm stops editing the process environment, and carries a seventh libghostty patch to do it. The engine hands each
+shell a filtered base environment. libghostty starts once in `main`, takes the resources directory and the scrub list
+there, and copies the environment it reads. uniterm calls no `setenv` or `unsetenv`.
+
+The user also kept the check script against `setenv` calls, as its own question.
+
+**Decided by:** user, 2026-12-08
+
+### How the patch and the engine divide the work
+
+Four parts carry out the decision above.
 
 - **The engine gives each child its base environment.** The engine is given a base. The app gives a snapshot of its
   own process environment. A test gives one it builds. The engine filters the base by the scrub list. A patched surface
@@ -99,7 +109,8 @@ Options not taken:
   an engine before the scrub runs.
 - A smaller patch that only removes variables per surface. Tests would still edit the process for `ZDOTDIR`.
 - The same patch without the copy at start. Any later edit by a test or a library would bring the crash back.
-- Dropping the startup scrub. That reopens UTERM-023's decision to keep those variables out of shells.
+- Dropping the startup scrub. Shells would inherit `MAKEFLAGS`, `TMUX`, and the rest again, which the scrub shipped to
+  stop.
 - Today's hand restore. The user ruled out a test-side fix on 2026-12-05.
 
 The patch would be the seventh that uniterm carries. Each one is reapplied when the libghostty pin moves.
@@ -112,9 +123,13 @@ uniterm passes no command for a plain shell. libghostty picks the shell when it 
 `SHELL` when uniterm was started from a terminal, and the passwd entry's shell otherwise. Three test classes set `SHELL`
 in the process to get zsh. They can no longer do that.
 
-The engine takes an optional shell. When a caller gives one, the engine writes it into the config it generates, and
-replay uses the same value. When none is given, both behave as today. The tests give zsh. The app gives none, so its
-behavior does not change.
+The engine takes an optional shell, and replay uses the same value. When none is given, both behave as today. The
+tests give zsh. The app gives none, so libghostty keeps picking the app's shell, and the app's behavior does not
+change.
+
+The user kept libghostty's pick for the app knowing what it leaves. The pick is a hidden flow: it depends on `SHELL`,
+`TERM_PROGRAM`, and how uniterm was started. A uniterm started from a terminal can still run `SHELL` in a new tab and
+the login shell in a restored one.
 
 Replay is part of this because it picks its own shell, from the passwd entry first. The replay test asserts zsh, so
 today it passes only for a developer whose login shell is zsh. For anyone else it also reads their own dotfiles, which
@@ -132,7 +147,13 @@ Options not taken:
 - A patch that reads `SHELL` from the handed-over environment. libghostty's gate on `TERM_PROGRAM` would still ignore
   it in a test process, so the patch would have to grow.
 
-libghostty's pick stays a hidden flow in the app: it depends on `SHELL`, `TERM_PROGRAM`, and how uniterm was started.
+**Decided by:** user, 2026-12-08
+
+### How a given shell reaches libghostty
+
+The engine writes the given shell into the config it generates, as the command. libghostty treats a command from its
+config the way it treats its own pick, with the same login wrapping and the same shell integration. The engine keeps
+the value, so a config rebuilt after a palette change still names it.
 
 **Decided by:** proposal-reviewer (autonomous), 2026-12-08
 
@@ -231,6 +252,10 @@ The seventh patch, with the checks that prove it.
   the app's pick unchanged, and the check script. The user chose to rewrite M1 as the libghostty patch and keep the
   engine, app, and test work in M2. M1 used to read "The per-child environment option is settled", with a check that
   the user rules on the result. The review answered it: the pinned libghostty has no such option.
+- 2026-12-08: The settled decisions were split by who decided. The user's two gate picks are recorded in the options'
+  own words. The mechanism under each stays the review's. A wrong claim was corrected: no proposal decided the startup
+  scrub of inherited variables. It shipped in the commit "Give shells a clean environment that names uniterm as the
+  terminal". UTERM-023 covers only the `uniterm` command's loader scrub.
 - 2026-12-08: The user accepted the proposal. No decision earns an ADR. The one rule that reaches past the engine is
   that uniterm never edits its process environment, and the check script guards it.
 
