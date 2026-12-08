@@ -44,7 +44,9 @@ selection refreshes are constant in the tab count. The restoring init and a pane
 ADR-08 deviation declares. The restore's tab objects measured 35 ms at 10,000 tabs in a debug build, against the 7 ms
 the deviation quotes. That figure is a Pending override.
 
-Reproduce with `make test-package-select PACKAGE_TESTS='BrowserTabScaleTests BrowserTabBoundTests'`.
+Reproduce the numbers with `UNITERM_BROWSER_TAB_COST=1 make test-package-select PACKAGE_TESTS='BrowserTabScaleTests'`.
+The scale tests skip without that variable. The bound tests need no gate. Run them with
+`make test-package-select PACKAGE_TESTS='BrowserTabBoundTests'`.
 
 ### Best guesses during M1
 

@@ -217,7 +217,7 @@ public final class WindowScripting: ScriptWindowAPI {
 
   /// The tab a pane opens with, which a new pane answers with beside the pane.
   private func firstTab(of pane: NodeID, in controller: MainWindowController) -> AppletTabID? {
-    controller.paneArea.applet(for: pane)?.publishedTabs.all.first?.id
+    controller.paneArea.applet(for: pane)?.publishedTabs[0]?.id
   }
 
   /// The caller's source window, followed by any window the live run opened. A disconnected

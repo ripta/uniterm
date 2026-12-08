@@ -21,7 +21,7 @@ import XCTest
 /// WebKit read per loaded tab is timed from a small group of real tabs. The restore and one record
 /// change have rows too. Nothing arms a real timer or sleeps.
 @MainActor
-final class BrowserDescribeScaleTests: XCTestCase {
+final class BrowserDescribeScaleTests: XCTestCase, ScaleMeasuring {
   private static let gate = "UNITERM_BROWSER_DESCRIBE_COST"
 
   private nonisolated static func handler() -> FixtureServer.Handler {
@@ -29,19 +29,7 @@ final class BrowserDescribeScaleTests: XCTestCase {
   }
 
   private func requireGate() throws {
-    try XCTSkipUnless(
-      ProcessInfo.processInfo.environment[Self.gate] != nil, "set \(Self.gate) to measure")
-  }
-
-  /// A 50-byte URL and a 25-character title, the shape the proposal's first measurement used.
-  private func record(_ index: Int) -> BrowserDescription.Tab {
-    .init(
-      url: "https://example.test/page/" + String(format: "%024d", index),
-      title: "Tab title number " + String(format: "%08d", index))
-  }
-
-  private func records(_ count: Int) -> [BrowserDescription.Tab] {
-    (0..<count).map(record)
+    try requireCostGate(Self.gate)
   }
 
   private func description(
@@ -79,26 +67,8 @@ final class BrowserDescribeScaleTests: XCTestCase {
     return applet
   }
 
-  private func milliseconds(_ duration: Duration) -> Double {
-    Double(duration.components.seconds) * 1000
-      + Double(duration.components.attoseconds) / 1_000_000_000_000_000
-  }
-
-  private func time(_ work: () -> Void) -> Double {
-    milliseconds(ContinuousClock().measure(work))
-  }
-
-  /// The smallest of several runs of work that repeats with the same result.
-  private func fastest(_ runs: Int = 5, _ work: () -> Void) -> Double {
-    (0..<runs).map { _ in time(work) }.min() ?? 0
-  }
-
   private func report(_ row: String) {
     print("DESCRIBE-SCALE \(row)")
-  }
-
-  private func format(_ value: Double) -> String {
-    String(format: "%.3f", value)
   }
 
   private func list(_ values: [Double]) -> String {
